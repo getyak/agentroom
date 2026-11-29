@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FederatedAgentUtility } from './federated-agent-utility.mjs';
+import { Messenger } from './messenger.mjs';
 import { createPersonalServer } from './index.mjs';
 
 const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourceGeneration: 'owner-signing-key-a' };
@@ -108,6 +109,27 @@ test('local source credential binding change withdraws old publication even for 
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   await assert.rejects(f.invoke(old), { code: 'agent_call_access_changed' });
   assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+});
+
+test('owner privacy withdraws the Agent in every scope and re-enabling requires a new publication', async t => {
+  const f = await fixture(t), store = f.application.store, messenger = new Messenger(store);
+  const id = 'agent_codex';
+  store.put('contact', { ...store.get('contact', id), handle: 'sample_codex', color: 'blue', version: 1 });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const original = await f.publish();
+  const hidden = messenger.saveContact({ version: 1, federatedVisibility: 'private' }, id);
+  assert.equal(hidden.federatedVisibility, 'private');
+  assert.equal(hidden.availability, 'ready');
+  assert.deepEqual((await f.command({ action: 'candidates' })).filter(item => item.agentId === id), []);
+  assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+  await assert.rejects(f.invoke(original), { code: 'agent_call_access_changed' });
+  const enabled = messenger.saveContact({ version: hidden.version, federatedVisibility: 'shareable' }, id);
+  assert.equal(enabled.federatedVisibility, 'shareable');
+  const current = await f.command({ action: 'directory', scope });
+  assert.deepEqual(current.cards, []);
+  const published = await f.command({ action: 'save-directory', scope, input: { expectedVersion: current.revision, selections: [{ agentId: id, skillIds: [] }] } });
+  assert.notEqual(published.cards[0].publicationId, original.publicationId);
+  await assert.rejects(f.invoke(original), { code: 'agent_call_access_changed' });
 });
 
 test('durable device calls retry with a scoped transport ID and only apply versioned receipts from the publishing device', async t => {

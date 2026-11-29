@@ -221,6 +221,8 @@ export type Contact = {
   description: string; instructions: string; color: string; version: number;
   icon?: string; avatarAgent?: LocalAgentId | "agentroom"; avatarService?: import("./desktop-contract").PersonalServiceId; avatarDataUrl?: string; configuration?: AgentConfiguration; profile?: AgentProfile | null; execution?: ExecutionSnapshot | null; configurationError?: string;
   discovered?: boolean; added?: boolean; providerName?: string;
+  federatedVisibility?: "shareable" | "private";
+  federatedVisibilityVersion?: number;
   binding: { type: "local"; localAgentId: LocalAgentId } | { type: "connection"; connectionId: string } | null;
   availability: "self" | "ready" | "unsupported" | "not_installed" | "login_required" | "disconnected" | "local_only" | "configuration_required";
   availabilityReason?: string;

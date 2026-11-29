@@ -170,6 +170,13 @@ export class Messenger {
       chatBackend = { type: 'local', localAgentId: chatBackend.localAgentId };
     }
     if (kind === 'agent' && binding?.type === 'connection' && !chatBackend && (configuration.modelMode !== 'follow' || configuration.thinking !== 'follow')) fail('这个连接由服务管理模型，不能使用本机 CLI 模型选项');
+    let federatedVisibility;
+    if (body.federatedVisibility !== undefined) {
+      if (kind !== 'agent' || binding?.type !== 'local' || !['codex', 'pi'].includes(binding.localAgentId) || previous?.systemRole ||
+          previous?.externalGuest || previous?.groupLegacy || !['shareable', 'private'].includes(body.federatedVisibility)) fail('只能为自有本机 Agent 设置好友可见性');
+      const changed = body.federatedVisibility !== (previous?.federatedVisibility ?? 'shareable');
+      federatedVisibility = { federatedVisibility: body.federatedVisibility, federatedVisibilityVersion: (previous?.federatedVisibilityVersion ?? 1) + Number(changed) };
+    }
     const icon = body.icon ?? previous?.icon ?? 'auto';
     if (!contactIcons.includes(icon)) fail('请选择支持的联系人图标');
     const savedId = contactId || id('contact');
@@ -180,6 +187,7 @@ export class Messenger {
     } else if (!previous && kind === 'agent') avatar = defaultAgentAvatar({ id: savedId, name, color });
     const contact = this.store.put('contact', { ...previous, id: savedId, kind, name, handle, nameSource: body.name !== undefined || !previous ? 'custom' : previous.nameSource,
       description: text(body.description ?? previous?.description, 300), instructions: kind === 'agent' ? text(body.instructions ?? previous?.instructions, 3000) : '',
+      ...(federatedVisibility || {}),
       binding, color, icon, avatar, ...(kind === 'agent' ? { configuration, chatBackend: toolConnection ? chatBackend : null } : {}), version: (previous?.version || 0) + 1, createdAt: previous?.createdAt || now(), updatedAt: now() });
     if (previous && JSON.stringify(previous.binding) !== JSON.stringify(contact.binding)) for (const thread of this.store.list('thread').filter(item => item.memberIds?.includes(contact.id))) this.options.onGroupChanged?.(thread.id);
     return this.publicContact(contact);

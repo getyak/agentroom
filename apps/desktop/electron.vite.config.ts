@@ -27,6 +27,7 @@ export default defineConfig({
     plugins: [{
       name: "agentstudio-personal-runtime",
       buildStart() {
+        this.addWatchFile(resolve(__dirname, "resources/icon.png"));
         for (const file of federatedRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
@@ -38,6 +39,7 @@ export default defineConfig({
       writeBundle({ dir }) {
         const mainOutput = dir || resolve(__dirname, "out/main");
         writeFileSync(resolve(mainOutput, "build-info.json"), JSON.stringify(buildInfo, null, 2));
+        copyFileSync(resolve(__dirname, "resources/icon.png"), resolve(mainOutput, "app-icon.png"));
         const output = resolve(mainOutput, "personal");
         mkdirSync(output, { recursive: true });
         for (const file of federatedRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));

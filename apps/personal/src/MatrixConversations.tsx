@@ -62,8 +62,10 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
     !room.acceptancePending && room.peerMembership !== "leave");
   const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid);
   const candidates: FederatedAgentCandidate[] = localContacts.filter(contact => contact.kind === "agent" && contact.added !== false &&
-    contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy && !contact.systemRole)
+    contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy &&
+    !contact.systemRole && contact.federatedVisibility !== "private")
     .slice(0, 30).map(contact => ({ agentId: contact.id, name: contact.name, avatar: contact.avatar ?? null, capability: "conversation",
+      visibilityVersion: contact.federatedVisibilityVersion ?? 1,
       availability: contact.availability === "ready" ? "ready" : "unavailable", skills: [] }));
   async function run(command: MatrixCommand, complete?: (receipt: MatrixSnapshot) => void) {
     setPending(true); setError("");
@@ -111,7 +113,10 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
         <div className="friends-actions">
           <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
             onClick={() => void run({ action: "accept", roomId: room.id, ...(room.kind === "contact" && candidates.length
-              ? { agentSelections: invitationSelections[room.id] ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates),
+              ? { agentSelections: (invitationSelections[room.id] ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates)).flatMap(selection => {
+                  const candidate = candidates.find(agent => agent.agentId === selection.agentId);
+                  return candidate ? [{ ...selection, visibilityVersion: candidate.visibilityVersion }] : [];
+                }),
                 ...(invitationSelections[room.id] ? { agentSelectionsEdited: true } : {}) } : {}) }, () => open(room.id))}>{room.acceptancePending ? "继续确认" : "接受"}</button>
           <button className="friends-text" type="button" data-testid="matrix-reject" disabled={pending}
             onClick={() => void run({ action: "reject", roomId: room.id })}>拒绝</button>

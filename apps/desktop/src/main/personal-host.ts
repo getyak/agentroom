@@ -6,7 +6,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
+  FederatedArtifactDraft, FederatedFriendScope, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -29,7 +29,7 @@ export type FederatedAgentCommand =
     { action: "candidates" | "requests" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
-    | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedAgentSelection[] }
+    | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
     | { action: "device-view"; scope: FederatedFriendScope }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; purpose: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }

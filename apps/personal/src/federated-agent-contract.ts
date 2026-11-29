@@ -17,8 +17,9 @@ export type FederatedAgentCard = FederatedAgentSummary & {
   skills: string[];
 };
 
-export type FederatedAgentCandidate = FederatedAgentSummary & { skills: { id: string; name: string }[] };
+export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[] };
 export type FederatedAgentSelection = { agentId: string; skillIds: string[] };
+export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
 export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
 export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";

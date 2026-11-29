@@ -26,9 +26,11 @@ const owner = { ownerMxid: "@owner:fixture.test", sourceDeviceId: "DEVICE", sour
 class FakeWindow extends EventEmitter {
   destroyed = false;
   commands: Array<{ id: string; action: MatrixRuntimeCommand["action"] }> = [];
+  cancellations: string[] = [];
   readonly webContents = Object.assign(new EventEmitter(), {
     mainFrame: { url: "agentroom-matrix://runtime/matrix/index.html" }, setWindowOpenHandler() {},
-    send: (_channel: string, id: string, command: MatrixRuntimeCommand) => {
+    send: (channel: string, id: string, command: MatrixRuntimeCommand) => {
+      if (channel === MATRIX_IPC.cancel) { this.cancellations.push(id); return; }
       this.commands.push({ id, action: command.action });
       if (command.action === "register") this.result(id, { snapshot: signedIn, session: { homeserver: command.homeserver,
         userId: owner.ownerMxid, deviceId: owner.sourceDeviceId, accessToken: "fixture", storagePassword: command.storagePassword } });
@@ -52,10 +54,10 @@ afterEach(async () => {
   vi.useRealTimers();
 });
 
-async function fixture(replaceAgentAuthority: (proof: FederatedAuthoritySnapshot) => Promise<unknown>) {
+async function fixture(replaceAgentAuthority: (proof: FederatedAuthoritySnapshot) => Promise<unknown>, agentAction?: ConstructorParameters<typeof MatrixHost>[5]) {
   vi.useFakeTimers();
   const directory = await mkdtemp(join(tmpdir(), "agentroom-matrix-authority-host-"));
-  const host = new MatrixHost(directory, undefined, () => {}, replaceAgentAuthority);
+  const host = new MatrixHost(directory, undefined, () => {}, replaceAgentAuthority, undefined, agentAction);
   cleanups.push(async () => { host.stop(); await rm(directory, { recursive: true, force: true }); });
   await host.request({ action: "register", homeserver: "https://fixture.test", username: "owner", password: "synthetic" });
   const win = electron.windows[0]!;
@@ -89,4 +91,34 @@ it("waits for the utility's owner fence before Matrix logout", async () => {
   expect(win.commands.some(command => command.action === "logout")).toBe(false);
   fence();
   await expect(logout).resolves.toEqual(signedOut);
+});
+
+it("cancels an in-flight directory before writing privacy and skips refreshes during the write", async () => {
+  const visibility = vi.fn(async () => ({ version: 1, revision: 1, cards: [] }));
+  const agentAction = visibility as unknown as ConstructorParameters<typeof MatrixHost>[5];
+  const { host, win, pending, reply } = await fixture(async () => {}, agentAction);
+  reply(pending.id);
+  await vi.advanceTimersByTimeAsync(0);
+  const delivery = win.commands.find(command => command.action === "agent-device-send")!;
+  expect(delivery).toBeDefined();
+  expect(visibility).toHaveBeenCalledTimes(2);
+  let finish!: () => void;
+  const persist = vi.fn(() => {
+    expect(win.cancellations).toContain(delivery.id);
+    return new Promise<void>(resolve => { finish = resolve; });
+  });
+  const write = host.changeAgentVisibility(persist);
+  const fence = win.commands.find(command => command.action === "agent-directory-fence")!;
+  expect(fence).toBeDefined();
+  expect(persist).not.toHaveBeenCalled();
+  win.result(fence.id, { snapshot: signedIn });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(persist).toHaveBeenCalledOnce();
+  host.recheckAgentAuthority();
+  await vi.advanceTimersByTimeAsync(150);
+  reply(win.commands.filter(command => command.action === "agent-authority").at(-1)!.id);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(visibility).toHaveBeenCalledTimes(2);
+  finish();
+  await write;
 });

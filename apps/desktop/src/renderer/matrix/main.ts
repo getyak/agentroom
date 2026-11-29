@@ -61,6 +61,7 @@ let authorityEpoch = 0;
 let syncProofBroken = false;
 let agentInboxKey: string | undefined;
 const activeCommands = new Map<string, AbortController>();
+const directoryCommands = new Set<AbortController>();
 
 type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope };
 
@@ -669,6 +670,10 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
   }
   if (command.action === "agent-device-receipt") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentReceipt(command.receipt, signal) };
   if (command.action === "agent-device-send") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentDevice(command.delivery, signal) };
+  if (command.action === "agent-directory-fence") {
+    for (const controller of directoryCommands) controller.abort();
+    return { snapshot: { state, account, rooms: [] } };
+  }
   if (command.action === "agent-device-ack") {
     const delivered = new Set(command.inboxIds);
     saveDeviceInbox(readDeviceInbox().filter(entry => !delivered.has(entry.inboxId)));
@@ -804,10 +809,14 @@ port.onCancel(id => activeCommands.get(id)?.abort());
 port.listen((id, command) => {
   const controller = new AbortController();
   activeCommands.set(id, controller);
+  if (command.action === "agent-device-send" && command.delivery.envelope.kind === "directory") directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"
       : command.action === "register" ? "无法完成注册，请检查服务器设置，或试着用该账号登录"
       : "暂时无法完成 Matrix 操作，请重试" });
-  }).finally(() => activeCommands.delete(id));
+  }).finally(() => {
+    activeCommands.delete(id);
+    directoryCommands.delete(controller);
+  });
 });

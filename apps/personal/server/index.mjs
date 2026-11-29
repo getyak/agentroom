@@ -583,6 +583,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'POST' && (path === '/api/contacts' || (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)$/)))) {
         const contactId = match?.[1], body = await readJSON(request);
         const result = store.idempotent(`contacts:${contactId || 'create'}`, body.clientId, body, () => messenger.saveContact(body, contactId));
+        if (body.federatedVisibility !== undefined) {
+          try { federatedAgentHost?.authorityChanged(); } catch { /* The saved visibility still fences admission and publication. */ }
+        }
         notify(); return json(response, contactId ? 200 : 201, result);
       }
       if (method === 'GET' && path === '/api/agent-onboarding/context') return json(response, 200, onboarding.context());

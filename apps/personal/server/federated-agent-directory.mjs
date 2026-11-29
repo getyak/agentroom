@@ -106,7 +106,7 @@ export class FederatedAgentDirectory {
   candidates() {
     const eligibleAgents = new Map(this.listAgents().filter(eligible).map(agent => [agent.id, agent]));
     return [...eligibleAgents.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, maxAgents).map(agent => ({
-      ...agentSummary(agent), skills: [...skillCatalog(agent)].map(([id, name]) => ({ id, name })),
+      ...agentSummary(agent), visibilityVersion: agent.visibilityVersion, skills: [...skillCatalog(agent)].map(([id, name]) => ({ id, name })),
     }));
   }
 
@@ -146,7 +146,7 @@ export class FederatedAgentDirectory {
         if (skillIds.some(skillId => !catalog.has(skillId))) throw invalidSkill();
         const approvedSkills = skillIds.map(skillId => ({ id: skillId, name: catalog.get(skillId) }));
         const policy = { ...publicationBinding(agent), approvedSkills };
-        const previous = state.publications.find(record => record.agentId === agentId);
+        const previous = state.publications.find(record => record.agentId === agentId && record.policy.visibilityVersion === agent.visibilityVersion);
         return { agentId, publicationId: previous?.publicationId ?? id('pub'),
           publicationVersion: previous ? previous.publicationVersion + Number(canonical(previous.policy) !== canonical(policy)) : 1, policy };
       });
@@ -159,7 +159,13 @@ export class FederatedAgentDirectory {
     if (!friend) throw friendUnverified();
     const state = this.state(friend);
     if (state.previous?.selectionEpoch === state.epochId || state.publications.length) return this.view(scope);
-    return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections });
+    const selected = selections.flatMap(({ agentId, visibilityVersion, skillIds }) => {
+      const agent = this.resolveAgent(agentId);
+      if (!eligible(agent) || agent.id !== agentId || agent.visibilityVersion !== visibilityVersion) return [];
+      const skills = skillCatalog(agent);
+      return [{ agentId, skillIds: skillIds.filter(id => skills.has(id)) }];
+    });
+    return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections: selected });
   }
 
   currentAgent(publication) {

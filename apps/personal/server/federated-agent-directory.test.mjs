@@ -35,6 +35,7 @@ function fixture(t) {
 }
 
 const selection = (agentId, skillIds = []) => ({ agentId, skillIds });
+const invitationSelection = (agentId, visibilityVersion = 1) => ({ ...selection(agentId), visibilityVersion });
 
 test('only explicit eligible choices are published to each verified friend and a restart preserves them', t => {
   const f = fixture(t);
@@ -58,16 +59,29 @@ test('only explicit eligible choices are published to each verified friend and a
 
 test('invitation choices apply once per verified epoch, including after a prior directory tombstone', t => {
   const f = fixture(t);
-  const first = f.directory.applyInvitation(alice, [selection('writer')]);
+  const first = f.directory.applyInvitation(alice, [invitationSelection('writer')]);
   assert.deepEqual(first.cards.map(card => card.agentId), ['writer']);
-  assert.deepEqual(f.directory.applyInvitation(alice, [selection('reader')]), first);
+  assert.deepEqual(f.directory.applyInvitation(alice, [invitationSelection('reader')]), first);
   f.friends.set(alice.roomId, peerProof(alice, { membershipGeneration: 'joined-2', channelGeneration: 'accepted-2' }));
   const tombstone = f.directory.view(alice);
   assert(tombstone.revision > first.revision && !tombstone.cards.length);
-  const second = f.directory.applyInvitation(alice, [selection('reader')]);
+  const second = f.directory.applyInvitation(alice, [invitationSelection('reader')]);
   assert.deepEqual(second.cards.map(card => card.agentId), ['reader']);
   const withdrawn = f.directory.save(alice, { expectedVersion: second.revision, selections: [] });
-  assert.deepEqual(f.directory.applyInvitation(alice, [selection('writer')]), withdrawn);
+  assert.deepEqual(f.directory.applyInvitation(alice, [invitationSelection('writer')]), withdrawn);
+});
+
+test('unconsumed invitations cannot republish an Agent after its owner toggles privacy', t => {
+  const f = fixture(t);
+  const original = invitationSelection('writer');
+  Object.assign(f.agents.get('writer'), { visibility: 'private', visibilityVersion: 2 });
+  f.restart();
+  Object.assign(f.agents.get('writer'), { visibility: 'shared', visibilityVersion: 3 });
+  const snapshot = f.directory.applyInvitation(alice, [original, invitationSelection('reader')]);
+  assert.deepEqual(snapshot.cards.map(card => card.agentId), ['reader']);
+  assert.deepEqual(f.directory.applyInvitation(cory, [selection('writer')]).cards, []);
+  const confirmed = f.directory.save(alice, { expectedVersion: snapshot.revision, selections: [selection('writer')] });
+  assert.deepEqual(confirmed.cards.map(card => card.agentId), ['writer']);
 });
 
 test('a card projects safe appearance and only explicitly approved live skill names', t => {

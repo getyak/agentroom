@@ -118,7 +118,7 @@ export class FederatedAgentUtility {
     const backend = contact?.binding?.localAgentId;
     const base = this.store.get('contact', `agent_${backend}`);
     const profile = base?.profile;
-    if (contact?.kind !== 'agent' || contact.added === false || contact.systemRole || contact.externalGuest || contact.groupLegacy
+    if (contact?.kind !== 'agent' || contact.added === false || contact.systemRole || contact.externalGuest || contact.groupLegacy || contact.federatedVisibility === 'private'
       || contact.binding?.type !== 'local' || !['codex', 'pi'].includes(backend) || !profile || profile.guestCompatible === false) return null;
     let execution;
     try { execution = resolveExecution(profile, contact.configuration || {}); }
@@ -138,7 +138,7 @@ export class FederatedAgentUtility {
     });
     // Candidate eligibility is local and publishes nothing. The directory
     // stores the owner's explicit per-friend role selection separately.
-    return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: 1,
+    return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: contact.federatedVisibilityVersion ?? 1,
       bindingId, bindingVersion, name: contact.name, avatar: contact.avatar, capability: 'conversation',
       availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1 };
   }

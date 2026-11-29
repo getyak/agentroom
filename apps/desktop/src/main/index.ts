@@ -32,14 +32,13 @@ import { DesktopNotifier } from "./notifications";
 import { DesktopStorage } from "./storage";
 import { ConnectorManager, connectorsEnvFromProcess } from "./connectors/manager";
 import { buildDiagnostics, writeDiagnostics } from "./diagnostics";
-import appIcon from "../../resources/icon.png?asset";
 import { FederatedAgentBridgeError, PersonalHost } from "./personal-host";
 import { PersonalServices } from "./personal-services";
 import { LocalLoginHost, localExecutionEnv } from "./local-login";
 import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } from "./workspace-profile";
 import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
-import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, type PersonalCommand } from "../shared/personal-api";
+import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, type PersonalCommand } from "../shared/personal-api";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
@@ -71,6 +70,7 @@ if (process.env.AGENTSTUDIO_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch(
 app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
+const appIcon = join(__dirname, "app-icon.png");
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;
@@ -385,7 +385,13 @@ function registerPersonalIpc() {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace) throw new Error("forbidden");
     await personalStartup;
     if (personalStartupFailed) return { status: 503, body: { error: { code: "native_restore_failed", message: "已保存的个人服务尚未恢复，任务已保留且没有再次发送。请重新启动后台重试。" } } };
-    return personalHost.request(input as Parameters<PersonalHost["request"]>[0]);
+    const request = readPersonalRequest(input);
+    const host = personalHost;
+    if (matrixHost && request.method === "POST" && /^\/api\/contacts\/[A-Za-z0-9_-]+$/.test(request.path) &&
+        request.body && Object.hasOwn(request.body, "federatedVisibility")) {
+      return matrixHost.changeAgentVisibility(() => host.request(request));
+    }
+    return host.request(request);
   });
   ipcMain.handle(PERSONAL_IPC.saveArtifact, (event, id: unknown) => {
     if (!fromPersonal(event) || !personalHost || typeof id !== "string") throw new Error("forbidden");
@@ -613,7 +619,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     app.setAboutPanelOptions({ applicationName: "AgentRoom", applicationVersion: __APP_VERSION__, version: __APP_REVISION__ });
     // Run from source, the app is Electron's own bundle: give it AgentRoom's icon in the Dock.
-    if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(appIcon);
+    if (process.platform === "darwin" && !app.isPackaged && existsSync(appIcon)) app.dock?.setIcon(appIcon);
     const dir = app.getPath("userData");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     if (!personalMode) {

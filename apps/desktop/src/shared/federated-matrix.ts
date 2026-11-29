@@ -1,7 +1,7 @@
 import type { MatrixAgentCommand, MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "./matrix-agent-device";
-import type { FederatedAgentSelection } from "../../../personal/src/federated-agent-contract";
+import type { FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
@@ -32,10 +32,11 @@ export type MatrixRuntimeCommand =
   | { action: "agent-authority" }
   | { action: "agent-device-receipt"; receipt: AgentDeviceReceipt }
   | { action: "agent-device-send"; delivery: AgentDeviceSend }
+  | { action: "agent-directory-fence" }
   | { action: "agent-device-ack"; inboxIds: string[] }
   | { action: "agent-share-draft-ack"; roomId: string; receiptId: string };
 
-export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; selections: FederatedAgentSelection[] };
+export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; selections: FederatedInvitationSelection[] };
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority;
   agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck; shareDrafts?: MatrixShareDraft[]; shareDraft?: MatrixShareDraft };
@@ -97,6 +98,15 @@ function readAgentSelections(value: unknown): FederatedAgentSelection[] {
     const selection = entry as { agentId?: unknown; skillIds?: unknown } | undefined;
     if (!selection || Object.keys(selection).length !== 2 || !Array.isArray(selection.skillIds) || selection.skillIds.length > 20) throw new Error("无效的 Agent 展示选项");
     return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier) };
+  });
+}
+
+function readInvitationSelections(value: unknown): FederatedInvitationSelection[] {
+  if (!Array.isArray(value) || value.length > 30) throw new Error("无效的 Agent 展示选项");
+  return value.map((entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("无效的 Agent 展示选项");
+    const { visibilityVersion, ...selection } = entry as Record<string, unknown>;
+    return { ...readAgentSelections([selection])[0]!, visibilityVersion: revision(visibilityVersion, 1) };
   });
 }
 
@@ -179,7 +189,7 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "accept":
       checkKeys("roomId", "agentSelections", "agentSelectionsEdited");
       if (raw.agentSelectionsEdited !== undefined && (raw.agentSelectionsEdited !== true || raw.agentSelections === undefined)) throw new Error("无效的 Agent 展示选项");
-      return { action, roomId: readRoomId(raw.roomId), ...(raw.agentSelections === undefined ? {} : { agentSelections: readAgentSelections(raw.agentSelections) }),
+      return { action, roomId: readRoomId(raw.roomId), ...(raw.agentSelections === undefined ? {} : { agentSelections: readInvitationSelections(raw.agentSelections) }),
         ...(raw.agentSelectionsEdited === true ? { agentSelectionsEdited: true } : {}) };
     case "verify-start":
     case "verify-setup":

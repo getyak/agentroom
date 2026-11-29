@@ -1,4 +1,4 @@
-import type { AgentCallDuration, FederatedAgentSelection, FederatedRoomAgents } from "./federated-agent-contract";
+import type { AgentCallDuration, FederatedAgentSelection, FederatedInvitationSelection, FederatedRoomAgents } from "./federated-agent-contract";
 
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string }
@@ -15,7 +15,7 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
-  | { action: "accept"; roomId: string; agentSelections?: FederatedAgentSelection[]; agentSelectionsEdited?: boolean }
+  | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
   | { action: "reject" | "leave" | "timeline"; roomId: string }
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }

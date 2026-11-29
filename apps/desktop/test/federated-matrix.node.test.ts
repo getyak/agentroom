@@ -57,9 +57,10 @@ test("ordinary Matrix join and wrong-origin events never activate an AgentRoom c
 });
 
 test("friend acceptance carries local selections without accepting a claimed inviter or sharing receipt", () => {
-  const agentSelections = [{ agentId: "agent_codex", skillIds: [] }];
+  const agentSelections = [{ agentId: "agent_codex", skillIds: [], visibilityVersion: 2 }];
   assert.deepEqual(readMatrixCommand({ action: "accept", roomId, agentSelections }), { action: "accept", roomId, agentSelections });
   assert.deepEqual(readMatrixCommand({ action: "accept", roomId, agentSelections: [] }), { action: "accept", roomId, agentSelections: [] });
+  assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections: [{ agentId: "agent_codex", skillIds: [] }] }));
   assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections, peerMxid: bob }));
   assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections, receiptId: "$stolen" }));
 });
