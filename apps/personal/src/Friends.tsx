@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, Check, Copy, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary } from "./FriendsGroups";
+import { FriendsSignIn } from "./FriendsSignIn";
 import "./friends.css";
 
 type Person = { code: string; name: string };
@@ -12,8 +13,8 @@ type Relationship = {
   source: "code" | "invite";
   version: number;
 };
-type Invitation = { id: string; expiresAt: string; claims: number };
-type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; revision?: number; rooms?: FriendRoomSummary[] };
+type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
+type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean } };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
 type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string };
@@ -68,7 +69,10 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
       const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code });
       if (version === generation.current) setMessages(result.messages);
     } catch (error) {
-      if (version === generation.current) setError(errorText(error));
+      if (version === generation.current) {
+        if (error instanceof RequestError && (error.status === 401 || error.status === 403)) setMessages([]);
+        setError(errorText(error));
+      }
     }
   }, [friend.code]);
 
@@ -114,7 +118,7 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   </section>;
 }
 
-export function Friends({ browser = false, ownerName = "", localCodex = [] }: { browser?: boolean; ownerName?: string; localCodex?: { id: string; name: string }[] }) {
+export function Friends({ browser = false, accountOnly = false, ownerName = "", localCodex = [] }: { browser?: boolean; accountOnly?: boolean; ownerName?: string; localCodex?: { id: string; name: string }[] }) {
   const [state, setState] = useState<FriendsState | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
   const [name, setName] = useState(ownerName);
@@ -130,19 +134,46 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
   const registration = useRef<string>(null);
   const inviteKey = useRef<string>(null);
   const generation = useRef(0);
+  const currentProfile = useRef<string | undefined>(undefined);
+  const latestState = useRef(state);
+  latestState.current = state;
+
+  const applyState = useCallback((next: FriendsState) => {
+    const code = next.profile?.code;
+    if (code !== currentProfile.current) {
+      currentProfile.current = code;
+      setSelected(null);
+      setGroupId(null);
+      setLink(null);
+      setQuery("");
+      setConfirmRemove(null);
+      inviteKey.current = null;
+      setCandidate(current => current?.token ? { person: current.person, token: current.token } : null);
+    }
+    setState(current => ({ ...next, origin: next.origin || current?.origin }));
+  }, []);
+
+  const lockAccount = useCallback(() => {
+    const next = latestState.current;
+    generation.current++;
+    if (next) applyState({
+      ...next, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
+      auth: { required: true, available: next.auth?.available ?? false, signedIn: false },
+    });
+  }, [applyState]);
 
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
       const next = await api<FriendsState>("/friends");
       if (version !== generation.current) return null;
-      setState(next);
+      applyState(next);
       return next;
     } catch (error) {
       if (version === generation.current) setError(errorText(error));
       return null;
     }
-  }, []);
+  }, [applyState]);
 
   useEffect(() => { void refresh(); return () => { generation.current++; }; }, [refresh]);
   const observed = useRef<number | undefined>(undefined);
@@ -150,7 +181,7 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
   const profileCode = state?.profile?.code;
   const supportsWatch = state?.revision !== undefined;
   useEffect(() => {
-    if (!profileCode) return;
+    if (accountOnly || !profileCode) return;
     if (!supportsWatch) {
       const timer = window.setInterval(() => void refresh(), 5000);
       return () => window.clearInterval(timer);
@@ -180,14 +211,19 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
             }
           }
           if (!Number.isSafeInteger(next.revision)) await delay(1500);
-        } catch {
+        } catch (error) {
+          if (!disposed && error instanceof RequestError && error.code === "friend_login_required") {
+            lockAccount();
+            await refresh();
+            return;
+          }
           if (!disposed) await delay(1500);
         }
       }
     };
     void watch();
     return () => { disposed = true; window.clearTimeout(timer); releaseDelay?.(); };
-  }, [browser, profileCode, refresh, supportsWatch]);
+  }, [accountOnly, browser, lockAccount, profileCode, refresh, supportsWatch]);
 
   useEffect(() => {
     if (!browser) return;
@@ -215,9 +251,22 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
     setError("");
     setNotice("");
     try { await work(); }
-    catch (error) { setError(errorText(error)); }
+    catch (error) {
+      if (error instanceof RequestError && error.code === "friend_login_required") {
+        lockAccount();
+        await refresh();
+      }
+      setError(errorText(error));
+    }
     finally { setBusy(false); }
   };
+
+  const updateAccount = (next: FriendsState) => {
+    ++generation.current;
+    applyState(next);
+  };
+
+  const signOut = () => run(async () => updateAccount(await act<FriendsState>("auth-logout")));
 
   const search = async (event: FormEvent) => {
     event.preventDefault();
@@ -244,7 +293,7 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
       registration.current ||= registrationKey(browser);
       const next = await act<FriendsState>("register", { name, clientId: registration.current });
       generation.current++;
-      setState(current => ({ ...next, origin: current?.origin }));
+      applyState(next);
       if (browser) { try { sessionStorage.removeItem("agentroom.friends.registration"); } catch { /* Storage can be disabled. */ } }
     });
   };
@@ -303,22 +352,29 @@ export function Friends({ browser = false, ownerName = "", localCodex = [] }: { 
     {state?.enabled === false && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
     {state?.enabled && !state.profile && <>
       {candidate && <p className="friends-invite-preview" data-testid="friends-invite-preview"><strong>{candidate.person.name}</strong> 邀请你在 AgentRoom 加好友。</p>}
-      <form className="friends-card" onSubmit={register}>
-        <label className="friends-field">你的显示名称<input value={name} maxLength={64} required onChange={event => setName(event.target.value)} data-testid="friends-name" /></label>
-        <button type="submit" className="friends-button primary" disabled={busy || !name.trim()} data-testid="friends-register"><UserPlus size={16} />创建好友名片</button>
-      </form>
+      {state.auth?.required ? <FriendsSignIn<FriendsState> available={state.auth.available} ownerName={ownerName} onSignedIn={updateAccount} /> :
+        accountOnly ? <p className="friends-muted">当前好友服务尚未开通账号登录。</p> :
+        <form className="friends-card" onSubmit={register}>
+          <label className="friends-field">你的显示名称<input value={name} maxLength={64} required onChange={event => setName(event.target.value)} data-testid="friends-name" /></label>
+          <button type="submit" className="friends-button primary" disabled={busy || !name.trim()} data-testid="friends-register"><UserPlus size={16} />创建好友名片</button>
+        </form>}
     </>}
-    {state?.profile && (groupId ?
-      <FriendRoom key={groupId} groupId={groupId} revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} localCodex={localCodex}
+    {accountOnly && state?.profile && (state.auth?.signedIn ?
+      <section className="friends-card" data-testid="friends-account-signed-in"><strong>{state.profile.name}</strong><small>已登录 · {state.profile.code}</small>
+        <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button></section> :
+      <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
+    {!accountOnly && state?.profile && (groupId ?
+      <FriendRoom key={`${state.profile.code}:${groupId}`} groupId={groupId} revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} localCodex={localCodex}
         back={() => setGroupId(null)} refreshState={refresh} />
-      : selectedFriend ? <FriendChat key={selectedFriend.person.code} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
+      : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
       <section className="friends-card" aria-label="我的好友名片">
         <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>
         <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} />
         {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
         {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
         <div className="friends-actions">
-          {state.invitation && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
+          {browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
+          {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
           <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : "生成邀请链接"}</button>
           {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
         </div>

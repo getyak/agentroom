@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Plus, Send, Users } from "lucide-react";
-import { api, key } from "./api";
+import { api, key, RequestError } from "./api";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
@@ -83,7 +83,12 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
     try {
       const room = await friendAction<RoomDetail>("group-view", { groupId });
       if (turn === epoch.current) setView(room);
-    } catch (error) { if (turn === epoch.current) setError(friendError(error)); }
+    } catch (error) {
+      if (turn === epoch.current) {
+        if (error instanceof RequestError && (error.status === 401 || error.status === 403)) setView(null);
+        setError(friendError(error));
+      }
+    }
   }, [groupId]);
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);

@@ -1,0 +1,231 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { request } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { FriendsClient } from './friends-client.mjs';
+import { openFriendsService } from './friends-service.mjs';
+import { PersonalStore } from './store.mjs';
+
+async function fixture(t, legacy = false) {
+  const root = await mkdtemp(join(tmpdir(), 'agentroom-friends-account-'));
+  const dataDir = join(root, 'friends');
+  const outbox = new Map();
+  const sendCode = async (email, code) => { outbox.set(email, code); };
+  let clock = Date.now();
+  let service = await openFriendsService({ dataDir, clock: () => clock, ...(legacy ? {} : { sendCode }) });
+  const stores = [];
+  t.after(async () => {
+    for (const store of stores) store.close();
+    await service.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  const raw = async (action, fields = {}, auth = {}) => {
+    const response = await fetch(service.origin + '/api/friends', {
+      ...(action && { method: 'POST', body: JSON.stringify({ action, ...fields }) }),
+      headers: { Origin: service.origin, 'Content-Type': 'application/json', ...auth },
+    });
+    return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
+  };
+  return {
+    raw, outbox, get origin() { return service.origin; }, advance: ms => { clock += ms; },
+    async restart(enableLogin) {
+      const { port } = service;
+      await service.close();
+      service = await openFriendsService({ dataDir, port, clock: () => clock, ...(enableLogin ? { sendCode } : {}) });
+    },
+    desktop() {
+      const store = new PersonalStore(join(root, randomUUID()));
+      stores.push(store);
+      return { store, client: () => new FriendsClient(store, { origin: service.origin }) };
+    },
+  };
+}
+
+async function login(client, outbox, email, name = '新账号') {
+  const started = await client.act({ action: 'auth-start', email });
+  assert.ok(started.challengeId);
+  const state = await client.act({ action: 'auth-verify', challengeId: started.challengeId, code: outbox.get(email.toLowerCase()), name });
+  assert.equal(state.auth.signedIn, true);
+  assert.ok(!JSON.stringify(state).includes('sessionToken'));
+  return state;
+}
+
+test('verified browser and desktop sessions recover the same friend code, requests and messages', async t => {
+  const f = await fixture(t, true);
+  const a = f.desktop(), b = f.desktop();
+  const aLegacy = await a.client().act({ action: 'register', clientId: randomUUID(), name: '原来的 A' });
+  const bLegacy = await b.client().act({ action: 'register', clientId: randomUUID(), name: '原来的 B' });
+  const pending = await a.client().act({ action: 'request', code: bLegacy.profile.code, version: 0 });
+  await b.client().act({ action: 'respond', code: aLegacy.profile.code, version: pending.relationship.version, decision: 'accept' });
+  await a.client().act({ action: 'send', code: bLegacy.profile.code, text: '现有聊天', clientId: randomUUID() });
+
+  const { room } = await a.client().act({ action: 'group-create', title: '旧群', people: [bLegacy.profile.code], clientId: randomUUID() });
+  await b.client().act({ action: 'group-answer', groupId: room.id, decision: 'join' });
+  const agentId = randomUUID();
+  await a.client().act({ action: 'group-agent-add', groupId: room.id, agentId, name: '现有 Codex' });
+  await b.client().act({ action: 'group-send', groupId: room.id, targetAgentId: agentId, text: '现有任务', clientId: randomUUID() });
+
+  await f.restart(true);
+  const signedOut = await a.client().state().catch(error => {
+    // An idle fetch socket from the previous listener may close during restart.
+    if (error.code !== 'friends_unreachable') throw error;
+    return a.client().state();
+  });
+  assert.deepEqual(signedOut.auth, { required: true, available: true, signedIn: false });
+  assert.equal(signedOut.profile, null);
+  await assert.rejects(a.client().act({ action: 'messages', code: bLegacy.profile.code }), { code: 'friend_login_required' });
+  const linked = await login(a.client(), f.outbox, 'Person-A@example.test');
+  assert.deepEqual(linked.profile, aLegacy.profile);
+  assert.equal((await a.client().state()).relationships[0].state, 'accepted');
+  assert.equal((await a.client().act({ action: 'group-work' })).jobs[0].agentId, agentId);
+
+  f.advance(60_001);
+  const started = await f.raw('auth-start', { email: 'person-a@example.test' });
+  const verified = await f.raw('auth-verify', { challengeId: started.body.challengeId, code: f.outbox.get('person-a@example.test') });
+  assert.equal(verified.status, 200);
+  assert.match(verified.cookie, /HttpOnly; SameSite=Strict/);
+  assert.equal(verified.body.sessionToken, undefined);
+  assert.deepEqual(verified.body.profile, aLegacy.profile);
+  const browser = { Cookie: verified.cookie.split(';')[0] };
+  assert.equal((await f.raw('messages', { code: bLegacy.profile.code }, browser)).body.messages[0].text, '现有聊天');
+  const credential = browser.Cookie.split('=')[1];
+  assert.equal((await f.raw('group-work', {}, { Authorization: 'Bearer ' + credential })).status, 401);
+
+  await a.client().act({ action: 'auth-logout' });
+  assert.equal((await a.client().state()).profile, null);
+  assert.equal((await f.raw(undefined, {}, browser)).body.profile.code, aLegacy.profile.code);
+  const loggedOut = await f.raw('auth-logout', {}, browser);
+  assert.match(loggedOut.cookie, /Max-Age=0/);
+  assert.equal((await f.raw('messages', { code: bLegacy.profile.code }, browser)).status, 401);
+});
+
+test('verification codes are bound to the requesting login and expire or stop after repeated failures', async t => {
+  const f = await fixture(t);
+  const a = { Authorization: 'Bearer ' + randomBytes(32).toString('base64url') };
+  const b = { Authorization: 'Bearer ' + randomBytes(32).toString('base64url') };
+  const email = 'verify@example.test';
+  const start = () => f.raw('auth-start', { email }, a);
+  const initial = await start();
+  assert.equal(initial.status, 200);
+  assert.equal((await start()).status, 429);
+  const code = f.outbox.get(email);
+  const claim = { challengeId: initial.body.challengeId, code, name: '验证账号' };
+  assert.equal((await f.raw('auth-verify', claim, b)).status, 422);
+  const guess = code === '000000' ? '111111' : '000000';
+  for (let attempt = 0; attempt < 5; attempt++) {
+    assert.equal((await f.raw('auth-verify', { ...claim, code: guess }, a)).status, 422);
+  }
+  assert.equal((await f.raw('auth-verify', claim, a)).status, 422);
+  f.advance(60_001);
+  const next = await start();
+  const recovery = { challengeId: next.body.challengeId, code: f.outbox.get(email) };
+  f.advance(600_001);
+  assert.equal((await f.raw('auth-verify', recovery, a)).status, 422);
+  assert.equal((await f.raw('register', { name: '绕过登录', clientId: randomUUID() }, a)).status, 401);
+});
+
+test('two desktop sessions on the same account cannot claim or remove each other’s Codex', async t => {
+  const f = await fixture(t);
+  const a = f.desktop().client(), otherMac = f.desktop().client(), b = f.desktop().client();
+  const aState = await login(a, f.outbox, 'alice@example.test', 'Alice');
+  const bState = await login(b, f.outbox, 'bob@example.test', 'Bob');
+  f.advance(60_001);
+  assert.deepEqual((await login(otherMac, f.outbox, 'alice@example.test')).profile, aState.profile);
+  const pending = await a.act({ action: 'request', code: bState.profile.code, version: 0 });
+  await b.act({ action: 'respond', code: aState.profile.code, version: pending.relationship.version, decision: 'accept' });
+  const { room } = await a.act({ action: 'group-create', title: '两台设备', people: [bState.profile.code], clientId: randomUUID() });
+  await b.act({ action: 'group-answer', groupId: room.id, decision: 'join' });
+  const agentId = randomUUID();
+  await a.act({ action: 'group-agent-add', groupId: room.id, agentId, name: 'Alice 的 Codex' });
+  await b.act({ action: 'group-send', groupId: room.id, targetAgentId: agentId, text: '你好', clientId: randomUUID() });
+  assert.equal((await otherMac.act({ action: 'group-work' })).jobs.length, 0);
+  const [job] = (await a.act({ action: 'group-work' })).jobs;
+  const claim = randomBytes(32).toString('base64url');
+  await assert.rejects(otherMac.act({ action: 'group-claim', jobId: job.id, claim }), { status: 403 });
+  await assert.rejects(otherMac.act({ action: 'group-agent-remove', groupId: room.id, agentId }), { status: 403 });
+  assert.equal((await a.act({ action: 'group-claim', jobId: job.id, claim })).context.request, '你好');
+});
+
+test('turning off mail delivery keeps existing sessions and the sign-in requirement', async t => {
+  const f = await fixture(t);
+  const a = f.desktop();
+  const original = await login(a.client(), f.outbox, 'test@example.test');
+  await f.restart(false);
+  const state = await a.client().state().catch(error => {
+    if (error.code !== 'friends_unreachable') throw error;
+    return a.client().state();
+  });
+  assert.deepEqual(state.auth, { required: true, available: false, signedIn: true });
+  assert.deepEqual(state.profile, original.profile);
+  assert.equal((await f.raw('auth-start', { email: 'test@example.test' })).status, 503);
+  assert.equal((await f.raw('register', { name: '不同账号', clientId: randomUUID() })).status, 401);
+});
+
+test('signing into a different existing account preserves a browser’s unlinked card until it can be verified', async t => {
+  const f = await fixture(t, true);
+  const owner = f.desktop().client();
+  const primary = await owner.act({ action: 'register', name: '桌面名片', clientId: randomUUID() });
+  const oldBrowser = await f.raw('register', { name: '网页旧名片', clientId: randomUUID() });
+  const legacyCookie = oldBrowser.cookie.split(';')[0];
+  const legacy = { Cookie: legacyCookie };
+  await f.restart(true);
+  await login(owner, f.outbox, 'owner@example.test');
+  f.advance(60_001);
+
+  const challenge = await f.raw('auth-start', { email: 'owner@example.test' }, legacy);
+  const verify = { challengeId: challenge.body.challengeId, code: f.outbox.get('owner@example.test') };
+  const conflict = await f.raw('auth-verify', verify, legacy);
+  assert.equal(conflict.body.error.code, 'friend_login_link_conflict');
+  const loginResult = await f.raw('auth-verify', { ...verify, useExisting: true }, legacy);
+  assert.deepEqual(loginResult.body.profile, primary.profile);
+  const signedIn = { Cookie: legacyCookie + '; ' + loginResult.cookie.split(';')[0] };
+  assert.match((await f.raw('auth-logout', {}, signedIn)).cookie, /^agentroom_account=;/);
+
+  const second = await f.raw('auth-start', { email: 'browser@example.test' }, legacy);
+  const recovered = await f.raw('auth-verify', { challengeId: second.body.challengeId, code: f.outbox.get('browser@example.test') }, legacy);
+  assert.deepEqual(recovered.body.profile, oldBrowser.body.profile);
+});
+
+test('a POST waiting for its body must authenticate after logout', async t => {
+  const f = await fixture(t);
+  const bootstrap = { Authorization: 'Bearer ' + randomBytes(32).toString('base64url') };
+  const email = 'slow-request@example.test';
+  const started = await f.raw('auth-start', { email }, bootstrap);
+  const verified = await f.raw('auth-verify', { challengeId: started.body.challengeId, code: f.outbox.get(email) }, bootstrap);
+  const session = { Authorization: 'Bearer ' + verified.body.sessionToken };
+  let pendingRequest;
+  const result = new Promise((resolve, reject) => {
+    pendingRequest = request(f.origin + '/api/friends', {
+      method: 'POST', headers: { ...session, 'Content-Type': 'application/json' },
+    }, response => { response.resume(); resolve(response.statusCode); });
+    pendingRequest.once('error', reject);
+  });
+  try {
+    pendingRequest.write('{"action":');
+    assert.equal((await f.raw('auth-logout', {}, session)).status, 200);
+    pendingRequest.end('"group-work"}');
+    assert.equal(await result, 401);
+  } finally { pendingRequest.destroy(); }
+});
+
+test('a verified source Mac can recover legacy ownership if the first login response was lost', async t => {
+  const f = await fixture(t, true);
+  const device = { Authorization: 'Bearer ' + randomBytes(32).toString('base64url') };
+  const original = await f.raw('register', { name: '源设备旧账号', clientId: randomUUID() }, device);
+  await f.restart(true);
+  const email = 'recovered@example.test';
+  const verifyEmail = async () => {
+    const started = await f.raw('auth-start', { email }, device);
+    return f.raw('auth-verify', { challengeId: started.body.challengeId, code: f.outbox.get(email) }, device);
+  };
+  const first = await verifyEmail();
+  assert.deepEqual(first.body.profile, original.body.profile);
+  assert.equal(first.body.legacyLinked, true);
+  f.advance(60_001);
+  const retry = await verifyEmail();
+  assert.deepEqual(retry.body.profile, original.body.profile);
+  assert.equal(retry.body.legacyLinked, true);
+});

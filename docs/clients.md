@@ -491,3 +491,7 @@ The personal conversation timeline exposes `im-acp-permission-denied` when an AC
 Contact execution details open with `im-execution-toggle` and use `im-context-dispatch`: first/bootstrap, delta or rebuilt context, sent/retained message counts, UTF-8 prompt bytes, receipt state and a human-readable rebuild reason. Unsupported adapters show the existing full-context compatibility mode. No session path, handle, tool token or private transcript appears here. Unknown Pi sessions offer “核查原任务” through the existing reconcile action, unless process stop remains unconfirmed; this reads the original receipt without resubmission.
 
 GET-572: `roomie-proactive` controls consented model observation separately from `roomie-monitor`. `roomie-observation-status`, `roomie-observation-cancel` and `roomie-observation-reconcile` expose its lifecycle. Advice in the ordinary timeline has `roomie-advice-sources` (sampled time) and `roomie-advice-source` (open source group). The observer never creates a synthetic owner message.
+
+## 好友账号
+
+桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。已登录账号在设置页显示 `friends-account-signed-in`，退出按钮使用 `friends-account-logout`。

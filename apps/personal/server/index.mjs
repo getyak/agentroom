@@ -131,7 +131,7 @@ export async function createPersonalServer(options = {}) {
   catch { build.uiEntrySha256 = null; }
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
@@ -338,7 +338,9 @@ export async function createPersonalServer(options = {}) {
           const body = await readJSON(request);
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
-          return json(response, 200, await friends.act(body));
+          const result = await friends.act(body);
+          if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
+          return json(response, 200, result);
         }
       }
       if (path === '/api/friends/watch' && method === 'POST') {

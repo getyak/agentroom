@@ -1,0 +1,144 @@
+import { createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto';
+import { APIError, digest } from './store.mjs';
+
+const minute = 60_000;
+const codeLifetime = 10 * minute;
+export const sessionSeconds = 30 * 24 * 60 * 60;
+const codePattern = /^\d{6}$/;
+const secretPattern = /^[A-Za-z0-9_-]{43}$/;
+const emailPattern = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
+const randomToken = () => randomBytes(32).toString('base64url');
+const invalidCode = () => new APIError(422, 'friend_login_invalid_code', '验证码无效或已过期');
+const slowDown = () => new APIError(429, 'friend_login_rate_limited', '验证码请求过于频繁，请稍后再试');
+const mailUnavailable = () => new APIError(503, 'friend_login_unavailable', '暂时无法发送验证码，请稍后再试');
+
+export class FriendsAccounts {
+  constructor(directory, sendCode) {
+    this.directory = directory;
+    this.db = directory.db;
+    this.sendCode = sendCode;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS friend_accounts (
+        email_key TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE REFERENCES people(code), legacy_device_hash TEXT
+      );
+      CREATE TABLE IF NOT EXISTS friend_login_challenges (
+        id TEXT PRIMARY KEY, email_key TEXT NOT NULL, proof TEXT NOT NULL, mac TEXT NOT NULL,
+        created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS friend_login_by_email ON friend_login_challenges(email_key,created_at);
+      CREATE INDEX IF NOT EXISTS friend_login_by_time ON friend_login_challenges(created_at);
+      CREATE TABLE IF NOT EXISTS friend_login_sessions (
+        token_hash TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES people(code),
+        browser INTEGER NOT NULL, device_key TEXT NOT NULL, expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS friend_login_sessions_expires ON friend_login_sessions(expires_at);
+    `);
+    if (!this.db.prepare('PRAGMA table_info(friend_accounts)').all().some(column => column.name === 'legacy_device_hash')) {
+      this.db.exec('ALTER TABLE friend_accounts ADD COLUMN legacy_device_hash TEXT');
+    }
+    if (sendCode) this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('account_login', 'required')").run();
+    this.required = Boolean(this.db.prepare("SELECT 1 FROM settings WHERE key='account_login'").get());
+  }
+
+  state(session) {
+    return { required: this.required, available: Boolean(this.sendCode), signedIn: Boolean(session) };
+  }
+
+  mac(kind, ...values) {
+    return createHmac('sha256', this.directory.browserKey).update(JSON.stringify([kind, ...values])).digest('hex');
+  }
+
+  proof(identity) {
+    return this.mac('proof', identity.browser, identity.token);
+  }
+
+  async start(value, identity) {
+    if (!this.sendCode) throw mailUnavailable();
+    const email = typeof value === 'string' && value.length <= 254 ? value.trim().toLowerCase() : '';
+    if (!emailPattern.test(email) || email.split('@')[0].split('.').some(part => !part)) {
+      throw new APIError(400, 'friend_login_invalid_email', '请填写有效的邮箱地址');
+    }
+    const emailKey = this.mac('email', email);
+    const challengeId = randomToken();
+    const code = String(randomInt(1_000_000)).padStart(6, '0');
+    const now = this.directory.clock();
+    const proof = this.proof(identity);
+    this.directory.transaction(() => {
+      this.db.prepare('DELETE FROM friend_login_challenges WHERE created_at<=?').run(now - 60 * minute);
+      this.db.prepare('DELETE FROM friend_login_sessions WHERE expires_at<=?').run(now);
+      const recent = this.db.prepare('SELECT COUNT(*) AS n, MAX(created_at) AS latest FROM friend_login_challenges WHERE email_key=?').get(emailKey);
+      if (recent.n >= 5 || (recent.latest !== null && recent.latest > now - minute)) throw slowDown();
+      this.db.prepare('INSERT INTO friend_login_challenges(id,email_key,proof,mac,created_at) VALUES (?,?,?,?,?)')
+        .run(challengeId, emailKey, proof, this.mac('otp', challengeId, code), now);
+    });
+    try { await this.sendCode(email, code, challengeId); }
+    catch { throw mailUnavailable(); }
+    this.db.prepare('UPDATE friend_login_challenges SET sent=1 WHERE id=?').run(challengeId);
+    return { challengeId };
+  }
+
+  verify(input, identity) {
+    const { challengeId, code, useExisting } = input;
+    if (useExisting !== undefined && useExisting !== true) throw new APIError(400, 'invalid_input', '请检查填写的内容');
+    if (typeof challengeId !== 'string' || !secretPattern.test(challengeId) || typeof code !== 'string' || !codePattern.test(code)) throw invalidCode();
+    const now = this.directory.clock();
+    const result = this.directory.transaction(() => {
+      const challenge = this.db.prepare('SELECT * FROM friend_login_challenges WHERE id=? AND sent=1').get(challengeId);
+      if (!challenge || challenge.proof !== this.proof(identity) || challenge.attempts >= 5 || challenge.created_at + codeLifetime <= now) return null;
+      if (!timingSafeEqual(Buffer.from(challenge.mac, 'hex'), Buffer.from(this.mac('otp', challengeId, code), 'hex'))) {
+        this.db.prepare('UPDATE friend_login_challenges SET attempts=attempts+1 WHERE id=?').run(challengeId);
+        return null;
+      }
+      const legacy = this.directory.account(identity.token);
+      const existing = this.db.prepare('SELECT code,legacy_device_hash FROM friend_accounts WHERE email_key=?').get(challenge.email_key);
+      if (legacy && existing && legacy.code !== existing.code && !useExisting) return { conflict: true };
+      this.db.prepare('UPDATE friend_login_challenges SET sent=0 WHERE id=?').run(challengeId);
+      const device = identity.token ? digest(identity.token) : null;
+      const legacyDevice = existing?.legacy_device_hash || (!existing && legacy ? device : null);
+      const legacyLinked = Boolean(device && legacyDevice === device);
+      const profile = existing ? this.directory.person(existing.code) : legacy || this.directory.createPerson(input.name ?? 'AgentRoom 用户', randomToken());
+      if (!existing) {
+        this.db.prepare('INSERT INTO friend_accounts VALUES (?,?,?)').run(challenge.email_key, profile.code, legacyDevice);
+        if (legacy) this.directory.claimLegacy(legacy.code, identity.token);
+      }
+      const token = randomToken();
+      this.db.prepare('INSERT INTO friend_login_sessions VALUES (?,?,?,?,?)')
+        .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000);
+      return { profile, token, legacyLinked };
+    });
+    if (!result) throw invalidCode();
+    if (result.conflict) throw new APIError(409, 'friend_login_link_conflict', '这个邮箱已有好友名片。你可以登录该账号，或更换邮箱来绑定这台设备的旧名片。');
+    return result;
+  }
+
+  session(identity) {
+    return identity.token && this.db.prepare(`
+      SELECT p.code,p.name,s.device_key AS device FROM friend_login_sessions s JOIN people p ON p.code=s.code
+      WHERE s.token_hash=? AND s.browser=? AND s.expires_at>?
+    `).get(digest(identity.token), Number(identity.browser), this.directory.clock());
+  }
+
+  logout(identity) {
+    if (identity.token) this.db.prepare('DELETE FROM friend_login_sessions WHERE token_hash=? AND browser=?')
+      .run(digest(identity.token), Number(identity.browser));
+  }
+}
+
+export function friendsMailFromEnv(env) {
+  const key = env.AGENTROOM_FRIENDS_RESEND_API_KEY;
+  const from = env.AGENTROOM_FRIENDS_MAIL_FROM;
+  if (!key && !from) return undefined;
+  if (!key || !from) throw new Error('Friends account email requires a sending key and verified sender');
+  return async (email, code, challengeId) => {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5500),
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json', 'Idempotency-Key': challengeId },
+      body: JSON.stringify({
+        from, to: [email], subject: 'AgentRoom 登录验证码',
+        text: `你的 AgentRoom 登录验证码为 ${code}，10 分钟内有效。如果你没有申请登录，可以忽略这封邮件。`,
+      }),
+    });
+    await response.body?.cancel();
+    if (!response.ok) throw mailUnavailable();
+  };
+}

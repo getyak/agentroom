@@ -1,10 +1,12 @@
 # 好友
 
-桌面「联系人 → 好友」和「添加联系人 → 加好友」打开同一列表。创建名片后，可以复制自己的好友码，也可以输入朋友的完整好友码查找并发送申请。同名的人有不同的好友码。接收者可以接受或拒绝，申请人可以撤回。双方成为好友后可在这里发文字私信，界面显示最近 100 条。移除好友会停止双方的读取和发送。
+桌面「设置 → 账号」登录 AgentRoom。「联系人 → 好友」和「添加联系人 → 加好友」共用这个登录态。未登录时进入好友面板，也可从这里完成邮箱验证码登录。首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
 
-分享邀请链接时，朋友可以直接在浏览器填昵称、创建名片并发送申请。申请会显示「通过你的邀请链接」。一条链接可分享给多人，7 天内最多接收 20 份新申请。更换或撤销会使前一链接失效，已提交的申请保留。同一链接也可粘贴到桌面的搜索框。已有群聊的免注册邀请继续在群设置中管理。
+可以复制自己的好友码，也可以输入朋友的完整好友码查找并发送申请。同名的人有不同的好友码。接收者可以接受或拒绝，申请人可以撤回。双方成为好友后可在这里发文字私信，界面显示最近 100 条。移除好友会停止双方读取和发送私信。
 
-桌面名片保存在当前工作区所使用的好友服务上，登录凭据保存在本机 vault。浏览器名片使用同源会话 Cookie。当前没有在桌面和浏览器之间迁移名片或恢复已丢失凭据的流程。好友服务存储名片、好友关系和私信，私信没有端到端加密。建立好友关系不会开放群、历史工作区、Agent 或工具权限。
+分享邀请链接时，朋友可以在浏览器登录后提交申请。申请会显示「通过你的邀请链接」。一条链接可分享给多人，7 天内最多接收 20 份新申请。更换或撤销会使前一链接失效，已提交的申请保留。同一链接也可粘贴到桌面的搜索框。已有群聊的免注册邀请继续在群设置中管理。
+
+桌面登录会话保存在本机加密 vault，浏览器使用同源凭据 Cookie。退出登录只撤销当前登录会话。同一个账号在不同设备上保有独立会话。本机资料与 Codex 登录属于各自的工作区和设备。好友服务存储名片、关系和明文消息。建立好友关系不会共享群、历史工作区、Agent 或工具权限。
 
 ## 启动服务
 
@@ -19,15 +21,20 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 默认端口为 18753，可用 `AGENTROOM_FRIENDS_PORT` 修改。默认静态目录为个人 Web 构建的 `apps/personal/dist`，可用 `AGENTROOM_FRIENDS_STATIC_DIR` 覆盖。默认数据库位置为仓库的 `.local/friends`，长期部署应设独立持久目录并备份 SQLite。只在回环端口由受控反向代理接入且该代理会覆盖访客 IP 头时设置 `AGENTROOM_FRIENDS_TRUST_PROXY=1`。默认读取 `X-Real-IP`。由 Cloudflare Tunnel 直接接入时，可以设置 `AGENTROOM_FRIENDS_PROXY_IP_HEADER=cf-connecting-ip`。
 
+正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务未配置邮件时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
+
 用相同的 `AGENTROOM_FRIENDS_URL` 启动桌面开发版、辅助 Web 服务，或在桌面构建时将其写入应用。未配置服务的工作区依旧可正常使用其他功能。本机开发可以在两边使用 `http://127.0.0.1:18753`。
 
 ## 接口
 
-独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。未配置或未创建名片时，界面可根据 `enabled` 和 `profile` 显示相应状态。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
+独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
 
 | POST action | 参数 |
 | --- | --- |
-| `register` | `name, clientId` |
+| `auth-start` | `email`，返回 `challengeId` |
+| `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话 |
+| `auth-logout` | 撤销当前会话 |
+| `register` | `name, clientId`，仅用于未启用账号登录的旧服务 |
 | `lookup` | `code` |
 | `request` | `code, version` |
 | `respond` | `code, version, decision`，决定可为 `accept`、`decline`、`withdraw`、`remove` |
@@ -46,6 +53,6 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。好友保持自己的本机联系人和 Codex 登录。创建或添加本机 Codex 联系人后，打开好友群的成员栏，从「添加我的 Codex」选择联系人并明确同意。加入操作只公开选用的显示名称，并允许该群的好友点名调用。浏览器可以入群、收发明文和点名已授权的 Agent；授权本机 Codex 须在其来源 Mac 上完成。
 
-使用「发送给」点名 Agent。任务由该 Agent 的来源 Mac 领取并运行；服务器同步文字、状态和回复。来源 Mac 离线时任务短暂排队，未完成的领取不自动重复执行。隔离执行沿用现有访客所需的 Codex 0.163.0、OpenAI 默认传输及当前 Mac 文件认证，传入本群有权看到的有限文字。停止共享或退出在本机撤销并中止进行中的群 Agent，服务端也停止接收该授权的新任务和未发布的结果。普通群文字无需本机 Codex 在线。
+使用「发送给」点名 Agent。同一账号可在多台设备登录，任务仍由授权该 Agent 的来源 Mac 领取并运行；服务器同步文字、状态和回复。来源 Mac 离线时任务短暂排队，未完成的领取不自动重复执行。隔离执行沿用现有访客所需的 Codex 0.163.0、OpenAI 默认传输及当前 Mac 文件认证，传入本群有权看到的有限文字。停止共享或退出在本机撤销并中止进行中的群 Agent，服务端也停止接收该授权的新任务和未发布的结果。普通群文字无需本机 Codex 在线。
 
 `GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?}`。本地授权只通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 进入实际联系人和隔离执行器；桌面页面不能直接领取或伪造 Agent 的运行结果。
