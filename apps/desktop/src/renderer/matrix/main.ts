@@ -12,6 +12,7 @@ import {
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
+import { readEncryptedMatrixMessages, sendMatrixText } from "./messages";
 
 interface RuntimePort {
   listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
@@ -545,14 +546,7 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
 function timeline(roomId: string): MatrixMessage[] {
   const room = client?.getRoom(roomId);
   if (!room || !roomSummary(room)?.encrypted || room.getMyMembership() !== KnownMembership.Join) return [];
-  return room.getLiveTimeline().getEvents().flatMap<MatrixMessage>(event => {
-    const id = event.getId(), sender = event.getSender();
-    if (!id || !sender || event.isRedacted() || event.getWireType() !== EventType.RoomMessageEncrypted) return [];
-    if (event.isDecryptionFailure()) return [{ id, sender, sentAt: event.getTs(), text: null }];
-    const content = event.getContent();
-    if (event.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || typeof content.body !== "string") return [];
-    return [{ id, sender, sentAt: event.getTs(), text: content.body.slice(0, 32768) }];
-  }).slice(-100);
+  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents());
 }
 
 function requireRoom(roomId: string): Room {
@@ -856,10 +850,11 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       break;
     }
     case "send": {
-      const room = roomSummary(requireRoom(command.roomId));
-      if (!room || !canSendMatrixText(room)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
-      await client.sendMessage(room.id, { msgtype: MsgType.Text, body: command.text }, command.transactionId);
-      return { snapshot: snapshot(room.id, true) };
+      const room = requireRoom(command.roomId);
+      const summary = roomSummary(room);
+      if (!summary || !canSendMatrixText(summary)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
+      await sendMatrixText(client, room, command.text, command.transactionId);
+      return { snapshot: snapshot(room.roomId, true) };
     }
     case "timeline":
       return { snapshot: snapshot(command.roomId, true), shareDraft: shareDraft(command.roomId) };
