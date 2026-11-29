@@ -1,20 +1,64 @@
 // Copied beside the backend ESM modules. No browser sessions or
 // renderer-provided paths are read here; only the owning main process configures it.
 import { createPersonalServer } from './index.mjs';
+import { FederatedAgentUtility } from './federated-agent-utility.mjs';
+import { APIError } from './store.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { resolve } from 'node:path';
+import { randomUUID } from 'node:crypto';
 
-let application, ownerId, starting = false, closing = false;
+let application, federated, ownerId, starting = false, closing = false;
 const send = (message) => process.parentPort?.postMessage({ ...message, ownerId });
+const pendingReceipts = new Map();
+const requestIdentifier = value => typeof value === 'string' && /^[a-f0-9-]{36}$/.test(value);
+
+function publishFederatedReceipt(payload, signal) {
+  if (closing || signal?.aborted) return Promise.reject(new Error('Federated publisher stopped'));
+  const { signal: _signal, ...receipt } = payload;
+  const requestId = randomUUID();
+  return new Promise((resolveReceipt, reject) => {
+    const finish = ack => {
+      clearTimeout(timer); signal?.removeEventListener('abort', stop); pendingReceipts.delete(requestId);
+      if (ack?.transactionId === receipt.transactionId && typeof ack.eventId === 'string' && ack.eventId.startsWith('$')) resolveReceipt(ack);
+      else reject(new Error('Federated publication not confirmed'));
+    };
+    const stop = () => {
+      try { send({ type: 'federated-agent-receipt-cancel', requestId }); }
+      catch { /* The parent may already be gone. */ }
+      finally { finish(); }
+    };
+    const timer = setTimeout(stop, 18_000);
+    timer.unref();
+    signal?.addEventListener('abort', stop, { once: true });
+    pendingReceipts.set(requestId, { finish, stop });
+    try { send({ type: 'federated-agent-receipt', requestId, receipt }); }
+    catch { stop(); }
+  });
+}
 
 async function close() {
   if (closing) return;
   closing = true;
+  for (const pending of pendingReceipts.values()) pending.stop();
   if (starting && !application) return;
   await application?.close(); send({ type: 'stopped' }); process.exit(0);
 }
 
 process.parentPort.on('message', async ({ data }) => {
+  if (data?.type === 'federated-agent-receipt-ack' && data.ownerId === ownerId && requestIdentifier(data.requestId)) {
+    pendingReceipts.get(data.requestId)?.finish(data.ack);
+    return;
+  }
+  if (data?.type === 'federated-agent-command' && application && federated && data.ownerId === ownerId && requestIdentifier(data.requestId) && !closing) {
+    try {
+      const result = await federated.command(data.command);
+      send({ type: 'federated-agent-reply', requestId: data.requestId, result });
+    } catch (error) {
+      const safe = error instanceof APIError ? { status: error.status, code: error.code } : { status: 503, code: 'federated_agent_unavailable' };
+      send({ type: 'federated-agent-reply', requestId: data.requestId, error: safe });
+    }
+    return;
+  }
   if (data?.type === 'artifact-preview-result' && application && !closing) {
     try { application.creation.runtime.recordPreviewCheck(data.workId, data.revisionId, data.checks); } catch { /* An old check cannot complete a changed work. */ }
     return;
@@ -41,10 +85,13 @@ process.parentPort.on('message', async ({ data }) => {
   try {
     const probe = new DatabaseSync(':memory:');
     const sqlite = probe.prepare('SELECT sqlite_version() AS version').get().version; probe.close();
+    federated = new FederatedAgentUtility({ publish: publishFederatedReceipt });
     application = await createPersonalServer({ dataDir: data.dataDir, port: 0, host: '127.0.0.1', staticDir: data.staticDir,
       ...(data.staticDir ? { staticAssetsDir: resolve(data.staticDir, '..', 'assets') } : {}),
       buildRef: data.buildRef, codexCommand: data.codexCommand,
+      federatedAgentCalls: federated.hostOptions(),
       onChange: (event) => { if (!closing) send({ type: 'changed', event }); } });
+    federated.attach(application);
     starting = false;
     if (closing) { await application.close(); process.exit(0); return; }
     const address = await application.listen();

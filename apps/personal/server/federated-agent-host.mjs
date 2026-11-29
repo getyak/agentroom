@@ -272,6 +272,14 @@ export class FederatedAgentHost {
 
   authorityChanged() {
     if (this.stop.signal.aborted || this.suspended) return;
+    const sending = this.sendingResult;
+    if (sending) {
+      try { this.#assertJob(sending.runId, 'publish'); }
+      catch (error) {
+        sending.controller.abort();
+        if (!(error instanceof APIError)) throw error;
+      }
+    }
     for (const job of this.store.list(jobs)) {
       if (job.observedState && job.observedState !== 'unknown') continue;
       const run = this.store.get('thread', job.threadId)?.runs.find(item => item.id === job.runId);
@@ -366,13 +374,18 @@ export class FederatedAgentHost {
           continue;
         }
       }
+      const sending = event.result ? { runId: record.runId, controller: new AbortController() } : null;
       try {
+        this.sendingResult = sending;
+        const signal = sending ? AbortSignal.any([this.stop.signal, sending.controller.signal]) : this.stop.signal;
         await this.options.publish({ transactionId: row.id, channelRoomId: scope.channelRoomId, recipientMxid: scope.callerMxid,
           recipientIdentityKey: scope.callerIdentityKey, ownerMxid: scope.ownerMxid, roomId: scope.roomId,
           channelGeneration: scope.channelGeneration, membershipGeneration: scope.membershipGeneration,
-          publicationVersion: scope.publicationVersion, event, signal: this.stop.signal });
+          publicationVersion: scope.publicationVersion, event, signal });
+        signal.throwIfAborted();
         this.store.put(receipts, { ...row, delivery: 'sent' });
       } catch { failed.add(row.requestKey); }
+      finally { this.sendingResult = null; }
     }
   }
 

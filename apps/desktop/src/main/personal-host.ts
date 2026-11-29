@@ -5,6 +5,63 @@ import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
+import type { FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope } from "../../../personal/src/federated-agent-contract";
+
+export type FederatedSourceOwner = { ownerMxid: string; sourceDeviceId: string; sourceGeneration: string };
+type FederatedRoomPeer = { roomId: string; peerMxid: string };
+type FederatedRoomAuthority = FederatedRoomPeer & (
+  { state: "verified"; peerIdentityKey: string; peerDeviceIds: string[]; membershipGeneration: string; channelGeneration: string }
+  | { state: "closed" | "paused" }
+);
+export type FederatedAuthoritySnapshot = {
+  sequence: number; owner: FederatedSourceOwner | null; observedAt: number; validUntil: number; channels: FederatedRoomAuthority[];
+};
+export type FederatedInvocation = {
+  owner: FederatedSourceOwner; caller: { mxid: string; identityKey: string }; eventRoomId: string; eventTimestamp: number;
+  eventId: string; senderDeviceId: string; membershipGeneration: string; channelGeneration: string;
+  input: { version: 1; requestId: string; publicationId: string; roomId: string; channelRoomId: string; purpose: string; inputRefs: { roomId: string; eventId: string }[] };
+};
+type FederatedRequestState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
+type FederatedDuration = "once" | "day" | "week" | "month" | "long-lived";
+export type FederatedReceipt = {
+  transactionId: string; owner: FederatedSourceOwner; ownerMxid: string; recipientMxid: string; recipientIdentityKey: string;
+  roomId: string; channelRoomId: string; channelGeneration: string; membershipGeneration: string; publicationVersion: number;
+  event: { version: 1; requestId: string; publicationId: string; requestVersion: number; state: FederatedRequestState; result?: string };
+};
+export type FederatedReceiptAck = { transactionId: string; eventId: string };
+export type FederatedOwnerRequest = {
+  id: string; version: number; state: FederatedRequestState; requestId: string; requesterMxid: string;
+  roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
+};
+export type FederatedOwnerGrant = {
+  id: string; version: number; status: "active" | "expired" | "exhausted" | "revoked"; duration: FederatedDuration;
+  expiresAt: string | null; usesRemaining: number; costUnitsRemaining: number; activeCount: number;
+};
+type FederatedDecision = { version: number; action: "deny" }
+  | { version: number; action: "allow"; duration?: FederatedDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number };
+
+export type FederatedAgentCommand =
+  | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
+  | { action: "receive"; invocation: FederatedInvocation }
+  | ({ owner: FederatedSourceOwner } & (
+    { action: "candidates" | "requests" }
+    | { action: "directory"; scope: FederatedFriendScope }
+    | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
+    | { action: "grant"; grantId: string }
+    | { action: "decide"; requestKey: string; decision: FederatedDecision }
+    | { action: "revoke"; grantId: string; version: number }
+    | { action: "reconcile"; requestKey: string; version: number }
+  ));
+
+type FederatedReply = {
+  "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
+  directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
+  grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
+};
+
+export class FederatedAgentBridgeError extends Error {
+  constructor(readonly status: number, readonly code: string) { super("联邦 Agent 操作未确认，请刷新后重试"); }
+}
 
 type OwnedChild = Pick<UtilityProcess, "on" | "once" | "removeListener" | "postMessage" | "kill" | "pid">;
 type Fork = (path: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdio: "ignore"; serviceName: string }) => OwnedChild;
@@ -17,6 +74,7 @@ type HostOptions = {
   fork: Fork;
   chooseSavePath(defaultName: string): Promise<string | null>;
   onChanged(event: PersonalChange): void;
+  publishFederatedAgentReceipt?(receipt: FederatedReceipt, signal: AbortSignal): Promise<FederatedReceiptAck>;
   env?: NodeJS.ProcessEnv;
   buildRef?: string;
   codexCommand?: string;
@@ -49,6 +107,7 @@ export class PersonalHost {
   private runtime: RuntimeInfo | null = null;
   private ownerId: string | null = null;
   private nativeSources = new Map<string, { connectionId: string; instanceId: string; service?: string }>();
+  private federatedPublishes = new Map<string, AbortController>();
 
   constructor(private readonly options: HostOptions) {}
 
@@ -113,11 +172,16 @@ export class PersonalHost {
           const preview = event.previewCheck;
           const valid = preview && [preview.workId, preview.artifactId, preview.revisionId].every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value));
           this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}) });
+        } else if (data.type === "federated-agent-receipt" && this.state === "ready") {
+          void this.publishFederatedReceipt(child, ownerId, data);
+        } else if (data.type === "federated-agent-receipt-cancel" && typeof data.requestId === "string") {
+          this.federatedPublishes.get(data.requestId)?.abort();
         }
       });
       child.once("exit", () => {
         if (!settled) { settled = true; clearTimeout(timer); reject(new Error("本机后台在启动时退出")); }
         if (this.child !== child) return;
+        this.abortFederatedPublishes();
         this.child = null; this.origin = null;
         if (this.expected.has(child) || this.state === "stopping" || this.shutdownRequested) return;
         this.error = "本机后台已停止，任务与决定已保留；可重新启动后台核查";
@@ -168,6 +232,55 @@ export class PersonalHost {
       // The original POST may already be accepted. Never repeat it here.
       return unavailable("本次响应未能确认。已接受的任务会保留；请使用原请求标识核查或重试");
     }
+  }
+
+  /** Private owner-bound utility message, deliberately absent from preload/HTTP. */
+  async federated<C extends FederatedAgentCommand>(command: C): Promise<FederatedReply[C["action"]]> {
+    await this.start();
+    const child = this.child, ownerId = this.ownerId, requestId = randomUUID();
+    const unavailable = () => new FederatedAgentBridgeError(503, "federated_agent_runtime_unavailable");
+    if (!child || !ownerId || this.state !== "ready") throw unavailable();
+    return new Promise<FederatedReply[C["action"]]>((resolveResult, reject) => {
+      const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
+      const exited = () => { cleanup(); reject(unavailable()); };
+      const received = (value: unknown) => {
+        const data = value as { type?: string; ownerId?: string; requestId?: string; error?: { code: string; status: number }; result: FederatedReply[C["action"]] };
+        if (data?.type !== "federated-agent-reply" || data.ownerId !== ownerId || data.requestId !== requestId) return;
+        cleanup();
+        if (this.child !== child || this.state !== "ready") reject(unavailable());
+        else if (data.error) reject(new FederatedAgentBridgeError(data.error.status, data.error.code));
+        else resolveResult(data.result);
+      };
+      const timer = setTimeout(exited, 15_000);
+      timer.unref();
+      child.on("message", received); child.once("exit", exited);
+      try { child.postMessage({ type: "federated-agent-command", ownerId, requestId, command }); } catch { exited(); }
+    });
+  }
+
+  private async publishFederatedReceipt(child: OwnedChild, ownerId: string, data: Record<string, unknown>) {
+    const { requestId } = data;
+    if (typeof requestId !== "string" || !/^[a-f0-9-]{36}$/.test(requestId) || this.federatedPublishes.has(requestId)) return;
+    const receipt = data.receipt as FederatedReceipt | undefined;
+    let ack: FederatedReceiptAck | undefined;
+    if (receipt && /^[a-f0-9]{64}$/.test(receipt.transactionId) && receipt.event?.version === 1 && this.options.publishFederatedAgentReceipt) {
+      const controller = new AbortController();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(17_000)]);
+      this.federatedPublishes.set(requestId, controller);
+      try {
+        const result = await this.options.publishFederatedAgentReceipt(receipt, signal);
+        if (signal.aborted) return;
+        if (result?.transactionId === receipt.transactionId && typeof result.eventId === "string" && result.eventId.startsWith("$")) ack = result;
+      } catch { /* The source outbox retries the same transaction. */ }
+      finally { this.federatedPublishes.delete(requestId); }
+    }
+    if (this.child !== child || this.ownerId !== ownerId || this.state !== "ready") return;
+    try { child.postMessage({ type: "federated-agent-receipt-ack", ownerId, requestId, ack }); }
+    catch { /* A closed utility retains its durable outbox. */ }
+  }
+
+  private abortFederatedPublishes() {
+    for (const publisher of this.federatedPublishes.values()) publisher.abort();
   }
 
   /** Private owner-bound utility message, deliberately absent from preload/HTTP. */
@@ -238,6 +351,7 @@ export class PersonalHost {
   private async stopOwned(): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.state = "stopping"; this.origin = null;
+    this.abortFederatedPublishes();
     if (this.restartTimer) { clearTimeout(this.restartTimer); this.restartTimer = null; }
     const child = this.child;
     if (!child) return;
