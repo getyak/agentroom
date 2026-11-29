@@ -524,6 +524,13 @@ export class FederatedAgentUtility {
       });
   }
 
+  #reviewScope(owner, scope, channel, groupRoomId) {
+    return key => {
+      const record = this.store.get('agent_call_request', key);
+      return record?.scope.roomId === (groupRoomId ?? scope.roomId) && this.#matchesDeviceRequest(owner, scope, channel, record);
+    };
+  }
+
   #deviceView(owner, scope, selectedTarget, groupRoomId) {
     if (groupRoomId !== undefined && (!roomId(groupRoomId) || groupRoomId === scope?.roomId)) throw invalid();
     const { channel, scopeKey } = this.#deviceScope(owner, scope);
@@ -552,15 +559,14 @@ export class FederatedAgentUtility {
     const requests = this.#deviceRequests(owner, scope, channel, contextRoomId);
     const grantIds = [...new Set(requests.flatMap(request => request.grantId ? [request.grantId] : []))];
     const grants = grantIds.map(id => grantView(this.host.permissions.getGrant(id))).filter(grant => grant.status === 'active');
-    const artifacts = this.host.artifactDrafts?.list(key => {
-      const record = this.store.get('agent_call_request', key);
-      return record?.scope.roomId === contextRoomId && this.#matchesDeviceRequest(owner, scope, channel, record);
-    }) ?? [];
+    const matchesRequest = this.#reviewScope(owner, scope, channel, groupRoomId);
+    const artifacts = this.host.artifactDrafts?.list(matchesRequest) ?? [];
+    const workspaceEdits = this.host.workspaceEdits?.list(matchesRequest) ?? [];
     const identityRequests = groupRoomId ? [] : this.store.list(workspaceProposals).filter(entry => entry.federated?.scopeKey === scopeKey && sameDevice(channel, entry.federated.device))
       .slice(0, 30).map(({ id, agentId, path, expectedRevision, baseText, text, version, state }) => ({ id, agentId, path, expectedRevision, baseText, text, version, state }));
     return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope) }),
-      requests, grants, artifacts, outgoing, identityOutbox, identityRequests };
+      requests, grants, artifacts, workspaceEdits, outgoing, identityOutbox, identityRequests };
   }
 
   #groupView(owner, groupRoomId) {
@@ -593,7 +599,7 @@ export class FederatedAgentUtility {
       }
       return { ownerMxid: agent.ownerMxid, agentId: agent.agentId, ...(matching[0] ? { channelRoomId: matching[0].roomId } : {}) };
     });
-    const reviews = [], grants = [], artifacts = [];
+    const reviews = [], grants = [], artifacts = [], workspaceEdits = [];
     for (const [channelRoomId, view] of scoped) {
       const name = agentId => candidates.find(agent => agent.agentId === agentId)?.name ?? 'Agent';
       const byGrant = new Map(view.requests.filter(request => request.grantId).map(request => [request.grantId, request]));
@@ -603,8 +609,9 @@ export class FederatedAgentUtility {
         grants.push({ channelRoomId, agentName: name(request.agentId), requesterMxid: request.requesterMxid, grant });
       }
       for (const draft of view.artifacts) if (draft.state !== 'dismissed') artifacts.push({ channelRoomId, draft });
+      for (const draft of view.workspaceEdits) workspaceEdits.push({ channelRoomId, draft });
     }
-    return { ready: true, canManage: group.canManage, own, offers, reviews, grants, artifacts };
+    return { ready: true, canManage: group.canManage, own, offers, reviews, grants, artifacts, workspaceEdits };
   }
 
   #prepareIdentity(owner, scope, input) {
@@ -714,11 +721,17 @@ export class FederatedAgentUtility {
     if (action === 'device-artifact-review') {
       const { channel } = this.#deviceScope(owner, command.scope);
       if (!this.host.artifactDrafts) throw changed();
-      const draft = this.host.artifactDrafts.decide(command.draftId, command, key => {
-        const record = this.store.get('agent_call_request', key);
-        return record?.scope.roomId === (command.groupRoomId ?? command.scope.roomId) && this.#matchesDeviceRequest(owner, command.scope, channel, record);
-      });
+      const draft = this.host.artifactDrafts.decide(command.draftId, command, this.#reviewScope(owner, command.scope, channel, command.groupRoomId));
       this.host.options.onChange?.({});
+      return draft;
+    }
+    if (action === 'device-workspace-edit-preview' || action === 'device-workspace-edit-review') {
+      const { channel } = this.#deviceScope(owner, command.scope);
+      if (!this.host.workspaceEdits) throw changed();
+      const matchesRequest = this.#reviewScope(owner, command.scope, channel, command.groupRoomId);
+      if (action === 'device-workspace-edit-preview') return this.host.workspaceEdits.preview(command.draftId, matchesRequest);
+      const draft = this.host.workspaceEdits.decide(command.draftId, command, matchesRequest);
+      this.host.options.onChange?.({ contactId: draft.agentId });
       return draft;
     }
     if (action === 'apply-invitation-directory') {

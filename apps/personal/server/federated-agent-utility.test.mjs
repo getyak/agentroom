@@ -66,6 +66,59 @@ test('file approval pins a version throughout its grant and fences tools and his
   assert.equal(f.application.store.list('federated_call_workspace_read').length, 2);
 });
 
+test('federated document changes remain in a draft until approved against the original version', async t => {
+  const file = { path: 'docs/brief.md', revision: 1 };
+  const f = await fixture(t, { output: async ({ context, proposeWorkspaceEdit }) => {
+    const text = context.task + '\n';
+    assert.throws(() => proposeWorkspaceEdit({ path: 'docs/private.md', revision: 1, text }), { code: 'workspace_read_forbidden' });
+    assert.throws(() => proposeWorkspaceEdit({ path: 'tools/config.md', revision: 1, text }), { code: 'invalid_workspace_edit' });
+    const draft = proposeWorkspaceEdit({ ...file, text });
+    assert.deepEqual(proposeWorkspaceEdit({ ...file, text }), draft);
+    assert.throws(() => proposeWorkspaceEdit({ ...file, text: 'silent overwrite' }), { code: 'workspace_edit_changed' });
+    return { markdown: text };
+  } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const save = (path, expectedRevision, text) => workspace.save('agent_codex', { path, expectedRevision, text });
+  save(file.path, 0, 'Initial brief\n');
+  save('docs/private.md', 0, 'Only for owner\n');
+  save('tools/config.md', 0, 'Tool policy\n');
+  const card = await f.publish();
+  const call = (requestId, purpose) => f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose });
+  const view = () => f.command({ action: 'device-view', scope });
+  const first = await call(requestId, 'Proposed brief');
+  await f.command({ action: 'decide', requestKey: first.id, decision: { version: first.version, action: 'allow', duration: 'week',
+    maxUses: 3, maxCostUnits: 3, maxConcurrent: 1, workspaceFiles: [file, { path: 'tools/config.md', revision: 1 }] } });
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  await settle();
+  const preview = entry => f.command({ action: 'device-workspace-edit-preview', scope, draftId: entry.id });
+  const [summary] = (await view()).workspaceEdits;
+  assert.equal(summary.text, undefined);
+  const draft = await preview(summary);
+  assert.deepEqual([draft.path, draft.baseRevision, draft.beforeText, draft.text, draft.state], [file.path, 1, 'Initial brief\n', 'Proposed brief\n', 'proposed']);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).revision, 1);
+  const review = (entry, choice = 'apply', source = scope) => f.command({ action: 'device-workspace-edit-review', scope: source,
+    draftId: entry.id, version: entry.version, decision: choice });
+  await assert.rejects(review(draft, 'apply', { ...scope, roomId: '!other:beta.test' }));
+  const applied = await review(draft);
+  assert.deepEqual([applied.state, applied.appliedRevision], ['applied', 2]);
+  assert.deepEqual(await review(draft), applied);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).text, 'Proposed brief\n');
+  assert.doesNotMatch(JSON.stringify(f.sent), /Initial brief|Proposed brief/);
+  assert.equal(f.sent.find(row => row.event.state === 'succeeded').event.result, '已提交工作区修改草稿，等待所有者审阅。');
+
+  await call('workspace-edit-002', 'Second proposed brief');
+  await settle();
+  const stale = (await view()).workspaceEdits.find(row => row.state === 'proposed');
+  assert.equal(stale.baseRevision, 1);
+  save(file.path, 2, 'Owner edit\n');
+  const conflict = await review(stale);
+  assert.deepEqual([conflict.state, conflict.currentRevision, (await preview(conflict)).text], ['conflict', 3, 'Second proposed brief\n']);
+  assert.deepEqual(await review(stale), conflict);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).text, 'Owner edit\n');
+  assert.equal((await review(conflict, 'dismiss')).state, 'dismissed');
+});
+
 test('an opted-in friend template creates an independent local role from selected file versions', async t => {
   const f = await fixture(t);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });

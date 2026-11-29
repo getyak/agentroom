@@ -63,11 +63,17 @@ export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;
   files: { path: string; text?: string }[]; artifactId?: string;
 };
+export type FederatedWorkspaceEdit = {
+  id: string; agentId: string; agentName: string; requesterMxid: string; path: string; baseRevision: number; version: number;
+  state: "proposed" | "applied" | "conflict" | "dismissed";
+  beforeText?: string; text?: string; appliedRevision?: number; currentRevision?: number;
+};
 export type FederatedRoomAgents = {
   ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
   artifacts: FederatedArtifactDraft[];
+  workspaceEdits?: FederatedWorkspaceEdit[];
   identityRequests: AgentIdentityRequest[]; identityOutbox: AgentIdentityOutbox[];
   sharedSelections?: FederatedAgentSelection[];
   proposedShare?: FederatedAgentSelection[];
@@ -82,6 +88,7 @@ export type FederatedGroupAgents = {
   reviews: { channelRoomId: string; agentName: string; request: FederatedOwnerRequest }[];
   grants: { channelRoomId: string; agentName: string; requesterMxid: string; grant: FederatedOwnerGrant }[];
   artifacts: { channelRoomId: string; draft: FederatedArtifactDraft }[];
+  workspaceEdits?: { channelRoomId: string; draft: FederatedWorkspaceEdit }[];
 };
 
 export function defaultFederatedAgentSelections(candidates: readonly FederatedAgentCandidate[]): FederatedAgentSelection[] {

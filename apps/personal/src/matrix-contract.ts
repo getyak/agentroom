@@ -1,4 +1,4 @@
-import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, ImportedAgent } from "./federated-agent-contract";
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
 
 export type MatrixAgentCommand =
@@ -10,7 +10,9 @@ export type MatrixAgentCommand =
   | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
   | { action: "agent-decide"; roomId: string; groupRoomId?: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration; workspaceFiles?: WorkspaceReference[] }
   | { action: "agent-revoke"; roomId: string; groupRoomId?: string; grantId: string; version: number }
-  | { action: "agent-artifact-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" };
+  | { action: "agent-artifact-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" }
+  | { action: "agent-workspace-edit-preview"; roomId: string; groupRoomId?: string; draftId: string }
+  | { action: "agent-workspace-edit-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" };
 
 export type MatrixCommand = MatrixAgentCommand
   | { action: "status" | "logout" }
@@ -72,6 +74,7 @@ export interface MatrixSnapshot {
   messages?: MatrixMessage[];
   agents?: FederatedRoomAgents;
   groupAgents?: FederatedGroupAgents;
+  workspaceEdit?: FederatedWorkspaceEdit;
   importedAgent?: ImportedAgent;
   agentConversations?: FederatedAgentConversation[];
   notice?: string;

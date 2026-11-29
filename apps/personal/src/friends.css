@@ -47,6 +47,9 @@
 .matrix-agent-panel > summary { cursor: pointer; font-weight: 600; }
 .matrix-agent-panel[open] > summary { margin-bottom: 10px; }
 .matrix-agent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.matrix-workspace-patch { display: grid; gap: 6px; min-width: 0; }
+.matrix-workspace-patch > div { border-inline-start: 2px solid var(--friends-border); padding: 5px 9px; min-width: 0; }
+.matrix-workspace-patch pre { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .matrix-group-agents { padding-block: 4px; }
 .matrix-group-agents .friends-row > span { min-width: 0; overflow-wrap: anywhere; }
 .matrix-group-agents .friends-row > .friends-button { flex-shrink: 0; }

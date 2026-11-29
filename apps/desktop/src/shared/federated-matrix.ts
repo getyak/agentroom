@@ -251,6 +251,14 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (raw.decision !== "save" && raw.decision !== "dismiss") throw new Error("无效的作品审核决定");
       return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
     }
+    case "agent-workspace-edit-preview":
+      checkKeys("roomId", "groupRoomId", "draftId");
+      return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId) };
+    case "agent-workspace-edit-review": {
+      checkKeys("roomId", "groupRoomId", "draftId", "version", "decision");
+      if (raw.decision !== "apply" && raw.decision !== "dismiss") throw new Error("请选择应用或忽略修改草稿");
+      return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
+    }
     case "send": {
       checkKeys("roomId", "text", "transactionId");
       const transactionId = field(raw.transactionId, "发送标识", 128);

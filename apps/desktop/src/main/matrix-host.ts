@@ -476,6 +476,13 @@ export class MatrixHost {
       case "agent-artifact-review":
         await this.agentAction({ action: "device-artifact-review", owner, scope, groupRoomId, draftId: command.draftId, version: command.version, decision: command.decision });
         break;
+      case "agent-workspace-edit-preview": {
+        const workspaceEdit = await this.agentAction({ action: "device-workspace-edit-preview", owner, scope, groupRoomId, draftId: command.draftId });
+        return epoch === this.authorityEpoch ? { ...snapshot, workspaceEdit } : snapshot;
+      }
+      case "agent-workspace-edit-review":
+        await this.agentAction({ action: "device-workspace-edit-review", owner, scope, groupRoomId, draftId: command.draftId, version: command.version, decision: command.decision });
+        break;
     }
     const updated = await this.agentAction({ action: "device-view", owner, scope, targetKey, groupRoomId });
     return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };

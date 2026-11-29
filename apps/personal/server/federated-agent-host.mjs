@@ -6,6 +6,7 @@ import { piGuestBindings } from './pi-isolation.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
 import { createPlayExecutor } from './play-executor.mjs';
 import { FederatedAgentArtifacts } from './federated-agent-artifacts.mjs';
+import { FederatedWorkspaceEdits } from './federated-workspace-edits.mjs';
 import { APIError, digest, now } from './store.mjs';
 
 const jobs = 'federated_call_job';
@@ -44,6 +45,7 @@ export class FederatedAgentHost {
     this.stop = new AbortController();
     this.artifactDrafts = options.artifacts ? new FederatedAgentArtifacts(store, options.artifacts) : null;
     this.workspaces = options.messenger?.workspaces;
+    this.workspaceEdits = this.workspaces ? new FederatedWorkspaceEdits(store, this.workspaces) : null;
     this.permissions = new AgentCallPermissions(store, { clock: options.clock, resolveAccess: input => this.#access(input),
       ...(this.workspaces ? { pinWorkspaceFiles: (agentId, files) => this.workspaces.pinForAgentCall(agentId, files) } : {}) });
     this.executor = options.execute ? null : createPlayExecutor(store, {
@@ -52,6 +54,7 @@ export class FederatedAgentHost {
         .flatMap(thread => thread.runs.filter(unresolvedCall).map(run => run.federatedCallId))),
       authorize: job => this.#assertJob(job.id, 'tool'),
       readWorkspaceFile: (job, args) => this.#readWorkspaceFile(job.id, args),
+      ...(this.workspaceEdits ? { proposeWorkspaceEdit: (job, args) => this.#proposeWorkspaceEdit(job.id, args) } : {}),
       ...(this.artifactDrafts ? { draftArtifact: (job, args) => this.artifactDrafts.propose(this.#assertJob(job.id, 'tool'), args) } : {}),
       execute: params => {
         const job = this.store.require(jobs, basename(params.workspace));
@@ -129,6 +132,10 @@ export class FederatedAgentHost {
       if (this.store.get(attempts, job.id)) throw new APIError(409, 'agent_call_already_dispatched', '原调用已记录派发尝试，需核查原运行');
       this.store.put(attempts, { id: job.id, threadId: job.threadId, runId: job.runId, attemptedAt: now() });
     });
+  }
+
+  #proposeWorkspaceEdit(jobId, args) {
+    return this.store.transaction(() => this.workspaceEdits.propose(this.#assertJob(jobId, 'tool'), args));
   }
 
   #receipt(record, retryId, createdAt = (this.options.clock ?? Date.now)()) {
@@ -302,7 +309,8 @@ export class FederatedAgentHost {
         bindingFingerprint: job.binding.fingerprint });
       else {
         this.#beforeDispatch(job);
-        output = await this.options.execute({ context, signal, beforeTool, readWorkspaceFile: args => this.#readWorkspaceFile(job.id, args) });
+        output = await this.options.execute({ context, signal, beforeTool, readWorkspaceFile: args => this.#readWorkspaceFile(job.id, args),
+          ...(this.workspaceEdits ? { proposeWorkspaceEdit: args => this.#proposeWorkspaceEdit(job.id, args) } : {}) });
       }
     } catch (error) {
       if (!unconfirmed.has(error.code) || !this.store.get(attempts, job.id)) throw error;
@@ -316,6 +324,7 @@ export class FederatedAgentHost {
       // Keep completed group work at the source during a membership refresh. The outbox still requires a current proof.
       if (!error.holdGroupResult) throw error;
     }
+    if (this.workspaceEdits?.hasDraft(job)) return '已提交工作区修改草稿，等待所有者审阅。';
     const body = typeof output?.markdown === 'string' && output.markdown.trim();
     if (!body || Buffer.byteLength(body) > 64_000) throw new APIError(502, 'agent_call_result_invalid', '联邦助手未返回有效的文本结果');
     return this.store.vault.redactString(body);

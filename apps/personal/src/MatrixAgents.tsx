@@ -5,7 +5,7 @@ import { Modal } from "./ConversationPanels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
-  type FederatedRemoteAgentCard, type FederatedRoomAgents, type SharedAgentIdentityFile } from "./federated-agent-contract";
+  type FederatedRemoteAgentCard, type FederatedRoomAgents, type FederatedWorkspaceEdit, type SharedAgentIdentityFile } from "./federated-agent-contract";
 import type { MatrixAgentCommand, MatrixCommand } from "./matrix-contract";
 import type { MatrixAction } from "./MatrixConversations";
 import type { PersonalDesktopBridge } from "./desktop-contract";
@@ -100,6 +100,9 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
         revoke={() => void perform({ action: "agent-revoke", roomId, grantId: grant.id, version: grant.version })} />)}
       {view.artifacts.filter(draft => draft.state !== "dismissed").map(draft => <MatrixArtifactCard key={draft.id} draft={draft} pending={pending}
         review={decision => void perform({ action: "agent-artifact-review", roomId, draftId: draft.id, version: draft.version, decision })} />)}
+      {view.workspaceEdits?.map(draft => <MatrixWorkspaceEditCard key={`${draft.id}:${draft.version}`} draft={draft} pending={pending}
+        preview={async () => (await act({ action: "agent-workspace-edit-preview", roomId, draftId: draft.id })).workspaceEdit}
+        review={decision => void perform({ action: "agent-workspace-edit-review", roomId, draftId: draft.id, version: draft.version, decision })} />)}
       {error && <p className="friends-error" role="alert">{error}</p>}
     </>)}
   </details>;
@@ -164,6 +167,57 @@ function MatrixArtifactCard({ draft, pending, review }: { draft: FederatedArtifa
   </article>;
 }
 
+function changedLines(beforeText: string, text: string) {
+  const before = beforeText.split("\n"), after = text.split("\n");
+  let start = 0, end = 0;
+  while (start < Math.min(before.length, after.length) && before[start] === after[start]) start++;
+  while (start + end < Math.min(before.length, after.length) && before.at(-end - 1) === after.at(-end - 1)) end++;
+  return { line: start + 1, removed: before.slice(start, before.length - end), added: after.slice(start, after.length - end) };
+}
+
+function MatrixWorkspaceEditCard({ draft, pending, preview, review }: {
+  draft: FederatedWorkspaceEdit; pending: boolean; preview(): Promise<FederatedWorkspaceEdit | undefined>; review(decision: "apply" | "dismiss"): void;
+}) {
+  const [patch, setPatch] = useState<ReturnType<typeof changedLines>>();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+
+  async function load() {
+    setLoading(true); setError(false);
+    try {
+      const latest = await preview();
+      if (latest?.version !== draft.version || latest.beforeText === undefined || latest.text === undefined) throw new Error("草稿已更新");
+      setPatch(changedLines(latest.beforeText, latest.text));
+    } catch { setError(true); }
+    finally { setLoading(false); }
+  }
+
+  return <article className="friends-card" data-testid="matrix-agent-workspace-edit">
+    <strong className="matrix-agent-text">{draft.path}</strong>
+    <small>{draft.agentName} · {draft.requesterMxid} 的调用 · 基于第 {draft.baseRevision} 版</small>
+    {draft.state === "applied" ? <small>已保存为第 {draft.appliedRevision} 版</small> : <>
+      {draft.state === "conflict" && <p role="status" data-testid="matrix-agent-workspace-edit-conflict">
+        {draft.currentRevision ? `文件已经更新到第 ${draft.currentRevision} 版。` : "文件版本已经变化。"}当前版本已保留，可查看草稿并手动合并。
+      </p>}
+      <details onToggle={event => { if (event.currentTarget.open && !patch && !loading) void load(); }}>
+        <summary data-testid="matrix-agent-workspace-edit-preview">查看修改</summary>
+        {loading && <small role="status">正在读取草稿</small>}
+        {error && <button type="button" className="friends-text" onClick={() => void load()}>重新读取草稿</button>}
+        {patch && <div className="matrix-workspace-patch" data-testid="matrix-agent-workspace-edit-patch">
+          <small>从第 {patch.line} 行开始</small>
+          {patch.removed.length > 0 && <div><small>原文片段</small><pre>{patch.removed.join("\n")}</pre></div>}
+          {patch.added.length > 0 && <div><small>替换片段</small><pre>{patch.added.join("\n")}</pre></div>}
+        </div>}
+      </details>
+      <div className="friends-actions">
+        {draft.state === "proposed" && <button type="button" className="friends-button primary" data-testid="matrix-agent-workspace-edit-apply"
+          disabled={pending || !patch} onClick={() => review("apply")}>应用修改</button>}
+        <button type="button" className="friends-text" data-testid="matrix-agent-workspace-edit-dismiss" disabled={pending} onClick={() => review("dismiss")}>忽略</button>
+      </div>
+    </>}
+  </article>;
+}
+
 export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgent, onOpenRoom }: AgentRoom & {
   onClose(): void; onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void;
 }) {
@@ -219,6 +273,9 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
         </details>}
         {view.artifacts.map(({ channelRoomId, draft }) => <MatrixArtifactCard key={draft.id} draft={draft} pending={pending}
           review={decision => void perform({ action: "agent-artifact-review", roomId: channelRoomId, groupRoomId: roomId, draftId: draft.id, version: draft.version, decision })} />)}
+        {view.workspaceEdits?.map(({ channelRoomId, draft }) => <MatrixWorkspaceEditCard key={`${draft.id}:${draft.version}`} draft={draft} pending={pending}
+          preview={async () => (await act({ action: "agent-workspace-edit-preview", roomId: channelRoomId, groupRoomId: roomId, draftId: draft.id })).workspaceEdit}
+          review={decision => void perform({ action: "agent-workspace-edit-review", roomId: channelRoomId, groupRoomId: roomId, draftId: draft.id, version: draft.version, decision })} />)}
         {view.canManage && view.own.length > 0 && <section className="matrix-group-agent-section" aria-label="我的 Agent">
           <h3>我的 Agent</h3>
           {view.own.map(agent => <div className="friends-row" key={agent.agentId} data-testid="matrix-group-agent-own">
@@ -228,7 +285,7 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
           </div>)}
         </section>}
         {!view.canManage && view.own.some(agent => agent.enabled) && <p>群管理员可以调整展示。</p>}
-        {!view.offers.length && !view.reviews.length && !view.grants.length && !view.artifacts.length && !(view.canManage && view.own.length) && <p>群里还没有可用的 Agent。</p>}
+        {!view.offers.length && !view.reviews.length && !view.grants.length && !view.artifacts.length && !view.workspaceEdits?.length && !(view.canManage && view.own.length) && <p>群里还没有可用的 Agent。</p>}
       </>}
       {error && <p className="friends-error" role="alert">{error}</p>}
     </div>

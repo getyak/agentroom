@@ -7,7 +7,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, ImportedAgent } from "../../../personal/src/federated-agent-contract";
+  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -40,6 +40,8 @@ export type FederatedAgentCommand =
     | { action: "device-identity-sent"; scope: FederatedFriendScope; proposalId: string }
     | { action: "device-identity-review"; scope: FederatedFriendScope; proposalId: string; version: number; choice: "approve" | "reject" }
     | { action: "device-artifact-review"; scope: FederatedFriendScope; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" }
+    | { action: "device-workspace-edit-preview"; scope: FederatedFriendScope; groupRoomId?: string; draftId: string }
+    | { action: "device-workspace-edit-review"; scope: FederatedFriendScope; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" }
     | { action: "grant"; grantId: string }
     | { action: "decide"; requestKey: string; decision: FederatedDecision }
     | { action: "revoke"; grantId: string; version: number }
@@ -58,6 +60,7 @@ export type FederatedReply = {
   "prepare-device-identity": AgentDeviceSend | null; "device-identity-sent": { accepted: true };
   "device-identity-review": { state: AgentIdentityState };
   "device-artifact-review": FederatedArtifactDraft;
+  "device-workspace-edit-preview": FederatedWorkspaceEdit; "device-workspace-edit-review": FederatedWorkspaceEdit;
   "device-conversations": FederatedAgentConversation[];
 };
 
