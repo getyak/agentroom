@@ -157,6 +157,7 @@ try {
   await expectDraft('inside settings before category keys');
   await expect(page.getByTestId('personal-connections')).toBeVisible();
   if (!baseline) await expect(page.getByTestId('personal-local-use-codex')).toHaveCSS('opacity', '1');
+  if (!baseline) await expect(page.getByTestId('personal-local-agent-codex').getByTestId('personal-connection-run-fact')).toHaveCount(0);
   await shot('03-settings-light');
   if (!baseline) {
     const group = page.getByTestId('personal-service-instances-toggle-grokbot');
@@ -171,11 +172,37 @@ try {
     await expect(page.getByTestId('personal-service-instance')).toHaveCount(2);
     await expect(page.getByTestId('personal-service-instance').last()).toBeVisible();
     check('large connection groups disclose counts and warnings; remaining rows stay reachable after removal');
+
+    await page.getByTestId('personal-jump-agents').press('Enter');
+    await expect(page.getByTestId('personal-connections-heading-add-agent')).toBeFocused();
+    const directory = page.getByTestId('personal-add-agent-directory');
+    await directory.press('Enter');
+    await expect(page.getByTestId('im-local-tab-discover')).toHaveAttribute('aria-selected', 'true');
+    await page.keyboard.press('Escape');
+    await expect(directory).toBeFocused();
+    await page.getByTestId('personal-jump-servers').press('Enter');
+    await expect(page.getByTestId('personal-connections-heading-remote')).toBeFocused();
+    await page.getByTestId('personal-add-a2a').click();
+    await expect(page.getByTestId('personal-connection-name')).toBeFocused();
+    await expect(page.getByTestId('personal-connection-type')).toHaveCount(0);
+    await page.getByTestId('personal-connection-cancel').click();
+    await expect(page.getByTestId('personal-add-a2a')).toBeFocused();
+
     await page.getByTestId('personal-jump-tools').click();
-    await expect(page.getByTestId('personal-own-service')).toBeInViewport();
+    await expect(page.getByTestId('personal-add-mcp')).toBeInViewport();
     await expect(page.getByTestId('personal-connections-heading-tools')).toBeFocused();
+    await page.getByTestId('personal-add-mcp').press('Enter');
+    await expect(page.getByTestId('personal-connection-name')).toBeFocused();
+    await expect(page.getByTestId('personal-connection-type')).toHaveCount(0);
+    await page.getByTestId('personal-connection-cancel').click();
+    await expect(page.getByTestId('personal-add-mcp')).toBeFocused();
+    await expect(page.getByTestId('personal-nango-toggle')).toBeVisible();
+    await expect(page.getByTestId('personal-mcp-access')).toBeVisible();
+    check('agent directory, remote address and tool entry routes work with keyboard focus and scoped access');
     await page.getByTestId('personal-tab-connections').focus();
     await page.getByTestId('personal-tab-connections').press('ArrowDown');
+    await expect(page.getByTestId('personal-tab-account')).toBeFocused();
+    await page.getByTestId('personal-tab-account').press('ArrowDown');
     await expect(page.getByTestId('personal-tab-im')).toBeFocused();
     await expect(page.getByTestId('im-preferences')).toBeVisible();
     await page.getByTestId('personal-tab-im').press('End');

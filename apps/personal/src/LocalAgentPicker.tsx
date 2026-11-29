@@ -7,12 +7,15 @@ import { AssistantCatalogStatus, AssistantDetails, AssistantInstallStatus, Assis
 import type { Contact, Integrations } from "./types";
 import "./local-agent-picker.css";
 
-export function LocalAgentPicker({ onAdded, onOpen, onConnect, onConfigure, onCustomize, onFriends, recentContactIds = [] }: {
+export type AgentPickerTab = "local" | "discover";
+
+export function LocalAgentPicker({ onAdded, onOpen, onConnect, onConfigure, onCustomize, onFriends, recentContactIds = [], initialTab = "local" }: {
   onAdded: () => Promise<void>; onOpen: (contact: Contact) => Promise<void>; onConnect: () => void;
   onConfigure?: (contact: Contact) => void; onCustomize?: (kind: "agent" | "human") => void; recentContactIds?: readonly string[];
   onFriends?: () => void;
+  initialTab?: AgentPickerTab;
 }) {
-  const [tab, setTab] = useState<"local" | "discover">("local");
+  const [tab, setTab] = useState<AgentPickerTab>(initialTab);
   const [search, setSearch] = useState("");
   const searchInput = useRef<HTMLInputElement>(null);
   const [inventory, setInventory] = useState<Integrations | null>(null);
