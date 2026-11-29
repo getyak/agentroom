@@ -60,7 +60,7 @@ test('invite link enrolls a new browser friend, survives reload and can be revok
   assert.equal(browserState.macDownloadUrl, macDownloadUrl);
   const desktopState = await desktop.state();
   assert.equal(desktopState.profile, null);
-  assert.equal(desktopState.macDownloadUrl, undefined);
+  assert.equal(desktopState.macDownloadUrl, macDownloadUrl);
   const state = await desktop.act({ action: 'register', name: 'Host', clientId: randomUUID() });
   assert.equal(state.profile.name, 'Host');
   assert.ok(!JSON.stringify(state).includes('credential'));

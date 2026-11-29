@@ -451,7 +451,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(accounts.required && { auth: accounts.state(currentSession) }),
       });
       if (!input) return json(response, 200, {
-        ...state(profile, session), ...(download && accountIdentity.browser && { macDownloadUrl: download.href }),
+        ...state(profile, session), ...(download && { macDownloadUrl: download.href }),
       });
       if (input.action === 'auth-start') {
         if (session) throw conflict();
