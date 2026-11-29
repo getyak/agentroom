@@ -35,9 +35,10 @@ export type FederatedAgentConversation = {
 };
 export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
+export type AgentCallReason = "scope-changed";
 export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
 export type FederatedOwnerRequest = {
-  id: string; version: number; state: AgentCallState; requestId: string; requesterMxid: string;
+  id: string; version: number; state: AgentCallState; reason?: AgentCallReason; requestId: string; requesterMxid: string;
   roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
 };
 export type FederatedOwnerGrant = {
@@ -46,7 +47,7 @@ export type FederatedOwnerGrant = {
 };
 export type FederatedOutgoingCall = {
   id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
-  sentAt: number | null; state: AgentCallState | null; result?: string;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string;
 };
 export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;

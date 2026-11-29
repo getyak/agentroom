@@ -113,10 +113,15 @@ test('identity proposal attempts and receipts remain pinned to the device that p
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
-  let time = Date.now(), sequence = 0, proof = 'synthetic-binding';
+  let time = Date.now(), sequence = 0, proof = 'synthetic-binding', deliveryBlocked = false;
   const sent = [], executed = [], delivered = Promise.withResolvers();
   const utility = new FederatedAgentUtility({ clock: () => time, bindingIdentity: async () => proof,
-    publish: async receipt => { sent.push(receipt); if (receipt.event.state === 'succeeded') delivered.resolve(receipt); } });
+    piBindings: async () => new Map([['deepseek', 'unrelated-pi-proof']]),
+    publish: async receipt => {
+      if (deliveryBlocked) throw new Error('Temporary delivery failure');
+      sent.push(receipt);
+      if (receipt.event.state === 'succeeded') delivered.resolve(receipt);
+    } });
   const application = await createPersonalServer({ dataDir: dir, port: 0, assistantManager: false, codexCommand: '/missing-codex',
     discoverLocalAgents: async () => ({ agents: [] }), federatedAgentCalls: { ...utility.hostOptions(),
       execute: async ({ context }) => { executed.push(context); return { markdown: 'Synthetic source output' }; } } });
@@ -134,6 +139,7 @@ async function fixture(t) {
     },
     advance(ms) { time += ms; },
     changeProof(value) { proof = value; },
+    blockDelivery(value) { deliveryBlocked = value; },
     command: action => utility.command({ owner, ...action }),
     snapshot(channels = [channel], sourceOwner = owner) { return { sequence: ++sequence, owner: sourceOwner, observedAt: time, validUntil: time + 30_000, channels }; },
     async publish() {
@@ -206,6 +212,125 @@ test('local source credential binding change withdraws old publication even for 
   assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
 });
 
+test('binding changes settle pending and queued requests and replay the original withdrawal to its device', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const old = { kind: 'call', requestId, publicationId: card.publicationId, purpose: 'A pending request for the old binding' };
+  const queued = { ...old, requestId: 'queued-request-ID-002', purpose: 'A queued request for the old binding' };
+  const pending = await f.packet(old);
+  const queuedRequest = await f.packet(queued);
+  const kick = f.application.worker.kick;
+  f.application.worker.kick = () => {}; // Hold the durable queue until the replacement arrives.
+  try {
+    const accepted = await f.command({ action: 'decide', requestKey: queuedRequest.id, decision: { version: queuedRequest.version, action: 'allow' } });
+    const job = f.application.store.list('federated_call_job').find(item => item.requestKey === accepted.id);
+    assert(job);
+    f.changeProof('replacement-binding');
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+    await f.application.federatedAgentHost.flush();
+    for (const key of [pending.id, queuedRequest.id]) {
+      const record = f.application.store.get('agent_call_request', key);
+      assert.equal(record.state, 'revoked');
+      assert.equal(record.reason, 'scope-changed');
+      const receipts = f.sent.filter(item => item.event.requestId === record.request.requestId && item.event.state === 'revoked');
+      assert(receipts.some(item => item.event.reason === 'scope-changed' && item.event.result === undefined && item.recipientDevice.deviceId === peerDevice.deviceId));
+    }
+    assert.equal(f.application.store.list('federated_call_attempt').length, 0);
+    assert.equal(f.executed.length, 0);
+    const retried = await f.packet({ ...old, transactionId: 'binding-replay-receipt-002' });
+    assert.equal(retried.id, pending.id);
+    assert.equal(retried.state, 'revoked');
+    const replacementChannel = { ...channel, channelGeneration: 'second-acceptance' };
+    const directory = await f.command({ action: 'directory', scope });
+    const renewed = await f.command({ action: 'save-directory', scope, input: { expectedVersion: directory.revision, selections: [{ agentId: 'agent_codex', skillIds: [] }] } });
+    assert(renewed.cards[0].publicationVersion > card.publicationVersion);
+    assert.notEqual(renewed.cards[0].publicationId, card.publicationId);
+    const delayedId = 'delayed-request-ID-004';
+    await f.packet({ ...old, requestId: delayedId });
+    await f.application.federatedAgentHost.flush();
+    assert(!f.application.store.list('agent_call_request').some(record => record.request.requestId === delayedId));
+    const fresh = await f.packet({ ...old, requestId: 'fresh-request-ID-003', publicationId: renewed.cards[0].publicationId });
+    assert.equal(fresh.state, 'pending');
+    assert.equal(fresh.grantId, null);
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([replacementChannel]) });
+    await assert.rejects(f.packet(old, peerDevice, replacementChannel), { code: 'agent_call_access_changed' });
+  } finally { f.application.worker.kick = kick; }
+});
+
+test('missing proof for one runtime pauses its requests when another runtime remains available', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const pending = await f.invoke(card);
+  f.changeProof(null);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await assert.rejects(f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } }),
+    { code: 'agent_call_authority_paused' });
+  assert.equal(f.application.store.get('agent_call_request', pending.id).version, pending.version);
+  assert.equal(f.executed.length, 0);
+  f.changeProof('synthetic-binding');
+  const original = f.application.store.get('contact', 'agent_codex');
+  f.application.store.put('contact', { ...original, profile: null, availability: 'login_required' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  assert.equal(f.application.store.get('agent_call_request', pending.id).version, pending.version);
+  f.application.store.put('contact', original);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } });
+  const output = await f.delivered.promise;
+  assert.equal(output.event.state, 'succeeded');
+  assert.equal(f.executed.length, 1);
+});
+
+test('switching through an unavailable runtime permanently supersedes the old publication', async t => {
+  const f = await fixture(t);
+  const store = f.application.store;
+  const messenger = new Messenger(store);
+  store.put('contact', { id: 'agent_pi', kind: 'agent', binding: { type: 'local', localAgentId: 'pi' }, availability: 'login_required' });
+  const role = messenger.saveContact({ name: 'Shared role', handle: 'shared_role', kind: 'agent', binding: { type: 'local', localAgentId: 'codex' } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const publish = expectedVersion => f.command({ action: 'save-directory', scope, input: { expectedVersion, selections: [{ agentId: role.id, skillIds: [] }] } });
+  const first = await publish(0);
+  const packet = { kind: 'call', requestId, purpose: 'A request before the explicit switch', publicationId: first.cards[0].publicationId };
+  const pending = await f.packet(packet);
+  const edit = (version, localAgentId) => messenger.saveContact({ version, binding: { type: 'local', localAgentId } }, role.id);
+  const switched = edit(role.version, 'pi');
+  f.application.federatedAgentHost.authorityChanged();
+  assert.equal(store.get('agent_call_request', pending.id).reason, 'scope-changed');
+  edit(switched.version, 'codex');
+  const withdrawn = await f.command({ action: 'directory', scope });
+  assert.deepEqual(withdrawn.cards, []);
+  const restored = await publish(withdrawn.revision);
+  assert.equal(restored.cards[0].agentId, role.id);
+  assert.notEqual(restored.cards[0].publicationId, packet.publicationId);
+  assert.equal((await f.packet(packet)).state, 'revoked');
+  assert.equal(f.executed.length, 0);
+});
+
+test('a timed-out receipt cannot block a newer withdrawal after a transport outage', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  f.blockDelivery(true);
+  const request = await f.packet({ kind: 'call', requestId, purpose: 'An approved request held in the source queue', publicationId: card.publicationId });
+  const kick = f.application.worker.kick;
+  f.application.worker.kick = () => {};
+  try {
+    await f.command({ action: 'decide', requestKey: request.id, decision: { version: request.version, action: 'allow', duration: 'week',
+      maxUses: 3, maxConcurrent: 1, maxCostUnits: 3 } });
+    await f.application.federatedAgentHost.flush();
+    assert.equal(f.sent.length, 0);
+    f.advance(25 * 3_600_000);
+    f.changeProof('new-source-binding');
+    f.blockDelivery(false);
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+    await f.application.federatedAgentHost.flush();
+    assert(f.sent.some(packet => packet.event.requestId === requestId && packet.event.state === 'revoked' && packet.event.reason === 'scope-changed'));
+    assert(f.application.store.list('federated_call_receipt').some(receipt => receipt.requestKey === request.id && receipt.delivery === 'expired'));
+    assert.equal(f.executed.length, 0);
+  } finally { f.application.worker.kick = kick; }
+});
+
 test('owner privacy withdraws the Agent in every scope and re-enabling requires a new publication', async t => {
   const f = await fixture(t), store = f.application.store, messenger = new Messenger(store);
   const id = 'agent_codex';
@@ -268,6 +393,32 @@ test('durable device calls retry with a scoped transport ID and only apply versi
   assert.doesNotMatch(JSON.stringify(conversations), /Answer|multiline|VERIFIED-DEVICE/);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([second]) });
   assert.deepEqual((await f.command({ action: 'device-conversations' })).map(row => row.roomId), [second.roomId]);
+});
+
+test('a caller can recover a terminal receipt after seeing pending and losing the old card', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = { agentId: 'agent_remote', publicationId: 'published-role', publicationVersion: 1, name: 'Remote role',
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  const directory = { version: 1, revision: 1, cards: [card] };
+  await f.packet({ kind: 'directory', directory });
+  const input = { requestId, publicationId: card.publicationId, purpose: 'Recover the state of this request' };
+  const prepare = () => f.command({ action: 'prepare-device-call', scope, input });
+  const first = await prepare();
+  await f.command({ action: 'device-call-sent', scope, requestId });
+  const event = { version: 1, requestId, publicationId: card.publicationId, requestVersion: 2, state: 'pending' };
+  await f.packet({ kind: 'receipt', event });
+  await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
+  assert.equal(await prepare(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const retry = await prepare();
+  assert.deepEqual(retry.peerDevice, first.peerDevice);
+  assert.deepEqual({ ...retry.envelope, transactionId: first.envelope.transactionId }, first.envelope);
+  assert.notEqual(retry.envelope.transactionId, first.envelope.transactionId);
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 4, state: 'revoked', reason: 'scope-changed' } });
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing[0].reason, 'scope-changed');
+  assert.equal(await prepare(), null);
 });
 
 test('source retries a receipt for the same original device without admitting a second request', async t => {

@@ -69,7 +69,7 @@ flowchart LR
 | A2A / AgentRoom Agent Protocol | 由所有者连接服务并验证端点和认证身份，将 Agent Card、任务 ID、状态、取消和回执映射到现有运行接口。发现只产生接入候选。 [A2A Agent Card 与授权](https://a2a-protocol.org/v0.3.0/specification/) · [仓库协议](../../agent-protocol.md) |
 | MCP | 注册为工具或资源连接，发现具名操作和参数结构。需要对话时，由已接入的 Agent 担任执行者并逐项获得授权。 [MCP 工具](https://modelcontextprotocol.io/specification/2026-07-28/server/tools) · [MCP 授权](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization) |
 
-复用 `local-agents.mjs`、`agent-profiles.mjs`、`agent-onboarding.mjs`、`runtime.mjs`。名片到发布应经历「发现」「采用」「连接已验证」「对外开放」。切换运行后端时保留 Agent 名片和对话，已接受的运行固定原身份引用。未来运行按新绑定重新确认隔离能力、凭据主体和可导出范围，行为边界扩大时需要重新授权。用户可以在详情看到当前后端。共享主机验证其来源配置，私有服务会话只在支持独立接收方会话时进入联邦共享候选。
+复用 `local-agents.mjs`、`agent-profiles.mjs`、`agent-onboarding.mjs`、`runtime.mjs`。名片到发布应经历「发现」「采用」「连接已验证」「对外开放」。切换运行后端时保留 Agent 身份和旧对话历史。已确认的绑定变化终止原发布下尚未完成的申请和排队任务。所有者确认新绑定的隔离能力、凭据主体和可导出范围后重新发布，申请者从新名片申请。用户可以在详情看到当前后端。共享主机验证其来源配置，私有服务会话只在支持独立接收方会话时进入联邦共享候选。
 
 联邦名片以 `(ownerMxid, agentId)` 寻址。每次发布固定 `publicationId`、来源设备和代际。执行状态与结果只采信该代际来源发出的已验证事件；所有者的其他账号设备可以管理名片和答卡。首版来源更换按「旧设备关闭共享 → 确认停派发 → 新设备重新开放」进行。旧设备失联时可停用其发布，新设备使用独立发布和新许可。
 
@@ -98,7 +98,7 @@ flowchart LR
 来源工作区持有 `Request → Decision → Grant → Run → Receipt`。`Grant` 至少固定请求者、所有者、`agentId`、发布范围及版本、会话、能力范围、有效期/额度和撤销代际。运行另存接受时的请求引用、执行绑定、文件快照及审定受众。工具请求按现有 Decisions 合同另外绑定参数、工具目录/凭据身份和执行回执。面向联邦的首版采用来源工作区单写入，照用现有 `PersonalWorker` 和短事务 claim；其他设备经来源确认后才能继续执行。 [现有 Decisions 契约](../../detailed-design.md#决定与外部作用) · [审批领域设计](2026-11-13-approval-architecture-design.md)
 
 1. 调用通道绑定两个确切账号、加密 `roomId` 和接受代际。可复用确认过的好友房。首版请非好友群员先通过同样的双人房邀请建立独立调用通道，由所有者选择是否接受通道和单独决定是否批准调用。群里的操作引用由发起人明确选中的群消息。来源核对 `roomId`、`eventId`、事件加密身份、原成员可见范围和当前资格。成员代际依据实际加入、离开及重新加入推进，昵称或头像更新不推进代际。同步缺口妨碍恢复这些事实时暂停准入。 [Matrix 成员资料更新](https://spec.matrix.org/latest/client-server-api/#events-on-change-of-profile-information)
-2. 加密通道承载版本化的具名请求和状态。最小请求包含 `requestId`、发布 ID、用途、来源会话及可见的输入引用。主体以 SDK 验证过的事件发送者为准。来源按请求者及请求 ID 原子去重，输入不同返回冲突。Matrix 的事件 ID 用于传输去重，同设备同接口的重试用 transaction ID。换设备重试或联邦补同步之后仍回到同一领域记录；同请求 ID 的状态只接受来源较新的版本。 [Matrix transaction ID](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers)
+2. 加密通道承载版本化的具名请求和状态。最小请求包含 `requestId`、发布 ID、用途、来源会话及可见的输入引用。主体以 SDK 验证过的事件发送者为准。来源按请求者及请求 ID 原子去重，输入不同返回冲突。Matrix 的事件 ID 用于传输去重，同设备同接口的重试用 transaction ID。原设备在原已核验渠道重投可以恢复已持久化的回执，包括失效回执。同请求 ID 的状态只接受来源较新的版本。 [Matrix transaction ID](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers)
 3. 同步批次产生的候选事件先持久化到来源收件箱，再提交对应 sync token。首遇房间先建立执行起点。常规重连从原游标继续，晚解密在请求截止时间内补处理。缺口无法完整恢复时只回补历史展示，缺口里的调用请发起人明确重提。来源按自身时钟及协议约定的最大请求有效期准入。游标、收件箱和运行幂等检查属于同一恢复边界，翻阅历史永远走只读入口。
 4. 来源在派发、实际使用工具和发布前核对策略及当前资格。状态无法确认时等待恢复或过期。联邦延迟意味着来源直到收到远端撤销或成员变化才能处理，已同步的撤销立即在本地拦住后续准入。派发前记录 attempt。重启后若外部效果未知，保留「待核查」及原任务引用，通过原提供方回执核对。撤销后停止新派发，尽力取消已经启动的执行并拦截未发布的结果。
 5. 普通 Matrix 群发送与成员变化之间没有跨服原子检查。群时间线只承载明确面向该房间发布的内容及可公开的状态。固定受众的正文、敏感审批和文件内容须经指定账号的已验证设备单独加密，或经来源逐账号鉴权的入口交付。双人房可承载状态和引用。首版在加密 SDK 能证明指定设备是唯一收件人后才启用直接交付，另需验收第三人加入时无法得到以往或新一轮的内容密钥。

@@ -1,10 +1,10 @@
 import type { FederatedSourceOwner } from "./matrix-agent-authority";
-import type { AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
+import type { AgentCallReason, AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
 
 export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
 
 export type AgentCallEvent = {
-  version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentCallState; result?: string;
+  version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentCallState; reason?: AgentCallReason; result?: string;
 };
 export type AgentIdentityEvent = { kind: "identity"; version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentIdentityState };
 export type AgentDeviceScope = {
@@ -95,11 +95,12 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
   }
   if (frame.kind === "receipt" && frame.event && typeof frame.event === "object" && !Array.isArray(frame.event)) {
     const body = frame.event as Record<string, unknown>;
-    const { requestId, publicationId, requestVersion, state, result } = body;
+    const { requestId, publicationId, requestVersion, state, result, reason } = body;
     if (body.version === 1 && id(requestId) && token(publicationId) && typeof requestVersion === "number" && Number.isSafeInteger(requestVersion) && requestVersion > 0 &&
-        typeof state === "string" && states.has(state) && (result === undefined || (state === "succeeded" && text(result, 8192)))) {
+        typeof state === "string" && states.has(state) && (reason === undefined || (state === "revoked" && reason === "scope-changed")) &&
+        (result === undefined || (state === "succeeded" && text(result, 8192)))) {
       return { ...base, kind: "receipt", event: { version: 1, requestId, publicationId, requestVersion, state: state as AgentCallState,
-        ...(typeof result === "string" ? { result } : {}) } };
+        ...(reason ? { reason } : {}), ...(typeof result === "string" ? { result } : {}) } };
     }
   }
 }

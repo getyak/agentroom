@@ -118,15 +118,19 @@ export class FederatedAgentHost {
     const original = receiptKey(record.id, record.version);
     const key = retryId ? digest(JSON.stringify([original, retryId])) : original;
     if (!this.store.get(receipts, key)) this.store.put(receipts, { id: key, requestKey: record.id, state: record.state, version: record.version,
+      ...(record.reason ? { reason: record.reason } : {}),
       createdAt: (this.options.clock ?? Date.now)(), delivery: 'queued' });
   }
 
-  receive(identity, input, { eventRoomId, eventTimestamp, recipientDevice, transportId } = {}) {
+  receive(identity, input, { eventRoomId, eventTimestamp, recipientDevice, transportId, verifiedChannelGeneration } = {}) {
     if (this.suspended || this.stop.signal.aborted || !eventRoomId || input?.channelRoomId !== eventRoomId) throw accessChanged();
     const record = this.store.transaction(() => {
-      const received = this.permissions.receive(identity, input, { eventTimestamp });
-      const origin = this.store.get(requestOrigins, received.id);
+      const requestKey = digest(JSON.stringify([identity?.mxid, input?.requestId]));
+      const origin = this.store.get(requestOrigins, requestKey);
       if (origin && !isDeepStrictEqual(origin.recipientDevice, recipientDevice)) throw accessChanged();
+      const previous = origin && this.store.get(requests, requestKey);
+      if (previous && verifiedChannelGeneration !== previous.scope.channelGeneration) throw accessChanged();
+      const received = this.permissions.receive(identity, input, { eventTimestamp, replayVerified: Boolean(previous && recipientDevice) });
       if (recipientDevice && (!origin || origin.transportId !== transportId)) {
         this.store.put(requestOrigins, { id: received.id, recipientDevice, transportId });
       }
@@ -141,6 +145,15 @@ export class FederatedAgentHost {
 
   decide(requestKey, { ownerMxid, ...decision }) {
     if (this.suspended || this.stop.signal.aborted || this.permissions.getRequest(requestKey).scope.ownerMxid !== ownerMxid) throw accessChanged();
+    const current = this.store.transaction(() => {
+      const record = this.permissions.reconcileAccess(requestKey);
+      if (record.reason === 'scope-changed') this.#receipt(record);
+      return record;
+    });
+    if (current.reason === 'scope-changed') {
+      this.kick();
+      throw accessChanged();
+    }
     const record = this.store.transaction(() => {
       const chosen = this.permissions.decide(requestKey, decision);
       this.#receipt(chosen);
@@ -299,6 +312,13 @@ export class FederatedAgentHost {
 
   authorityChanged() {
     if (this.stop.signal.aborted || this.suspended) return;
+    for (const stored of this.store.list(requests)) {
+      if (!stored.grantId && !['pending', 'allowed', 'running', 'unknown'].includes(stored.state)) continue;
+      this.store.transaction(() => {
+        const current = this.permissions.reconcileAccess(stored.id);
+        if (current.version !== stored.version) this.#receipt(current);
+      });
+    }
     const sending = this.sendingResult;
     if (sending) {
       try { this.#assertJob(sending.runId, 'publish'); }
@@ -379,9 +399,14 @@ export class FederatedAgentHost {
       if (this.stop.signal.aborted) return;
       if (row.delivery !== 'queued' || failed.has(row.requestKey)) continue;
       const record = this.permissions.getRequest(row.requestKey);
+      const createdAt = row.createdAt ?? Date.parse(record.updatedAt);
+      if ((this.options.clock ?? Date.now)() - createdAt > 86_400_000) {
+        this.store.put(receipts, { ...row, delivery: 'expired' });
+        continue;
+      }
       const { scope, request } = record;
       const event = { version: 1, requestId: request.requestId, publicationId: request.publicationId,
-        requestVersion: row.version * 2 + (row.bodySuppressed ? 1 : 0), state: row.state };
+        requestVersion: row.version * 2 + (row.bodySuppressed ? 1 : 0), state: row.state, ...(row.reason ? { reason: row.reason } : {}) };
       if (row.state === 'succeeded') {
         try {
           const job = this.#assertJob(record.runId, 'publish');
@@ -393,9 +418,10 @@ export class FederatedAgentHost {
           // A previous delivery may have committed with its ack lost. Use a
           // new id and higher wire version for the body-free terminal update.
           const state = error.code === 'agent_call_expired' ? 'expired' : error.code === 'agent_call_revoked' ? 'revoked' : 'failed';
+          const reason = state === 'revoked' ? this.permissions.getGrant(record.grantId).revocationReason : undefined;
           this.store.transaction(() => {
             this.store.put(receipts, { ...row, delivery: 'suppressed' });
-            this.store.put(receipts, { ...row, id: digest(`${row.id}:suppressed`), state, delivery: 'queued', bodySuppressed: true });
+            this.store.put(receipts, { ...row, id: digest(`${row.id}:suppressed`), state, ...(reason ? { reason } : {}), delivery: 'queued', bodySuppressed: true });
           });
           this.outboxDirty = true;
           continue;
@@ -412,7 +438,7 @@ export class FederatedAgentHost {
         await this.options.publish({ transactionId: row.id, channelRoomId: scope.channelRoomId, recipientMxid: scope.callerMxid,
           recipientIdentityKey: scope.callerIdentityKey, ownerMxid: scope.ownerMxid, roomId: scope.roomId,
           channelGeneration: scope.channelGeneration, membershipGeneration: scope.membershipGeneration,
-          publicationVersion: scope.publicationVersion, createdAt: row.createdAt ?? Date.parse(record.updatedAt), recipientDevice, event, signal });
+          publicationVersion: scope.publicationVersion, createdAt, recipientDevice, event, signal });
         signal.throwIfAborted();
         this.store.put(receipts, { ...row, delivery: 'sent' });
       } catch { failed.add(row.requestKey); }

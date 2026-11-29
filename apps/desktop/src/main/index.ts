@@ -387,8 +387,9 @@ function registerPersonalIpc() {
     if (personalStartupFailed) return { status: 503, body: { error: { code: "native_restore_failed", message: "已保存的个人服务尚未恢复，任务已保留且没有再次发送。请重新启动后台重试。" } } };
     const request = readPersonalRequest(input);
     const host = personalHost;
+    const body = request.body;
     if (matrixHost && request.method === "POST" && /^\/api\/contacts\/[A-Za-z0-9_-]+$/.test(request.path) &&
-        request.body && Object.hasOwn(request.body, "federatedVisibility")) {
+        body && ["federatedVisibility", "binding", "configuration"].some(field => Object.hasOwn(body, field))) {
       return matrixHost.changeAgentVisibility(() => host.request(request));
     }
     return host.request(request);

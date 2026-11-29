@@ -73,7 +73,8 @@ function agentSummary(agent) {
 }
 
 function publicationBinding(agent) {
-  return { bindingId: agent.bindingId, bindingVersion: agent.bindingVersion, visibilityVersion: agent.visibilityVersion, capability: agent.capability };
+  return { bindingId: agent.bindingId, bindingVersion: agent.bindingVersion, visibilityVersion: agent.visibilityVersion, capability: agent.capability,
+    ...(agent.bindingRevision ? { bindingRevision: agent.bindingRevision } : {}) };
 }
 
 function normalizedSelections(input) {
@@ -193,7 +194,8 @@ export class FederatedAgentDirectory {
         const policy = { ...publicationBinding(agent), approvedSkills, ...(approvedIdentityFiles.length ? { approvedIdentityFiles } : {}) };
         const { approvedIdentityFiles: _oldFiles, ...previousBinding } = previous?.policy ?? {};
         const { approvedIdentityFiles: _newFiles, ...newBinding } = policy;
-        return { agentId, publicationId: previous?.publicationId ?? id('pub'),
+        const sameRuntime = previous?.policy.bindingId === policy.bindingId && previous?.policy.bindingVersion === policy.bindingVersion;
+        return { agentId, publicationId: sameRuntime ? previous.publicationId : id('pub'),
           publicationVersion: previous ? previous.publicationVersion + Number(canonical(previousBinding) !== canonical(newBinding)) : 1, policy };
       });
       const expands = publications.some(item => {
@@ -220,8 +222,8 @@ export class FederatedAgentDirectory {
     return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections: selected });
   }
 
-  currentAgent(publication) {
-    const agent = this.resolveAgent(publication.agentId);
+  currentAgent(publication, resolveAgent = this.resolveAgent) {
+    const agent = resolveAgent(publication.agentId, publication.policy.bindingRevision);
     if (!eligible(agent) || agent.id !== publication.agentId || !Object.entries(publicationBinding(agent)).every(([key, value]) => publication.policy[key] === value)) return null;
     return agent;
   }
@@ -282,15 +284,16 @@ export class FederatedAgentDirectory {
     });
   }
 
-  access(scope, { publicationId, identityKey }) {
+  access(scope, { publicationId, identityKey }, resolveAgent) {
     const friend = this.friend(scope);
     if (!friend || friend.peerIdentityKey !== identityKey || !identifier(publicationId)) return null;
     const publication = this.state(friend).publications.find(item => item.publicationId === publicationId);
-    const agent = publication && this.currentAgent(publication);
+    const agent = publication && this.currentAgent(publication, resolveAgent);
     if (!agent) return null;
     return { ownerMxid: friend.ownerMxid, agentId: publication.agentId, publicationVersion: publication.publicationVersion,
       bindingId: agent.bindingId, bindingVersion: agent.bindingVersion, membershipGeneration: friend.membershipGeneration, channelGeneration: friend.channelGeneration,
       capability: agent.capability, verifiedContact: true, costUnits: positiveInt(agent.costUnits) ? agent.costUnits : 1,
+      publicName: agent.name, ...(agent.fingerprint ? { bindingFingerprint: agent.fingerprint } : {}),
       ...(publication.policy.approvedIdentityFiles?.length ? { sharedIdentity: publication.policy.approvedIdentityFiles } : {}) };
   }
 }

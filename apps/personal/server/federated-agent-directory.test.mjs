@@ -180,7 +180,8 @@ test('room and device epochs, binding revisions, and privacy changes cut old sou
   const [card] = a.cards;
   const access = (publicationId = card.publicationId, identityKey = peerProof(alice).peerIdentityKey) => f.directory.access(alice, { publicationId, identityKey });
   assert.deepEqual(access(), { ownerMxid, agentId: 'writer', publicationVersion: 1, bindingId: 'binding:writer', bindingVersion: 1,
-    membershipGeneration: 'joined-1', channelGeneration: 'accepted-1', capability: 'conversation', verifiedContact: true, costUnits: 1 });
+    membershipGeneration: 'joined-1', channelGeneration: 'accepted-1', capability: 'conversation', verifiedContact: true, costUnits: 1,
+    publicName: '  Travel Writer  ' });
   assert.equal(access(card.publicationId, 'stale-key'), null);
   f.agents.get('writer').availability = 'unavailable';
   const availability = f.directory.view(alice);
@@ -194,7 +195,8 @@ test('room and device epochs, binding revisions, and privacy changes cut old sou
   assert.deepEqual(f.directory.view(alice), withdrawal);
   const rebound = f.directory.save(alice, { expectedVersion: withdrawal.revision, selections: [selection('writer')] });
   assert.equal(rebound.cards[0].publicationVersion, 2);
-  assert.equal(access().bindingVersion, 2);
+  assert.equal(access(), null);
+  assert.equal(access(rebound.cards[0].publicationId).bindingVersion, 2);
   Object.assign(f.agents.get('writer'), { visibility: 'private', visibilityVersion: 2 });
   assert.equal(access(), null);
   const privacyWithdrawal = f.directory.view(alice);

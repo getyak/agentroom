@@ -8,6 +8,7 @@ const runs = 'agent_call_run';
 const day = 86_400_000;
 const durations = { day, week: 7 * day, month: 30 * day };
 const terminalRunStates = ['succeeded', 'failed'];
+const activeRequestStates = ['pending', 'allowed', 'running', 'unknown'];
 const requestFields = new Set(['version', 'requestId', 'publicationId', 'roomId', 'channelRoomId', 'purpose', 'inputRefs']);
 const iso = timestamp => new Date(timestamp).toISOString();
 const text = (value, max = 255) => typeof value === 'string' && value.length > 0 && value.length <= max
@@ -90,7 +91,7 @@ export class AgentCallPermissions {
   // Only the verified transport and the source workspace call this ledger. The
   // synchronous resolver checks the current publication, device trust, channel,
   // membership, capability and input visibility from local authoritative state.
-  receive(identity, input, { eventTimestamp } = {}) {
+  receive(identity, input, { eventTimestamp, replayVerified = false } = {}) {
     if (!mxid(identity?.mxid) || !text(identity.identityKey, 512)) throw accessChanged();
     if (!positiveInteger(eventTimestamp)) throw badRequest();
     const caller = { mxid: identity.mxid, identityKey: identity.identityKey };
@@ -104,6 +105,7 @@ export class AgentCallPermissions {
       if (previous && previous.fingerprint !== fingerprint) {
         throw new APIError(409, 'idempotency_conflict', '相同的调用标识对应不同请求内容');
       }
+      if (previous && replayVerified) return this.#reconcileAccess(previous, time);
       const access = this.resolveAccess({ caller, request, scope: previous?.scope, phase: 'receive' });
       const scope = scopeFor(caller, request, access);
       if (previous) return this.#refresh(previous, time);
@@ -136,12 +138,32 @@ export class AgentCallPermissions {
   }
 
   #refresh(record, time) {
-    if (!['pending', 'allowed', 'running', 'unknown'].includes(record.state)) return record;
+    if (!activeRequestStates.includes(record.state)) return record;
     const grant = record.grantId ? this.store.require(grants, record.grantId) : null;
-    if (grant?.revokedAt) return this.#updateRequest(record, time, { state: 'revoked' });
+    if (grant?.revokedAt) return this.#updateRequest(record, time, { state: 'revoked', ...(grant.revocationReason ? { reason: grant.revocationReason } : {}) });
     if (['pending', 'allowed'].includes(record.state) && (Date.parse(record.expiresAt) <= time
       || (grant?.expiresAt && Date.parse(grant.expiresAt) <= time))) return this.#updateRequest(record, time, { state: 'expired' });
     return record;
+  }
+
+  #reconcileAccess(previous, time) {
+    const record = this.#refresh(previous, time);
+    const active = activeRequestStates.includes(record.state);
+    const grant = record.grantId ? this.store.require(grants, record.grantId) : null;
+    if (!active && (!grant || grant.revokedAt || (grant.expiresAt && Date.parse(grant.expiresAt) <= time))) return record;
+    try { this.#currentAccess(record, 'reconcile'); }
+    catch (error) {
+      if (error?.code === 'agent_call_authority_paused') return record;
+      if (error?.code !== 'agent_call_access_changed') throw error;
+      if (grant && !grant.revokedAt) this.store.put(grants, { ...grant, revokedAt: iso(time), revokedFromVersion: grant.version,
+        revocationReason: 'scope-changed', version: grant.version + 1 });
+      if (active) return this.#updateRequest(record, time, { state: 'revoked', reason: 'scope-changed' });
+    }
+    return record;
+  }
+
+  reconcileAccess(requestKey) {
+    return this.store.transaction(() => this.#reconcileAccess(this.store.require(requests, requestKey), this.clock()));
   }
 
   getRequest(requestKey) {

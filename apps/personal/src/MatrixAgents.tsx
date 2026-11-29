@@ -12,6 +12,7 @@ import type { PersonalDesktopBridge } from "./desktop-contract";
 const durationLabels: Record<AgentCallDuration, string> = { once: "仅这次", day: "24 小时", week: "7 天", month: "30 天", "long-lived": "长期" };
 const statusLabels: Record<AgentCallState, string> = { pending: "待审批", allowed: "已允许", running: "运行中", succeeded: "已完成",
   failed: "执行失败", unknown: "待核查", denied: "已拒绝", expired: "已过期", revoked: "已撤销" };
+const retryableCallStates: AgentCallState[] = ["pending", "allowed", "running", "unknown"];
 
 type Draft = Extract<MatrixAgentCommand, { action: "agent-call" }>;
 
@@ -163,12 +164,13 @@ export function MatrixAgentChat({ target, act, bridge, onBack }: Omit<AgentRoom,
     {identityOpen && <IdentityEditor roomId={roomId} card={card} outbox={view?.identityOutbox ?? []} perform={perform} pending={pending} error={error} onClose={() => setIdentityOpen(false)} />}
     <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-agent-chat" aria-live="polite">
       {calls.map(call => <article className="friends-card" key={call.id} data-testid="matrix-agent-call-result">
-        <strong>{call.agentName}</strong><small>{call.state ? statusLabels[call.state] : call.sentAt ? "已发送，等待来源设备" : "发送待确认"}</small>
+        <strong>{call.agentName}</strong><small>{call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state ? statusLabels[call.state] : call.sentAt ? "已发送，等待来源设备" : "发送待确认"}</small>
         <p className="matrix-agent-text">{call.purpose}</p>
         {call.result && <p className="matrix-agent-text" data-testid="matrix-agent-result-text">{call.result}</p>}
-        {card?.availability === "ready" && !call.state && (!call.sentAt || Date.now() - call.sentAt >= 30_000) &&
+        {view?.ready && (!call.state || retryableCallStates.includes(call.state)) && Date.now() - call.createdAt <= 86_400_000 &&
+          (!call.sentAt || Date.now() - call.sentAt >= 30_000) &&
           <button type="button" className="friends-button" data-testid="matrix-agent-retry" disabled={pending}
-            onClick={() => void perform({ action: "agent-call", roomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose })}>重试发送</button>}
+            onClick={() => void perform({ action: "agent-call", roomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
       </article>)}
     </div>
     {error && <p className="friends-error" role="alert">{error}</p>}

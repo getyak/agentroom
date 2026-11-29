@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
@@ -161,8 +162,11 @@ export class Messenger {
     } else if (binding) fail('人类联系人不能绑定 Agent 后端');
     const color = body.color ?? previous?.color ?? 'blue';
     if (!avatarChoices.palette.includes(color)) fail('请选择提供的头像颜色');
-    let configuration;
+    let configuration, previousConfiguration;
     try { configuration = validateConfiguration(body.configuration ?? previous?.configuration ?? {}); } catch (error) { fail(error.message); }
+    try { previousConfiguration = validateConfiguration(previous?.configuration ?? {}); } catch { previousConfiguration = previous.configuration; }
+    const bindingChanged = previous?.kind === 'agent' && (!isDeepStrictEqual(previous.binding, binding) ||
+      !isDeepStrictEqual(previousConfiguration, configuration));
     const toolConnection = binding?.type === 'connection' && this.store.require('connection', binding.connectionId).type === 'mcp';
     let chatBackend = body.chatBackend === undefined ? previous?.chatBackend || null : body.chatBackend;
     if (chatBackend) {
@@ -187,7 +191,7 @@ export class Messenger {
     } else if (!previous && kind === 'agent') avatar = defaultAgentAvatar({ id: savedId, name, color });
     const contact = this.store.put('contact', { ...previous, id: savedId, kind, name, handle, nameSource: body.name !== undefined || !previous ? 'custom' : previous.nameSource,
       description: text(body.description ?? previous?.description, 300), instructions: kind === 'agent' ? text(body.instructions ?? previous?.instructions, 3000) : '',
-      ...(federatedVisibility || {}),
+      ...(federatedVisibility || {}), ...(bindingChanged ? { federatedBindingRevision: (previous.federatedBindingRevision ?? 0) + 1 } : {}),
       binding, color, icon, avatar, ...(kind === 'agent' ? { configuration, chatBackend: toolConnection ? chatBackend : null } : {}), version: (previous?.version || 0) + 1, createdAt: previous?.createdAt || now(), updatedAt: now() });
     if (previous && JSON.stringify(previous.binding) !== JSON.stringify(contact.binding)) for (const thread of this.store.list('thread').filter(item => item.memberIds?.includes(contact.id))) this.options.onGroupChanged?.(thread.id);
     return this.publicContact(contact);

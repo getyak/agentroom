@@ -31,6 +31,7 @@ const purposeText = value => typeof value === 'string' && value.length > 0 && va
 const validProposal = proposal => localRequestId(proposal?.id) && token(proposal.publicationId) && localRequestId(proposal.shareId) && shareableIdentityPaths.includes(proposal.path) &&
   Number.isSafeInteger(proposal.expectedRevision) && proposal.expectedRevision > 0 && validIdentityText(proposal.text);
 const identityStates = ['pending', 'approved', 'rejected', 'conflict'];
+const retryableCallStates = ['pending', 'allowed', 'running', 'unknown'];
 
 function readSnapshot(input, time) {
   if (!input || !Number.isSafeInteger(input.sequence) || input.sequence < 1 || !Number.isSafeInteger(input.observedAt)
@@ -61,13 +62,14 @@ function readSnapshot(input, time) {
 
 const requestView = record => ({ id: record.id, version: record.version, state: record.state, requestId: record.request.requestId,
   requesterMxid: record.scope.callerMxid, roomId: record.scope.roomId, publicationId: record.scope.publicationId, agentId: record.scope.agentId,
-  purpose: record.request.purpose, grantId: record.grantId, updatedAt: record.updatedAt, expiresAt: record.expiresAt });
+  purpose: record.request.purpose, grantId: record.grantId, updatedAt: record.updatedAt, expiresAt: record.expiresAt,
+  ...(record.reason ? { reason: record.reason } : {}) });
 const grantView = grant => ({ id: grant.id, version: grant.version, status: grant.status, duration: grant.duration, expiresAt: grant.expiresAt,
   usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length });
 const targetKey = (publicationId, device) => digest(canonical([publicationId, device.deviceId, device.curveKey, device.edKey]));
 const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, targetKey: targetKey(call.publicationId, call.device), agentName: call.agentName, purpose: call.purpose,
   createdAt: call.createdAt, sentAt: call.sentAt, state: call.receipt?.state ?? (time - call.createdAt >= 86_400_000 ? 'expired' : null),
-  ...(call.receipt?.result ? { result: call.receipt.result } : {}) });
+  ...(call.receipt?.result ? { result: call.receipt.result } : {}), ...(call.receipt?.reason ? { reason: call.receipt.reason } : {}) });
 
 /** Trusted utility command endpoint. Room proof and publisher come only from the app's main process. */
 export class FederatedAgentUtility {
@@ -127,21 +129,29 @@ export class FederatedAgentUtility {
       membershipGeneration: channel.membershipGeneration, channelGeneration: channelEpoch(owner, channel), sourceDeviceId: deviceEpoch(owner) };
   }
 
-  #agent(agentId) {
-    if (!this.proof || this.proof.validUntil <= this.clock()) return null;
+  #agent(agentId, { requireProof = false, publishedBindingRevision } = {}) {
     const contact = this.store.get('contact', agentId);
     const backend = contact?.binding?.localAgentId;
     const base = this.store.get('contact', `agent_${backend}`);
     const profile = base?.profile;
     if (contact?.kind !== 'agent' || contact.added === false || contact.systemRole || contact.externalGuest || contact.groupLegacy || contact.federatedVisibility === 'private'
-      || contact.binding?.type !== 'local' || !['codex', 'pi'].includes(backend) || !profile || profile.guestCompatible === false) return null;
+      || contact.binding?.type !== 'local' || !['codex', 'pi'].includes(backend)) return null;
+    const bindingRevision = contact.federatedBindingRevision;
+    if (requireProof && bindingRevision !== publishedBindingRevision) return null;
+    if (requireProof && base?.availability !== 'ready') throw paused();
+    if (!profile || profile.guestCompatible === false) return null;
     let execution;
     try { execution = resolveExecution(profile, contact.configuration || {}); }
     catch { return null; }
     if (execution.agentId !== backend || execution.runtime?.protocol === 'acp') return null;
-    const fingerprint = backend === 'pi' ? this.proof.pi.get(execution.provider) : execution.provider === 'openai' ? this.proof.codex : null;
-    if (!fingerprint) return null;
-    const bindingId = digest(canonical([contact.id, contact.addedAt || null, contact.binding, execution, fingerprint]));
+    const proof = this.proof && this.proof.validUntil > this.clock() ? this.proof : null;
+    if (backend === 'codex' && execution.provider !== 'openai') return null;
+    const fingerprint = backend === 'pi' ? proof?.pi.get(execution.provider) : proof?.codex;
+    if (!fingerprint) {
+      if (requireProof) throw paused();
+      return null;
+    }
+    const bindingId = digest(canonical([contact.id, contact.addedAt || null, contact.binding, execution, fingerprint, ...(bindingRevision ? [bindingRevision] : [])]));
     const previous = this.store.get(runtimeBindings, agentId);
     const bindingVersion = previous?.bindingId === bindingId ? previous.version : (previous?.version || 0) + 1;
     if (previous?.bindingId !== bindingId) this.store.put(runtimeBindings, { id: agentId, bindingId, version: bindingVersion });
@@ -154,7 +164,7 @@ export class FederatedAgentUtility {
     // Candidate eligibility is local and publishes nothing. The directory
     // stores the owner's explicit per-friend role selection separately.
     return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: contact.federatedVisibilityVersion ?? 1,
-      bindingId, bindingVersion, name: contact.name, avatar: contact.avatar, capability: 'conversation',
+      bindingId, bindingVersion, bindingRevision, name: contact.name, avatar: contact.avatar, capability: 'conversation',
       availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1,
       identityFiles: shareableIdentityPaths.flatMap(path => {
         const reference = manifest?.files?.[path];
@@ -165,15 +175,13 @@ export class FederatedAgentUtility {
 
   #resolve({ caller, request, scope }) {
     const owner = this.#lease().owner;
-    if (!owner || scope && scope.ownerMxid !== owner.ownerMxid || request.roomId !== request.channelRoomId || request.inputRefs.length) return null;
+    if (!owner || scope && scope.ownerMxid !== owner.ownerMxid) throw paused();
+    if (request.roomId !== request.channelRoomId || request.inputRefs.length) return null;
     const room = { ownerMxid: owner.ownerMxid, peerMxid: caller.mxid, roomId: request.channelRoomId };
     const friend = this.#friend(room);
     if (!friend || friend.peerIdentityKey !== caller.identityKey) return null;
-    if (!this.proof || this.proof.validUntil <= this.clock() || (!this.proof.codex && !this.proof.pi.size)) throw paused();
-    const access = this.directory.access(room, { publicationId: request.publicationId, identityKey: caller.identityKey });
-    const agent = access && this.#agent(access.agentId);
-    if (!agent || agent.availability !== 'ready') return null;
-    return { ...access, bindingFingerprint: agent.fingerprint, publicName: agent.name };
+    return this.directory.access(room, { publicationId: request.publicationId, identityKey: caller.identityKey },
+      (agentId, publishedBindingRevision) => this.#agent(agentId, { requireProof: true, publishedBindingRevision }));
   }
 
   async #replace(input) {
@@ -266,7 +274,8 @@ export class FederatedAgentUtility {
         try {
           return requestView(this.host.receive(sender, { version: 1, requestId: envelope.requestId, publicationId: envelope.publicationId,
             roomId: channel.roomId, channelRoomId: channel.roomId, purpose: envelope.purpose, inputRefs: [] },
-          { eventRoomId: channel.roomId, eventTimestamp: envelope.createdAt, recipientDevice: device, transportId: envelope.transactionId }));
+          { eventRoomId: channel.roomId, eventTimestamp: envelope.createdAt, recipientDevice: device, transportId: envelope.transactionId,
+            verifiedChannelGeneration: channelEpoch(owner, channel) }));
         } catch (error) {
           if (error?.code !== 'agent_call_access_changed' || this.store.get('agent_call_request', key)) throw error;
         }
@@ -303,6 +312,7 @@ export class FederatedAgentUtility {
     const event = envelope.event;
     if (!localRequestId(event?.requestId) || event.version !== 1 || !Number.isSafeInteger(event.requestVersion) || event.requestVersion <= 0 ||
         !['pending', 'allowed', 'running', 'succeeded', 'failed', 'unknown', 'denied', 'expired', 'revoked'].includes(event.state) ||
+        (event.reason !== undefined && (event.state !== 'revoked' || event.reason !== 'scope-changed')) ||
         (event.result !== undefined && (event.state !== 'succeeded' || typeof event.result !== 'string' || event.result.length > 8192))) throw invalid();
     const call = this.store.get(outgoingCalls, digest(canonical([scopeKey, event.requestId])));
     if (!call || canonical(call.device) !== canonical(device) || call.publicationId !== event.publicationId) throw changed();
@@ -446,11 +456,10 @@ export class FederatedAgentUtility {
       this.store.put(outgoingCalls, call);
     } else if (call.publicationId !== input.publicationId || call.purpose !== input.purpose ||
         (input.targetKey !== undefined && input.targetKey !== targetKey(call.publicationId, call.device))) throw changed();
-    if (call.receipt || (call.sentAt !== null && this.clock() - call.sentAt < 30_000)) return null;
-    const current = this.#deviceCards(channel, scopeKey).some(({ device, card }) => canonical(device) === canonical(call.device) &&
-      card.publicationId === call.publicationId && card.availability === 'ready');
-    if (!current || this.clock() - call.createdAt > 86_400_000) throw changed();
-    if (call.sentAt !== null) {
+    if ((call.receipt && !retryableCallStates.includes(call.receipt.state)) ||
+        (call.sentAt !== null && this.clock() - call.sentAt < 30_000)) return null;
+    if (!sameDevice(channel, call.device) || this.clock() - call.createdAt > 86_400_000) throw changed();
+    if (call.sentAt !== null || call.receipt) {
       call = { ...call, attempt: call.attempt + 1, sentAt: null };
       this.store.put(outgoingCalls, call);
     }

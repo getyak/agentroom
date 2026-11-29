@@ -39,6 +39,10 @@ test("Agent device packets bind the room and request and forbid bodies on contro
   assert.equal(readAgentDeviceEnvelope({ ...call, createdAt: now - 90_000_000 }, now), undefined);
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
     requestVersion: 2, state: "denied", result: "Sensitive output" } }, now), undefined);
+  const receipt = { ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
+    requestVersion: 4, state: "revoked", reason: "scope-changed" } };
+  assert.deepEqual(readAgentDeviceEnvelope(receipt, now), receipt);
+  assert.equal(readAgentDeviceEnvelope({ ...receipt, event: { ...receipt.event, state: "pending" } }, now), undefined);
 });
 
 test("ordinary Matrix join and wrong-origin events never activate an AgentRoom contact", () => {
