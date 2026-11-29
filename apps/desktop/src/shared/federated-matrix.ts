@@ -6,6 +6,7 @@ import type { FederatedAgentSelection, FederatedInvitationSelection } from "../.
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
 export const MATRIX_CONTACT_ACCOUNT_DATA = "com.agentstudio.contact.receipt.v1";
+export const matrixKeyFileLimit = 16 * 1024 * 1024;
 export const MATRIX_IPC = {
   action: "agentstudio:personal:matrix",
   changed: "agentstudio:personal:matrix-changed",

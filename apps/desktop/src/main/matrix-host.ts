@@ -10,12 +10,11 @@ import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
 import { wireAgentDirectory, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
-  MATRIX_IPC, isMatrixAgentCommand, readMatrixCommand, readMatrixHome, readMxid,
+  MATRIX_IPC, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid,
   type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
 import { DesktopStorage } from "./storage";
-import { matrixKeyFileLimit } from "../shared/matrix-key-file";
 
 const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";

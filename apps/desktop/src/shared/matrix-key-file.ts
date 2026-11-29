@@ -1,6 +1,6 @@
 import { decodeBase64, encodeBase64 } from "matrix-js-sdk/lib/base64";
+import { matrixKeyFileLimit } from "./federated-matrix";
 
-export const matrixKeyFileLimit = 16 * 1024 * 1024;
 const begin = "-----BEGIN MEGOLM SESSION DATA-----";
 const end = "-----END MEGOLM SESSION DATA-----";
 const rounds = 500_000;
