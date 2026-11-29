@@ -169,6 +169,8 @@ export type ThreadSummary = {
   unreadCount?: number;
 };
 export type Thread = ThreadSummary & {
+  purpose?: string;
+  sharedAgent?: unknown;
   creation?: CreationState;
   createdAt: string;
   messages: Message[];

@@ -1,0 +1,220 @@
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { BrowserWindow, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
+import type { MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import {
+  MATRIX_IPC, readMatrixCommand, readMatrixHome, readMxid,
+  type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
+} from "../shared/federated-matrix";
+import { isTrustedDocument } from "../shared/personal-api";
+import { DesktopStorage } from "./storage";
+
+const scheme = "agentroom-matrix";
+const sessionFile = "matrix-session.bin";
+
+function readSession(value: unknown): MatrixSessionRecord {
+  const stored = value as MatrixSessionRecord | undefined;
+  if (!stored || typeof stored.deviceId !== "string" || !stored.deviceId ||
+      typeof stored.accessToken !== "string" || !stored.accessToken ||
+      typeof stored.storagePassword !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(stored.storagePassword)) {
+    throw new Error("无法恢复已保存的 Matrix 账号");
+  }
+  return {
+    homeserver: readMatrixHome(stored.homeserver), userId: readMxid(stored.userId),
+    deviceId: stored.deviceId, accessToken: stored.accessToken, storagePassword: stored.storagePassword,
+  };
+}
+
+interface PendingRequest {
+  resolve(result: MatrixRuntimeResult | { error: string }): void;
+  reject(error: Error): void;
+}
+
+export class MatrixHost {
+  private readonly documentUrl: string;
+  private readonly developmentOrigin?: string;
+  private readonly partition: Electron.Session;
+  private readonly storage: DesktopStorage;
+  private readonly sessionPath: string;
+  private window?: BrowserWindow;
+  private initializing?: Promise<void>;
+  private readonly pending = new Map<string, PendingRequest>();
+  private operations = Promise.resolve();
+  private activeOrigin?: string;
+  private online = true;
+
+  constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void) {
+    this.storage = new DesktopStorage(userData, sessionFile);
+    this.sessionPath = join(userData, sessionFile);
+    this.documentUrl = devUrl ? new URL("matrix/index.html", `${devUrl.replace(/\/+$/, "")}/`).href
+      : `${scheme}://runtime/matrix/index.html`;
+    this.developmentOrigin = devUrl ? new URL(devUrl).origin : undefined;
+    this.partition = session.fromPartition("persist:agentroom-matrix");
+    this.partition.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
+    this.partition.setPermissionCheckHandler(() => false);
+    this.partition.protocol.handle(scheme, request => this.loadAsset(request));
+    this.partition.webRequest.onBeforeRequest((details, callback) => {
+      const url = new URL(details.url);
+      const application = url.protocol === `${scheme}:` && url.hostname === "runtime"
+        || Boolean(this.developmentOrigin && url.origin === this.developmentOrigin);
+      const homeserver = Boolean(this.activeOrigin && url.origin === this.activeOrigin && url.pathname.startsWith("/_matrix/"));
+      callback({ cancel: !application && !homeserver });
+    });
+    this.partition.webRequest.onHeadersReceived((details, callback) => {
+      if (details.resourceType !== "mainFrame" || !isTrustedDocument(details.url, this.documentUrl)) {
+        callback({ responseHeaders: details.responseHeaders });
+        return;
+      }
+      callback({ responseHeaders: { ...details.responseHeaders,
+        "Content-Security-Policy": [this.documentCsp()] } });
+    });
+    ipcMain.on(MATRIX_IPC.result, this.receive);
+    ipcMain.on(MATRIX_IPC.signal, this.signal);
+  }
+
+  private documentCsp() {
+    const connection = ["'self'", "https:", "http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"];
+    return ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", `connect-src ${connection.join(" ")}`,
+      "worker-src 'self' blob:", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'"].join("; ");
+  }
+
+  private async loadAsset(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (request.method !== "GET" || url.hostname !== "runtime" ||
+        !(url.pathname === "/matrix/index.html" || /^\/assets\/[A-Za-z0-9_.-]+$/.test(url.pathname))) {
+      return new Response("Not found", { status: 404 });
+    }
+    const asset = pathToFileURL(join(__dirname, "../renderer", url.pathname.slice(1))).href;
+    const response = await net.fetch(asset, { bypassCustomProtocolHandlers: true });
+    if (url.pathname !== "/matrix/index.html") return response;
+    const headers = new Headers(response.headers);
+    headers.set("Content-Type", "text/html; charset=utf-8");
+    headers.set("Content-Security-Policy", this.documentCsp());
+    return new Response(response.body, { status: response.status, headers });
+  }
+
+  private trusted(event: IpcMainEvent) {
+    return this.online && this.window && event.sender === this.window.webContents &&
+      event.senderFrame === this.window.webContents.mainFrame && isTrustedDocument(event.senderFrame.url, this.documentUrl);
+  }
+
+  private receive = (event: IpcMainEvent, id: string, result: MatrixRuntimeResult | { error: string }) => {
+    if (this.trusted(event)) this.pending.get(id)?.resolve(result);
+  };
+
+  private signal = (event: IpcMainEvent) => {
+    if (this.trusted(event)) this.onChanged();
+  };
+
+  private async launch() {
+    const saved = existsSync(this.sessionPath) ? readSession(this.storage.loadSession()) : undefined;
+    const win = new BrowserWindow({
+      show: false,
+      webPreferences: {
+        session: this.partition, preload: join(__dirname, "../preload/matrix.js"),
+        sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
+        backgroundThrottling: false,
+      },
+    });
+    this.window = win;
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", event => event.preventDefault());
+    win.webContents.on("will-frame-navigate", event => { if (!event.isMainFrame) event.preventDefault(); });
+    win.webContents.on("render-process-gone", () => { if (!win.isDestroyed()) win.destroy(); });
+    win.on("closed", () => {
+      if (this.window === win) this.window = undefined;
+      for (const pending of this.pending.values()) pending.reject(new Error("Matrix 后台已关闭"));
+      this.pending.clear();
+    });
+    try {
+      await win.loadURL(this.documentUrl);
+      if (saved) {
+        this.activeOrigin = saved.homeserver;
+        await this.send({ action: "restore", session: saved });
+      }
+    } catch (error) {
+      if (!win.isDestroyed()) win.destroy();
+      throw error;
+    }
+  }
+
+  private async ensure() {
+    if (this.initializing) return this.initializing;
+    if (this.window && !this.window.isDestroyed()) return;
+    this.initializing = this.launch().finally(() => { this.initializing = undefined; });
+    return this.initializing;
+  }
+
+  private async send(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
+    const win = this.window;
+    if (!win || win.isDestroyed()) throw new Error("Matrix 后台尚未就绪");
+    const id = randomUUID();
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const reply = await new Promise<MatrixRuntimeResult | { error: string }>((resolve, reject) => {
+        timeout = setTimeout(() => reject(new Error("Matrix 操作超时，等待同步后再试")), 45_000);
+        this.pending.set(id, { resolve, reject });
+        win.webContents.send(MATRIX_IPC.command, id, command);
+      });
+      if (!reply || "error" in reply) throw new Error(reply?.error || "Matrix 后台没有返回");
+      return reply;
+    } finally {
+      clearTimeout(timeout);
+      this.pending.delete(id);
+    }
+  }
+
+  request(input: unknown): Promise<MatrixSnapshot> {
+    const command = readMatrixCommand(input);
+    const result = this.operations.then(async () => {
+      if (!this.online) throw new Error("Matrix 后台正在关闭");
+      if (!this.window && !existsSync(this.sessionPath) && command.action === "status") {
+        return { state: "signed-out", rooms: [] } satisfies MatrixSnapshot;
+      }
+      if (command.action === "logout") {
+        let outcome: MatrixSnapshot;
+        try {
+          await this.ensure();
+          outcome = (await this.send(command)).snapshot;
+        } catch {
+          outcome = { state: "signed-out", rooms: [], notice: "已退出本机，服务器注销尚未确认" };
+        }
+        this.storage.clearSession();
+        this.activeOrigin = undefined;
+        this.window?.destroy();
+        return outcome;
+      }
+      await this.ensure();
+      if (command.action === "login") {
+        if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
+        if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
+        this.activeOrigin = command.homeserver;
+        try {
+          const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url") });
+          this.storage.saveSession(readSession(reply.session));
+          return reply.snapshot;
+        } catch (error) {
+          this.activeOrigin = undefined;
+          this.window?.destroy();
+          throw error;
+        }
+      }
+      return (await this.send(command)).snapshot;
+    });
+    this.operations = result.then(() => {}, () => {});
+    return result;
+  }
+
+  async startSaved() {
+    if (existsSync(this.sessionPath)) await this.request({ action: "status" });
+  }
+
+  stop() {
+    this.online = false;
+    this.window?.destroy();
+    ipcMain.removeListener(MATRIX_IPC.result, this.receive);
+    ipcMain.removeListener(MATRIX_IPC.signal, this.signal);
+  }
+}

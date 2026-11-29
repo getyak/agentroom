@@ -7,6 +7,7 @@ import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
 import { discoveredContactName } from './contact-names.mjs';
 import { localAgentInfo, publicAgentInfo } from './agent-info.mjs';
+import { AgentWorkspaces } from './agent-workspaces.mjs';
 import { contactIcons, peerAvatarId } from './peer-avatars.mjs';
 import { directGroupRecipient, explicitGroupPlan, followupGroupReply, mentionedHandles } from './group-routing.mjs';
 
@@ -26,6 +27,7 @@ const identity = contact => ({ id: contact.id, kind: contact.kind, name: contact
 export class Messenger {
   constructor(store, options = {}) {
     this.store = store; this.options = options;
+    this.workspaces = new AgentWorkspaces(store, options.workspaceOptions);
     if (!store.get('contact', SELF)) store.put('contact', { id: SELF, kind: 'human', name: '你', handle: 'you',
       description: '这台 Mac 的使用者', instructions: '', color: 'blue', version: 1, availability: 'self', createdAt: now() });
   }
@@ -244,7 +246,22 @@ export class Messenger {
     return saved;
   }
 
-  appendMessage(thread, body, validateInput, actorId = SELF) {
+  appendMessage(thread, body, validateInput, actorId = SELF, acceptedOptions = {}) {
+    return this.store.transaction(() => this.appendAcceptedMessage(thread, body, validateInput, actorId, acceptedOptions));
+  }
+
+  appendWorkspaceRun(agentId, trigger, validateInput) {
+    const contact = this.publicContact(this.workspaces.ownerAgent(agentId));
+    if (!['codex', 'claude', 'pi'].includes(contact.binding.localAgentId) || contact.execution?.runtime?.protocol === 'acp') {
+      fail('这个 Agent 尚未支持安全的工作区调度', 409, 'workspace_lifecycle_unsupported');
+    }
+    const thread = this.createChat({ kind: 'direct', memberIds: [agentId] });
+    const text = trigger.kind === 'bootstrap' ? '执行这位 Agent 的首次初始化清单，并在私聊报告结果。' : '执行这位 Agent 的心跳清单，并在私聊报告结果。';
+    const accepted = this.appendMessage(thread, { text }, validateInput, SELF, { workspaceTrigger: trigger });
+    return { threadId: accepted.id, runId: accepted.runs.at(-1).id };
+  }
+
+  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule }) {
     if (thread.purpose === 'roomie') fail('请使用小伴的配置对话入口', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
@@ -287,7 +304,7 @@ export class Messenger {
       const deviceRequest = thread.purpose === 'device_request';
       const goal = !deviceRequest && this.store.get('agent_control', contact.id)?.goal;
       const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot: { ...identity(contact), ...(goal?.text ? { goal: structuredClone(goal) } : {}) },
-        ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
+        ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total }, preservePending: true } : {}),
         participantMemberships: structuredClone(thread.members),
@@ -309,6 +326,8 @@ export class Messenger {
     for (const { groupStage, ...input } of inputs) {
       if (input.groupTask) input.groupTask.prerequisiteRunIds = Array.from({ length: groupStage }, (_, stage) => stageRuns.get(stage)).flat();
       const run = this.store.appendRun(thread, { ...input, ...(messageId ? { reuseMessageId: messageId } : {}) });
+      if (workspaceTrigger) run.workspaceTrigger = { kind: workspaceTrigger.kind, version: workspaceTrigger.version };
+      if (!goalSchedule) this.workspaces.capture(thread, run, actorId, body.workspaceFiles, publication, workspaceTrigger?.identity);
       messageId = run.messageId;
       if (input.groupTask) stageRuns.set(groupStage, [...(stageRuns.get(groupStage) || []), run.id]);
     }
@@ -318,6 +337,7 @@ export class Messenger {
     }
     const message = thread.messages.find(m => m.id === messageId);
     Object.assign(message, { contactId: actorId, recipientIds: [...thread.memberIds], replyTo: reply?.id || null, ...(publication ? { groupShareId: publication.id } : {}), ...(skippedContacts.length ? { skippedContacts } : {}), deliveryState: publication ? 'saved' : thread.memberIds.some(x => x !== SELF && this.store.require('contact', x).kind === 'human') ? 'local_only' : 'saved' });
+    if (workspaceTrigger) Object.assign(message, { role: 'system', contactId: null, trigger: `agent_workspace_${workspaceTrigger.kind}` });
     this.options.groupSharing?.acceptedMessage(publication, inputs.length);
     if (!inputs.length) thread.summary = basic.text.slice(0, 120);
     thread.updatedAt = now();

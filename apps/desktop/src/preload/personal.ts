@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from "electron";
 import { PERSONAL_IPC, type AgentStudioPersonal, type PersonalCommand } from "../shared/personal-api";
+import { MATRIX_IPC } from "../shared/federated-matrix";
 
 const info = ipcRenderer.sendSync(PERSONAL_IPC.info) as { platform: string; version: string; testMode: boolean } | null;
 if (!info) throw new Error("Personal preload was loaded outside its trusted document");
@@ -11,6 +12,12 @@ const api: AgentStudioPersonal = {
   chooseProject: () => ipcRenderer.invoke(PERSONAL_IPC.chooseProject),
   testWorkspace: (action) => ipcRenderer.invoke(PERSONAL_IPC.testWorkspace, action),
   request: (input) => ipcRenderer.invoke(PERSONAL_IPC.request, input),
+  matrix: (command) => ipcRenderer.invoke(MATRIX_IPC.action, command),
+  onMatrixChanged: (callback) => {
+    const listener = () => callback();
+    ipcRenderer.on(MATRIX_IPC.changed, listener);
+    return () => ipcRenderer.removeListener(MATRIX_IPC.changed, listener);
+  },
   saveArtifact: (id) => ipcRenderer.invoke(PERSONAL_IPC.saveArtifact, id),
   artifactAction: input => ipcRenderer.invoke(PERSONAL_IPC.artifactAction, input),
   copyDeviceInvitation: grantId => ipcRenderer.invoke(PERSONAL_IPC.copyDeviceInvitation, grantId),

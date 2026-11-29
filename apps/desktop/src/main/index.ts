@@ -43,12 +43,17 @@ import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, ty
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
+import { MatrixHost } from "./matrix-host";
+import { MATRIX_IPC } from "../shared/federated-matrix";
 
 declare const __APP_VERSION__: string;
 declare const __APP_REVISION__: string;
 declare const __AGENTROOM_FRIENDS_URL__: string;
 
-protocol.registerSchemesAsPrivileged([{ scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } },
+  { scheme: "agentroom-matrix", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 
 // ---- profile isolation (must happen before "ready") ----------------------------
 
@@ -78,6 +83,7 @@ let mainWindow: BrowserWindow | null = null;
 let windowShown = false;
 let quitting = false;
 let personalHost: PersonalHost | undefined;
+let matrixHost: MatrixHost | undefined;
 let personalServices: PersonalServices | undefined;
 let localLogin: LocalLoginHost | undefined;
 let artifactPreviewChecker: ArtifactPreviewChecker | undefined;
@@ -357,6 +363,10 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
+  ipcMain.handle(MATRIX_IPC.action, (event, input: unknown) => {
+    if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
+    return matrixHost.request(input);
+  });
   ipcMain.handle(PERSONAL_IPC.chooseProject, async event => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");
     nativeOperations++;
@@ -613,6 +623,10 @@ if (!gotLock) {
       });
       connectors = new ConnectorManager(connectorsEnvFromProcess(), dir);
     } else {
+      matrixHost = new MatrixHost(dir, devServerUrl, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
+      });
+      void matrixHost.startSaved().catch(() => { /* The Matrix view exposes restoration errors. */ });
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
       });
@@ -669,7 +683,7 @@ if (!gotLock) {
     quitting = true;
     if (shutdownComplete) return;
     event.preventDefault();
-    if (!shutdownPromise) shutdownPromise = (async () => { artifactPreviewChecker?.close(); localLogin?.stop(); await personalHost?.stop(); await personalServices?.stop(); await connectors?.stop(); })()
+    if (!shutdownPromise) shutdownPromise = (async () => { matrixHost?.stop(); artifactPreviewChecker?.close(); localLogin?.stop(); await personalHost?.stop(); await personalServices?.stop(); await connectors?.stop(); })()
       .finally(() => { shutdownComplete = true; app.quit(); });
   });
 }

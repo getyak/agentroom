@@ -130,6 +130,7 @@ export async function createPersonalServer(options = {}) {
   try { build.uiEntrySha256 = digest(await readFile(join(options.staticDir || join(appDir, 'dist'), 'index.html'), 'utf8')); }
   catch { build.uiEntrySha256 = null; }
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
+  build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -166,6 +167,7 @@ export async function createPersonalServer(options = {}) {
   const commands = Object.fromEntries(['codex', 'claude', 'pi', 'gemini', 'opencode'].map(agent => [agent, process.env[`AGENTSTUDIO_${agent.toUpperCase()}_BIN`] || agent]));
   commands.codex = options.codexCommand || commands.codex;
   const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
+  Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
   const isolatedCatalog = Boolean(options.discoverLocalAgents || options.localAgentDeps?.spawn || process.env.AGENTROOM_AUTOMATION_MODE);
   const assistants = options.assistantManager === false ? null : options.assistantManager || (options.discoverLocalAgents ? null : new AssistantManager({ dataDir, home: localAgentDeps.home, env: localAgentDeps.env, commands: localAgentDeps.commands,
@@ -177,6 +179,7 @@ export async function createPersonalServer(options = {}) {
   const projects = new ProjectResources(store, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   roomie.recover();
   const worker = new PersonalWorker(store, { ...options, localAgentDeps, executeOnboarding: (thread, run, signal) => thread.roomieJobId ? roomie.execute(thread, run, signal) : onboarding.execute(thread, run, signal) }, notify);
+  worker.options.agentWorkspaces = messenger.workspaces;
   const assertSharedAgentRun = (thread, run) => {
     if (worker.options.assertDeviceRun(thread, run) !== 'shared') throw new APIError(403, 'shared_agent_revoked', '这次 Agent 共享授权已撤销');
   };
@@ -453,6 +456,50 @@ export async function createPersonalServer(options = {}) {
         response.end(JSON.stringify(invitation)); return;
       }
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
+      if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {
+        const contactId = match[1];
+        if (method === 'GET') return json(response, 200, messenger.workspaces.get(contactId));
+        if (method === 'POST') {
+          const body = await readJSON(request);
+          if (Object.keys(body).some(key => !['clientId', 'path', 'text', 'expectedRevision'].includes(key))) invalid('工作区编辑包含不支持的字段');
+          const result = store.idempotent(`contacts:${contactId}:workspace`, body.clientId, body, () => messenger.workspaces.save(contactId, body));
+          notify({ contactId }); return json(response, 200, result);
+        }
+      }
+      if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/proposals$/))) {
+        return json(response, 200, { proposals: messenger.workspaces.proposals(match[1]) });
+      }
+      if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/index$/))) {
+        return json(response, 200, { files: messenger.workspaces.index(match[1]) });
+      }
+      if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/(lifecycle|bootstrap|heartbeat)$/))) {
+        const [, contactId, action] = match;
+        if (method === 'GET' && action === 'lifecycle') return json(response, 200, messenger.workspaces.lifecycle(contactId));
+        if (method === 'POST' && action !== 'lifecycle') {
+          const body = await readJSON(request), fields = action === 'bootstrap' ? ['clientId'] : ['clientId', 'version', 'enabled', 'intervalMinutes'];
+          if (Object.keys(body).some(key => !fields.includes(key))) invalid('工作区调度包含不支持的字段');
+          const route = `contacts:${contactId}:workspace:${action}`, status = action === 'bootstrap' ? 202 : 200;
+          const replay = store.replay(route, body.clientId, body);
+          if (replay.found) return json(response, status, replay.value);
+          let identity;
+          if ((action === 'bootstrap' && !store.get('agent_workspace_bootstrap', contactId)) || (action === 'heartbeat' && body.enabled === true)) {
+            messenger.sync(await localAgents());
+            identity = await messenger.workspaces.lifecycleIdentity(contactId);
+          }
+          const result = store.idempotent(route, body.clientId, body, () => {
+            if (action === 'bootstrap') return messenger.workspaces.bootstrap(contactId, (agentId, trigger) => messenger.appendWorkspaceRun(agentId, trigger, input => validateInput(store, input)), identity);
+            messenger.workspaces.configureHeartbeat(contactId, body, scheduler.clock(), identity);
+            return messenger.workspaces.lifecycle(contactId);
+          });
+          notify({ contactId }); worker.kick(); return json(response, status, result);
+        }
+      }
+      if (method === 'POST' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/proposals\/([a-f0-9]{64})$/))) {
+        const [, contactId, proposalId] = match, body = await readJSON(request);
+        if (Object.keys(body).some(key => !['clientId', 'choice', 'version'].includes(key))) invalid('身份提案决定包含不支持的字段');
+        const result = store.idempotent(`contacts:${contactId}:workspace:proposals:${proposalId}`, body.clientId, body, () => messenger.workspaces.decide(contactId, proposalId, body));
+        notify({ contactId }); return json(response, 200, result);
+      }
       if (method === 'POST' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/info$/))) {
         const body = await readJSON(request), contactId = match[1];
         if (Object.keys(body).length) invalid('重新读取不接受模型、地址或凭据参数');
@@ -715,6 +762,7 @@ export async function createPersonalServer(options = {}) {
             if (!terminal.includes(run.status)) throw new APIError(409, 'active_run', '任务仍在进行中');
             if (action === 'retry' && store.get('mcp_request', run.id)) throw new APIError(409, 'mcp_request_retry_requires_discovery', '这是伙伴提出的工具申请，请回到聊天让伙伴重新搜索并申请；不会复制旧授权');
             if (run.agentSchedule && action === 'retry' && !run.externalTaskId) throw new APIError(409, 'goal_retry_policy', '目标运行请从 Agent 设置中点击立即运行，按当前目标和每日次数重新安排');
+            if (run.workspaceTrigger && action === 'retry') throw new APIError(409, 'workspace_trigger_retry', '工作区触发使用原执行记录，不能从聊天重复发起');
             const conversation=store.get('conversation_input',run.id);
             if (conversation?.state==='cancelled') throw new APIError(409,'conversation_cancelled','原 Codex 会话已停止，请发送一条新消息。');
             if(conversation && !['prepared','not_sent'].includes(conversation.state)) {
@@ -728,9 +776,10 @@ export async function createPersonalServer(options = {}) {
               if (action === 'reconcile') throw new APIError(409, 'no_remote_task', '没有远端 taskId，无法自动核查；请检查远端记录');
               if (run.status === 'unknown' || ['sending', 'delivered', 'unknown'].includes(run.deliveryState)) throw new APIError(409, 'unknown_execution', '上次执行结果未知，不能重复提交；请先人工核查');
               const message = thread.messages.find((item) => item.id === run.messageId);
-              store.appendRun(thread, { ...message, mode: run.mode, localAgentId: run.localAgentId || 'codex', connectionId: run.connectionId, action: run.action, memoryIds: run.memoryIds, reuseMessageId: message.id,
+              const retry = store.appendRun(thread, { ...message, mode: run.mode, localAgentId: run.localAgentId || 'codex', connectionId: run.connectionId, action: run.action, memoryIds: run.memoryIds, reuseMessageId: message.id,
                 executionSnapshot: run.executionSnapshot, contactId: run.contactId, contactSnapshot: run.contactSnapshot, participantSnapshot: run.participantSnapshot, conversationSnapshot: run.conversationSnapshot,
                 visibleAfterMessageId: run.visibleAfterMessageId, responsePolicy: run.responsePolicy, imPolicy: run.imPolicy, participantMemberships: run.participantMemberships, connectionIdentityId: run.id });
+              messenger.workspaces.copySnapshot(thread, run, retry);
             }
           }
           store.refreshThread(thread);

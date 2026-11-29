@@ -1,5 +1,7 @@
 // Pure types shared by the bundled renderer and its narrow Electron preload.
 // Credentials, filesystem APIs and arbitrary network destinations are not exposed.
+import type { MatrixBridge } from "./matrix-contract";
+
 export type DesktopCommand = "new" | "search" | "settings";
 export type DesktopMethod = "GET" | "POST" | "DELETE";
 export type PersonalServiceId = "grokbot" | "muse" | "dots" | "cue";
@@ -27,7 +29,7 @@ export type NativeIntegrationReply = {
   error?: string;
   link?: { label: string; url: string };
 };
-export interface PersonalDesktopBridge {
+export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
   readonly platform: string;
   readonly version: string;
   readonly testMode?: boolean;

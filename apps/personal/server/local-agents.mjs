@@ -406,7 +406,7 @@ async function restrictedCodexMcp(command, deps, disabled, signal, cwd) {
   return `mcp_servers={${servers.map(server => `${JSON.stringify(server.name)}={enabled=false}`).join(',')}}`;
 }
 
-export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, isolateUserContext = false, deps: injected = {} } = {}) {
+export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, beforeDispatch, isolateUserContext = false, deps: injected = {} } = {}) {
   const deps = options(injected);
   const runtime = executionSnapshot?.runtime || await deps.assistantManager?.launch(id);
   if (runtime?.protocol === 'acp') {
@@ -566,9 +566,10 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
       return { markdown:result.markdown, identity, conversationReceipt, verification:{scope:'cli_document_output',externalEffectsVerified:false} };
     } finally { await isolated.close(); }
   }
+  if (beforeDispatch) await beforeDispatch();
+  assertDeviceAccess?.();
   emit('started');
   const stream = liveEvents(id, emit);
-  assertDeviceAccess?.();
   const result = await run(command, args, deps, { cwd: workspace, input: prompt, signal, onLine: stream, piCapture: id === 'pi', onSpawn: onProcess });
   const markdown = finalMarkdown(id, result, selection);
   let conversationReceipt;

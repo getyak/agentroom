@@ -1,0 +1,424 @@
+import {
+  ClientEvent, createClient, EventType, GuestAccess, HistoryVisibility, IndexedDBStore, JoinRule, KnownMembership,
+  MatrixEvent, MatrixEventEvent, MsgType, Preset, RoomEvent, SyncState,
+  type MatrixClient, type Room, type ICreateRoomOpts,
+} from "matrix-js-sdk";
+import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
+import {
+  canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
+  type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
+} from "../../shared/federated-matrix";
+
+interface RuntimePort {
+  listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
+  reply(id: string, result: MatrixRuntimeResult | { error: string }): void;
+  changed(): void;
+}
+
+declare global { interface Window { agentRoomMatrixRuntime: RuntimePort } }
+declare module "matrix-js-sdk/lib/@types/event" {
+  interface TimelineEvents {
+    [MATRIX_CONTACT_ACCEPT]: { roomId: string; initiator: string; recipient: string; membership: ContactMembership };
+  }
+  interface RoomAccountDataEvents {
+    [MATRIX_CONTACT_ACCOUNT_DATA]: { eventId: string };
+  }
+}
+
+const port = window.agentRoomMatrixRuntime;
+const suppressLogs = () => {};
+const logger = {
+  trace: suppressLogs, debug: suppressLogs, info: suppressLogs,
+  warn: suppressLogs, error: suppressLogs, getChild: () => logger,
+};
+const encryptionSettings: NonNullable<ICreateRoomOpts["initial_state"]> = [
+  { type: EventType.RoomEncryption, state_key: "", content: { algorithm: "m.megolm.v1.aes-sha2" } },
+  { type: EventType.RoomHistoryVisibility, state_key: "", content: { history_visibility: HistoryVisibility.Joined } },
+  { type: EventType.RoomGuestAccess, state_key: "", content: { guest_access: GuestAccess.Forbidden } },
+];
+const recipientField = "com.agentstudio.contact.recipient";
+let client: MatrixClient | undefined;
+let account: MatrixSnapshot["account"];
+let state: MatrixSnapshot["state"] = "signed-out";
+const receiptLookups = new Map<string, { id: string; retryAfter: number }>();
+const receipts = new Map<string, MatrixEvent>();
+const membershipLookups = new Map<string, {
+  generation: string; result?: ContactMembership; inFlight: Promise<ContactMembership | undefined>; retryAfter: number;
+}>();
+const confirming = new Map<string, Promise<void>>();
+let acceptancePrefix: string | undefined;
+let pendingChanges = false;
+
+function changed() {
+  if (pendingChanges) return;
+  pendingChanges = true;
+  queueMicrotask(() => { pendingChanges = false; port.changed(); });
+}
+
+function serverFetch(origin: string): typeof fetch {
+  return (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    if (url.origin !== origin || !url.pathname.startsWith("/_matrix/")) throw new Error("Matrix 地址与当前账号不一致");
+    return fetch(input, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
+  };
+}
+
+async function restore(session: MatrixSessionRecord) {
+  const sessionKey = new TextEncoder().encode(JSON.stringify([session.homeserver, session.userId, session.deviceId]));
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", sessionKey));
+  const prefix = `agentroom-matrix-${Array.from(digest, value => value.toString(16).padStart(2, "0")).join("")}`;
+  const store = new IndexedDBStore({ indexedDB, localStorage, dbName: `${prefix}-sync` });
+  const next = createClient({
+    logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
+    deviceId: session.deviceId, accessToken: session.accessToken,
+    fetchFn: serverFetch(session.homeserver),
+  });
+  try {
+    await store.startup();
+    await next.initRustCrypto({ cryptoDatabasePrefix: prefix, storagePassword: session.storagePassword });
+    next.on(ClientEvent.Sync, nextState => {
+      if (client !== next) return;
+      state = nextState === SyncState.Syncing || nextState === SyncState.Prepared ? "ready"
+        : nextState === SyncState.Error || nextState === SyncState.Reconnecting ? "offline" : "connecting";
+      if (state === "ready") resumeAcceptances(next);
+      changed();
+    });
+    next.on(RoomEvent.Timeline, changed);
+    next.on(RoomEvent.LocalEchoUpdated, changed);
+    next.on(MatrixEventEvent.Decrypted, changed);
+    next.on(RoomEvent.MyMembership, changed);
+    next.on(RoomEvent.AccountData, changed);
+    client = next;
+    acceptancePrefix = `${prefix}.accept.`;
+    account = { mxid: session.userId, homeserver: session.homeserver };
+    state = "connecting";
+    void next.startClient({ initialSyncLimit: 50, disablePresence: true, lazyLoadMembers: false }).catch(() => {
+      if (client === next) { state = "offline"; changed(); }
+    });
+  } catch (error) {
+    next.stopClient();
+    throw error;
+  }
+}
+
+function contactParticipants(room: Room) {
+  const create = room.currentState.getStateEvents(EventType.RoomCreate, "");
+  const content = create?.getContent();
+  return content?.type === MATRIX_CONTACT_TYPE && typeof content[recipientField] === "string" && create?.getSender()
+    ? { initiator: create.getSender()!, recipient: content[recipientField] as string }
+    : undefined;
+}
+
+function contactPolicyAllows(room: Room, participants: { initiator: string; recipient: string }) {
+  return room.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent().join_rule === JoinRule.Invite &&
+    room.currentState.getStateEvents(EventType.RoomHistoryVisibility, "")?.getContent().history_visibility === HistoryVisibility.Joined &&
+    room.getMembers().every(member => member.userId === participants.initiator || member.userId === participants.recipient);
+}
+
+async function priorMember(active: MatrixClient, room: Room, eventId: string, userId: string) {
+  const raw = await active.fetchRoomEvent(room.roomId, eventId);
+  const event = new MatrixEvent(raw);
+  if (event.getType() === EventType.RoomMember && event.getStateKey() === userId && event.getId() === eventId) return event;
+  throw new Error("无法验证房间成员事件");
+}
+
+async function resolveMembership(active: MatrixClient, room: Room, member: MatrixEvent, mxid: string) {
+  let joined = member;
+  for (let step = 0; step < 20; step++) {
+    if (joined.getContent().membership !== KnownMembership.Join || joined.getSender() !== mxid) return;
+    const unsigned = joined.getUnsigned();
+    const previousId = unsigned.replaces_state;
+    const previous = joined.getPrevContent().membership;
+    if (previous !== KnownMembership.Join) {
+      return { joinId: joined.getId()!, inviteId: previous === KnownMembership.Invite && typeof previousId === "string" ? previousId : undefined };
+    }
+    if (typeof previousId !== "string") return;
+    joined = await priorMember(active, room, previousId, mxid);
+  }
+}
+
+function membershipLookup(room: Room, participants: { initiator: string; recipient: string }) {
+  const active = client;
+  const initiator = room.getMember(participants.initiator)?.events.member;
+  const recipient = room.getMember(participants.recipient)?.events.member;
+  if (!active || !contactPolicyAllows(room, participants) || !initiator?.getId() || !recipient?.getId() ||
+      initiator.getContent().membership !== KnownMembership.Join || recipient.getContent().membership !== KnownMembership.Join) return;
+  const generation = JSON.stringify([initiator.getId(), recipient.getId()]);
+  const existing = membershipLookups.get(room.roomId);
+  if (existing?.generation === generation && Date.now() < existing.retryAfter) return existing;
+  const entry: NonNullable<typeof existing> = { generation, retryAfter: Infinity, inFlight: Promise.resolve(undefined) };
+  entry.inFlight = (async () => {
+    const initiatorJoin = await resolveMembership(active, room, initiator, participants.initiator);
+    const recipientJoin = await resolveMembership(active, room, recipient, participants.recipient);
+    if (!initiatorJoin || !recipientJoin?.inviteId) return;
+    const invitation = await priorMember(active, room, recipientJoin.inviteId, participants.recipient);
+    if (invitation.getSender() !== participants.initiator || invitation.getContent().membership !== KnownMembership.Invite) return;
+    if (client !== active || membershipLookups.get(room.roomId) !== entry) return;
+    entry.result = { initiatorJoin: initiatorJoin.joinId, recipientJoin: recipientJoin.joinId, invitation: recipientJoin.inviteId };
+    return entry.result;
+  })().catch(() => undefined).finally(() => {
+    if (!entry.result) entry.retryAfter = Date.now() + 10_000;
+    changed();
+  });
+  membershipLookups.set(room.roomId, entry);
+  return entry;
+}
+
+function matchesReceipt(event: MatrixEvent, room: Room, participants: { initiator: string; recipient: string }, membership: ContactMembership) {
+  const body = event.getContent();
+  if (!body.membership || typeof body.membership !== "object") return false;
+  return event.getType() === MATRIX_CONTACT_ACCEPT && !event.isRedacted() && contactAccepted({
+    roomId: room.roomId, ...participants, membership, joined: room.getJoinedMembers().map(member => member.userId),
+  }, {
+    roomId: typeof body.roomId === "string" ? body.roomId : "",
+    sender: event.getSender() ?? "",
+    initiator: typeof body.initiator === "string" ? body.initiator : "",
+    recipient: typeof body.recipient === "string" ? body.recipient : "",
+    encrypted: event.getWireType() === EventType.RoomMessageEncrypted && event.getId()?.startsWith("$") === true,
+    membership: body.membership as ContactMembership,
+  });
+}
+
+function receiptFor(room: Room, participants: { initiator: string; recipient: string }): boolean {
+  const membership = membershipLookup(room, participants)?.result;
+  if (!membership) return false;
+  const live = room.getLiveTimeline().getEvents().findLast(event => matchesReceipt(event, room, participants, membership));
+  if (live) {
+    receipts.set(room.roomId, live);
+    if (room.getAccountData(MATRIX_CONTACT_ACCOUNT_DATA)?.getContent().eventId !== live.getId() &&
+        receiptLookups.get(room.roomId)?.id !== live.getId()) {
+      const eventId = live.getId()!;
+      receiptLookups.set(room.roomId, { id: eventId, retryAfter: Date.now() + 10_000 });
+      void client?.setRoomAccountData(room.roomId, MATRIX_CONTACT_ACCOUNT_DATA, { eventId })
+        .catch(() => { /* The live receipt is still authoritative. */ });
+    }
+    return true;
+  }
+  const cached = receipts.get(room.roomId);
+  if (cached && matchesReceipt(cached, room, participants, membership)) return true;
+  const eventId = room.getAccountData(MATRIX_CONTACT_ACCOUNT_DATA)?.getContent().eventId;
+  const lastLookup = receiptLookups.get(room.roomId);
+  if (typeof eventId !== "string" || !eventId.startsWith("$") || !client ||
+      (lastLookup?.id === eventId && Date.now() < lastLookup.retryAfter)) return false;
+  const current = client;
+  receiptLookups.set(room.roomId, { id: eventId, retryAfter: Date.now() + 10_000 });
+  void current.getEventTimeline(room.getUnfilteredTimelineSet(), eventId).then(async timeline => {
+    if (client !== current) return;
+    const event = timeline?.getEvents().find(candidate => candidate.getId() === eventId);
+    if (event) {
+      await current.decryptEventIfNeeded(event);
+      if (client === current && matchesReceipt(event, room, participants, membership)) receipts.set(room.roomId, event);
+    }
+  }).catch(() => { /* A later live sync or explicit reload can retry after cooldown. */ }).finally(changed);
+  return false;
+}
+
+function roomSummary(room: Room): MatrixRoomSummary | undefined {
+  const own = account?.mxid;
+  if (!own) return;
+  const matrixMembership = room.getMyMembership();
+  const membership = matrixMembership === KnownMembership.Join ? "join" : matrixMembership === KnownMembership.Invite ? "invite" : "leave";
+  const markedContact = room.currentState.getStateEvents(EventType.RoomCreate, "")?.getContent().type === MATRIX_CONTACT_TYPE;
+  const participants = contactParticipants(room);
+  const contact = participants && (own === participants.initiator || own === participants.recipient);
+  if (markedContact && !contact) return;
+  const inviterMxid = membership === "invite" ? room.getDMInviter() ?? room.getMember(own)?.events.member?.getSender() : undefined;
+  const peerMxid = contact ? (own === participants.initiator ? participants.recipient : participants.initiator) : undefined;
+  const inviteReason = membership === "invite" ? room.getMember(own)?.events.member?.getContent().reason : undefined;
+  const encrypted = room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2";
+  return {
+    id: room.roomId, membership, encrypted,
+    title: peerMxid ? room.getMember(peerMxid)?.name ?? peerMxid : room.name || room.roomId,
+    kind: contact ? "contact" : membership === "invite" && room.getDMInviter() ? "direct" : "group",
+    ...(peerMxid ? { peerMxid } : {}),
+    ...(inviterMxid ? { inviterMxid } : {}),
+    ...(typeof inviteReason === "string" ? { invitationNote: inviteReason.slice(0, 512) } : {}),
+    ...(contact ? { accepted: encrypted && membership === "join" && receiptFor(room, participants) } : {}),
+    ...(contact && own === participants.recipient && membership === "join" ? { acceptancePending: true } : {}),
+    updatedAt: room.getLastActiveTimestamp(),
+  };
+}
+
+function snapshot(roomId?: string, messages = false): MatrixSnapshot {
+  const rooms = (client?.getRooms() ?? []).flatMap(room => {
+    const view = roomSummary(room);
+    return view ? [view] : [];
+  }).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
+  return { state, account, rooms, ...(roomId ? { activeRoomId: roomId } : {}),
+    ...(roomId && messages ? { messages: timeline(roomId) } : {}) };
+}
+
+function timeline(roomId: string): MatrixMessage[] {
+  const room = client?.getRoom(roomId);
+  if (!room || !roomSummary(room)?.encrypted || room.getMyMembership() !== KnownMembership.Join) return [];
+  return room.getLiveTimeline().getEvents().flatMap<MatrixMessage>(event => {
+    const id = event.getId(), sender = event.getSender();
+    if (!id || !sender || event.isRedacted() || event.getWireType() !== EventType.RoomMessageEncrypted) return [];
+    if (event.isDecryptionFailure()) return [{ id, sender, sentAt: event.getTs(), text: null }];
+    const content = event.getContent();
+    if (event.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || typeof content.body !== "string") return [];
+    return [{ id, sender, sentAt: event.getTs(), text: content.body.slice(0, 32768) }];
+  }).slice(-100);
+}
+
+function requireRoom(roomId: string): Room {
+  const room = client?.getRoom(roomId);
+  if (!room) throw new MatrixActionError("等待同步房间");
+  return room;
+}
+
+class MatrixActionError extends Error {}
+
+function acceptanceKey(roomId: string) {
+  return `${acceptancePrefix}${roomId}`;
+}
+
+function resumeAcceptances(active: MatrixClient) {
+  if (!acceptancePrefix) return;
+  for (const room of active.getRooms()) {
+    if (room.getMyMembership() !== KnownMembership.Join || confirming.has(room.roomId)) continue;
+    const participants = contactParticipants(room);
+    if (participants?.recipient !== account?.mxid || localStorage.getItem(acceptanceKey(room.roomId)) !== participants?.initiator) continue;
+    void confirmContact(active, room).catch(() => {});
+  }
+}
+
+function confirmContact(active: MatrixClient, room: Room): Promise<void> {
+  const existing = confirming.get(room.roomId);
+  if (existing) return existing;
+  const key = acceptanceKey(room.roomId);
+  const operation = (async () => {
+    const participants = contactParticipants(room);
+    if (!participants || participants.recipient !== account?.mxid || !roomSummary(room)?.encrypted ||
+        !contactPolicyAllows(room, participants)) throw new MatrixActionError("好友邀请的来源或成员发生变化");
+    const lookup = membershipLookup(room, participants);
+    const membership = await lookup?.inFlight;
+    if (!membership || client !== active || membershipLookup(room, participants) !== lookup ||
+        localStorage.getItem(key) !== participants.initiator || !contactPolicyAllows(room, participants)) {
+      throw new MatrixActionError("等待核对好友邀请，可在同步后继续确认");
+    }
+    const transactionId = `agentroom-contact-${membership.recipientJoin.slice(1)}`;
+    await active.sendEvent(room.roomId, MATRIX_CONTACT_ACCEPT, { roomId: room.roomId, ...participants, membership }, transactionId);
+    localStorage.removeItem(key);
+  })().finally(() => confirming.delete(room.roomId));
+  confirming.set(room.roomId, operation);
+  return operation;
+}
+
+function waitForJoined(active: MatrixClient, roomId: string): Promise<Room> {
+  return new Promise((resolve, reject) => {
+    const close = () => { clearTimeout(timer); active.off(ClientEvent.Sync, check); };
+    const check = () => {
+      const room = active.getRoom(roomId);
+      if (room?.getMyMembership() === KnownMembership.Join && room.currentState.getStateEvents(EventType.RoomCreate, "")) {
+        close(); resolve(room);
+      }
+    };
+    const timer = setTimeout(() => { close(); reject(new MatrixActionError("已请求加入，等待同步后可继续确认")); }, 15_000);
+    active.on(ClientEvent.Sync, check);
+    check();
+  });
+}
+
+async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
+  if (command.action === "restore") {
+    if (!client) await restore(command.session);
+    return { snapshot: snapshot() };
+  }
+  if (command.action === "status") return { snapshot: snapshot() };
+  if (command.action === "login") {
+    if (client) throw new MatrixActionError("请先退出当前 Matrix 账号");
+    const auth = createClient({ baseUrl: command.homeserver, fetchFn: serverFetch(command.homeserver), logger });
+    const login = await auth.loginRequest({
+      type: "m.login.password",
+      identifier: { type: "m.id.user", user: command.username },
+      password: command.password,
+      initial_device_display_name: "AgentRoom",
+    });
+    const session = { homeserver: command.homeserver, userId: login.user_id, deviceId: login.device_id,
+      accessToken: login.access_token, storagePassword: command.storagePassword };
+    if (!session.userId || !session.deviceId || !session.accessToken ||
+        (command.username.startsWith("@") && session.userId !== command.username)) throw new MatrixActionError("服务端返回了不同的 Matrix 账号");
+    await restore(session);
+    return { snapshot: snapshot(), session };
+  }
+  if (command.action === "logout") {
+    let notice: string | undefined;
+    if (client) try { await client.logout(); }
+    catch { notice = "已退出本机，服务器注销尚未确认"; }
+    client?.stopClient();
+    client = undefined; account = undefined; state = "signed-out";
+    receipts.clear(); receiptLookups.clear(); membershipLookups.clear(); confirming.clear();
+    acceptancePrefix = undefined;
+    return { snapshot: { ...snapshot(), notice } };
+  }
+  if (!client || !account) throw new MatrixActionError("请先登录 Matrix");
+  switch (command.action) {
+    case "friend-request": {
+      if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
+      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid && room.membership !== "leave");
+      if (existing) return { snapshot: snapshot(existing.id) };
+      const { room_id } = await client.createRoom({
+        preset: Preset.PrivateChat, is_direct: true,
+        creation_content: { type: MATRIX_CONTACT_TYPE, [recipientField]: command.mxid },
+        initial_state: encryptionSettings,
+        ...(command.note ? {} : { invite: [command.mxid] }),
+      });
+      if (command.note) await client.invite(room_id, command.mxid, { reason: command.note });
+      return { snapshot: snapshot(room_id) };
+    }
+    case "group-create": {
+      if (command.members.includes(account.mxid)) throw new MatrixActionError("群创建者已经是群成员");
+      const { room_id } = await client.createRoom({
+        name: command.title, invite: command.members, preset: Preset.PrivateChat, initial_state: encryptionSettings,
+      });
+      return { snapshot: snapshot(room_id) };
+    }
+    case "group-invite": {
+      const room = requireRoom(command.roomId);
+      const view = roomSummary(room);
+      if (view?.kind !== "group" || !view?.encrypted || view.membership !== "join") throw new MatrixActionError("请先加入加密群聊");
+      await client.invite(room.roomId, command.mxid);
+      break;
+    }
+    case "accept": {
+      const active = client;
+      const original = requireRoom(command.roomId);
+      const before = roomSummary(original);
+      if (!before?.encrypted || before.membership === "leave") throw new MatrixActionError("此邀请目前无法验证为加密会话");
+      if (before.membership === "join" && (before.kind !== "contact" || before.accepted)) break;
+      const invited = contactParticipants(original);
+      if (invited) {
+        if (invited.recipient !== account.mxid) throw new MatrixActionError("此邀请属于另一位账号");
+        localStorage.setItem(acceptanceKey(command.roomId), invited.initiator);
+      }
+      if (before.membership === "invite") await active.joinRoom(command.roomId);
+      const room = await waitForJoined(active, command.roomId);
+      if (contactParticipants(room)) await confirmContact(active, room);
+      break;
+    }
+    case "reject":
+    case "leave":
+      requireRoom(command.roomId);
+      localStorage.removeItem(acceptanceKey(command.roomId));
+      await client.leave(command.roomId);
+      break;
+    case "send": {
+      const room = roomSummary(requireRoom(command.roomId));
+      if (!room || !canSendMatrixText(room)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
+      await client.sendMessage(room.id, { msgtype: MsgType.Text, body: command.text }, command.transactionId);
+      return { snapshot: snapshot(room.id, true) };
+    }
+    case "timeline":
+      return { snapshot: snapshot(command.roomId, true) };
+  }
+  return { snapshot: snapshot("roomId" in command ? command.roomId : undefined) };
+}
+
+port.listen((id, command) => {
+  void execute(command).then(result => port.reply(id, result), error => {
+    port.reply(id, { error: error instanceof MatrixActionError ? error.message
+      : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"
+      : "暂时无法完成 Matrix 操作，请重试" });
+  });
+});

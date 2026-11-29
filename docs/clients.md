@@ -166,6 +166,16 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
 | Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
 
+### 个人 Messenger 的 Matrix 会话
+
+| UI | Test hook |
+| --- | --- |
+| 账号入口与连接 | `matrix-open`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-login-submit`, `matrix-account` |
+| 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
+| 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject` |
+| 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
+| 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+
 ## Retained Matrix clients
 
 `AGENTSTUDIO_WORKSPACE=matrix` selects the original desktop renderer and `window.agentStudioDesktop` preload. The IDs and contracts below remain unchanged. In this mode, desktop (Electron) and mobile (Expo) implement the same flows on top of `@agentstudio/core`. E2e tests select elements only by `data-testid`. On React Native the same strings go in `testID`, which react-native-web renders as `data-testid`. The `data-*` attributes below (`data-room-name`, `data-sender`, `data-own`, `data-step-type`, `data-network`, `data-state`) go in react-native-web's `dataSet` prop, so the mobile web build renders the same attributes as desktop (native ignores `dataSet`). The ids below are a contract: do not rename them. Run the cross-client stack suite with `AGENTSTUDIO_WORKSPACE=matrix pnpm test:e2e`; isolated desktop smoke also explicitly selects Matrix mode.
@@ -407,6 +417,10 @@ The quiet `im-chat-info` header displays the peer/group and status (`im-header-s
 | Surface | `data-testid` |
 | --- | --- |
 | Profile entry / root / basic editor | `im-agent-profile-open`, `im-agent-profile`, `im-agent-basic` |
+| Owner Agent workspace and editor | `im-agent-workspace-open`, `im-agent-workspace`, `im-agent-workspace-file`, `im-agent-workspace-text`, `im-agent-workspace-save`, `im-agent-workspace-reset`, `im-agent-workspace-reload` |
+| Owner workspace custom files and triggers | `im-agent-workspace-path`, `im-agent-workspace-add`, `im-agent-workspace-lifecycle`, `im-agent-workspace-bootstrap`, `im-agent-workspace-heartbeat-minutes`, `im-agent-workspace-heartbeat` |
+| Owner workspace proposals | `im-agent-workspace-proposal`, `im-agent-workspace-proposal-approve`, `im-agent-workspace-proposal-reject` |
+| Owner direct chat workspace file picker | `im-workspace-pick`, `im-workspace-versions`, `im-workspace-version` |
 | Per-member profile | `im-member-profile-<contactId>` |
 | Goal / status / control state | `im-agent-goal`, `im-agent-goal-status`, `im-agent-control`, `im-agent-state` |
 | Schedule fields | `im-agent-schedule-enabled`, `im-agent-schedule-mode`, `im-agent-schedule-time`, `im-agent-schedule-timezone`, `im-agent-schedule-interval`, `im-agent-schedule-limit` |

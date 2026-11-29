@@ -1,5 +1,15 @@
 # Matrix conventions and custom events
 
+## 个人模式的联邦会话
+
+桌面「联系人 → Matrix 好友」可连接一个支持密码登录的 homeserver，发起跨服好友申请和加密群聊。好友和房间显示在个人 Messenger。Matrix 登录凭据通过系统安全存储加密保存，持久加密数据库按 homeserver、账号及设备分开。原 Friends 服务继续提供以前的好友和历史。
+
+新房间启用 `m.megolm.v1.aes-sha2`、邀请制和 `joined` 历史范围。好友房用 `com.agentstudio.contact.v1` 记录双人用途。入房后校验双方和邀请，接收者的加密确认绑定两位成员的加入事件和本次邀请。接收者确认完成前，房间显示等待状态。持久回执指针只定位待核验的原加密事件。
+
+仅显示支持的加密房间正文。好友、普通群和旧兼容房间有各自的会话投递入口。Agent 名片共享、调用账本和来源节点的联邦执行另按设计的权限边界逐期接入。 [联邦 IM 设计](superpowers/specs/2026-11-29-federated-im-design.md)
+
+## 旧 Matrix 模式
+
 - Namespace: `com.agentstudio.*`.
 - Homeserver `server_name`: `agentstudio.local`.
 - No E2EE: bridges set `encryption.allow: false`, and clients never initialise crypto.
