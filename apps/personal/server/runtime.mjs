@@ -1020,6 +1020,19 @@ export class PersonalWorker {
         });
         return;
       }
+      const statusMessage = result.status?.message;
+      if ((state === 'submitted' || state === 'working') && statusMessage?.role === 'agent') {
+        const part = statusMessage.parts.find(part => part.kind === 'text' && part.text.trim());
+        const progressText = part && this.store.vault.redactString(part.text.trim().slice(0, 400));
+        if (progressText && current.progress?.text !== progressText) {
+          this.change(thread.id, run.id, (item, selected) => {
+            selected.progress = { phase: 'waiting', text: progressText, updatedAt: now() };
+            if (item.events.filter(event => event.runId === run.id && event.type === 'remote_progress').length < 24) {
+              this.store.event(item, 'remote_progress', progressText, { runId: run.id });
+            }
+          });
+        }
+      }
       if (!current.externalTaskId || Date.now() >= pollDeadline) throw new APIError(502, 'remote_pending', '远端仍未提供可确认的最终结果，请稍后核查原 taskId');
       await delay(this.options.remotePollMs || 1500, undefined, { signal });
       result = await readTask(current.externalTaskId, { deadline: pollDeadline });

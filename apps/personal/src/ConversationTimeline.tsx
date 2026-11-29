@@ -105,7 +105,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
           {row.messages.map(message => <div key={message.id}>{bubble(message, row.run)}</div>)}
           {thread.decisions.filter(decision => decision.runId === row.run.id).map(request)}
           {Boolean(row.run.acpPermissionsDenied) && <p className="im-message-notice" role="status" data-testid="im-acp-permission-denied">已拒绝助手的额外权限请求（{row.run.acpPermissionsDenied} 次）</p>}
-          {!row.messages.length && row.run.progress?.text && bubble({ id: `preview-${row.run.id}`, text: row.run.progress.text, role: "assistant", createdAt: row.run.startedAt || row.run.createdAt, contactId: row.run.contactId, contactSnapshot: row.run.contactSnapshot }, row.run, true)}
+          {!row.messages.length && (row.run.mode !== "connection" || runningStatuses.includes(row.run.status)) && row.run.progress?.text && bubble({ id: `preview-${row.run.id}`, text: row.run.progress.text, role: "assistant", createdAt: row.run.startedAt || row.run.createdAt, contactId: row.run.contactId, contactSnapshot: row.run.contactSnapshot }, row.run, true)}
           {runState(row.run, Boolean(row.messages.length))}
         </>}
       </div>;

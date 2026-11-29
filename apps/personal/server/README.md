@@ -60,6 +60,8 @@ All JSON uses camelCase. Errors are `{error:{code,message}}`. Mutating task, mes
 
 Requests are limited to 2 MB; text to 30,000 characters; each of up to 20 attachments to 500,000 characters; explicit memory selection to 20 IDs. Uploads are text only. The server does not fetch arbitrary attachment URLs or extract binary files.
 
+A2A polling surfaces bounded agent-authored submitted or working status text in the pending reply and the conversation progress history. Identical consecutive samples reuse the displayed status. The final reply still comes through the existing completion and artifact checks.
+
 ### Discovery and quick-connect details
 
 Discovery entries are `{id,name,installed,version,auth:{status,method?},execution:{supported,reason?},setupUrl,loginCommandId}`. Auth status is `configured|required|unknown|unsupported`. Only whitelisted parsed version/auth information leaves the probe; no executable path, raw stdout/stderr, credential file or private history is returned. Codex uses fixed `login status`; Claude uses `auth status` with its default JSON output. Defaults are concurrency 2, per-probe timeout 2.5 seconds and 15-second cache; refresh forces a new scan while concurrent scans share pending work. HTTP/renderer input cannot inject server-only command paths, arguments or dependency overrides. Native explicit login is a separate fixed main-process action, not an HTTP login route.
