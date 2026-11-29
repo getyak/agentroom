@@ -27,6 +27,7 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
       <time dateTime={stats.asOf}>截至 {new Date(stats.asOf).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}</time>
       <a href={stats.citation.url} target="_blank" rel="noopener noreferrer" data-testid="im-note-statistics-source">{stats.citation.label}</a>
     </div>
+    <small className="im-note-statistics-provenance">数据由连接的 Agent 提供 · AgentRoom 仅校验格式和链接</small>
   </section>;
 }
 

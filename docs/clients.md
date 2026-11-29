@@ -6,7 +6,7 @@
 
 ## A2A profiles and Tormie note statistics
 
-Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render validated Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. The reply uses ordinary Markdown when structured data is unavailable.
+Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes AgentRoom’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
 
 ## Nango and MCP access (GET-538)
 

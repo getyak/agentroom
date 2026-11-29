@@ -654,3 +654,4 @@
 .im-note-statistics-count span { font-size: 13px; }
 .im-note-statistics-meta { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--im-muted); }
 .im-note-statistics-meta a { color: var(--im-blue); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.im-note-statistics-provenance { color: var(--im-muted); font-size: 11px; line-height: 1.45; }
