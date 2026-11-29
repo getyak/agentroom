@@ -5,7 +5,7 @@ import { conversationRows } from "./conversation-rows";
 import { RichText } from "./Markdown";
 import { DecisionView } from "./ConversationPanels";
 import { approvalContact, approvalSender } from "./approval-identity";
-import type { Approval, Attachment, Contact, Decision, Message, Run, Thread } from "./types";
+import type { Approval, Attachment, Contact, Decision, Message, NoteStatistics, Run, Thread } from "./types";
 import type { PersonalServiceId } from "./desktop-contract";
 
 const date = (value: string) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
@@ -18,6 +18,16 @@ function queuedRunLabel(run: Run, runs: Run[]) {
   if (!waitingOn.length) return "已保存，等待助手处理";
   const names = waitingOn.map(item => item?.contactSnapshot?.name).filter(Boolean);
   return names.length === waitingOn.length ? `等待 ${names.join("、")} 完成` : "等待前序任务完成";
+}
+
+function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
+  return <section className="im-note-statistics" data-testid="im-note-statistics" aria-label="Tormie 笔记统计">
+    <div className="im-note-statistics-count"><strong>{stats.count.toLocaleString("zh-CN")}</strong><span>条有效笔记</span></div>
+    <div className="im-note-statistics-meta">
+      <time dateTime={stats.asOf}>截至 {new Date(stats.asOf).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}</time>
+      <a href={stats.citation.url} target="_blank" rel="noopener noreferrer" data-testid="im-note-statistics-source">{stats.citation.label}</a>
+    </div>
+  </section>;
 }
 
 export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, viewerId = "self", ownerControls = true, onOpenGroup }: {
@@ -80,7 +90,9 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
       <div className="im-bubble" data-testid="im-message-content">
         {group && <div className="group-message-sender">{message.contactId === viewerId ? "你" : sender?.name || "朋友"}<span>{sender?.kind === "agent" || message.role === "assistant" ? "AI" : message.contactId === "self" ? "主人" : "朋友"}</span></div>}
         {reply && <div className="im-reply-quote"><span>{reply.contactId === viewerId ? "你" : reply.contactSnapshot?.name || contacts.find(c => c.id === reply.contactId)?.name || "朋友"}</span>{reply.text.slice(0, 120)}</div>}
-        <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />
+        {message.noteStatistics
+          ? <NoteStatisticsCard stats={message.noteStatistics} />
+          : <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />}
         {message.roomieObservation && <details data-testid="roomie-advice-sources"><summary className="im-field-hint">主动建议 · 采样于 {new Date(message.roomieObservation.sampledAt).toLocaleString("zh-CN")}</summary>{message.roomieObservation.sources.map((source, index) => source.environment ? <p className="im-field-hint" key={index}>本机环境与配置 · {new Date(source.sampledAt).toLocaleString("zh-CN")}</p> : <button className="im-attachment" data-testid="roomie-advice-source" key={index} disabled={!onOpenChat} onClick={() => source.roomId && onOpenChat?.(source.roomId)}>{source.roomName || "来源群聊"} · {source.messageId?.slice(-8)}</button>)}</details>}
         {message.attachments?.map((source, i) => <button className="im-attachment" key={source.id || i} onClick={() => onSource(source)}><FileText size={17} />{source.name}</button>)}
         {message.skippedContacts?.map(contact => <p className="im-field-hint" key={contact.id}>{contact.name} 未参与回复：{contact.reason}</p>)}

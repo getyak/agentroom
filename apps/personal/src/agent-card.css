@@ -84,3 +84,11 @@
   .im-agent-card-meter { forced-color-adjust: none; background: Canvas; outline: 1px solid CanvasText; }
   .im-agent-card-meter > span { background: Highlight; }
 }
+
+.im-a2a-profile { display: grid; gap: 9px; margin-bottom: 19px; padding-bottom: 18px; border-bottom: 1px solid var(--im-line); overflow-wrap: anywhere; }
+.im-a2a-profile:empty { display: none; }
+.im-a2a-profile strong { color: var(--im-ink); font-size: 13px; font-weight: 600; }
+.im-app .im-a2a-profile p { color: var(--im-muted); font-size: 13px; line-height: 1.6; margin: 0; }
+.im-a2a-profile > ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.im-a2a-profile > ul > li { padding: 9px 12px; border-radius: 8px; background: var(--im-card-soft); }
+.im-a2a-profile li > ul { color: var(--im-muted); padding-inline-start: 17px; margin: 4px 0 0; font-size: 12px; }

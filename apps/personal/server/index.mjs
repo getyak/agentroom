@@ -301,7 +301,7 @@ export async function createPersonalServer(options = {}) {
     response.end(JSON.stringify(store.vault.redact(body)));
   };
 
-  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport } = {}) {
+  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport, a2aCard, avatarDataUrl, extendedUnavailable } = {}) {
     const name = textValue(body.name, '连接名称', 100), urlValue = endpointURL(body.url);
     if (!['a2a', 'mcp'].includes(body.type)) invalid('连接类型必须是 a2a 或 mcp');
     if (body.headers !== undefined || body.authorization !== undefined || body.authHeader !== undefined) invalid('连接仅支持可选 Bearer token，不支持自定义认证头');
@@ -326,11 +326,13 @@ export async function createPersonalServer(options = {}) {
         if (current?.type === 'a2a' && !sameA2ABinding(current.a2aTransport, a2aTransport)) {
           throw new APIError(409, 'a2a_binding_conflict', '此地址和账号已连接到另一 A2A 接口。请核对原连接和服务提供的地址。');
         }
+        const retainProfile = extendedUnavailable && current?.a2aCard;
         return store.put('connection', { ...candidate, ...(current || {}),
           ...(candidate.type === 'mcp' ? { protocolVersion: candidate.protocolVersion, sessionId: candidate.sessionId, initializedAt: candidate.initializedAt } : {}),
-          ...(agentInfo ? { agentInfo } : {}), ...(agentCardURL ? { agentCardURL } : {}),
+          ...(!retainProfile && agentInfo ? { agentInfo } : {}), ...(agentCardURL ? { agentCardURL } : {}),
+          ...(!retainProfile && a2aCard ? { a2aCard, avatarDataUrl } : {}),
           ...(!current && a2aTransport ? { a2aTransport } : {}),
-          ...(checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
+          ...(!retainProfile && checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
       };
       const safeInput = token ? { ...body, token: undefined, authFingerprint: fingerprint } : body;
       const connection = body.clientId ? store.idempotent('connections:create', body.clientId, safeInput, make) : store.transaction(make);
@@ -585,13 +587,13 @@ export async function createPersonalServer(options = {}) {
           else if (connection?.node) await remoteNodes.check(connection.node.id);
           else if (connection?.type === 'a2a' && !nativeSource(store, connection)) {
             const card = await inspectAgentCard(connection.agentCardURL || connection.url, { token: store.vault.authorization(connection).Authorization?.slice(7), ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
-            if (!card || card.url !== connection.url || (connection.a2aTransport && !sameA2ABinding(connection.a2aTransport, card.a2aTransport))) {
+            if (!card || card.discovery.extendedUnavailable || card.url !== connection.url || (connection.a2aTransport && !sameA2ABinding(connection.a2aTransport, card.a2aTransport))) {
               throw new APIError(502, 'agent_info_unavailable', '服务没有返回此连接的最新信息，保留上次读取结果');
             }
             // Never revive a removed/replaced connection after network I/O.
             const latest = store.get('connection', connection.id);
             if (!latest || latest.credentialRef !== connection.credentialRef) throw new APIError(409, 'connection_changed', '连接已经变化，请重新打开联系人');
-            store.put('connection', { ...latest, agentInfo: card.agentInfo, checkedAt: card.discovery.checkedAt });
+            store.put('connection', { ...latest, agentInfo: card.agentInfo, a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, checkedAt: card.discovery.checkedAt });
           }
           return messenger.publicContact(store.require('contact', contactId));
         })());
@@ -724,7 +726,7 @@ export async function createPersonalServer(options = {}) {
         if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId', 'expectedType', 'name'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
         const typedA2A = body.expectedType === 'a2a';
         if (body.expectedType !== undefined && !typedA2A || body.name !== undefined && !typedA2A || typedA2A && body.presetId) invalid('连接类型不受支持');
-        const name = typedA2A ? textValue(body.name, '名称', 100) : undefined;
+        const name = typedA2A && body.name !== undefined && body.name !== '' ? textValue(body.name, '名称', 100) : undefined;
         const token = validateBearerToken(body.token);
         const original = { ...body, token: undefined, ...(token ? { authFingerprint: store.vault.fingerprint(token, 'auto', String(body.url)) } : {}) };
         if (body.clientId) {
@@ -748,10 +750,11 @@ export async function createPersonalServer(options = {}) {
             const credentials = token ? { token } : {};
             if (card) {
               connection = await saveConnection({ name: name || card.name, type: 'a2a', url: card.url, ...credentials }, { checkedAt: card.discovery.checkedAt,
-                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport });
+                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport,
+                a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, extendedUnavailable: card.discovery.extendedUnavailable });
             } else if (typedA2A) {
               if (new URL(urlValue).pathname.endsWith('.json')) throw new APIError(400, 'agent_card_unavailable', '无法读取这个 Agent Card，请核对地址或访问令牌');
-              connection = await saveConnection({ name, type: 'a2a', url: urlValue, ...credentials });
+              connection = await saveConnection({ name: name || new URL(urlValue).hostname, type: 'a2a', url: urlValue, ...credentials });
             } else {
               const host = new URL(urlValue).hostname;
               connection = await saveConnection({ name: host === 'localhost' ? '本机工具' : `${host} 的工具`, type: 'mcp', url: urlValue, ...credentials }, { verifyTools: true });

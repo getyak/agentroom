@@ -12,7 +12,7 @@ const windowLabel = (minutes: number | null, index: number) => minutes ? minutes
 export function AgentCard({ contact }: { contact: Contact }) {
   const [fresh, setFresh] = useState<Contact | null>(null), [reading, setReading] = useState(false), [error, setError] = useState("");
   const sequence = useRef(0);
-  const signature = JSON.stringify([contact.id, contact.version, contact.binding, contact.chatBackend, contact.configuration, contact.configurationError, contact.presence?.state, contact.presence?.deviceAccess, contact.agentInfo]);
+  const signature = JSON.stringify([contact.id, contact.version, contact.binding, contact.chatBackend, contact.configuration, contact.configurationError, contact.presence?.state, contact.presence?.deviceAccess, contact.agentInfo, contact.a2aCard]);
   const currentSignature = useRef(signature); currentSignature.current = signature;
   useEffect(() => { sequence.current++; setFresh(null); setReading(false); setError(""); return () => { sequence.current++; }; }, [signature]);
   const binding = contact.connectionType === "mcp" ? contact.chatBackend : contact.binding;
@@ -21,6 +21,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
   const supported = backend !== null && ["codex", "claude", "pi"].includes(backend);
   const configuration = contact.execution;
   const info = fresh?.agentInfo || contact.agentInfo, quota = info?.quota;
+  const profile = (fresh || contact).a2aCard;
   const stale = Boolean(info?.checkedAt && Date.now() - Date.parse(info.checkedAt) > 120_000) || ["offline", "reconnecting", "attention"].includes((fresh || contact).presence?.state || "");
   const model = info?.model || configuration?.model;
   const provider = info?.provider || configuration?.provider;
@@ -38,6 +39,18 @@ export function AgentCard({ contact }: { contact: Contact }) {
   };
   const capabilities = supported ? ["文字对话", "独立会话上下文", "停止本机执行", ...(["codex", "pi"].includes(backend!) ? ["正文进度"] : [])] : [];
   return <section className="im-agent-card" data-testid="im-agent-card" aria-label={`${contact.name}的名片`}>
+    {profile && <div className="im-a2a-profile" data-testid="im-a2a-profile">
+      {profile.name !== contact.name && <strong>{profile.name}</strong>}
+      {profile.description && <p>{profile.description}</p>}
+      {profile.skills.length > 0 && <>
+        <h3>技能</h3>
+        <ul>{profile.skills.map((skill, index) => <li key={index} data-testid="im-a2a-skill">
+          <strong>{skill.name}</strong>
+          {skill.description && <p>{skill.description}</p>}
+          {skill.examples.length > 0 && <ul aria-label="示例">{skill.examples.map((example, number) => <li key={number}>{example}</li>)}</ul>}
+        </li>)}</ul>
+      </>}
+    </div>}
     <div className="im-agent-card-heading"><h3><Cpu size={14} aria-hidden="true" />模型与额度</h3><button type="button" className="im-agent-card-refresh" data-testid="im-agent-card-refresh" onClick={() => void refresh()} disabled={reading}><RefreshCw size={13} aria-hidden="true" className={reading ? "working" : ""} />{reading ? "正在读取…" : "重新读取"}</button></div>
     <div className="im-agent-card-configuration">
       <div className="im-agent-card-model"><span className="im-agent-card-label">模型</span><strong data-testid="im-agent-card-model" className={!model ? "im-agent-card-unknown" : undefined}>{model || (local ? "尚未确认，请完善配置" : "服务尚未提供模型信息")}</strong>{provider && <span className="im-agent-card-provider">{provider}</span>}</div>

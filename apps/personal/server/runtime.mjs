@@ -879,6 +879,7 @@ export class PersonalWorker {
       thread.artifacts.push(artifact);
       if (run.sharedGroup) run.sharedPublishedAt = now();
       thread.messages.push({ id: id('msg'), role: 'assistant', ...(run.sharedGroup ? { groupShareId: run.sharedGroup.id } : {}), text: source === 'local' ? '本地统计与完整原文报告已保存并校验。可在成果中查看和下载 Markdown。' : body, createdAt: now(), runId, artifactId: artifact.id, attachments: [],
+        ...(outcome.noteStatistics ? { noteStatistics: outcome.noteStatistics } : {}),
         ...(run.contactSnapshot ? { contactId: run.contactId, contactSnapshot: run.contactSnapshot, recipientIds: audienceForRun(thread, run), artifactReads: structuredClone(run.artifactReads || []), chatToolReads: structuredClone(run.chatToolReads || []) } : {}) });
       if (!outcome.status || outcome.status === 'completed') acknowledgeInput(thread, run);
       delete run.progress; run.status = outcome.status || 'completed'; run.finishedAt = now(); run.verificationState = outcome.verificationState || 'verified';
@@ -979,7 +980,11 @@ export class PersonalWorker {
       if (!activeStates.includes(current.status)) return;
       const state = result?.status?.state;
       if (state === 'completed' || result?.kind === 'message') {
-        const body = remoteText(result);
+        const resultParts = result.kind === 'message' ? result.parts : (result.artifacts || []).flatMap(artifact => artifact.parts);
+        const noteStatistics = this.a2aTransport(connection)
+          ? resultParts.find(part => part.kind === 'data' && part.data?.type === 'tormie.note-count')?.data : undefined;
+        let body = remoteText(result);
+        if (!body.trim() && noteStatistics) body = `共有 **${noteStatistics.count.toLocaleString('zh-CN')}** 条有效笔记。`;
         if (!body.trim()) throw new APIError(502, 'empty_remote_result', '远端报告完成但没有可保存的文本成果；尚未验收');
         this.change(thread.id, run.id, (_item, selected) => {
           selected.actionState = 'completed'; selected.remoteStatus = state || 'message_received';
@@ -992,7 +997,7 @@ export class PersonalWorker {
           if (this.completeParticipation(thread.id, run.id, decision)) return;
           visibleBody = decision.text;
         }
-        this.finish(thread.id, run.id, chatMessage ? visibleBody : `> 以下为远端 ${connection.name} 返回的内容；本机已校验保存，未独立验证外部执行效果。\n\n${body}`, `${connection.name}的结果`, 'a2a');
+        this.finish(thread.id, run.id, chatMessage ? visibleBody : `> 以下为远端 ${connection.name} 返回的内容；本机已校验保存，未独立验证外部执行效果。\n\n${body}`, `${connection.name}的结果`, 'a2a', { noteStatistics });
         return;
       }
       if (state === 'unknown' || result.metadata?.uncertain === true) throw new APIError(502, 'remote_pending', '原服务的执行结果尚未确认；已保留任务标识，不会重新发送');

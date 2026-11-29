@@ -227,21 +227,21 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
     setToken(""); setError(""); setManual(mode);
   };
   const addressType = manual === "advanced" ? type : manual;
+  const detectAgent = manual === "a2a";
   const addressForm = addressType && <form id="personal-address-form" className="connection-form integration-address-form" onSubmit={event => {
     event.preventDefault();
     const request = `manual-${manual}`;
     void perform("manual", async () => {
-      const detectAgent = manual === "a2a";
       await api(detectAgent ? "/integrations/connect" : "/connections", bodyFor(request, {
-        name, ...(detectAgent ? { expectedType: "a2a" } : { type: addressType }), url, ...(token ? { token } : {}),
+        ...((!detectAgent || name.trim()) ? { name: name.trim() } : {}), ...(detectAgent ? { expectedType: "a2a" } : { type: addressType }), url, ...(token ? { token } : {}),
       }));
       requestBodies.current.delete(request);
       if (mounted.current) { setName(""); setUrl(""); closeAddress(); }
     });
   }}>
-    <label>名称<input required autoFocus disabled={Boolean(busy)} value={name} onChange={event => setName(event.target.value)} placeholder={addressType === "a2a" ? "例如：研究助手" : "例如：资料查询"} data-testid="personal-connection-name" /></label>
+    <label>{detectAgent ? "名称（可选）" : "名称"}<input required={!detectAgent} autoFocus={!detectAgent} disabled={Boolean(busy)} value={name} onChange={event => setName(event.target.value)} placeholder={detectAgent ? "使用 Agent 提供的名称" : addressType === "a2a" ? "例如：研究助手" : "例如：资料查询"} data-testid="personal-connection-name" /></label>
     {manual === "advanced" && <label>连接方式<select disabled={Boolean(busy)} value={type} onChange={event => setType(event.target.value as Connection["type"])} data-testid="personal-connection-type"><option value="a2a">远端 Agent（A2A）</option><option value="mcp">工具服务（MCP）</option></select></label>}
-    <label>{manual === "advanced" ? "服务地址" : addressType === "a2a" ? "A2A 地址" : "MCP 地址"}<input required type="url" disabled={Boolean(busy)} value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…" data-testid="personal-connection-url" /></label>
+    <label>{manual === "advanced" ? "服务地址" : addressType === "a2a" ? "A2A 地址" : "MCP 地址"}<input required autoFocus={detectAgent} type="url" disabled={Boolean(busy)} value={url} onChange={event => setUrl(event.target.value)} placeholder="https://…" data-testid="personal-connection-url" /></label>
     <details className="credential-details"><summary data-testid="personal-connection-auth-toggle">连接需要访问凭据？</summary><label>访问令牌（可选）<input type="password" autoComplete="new-password" spellCheck={false} maxLength={8000} disabled={Boolean(busy)} value={token} onChange={event => setToken(event.target.value)} data-testid="personal-connection-token" /></label><p className="field-help">本机仅用凭据向该地址认证。</p></details>
     {error && <p className="error-text" role="alert" data-testid="personal-integrations-error">{error}</p>}
     <div className="form-actions"><button className="text-button" type="button" data-testid="personal-connection-cancel" disabled={Boolean(busy)} onClick={closeAddress}>取消</button><button className="primary-button" disabled={Boolean(busy)} data-testid="personal-connection-save">{busy === "manual" ? "正在添加…" : manual === "advanced" ? "添加连接地址" : addressType === "a2a" ? "添加 Agent" : "添加 MCP 工具"}</button></div>
