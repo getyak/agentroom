@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
 import type { MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import type { FederatedAuthoritySnapshot, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
 import {
   MATRIX_IPC, readMatrixCommand, readMatrixHome, readMxid,
   type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
@@ -44,8 +45,16 @@ export class MatrixHost {
   private operations = Promise.resolve();
   private activeOrigin?: string;
   private online = true;
+  private agentAccount?: Pick<MatrixSessionRecord, "userId" | "deviceId">;
+  private agentAuthority?: MatrixAgentAuthority;
+  private authoritySequence = 0;
+  private proofTimer?: ReturnType<typeof setTimeout>;
+  private proofInterval?: ReturnType<typeof setInterval>;
+  private refreshingProof = false;
+  private refreshAgain = false;
 
-  constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void) {
+  constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void,
+    private readonly replaceAgentAuthority?: (proof: FederatedAuthoritySnapshot) => Promise<unknown>) {
     this.storage = new DesktopStorage(userData, sessionFile);
     this.sessionPath = join(userData, sessionFile);
     this.documentUrl = devUrl ? new URL("matrix/index.html", `${devUrl.replace(/\/+$/, "")}/`).href
@@ -72,6 +81,7 @@ export class MatrixHost {
     });
     ipcMain.on(MATRIX_IPC.result, this.receive);
     ipcMain.on(MATRIX_IPC.signal, this.signal);
+    if (replaceAgentAuthority) this.proofInterval = setInterval(() => this.recheckAgentAuthority(), 12_000);
   }
 
   private documentCsp() {
@@ -107,8 +117,50 @@ export class MatrixHost {
   };
 
   private signal = (event: IpcMainEvent) => {
-    if (this.trusted(event)) this.onChanged();
+    if (!this.trusted(event)) return;
+    this.onChanged();
+    this.recheckAgentAuthority();
   };
+
+  recheckAgentAuthority() {
+    if (!this.online || !this.replaceAgentAuthority || !this.agentAccount || !this.window || this.proofTimer) return;
+    this.proofTimer = setTimeout(() => {
+      this.proofTimer = undefined;
+      void this.refreshAgentAuthority().catch(() => { /* The last lease expires if the utility is unavailable. */ });
+    }, 150);
+  }
+
+  private async refreshAgentAuthority() {
+    if (this.refreshingProof) { this.refreshAgain = true; return; }
+    const account = this.agentAccount;
+    const win = this.window;
+    if (!account || !win || !this.online) return;
+    this.refreshingProof = true;
+    try {
+      const proof = (await this.send({ action: "agent-authority" }).catch(() => undefined))?.agentAuthority;
+      if (this.agentAccount !== account || this.window !== win || !this.online) return;
+      if (proof?.owner?.ownerMxid === account.userId && proof.owner.sourceDeviceId === account.deviceId && proof.validUntil > Date.now()) {
+        await this.applyAgentAuthority(proof);
+      } else if (this.agentAuthority?.channels.length) {
+        await this.pauseAgentAuthority();
+      }
+    } finally {
+      this.refreshingProof = false;
+      if (this.refreshAgain) { this.refreshAgain = false; this.recheckAgentAuthority(); }
+    }
+  }
+
+  private async applyAgentAuthority(proof: MatrixAgentAuthority) {
+    const sequence = ++this.authoritySequence;
+    await this.replaceAgentAuthority?.({ ...proof, sequence });
+    if (this.authoritySequence === sequence) this.agentAuthority = proof;
+  }
+
+  private async pauseAgentAuthority(logout = false) {
+    const observedAt = Date.now();
+    await this.applyAgentAuthority({ owner: logout ? null : this.agentAuthority?.owner ?? null,
+      observedAt, validUntil: observedAt + 12_000, channels: [] });
+  }
 
   private async launch() {
     const saved = existsSync(this.sessionPath) ? readSession(this.storage.loadSession()) : undefined;
@@ -126,7 +178,11 @@ export class MatrixHost {
     win.webContents.on("will-frame-navigate", event => { if (!event.isMainFrame) event.preventDefault(); });
     win.webContents.on("render-process-gone", () => { if (!win.isDestroyed()) win.destroy(); });
     win.on("closed", () => {
-      if (this.window === win) this.window = undefined;
+      if (this.window === win) {
+        this.window = undefined;
+        if (this.online && this.agentAccount) void this.pauseAgentAuthority().catch(() => {});
+        this.agentAccount = undefined;
+      }
       for (const pending of this.pending.values()) pending.reject(new Error("Matrix 后台已关闭"));
       this.pending.clear();
     });
@@ -135,6 +191,8 @@ export class MatrixHost {
       if (saved) {
         this.activeOrigin = saved.homeserver;
         await this.send({ action: "restore", session: saved });
+        this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
+        this.recheckAgentAuthority();
       }
     } catch (error) {
       if (!win.isDestroyed()) win.destroy();
@@ -179,6 +237,8 @@ export class MatrixHost {
         let outcome: MatrixSnapshot;
         try {
           await this.ensure();
+          this.agentAccount = undefined;
+          void this.pauseAgentAuthority(true).catch(() => { /* A stale lease expires without renewal. */ });
           outcome = (await this.send(command)).snapshot;
         } catch {
           outcome = { state: "signed-out", rooms: [], notice: "已退出本机，服务器注销尚未确认" };
@@ -195,7 +255,10 @@ export class MatrixHost {
         this.activeOrigin = command.homeserver;
         try {
           const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url") });
-          this.storage.saveSession(readSession(reply.session));
+          const saved = readSession(reply.session);
+          this.storage.saveSession(saved);
+          this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
+          this.recheckAgentAuthority();
           return reply.snapshot;
         } catch (error) {
           this.activeOrigin = undefined;
@@ -215,6 +278,8 @@ export class MatrixHost {
 
   stop() {
     this.online = false;
+    clearTimeout(this.proofTimer);
+    clearInterval(this.proofInterval);
     this.window?.destroy();
     ipcMain.removeListener(MATRIX_IPC.result, this.receive);
     ipcMain.removeListener(MATRIX_IPC.signal, this.signal);

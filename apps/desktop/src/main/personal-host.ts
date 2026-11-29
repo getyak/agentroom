@@ -6,16 +6,9 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope } from "../../../personal/src/federated-agent-contract";
+import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
-export type FederatedSourceOwner = { ownerMxid: string; sourceDeviceId: string; sourceGeneration: string };
-type FederatedRoomPeer = { roomId: string; peerMxid: string };
-type FederatedRoomAuthority = FederatedRoomPeer & (
-  { state: "verified"; peerIdentityKey: string; peerDeviceIds: string[]; membershipGeneration: string; channelGeneration: string }
-  | { state: "closed" | "paused" }
-);
-export type FederatedAuthoritySnapshot = {
-  sequence: number; owner: FederatedSourceOwner | null; observedAt: number; validUntil: number; channels: FederatedRoomAuthority[];
-};
+export type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 export type FederatedInvocation = {
   owner: FederatedSourceOwner; caller: { mxid: string; identityKey: string }; eventRoomId: string; eventTimestamp: number;
   eventId: string; senderDeviceId: string; membershipGeneration: string; channelGeneration: string;
@@ -82,6 +75,7 @@ type HostOptions = {
   startTimeoutMs?: number;
   stopTimeoutMs?: number;
   processIdentity?(pid: number): UtilityIdentity | null;
+  onFederatedReady?(): void;
   forceKill?(pid: number): void;
 };
 
@@ -165,6 +159,7 @@ export class PersonalHost {
           this.captureIdentity(child);
           settled = true; clearTimeout(timer); this.origin = `http://127.0.0.1:${data.port}`; this.state = "ready";
           this.runtime = data.runtime as RuntimeInfo; resolve();
+          this.options.onFederatedReady?.();
           for (const source of this.nativeSources.values()) void this.registerNativeSource(source).catch(() => {}); this.options.onChanged({});
         } else if (data.type === "startup_error") fail(typeof data.message === "string" ? data.message.slice(0, 600) : "本机后台无法启动");
         else if (data.type === "changed" && this.state === "ready") {

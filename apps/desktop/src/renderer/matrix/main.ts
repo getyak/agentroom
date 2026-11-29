@@ -3,7 +3,9 @@ import {
   MatrixError, MatrixEvent, MatrixEventEvent, MsgType, Preset, RoomEvent, SyncState,
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
+import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
 import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
+import type { FederatedRoomAuthority, MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
 import {
   canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
@@ -50,6 +52,8 @@ const membershipLookups = new Map<string, {
 const confirming = new Map<string, Promise<void>>();
 let acceptancePrefix: string | undefined;
 let pendingChanges = false;
+let liveSyncAt = 0;
+let cryptoEpoch = 0;
 
 function changed() {
   if (pendingChanges) return;
@@ -78,8 +82,9 @@ async function restore(session: MatrixSessionRecord) {
   try {
     await store.startup();
     await next.initRustCrypto({ cryptoDatabasePrefix: prefix, storagePassword: session.storagePassword });
-    next.on(ClientEvent.Sync, nextState => {
+    next.on(ClientEvent.Sync, (nextState, _previous, syncData) => {
       if (client !== next) return;
+      liveSyncAt = nextState === SyncState.Syncing && !syncData?.catchingUp ? Date.now() : 0;
       state = nextState === SyncState.Syncing || nextState === SyncState.Prepared ? "ready"
         : nextState === SyncState.Error || nextState === SyncState.Reconnecting ? "offline" : "connecting";
       if (state === "ready") resumeAcceptances(next);
@@ -90,6 +95,10 @@ async function restore(session: MatrixSessionRecord) {
     next.on(MatrixEventEvent.Decrypted, changed);
     next.on(RoomEvent.MyMembership, changed);
     next.on(RoomEvent.AccountData, changed);
+    const invalidateAgentKeys = () => { if (client === next) { cryptoEpoch++; changed(); } };
+    next.on(CryptoEvent.UserTrustStatusChanged, invalidateAgentKeys);
+    next.on(CryptoEvent.KeysChanged, invalidateAgentKeys);
+    next.on(CryptoEvent.DevicesUpdated, invalidateAgentKeys);
     client = next;
     acceptancePrefix = `${prefix}.accept.`;
     account = { mxid: session.userId, homeserver: session.homeserver };
@@ -223,6 +232,68 @@ function verifiedContactPeer(active: MatrixClient, roomId: string): string | und
   const contact = contactParticipants(room);
   if (!contact || (own !== contact.initiator && own !== contact.recipient) || !receiptFor(room, contact)) return;
   return own === contact.initiator ? contact.recipient : contact.initiator;
+}
+
+async function verifiedIdentity(cryptoApi: CryptoApi, mxid: string): Promise<string | undefined> {
+  const status = await cryptoApi.getUserVerificationStatus(mxid);
+  if (!status.isCrossSigningVerified() || status.needsUserApproval) return;
+  const key = (await cryptoApi.getUserCrossSigningKeys(mxid))?.[CrossSigningKey.Master];
+  const publicKeys = Object.entries(key?.keys ?? {});
+  const [keyId, value] = publicKeys[0] ?? [];
+  if (key?.user_id === mxid && publicKeys.length === 1 && value && keyId === `ed25519:${value}` && /^[A-Za-z0-9+/]{43}$/.test(value)) return value;
+}
+
+async function generation(values: string[]) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(values)));
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
+async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, cryptoApi: CryptoApi): Promise<FederatedRoomAuthority | undefined> {
+  const contact = contactParticipants(room);
+  if (!contact || (ownMxid !== contact.initiator && ownMxid !== contact.recipient)) return;
+  const peerMxid = ownMxid === contact.initiator ? contact.recipient : contact.initiator;
+  const edge = { roomId: room.roomId, peerMxid };
+  if (room.getMyMembership() === KnownMembership.Leave || room.getMember(peerMxid)?.membership === KnownMembership.Leave ||
+      room.getMember(peerMxid)?.membership === KnownMembership.Ban || !contactPolicyAllows(room, contact)) return { ...edge, state: "closed" };
+  const accepted = () => verifiedContactPeer(active, room.roomId) === peerMxid ? receipts.get(room.roomId)?.getId() : undefined;
+  const observedReceipt = accepted();
+  const observedMembers = membershipLookup(room, contact)?.result;
+  if (!observedReceipt || !observedMembers) return { ...edge, state: "paused" };
+  const peerIdentityKey = await verifiedIdentity(cryptoApi, peerMxid);
+  if (!peerIdentityKey) {
+    const status = await cryptoApi.getUserVerificationStatus(peerMxid);
+    return { ...edge, state: status.wasCrossSigningVerified() || status.needsUserApproval ? "closed" : "paused" };
+  }
+  const devices = (await cryptoApi.getUserDeviceInfo([peerMxid])).get(peerMxid);
+  const peerDeviceIds = (await Promise.all(Array.from(devices?.values() ?? []).slice(0, 200).map(async device => {
+    const status = await cryptoApi.getDeviceVerificationStatus(peerMxid, device.deviceId);
+    return !device.dehydrated && status?.crossSigningVerified && status.signedByOwner && !status.blocked ? device.deviceId : undefined;
+  }))).filter((id): id is string => id !== undefined).sort();
+  const membershipGeneration = await generation([observedMembers.initiatorJoin, observedMembers.recipientJoin, observedMembers.invitation]);
+  if (!peerDeviceIds.length || accepted() !== observedReceipt || membershipLookup(room, contact)?.result !== observedMembers ||
+      await verifiedIdentity(cryptoApi, peerMxid) !== peerIdentityKey) return { ...edge, state: "paused" };
+  return { ...edge, state: "verified", peerIdentityKey, peerDeviceIds, membershipGeneration, channelGeneration: observedReceipt };
+}
+
+async function agentAuthority(): Promise<MatrixAgentAuthority | undefined> {
+  const active = client, cryptoApi = active?.getCrypto(), ownMxid = active?.getUserId(), sourceDeviceId = active?.getDeviceId();
+  const currentEpoch = cryptoEpoch;
+  const observedAt = Date.now();
+  const recentSync = () => liveSyncAt !== 0 && Date.now() - liveSyncAt < 60_000;
+  if (!active || !cryptoApi || !ownMxid || !sourceDeviceId || !recentSync()) return;
+  const identity = await verifiedIdentity(cryptoApi, ownMxid);
+  const device = await cryptoApi.getDeviceVerificationStatus(ownMxid, sourceDeviceId);
+  if (!identity || !device?.crossSigningVerified || !device.signedByOwner || device.blocked) return;
+  const { ed25519 } = await cryptoApi.getOwnDeviceKeys();
+  const sourceGeneration = await generation([identity, ed25519]);
+  const channels: FederatedRoomAuthority[] = [];
+  for (const room of active.getRooms().filter(contactParticipants).slice(0, 500)) {
+    const proof = await roomAuthority(active, room, ownMxid, cryptoApi);
+    if (proof) channels.push(proof);
+  }
+  if (active !== client || currentEpoch !== cryptoEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
+  return { owner: { ownerMxid: ownMxid, sourceDeviceId, sourceGeneration }, observedAt,
+    validUntil: Math.min(observedAt + 30_000, liveSyncAt + 60_000), channels };
 }
 
 function roomSummary(room: Room): MatrixRoomSummary | undefined {
@@ -371,6 +442,7 @@ async function registerMatrixAccount(auth: MatrixClient, username: string, passw
 }
 
 async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
+  if (command.action === "agent-authority") return { snapshot: { state, account, rooms: [] }, agentAuthority: await agentAuthority() };
   if (command.action === "restore") {
     if (!client) await restore(command.session);
     return { snapshot: snapshot() };
@@ -400,6 +472,7 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
     catch { notice = "已退出本机，服务器注销尚未确认"; }
     client?.stopClient();
     client = undefined; account = undefined; verification = undefined; state = "signed-out";
+    liveSyncAt = 0;
     receipts.clear(); receiptLookups.clear(); membershipLookups.clear(); confirming.clear();
     acceptancePrefix = undefined;
     return { snapshot: { ...snapshot(), notice } };

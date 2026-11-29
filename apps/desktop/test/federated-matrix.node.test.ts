@@ -20,6 +20,7 @@ test("the Matrix bridge accepts only configured homeserver origins and fixed com
   assert.throws(() => readMatrixCommand({ action: "send", roomId: "../../account", text: "hi", transactionId: "once" }));
   assert.throws(() => readMatrixCommand({ action: "send", roomId, text: "hi", transactionId: "bad/path" }));
   assert.throws(() => readMatrixCommand({ action: "group-create", title: "Test", members: [bob, bob] }));
+  assert.throws(() => readMatrixCommand({ action: "agent-authority" }));
   assert.deepEqual(readMatrixCommand({ action: "register", homeserver: "https://b.example/", username: "bob", password: "fixture" }),
     { action: "register", homeserver: "https://b.example", username: "bob", password: "fixture" });
   assert.throws(() => readMatrixCommand({ action: "register", homeserver: "https://b.example", username: bob, password: "fixture" }));

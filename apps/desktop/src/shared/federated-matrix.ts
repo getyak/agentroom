@@ -1,4 +1,5 @@
 import type { MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
@@ -22,9 +23,10 @@ export interface MatrixSessionRecord {
 export type MatrixRuntimeCommand =
   | Exclude<MatrixCommand, { action: "login" | "register" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
-  | { action: "restore"; session: MatrixSessionRecord };
+  | { action: "restore"; session: MatrixSessionRecord }
+  | { action: "agent-authority" };
 
-export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord };
+export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority };
 
 export interface ContactMembership {
   initiatorJoin: string;

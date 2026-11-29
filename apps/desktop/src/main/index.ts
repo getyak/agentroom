@@ -625,6 +625,9 @@ if (!gotLock) {
     } else {
       matrixHost = new MatrixHost(dir, devServerUrl, () => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
+      }, snapshot => {
+        if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
+        return personalHost.federated({ action: "replace-authority", snapshot });
       });
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
@@ -643,6 +646,7 @@ if (!gotLock) {
         },
         buildRef: process.env.PERSONAL_BUILD_REF || __APP_REVISION__, codexCommand: process.env.AGENTSTUDIO_CODEX_BIN,
         testExportDir: process.env.AGENTSTUDIO_PERSONAL_EXPORT_DIR,
+        onFederatedReady: () => matrixHost?.recheckAgentAuthority(),
         onChanged: (event) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, event); if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck); },
         chooseSavePath: async (name) => {
           const options = { defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "Markdown", extensions: ["md"] }] };
