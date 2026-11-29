@@ -3,18 +3,20 @@ import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
+import { hostname } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { launchDesktopTest } from './desktop-test-env.mjs';
 
 const root = resolve(import.meta.dirname, '..');
+const remoteClient = process.env.AGENTROOM_EVAL_CLIENT === '1';
 const requireDesktop = createRequire(join(root, 'apps/desktop/package.json'));
-const playTest = createRequire(requireDesktop.resolve('@playwright/test'));
-const { _electron } = playTest('playwright');
+const requirePlaywright = remoteClient ? requireDesktop : createRequire(requireDesktop.resolve('@playwright/test'));
+const { _electron } = requirePlaywright('playwright');
 const artifact = process.env.AGENTROOM_EVIDENCE_DIR;
 const python = process.env.AGENTROOM_SYNAPSE_PYTHON;
-assert(artifact && python, 'Set AGENTROOM_EVIDENCE_DIR and AGENTROOM_SYNAPSE_PYTHON');
+assert(artifact, 'Set AGENTROOM_EVIDENCE_DIR');
 const appRoot = resolve(process.env.AGENTROOM_MATRIX_APP_ROOT || join(root, 'apps/desktop'));
 const runtimePath = process.env.AGENTROOM_ELECTRON_EXECUTABLE;
 const children = [];
@@ -73,8 +75,8 @@ async function homeserver(label) {
   return { endpoint, account: username => ({ endpoint, username, password: randomBytes(24).toString('base64url'), mxid: `@${username}:${serverName}` }) };
 }
 
-async function desktop(label, callback) {
-  const profile = join(artifact, `profile-${label}`);
+async function desktop(label, callback, evaluationId = '') {
+  const profile = join(artifact, `profile-${label}${evaluationId ? `-${evaluationId}` : ''}`);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   const app = await launchDesktopTest(_electron, {
     args: [appRoot],
@@ -85,6 +87,12 @@ async function desktop(label, callback) {
     for (let attempts = 0; attempts < 80 && !page; attempts++) {
       page = app.windows().find(window => window.url().endsWith('/personal/index.html'));
       if (!page) await delay(250);
+    }
+    if (!page) {
+      const details = await app.evaluate(({ app, BrowserWindow }) => ({ ready: app.isReady(), appPath: app.getAppPath(),
+        windows: BrowserWindow.getAllWindows().map(window => ({ loading: window.webContents.isLoading(), url: window.webContents.getURL() })),
+      })).catch(() => null);
+      console.error('Native desktop startup', label, JSON.stringify(details));
     }
     assert(page, 'The personal desktop window was not available');
     await page.getByTestId('im-app').waitFor({ timeout: 20_000 });
@@ -100,7 +108,7 @@ async function desktop(label, callback) {
   } finally { await app.close(); }
 }
 
-async function matrixAccount(page, credentials) {
+async function matrixAccount(page, expectedMxid, credentials) {
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('matrix-open').click();
   if (credentials) {
@@ -111,46 +119,88 @@ async function matrixAccount(page, credentials) {
     await page.getByTestId('matrix-login-submit').click();
   }
   await page.getByTestId('matrix-account').waitFor({ timeout: 25_000 });
+  const status = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
+  assert.equal(status.account?.mxid, expectedMxid, 'Unexpected Matrix account in the isolated desktop profile');
 }
 
 async function assertMessage(page, text) {
   await page.getByTestId('matrix-message').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
-try {
-  const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
-  const a = aHome.account('alice'), b = bHome.account('bob');
-  assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
-  await desktop('alice', async page => {
-    await matrixAccount(page, a);
+async function exercise(stage, { a, b, evaluationId }) {
+  const label = stage.startsWith('alice-') ? 'alice' : 'bob';
+  if (stage === 'alice-register') await desktop(label, async page => {
+    await matrixAccount(page, a.mxid, a);
     await page.getByTestId('matrix-friend-input').fill(b.mxid);
     await page.getByTestId('matrix-friend-send').click();
     await page.getByTestId('matrix-outgoing').waitFor({ timeout: 20_000 });
-  });
-  await desktop('bob', async page => {
-    await matrixAccount(page, b);
+  }, evaluationId);
+  else if (stage === 'bob-register') await desktop(label, async page => {
+    await matrixAccount(page, b.mxid, b);
     await page.getByTestId('matrix-invitation').filter({ hasText: a.mxid }).getByTestId('matrix-accept').click({ timeout: 30_000 });
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply from Bob', { timeout: 30_000 });
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');
-  });
-  await desktop('alice', async page => {
-    await matrixAccount(page);
+  }, evaluationId);
+  else if (stage === 'alice-restart') await desktop(label, async page => {
+    await matrixAccount(page, a.mxid);
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: b.mxid }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply from Bob');
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply after Alice restart');
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
-  });
-  await desktop('bob', async page => {
-    await matrixAccount(page);
+  }, evaluationId);
+  else if (stage === 'bob-restart') await desktop(label, async page => {
+    await matrixAccount(page, b.mxid);
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: a.mxid }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
+  }, evaluationId);
+  else throw new Error('Unknown desktop Eval step');
+  console.log(`${stage} passed on ${hostname()}`);
+}
+
+async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
+  assert(/^[a-zA-Z0-9][a-zA-Z0-9.-]+$/.test(host) && /^\/[a-zA-Z0-9/_.-]+$/.test(runner), 'Use an SSH host alias and an absolute remote runner path');
+  const endpoint = new URL(a.endpoint);
+  const binding = `127.0.0.1:${endpoint.port}:127.0.0.1:${endpoint.port}`;
+  return new Promise((resolve, reject) => {
+    const child = spawn('ssh', ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=5',
+      '-o', 'ServerAliveCountMax=3', '-o', 'ExitOnForwardFailure=yes', '-R', binding, host, runner], {
+      stdio: ['pipe', 'inherit', 'inherit'],
+    });
+    child.once('error', reject);
+    child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Remote desktop ${stage} failed`)));
+    child.stdin.on('error', reject);
+    child.stdin.end(JSON.stringify({ stage, evaluationId, a: stage === 'alice-register' ? a : { mxid: a.mxid }, b: { mxid: b.mxid } }));
   });
-  console.log('Cross-homeserver encrypted friend request, approval, messages and restart verified on one host');
-} finally {
-  await Promise.all(children.map(server => {
-    if (server.exitCode !== null || server.signalCode !== null) return;
-    return new Promise(accept => { server.once('exit', accept); server.kill('SIGTERM'); });
-  }));
+}
+
+if (remoteClient) {
+  let body = '';
+  for await (const chunk of process.stdin) body += chunk;
+  const { stage, a, b, evaluationId } = JSON.parse(body);
+  assert(stage === 'alice-register' || stage === 'alice-restart', 'Unknown remote desktop Eval step');
+  assert(typeof evaluationId === 'string' && /^[a-f0-9]{24}$/.test(evaluationId), 'Use a distinct Eval profile identifier');
+  await exercise(stage, { a, b, evaluationId });
+} else {
+  assert(python, 'Set AGENTROOM_SYNAPSE_PYTHON');
+  const remote = process.env.AGENTROOM_EVAL_REMOTE_HOST;
+  const runner = process.env.AGENTROOM_EVAL_REMOTE_RUNNER;
+  assert(Boolean(remote) === Boolean(runner), 'Set both the remote host and runner for a two-device Eval');
+  try {
+    const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
+    const a = aHome.account('alice'), b = bHome.account('bob');
+    const evaluationId = randomBytes(12).toString('hex');
+    assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
+    for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart']) {
+      if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
+      else await exercise(stage, { a, b });
+    }
+    console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
+  } finally {
+    await Promise.all(children.map(server => {
+      if (server.exitCode !== null || server.signalCode !== null) return;
+      return new Promise(accept => { server.once('exit', accept); server.kill('SIGTERM'); });
+    }));
+  }
 }
