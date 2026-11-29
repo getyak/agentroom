@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { createHmac, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdirSync, openSync, closeSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
@@ -39,18 +39,6 @@ async function waitForServer(endpoint, process) {
   throw new Error('Synapse did not become ready');
 }
 
-async function authUser(endpoint, secret, name) {
-  const password = randomBytes(24).toString('base64url');
-  const url = `${endpoint}/_synapse/admin/v1/register`;
-  const challenge = await fetch(url).then(response => response.json());
-  assert(challenge.nonce, 'Synapse did not provide a test registration nonce');
-  const mac = createHmac('sha1', secret).update([challenge.nonce, name, password, 'notadmin'].join('\0')).digest('hex');
-  const registered = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ nonce: challenge.nonce, username: name, password, admin: false, mac }) });
-  assert.equal(registered.status, 200, 'Synthetic account registration failed');
-  return { username: name, password, mxid: (await registered.json()).user_id, endpoint };
-}
-
 async function homeserver(label) {
   const dir = join(artifact, label);
   mkdirSync(dir, { mode: 0o700 });
@@ -58,7 +46,6 @@ async function homeserver(label) {
   const serverName = `127.0.0.1:${federationPort}`;
   const endpoint = `http://127.0.0.1:${clientPort}`;
   const config = join(dir, 'homeserver.yaml');
-  const secret = randomBytes(32).toString('hex');
   const cert = join(dir, 'tls.crt'), key = join(dir, 'tls.key');
   execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
     '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
@@ -66,7 +53,8 @@ async function homeserver(label) {
     server_name: serverName, public_baseurl: `${endpoint}/`, report_stats: false,
     pid_file: join(dir, 'synapse.pid'), signing_key_path: join(dir, 'signing.key'), media_store_path: join(dir, 'media'),
     tls_certificate_path: cert, tls_private_key_path: key,
-    suppress_key_server_warning: true, trusted_key_servers: [], registration_shared_secret: secret,
+    suppress_key_server_warning: true, trusted_key_servers: [],
+    enable_registration: true, enable_registration_without_verification: true,
     federation_verify_certificates: false, ip_range_blacklist: [],
     database: { name: 'sqlite3', args: { database: join(dir, 'synapse.sqlite') } },
     listeners: [
@@ -82,7 +70,7 @@ async function homeserver(label) {
   closeSync(logs);
   children.push(child);
   await waitForServer(endpoint, child);
-  return { endpoint, user: name => authUser(endpoint, secret, name) };
+  return { endpoint, account: username => ({ endpoint, username, password: randomBytes(24).toString('base64url'), mxid: `@${username}:${serverName}` }) };
 }
 
 async function desktop(label, callback) {
@@ -103,9 +91,10 @@ async function matrixAccount(page, credentials) {
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('matrix-open').click();
   if (credentials) {
+    await page.getByTestId('matrix-register-toggle').click();
     await page.getByTestId('matrix-homeserver').fill(credentials.endpoint);
     await page.getByTestId('matrix-username').fill(credentials.username);
-    await page.getByTestId('matrix-password').fill(credentials.password);
+    await page.getByTestId('matrix-password').fill(credentials.password).catch(() => { throw new Error('The Matrix password field is unavailable'); });
     await page.getByTestId('matrix-login-submit').click();
   }
   await page.getByTestId('matrix-account').waitFor({ timeout: 25_000 });
@@ -117,7 +106,7 @@ async function assertMessage(page, text) {
 
 try {
   const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
-  const a = await aHome.user('alice'), b = await bHome.user('bob');
+  const a = aHome.account('alice'), b = bHome.account('bob');
   assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
   await desktop('alice', async page => {
     await matrixAccount(page, a);

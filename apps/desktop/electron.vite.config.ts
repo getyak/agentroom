@@ -11,6 +11,7 @@ const buildInfo = (() => {
   catch { return { revision: "unknown-source", automation: 0, browserWorkspace: 0 }; }
 })();
 const sourceRevision = buildInfo.revision;
+const federatedRuntimeFiles = ["agent-call-permissions.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs"];
 
 // Main and preload are emitted as CommonJS (the package is not "type": "module"),
 // which the sandboxed preload requires. The renderer is bundled locally and
@@ -26,6 +27,7 @@ export default defineConfig({
     plugins: [{
       name: "agentstudio-personal-runtime",
       buildStart() {
+        for (const file of federatedRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/agent-workspaces.mjs"));
@@ -38,6 +40,7 @@ export default defineConfig({
         writeFileSync(resolve(mainOutput, "build-info.json"), JSON.stringify(buildInfo, null, 2));
         const output = resolve(mainOutput, "personal");
         mkdirSync(output, { recursive: true });
+        for (const file of federatedRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs"]) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "../personal/server/workspace-guide.mjs"), resolve(output, "workspace-guide.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/agent-workspaces.mjs"), resolve(output, "agent-workspaces.mjs"));

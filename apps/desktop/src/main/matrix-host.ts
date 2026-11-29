@@ -189,7 +189,7 @@ export class MatrixHost {
         return outcome;
       }
       await this.ensure();
-      if (command.action === "login") {
+      if (command.action === "login" || command.action === "register") {
         if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
         if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
         this.activeOrigin = command.homeserver;

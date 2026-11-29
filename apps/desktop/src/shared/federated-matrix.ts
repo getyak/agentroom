@@ -20,8 +20,8 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, { action: "login" }>
-  | (Extract<MatrixCommand, { action: "login" }> & { storagePassword: string })
+  | Exclude<MatrixCommand, { action: "login" | "register" }>
+  | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord };
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord };
@@ -60,6 +60,12 @@ function readRoomId(value: unknown): string {
   return id;
 }
 
+function verificationId(value: unknown): string {
+  const id = field(value, "核验标识", 64);
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("无效的核验标识");
+  return id;
+}
+
 export function readMatrixCommand(value: unknown): MatrixCommand {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("无效的 Matrix 操作");
   const raw = value as Record<string, unknown>;
@@ -73,8 +79,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys();
       return { action };
     case "login":
+    case "register": {
       checkKeys("homeserver", "username", "password");
-      return { action, homeserver: readMatrixHome(raw.homeserver), username: field(raw.username, "账号", 255), password: field(raw.password, "密码", 4096, false) };
+      const username = field(raw.username, "账号", 255);
+      if (action === "register" && !/^[a-z0-9._=/-]+$/.test(username)) throw new Error("请使用小写 Matrix 用户名");
+      return { action, homeserver: readMatrixHome(raw.homeserver), username, password: field(raw.password, "密码", 4096, false) };
+    }
     case "friend-request":
       checkKeys("mxid", "note");
       return { action, mxid: readMxid(raw.mxid), ...(raw.note === undefined ? {} : { note: field(raw.note, "申请留言", 512) }) };
@@ -94,6 +104,17 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (!/^[A-Za-z0-9_-]+$/.test(transactionId)) throw new Error("无效的发送标识");
       return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId };
     }
+    case "verify-reply":
+      checkKeys("roomId", "flowId", "comparisonId", "matches");
+      if (typeof raw.matches !== "boolean") throw new Error("请确认验证码是否一致");
+      return { action, roomId: readRoomId(raw.roomId), flowId: verificationId(raw.flowId),
+        comparisonId: verificationId(raw.comparisonId), matches: raw.matches };
+    case "verify-accept":
+    case "verify-cancel":
+      checkKeys("roomId", "flowId");
+      return { action, roomId: readRoomId(raw.roomId), flowId: verificationId(raw.flowId) };
+    case "verify-start":
+    case "verify-setup":
     case "accept":
     case "reject":
     case "leave":

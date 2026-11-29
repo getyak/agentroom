@@ -65,6 +65,13 @@ test('workspace paths cannot escape an Agent namespace or use arbitrary filesyst
   assert.deepEqual(f.workspaces.get('agent-a').files, []);
 });
 
+test('owner blog drafts can be selected by revision as private workspace material', t => {
+  const f = fixture(t), approved = save(f, 'agent-a', 'blogs/draft.md', 'A private blog draft');
+  const thread = f.send('agent-a', { workspaceFiles: [{ path: approved.path, revision: approved.revision }] });
+  assert.deepEqual(f.context(thread).agentWorkspace.onDemand.map(file => file.path), ['blogs/draft.md']);
+  assert.equal(f.context(f.send('agent-b')).agentWorkspace, undefined);
+});
+
 test('acceptance freezes standing context, caps default memory, and keeps private files out of guest context', t => {
   const f = fixture(t);
   save(f, 'agent-a', 'SOUL.md', 'First role');

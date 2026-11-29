@@ -545,6 +545,7 @@ export class PersonalWorker {
   exclusive(thread, run) { return Boolean(run.collaboration) || (!run.contactId && thread.purpose !== 'agent_onboarding'); }
 
   canStart(thread, run, threads) {
+    if (thread.federatedAgentScope && !this.options.federatedAgentHost?.canDispatch(thread, run)) return false;
     if (thread.friendAgentGrant && !this.options.friendsAgentCanDispatch(thread)) return false;
     const lane = this.lane(thread, run), exclusive = this.exclusive(thread, run);
     if ([...this.active.values()].some(job => job.exclusive || exclusive || job.lane === lane)) return false;
@@ -644,8 +645,11 @@ export class PersonalWorker {
           this.notify({ threadId: thread.id });
         }
         this.options.agentScheduler?.afterRun(thread.id, run.id);
-        this.options.creationService?.seal(thread.id, run.messageId);
-        this.options.mcpAccess?.release(run.id);
+        if (thread.federatedAgentScope) this.options.federatedAgentHost?.observe(thread.id, run.id);
+        else {
+          this.options.creationService?.seal(thread.id, run.messageId);
+          this.options.mcpAccess?.release(run.id);
+        }
       }
   }
 
@@ -708,6 +712,17 @@ export class PersonalWorker {
   async execute(threadId, runId, signal) {
     const thread = this.store.require('thread', threadId);
     const run = thread.runs.find((item) => item.id === runId);
+    if (thread.federatedAgentScope) {
+      const body = await this.options.federatedAgentHost.execute(thread, run, signal);
+      signal.throwIfAborted();
+      this.change(threadId, runId, (item, selected) => {
+        item.messages.push({ id: id('msg'), role: 'assistant', text: body, createdAt: now(), runId, attachments: [] });
+        selected.status = 'completed'; selected.finishedAt = now(); selected.verificationState = 'not_applicable';
+        item.summary = '联邦调用已完成，等待安全投递';
+        this.store.event(item, 'completed', item.summary, { runId });
+      });
+      return;
+    }
     if (this.store.groupTaskState(thread, run) !== 'ready') throw new APIError(409, 'group_task_unavailable', '上一步的答复或当前成员状态已有变化，这一步没有继续。');
     const laneBinding=run.contactId && this.store.get('conversation_binding',digest(`${thread.id}\n${run.contactId}`)),prior=laneBinding && this.store.get('conversation_session',laneBinding.sessionId);
     if(prior && ['awaiting_result','reconcile_required'].includes(prior.state) && prior.pendingRunId!==runId)throw new APIError(409,'conversation_reconcile_required','这个联系人的原会话结果尚未核查，不能绕过后重新发送');

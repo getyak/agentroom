@@ -4,7 +4,7 @@ import { canonical } from './decisions.mjs';
 
 export const STANDING_FILES = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'MEMORY.md'];
 const ROOT_FILES = [...STANDING_FILES, 'BOOTSTRAP.md', 'HEARTBEAT.md', 'TOOLS.md'];
-const SCOPED_PATH = /^(?:memory|skills|tools|canvas|docs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_-]*\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_-]*\.(?:md|txt)$/;
+const SCOPED_PATH = /^(?:memory|skills|tools|canvas|docs|blogs)\/(?:[a-zA-Z0-9][a-zA-Z0-9_-]*\/){0,5}[a-zA-Z0-9][a-zA-Z0-9_-]*\.(?:md|txt)$/;
 const MAX_FILE_BYTES = 64 * 1024;
 const MAX_CONTEXT_FILE_BYTES = 12 * 1024;
 const LIFECYCLE_FILES = { bootstrap: 'BOOTSTRAP.md', heartbeat: 'HEARTBEAT.md' };

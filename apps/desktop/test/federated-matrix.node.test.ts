@@ -20,6 +20,9 @@ test("the Matrix bridge accepts only configured homeserver origins and fixed com
   assert.throws(() => readMatrixCommand({ action: "send", roomId: "../../account", text: "hi", transactionId: "once" }));
   assert.throws(() => readMatrixCommand({ action: "send", roomId, text: "hi", transactionId: "bad/path" }));
   assert.throws(() => readMatrixCommand({ action: "group-create", title: "Test", members: [bob, bob] }));
+  assert.deepEqual(readMatrixCommand({ action: "register", homeserver: "https://b.example/", username: "bob", password: "fixture" }),
+    { action: "register", homeserver: "https://b.example", username: "bob", password: "fixture" });
+  assert.throws(() => readMatrixCommand({ action: "register", homeserver: "https://b.example", username: bob, password: "fixture" }));
 });
 
 test("ordinary Matrix join and wrong-origin events never activate an AgentRoom contact", () => {
@@ -44,4 +47,15 @@ test("the normal message action requires encryption and the existing join or con
   assert.equal(canSendMatrixText({ ...group, membership: "invite" }), false);
   assert.equal(canSendMatrixText({ ...group, kind: "contact", accepted: false }), false);
   assert.equal(canSendMatrixText({ ...group, kind: "contact", accepted: true }), true);
+});
+
+test("verification IPC binds the action to one room and accepts only a comparison choice", () => {
+  assert.deepEqual(readMatrixCommand({ action: "verify-reply", roomId, flowId: "flow-1", comparisonId: "sas-1", matches: false }), {
+    action: "verify-reply", roomId, flowId: "flow-1", comparisonId: "sas-1", matches: false,
+  });
+  assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, flowId: "flow-1", matches: true }));
+  assert.throws(() => readMatrixCommand({ action: "verify-cancel", roomId }));
+  assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, matches: "true" }));
+  assert.throws(() => readMatrixCommand({ action: "verify-start", roomId, peer: bob }));
+  assert.throws(() => readMatrixCommand({ action: "verify-start", roomId: "https://a.example" }));
 });

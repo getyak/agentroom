@@ -1,6 +1,6 @@
 import {
   ClientEvent, createClient, EventType, GuestAccess, HistoryVisibility, IndexedDBStore, JoinRule, KnownMembership,
-  MatrixEvent, MatrixEventEvent, MsgType, Preset, RoomEvent, SyncState,
+  MatrixError, MatrixEvent, MatrixEventEvent, MsgType, Preset, RoomEvent, SyncState,
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
 import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
@@ -8,6 +8,7 @@ import {
   canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
 } from "../../shared/federated-matrix";
+import { MatrixVerification, MatrixVerificationError } from "./verification";
 
 interface RuntimePort {
   listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
@@ -38,6 +39,7 @@ const encryptionSettings: NonNullable<ICreateRoomOpts["initial_state"]> = [
 ];
 const recipientField = "com.agentstudio.contact.recipient";
 let client: MatrixClient | undefined;
+let verification: MatrixVerification | undefined;
 let account: MatrixSnapshot["account"];
 let state: MatrixSnapshot["state"] = "signed-out";
 const receiptLookups = new Map<string, { id: string; retryAfter: number }>();
@@ -70,7 +72,7 @@ async function restore(session: MatrixSessionRecord) {
   const store = new IndexedDBStore({ indexedDB, localStorage, dbName: `${prefix}-sync` });
   const next = createClient({
     logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
-    deviceId: session.deviceId, accessToken: session.accessToken,
+    deviceId: session.deviceId, accessToken: session.accessToken, verificationMethods: ["m.sas.v1"],
     fetchFn: serverFetch(session.homeserver),
   });
   try {
@@ -91,6 +93,7 @@ async function restore(session: MatrixSessionRecord) {
     client = next;
     acceptancePrefix = `${prefix}.accept.`;
     account = { mxid: session.userId, homeserver: session.homeserver };
+    verification = new MatrixVerification(next, roomId => verifiedContactPeer(next, roomId), changed);
     state = "connecting";
     void next.startClient({ initialSyncLimit: 50, disablePresence: true, lazyLoadMembers: false }).catch(() => {
       if (client === next) { state = "offline"; changed(); }
@@ -213,6 +216,15 @@ function receiptFor(room: Room, participants: { initiator: string; recipient: st
   return false;
 }
 
+function verifiedContactPeer(active: MatrixClient, roomId: string): string | undefined {
+  const room = active.getRoom(roomId), own = active.getUserId();
+  if (active !== client || !room || !own || room.getMyMembership() !== KnownMembership.Join ||
+      room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm !== "m.megolm.v1.aes-sha2") return;
+  const contact = contactParticipants(room);
+  if (!contact || (own !== contact.initiator && own !== contact.recipient) || !receiptFor(room, contact)) return;
+  return own === contact.initiator ? contact.recipient : contact.initiator;
+}
+
 function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const own = account?.mxid;
   if (!own) return;
@@ -228,6 +240,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const peerMembership = peerState === KnownMembership.Join ? "join" : peerState === KnownMembership.Invite ? "invite" : peerState ? "leave" : undefined;
   const inviteReason = membership === "invite" ? room.getMember(own)?.events.member?.getContent().reason : undefined;
   const encrypted = room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2";
+  const accepted = Boolean(contact && encrypted && membership === "join" && receiptFor(room, participants));
   return {
     id: room.roomId, membership, encrypted,
     title: peerMxid ? room.getMember(peerMxid)?.name ?? peerMxid : room.name || room.roomId,
@@ -236,7 +249,8 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
     ...(peerMembership ? { peerMembership } : {}),
     ...(inviterMxid ? { inviterMxid } : {}),
     ...(typeof inviteReason === "string" ? { invitationNote: inviteReason.slice(0, 512) } : {}),
-    ...(contact ? { accepted: encrypted && membership === "join" && receiptFor(room, participants) } : {}),
+    ...(contact ? { accepted } : {}),
+    ...(accepted && peerMxid ? { verification: verification?.view(room.roomId, peerMxid) } : {}),
     ...(contact && own === participants.recipient && membership === "join" ? { acceptancePending: true } : {}),
     updatedAt: room.getLastActiveTimestamp(),
   };
@@ -323,25 +337,49 @@ function waitForJoined(active: MatrixClient, roomId: string): Promise<Room> {
   });
 }
 
+async function registerMatrixAccount(auth: MatrixClient, username: string, password: string) {
+  const input = { username, password, initial_device_display_name: "AgentRoom" };
+  try { return await auth.registerRequest(input); }
+  catch (error) {
+    if (!(error instanceof MatrixError)) throw error;
+    if (error.errcode === "M_USER_IN_USE") throw new MatrixActionError("用户名已被使用，请登录或换一个用户名");
+    const flows: unknown = error.data.flows;
+    const session = error.data.session;
+    if (error.httpStatus !== 401 || typeof session !== "string" || !Array.isArray(flows) ||
+        !flows.some(flow => Array.isArray(flow?.stages) && flow.stages.length === 1 && flow.stages[0] === "m.login.dummy")) {
+      throw new MatrixActionError("请在该 homeserver 完成注册，再用现有账号登录");
+    }
+    try { return await auth.registerRequest({ ...input, auth: { type: "m.login.dummy", session } }); }
+    catch (retryError) {
+      if (retryError instanceof MatrixError && retryError.errcode === "M_USER_IN_USE") {
+        throw new MatrixActionError("用户名已被使用，请登录或换一个用户名");
+      }
+      throw retryError;
+    }
+  }
+}
+
 async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
   if (command.action === "restore") {
     if (!client) await restore(command.session);
     return { snapshot: snapshot() };
   }
   if (command.action === "status") return { snapshot: snapshot() };
-  if (command.action === "login") {
+  if (command.action === "login" || command.action === "register") {
     if (client) throw new MatrixActionError("请先退出当前 Matrix 账号");
     const auth = createClient({ baseUrl: command.homeserver, fetchFn: serverFetch(command.homeserver), logger });
-    const login = await auth.loginRequest({
+    const login = command.action === "register" ? await registerMatrixAccount(auth, command.username, command.password) : await auth.loginRequest({
       type: "m.login.password",
       identifier: { type: "m.id.user", user: command.username },
       password: command.password,
       initial_device_display_name: "AgentRoom",
     });
+    if (!login.user_id || !login.device_id || !login.access_token) {
+      throw new MatrixActionError(command.action === "register" ? "请用新账号重新登录" : "服务端没有提供可用的 Matrix 登录");
+    }
     const session = { homeserver: command.homeserver, userId: login.user_id, deviceId: login.device_id,
       accessToken: login.access_token, storagePassword: command.storagePassword };
-    if (!session.userId || !session.deviceId || !session.accessToken ||
-        (command.username.startsWith("@") && session.userId !== command.username)) throw new MatrixActionError("服务端返回了不同的 Matrix 账号");
+    if (command.username.startsWith("@") && session.userId !== command.username) throw new MatrixActionError("服务端返回了不同的 Matrix 账号");
     await restore(session);
     return { snapshot: snapshot(), session };
   }
@@ -350,7 +388,7 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
     if (client) try { await client.logout(); }
     catch { notice = "已退出本机，服务器注销尚未确认"; }
     client?.stopClient();
-    client = undefined; account = undefined; state = "signed-out";
+    client = undefined; account = undefined; verification = undefined; state = "signed-out";
     receipts.clear(); receiptLookups.clear(); membershipLookups.clear(); confirming.clear();
     acceptancePrefix = undefined;
     return { snapshot: { ...snapshot(), notice } };
@@ -415,14 +453,30 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
     }
     case "timeline":
       return { snapshot: snapshot(command.roomId, true) };
+    case "verify-setup":
+      await verification?.setup(command.roomId);
+      break;
+    case "verify-start":
+      await verification?.start(command.roomId);
+      break;
+    case "verify-accept":
+      await verification?.accept(command.roomId, command.flowId);
+      break;
+    case "verify-cancel":
+      await verification?.cancel(command.roomId, command.flowId);
+      break;
+    case "verify-reply":
+      await verification?.reply(command.roomId, command.flowId, command.comparisonId, command.matches);
+      break;
   }
   return { snapshot: snapshot("roomId" in command ? command.roomId : undefined) };
 }
 
 port.listen((id, command) => {
   void execute(command).then(result => port.reply(id, result), error => {
-    port.reply(id, { error: error instanceof MatrixActionError ? error.message
+    port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"
+      : command.action === "register" ? "无法完成注册，请检查服务器设置，或试着用该账号登录"
       : "暂时无法完成 Matrix 操作，请重试" });
   });
 });

@@ -6,16 +6,16 @@ import { guestCodexSession } from './codex-isolation.mjs';
 export { guestCodexSession } from './codex-isolation.mjs';
 
 const tools = [{ name: 'room_read', description: 'Read the published context of this invitation room. No other files, conversations or accounts are available.', inputSchema: { type: 'object', properties: {}, additionalProperties: false } }];
-export async function sweepGuestHomes(root, directoryPattern = /^pr_[A-Za-z0-9_-]+$/) {
+export async function sweepGuestHomes(root, directoryPattern = /^pr_[A-Za-z0-9_-]+$/, protectedDirectories = new Set()) {
   for (const room of await readdir(root, { withFileTypes: true }).catch(error => { if (error.code === 'ENOENT') return []; throw error; })) {
-    if (!room.isDirectory() || !directoryPattern.test(room.name)) continue;
+    if (!room.isDirectory() || !directoryPattern.test(room.name) || protectedDirectories.has(room.name)) continue;
     for (const name of await readdir(join(root, room.name))) if (/^guest-home-[A-Za-z0-9]+$/.test(name) && (await lstat(join(root, room.name, name))).isDirectory()) await rm(join(root, room.name, name), { recursive: true, force: true });
   }
 }
 export function createPlayExecutor(store, options = {}) {
   const broker = new ToolSessions();
   const workspaceRoot = join(store.dataDir, options.folder || 'play-work');
-  const ready = sweepGuestHomes(workspaceRoot, options.directoryPattern).then(() => null, error => error);
+  const ready = sweepGuestHomes(workspaceRoot, options.directoryPattern, options.protectedDirectories).then(() => null, error => error);
   return {
     async execute(context, signal, job) {
       const cleanupError = await ready; if (cleanupError) throw new Error('访客隔离目录需要本机核查');
@@ -32,6 +32,6 @@ export function createPlayExecutor(store, options = {}) {
           toolSession: session, isolateUserContext: true, deps: { ...(isolated?.deps || options.deps), executionTimeoutMs: 90000, maxOutputBytes: 128000 } });
       } finally { session.close(); await isolated?.close(); }
     },
-    close: () => broker.close(),
+    async close() { await ready; await broker.close(); },
   };
 }

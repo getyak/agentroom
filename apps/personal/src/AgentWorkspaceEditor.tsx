@@ -126,7 +126,7 @@ export function AgentWorkspaceEditor({ contactId }: { contactId: string }) {
       setNewPath("");
     }}>
       <label className="im-agent-field">添加资料文件<input value={newPath} data-testid="im-agent-workspace-path" placeholder="memory/notes.md" maxLength={200}
-        pattern="(?:memory|skills|tools|canvas|docs)/(?:[a-zA-Z0-9][a-zA-Z0-9_\-]*/){0,5}[a-zA-Z0-9][a-zA-Z0-9_\-]*\.(?:md|txt)" onChange={event => setNewPath(event.target.value)} /></label>
+        pattern="(?:memory|skills|tools|canvas|docs|blogs)/(?:[a-zA-Z0-9][a-zA-Z0-9_\-]*/){0,5}[a-zA-Z0-9][a-zA-Z0-9_\-]*\.(?:md|txt)" onChange={event => setNewPath(event.target.value)} /></label>
       <button className="im-secondary" type="submit" data-testid="im-agent-workspace-add" disabled={!newPath.trim() || changed || loading || saving}>添加文件</button>
     </form>
     <AgentWorkspaceActions endpoint={endpoint} files={files} editing={changed || saving || loading} receiveFile={receiveProposalFile} />

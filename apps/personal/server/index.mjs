@@ -28,6 +28,7 @@ import { DesktopSharing } from './desktop-sharing.mjs';
 import { GroupSharing } from './group-sharing.mjs';
 import { FriendsClient } from './friends-client.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
+import { FederatedAgentHost } from './federated-agent-host.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
 import { createPlayExecutor, sweepGuestHomes } from './play-executor.mjs';
@@ -135,6 +136,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
+  for (const file of ['agent-call-permissions.mjs', 'federated-agent-host.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
@@ -179,6 +181,8 @@ export async function createPersonalServer(options = {}) {
   const projects = new ProjectResources(store, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   roomie.recover();
   const worker = new PersonalWorker(store, { ...options, localAgentDeps, executeOnboarding: (thread, run, signal) => thread.roomieJobId ? roomie.execute(thread, run, signal) : onboarding.execute(thread, run, signal) }, notify);
+  const federatedAgentHost = options.federatedAgentCalls && new FederatedAgentHost(store, worker, { ...options.federatedAgentCalls, messenger, localAgentDeps, onChange: notify });
+  worker.options.federatedAgentHost = federatedAgentHost;
   worker.options.agentWorkspaces = messenger.workspaces;
   const assertSharedAgentRun = (thread, run) => {
     if (worker.options.assertDeviceRun(thread, run) !== 'shared') throw new APIError(403, 'shared_agent_revoked', '这次 Agent 共享授权已撤销');
@@ -320,6 +324,7 @@ export async function createPersonalServer(options = {}) {
     if (!switchPrepared || shuttingDown) return;
     sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false;
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
+    if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
   const server = http.createServer(async (request, response) => {
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.url !== '/api/friends/watch';
@@ -717,6 +722,7 @@ export async function createPersonalServer(options = {}) {
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/messages$/))) {
         const threadId = match[1], body = await readJSON(request);
+        if (store.require('thread', threadId).federatedAgentScope) throw new APIError(409, 'federated_call_thread', '请从联邦会话发起新的调用');
         if (store.require('thread', threadId).purpose === 'agent_onboarding') throw new APIError(409, 'onboarding_thread', '角色准备请使用专用进度和取消入口');
         const detected = await localAgents();
         if (store.require('thread', threadId).kind) messenger.sync(detected);
@@ -730,6 +736,7 @@ export async function createPersonalServer(options = {}) {
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/(retry|reconcile|cancel)$/))) {
         const threadId = match[1], action = match[2], body = await readJSON(request);
+        if (store.require('thread', threadId).federatedAgentScope) throw new APIError(409, 'federated_call_thread', '请从联邦调用的许可入口处理这项运行');
         if (store.require('thread', threadId).purpose === 'agent_onboarding') throw new APIError(409, 'onboarding_thread', '角色准备请使用专用进度和取消入口');
         const record = store.idempotent(`threads:${threadId}:${action}`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
@@ -889,18 +896,20 @@ export async function createPersonalServer(options = {}) {
   server.headersTimeout = 10_000;
   remoteNodes.start(notify, options.nodePollMs);
   sharing.start();
+  federatedAgentHost?.start();
   worker.start();
   providerApprovals.start();
   friendsAgentHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
-    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork,
+    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost,
     registerNativeSource: (source) => providerApprovals.register(source),
     syncNativeServices: (snapshot) => { const catalog = syncNativeServices(store, snapshot, notify); worker.kick(); return catalog; },
     cancelWorkspaceSwitch,
     async prepareWorkspaceSwitch() {
       if (switchPrepared || shuttingDown) throw new Error('Workspace is already switching');
       switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true;
+      if (federatedAgentHost) federatedAgentHost.suspended = true;
       try {
         await roomieTask;
         await scheduler.close();
@@ -922,6 +931,7 @@ export async function createPersonalServer(options = {}) {
     async close() {
       if (shuttingDown) return;
       shuttingDown = true;
+      if (federatedAgentHost) federatedAgentHost.suspended = true;
       friendWatch.abort();
       clearInterval(roomieTimer);
       clearTimeout(roomieDebounce);
@@ -934,7 +944,7 @@ export async function createPersonalServer(options = {}) {
       stopProfileWatch();
       let assistantStopError;
       try { await assistants?.close(); } catch (error) { assistantStopError = error; }
-      await providerApprovals.close(); await scheduler.close(); await worker.close(); await roomie.close(); await creation.close(); await mcpAccess.close(); await chatTools.close(); artifactAPI.close(); await stopped; store.close();
+      await providerApprovals.close(); await scheduler.close(); await worker.close(); await federatedAgentHost?.close(); await roomie.close(); await creation.close(); await mcpAccess.close(); await chatTools.close(); artifactAPI.close(); await stopped; store.close();
       if (assistantStopError) throw assistantStopError;
     },
   };

@@ -43,6 +43,7 @@ export function MatrixAccount({ snapshot, act, open }: { snapshot?: MatrixSnapsh
   const [homeserver, setHomeserver] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [registering, setRegistering] = useState(false);
   const [friend, setFriend] = useState("");
   const [title, setTitle] = useState("");
   const [members, setMembers] = useState<string[]>([]);
@@ -62,14 +63,16 @@ export function MatrixAccount({ snapshot, act, open }: { snapshot?: MatrixSnapsh
 
   if (!snapshot?.account) return <form className="friends-panel" data-testid="matrix-login" onSubmit={event => {
     event.preventDefault();
-    void run({ action: "login", homeserver, username, password }, () => setPassword(""));
+    void run({ action: registering ? "register" : "login", homeserver, username, password }, () => setPassword(""));
   }}>
     <label className="friends-field">Matrix 服务器<input type="url" data-testid="matrix-homeserver" required value={homeserver} onChange={event => setHomeserver(event.target.value)} placeholder="https://matrix.example.org" /></label>
-    <label className="friends-field">账号<input data-testid="matrix-username" autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
-    <label className="friends-field">密码<input type="password" data-testid="matrix-password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)} /></label>
+    <label className="friends-field">{registering ? "用户名" : "账号"}<input data-testid="matrix-username" autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
+    <label className="friends-field">密码<input type="password" data-testid="matrix-password" autoComplete={registering ? "new-password" : "current-password"} required value={password} onChange={event => setPassword(event.target.value)} /></label>
     {error && <p className="friends-error" role="alert">{error}</p>}
     {snapshot?.notice && <p className="friends-notice" role="status">{snapshot.notice}</p>}
-    <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-login-submit" disabled={pending}>连接 Matrix</button>
+    <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-login-submit" disabled={pending}>{registering ? "注册" : "连接 Matrix"}</button>
+      <button type="button" className="friends-text" data-testid="matrix-register-toggle" disabled={pending}
+        onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>{registering ? "已有账号" : "创建账号"}</button>
       {snapshot?.state === "offline" && <button type="button" className="friends-text" data-testid="matrix-forget-session" disabled={pending} onClick={() => void run({ action: "logout" })}>退出本机账号</button>}
     </div>
   </form>;
@@ -157,11 +160,41 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, bridge }: {
   }
 
   const canSend = room?.membership === "join" && room.encrypted && (room.kind !== "contact" || room.accepted);
+  const verification = room?.verification;
+  const verify = async (command: MatrixCommand) => {
+    setError("");
+    try { await act(command); }
+    catch (failure) { setError(displayError(failure)); }
+  };
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
       <span className="im-header-copy"><strong>{room?.title || "正在同步会话"}</strong><small>{room?.peerMxid || (room?.encrypted ? "端到端加密" : "Matrix")}</small></span>
     </header>
+    {canSend && room?.kind === "contact" && <div className="friends-panel matrix-verification" data-testid="matrix-verification">
+      {verification?.phase === "verified" ? <small>加密身份已验证</small> :
+        verification?.phase === "compare" ? <section className="friends-card">
+          <strong>和对方核对验证码</strong>
+          {verification.emoji && <p aria-label="表情验证码">{verification.emoji.map(([emoji]) => emoji).join(" ")}</p>}
+          {verification.decimal && <p aria-label="数字验证码">{verification.decimal.join("　")}</p>}
+          <div className="friends-actions">
+            <button className="friends-button primary" type="button" data-testid="matrix-verify-match" onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: true })}>一致</button>
+            <button className="friends-text" type="button" data-testid="matrix-verify-mismatch" onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: false })}>不一致</button>
+          </div>
+        </section> : <details>
+          <summary data-testid="matrix-verify-open">{verification?.phase === "offer" ? "收到核验请求" : "核验加密身份"}</summary>
+          {verification?.phase === "waiting" ? <p>等待对方完成核验</p> :
+            <button className="friends-button" type="button" data-testid={verification?.phase === "offer" ? "matrix-verify-accept" : "matrix-verify-start"}
+              onClick={() => void verify(verification?.phase === "offer"
+                ? { action: "verify-accept", roomId, flowId: verification.flowId } : { action: "verify-start", roomId })}>
+              {verification?.phase === "offer" ? "接受核验" : "发起核验"}
+            </button>}
+          {(verification?.phase === "offer" || verification?.phase === "waiting") && <button className="friends-text" type="button"
+            data-testid="matrix-verify-cancel" onClick={() => void verify({ action: "verify-cancel", roomId, flowId: verification.flowId })}>取消</button>}
+          <div className="friends-actions"><button className="friends-button" type="button" data-testid="matrix-verify-setup"
+            onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
+        </details>}
+    </div>}
     <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
         <small>{message.sender}</small>

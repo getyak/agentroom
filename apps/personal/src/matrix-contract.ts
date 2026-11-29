@@ -1,14 +1,22 @@
 export type MatrixCommand =
   | { action: "status" | "logout" }
   | { action: "login"; homeserver: string; username: string; password: string }
+  | { action: "register"; homeserver: string; username: string; password: string }
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
   | { action: "accept" | "reject" | "leave" | "timeline"; roomId: string }
+  | { action: "verify-start" | "verify-setup"; roomId: string }
+  | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
+  | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
 export type MatrixRoomKind = "contact" | "group" | "direct";
+export type MatrixVerificationView =
+  | { phase: "verified" | "cancelled" }
+  | { phase: "offer" | "waiting"; flowId: string }
+  | { phase: "compare"; flowId: string; comparisonId: string; emoji?: [string, string][]; decimal?: [number, number, number] };
 
 export interface MatrixRoomSummary {
   id: string;
@@ -22,6 +30,7 @@ export interface MatrixRoomSummary {
   peerMembership?: MatrixMembership;
   inviterMxid?: string;
   invitationNote?: string;
+  verification?: MatrixVerificationView;
   updatedAt: number;
 }
 
