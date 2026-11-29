@@ -240,7 +240,7 @@ try {
   await page.keyboard.press('Escape');
   if (!baseline) {
     await bounds(640, 780);
-    expect(await page.evaluate(() => innerWidth)).toBe(320);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(320);
     await page.getByTestId('im-settings').click();
     await page.getByTestId('personal-jump-tools').click();
     const jumpBottom = await page.getByTestId('personal-jump-tools').evaluate(node => node.closest('nav').getBoundingClientRect().bottom);
@@ -294,7 +294,7 @@ try {
     await shot('10-library-files');
     await bounds(640, 780);
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].webContents.setZoomFactor(2));
-    expect(await page.evaluate(() => innerWidth)).toBe(320);
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(320);
     expect(await page.getByTestId('artifact-workspace').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     expect(await page.getByTestId('artifact-revision-select').evaluate(node => node.parentElement.getBoundingClientRect().height)).toBeLessThanOrEqual(40);
     await expect(page.getByTestId('artifact-tab-files')).toBeInViewport();
