@@ -109,6 +109,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Approvals / return | `im-pending-bar`, `im-approval-open-chat` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
+| Matrix requester on a local tool decision | `im-approval-matrix-requester` |
 | Related request / expand and collapse | `im-approval-request-text`, `im-approval-request-toggle` |
 | History / scratch / mode / recovery | `im-new-notes`, `im-send-options-toggle`, `im-task-mode`, `im-task-connection`, `im-send-recovery` |
 | Results / records / artifacts | `im-results`, `im-conversation-details`, `im-artifact`, `im-execution-record` |
@@ -141,6 +142,7 @@ The shared reader, connection preferences and decision cards retain these IDs:
 | Element | `data-testid` |
 |---|---|
 | Decision / approve / reject | `personal-decision`, `personal-decision-approve`, `personal-decision-reject` |
+| Exact tool or message preview | `personal-decision-preview-open`, `personal-decision-preview` |
 | Inline decision (same `data-decision-id` as inbox) | `im-inline-decision` |
 | Exact conversation authorization / status / revoke | `personal-decision-approve-conversation`, `personal-decision-grant`, `personal-decision-revoke` |
 | Original application instruction / real native opener when available | `personal-decision-original`, `personal-decision-open-original` |

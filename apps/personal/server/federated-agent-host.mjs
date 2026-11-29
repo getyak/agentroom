@@ -53,6 +53,7 @@ export class FederatedAgentHost {
       protectedDirectories: new Set(store.list('thread').filter(thread => thread.federatedAgentScope)
         .flatMap(thread => thread.runs.filter(unresolvedCall).map(run => run.federatedCallId))),
       authorize: job => this.#assertJob(job.id, 'tool'),
+      scopedMCP: (job, name, args, callId, signal) => this.#callMCP(job.id, name, args, callId, signal),
       readWorkspaceFile: (job, args) => this.#readWorkspaceFile(job.id, args),
       ...(this.workspaceEdits ? { proposeWorkspaceEdit: (job, args) => this.#proposeWorkspaceEdit(job.id, args) } : {}),
       ...(this.artifactDrafts ? { draftArtifact: (job, args) => this.artifactDrafts.propose(this.#assertJob(job.id, 'tool'), args) } : {}),
@@ -125,6 +126,25 @@ export class FederatedAgentHost {
     });
   }
 
+  authorizeMCP(jobId, phase) {
+    if (this.suspended || this.stop.signal.aborted) throw new APIError(409, 'agent_call_authority_paused', '来源暂时不能核对联邦工具权限');
+    const job = this.#assertJob(jobId, phase);
+    return { job, request: this.permissions.getRequest(job.requestKey) };
+  }
+
+  async #callMCP(jobId, name, args, callId, signal) {
+    const { job } = this.authorizeMCP(jobId, 'tool');
+    const mcp = this.options.mcpAccess;
+    if (!mcp || !job.federatedMCP?.length) throw new APIError(403, 'mcp_access_changed', '本次联邦调用没有外部工具范围');
+    const context = { threadId: job.threadId, runId: job.runId, federatedCallId: job.id, signal };
+    if (name !== 'mcp_search') return mcp.request(context, args, callId);
+    const result = await mcp.search(context, args);
+    signal.throwIfAborted();
+    const current = this.#assertJob(jobId, 'tool');
+    if (!current.mcpCatalogRead && (result.tools.length || result.unavailable.length)) this.store.put(jobs, { ...current, mcpCatalogRead: true });
+    return result;
+  }
+
   #beforeDispatch(job) {
     this.store.transaction(() => {
       this.#assertJob(job.id, 'dispatch');
@@ -191,6 +211,11 @@ export class FederatedAgentHost {
   revoke(grantId, { ownerMxid, version }) {
     if (this.suspended || this.stop.signal.aborted || this.permissions.getGrant(grantId).scope.ownerMxid !== ownerMxid) throw accessChanged();
     const grant = this.permissions.revoke(grantId, { version });
+    if (this.options.mcpAccess) {
+      for (const job of this.store.list(jobs)) {
+        if (job.federatedMCP?.length && this.store.get('agent_call_run', job.id)?.grantId === grantId) this.options.mcpAccess.cancelChildren(job.threadId, job.runId);
+      }
+    }
     this.authorityChanged();
     return grant;
   }
@@ -255,6 +280,7 @@ export class FederatedAgentHost {
     const binding = this.#binding(record, access);
     const backend = binding.execution?.agentId || this.#contact(binding.contactId).binding.localAgentId;
     const sources = this.#sources(request, access);
+    const federatedMCP = this.options.mcpAccess?.federatedConnections(binding.contactId) ?? [];
     const scopeId = threadScope(record, claim);
     const threadId = `thr_federated_${scopeId}`;
     const thread = this.store.get('thread', threadId) || { id: threadId, purpose: 'device_request', kind: 'direct',
@@ -266,6 +292,7 @@ export class FederatedAgentHost {
     run.federatedCallId = claim.id;
     this.store.put('thread', thread);
     this.store.put(jobs, { id: claim.id, requestKey: record.id, threadId, runId: run.id, binding, sources,
+      ...(federatedMCP.length ? { federatedMCP } : {}),
       ...(claim.workspaceFiles?.length ? { workspaceFiles: claim.workspaceFiles, grantId: claim.grantId } : {}),
       ...(access.sharedIdentity?.length ? { sharedIdentity: access.sharedIdentity } : {}),
       agentName: typeof access.publicName === 'string' && access.publicName.trim() ? access.publicName.trim().slice(0, 80) : 'AgentRoom Agent' });
@@ -300,6 +327,7 @@ export class FederatedAgentHost {
     signal.throwIfAborted();
     const context = { agentName: job.agentName, title: 'AgentRoom private conversation', task: request.request.purpose,
       messages: this.#history(thread, run, job), sources: job.sources,
+      ...(job.federatedMCP?.length ? { externalToolsAvailable: true } : {}),
       ...(job.workspaceFiles?.length ? { workspaceFiles: job.workspaceFiles.map(({ path, revision, size }) => ({ path, revision, size })) } : {}),
       ...(job.sharedIdentity?.length ? { identityFiles: job.sharedIdentity.map(({ path, revision, text }) => ({ path, revision, text })) } : {}) };
     const beforeTool = () => this.#assertJob(job.id, 'tool');
@@ -310,6 +338,7 @@ export class FederatedAgentHost {
       else {
         this.#beforeDispatch(job);
         output = await this.options.execute({ context, signal, beforeTool, readWorkspaceFile: args => this.#readWorkspaceFile(job.id, args),
+          scopedMCP: (name, args, callId) => this.#callMCP(job.id, name, args, callId, signal),
           ...(this.workspaceEdits ? { proposeWorkspaceEdit: args => this.#proposeWorkspaceEdit(job.id, args) } : {}) });
       }
     } catch (error) {
@@ -325,6 +354,8 @@ export class FederatedAgentHost {
       if (!error.holdGroupResult) throw error;
     }
     if (this.workspaceEdits?.hasDraft(job)) return '已提交工作区修改草稿，等待所有者审阅。';
+    if (this.options.mcpAccess?.hasFederatedRequest(job.id)) return '已向所有者申请外部工具操作，等待审批。';
+    if (this.store.require(jobs, job.id).mcpCatalogRead) return '已核对来源设备的外部工具。需要执行时，可以提出具体操作。';
     const body = typeof output?.markdown === 'string' && output.markdown.trim();
     if (!body || Buffer.byteLength(body) > 64_000) throw new APIError(502, 'agent_call_result_invalid', '联邦助手未返回有效的文本结果');
     return this.store.vault.redactString(body);
@@ -340,6 +371,7 @@ export class FederatedAgentHost {
       this.#receipt(record);
       this.store.put(jobs, { ...job, observedState: run.status });
     });
+    if (run.status !== 'completed' && job.federatedMCP?.length) this.options.mcpAccess?.cancelChildren(threadId, runId);
     this.kick();
   }
 

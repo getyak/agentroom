@@ -550,8 +550,8 @@ export function DecisionView({
         </dl>
       )}
       <details>
-        <summary>查看完整发送内容与技术信息</summary>
-        <pre className="decision-preview" tabIndex={0}>
+        <summary data-testid="personal-decision-preview-open">查看完整发送内容与技术信息</summary>
+        <pre className="decision-preview" data-testid="personal-decision-preview" tabIndex={0}>
           {preview}
         </pre>
       </details>

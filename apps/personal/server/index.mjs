@@ -199,9 +199,11 @@ export async function createPersonalServer(options = {}) {
     let binding; const catalog = await discoverMCP(store, connection, signal, value => { binding = value; });
     return { ...catalog, binding };
   }, validateAction: validatedPlannedAction,
-    notify, assertSharedAgentRun, kick: () => worker.kick(), canPublish: (threadId, runId) => creation.canPublishConversation(threadId, runId) });
+    notify, assertSharedAgentRun, kick: () => worker.kick(), canPublish: (threadId, runId) => creation.canPublishConversation(threadId, runId),
+    authorizeFederated: (jobId, phase) => federatedAgentHost?.authorizeMCP(jobId, phase) });
+  if (federatedAgentHost) federatedAgentHost.options.mcpAccess = mcpAccess;
   worker.options.mcpAccess = mcpAccess; creation.runtime.options.mcpAccess = mcpAccess;
-  decisions.options.assertMCPRequest = (thread, run) => mcpAccess.assertRequest(thread, run);
+  decisions.options.assertMCPRequest = (thread, run) => mcpAccess.assertRequest(thread, run, true);
   const chatTools = new ChatTools(store, messenger, { creation, notify, assertSharedAgentRun });
   Object.assign(roomie.options, { chatTools, kick: () => worker.kick(), canSchedule: () => !shuttingDown && !switchPrepared,
     cancelObservation: job => worker.cancel(job.threadId, store.require('thread', job.threadId).runs[0].id) });

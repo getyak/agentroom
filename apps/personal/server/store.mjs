@@ -281,6 +281,11 @@ export class PersonalStore {
       for (const run of thread.runs) {
         if (!['running', 'verifying'].includes(run.status) && !run.cancelPending) continue;
         delete run.remoteReconnecting;
+        if (thread.purpose === 'federated_tool' && this.get('mcp_request', run.id)?.federatedCallId && !this.get('decision_attempt', run.id)
+          && !run.cancelPending && !run.stopUnconfirmed && !run.requiresReconciliation && run.deliveryState === 'not_sent') {
+          run.status = 'queued'; run.phase = 'prepare'; delete run.finishedAt; delete run.error;
+          this.event(thread, 'recovery', '恢复未派发的联邦工具操作，等待核对原授权', { runId: run.id }); changed = true; continue;
+        }
         if (thread.federatedAgentScope && run.federatedCallId) {
           const attempted = this.get('federated_call_attempt', run.federatedCallId);
           if (!attempted && !run.cancelPending && !run.stopUnconfirmed) {

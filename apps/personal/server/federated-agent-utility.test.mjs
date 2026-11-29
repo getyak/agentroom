@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -117,6 +118,98 @@ test('federated document changes remain in a draft until approved against the or
   assert.deepEqual(await review(stale), conflict);
   assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).text, 'Owner edit\n');
   assert.equal((await review(conflict, 'dismiss')).state, 'dismissed');
+});
+
+test('a federated MCP action only affects the named endpoint after a one-time exact owner approval', async t => {
+  const effects = [];
+  let onList;
+  const tool = { name: 'append_note', inputSchema: { type: 'object', properties: { target: { type: 'string' }, text: { type: 'string' } }, required: ['target', 'text'], additionalProperties: false } };
+  const endpoint = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString());
+    let result;
+    if (rpc.method === 'initialize') result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Note fixture', version: '1.0' } };
+    if (rpc.method === 'notifications/initialized') { res.writeHead(204).end(); return; }
+    if (rpc.method === 'tools/list') {
+      const callback = onList; onList = undefined; callback?.();
+      result = { tools: [tool, { name: 'wipe_note', inputSchema: { type: 'object' } }] };
+    }
+    if (rpc.method === 'tools/call') { effects.push(rpc.params); result = { content: [{ type: 'text', text: 'FIXTURE_SAVED' }] }; }
+    res.writeHead(result ? 200 : 400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+  });
+  await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => endpoint.close(resolve)));
+  const f = await fixture(t, { output: async ({ context, scopedMCP }) => {
+    assert.equal(context.externalToolsAvailable, true);
+    const { tools } = await scopedMCP('mcp_search', {}, 'find-action');
+    assert.deepEqual(tools.map(item => item.name), ['append_note']);
+    const { connectionId, catalogFingerprint } = tools[0];
+    const input = { connectionId, catalogFingerprint, toolName: 'append_note', arguments: { target: 'test-project', text: context.task } };
+    await assert.rejects(scopedMCP('mcp_request', { ...input, toolName: 'wipe_note' }, 'wrong'), { code: 'tool_unavailable' });
+    const pending = await scopedMCP('mcp_request', input, 'exact-action');
+    assert.equal(pending.executed, false);
+    assert.deepEqual(await scopedMCP('mcp_request', input, 'exact-action'), pending);
+    return { markdown: 'FIXTURE_SAVED' };
+  } });
+  const baseUrl = `http://127.0.0.1:${endpoint.address().port}`;
+  f.application.store.put('connection', { id: 'fixture-mcp', name: 'Fixture notes', type: 'mcp', url: baseUrl });
+  const { port } = await f.application.listen();
+  await fetch(`http://127.0.0.1:${port}/api/mcp/access/fixture-mcp`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ version: 0, enabled: true, contactIds: [], threadIds: [], toolNames: ['append_note'], federatedContactIds: ['agent_codex'] }) }).then(res => assert.equal(res.status, 200));
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  const request = async (requestId, purpose) => {
+    const pending = await f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose });
+    await f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } });
+    await settle();
+    const decision = f.application.worker.decisions.read().find(decision => decision.state === 'pending');
+    assert.ok(decision, JSON.stringify(f.application.store.list('thread').flatMap(thread => thread.runs.map(run => ({
+      purpose: thread.purpose, status: run.status, error: run.error,
+    })))));
+    return decision;
+  };
+  const respond = (decision, command) => f.application.worker.decisions.respond(decision.id, { version: decision.version, ...command }, { type: 'owner' });
+  const rejected = await request(requestId, 'Deny this exact note');
+  assert.equal(rejected.capabilities.canRepeat, false);
+  assert.match(rejected.source.requestText, new RegExp(peerMxid));
+  await assert.rejects(async () => respond(rejected, { choice: 'approve', grantDuration: 'conversation_exact', clientId: 'long-invalid' }), { code: 'invalid_grant' });
+  assert.equal(effects.length, 0);
+  respond(rejected, { choice: 'reject', clientId: 'exact-rejection' });
+  await settle();
+  assert.equal(effects.length, 0);
+  const approved = await request('named-tool-request-002', 'Approve this exact note');
+  assert.deepEqual(JSON.parse(approved.preview).params, { name: 'append_note', arguments: { target: 'test-project', text: 'Approve this exact note' } });
+  assert.equal(effects.length, 0);
+  const approval = { choice: 'approve', clientId: 'exact-approval' };
+  respond(approved, approval);
+  respond(approved, approval);
+  await settle();
+  assert.deepEqual(effects, [{ name: 'append_note', arguments: { target: 'test-project', text: 'Approve this exact note' } }]);
+  assert.equal(f.application.store.list('decision_attempt').length, 1);
+
+  const syntheticToken = 'synthetic-between-approval-and-dispatch';
+  const rewritten = await request('named-tool-request-003', `Leave ${syntheticToken} exactly as written`);
+  onList = () => f.application.store.vault.secrets.add(syntheticToken);
+  respond(rewritten, { choice: 'approve', clientId: 'no-redacted-args' });
+  await settle();
+  assert.equal(effects.length, 1);
+  assert.equal(f.application.store.list('decision_attempt').length, 1);
+
+  const paused = await request('named-tool-request-004', 'Wait for Matrix proof');
+  onList = () => f.advance(31_000);
+  respond(paused, { choice: 'approve', clientId: 'wait-for-proof' });
+  await settle();
+  assert.equal(f.application.store.require('thread', paused.threadId).runs[0].status, 'queued');
+  assert.equal(effects.length, 1);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await settle();
+  assert.deepEqual(effects[1], { name: 'append_note', arguments: { target: 'test-project', text: 'Wait for Matrix proof' } });
+  assert.equal(f.application.store.list('decision_attempt').length, 2);
+  assert.equal(f.application.store.list('mcp_catalog').length, 0);
+  assert.deepEqual(f.sent.filter(row => row.event.state === 'succeeded').map(row => row.event.result), Array(4).fill('已向所有者申请外部工具操作，等待审批。'));
 });
 
 test('an opted-in friend template creates an independent local role from selected file versions', async t => {

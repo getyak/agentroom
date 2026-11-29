@@ -8,7 +8,7 @@ export function decisionView(store, decision, clock = Date.now) {
     ...(provider ? { actionState: 'not_observed', verificationState: 'not_provided' } : {}),
     capabilities: { response: authority === 'original_app_only' ? 'original_app' : 'agentroom',
       authorization: provider ? 'provider_gate' : 'local_gate',
-      canRepeat: !provider && decision.operationType === 'mcp' && Boolean(decision.schemaFingerprint),
+      canRepeat: !provider && !decision.exactOnly && decision.operationType === 'mcp' && Boolean(decision.schemaFingerprint),
       cancellation: 'request_only', retry: provider ? 'reconcile_only' : 'never' },
     ...(grant ? { authorization: { kind: 'conversation_exact', state: grantState, grantId: grant.id,
       expiresAt: new Date(grant.expiresAt).toISOString(), remaining: Math.max(0, grant.maxUses - grant.used), maxUses: grant.maxUses,

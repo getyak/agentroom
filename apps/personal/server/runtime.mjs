@@ -220,16 +220,19 @@ async function executeCodex(store, thread, run, options, signal, customPrompt, o
   });
 }
 
-export async function rpc(connection, method, params, signal, requestId = id('rpc'), captureHeaders, vault) {
+export async function rpc(connection, method, params, signal, requestId = id('rpc'), captureHeaders, vault, exactParams = false) {
   if (connection.credentialRef && !vault) throw new APIError(503, 'credential_transport_unavailable', '连接需要本机凭据库，未发送匿名替代请求');
   const timeout = AbortSignal.timeout(15_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  const authorization = vault ? vault.authorization(connection) : {};
+  const wireParams = vault ? vault.redact(params) : params;
+  if (exactParams && !isDeepStrictEqual(wireParams, params)) throw new APIError(409, 'effect_changed', '凭据过滤将改变已批准的参数，本次未发送');
   const response = await fetch(connection.url, { method: 'POST', redirect: 'error', signal: combined,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
-      ...(vault ? vault.authorization(connection) : {}),
+      ...authorization,
       ...(connection.protocolVersion ? { 'MCP-Protocol-Version': connection.protocolVersion } : {}),
       ...(connection.sessionId && method !== 'initialize' ? { 'Mcp-Session-Id': connection.sessionId } : {}) },
-    body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params: vault ? vault.redact(params) : params }) });
+    body: JSON.stringify({ jsonrpc: '2.0', id: requestId, method, params: wireParams }) });
   // An HTTP error is not proof that a mutation did not happen.
   if (!response.ok) {
     await response.body?.cancel().catch(() => {});
@@ -488,8 +491,8 @@ export class PersonalWorker {
   get current() { const job = this.active.values().next().value; return job ? { threadId: job.threadId, runId: job.runId } : null; }
   get controller() { return this.active.values().next().value?.controller || null; }
   start() { this.kick(); }
-  callRPC(connection, method, params, signal, requestId) {
-    return rpc(connection, method, params, signal, requestId, undefined, this.store.vault);
+  callRPC(connection, method, params, signal, requestId, exactParams = false) {
+    return rpc(connection, method, params, signal, requestId, undefined, this.store.vault, exactParams);
   }
   kick() {
     if (this.closed) return;
@@ -546,6 +549,7 @@ export class PersonalWorker {
 
   canStart(thread, run, threads) {
     if (thread.federatedAgentScope && !this.options.federatedAgentHost?.canDispatch(thread, run)) return false;
+    if (thread.purpose === 'federated_tool' && !this.options.mcpAccess?.canDispatchFederated(thread, run)) return false;
     if (thread.friendAgentGrant && !this.options.friendsAgentCanDispatch(thread)) return false;
     const lane = this.lane(thread, run), exclusive = this.exclusive(thread, run);
     if ([...this.active.values()].some(job => job.exclusive || exclusive || job.lane === lane)) return false;
@@ -605,6 +609,12 @@ export class PersonalWorker {
       this.notify({ threadId: thread.id });
       try { await this.execute(thread.id, run.id, job.controller.signal); }
       catch (error) {
+        if (thread.purpose === 'federated_tool' && error.code === 'agent_call_authority_paused' && !this.store.get('decision_attempt', run.id)) {
+          this.change(thread.id, run.id, (item, selected) => {
+            selected.status = 'queued'; item.summary = '等待来源恢复加密身份核验';
+          });
+          return;
+        }
         if (error.code === 'cancelled' && this.conversations.confirmCodexStop(thread.id,run.id)) {
           this.notify({ threadId:thread.id });
           return;
@@ -645,11 +655,9 @@ export class PersonalWorker {
           this.notify({ threadId: thread.id });
         }
         this.options.agentScheduler?.afterRun(thread.id, run.id);
+        this.options.mcpAccess?.release(run.id);
         if (thread.federatedAgentScope) this.options.federatedAgentHost?.observe(thread.id, run.id);
-        else {
-          this.options.creationService?.seal(thread.id, run.messageId);
-          this.options.mcpAccess?.release(run.id);
-        }
+        else this.options.creationService?.seal(thread.id, run.messageId);
       }
   }
 
@@ -722,6 +730,12 @@ export class PersonalWorker {
         this.store.event(item, 'completed', item.summary, { runId });
       });
       return;
+    }
+    if (thread.purpose === 'federated_tool') {
+      const request = this.store.get('mcp_request', run.id);
+      const connection = this.store.get('connection', run.connectionId);
+      if (!request?.federatedCallId || connection?.type !== 'mcp') throw new APIError(403, 'mcp_access_changed', '没有此联邦操作的执行证明');
+      return this.executeMCP(thread, run, connection, signal);
     }
     if (this.store.groupTaskState(thread, run) !== 'ready') throw new APIError(409, 'group_task_unavailable', '上一步的答复或当前成员状态已有变化，这一步没有继续。');
     const laneBinding=run.contactId && this.store.get('conversation_binding',digest(`${thread.id}\n${run.contactId}`)),prior=laneBinding && this.store.get('conversation_session',laneBinding.sessionId);
@@ -1105,7 +1119,7 @@ export class PersonalWorker {
     if (thread.sharedAgent) await this.options.revalidateSharedAgentRun?.(thread, run);
     if (signal.aborted) return;
     const call = this.decisions.executor.claim(thread.id, run.id, schemaFingerprint, catalogBinding).payload;
-    const result = await this.callRPC(connection, 'tools/call', { name: call.toolName, arguments: call.arguments }, signal, run.id);
+    const result = await this.callRPC(connection, 'tools/call', { name: call.toolName, arguments: call.arguments }, signal, run.id, decision.exactOnly === true);
     if (signal.aborted) return;
     this.change(thread.id, run.id, (_item, selected) => {
       selected.remoteReceipt = { receivedAt: now(), protocol: 'mcp', requestId: run.id, toolName: call.toolName,
