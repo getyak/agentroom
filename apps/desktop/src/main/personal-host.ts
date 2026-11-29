@@ -5,7 +5,9 @@ import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
-import type { FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope } from "../../../personal/src/federated-agent-contract";
+import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
+  FederatedFriendScope, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
+import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
 export type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
@@ -14,42 +16,34 @@ export type FederatedInvocation = {
   eventId: string; senderDeviceId: string; membershipGeneration: string; channelGeneration: string;
   input: { version: 1; requestId: string; publicationId: string; roomId: string; channelRoomId: string; purpose: string; inputRefs: { roomId: string; eventId: string }[] };
 };
-type FederatedRequestState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
-type FederatedDuration = "once" | "day" | "week" | "month" | "long-lived";
-export type FederatedReceipt = {
-  transactionId: string; owner: FederatedSourceOwner; ownerMxid: string; recipientMxid: string; recipientIdentityKey: string;
-  roomId: string; channelRoomId: string; channelGeneration: string; membershipGeneration: string; publicationVersion: number;
-  event: { version: 1; requestId: string; publicationId: string; requestVersion: number; state: FederatedRequestState; result?: string };
-};
-export type FederatedReceiptAck = { transactionId: string; eventId: string };
-export type FederatedOwnerRequest = {
-  id: string; version: number; state: FederatedRequestState; requestId: string; requesterMxid: string;
-  roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
-};
-export type FederatedOwnerGrant = {
-  id: string; version: number; status: "active" | "expired" | "exhausted" | "revoked"; duration: FederatedDuration;
-  expiresAt: string | null; usesRemaining: number; costUnitsRemaining: number; activeCount: number;
-};
+export type FederatedReceipt = AgentDeviceReceipt;
+export type FederatedReceiptAck = AgentDeviceAck;
 type FederatedDecision = { version: number; action: "deny" }
-  | { version: number; action: "allow"; duration?: FederatedDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number };
+  | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number };
 
 export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
   | { action: "receive"; invocation: FederatedInvocation }
+  | { action: "receive-device"; packet: AgentDeviceIncoming }
   | ({ owner: FederatedSourceOwner } & (
     { action: "candidates" | "requests" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
+    | { action: "device-view"; scope: FederatedFriendScope }
+    | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; purpose: string } }
+    | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
     | { action: "grant"; grantId: string }
     | { action: "decide"; requestKey: string; decision: FederatedDecision }
     | { action: "revoke"; grantId: string; version: number }
     | { action: "reconcile"; requestKey: string; version: number }
   ));
 
-type FederatedReply = {
+export type FederatedReply = {
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
+  "receive-device": FederatedOwnerRequest | { accepted: true }; "device-view": FederatedRoomAgents;
+  "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
 };
 
 export class FederatedAgentBridgeError extends Error {
@@ -265,7 +259,8 @@ export class PersonalHost {
       try {
         const result = await this.options.publishFederatedAgentReceipt(receipt, signal);
         if (signal.aborted) return;
-        if (result?.transactionId === receipt.transactionId && typeof result.eventId === "string" && result.eventId.startsWith("$")) ack = result;
+        if (result?.transactionId === receipt.transactionId && typeof result.eventId === "string" &&
+            (result.eventId.startsWith("$") || result.eventId === `olm:${receipt.transactionId}`)) ack = result;
       } catch { /* The source outbox retries the same transaction. */ }
       finally { this.federatedPublishes.delete(requestId); }
     }

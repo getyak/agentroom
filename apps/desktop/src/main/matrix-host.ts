@@ -1,12 +1,15 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
-import type { MatrixSnapshot } from "../../../personal/src/matrix-contract";
-import type { FederatedAuthoritySnapshot, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
+import type { MatrixAgentCommand, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import type { FederatedAgentDirectorySnapshot, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
+import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
+import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
+import type { AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
-  MATRIX_IPC, readMatrixCommand, readMatrixHome, readMxid,
+  MATRIX_IPC, isMatrixAgentCommand, readMatrixCommand, readMatrixHome, readMxid,
   type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
@@ -14,6 +17,8 @@ import { DesktopStorage } from "./storage";
 
 const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";
+const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [] });
+type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
 
 function readSession(value: unknown): MatrixSessionRecord {
   const stored = value as MatrixSessionRecord | undefined;
@@ -51,13 +56,17 @@ export class MatrixHost {
   private authorityEpoch = 0;
   private ownerLeaseDeadline = 0;
   private signingOut = false;
+  private readonly sharedTransactions = new Map<string, string>();
+  private syncingShares = false;
   private proofTimer?: ReturnType<typeof setTimeout>;
   private proofInterval?: ReturnType<typeof setInterval>;
   private refreshingProof = false;
   private refreshAgain = false;
 
   constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void,
-    private readonly replaceAgentAuthority?: (proof: FederatedAuthoritySnapshot) => Promise<unknown>) {
+    private readonly replaceAgentAuthority?: (proof: FederatedAuthoritySnapshot) => Promise<unknown>,
+    private readonly admitAgentPacket?: (packet: AgentDeviceIncoming) => Promise<boolean>,
+    private readonly agentAction?: <C extends FederatedAgentCommand>(command: C) => Promise<FederatedReply[C["action"]]>) {
     this.storage = new DesktopStorage(userData, sessionFile);
     this.sessionPath = join(userData, sessionFile);
     this.documentUrl = devUrl ? new URL("matrix/index.html", `${devUrl.replace(/\/+$/, "")}/`).href
@@ -85,6 +94,7 @@ export class MatrixHost {
     ipcMain.on(MATRIX_IPC.result, this.receive);
     ipcMain.on(MATRIX_IPC.signal, this.signal);
     ipcMain.on(MATRIX_IPC.authorityChanged, this.authorityChanged);
+    ipcMain.on(MATRIX_IPC.deviceInboxChanged, this.deviceInboxChanged);
     if (replaceAgentAuthority) this.proofInterval = setInterval(() => this.recheckAgentAuthority(), 12_000);
   }
 
@@ -134,6 +144,10 @@ export class MatrixHost {
     this.recheckAgentAuthority();
   };
 
+  private deviceInboxChanged = (event: IpcMainEvent) => {
+    if (this.trusted(event)) this.recheckAgentAuthority();
+  };
+
   recheckAgentAuthority() {
     if (!this.online || this.signingOut || !this.replaceAgentAuthority || !this.agentAccount || !this.window || this.proofTimer) return;
     this.proofTimer = setTimeout(() => {
@@ -150,10 +164,22 @@ export class MatrixHost {
     if (!account || !win || !this.online || this.signingOut) return;
     this.refreshingProof = true;
     try {
-      const proof = (await this.send({ action: "agent-authority" }).catch(() => undefined))?.agentAuthority;
+      const reply = await this.send({ action: "agent-authority" }).catch(() => undefined);
+      const proof = reply?.agentAuthority;
       if (this.agentAccount !== account || this.window !== win || !this.online || this.signingOut || epoch !== this.authorityEpoch) return;
       if (proof?.owner?.ownerMxid === account.userId && proof.owner.sourceDeviceId === account.deviceId && proof.validUntil > Date.now()) {
         await this.applyAgentAuthority(proof);
+        void this.syncAgentShares(proof, epoch).catch(() => {});
+        const acknowledged: string[] = [];
+        for (const inbox of reply?.agentPackets ?? []) {
+          if (this.window !== win || this.signingOut || epoch !== this.authorityEpoch || proof.validUntil <= Date.now()) break;
+          if (await this.admitAgentPacket?.(inbox.packet).catch(() => false)) acknowledged.push(inbox.inboxId);
+        }
+        if (acknowledged.length && this.window === win && this.agentAccount === account) {
+          await this.send({ action: "agent-device-ack", inboxIds: acknowledged });
+          this.onChanged();
+          this.recheckAgentAuthority();
+        }
       } else if (this.agentAuthority?.channels.length) {
         await this.pauseAgentAuthority();
       }
@@ -235,23 +261,127 @@ export class MatrixHost {
     return this.initializing;
   }
 
-  private async send(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
+  private async send(command: MatrixRuntimeCommand, signal?: AbortSignal): Promise<MatrixRuntimeResult> {
     const win = this.window;
     if (!win || win.isDestroyed()) throw new Error("Matrix 后台尚未就绪");
     const id = randomUUID();
+    signal?.throwIfAborted();
     let timeout: ReturnType<typeof setTimeout> | undefined;
+    const cancel = () => {
+      if (!win.isDestroyed()) win.webContents.send(MATRIX_IPC.cancel, id);
+      this.pending.get(id)?.reject(new Error("Matrix 操作已停止"));
+    };
     try {
       const reply = await new Promise<MatrixRuntimeResult | { error: string }>((resolve, reject) => {
-        timeout = setTimeout(() => reject(new Error("Matrix 操作超时，等待同步后再试")), 45_000);
+        timeout = setTimeout(() => {
+          if (!win.isDestroyed()) win.webContents.send(MATRIX_IPC.cancel, id);
+          reject(new Error("Matrix 操作超时，等待同步后再试"));
+        }, 45_000);
         this.pending.set(id, { resolve, reject });
+        signal?.addEventListener("abort", cancel, { once: true });
         win.webContents.send(MATRIX_IPC.command, id, command);
       });
       if (!reply || "error" in reply) throw new Error(reply?.error || "Matrix 后台没有返回");
       return reply;
     } finally {
       clearTimeout(timeout);
+      signal?.removeEventListener("abort", cancel);
       this.pending.delete(id);
     }
+  }
+
+  async publishAgentReceipt(receipt: AgentDeviceReceipt, signal: AbortSignal) {
+    const deadline = this.agentAuthority;
+    if (!this.online || this.signingOut || !deadline?.owner || deadline.validUntil <= Date.now() ||
+        receipt.owner.ownerMxid !== deadline.owner.ownerMxid || receipt.owner.sourceDeviceId !== deadline.owner.sourceDeviceId ||
+        receipt.owner.sourceGeneration !== deadline.owner.sourceGeneration) throw new Error("Agent 回执来源已变化");
+    const { deviceAck } = await this.send({ action: "agent-device-receipt", receipt }, signal);
+    if (deviceAck?.transactionId !== receipt.transactionId || deviceAck.eventId !== `olm:${receipt.transactionId}`) throw new Error("Agent 回执未确认");
+    return deviceAck;
+  }
+
+  private async publishDevicePacket(delivery: AgentDeviceSend) {
+    const { deviceAck } = await this.send({ action: "agent-device-send", delivery }, AbortSignal.timeout(18_000));
+    if (deviceAck?.eventId !== `olm:${delivery.envelope.transactionId}` || deviceAck.transactionId !== delivery.envelope.transactionId) {
+      throw new Error("Agent 消息未确认，可使用原请求重试");
+    }
+  }
+
+  private async sendAgentDirectory(owner: FederatedSourceOwner, edge: VerifiedRoom, directory: FederatedAgentDirectorySnapshot) {
+    if (!directory.revision) return;
+    const interval = Math.floor(Date.now() / 120_000);
+    const transactionId = createHash("sha256").update(JSON.stringify([owner, edge.roomId, edge.channelGeneration, edge.peerDeviceIds, interval, directory])).digest("hex");
+    if (this.sharedTransactions.get(edge.roomId) === transactionId) return;
+    await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
+      envelope: { version: 1, kind: "directory", transactionId, addressedTo: edge.peerMxid, createdAt: interval * 120_000, roomId: edge.roomId,
+        membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration, directory } });
+    this.sharedTransactions.set(edge.roomId, transactionId);
+  }
+
+  private async syncAgentShares(proof: MatrixAgentAuthority, epoch: number) {
+    if (this.syncingShares || !proof.owner || !this.agentAction) return;
+    this.syncingShares = true;
+    const owner = proof.owner;
+    try {
+      for (const edge of proof.channels) {
+        if (this.signingOut || this.authorityEpoch !== epoch || proof.validUntil <= Date.now()) return;
+        if (edge.state !== "verified") continue;
+        try {
+          const directory = await this.agentAction({ action: "directory", owner, scope: { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid } });
+          if (directory && this.authorityEpoch === epoch && !this.signingOut) await this.sendAgentDirectory(owner, edge, directory);
+        } catch { /* The source directory is durable and may be retried on the next sync. */ }
+      }
+    } finally { this.syncingShares = false; }
+  }
+
+  private async requestAgent(command: MatrixAgentCommand): Promise<MatrixSnapshot> {
+    const { snapshot } = await this.send({ action: "timeline", roomId: command.roomId });
+    const proof = this.agentAuthority;
+    const edge = proof?.channels.find(channel => channel.roomId === command.roomId);
+    const room = snapshot.rooms.find(item => item.id === command.roomId && item.kind === "contact" && item.accepted && item.membership === "join");
+    if (this.signingOut || !this.agentAction || !room || !proof?.owner || proof.validUntil <= Date.now() || edge?.state !== "verified" || edge.peerMxid !== room.peerMxid) {
+      this.recheckAgentAuthority();
+      if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
+      throw new Error("请先核验这位好友的加密身份，等待双方设备同步");
+    }
+    const owner = proof.owner, epoch = this.authorityEpoch;
+    const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
+    const view = await this.agentAction({ action: "device-view", owner, scope });
+    if (epoch !== this.authorityEpoch) {
+      if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
+      throw new Error("好友或设备状态已变化，请刷新再试");
+    }
+    if (command.action === "agent-view") return { ...snapshot, agents: view };
+    switch (command.action) {
+      case "agent-share": {
+        const directory = await this.agentAction({ action: "save-directory", owner, scope,
+          input: { expectedVersion: command.expectedVersion, selections: command.selections } });
+        await this.sendAgentDirectory(owner, edge, directory);
+        break;
+      }
+      case "agent-call": {
+        const { requestId, publicationId, purpose } = command;
+        const delivery = await this.agentAction({ action: "prepare-device-call", owner, scope, input: { requestId, publicationId, purpose } });
+        if (delivery) {
+          await this.publishDevicePacket(delivery);
+          await this.agentAction({ action: "device-call-sent", owner, scope, requestId });
+        }
+        break;
+      }
+      case "agent-decide": {
+        const { requestKey, version, decision } = command;
+        if (!view.requests.some(request => request.id === requestKey)) throw new Error("调用已不在这位好友的范围内");
+        await this.agentAction({ action: "decide", owner, requestKey, decision: decision === "deny" ? { version, action: "deny" }
+          : { version, action: "allow", duration: decision, ...(decision === "once" ? {} : { maxUses: 100, maxConcurrent: 1, maxCostUnits: 100 }) } });
+        break;
+      }
+      case "agent-revoke":
+        if (!view.grants.some(grant => grant.id === command.grantId)) throw new Error("授权已不在这位好友的范围内");
+        await this.agentAction({ action: "revoke", owner, grantId: command.grantId, version: command.version });
+        break;
+    }
+    const updated = await this.agentAction({ action: "device-view", owner, scope });
+    return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };
   }
 
   request(input: unknown): Promise<MatrixSnapshot> {
@@ -279,6 +409,7 @@ export class MatrixHost {
         return outcome;
       }
       await this.ensure();
+      if (isMatrixAgentCommand(command)) return this.requestAgent(command);
       if (command.action === "login" || command.action === "register") {
         if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
         if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
@@ -314,5 +445,6 @@ export class MatrixHost {
     ipcMain.removeListener(MATRIX_IPC.result, this.receive);
     ipcMain.removeListener(MATRIX_IPC.signal, this.signal);
     ipcMain.removeListener(MATRIX_IPC.authorityChanged, this.authorityChanged);
+    ipcMain.removeListener(MATRIX_IPC.deviceInboxChanged, this.deviceInboxChanged);
   }
 }

@@ -285,3 +285,12 @@ test('publication checks fail closed for tools and completed results once the pe
   f.advance(day);
   assert.throws(() => f.ledger.assertRunAccess(allowed.id, 'publish'), { code: 'agent_call_expired' });
 });
+
+test('a claimed one-use request cannot dispatch after its approval deadline', async t => {
+  const f = await fixture(t);
+  const allowed = f.allow(f.receive());
+  const { run } = f.ledger.begin(allowed.id);
+  assert.equal(f.ledger.assertRunAccess(allowed.id).id, run.id);
+  f.advance(day);
+  assert.throws(() => f.ledger.assertRunAccess(allowed.id), { code: 'agent_call_expired' });
+});

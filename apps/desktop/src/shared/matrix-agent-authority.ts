@@ -2,7 +2,8 @@ export type FederatedSourceOwner = { ownerMxid: string; sourceDeviceId: string; 
 
 type FederatedRoomPeer = { roomId: string; peerMxid: string };
 export type FederatedRoomAuthority = FederatedRoomPeer & (
-  { state: "verified"; peerIdentityKey: string; peerDeviceIds: string[]; membershipGeneration: string; channelGeneration: string }
+  { state: "verified"; peerIdentityKey: string; peerDeviceIds: string[]; membershipGeneration: string; channelGeneration: string;
+    deviceKeys?: Record<string, { curveKey: string; edKey: string }> }
   | { state: "closed" | "paused" }
 );
 

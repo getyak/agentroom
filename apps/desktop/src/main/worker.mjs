@@ -19,7 +19,8 @@ function publishFederatedReceipt(payload, signal) {
   return new Promise((resolveReceipt, reject) => {
     const finish = ack => {
       clearTimeout(timer); signal?.removeEventListener('abort', stop); pendingReceipts.delete(requestId);
-      if (ack?.transactionId === receipt.transactionId && typeof ack.eventId === 'string' && ack.eventId.startsWith('$')) resolveReceipt(ack);
+      if (ack?.transactionId === receipt.transactionId && typeof ack.eventId === 'string' &&
+          (ack.eventId.startsWith('$') || ack.eventId === `olm:${receipt.transactionId}`)) resolveReceipt(ack);
       else reject(new Error('Federated publication not confirmed'));
     };
     const stop = () => {

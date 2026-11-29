@@ -8,6 +8,7 @@ import { APIError, digest, now } from './store.mjs';
 
 const jobs = 'federated_call_job';
 const receipts = 'federated_call_receipt';
+const requestOrigins = 'federated_call_origin';
 const attempts = 'federated_call_attempt';
 const requests = 'agent_call_request';
 const accessChanged = () => new APIError(403, 'agent_call_access_changed', '这次联邦调用的身份、权限或执行绑定已变化');
@@ -100,16 +101,24 @@ export class FederatedAgentHost {
     });
   }
 
-  #receipt(record) {
-    const key = receiptKey(record.id, record.version);
-    if (!this.store.get(receipts, key)) this.store.put(receipts, { id: key, requestKey: record.id, state: record.state, version: record.version, delivery: 'queued' });
+  #receipt(record, retryId) {
+    const original = receiptKey(record.id, record.version);
+    const key = retryId ? digest(JSON.stringify([original, retryId])) : original;
+    if (!this.store.get(receipts, key)) this.store.put(receipts, { id: key, requestKey: record.id, state: record.state, version: record.version,
+      createdAt: (this.options.clock ?? Date.now)(), delivery: 'queued' });
   }
 
-  receive(identity, input, { eventRoomId, eventTimestamp } = {}) {
+  receive(identity, input, { eventRoomId, eventTimestamp, recipientDevice, transportId } = {}) {
     if (this.suspended || this.stop.signal.aborted || !eventRoomId || input?.channelRoomId !== eventRoomId) throw accessChanged();
     const record = this.store.transaction(() => {
       const received = this.permissions.receive(identity, input, { eventTimestamp });
+      const origin = this.store.get(requestOrigins, received.id);
+      if (origin && !isDeepStrictEqual(origin.recipientDevice, recipientDevice)) throw accessChanged();
+      if (recipientDevice && (!origin || origin.transportId !== transportId)) {
+        this.store.put(requestOrigins, { id: received.id, recipientDevice, transportId });
+      }
       this.#receipt(received);
+      if (origin && transportId && origin.transportId !== transportId) this.#receipt(received, transportId);
       return received;
     });
     this.#queueIfAllowed(record);
@@ -377,11 +386,15 @@ export class FederatedAgentHost {
       const sending = event.result ? { runId: record.runId, controller: new AbortController() } : null;
       try {
         this.sendingResult = sending;
-        const signal = sending ? AbortSignal.any([this.stop.signal, sending.controller.signal]) : this.stop.signal;
+        const expiration = sending ? Date.parse(this.permissions.getGrant(record.grantId).expiresAt) : NaN;
+        const remaining = expiration - (this.options.clock ?? Date.now)();
+        const guard = Number.isFinite(remaining) && remaining < 30_000 ? AbortSignal.timeout(Math.max(1, remaining)) : undefined;
+        const signal = sending ? AbortSignal.any([this.stop.signal, sending.controller.signal, ...(guard ? [guard] : [])]) : this.stop.signal;
+        const recipientDevice = this.store.get(requestOrigins, record.id)?.recipientDevice;
         await this.options.publish({ transactionId: row.id, channelRoomId: scope.channelRoomId, recipientMxid: scope.callerMxid,
           recipientIdentityKey: scope.callerIdentityKey, ownerMxid: scope.ownerMxid, roomId: scope.roomId,
           channelGeneration: scope.channelGeneration, membershipGeneration: scope.membershipGeneration,
-          publicationVersion: scope.publicationVersion, event, signal });
+          publicationVersion: scope.publicationVersion, createdAt: row.createdAt ?? Date.parse(record.updatedAt), recipientDevice, event, signal });
         signal.throwIfAborted();
         this.store.put(receipts, { ...row, delivery: 'sent' });
       } catch { failed.add(row.requestKey); }

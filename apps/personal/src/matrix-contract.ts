@@ -1,4 +1,13 @@
-export type MatrixCommand =
+import type { AgentCallDuration, FederatedAgentSelection, FederatedRoomAgents } from "./federated-agent-contract";
+
+export type MatrixAgentCommand =
+  | { action: "agent-view"; roomId: string }
+  | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
+  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; purpose: string }
+  | { action: "agent-decide"; roomId: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
+  | { action: "agent-revoke"; roomId: string; grantId: string; version: number };
+
+export type MatrixCommand = MatrixAgentCommand
   | { action: "status" | "logout" }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
@@ -47,6 +56,7 @@ export interface MatrixSnapshot {
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;
   messages?: MatrixMessage[];
+  agents?: FederatedRoomAgents;
   notice?: string;
 }
 

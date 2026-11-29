@@ -176,6 +176,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
 | 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |
+| Agent 名片与分享 | `matrix-agent-panel`, `matrix-agent-panel-open`, `matrix-agents-waiting`, `federated-agent-cards`, `federated-agent-card`, `federated-agent-call-open`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select`, `matrix-agent-share-edit`, `matrix-agent-share-save` |
+| Agent 调用与授权 | `matrix-agent-call-form`, `matrix-agent-call-purpose`, `matrix-agent-call-submit`, `matrix-agent-approval`, `matrix-agent-duration`, `matrix-agent-allow`, `matrix-agent-deny`, `matrix-agent-grant`, `matrix-agent-revoke`, `matrix-agent-call-result`, `matrix-agent-result-text`, `matrix-agent-retry` |
 
 ## Retained Matrix clients
 

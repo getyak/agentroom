@@ -12,6 +12,8 @@ const requestFields = new Set(['version', 'requestId', 'publicationId', 'roomId'
 const iso = timestamp => new Date(timestamp).toISOString();
 const text = (value, max = 255) => typeof value === 'string' && value.length > 0 && value.length <= max
   && value.trim() === value && !/[\u0000-\u001f\u007f]/u.test(value);
+const purposeText = value => typeof value === 'string' && value.length > 0 && value.length <= 2000 && value.trim() === value
+  && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 const positiveInteger = value => Number.isSafeInteger(value) && value > 0;
 const mxid = value => text(value) && value.startsWith('@') && value.indexOf(':', 1) > 1 && !value.endsWith(':');
 const roomId = value => text(value) && value.length > 1 && value.startsWith('!');
@@ -23,7 +25,7 @@ const concurrencyLimit = () => new APIError(409, 'agent_call_concurrency_limit',
 function normalizedRequest(input) {
   if (!input || Object.keys(input).some(key => !requestFields.has(key)) || input.version !== 1
     || !text(input.requestId, 160) || !text(input.publicationId) || !roomId(input.roomId) || !roomId(input.channelRoomId)
-    || !text(input.purpose, 2000) || !Array.isArray(input.inputRefs) || input.inputRefs.length > 50) throw badRequest();
+    || !purposeText(input.purpose) || !Array.isArray(input.inputRefs) || input.inputRefs.length > 50) throw badRequest();
   const inputRefs = input.inputRefs.map(ref => {
     if (!ref || Object.keys(ref).length !== 2 || ![input.roomId, input.channelRoomId].includes(ref.roomId)
       || !text(ref.eventId) || ref.eventId.length === 1 || !ref.eventId.startsWith('$')) throw badRequest();
@@ -238,7 +240,7 @@ export class AgentCallPermissions {
       const run = this.store.require(runs, record.runId);
       const grant = this.store.require(grants, run.grantId);
       if (grant.revokedAt) throw new APIError(403, 'agent_call_revoked', '这次调用的许可已撤销');
-      if (grant.duration !== 'once' && grant.expiresAt && Date.parse(grant.expiresAt) <= this.clock()) {
+      if (grant.expiresAt && Date.parse(grant.expiresAt) <= this.clock()) {
         throw new APIError(403, 'agent_call_expired', '这次调用的许可已过期');
       }
       const access = this.#currentAccess(record, phase);

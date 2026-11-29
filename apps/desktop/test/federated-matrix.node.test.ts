@@ -3,6 +3,7 @@ import { test } from "vitest";
 import {
   canSendMatrixText, contactAccepted, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
+import { readAgentDeviceEnvelope } from "../src/shared/matrix-agent-device";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
@@ -21,9 +22,23 @@ test("the Matrix bridge accepts only configured homeserver origins and fixed com
   assert.throws(() => readMatrixCommand({ action: "send", roomId, text: "hi", transactionId: "bad/path" }));
   assert.throws(() => readMatrixCommand({ action: "group-create", title: "Test", members: [bob, bob] }));
   assert.throws(() => readMatrixCommand({ action: "agent-authority" }));
+  assert.throws(() => readMatrixCommand({ action: "agent-device-send", roomId }));
+  assert.throws(() => readMatrixCommand({ action: "agent-decide", roomId, requestKey: "request", version: 1, decision: "once", owner: alice }));
   assert.deepEqual(readMatrixCommand({ action: "register", homeserver: "https://b.example/", username: "bob", password: "fixture" }),
     { action: "register", homeserver: "https://b.example", username: "bob", password: "fixture" });
   assert.throws(() => readMatrixCommand({ action: "register", homeserver: "https://b.example", username: bob, password: "fixture" }));
+});
+
+test("Agent device packets bind the room and request and forbid bodies on control receipts", () => {
+  const now = 1_800_000_200_000;
+  const base = { version: 1, kind: "call", transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
+  const call = { ...base, requestId: "request-ID-0123456789", publicationId: "published-agent", purpose: "First line\nsecond line" };
+  assert.deepEqual(readAgentDeviceEnvelope(call, now), call);
+  assert.equal(readAgentDeviceEnvelope({ ...call, channelGeneration: "no-membership-proof" }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...call, createdAt: now - 90_000_000 }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
+    requestVersion: 2, state: "denied", result: "Sensitive output" } }, now), undefined);
 });
 
 test("ordinary Matrix join and wrong-origin events never activate an AgentRoom contact", () => {

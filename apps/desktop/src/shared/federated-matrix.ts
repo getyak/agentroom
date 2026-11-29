@@ -1,5 +1,6 @@
-import type { MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import type { MatrixAgentCommand, MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
+import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "./matrix-agent-device";
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
@@ -11,6 +12,8 @@ export const MATRIX_IPC = {
   result: "agentstudio:matrix:result",
   signal: "agentstudio:matrix:signal",
   authorityChanged: "agentstudio:matrix:authority-changed",
+  deviceInboxChanged: "agentstudio:matrix:agent-device-inbox",
+  cancel: "agentstudio:matrix:cancel",
 } as const;
 
 export interface MatrixSessionRecord {
@@ -22,12 +25,16 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, { action: "login" | "register" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord }
-  | { action: "agent-authority" };
+  | { action: "agent-authority" }
+  | { action: "agent-device-receipt"; receipt: AgentDeviceReceipt }
+  | { action: "agent-device-send"; delivery: AgentDeviceSend }
+  | { action: "agent-device-ack"; inboxIds: string[] };
 
-export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority };
+export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority;
+  agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck };
 
 export interface ContactMembership {
   initiatorJoin: string;
@@ -69,6 +76,19 @@ function verificationId(value: unknown): string {
   return id;
 }
 
+function agentIdentifier(value: unknown): string {
+  const id = field(value, "Agent 标识", 160, false);
+  if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error("无效的 Agent 标识");
+  return id;
+}
+
+function revision(value: unknown, minimum: number): number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < minimum) throw new Error("请刷新 Agent 状态后重试");
+  return value;
+}
+
+export function isMatrixAgentCommand(command: MatrixCommand): command is MatrixAgentCommand { return command.action.startsWith("agent-"); }
+
 export function readMatrixCommand(value: unknown): MatrixCommand {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("无效的 Matrix 操作");
   const raw = value as Record<string, unknown>;
@@ -101,6 +121,34 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "group-invite":
       checkKeys("roomId", "mxid");
       return { action, roomId: readRoomId(raw.roomId), mxid: readMxid(raw.mxid) };
+    case "agent-view":
+      checkKeys("roomId");
+      return { action, roomId: readRoomId(raw.roomId) };
+    case "agent-share": {
+      checkKeys("roomId", "expectedVersion", "selections");
+      if (!Array.isArray(raw.selections) || raw.selections.length > 30) throw new Error("无效的 Agent 展示选项");
+      const selections = raw.selections.map((entry: unknown) => {
+        const selection = entry as { agentId?: unknown; skillIds?: unknown } | undefined;
+        if (!selection || Object.keys(selection).length !== 2 || !Array.isArray(selection.skillIds) || selection.skillIds.length > 20) throw new Error("无效的 Agent 展示选项");
+        return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier) };
+      });
+      return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections };
+    }
+    case "agent-call": {
+      checkKeys("roomId", "requestId", "publicationId", "purpose");
+      const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
+      if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
+      return { action, roomId: readRoomId(raw.roomId), requestId, publicationId: agentIdentifier(raw.publicationId), purpose };
+    }
+    case "agent-decide": {
+      checkKeys("roomId", "requestKey", "version", "decision");
+      const { decision } = raw;
+      if (decision !== "deny" && decision !== "once" && decision !== "day" && decision !== "week" && decision !== "month" && decision !== "long-lived") throw new Error("无效的 Agent 授权期限");
+      return { action, roomId: readRoomId(raw.roomId), requestKey: agentIdentifier(raw.requestKey), version: revision(raw.version, 1), decision };
+    }
+    case "agent-revoke":
+      checkKeys("roomId", "grantId", "version");
+      return { action, roomId: readRoomId(raw.roomId), grantId: agentIdentifier(raw.grantId), version: revision(raw.version, 1) };
     case "send": {
       checkKeys("roomId", "text", "transactionId");
       const transactionId = field(raw.transactionId, "发送标识", 128);

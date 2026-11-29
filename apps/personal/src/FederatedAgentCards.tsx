@@ -11,11 +11,13 @@ function CardIdentity({ agent }: { agent: FederatedAgentCard | FederatedAgentCan
   </span>;
 }
 
-export function FederatedAgentCards({ cards }: { cards: readonly FederatedAgentCard[] }) {
+export function FederatedAgentCards({ cards, onCall }: { cards: readonly FederatedAgentCard[]; onCall?(card: FederatedAgentCard): void }) {
   return <section className="friends-list" aria-label="好友展示的 Agent" data-testid="federated-agent-cards">
     {cards.length ? cards.map(card => <article className="friends-card" key={card.publicationId} data-testid="federated-agent-card">
       <CardIdentity agent={card} />
       {card.skills.length > 0 && <small>已公开技能 · {card.skills.join("、")}</small>}
+      {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
+        onClick={() => onCall(card)}>发起调用</button>}
     </article>) : <small>这位好友未展示 Agent。</small>}
   </section>;
 }

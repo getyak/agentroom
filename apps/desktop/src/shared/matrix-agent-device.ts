@@ -1,0 +1,69 @@
+import type { FederatedSourceOwner } from "./matrix-agent-authority";
+import type { AgentCallState, FederatedAgentDirectorySnapshot } from "../../../personal/src/federated-agent-contract";
+
+export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
+
+export type AgentCallEvent = {
+  version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentCallState; result?: string;
+};
+export type AgentDeviceScope = {
+  roomId: string; membershipGeneration: string; channelGeneration: string;
+};
+export type AgentDeviceEnvelope = AgentDeviceScope & {
+  version: 1; transactionId: string; addressedTo: string; createdAt: number;
+} & (
+  { kind: "call"; requestId: string; publicationId: string; purpose: string }
+  | { kind: "receipt"; event: AgentCallEvent }
+  | { kind: "directory"; directory: FederatedAgentDirectorySnapshot }
+);
+
+export type AgentDeviceIncoming = {
+  owner: FederatedSourceOwner; sender: { mxid: string; identityKey: string; deviceId: string; curveKey: string; edKey: string }; envelope: AgentDeviceEnvelope;
+};
+
+export type AgentDeviceReceipt = {
+  transactionId: string; owner: FederatedSourceOwner; ownerMxid: string; recipientMxid: string; recipientIdentityKey: string;
+  recipientDevice?: { deviceId: string; curveKey: string; edKey: string }; createdAt?: number;
+  roomId: string; channelRoomId: string; channelGeneration: string; membershipGeneration: string; publicationVersion: number;
+  event: AgentCallEvent;
+};
+
+export type AgentDeviceAck = { transactionId: string; eventId: string };
+export type AgentDeviceSend = {
+  owner: FederatedSourceOwner; peerIdentityKey: string; peerDevice?: { deviceId: string; curveKey: string; edKey: string }; envelope: AgentDeviceEnvelope;
+};
+
+const states: ReadonlySet<string> = new Set<AgentCallState>(["pending", "allowed", "running", "succeeded", "failed", "unknown", "denied", "expired", "revoked"]);
+const token = (value: unknown, size = 255): value is string => typeof value === "string" && value.length > 0 && value.length <= size && !/[\s\u0000-\u001f\u007f]/u.test(value);
+const text = (value: unknown, size: number): value is string => typeof value === "string" && value.length <= size && value.trim() === value &&
+  value.length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
+const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
+
+export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): AgentDeviceEnvelope | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const frame = value as Record<string, unknown>;
+  const { transactionId, addressedTo, createdAt, roomId, membershipGeneration, channelGeneration } = frame;
+  if (frame.version !== 1 || !id(transactionId) || !token(addressedTo) || !/^@[^:]+:.+$/.test(addressedTo) || !token(roomId) || !roomId.startsWith("!") ||
+      typeof membershipGeneration !== "string" || !/^[a-f0-9]{64}$/.test(membershipGeneration) || !token(channelGeneration) || !channelGeneration.startsWith("$") ||
+      typeof createdAt !== "number" || !Number.isSafeInteger(createdAt) || createdAt > now + 120_000 || now - createdAt > 86_400_000) return;
+  const base = { version: 1 as const, transactionId, addressedTo, createdAt, roomId, membershipGeneration, channelGeneration };
+  if (frame.kind === "directory" && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
+      new TextEncoder().encode(JSON.stringify(frame.directory)).length <= 25_000) {
+    // The originating utility owns the strict directory schema. The recipient
+    // validates it again before persisting anything or exposing any card.
+    return { ...base, kind: "directory", directory: frame.directory as FederatedAgentDirectorySnapshot };
+  }
+  if (frame.kind === "call") {
+    const { requestId, publicationId, purpose } = frame;
+    if (id(requestId) && token(publicationId) && text(purpose, 2000)) return { ...base, kind: "call", requestId, publicationId, purpose };
+  }
+  if (frame.kind === "receipt" && frame.event && typeof frame.event === "object" && !Array.isArray(frame.event)) {
+    const body = frame.event as Record<string, unknown>;
+    const { requestId, publicationId, requestVersion, state, result } = body;
+    if (body.version === 1 && id(requestId) && token(publicationId) && typeof requestVersion === "number" && Number.isSafeInteger(requestVersion) && requestVersion > 0 &&
+        typeof state === "string" && states.has(state) && (result === undefined || (state === "succeeded" && text(result, 8192)))) {
+      return { ...base, kind: "receipt", event: { version: 1, requestId, publicationId, requestVersion, state: state as AgentCallState,
+        ...(typeof result === "string" ? { result } : {}) } };
+    }
+  }
+}

@@ -6,6 +6,7 @@ import {
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
 import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
 import type { FederatedRoomAuthority, MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
+import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
@@ -14,9 +15,11 @@ import { MatrixVerification, MatrixVerificationError } from "./verification";
 
 interface RuntimePort {
   listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
+  onCancel(callback: (id: string) => void): void;
   reply(id: string, result: MatrixRuntimeResult | { error: string }): void;
   changed(): void;
   authorityChanged(kind: "rooms" | "owner"): void;
+  deviceInboxChanged(): void;
 }
 
 declare global { interface Window { agentRoomMatrixRuntime: RuntimePort } }
@@ -56,6 +59,35 @@ let pendingChanges = false;
 let liveSyncAt = 0;
 let authorityEpoch = 0;
 let syncProofBroken = false;
+let agentInboxKey: string | undefined;
+const activeCommands = new Map<string, AbortController>();
+
+type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope };
+
+function knownInboxContact(entry: Pick<InboxEntry, "envelope" | "sender">) {
+  const room = client?.getRoom(entry.envelope.roomId);
+  if (!room) return;
+  const peer = contactParticipants(room);
+  return Boolean(peer && contactPolicyAllows(room, peer) &&
+    ((peer.initiator === account?.mxid && peer.recipient === entry.sender) || (peer.recipient === account?.mxid && peer.initiator === entry.sender)));
+}
+
+function readDeviceInbox(): InboxEntry[] {
+  if (!agentInboxKey) return [];
+  try {
+    const value = JSON.parse(localStorage.getItem(agentInboxKey) ?? "[]") as InboxEntry[];
+    const time = Date.now();
+    return Array.isArray(value) ? value.filter(entry => {
+      if (!readAgentDeviceEnvelope(entry?.envelope)) return false;
+      const known = knownInboxContact(entry);
+      return known === true || (known === undefined && time - entry.receivedAt < 120_000);
+    }) : [];
+  } catch { return []; }
+}
+
+function saveDeviceInbox(entries: InboxEntry[]) {
+  if (agentInboxKey) localStorage.setItem(agentInboxKey, JSON.stringify(entries));
+}
 
 function invalidateAuthority(kind: "rooms" | "owner") {
   authorityEpoch++;
@@ -135,7 +167,27 @@ async function restore(session: MatrixSessionRecord) {
     next.on(RoomEvent.MyMembership, changedRoom);
     next.on(RoomEvent.TimelineReset, changedRoom);
     next.on(RoomEvent.Redaction, (_event, room) => changedRoom(room));
+    next.on(ClientEvent.ReceivedToDeviceMessage, ({ message, encryptionInfo }) => {
+      if (client !== next || !agentInboxKey || message.type !== AGENT_DEVICE_EVENT || !encryptionInfo?.senderVerified ||
+          encryptionInfo.sender !== message.sender || !encryptionInfo.senderDevice || !encryptionInfo.senderCurve25519KeyBase64) return;
+      const envelope = readAgentDeviceEnvelope(message.content);
+      if (!envelope || envelope.addressedTo !== session.userId) return;
+      const scope = knownInboxContact({ sender: message.sender, envelope });
+      if (scope === false) return;
+      const inboxId = JSON.stringify([message.sender, encryptionInfo.senderDevice, envelope.transactionId]);
+      const inbox = readDeviceInbox();
+      const peerPackets = inbox.filter(entry => entry.sender === message.sender);
+      if (inbox.some(entry => entry.inboxId === inboxId) || inbox.length >= 96 || peerPackets.length >= 16 ||
+          (scope === undefined && (peerPackets.some(entry => knownInboxContact(entry) === undefined) ||
+            inbox.filter(entry => knownInboxContact(entry) === undefined).length >= 6))) return;
+      try {
+        saveDeviceInbox([...inbox, { inboxId, sender: message.sender, deviceId: encryptionInfo.senderDevice,
+          curveKey: encryptionInfo.senderCurve25519KeyBase64, receivedAt: Date.now(), envelope }]);
+        port.deviceInboxChanged();
+      } catch { /* A copy that could not be saved cannot be dispatched. */ }
+    });
     client = next;
+    agentInboxKey = `${prefix}.agent-device-inbox`;
     syncProofBroken = false;
     acceptancePrefix = `${prefix}.accept.`;
     account = { mxid: session.userId, homeserver: session.homeserver };
@@ -291,8 +343,16 @@ type LiveKeyQuery = {
   master_keys?: Record<string, { keys?: Record<string, string> }>;
   failures?: Record<string, unknown>;
 };
+type RuntimeAgentRoom = Exclude<FederatedRoomAuthority, { state: "verified" }> | (
+  Extract<FederatedRoomAuthority, { state: "verified" }> & { deviceKeys: Record<string, { curveKey: string; edKey: string }> }
+);
+type RuntimeAgentAuthority = Omit<MatrixAgentAuthority, "channels"> & { channels: RuntimeAgentRoom[] };
 
-async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, cryptoApi: CryptoApi, liveKeys: LiveKeyQuery): Promise<FederatedRoomAuthority | undefined> {
+function keyQueryFailed(query: LiveKeyQuery, userId: string) {
+  return Object.prototype.hasOwnProperty.call(query.failures ?? {}, userId.slice(userId.indexOf(":") + 1));
+}
+
+async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, cryptoApi: CryptoApi, liveKeys: LiveKeyQuery): Promise<RuntimeAgentRoom | undefined> {
   const contact = contactParticipants(room);
   if (!contact || (ownMxid !== contact.initiator && ownMxid !== contact.recipient)) return;
   const peerMxid = ownMxid === contact.initiator ? contact.recipient : contact.initiator;
@@ -309,23 +369,25 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
     return { ...edge, state: status.wasCrossSigningVerified() || status.needsUserApproval ? "closed" : "paused" };
   }
   const wireDevices = liveKeys.device_keys?.[peerMxid];
-  if (liveKeys.master_keys?.[peerMxid]?.keys?.[`ed25519:${peerIdentityKey}`] !== peerIdentityKey || !wireDevices) return { ...edge, state: "paused" };
+  if (keyQueryFailed(liveKeys, peerMxid) || liveKeys.master_keys?.[peerMxid]?.keys?.[`ed25519:${peerIdentityKey}`] !== peerIdentityKey || !wireDevices) return { ...edge, state: "paused" };
   const devices = (await cryptoApi.getUserDeviceInfo([peerMxid])).get(peerMxid);
-  const peerDeviceIds = (await Promise.all(Array.from(devices?.values() ?? []).slice(0, 200).map(async device => {
+  const verifiedDevices = (await Promise.all(Array.from(devices?.values() ?? []).slice(0, 200).map(async device => {
     const status = await cryptoApi.getDeviceVerificationStatus(peerMxid, device.deviceId);
     const wire = wireDevices[device.deviceId]?.keys;
     const ed25519 = device.getFingerprint(), curve25519 = device.getIdentityKey();
     return !device.dehydrated && status?.crossSigningVerified && status.signedByOwner && !status.blocked && wire &&
       ed25519 && curve25519 && wire[`ed25519:${device.deviceId}`] === ed25519 && wire[`curve25519:${device.deviceId}`] === curve25519
-      ? device.deviceId : undefined;
-  }))).filter((id): id is string => id !== undefined).sort();
+      ? { deviceId: device.deviceId, curveKey: curve25519, edKey: ed25519 } : undefined;
+  }))).flatMap(device => device ? [device] : []);
+  const peerDeviceIds = verifiedDevices.map(device => device.deviceId).sort();
   const membershipGeneration = await generation([observedMembers.initiatorJoin, observedMembers.recipientJoin, observedMembers.invitation]);
   if (!peerDeviceIds.length || accepted() !== observedReceipt || membershipLookup(room, contact)?.result !== observedMembers ||
       await verifiedIdentity(cryptoApi, peerMxid) !== peerIdentityKey) return { ...edge, state: "paused" };
-  return { ...edge, state: "verified", peerIdentityKey, peerDeviceIds, membershipGeneration, channelGeneration: observedReceipt };
+  const deviceKeys = Object.fromEntries(verifiedDevices.map(({ deviceId, curveKey, edKey }) => [deviceId, { curveKey, edKey }]));
+  return { ...edge, state: "verified", peerIdentityKey, peerDeviceIds, deviceKeys, membershipGeneration, channelGeneration: observedReceipt };
 }
 
-async function agentAuthority(): Promise<MatrixAgentAuthority | undefined> {
+async function agentAuthority(): Promise<RuntimeAgentAuthority | undefined> {
   const active = client, cryptoApi = active?.getCrypto(), ownMxid = active?.getUserId(), sourceDeviceId = active?.getDeviceId();
   const currentEpoch = authorityEpoch;
   const observedAt = Date.now();
@@ -345,10 +407,10 @@ async function agentAuthority(): Promise<MatrixAgentAuthority | undefined> {
     device_keys: Object.fromEntries([...peerIds].map(mxid => [mxid, []])), timeout: 4000,
   }, { abortSignal: AbortSignal.timeout(5000) });
   const wire = liveKeys.device_keys?.[ownMxid]?.[sourceDeviceId]?.keys;
-  if (Object.keys(liveKeys.failures ?? {}).length || liveKeys.master_keys?.[ownMxid]?.keys?.[`ed25519:${identity}`] !== identity ||
+  if (keyQueryFailed(liveKeys, ownMxid) || liveKeys.master_keys?.[ownMxid]?.keys?.[`ed25519:${identity}`] !== identity ||
       wire?.[`ed25519:${sourceDeviceId}`] !== ed25519 || wire?.[`curve25519:${sourceDeviceId}`] !== curve25519) return;
   const sourceGeneration = await generation([identity, ed25519]);
-  const channels: FederatedRoomAuthority[] = [];
+  const channels: RuntimeAgentRoom[] = [];
   for (const room of contacts) {
     const proof = await roomAuthority(active, room, ownMxid, cryptoApi, liveKeys);
     if (proof) channels.push(proof);
@@ -356,6 +418,73 @@ async function agentAuthority(): Promise<MatrixAgentAuthority | undefined> {
   if (active !== client || currentEpoch !== authorityEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
   return { owner: { ownerMxid: ownMxid, sourceDeviceId, sourceGeneration }, observedAt,
     validUntil: Math.min(observedAt + 30_000, liveSyncAt + 60_000), channels };
+}
+
+function incomingAgentPackets(proof: RuntimeAgentAuthority) {
+  const owner = proof.owner;
+  if (!owner || proof.validUntil <= Date.now()) return [];
+  const accepted: Array<{ inboxId: string; packet: AgentDeviceIncoming }> = [];
+  const obsolete: string[] = [];
+  for (const { inboxId, sender, deviceId, curveKey, envelope } of readDeviceInbox()) {
+    const channel = proof.channels.find(edge => edge.roomId === envelope.roomId && edge.peerMxid === sender);
+    if (channel?.state === "closed") { obsolete.push(inboxId); continue; }
+    if (channel?.state !== "verified") continue;
+    if (!channel.peerDeviceIds.includes(deviceId) || channel.membershipGeneration !== envelope.membershipGeneration ||
+        channel.channelGeneration !== envelope.channelGeneration) { obsolete.push(inboxId); continue; }
+    const device = channel.deviceKeys[deviceId];
+    if (device?.curveKey !== curveKey) { obsolete.push(inboxId); continue; }
+    accepted.push({ inboxId, packet: { owner, sender: { mxid: sender, identityKey: channel.peerIdentityKey, deviceId, ...device }, envelope } });
+    if (accepted.length === 12) break;
+  }
+  if (obsolete.length) saveDeviceInbox(readDeviceInbox().filter(entry => !obsolete.includes(entry.inboxId)));
+  return accepted;
+}
+
+async function sendAgentReceipt(receipt: AgentDeviceReceipt, signal: AbortSignal) {
+  const { owner, recipientMxid, recipientIdentityKey, roomId, channelRoomId, membershipGeneration, channelGeneration, transactionId } = receipt;
+  if (roomId !== channelRoomId || receipt.ownerMxid !== owner.ownerMxid || !receipt.recipientDevice || !receipt.createdAt) throw new MatrixActionError("Agent 回执的原发起设备不可用");
+  const original = receipt.event.result?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
+  const result = original && (original.length > 8192 ? `${original.slice(0, 8188).trimEnd()}\n…` : original);
+  return sendAgentDevice({ owner, peerIdentityKey: recipientIdentityKey, peerDevice: receipt.recipientDevice,
+    envelope: { version: 1, kind: "receipt", transactionId, addressedTo: recipientMxid, createdAt: receipt.createdAt,
+      roomId, membershipGeneration, channelGeneration, event: { ...receipt.event, result: result || undefined } } }, signal);
+}
+
+async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {
+  const { owner, peerIdentityKey, peerDevice } = delivery;
+  const envelope = readAgentDeviceEnvelope(delivery.envelope);
+  if (!envelope) throw new MatrixActionError("Agent 消息无法编码");
+  const { addressedTo, roomId, membershipGeneration, channelGeneration, transactionId } = envelope;
+  const active = client, cryptoApi = active?.getCrypto(), epoch = authorityEpoch;
+  signal.throwIfAborted();
+  const proof = await agentAuthority();
+  const edge = proof?.channels.find(entry => entry.roomId === roomId && entry.peerMxid === addressedTo);
+  if (!active || !cryptoApi || !proof?.owner || sessionChanged() || owner.ownerMxid !== proof.owner.ownerMxid ||
+      owner.sourceDeviceId !== proof.owner.sourceDeviceId || owner.sourceGeneration !== proof.owner.sourceGeneration ||
+      edge?.state !== "verified" || edge.peerIdentityKey !== peerIdentityKey || edge.membershipGeneration !== membershipGeneration ||
+      edge.channelGeneration !== channelGeneration || (peerDevice && (!edge.peerDeviceIds.includes(peerDevice.deviceId) ||
+        edge.deviceKeys[peerDevice.deviceId]?.curveKey !== peerDevice.curveKey || edge.deviceKeys[peerDevice.deviceId]?.edKey !== peerDevice.edKey))) {
+    throw new MatrixActionError("等待核对 Agent 消息的收件设备");
+  }
+  const targets = peerDevice ? [peerDevice.deviceId] : edge.peerDeviceIds;
+  const batch = await cryptoApi.encryptToDeviceMessages(AGENT_DEVICE_EVENT, targets.map(deviceId => ({ userId: addressedTo, deviceId })), envelope);
+  signal.throwIfAborted();
+  if (sessionChanged() || proof.validUntil <= Date.now() || verifiedContactPeer(active, roomId) !== addressedTo ||
+      batch.eventType !== EventType.RoomMessageEncrypted || batch.batch.length !== targets.length ||
+      batch.batch.some(entry => {
+        const cipher = entry.payload.ciphertext;
+        const curve = edge.deviceKeys[entry.deviceId]?.curveKey;
+        return entry.userId !== addressedTo || !targets.includes(entry.deviceId) || !curve || !cipher || typeof cipher !== "object" ||
+          Object.keys(cipher).length !== 1 || !Object.prototype.hasOwnProperty.call(cipher, curve);
+      }) ||
+      new Set(batch.batch.map(entry => entry.deviceId)).size !== batch.batch.length) throw new MatrixActionError("收件设备已发生变化，请重试");
+  const messages = { [addressedTo]: Object.fromEntries(batch.batch.map(({ deviceId, payload }) => [deviceId, payload])) };
+  await active.http.authedRequest(Method.Put, `/sendToDevice/${EventType.RoomMessageEncrypted}/${encodeURIComponent(transactionId)}`, undefined, { messages }, { abortSignal: signal });
+  signal.throwIfAborted();
+  if (sessionChanged()) throw new MatrixActionError("Agent 消息确认时发现好友关系变化");
+  return { transactionId, eventId: `olm:${transactionId}` };
+
+  function sessionChanged() { return active !== client || epoch !== authorityEpoch; }
 }
 
 function roomSummary(room: Room): MatrixRoomSummary | undefined {
@@ -503,8 +632,20 @@ async function registerMatrixAccount(auth: MatrixClient, username: string, passw
   }
 }
 
-async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResult> {
-  if (command.action === "agent-authority") return { snapshot: { state, account, rooms: [] }, agentAuthority: await agentAuthority() };
+async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Promise<MatrixRuntimeResult> {
+  if (command.action === "agent-authority") {
+    const epoch = authorityEpoch;
+    const proof = await agentAuthority();
+    const agentPackets = proof ? incomingAgentPackets(proof) : [];
+    return { snapshot: { state, account, rooms: [] }, ...(epoch === authorityEpoch ? { agentAuthority: proof, agentPackets } : {}) };
+  }
+  if (command.action === "agent-device-receipt") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentReceipt(command.receipt, signal) };
+  if (command.action === "agent-device-send") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentDevice(command.delivery, signal) };
+  if (command.action === "agent-device-ack") {
+    const delivered = new Set(command.inboxIds);
+    saveDeviceInbox(readDeviceInbox().filter(entry => !delivered.has(entry.inboxId)));
+    return { snapshot: { state, account, rooms: [] } };
+  }
   if (command.action === "restore") {
     if (!client) await restore(command.session);
     return { snapshot: snapshot() };
@@ -534,6 +675,8 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
     catch { notice = "已退出本机，服务器注销尚未确认"; }
     client?.stopClient();
     client = undefined; account = undefined; verification = undefined; state = "signed-out";
+    if (agentInboxKey) localStorage.removeItem(agentInboxKey);
+    agentInboxKey = undefined;
     liveSyncAt = 0;
     receipts.clear(); receiptLookups.clear(); membershipLookups.clear(); confirming.clear();
     acceptancePrefix = undefined;
@@ -618,11 +761,14 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
   return { snapshot: snapshot("roomId" in command ? command.roomId : undefined) };
 }
 
+port.onCancel(id => activeCommands.get(id)?.abort());
 port.listen((id, command) => {
-  void execute(command).then(result => port.reply(id, result), error => {
+  const controller = new AbortController();
+  activeCommands.set(id, controller);
+  void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"
       : command.action === "register" ? "无法完成注册，请检查服务器设置，或试着用该账号登录"
       : "暂时无法完成 Matrix 操作，请重试" });
-  });
+  }).finally(() => activeCommands.delete(id));
 });

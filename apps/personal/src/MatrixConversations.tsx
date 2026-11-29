@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, ChevronRight, LockKeyhole, UserRound, Users } from "lucide-react";
 import type { MatrixCommand, MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
+import { MatrixAgents } from "./MatrixAgents";
 import "./friends.css";
 
 export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
@@ -195,6 +196,7 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, bridge }: {
             onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
         </details>}
     </div>}
+    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} />}
     <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
         <small>{message.sender}</small>

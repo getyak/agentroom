@@ -10,8 +10,10 @@ const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourc
 const peerMxid = '@peer:alpha.test';
 const roomId = '!verified:beta.test';
 const scope = { ownerMxid: owner.ownerMxid, peerMxid, roomId };
+const peerDevice = { deviceId: 'VERIFIED-DEVICE', curveKey: 'verified-curve', edKey: 'verified-ed' };
 const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-signing-key', peerDeviceIds: ['VERIFIED-DEVICE'],
-  membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
+  deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
+const requestId = 'verified-request-ID-001';
 
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
@@ -29,6 +31,11 @@ async function fixture(t) {
   t.after(async () => { await application.close(); await rm(dir, { recursive: true, force: true }); });
   return {
     utility, application, sent, executed, delivered,
+    packet(envelope, sender = peerDevice, edge = channel) {
+      return utility.command({ action: 'receive-device', packet: { owner, sender: { mxid: edge.peerMxid, identityKey: edge.peerIdentityKey, ...sender },
+        envelope: { version: 1, transactionId: 'matrix-transport-ID-001', addressedTo: owner.ownerMxid, createdAt: time,
+          roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration, ...envelope } } });
+    },
     advance(ms) { time += ms; },
     changeProof(value) { proof = value; },
     command: action => utility.command({ owner, ...action }),
@@ -101,4 +108,74 @@ test('local source credential binding change withdraws old publication even for 
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   await assert.rejects(f.invoke(old), { code: 'agent_call_access_changed' });
   assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+});
+
+test('durable device calls retry with a scoped transport ID and only apply versioned receipts from the publishing device', async t => {
+  const f = await fixture(t);
+  const second = { ...channel, roomId: '!other:beta.test', peerMxid: '@other:alpha.test' };
+  const otherScope = { ...scope, roomId: second.roomId, peerMxid: second.peerMxid };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }, second]) });
+  const directory = { version: 1, revision: 1, cards: [{ agentId: 'agent_contact', publicationId: 'publication-one', publicationVersion: 1,
+    name: 'Peer role', avatar: null, capability: 'conversation', availability: 'ready', skills: ['Writing'] }] };
+  await f.packet({ kind: 'directory', directory });
+  await f.packet({ kind: 'directory', directory }, peerDevice, second);
+  const input = { requestId, publicationId: 'publication-one', purpose: 'A real multiline task\nwith detail' };
+  const prepare = (target = scope) => f.command({ action: 'prepare-device-call', scope: target, input });
+  const delivery = await prepare();
+  assert.deepEqual(await prepare(), delivery);
+  assert.notEqual((await prepare(otherScope)).envelope.transactionId, delivery.envelope.transactionId);
+  assert.deepEqual(delivery.peerDevice, peerDevice);
+  await f.command({ action: 'device-call-sent', scope, requestId });
+  assert.equal(await prepare(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }, second]) });
+  const retried = await prepare();
+  assert.notEqual(retried.envelope.transactionId, delivery.envelope.transactionId);
+  assert.equal(retried.envelope.requestId, delivery.envelope.requestId);
+  assert.equal(retried.envelope.createdAt, delivery.envelope.createdAt);
+  const event = { version: 1, requestId, publicationId: 'publication-one', requestVersion: 4, state: 'succeeded', result: 'Answer' };
+  await assert.rejects(f.packet({ kind: 'receipt', event }, { ...peerDevice, deviceId: 'SECOND' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.packet({ kind: 'receipt', event }, { ...peerDevice, edKey: 'rotated-ed' }), { code: 'agent_call_access_changed' });
+  await f.packet({ kind: 'receipt', event });
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 2, state: 'pending', result: undefined } });
+  const view = await f.command({ action: 'device-view', scope });
+  assert.equal(view.outgoing[0].state, 'succeeded');
+  assert.equal(view.outgoing[0].result, 'Answer');
+  assert.deepEqual(view.cards[0].skills, ['Writing']);
+  await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
+  await f.packet({ kind: 'directory', directory });
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).cards, []);
+});
+
+test('source retries a receipt for the same original device without admitting a second request', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }]) });
+  const card = await f.publish();
+  const input = { kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Verified context' };
+  const first = await f.packet(input);
+  await f.application.federatedAgentHost.flush();
+  await assert.rejects(f.packet(input, { ...peerDevice, deviceId: 'SECOND' }), { code: 'agent_call_access_changed' });
+  await f.command({ action: 'decide', requestKey: first.id, decision: { action: 'deny', version: first.version } });
+  await f.application.federatedAgentHost.flush();
+  const replay = await f.packet({ ...input, transactionId: 'matrix-retry-transaction-002' });
+  await f.application.federatedAgentHost.flush();
+  const denied = f.sent.filter(item => item.event.state === 'denied');
+  assert.equal(replay.id, first.id);
+  assert.equal(denied.length, 2);
+  assert.notEqual(denied[0].transactionId, denied[1].transactionId);
+  assert.deepEqual(denied.map(item => item.recipientDevice), [peerDevice, peerDevice]);
+  assert.equal(f.executed.length, 0);
+});
+
+test('a withdrawn publication returns a body-free refusal only to the original device', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  await f.command({ action: 'save-directory', scope, input: { expectedVersion: 1, selections: [] } });
+  const outcome = await f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Withdrawn agent task' });
+  assert.deepEqual(outcome, { accepted: true });
+  const receipt = f.sent.find(item => item.event.state === 'denied');
+  assert.deepEqual(receipt?.recipientDevice, peerDevice);
+  assert.equal(receipt?.event.result, undefined);
+  assert.equal(f.executed.length, 0);
 });
