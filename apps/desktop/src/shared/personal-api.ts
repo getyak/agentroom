@@ -58,6 +58,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     /^\/api\/friends\/(watch|group-codex)$/,
     /^\/api\/assistants\/(refresh|install)$/,
     new RegExp(`^/api/mcp/access/${opaqueId}$`),
+    new RegExp(`^/api/mcp/access/${opaqueId}/agent/${opaqueId}$`),
     /^\/api\/integrations\/nango$/,
     new RegExp(`^/api/integrations/nango/recovery/${opaqueId}/retire$`),
     new RegExp(`^/api/integrations/nango/${opaqueId}/renew$`),

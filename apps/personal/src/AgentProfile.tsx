@@ -7,6 +7,7 @@ import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-typ
 import type { Contact } from "./types";
 import "./agent-profile.css";
 import { AgentCard } from "./AgentCard";
+import { AgentToolAccess } from "./AgentToolAccess";
 
 type Settings = { goal: AgentGoal; scheduler: AgentSchedule };
 const stateLabels: Record<AgentControl["state"], string> = {
@@ -21,9 +22,10 @@ const formatDate = (value: string, timeZone?: string) => {
   catch { return new Date(value).toLocaleString("zh-CN"); }
 };
 
-export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread }: {
-  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void;
+export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals }: {
+  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void;
 }) {
+  const [toolsOpen, setToolsOpen] = useState(false);
   const [control, setControl] = useState<AgentControl | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState<number | null>(null);
@@ -112,6 +114,16 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
       {contact.description && <p className="im-agent-description">{contact.description}</p>}
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
+      {contact.kind === "agent" && <section className="im-agent-section">
+        <div className="im-agent-actions">
+          <button className="im-secondary" type="button" data-testid="im-agent-tools-open" aria-expanded={toolsOpen}
+            aria-controls="im-agent-tools" onClick={() => setToolsOpen(open => !open)}>工具权限</button>
+          <button className="im-text-button" type="button" data-testid="im-agent-approvals" onClick={onApprovals}>
+            审批记录{pendingApprovals > 0 ? ` · ${pendingApprovals} 项待处理` : ""}
+          </button>
+        </div>
+        {toolsOpen && <div id="im-agent-tools"><AgentToolAccess contact={contact} /></div>}
+      </section>}
       {contact.kind === "human" ? <p className="im-field-hint">这位联系人保存在本机，尚未接入消息网络。</p> : <>
         {loading && !control && <p className="im-agent-loading" role="status"><Loader2 size={16} className="working" />正在读取目标与调度…</p>}
         {control && settings && <form className="im-form im-agent-control" data-testid="im-agent-control" onSubmit={event => { event.preventDefault(); void save(); }}>

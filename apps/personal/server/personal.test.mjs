@@ -409,6 +409,58 @@ test('MCP stateful SSE tool call waits for exact approval and verifies explicitl
   assert.equal(writes, 1);
 });
 
+test('revoking an Agent during an MCP write prevents readback and preserves its write receipt', { timeout: 7000 }, async t => {
+  let beginWrite, releaseWrite;
+  const writing = new Promise(resolve => { beginWrite = resolve; });
+  const hold = new Promise(resolve => { releaseWrite = resolve; });
+  t.after(releaseWrite);
+  const calls = [];
+  const r = await remote(t, async (message, response) => {
+    if (message.method === 'initialize') return rpcReply(response, message, { protocolVersion: '2025-11-25', capabilities: { tools: {} } });
+    if (message.method === 'notifications/initialized') return response.writeHead(202).end();
+    if (message.method === 'tools/list') return rpcReply(response, message, { tools: ['write_value', 'read_value'].map(name => ({ name, inputSchema: { type: 'object' } })) });
+    calls.push(message.params.name);
+    if (message.params.name === 'write_value') { beginWrite(); await hold; }
+    return rpcReply(response, message, { content: [{ type: 'text', text: 'Synthetic receipt' }] });
+  });
+  const f = await fixture(t, {
+    codexCommand: process.execPath,
+    discoverLocalAgents: async () => ({ agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true } }] }),
+    executeLocalAgent: async ({ toolSession }) => {
+      const call = async (name, args) => {
+        const response = await fetch(toolSession.endpoint, { method: 'POST', headers: { Authorization: `Bearer ${toolSession.token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, arguments: args, callId: name }) });
+        assert.equal(response.status, 200); return (await response.json()).result;
+      };
+      const tool = (await call('mcp_search', { query: 'write_value' })).tools[0];
+      await call('mcp_request', { connectionId: tool.connectionId, catalogFingerprint: tool.catalogFingerprint, toolName: tool.name,
+        arguments: {}, verification: { toolName: 'read_value', arguments: {} } });
+      return { markdown: '等待审批', identity: { id: 'codex' } };
+    },
+  });
+  await f.api('/api/contacts');
+  const agent = (await f.api('/api/contacts', { kind: 'agent', name: 'Agent', handle: 'qa_agent', binding: { type: 'local', localAgentId: 'codex' }, clientId: clientId() })).body;
+  const chat = (await f.api('/api/chats', { kind: 'direct', memberIds: [agent.id], clientId: clientId() })).body;
+  const connection = (await f.api('/api/connections', { name: 'Synthetic MCP', type: 'mcp', url: r.url })).body;
+  const scope = await f.api(`/api/mcp/access/${connection.id}`, { version: 0, enabled: true, contactIds: [agent.id], threadIds: [chat.id], toolNames: [], clientId: clientId() });
+  assert.equal(scope.status, 200);
+  await f.api(`/api/threads/${chat.id}/messages`, { text: '请写入测试值并读回', clientId: clientId() });
+  const pending = await f.wait(chat.id, thread => thread.decisions.some(decision => decision.state === 'pending'));
+  const decision = pending.decisions.find(item => item.state === 'pending');
+  assert.equal((await f.api(`/api/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: clientId() })).status, 200);
+  try {
+    await writing;
+    const revoked = await f.api(`/api/mcp/access/${connection.id}/agent/${agent.id}`, { version: scope.body.version, action: 'revoke', clientId: clientId() });
+    assert.equal(revoked.status, 200);
+  } finally { releaseWrite(); }
+  const done = await f.wait(chat.id, thread => thread.runs.some(run => run.id === decision.runId && ['completed', 'blocked', 'unknown'].includes(run.status)));
+  const run = done.runs.find(item => item.id === decision.runId);
+  assert.deepEqual(calls, ['write_value']);
+  assert.equal(run.status, 'blocked');
+  assert.equal(run.remoteReceipt.result.content[0].text, 'Synthetic receipt');
+  assert.equal(run.remoteReceipt.readback, undefined);
+});
+
 test('MCP timeout after mutation is unknown and cannot be replayed; isError never completes', async (t) => {
   let calls = 0, disconnect = true;
   const r = await remote(t, (message, response) => {

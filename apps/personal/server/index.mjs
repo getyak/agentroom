@@ -763,6 +763,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'POST' && (match = path.match(/^\/api\/integrations\/nango\/recovery\/([^/]+)\/retire$/))) {
         const result = await nango.retireRecovery(match[1], await readJSON(request)); notify(); return json(response, 200, result);
       }
+      if (method === 'POST' && (match = path.match(/^\/api\/mcp\/access\/([^/]+)\/agent\/([^/]+)$/))) {
+        return json(response, 200, mcpAccess.saveAgent(match[1], match[2], await readJSON(request)));
+      }
       if (method === 'POST' && (match = path.match(/^\/api\/mcp\/access\/([^/]+)$/))) {
         const body = await readJSON(request);
         const result = mcpAccess.save(match[1], body);

@@ -78,6 +78,55 @@ test('per-chat agent overrides change only that chat and cannot authorize an unr
   assert.throws(() => f.enable({ threadContactIds: { chat: ['missing'] } }), error => error.code === 'invalid_mcp_access');
 });
 
+test('per-Agent edits change only its assignment and can revoke the final allowed Agent', async t => {
+  const f = await fixture(t);
+  f.store.put('thread', { ...f.store.require('thread', 'chat'), id: 'other-chat' });
+  const initial = f.enable({
+    contactIds: ['planner', 'writer'], threadIds: ['chat', 'other-chat'], threadContactIds: { chat: ['planner', 'writer'] },
+  });
+  const input = { version: initial.version, action: 'default-deny', clientId: 'deny-planner-default' };
+  const next = f.access.saveAgent('trip', 'planner', input);
+  assert.deepEqual(next.contactIds, ['writer']);
+  assert.deepEqual(next.threadContactIds, initial.threadContactIds);
+  assert.ok(f.access.allowed('trip', 'chat', 'planner'));
+  assert.equal(f.access.allowed('trip', 'other-chat', 'planner'), null);
+  assert.deepEqual(f.access.saveAgent('trip', 'planner', input), next);
+  assert.throws(() => f.access.saveAgent('trip', 'planner', { ...input, clientId: 'stale-planner' }), { code: 'version_conflict' });
+  assert.throws(() => f.access.saveAgent('trip', 'outside', { version: next.version, action: 'default-allow' }), { code: 'invalid_mcp_access' });
+  const revoked = f.access.saveAgent('trip', 'planner', { version: next.version, action: 'revoke' });
+  assert.deepEqual(revoked.threadContactIds, { chat: ['writer'] });
+  assert.equal(f.access.allowed('trip', 'chat', 'planner'), null);
+  assert.ok(f.access.allowed('trip', 'chat', 'writer'));
+  const empty = f.access.saveAgent('trip', 'writer', { version: revoked.version, action: 'revoke' });
+  assert.equal(empty.enabled, true);
+  assert.deepEqual(empty.threadIds, initial.threadIds);
+  assert.deepEqual(empty.toolNames, initial.toolNames);
+  assert.deepEqual(empty.threadContactIds, { chat: [] });
+  assert.deepEqual(empty.contactIds, []);
+  assert.equal(f.access.allowed('trip', 'chat', 'writer'), null);
+});
+
+test('one Agent’s permission change preserves another Agent’s catalog and pending approval', async t => {
+  const f = await fixture(t);
+  const initial = f.enable({ contactIds: ['planner', 'writer'] });
+  f.store.updateThread('chat', thread => { thread.runs.push({ ...thread.runs[0], id: 'writer-parent', contactId: 'writer',
+    contactSnapshot: { id: 'writer', name: '编辑' }, localAgentId: 'claude' }); });
+  const writer = { threadId: 'chat', runId: 'writer-parent' };
+  const plannerRequest = await f.request('planner');
+  const tool = (await f.access.search(writer)).tools[0];
+  const writerInput = { connectionId: 'trip', toolName: tool.name, arguments: { id: 'edit' }, catalogFingerprint: tool.catalogFingerprint };
+  const writerRequest = await f.access.request(writer, writerInput, 'writer-first');
+  const revoked = f.access.saveAgent('trip', 'planner', { version: initial.version, action: 'revoke' });
+  const thread = f.store.require('thread', 'chat');
+  assert.throws(() => f.access.assertRequest(thread, thread.runs.find(run => run.id === plannerRequest.runId)), { code: 'mcp_access_changed' });
+  assert.equal(f.access.assertRequest(thread, thread.runs.find(run => run.id === writerRequest.runId)), true);
+  assert.equal((await f.access.request(writer, writerInput, 'writer-second')).state, 'approval_required');
+  f.access.saveAgent('trip', 'planner', { version: revoked.version, action: 'default-allow' });
+  assert.throws(() => f.access.assertRequest(thread, thread.runs.find(run => run.id === plannerRequest.runId)), { code: 'mcp_access_changed' });
+  f.enable({ contactIds: ['writer'] });
+  assert.throws(() => f.access.assertRequest(thread, thread.runs.find(run => run.id === writerRequest.runId)), { code: 'mcp_access_changed' });
+});
+
 test('connection access can always be disabled after configured members leave or change executors', async t => {
   const f = await fixture(t); f.enable({ threadContactIds: { chat: ['planner'] } });
   f.store.updateThread('chat', thread => { thread.memberIds = thread.memberIds.filter(id => id !== 'planner'); thread.members = thread.members.filter(member => member.contactId !== 'planner'); });
