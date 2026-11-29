@@ -56,6 +56,20 @@ test('only explicit eligible choices are published to each verified friend and a
   assert.deepEqual(f.directory.view(cory).cards, c.cards);
 });
 
+test('invitation choices apply once per verified epoch, including after a prior directory tombstone', t => {
+  const f = fixture(t);
+  const first = f.directory.applyInvitation(alice, [selection('writer')]);
+  assert.deepEqual(first.cards.map(card => card.agentId), ['writer']);
+  assert.deepEqual(f.directory.applyInvitation(alice, [selection('reader')]), first);
+  f.friends.set(alice.roomId, peerProof(alice, { membershipGeneration: 'joined-2', channelGeneration: 'accepted-2' }));
+  const tombstone = f.directory.view(alice);
+  assert(tombstone.revision > first.revision && !tombstone.cards.length);
+  const second = f.directory.applyInvitation(alice, [selection('reader')]);
+  assert.deepEqual(second.cards.map(card => card.agentId), ['reader']);
+  const withdrawn = f.directory.save(alice, { expectedVersion: second.revision, selections: [] });
+  assert.deepEqual(f.directory.applyInvitation(alice, [selection('writer')]), withdrawn);
+});
+
 test('a card projects safe appearance and only explicitly approved live skill names', t => {
   const f = fixture(t);
   assert.throws(() => f.directory.save(alice, { expectedVersion: 0, selections: [selection('writer', ['private'])] }), { code: 'federated_agent_invalid_skill' });

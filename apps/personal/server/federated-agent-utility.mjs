@@ -348,6 +348,11 @@ export class FederatedAgentUtility {
     if (action === 'device-view') return this.#deviceView(owner, command.scope);
     if (action === 'prepare-device-call') return this.#prepareCall(owner, command.scope, command.input);
     if (action === 'device-call-sent') return this.#markCallSent(owner, command.scope, command.requestId);
+    if (action === 'apply-invitation-directory') {
+      const { channel } = this.#deviceScope(owner, command.scope);
+      if (channel.channelGeneration !== command.receiptId) throw changed();
+      return this.directory.applyInvitation(command.scope, command.selections);
+    }
     if (action === 'candidates') return this.directory.candidates();
     if (action === 'directory' || action === 'save-directory') {
       if (command.scope?.ownerMxid !== ownerMxid) throw changed();

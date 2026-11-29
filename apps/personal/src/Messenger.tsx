@@ -530,7 +530,7 @@ function Messenger() {
       onApprovals={() => { setMeOpen(false); switchScreen("approvals"); }} />}
     {localPickerOpen && <Modal title="添加联系人" className="im-dialog im-contact-picker-dialog" onClose={() => setLocalPickerOpen(false)}><LocalAgentPicker onConfigure={peer => { setLocalPickerOpen(false); setContactEditor(peer); }} onFriends={() => { setLocalPickerOpen(false); setFriendsOpen(true); }} recentContactIds={(data?.threads || []).filter(item => item.kind === "direct").flatMap(item => item.memberIds?.filter(id => id !== "self") || [])} onCustomize={kind => { setLocalPickerOpen(false); setContactEditorKind(kind); setContactEditor("new"); }} onAdded={refresh} onOpen={async peer => { await startChat(peer, true); setLocalPickerOpen(false); }} onConnect={() => { setLocalPickerOpen(false); setPreferences(true); }} /></Modal>}
     {matrixOpen && <Modal title="Matrix 好友" className="im-dialog im-friends-dialog" onClose={() => setMatrixOpen(false)}>
-      <MatrixAccount snapshot={matrix.snapshot} act={matrix.act} open={openMatrixRoom} />
+      <MatrixAccount snapshot={matrix.snapshot} act={matrix.act} open={openMatrixRoom} localContacts={contacts} />
     </Modal>}
     {friendsOpen && <Modal title="好友" className="im-dialog im-friends-dialog" onClose={() => setFriendsOpen(false)}><Friends ownerName={data?.workspace?.displayName || ""}
       sourceAgents={addressBook.filter(contact => {

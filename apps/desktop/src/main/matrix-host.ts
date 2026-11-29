@@ -10,7 +10,7 @@ import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourc
 import type { AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
   MATRIX_IPC, isMatrixAgentCommand, readMatrixCommand, readMatrixHome, readMxid,
-  type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
+  type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
 import { DesktopStorage } from "./storage";
@@ -169,7 +169,7 @@ export class MatrixHost {
       if (this.agentAccount !== account || this.window !== win || !this.online || this.signingOut || epoch !== this.authorityEpoch) return;
       if (proof?.owner?.ownerMxid === account.userId && proof.owner.sourceDeviceId === account.deviceId && proof.validUntil > Date.now()) {
         await this.applyAgentAuthority(proof);
-        void this.syncAgentShares(proof, epoch).catch(() => {});
+        void this.syncAgentShares(proof, epoch, reply?.shareDrafts ?? []).catch(() => {});
         const acknowledged: string[] = [];
         for (const inbox of reply?.agentPackets ?? []) {
           if (this.window !== win || this.signingOut || epoch !== this.authorityEpoch || proof.validUntil <= Date.now()) break;
@@ -318,7 +318,7 @@ export class MatrixHost {
     this.sharedTransactions.set(edge.roomId, transactionId);
   }
 
-  private async syncAgentShares(proof: MatrixAgentAuthority, epoch: number) {
+  private async syncAgentShares(proof: MatrixAgentAuthority, epoch: number, drafts: MatrixShareDraft[]) {
     if (this.syncingShares || !proof.owner || !this.agentAction) return;
     this.syncingShares = true;
     const owner = proof.owner;
@@ -327,7 +327,21 @@ export class MatrixHost {
         if (this.signingOut || this.authorityEpoch !== epoch || proof.validUntil <= Date.now()) return;
         if (edge.state !== "verified") continue;
         try {
-          const directory = await this.agentAction({ action: "directory", owner, scope: { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid } });
+          const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
+          let directory = await this.agentAction({ action: "directory", owner, scope });
+          const draft = drafts.find(item => item.roomId === edge.roomId && item.peerMxid === edge.peerMxid && item.receiptId === edge.channelGeneration);
+          if (draft) {
+            const candidates = await this.agentAction({ action: "candidates", owner });
+            if (draft.selections.length && !candidates.length) continue;
+            if (this.signingOut || this.authorityEpoch !== epoch) return;
+            const selections = draft.selections.flatMap(selection => {
+              const candidate = candidates.find(item => item.agentId === selection.agentId);
+              return candidate ? [{ agentId: selection.agentId, skillIds: selection.skillIds.filter(id => candidate.skills.some(skill => skill.id === id)) }] : [];
+            });
+            directory = await this.agentAction({ action: "apply-invitation-directory", owner, scope, receiptId: edge.channelGeneration, selections });
+            if (this.signingOut || this.authorityEpoch !== epoch) return;
+            await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration });
+          }
           if (directory && this.authorityEpoch === epoch && !this.signingOut) await this.sendAgentDirectory(owner, edge, directory);
         } catch { /* The source directory is durable and may be retried on the next sync. */ }
       }
@@ -335,7 +349,7 @@ export class MatrixHost {
   }
 
   private async requestAgent(command: MatrixAgentCommand): Promise<MatrixSnapshot> {
-    const { snapshot } = await this.send({ action: "timeline", roomId: command.roomId });
+    const { snapshot, shareDraft } = await this.send({ action: "timeline", roomId: command.roomId });
     const proof = this.agentAuthority;
     const edge = proof?.channels.find(channel => channel.roomId === command.roomId);
     const room = snapshot.rooms.find(item => item.id === command.roomId && item.kind === "contact" && item.accepted && item.membership === "join");
@@ -351,11 +365,18 @@ export class MatrixHost {
       if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
       throw new Error("好友或设备状态已变化，请刷新再试");
     }
-    if (command.action === "agent-view") return { ...snapshot, agents: view };
+    if (command.action === "agent-view") {
+      const proposedShare = shareDraft?.peerMxid === scope.peerMxid && shareDraft.receiptId !== edge.channelGeneration
+        ? shareDraft.selections.flatMap(selection => view.candidates.some(candidate => candidate.agentId === selection.agentId) ? [selection] : []) : undefined;
+      return { ...snapshot, agents: { ...view, ...(proposedShare ? { proposedShare } : {}) } };
+    }
     switch (command.action) {
       case "agent-share": {
         const directory = await this.agentAction({ action: "save-directory", owner, scope,
           input: { expectedVersion: command.expectedVersion, selections: command.selections } });
+        if (shareDraft?.peerMxid === scope.peerMxid && epoch === this.authorityEpoch) {
+          await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration });
+        }
         await this.sendAgentDirectory(owner, edge, directory);
         break;
       }

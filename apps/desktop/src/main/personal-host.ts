@@ -29,6 +29,7 @@ export type FederatedAgentCommand =
     { action: "candidates" | "requests" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
+    | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedAgentSelection[] }
     | { action: "device-view"; scope: FederatedFriendScope }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; purpose: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
@@ -43,6 +44,7 @@ export type FederatedReply = {
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
   "receive-device": FederatedOwnerRequest | { accepted: true }; "device-view": FederatedRoomAgents;
+  "apply-invitation-directory": FederatedAgentDirectorySnapshot;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
 };
 

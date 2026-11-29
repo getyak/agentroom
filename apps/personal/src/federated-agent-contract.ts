@@ -39,6 +39,7 @@ export type FederatedRoomAgents = {
   ready: boolean; cards: FederatedAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
+  proposedShare?: FederatedAgentSelection[];
 };
 
 export function defaultFederatedAgentSelections(candidates: readonly FederatedAgentCandidate[]): FederatedAgentSelection[] {

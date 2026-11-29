@@ -50,10 +50,10 @@ export function MatrixAgents({ roomId, act, bridge }: { roomId: string; act: Mat
   function edit() {
     if (!view) return;
     const shared = view.shared;
-    setEditingShare({ revision: shared?.revision ?? 0, selections: shared?.revision ? view.candidates.flatMap(candidate => {
+    setEditingShare({ revision: shared?.revision ?? 0, selections: view.proposedShare ?? (shared?.revision ? view.candidates.flatMap(candidate => {
       const card = shared.cards.find(item => item.agentId === candidate.agentId);
       return card ? [{ agentId: candidate.agentId, skillIds: candidate.skills.filter(skill => card.skills.includes(skill.name)).map(skill => skill.id) }] : [];
-    }) : defaultFederatedAgentSelections(view.candidates) });
+    }) : defaultFederatedAgentSelections(view.candidates)) });
   }
 
   async function submit(event: FormEvent) {
@@ -71,7 +71,7 @@ export function MatrixAgents({ roomId, act, bridge }: { roomId: string; act: Mat
     <summary data-testid="matrix-agent-panel-open">Agent 与授权</summary>
     {open && (!view?.ready ? <p className="friends-notice" data-testid="matrix-agents-waiting">等待两位好友的加密身份和设备同步。</p> : <>
       <FederatedAgentCards cards={view.cards} onCall={setTarget} />
-      <div className="friends-actions"><button type="button" className="friends-button" data-testid="matrix-agent-share-edit" onClick={edit} disabled={pending}>管理我展示的 Agent</button></div>
+      <div className="friends-actions"><button type="button" className="friends-button" data-testid="matrix-agent-share-edit" onClick={edit} disabled={pending}>{view.proposedShare ? "确认好友申请时选择的 Agent" : "管理我展示的 Agent"}</button></div>
       {editingShare && <section className="friends-card">
         <FederatedAgentSelector candidates={view.candidates} selections={editingShare.selections} disabled={pending}
           onChange={selections => setEditingShare({ ...editingShare, selections })} />

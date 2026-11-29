@@ -9,7 +9,7 @@ import type { FederatedRoomAuthority, MatrixAgentAuthority } from "../../shared/
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
-  type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord,
+  type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
 
@@ -503,6 +503,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const inviteReason = membership === "invite" ? room.getMember(own)?.events.member?.getContent().reason : undefined;
   const encrypted = room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2";
   const accepted = Boolean(contact && encrypted && membership === "join" && receiptFor(room, participants));
+  const draft = contact && own === participants.recipient && !accepted ? shareDraft(room.roomId) : undefined;
   return {
     id: room.roomId, membership, encrypted,
     title: peerMxid ? room.getMember(peerMxid)?.name ?? peerMxid : room.name || room.roomId,
@@ -511,6 +512,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
     ...(peerMembership ? { peerMembership } : {}),
     ...(inviterMxid ? { inviterMxid } : {}),
     ...(typeof inviteReason === "string" ? { invitationNote: inviteReason.slice(0, 512) } : {}),
+    ...(draft && draft.peerMxid === peerMxid ? { invitationAgentSelections: draft.selections } : {}),
     ...(contact ? { accepted } : {}),
     ...(accepted && peerMxid ? { verification: verification?.view(room.roomId, peerMxid) } : {}),
     ...(contact && own === participants.recipient && membership === "join" ? { acceptancePending: true } : {}),
@@ -552,6 +554,16 @@ function acceptanceKey(roomId: string) {
   return `${acceptancePrefix}${roomId}`;
 }
 
+function shareDraftKey(roomId: string) { return `${acceptancePrefix}agent-shares.${roomId}`; }
+
+function shareDraft(roomId: string): MatrixShareDraft | undefined {
+  if (!acceptancePrefix) return;
+  try {
+    const stored = JSON.parse(localStorage.getItem(shareDraftKey(roomId)) ?? "null") as MatrixShareDraft | null;
+    if (stored?.roomId === roomId && Array.isArray(stored.selections)) return stored;
+  } catch { /* The owner can choose again from the conversation. */ }
+}
+
 function resumeAcceptances(active: MatrixClient) {
   if (!acceptancePrefix) return;
   for (const room of active.getRooms()) {
@@ -586,6 +598,10 @@ function confirmContact(active: MatrixClient, room: Room): Promise<void> {
       throw new MatrixActionError("好友确认正在同步，请稍后继续");
     }
     receipts.set(room.roomId, persisted);
+    const draft = shareDraft(room.roomId);
+    if (draft?.peerMxid === participants.initiator && draft.invitationId === membership.invitation && !draft.receiptId) {
+      localStorage.setItem(shareDraftKey(room.roomId), JSON.stringify({ ...draft, receiptId: receipt.event_id }));
+    }
     localStorage.removeItem(key);
     void active.setRoomAccountData(room.roomId, MATRIX_CONTACT_ACCOUNT_DATA, { eventId: receipt.event_id })
       .catch(() => { /* The server event remains authoritative. */ });
@@ -637,7 +653,19 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     const epoch = authorityEpoch;
     const proof = await agentAuthority();
     const agentPackets = proof ? incomingAgentPackets(proof) : [];
-    return { snapshot: { state, account, rooms: [] }, ...(epoch === authorityEpoch ? { agentAuthority: proof, agentPackets } : {}) };
+    const shareDrafts = proof?.channels.flatMap(edge => {
+      if (edge.state !== "verified") return [];
+      const draft = shareDraft(edge.roomId);
+      return draft?.peerMxid === edge.peerMxid && draft.receiptId === edge.channelGeneration ? [draft] : [];
+    }) ?? [];
+    return { snapshot: { state, account, rooms: [] }, ...(epoch === authorityEpoch ? { agentAuthority: proof, agentPackets, shareDrafts } : {}) };
+  }
+  if (command.action === "agent-share-draft-ack") {
+    const draft = shareDraft(command.roomId);
+    if (client && draft && verifiedContactPeer(client, command.roomId) === draft.peerMxid && receipts.get(command.roomId)?.getId() === command.receiptId) {
+      localStorage.removeItem(shareDraftKey(command.roomId));
+    }
+    return { snapshot: { state, account, rooms: [] } };
   }
   if (command.action === "agent-device-receipt") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentReceipt(command.receipt, signal) };
   if (command.action === "agent-device-send") return { snapshot: { state, account, rooms: [] }, deviceAck: await sendAgentDevice(command.delivery, signal) };
@@ -721,6 +749,16 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const invited = contactParticipants(original);
       if (invited) {
         if (invited.recipient !== account.mxid) throw new MatrixActionError("此邀请属于另一位账号");
+        const previous = shareDraft(command.roomId);
+        if (command.agentSelections && (!previous || command.agentSelectionsEdited)) {
+          const member = original.getMember(account.mxid)?.events.member;
+          const inviteEvent = before.membership === "invite" && member?.getSender() === invited.initiator && member.getContent().membership === KnownMembership.Invite
+            ? member.getId() : before.membership === "join" ? (await membershipLookup(original, invited)?.inFlight)?.invitation : undefined;
+          if (client !== active || contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
+          const draft: MatrixShareDraft = { roomId: command.roomId, peerMxid: invited.initiator, selections: command.agentSelections,
+            ...(inviteEvent?.startsWith("$") ? { invitationId: inviteEvent } : {}) };
+          localStorage.setItem(shareDraftKey(command.roomId), JSON.stringify(draft));
+        }
         localStorage.setItem(acceptanceKey(command.roomId), invited.initiator);
       }
       if (before.membership === "invite") await active.joinRoom(command.roomId);
@@ -732,6 +770,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     case "leave":
       requireRoom(command.roomId);
       localStorage.removeItem(acceptanceKey(command.roomId));
+      localStorage.removeItem(shareDraftKey(command.roomId));
       await client.leave(command.roomId);
       break;
     case "send": {
@@ -741,7 +780,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       return { snapshot: snapshot(room.id, true) };
     }
     case "timeline":
-      return { snapshot: snapshot(command.roomId, true) };
+      return { snapshot: snapshot(command.roomId, true), shareDraft: shareDraft(command.roomId) };
     case "verify-setup":
       await verification?.setup(command.roomId);
       break;

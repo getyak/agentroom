@@ -120,13 +120,15 @@ export class FederatedAgentDirectory {
     return { directoryId, epochId, previous, publications: active ? previous.publications : [] };
   }
 
-  publishProjection({ directoryId, epochId, previous }, publications) {
+  publishProjection({ directoryId, epochId, previous }, publications, selected = previous?.selectionEpoch === epochId) {
     const cards = this.project(publications);
-    if (previous?.epochId === epochId && canonical(previous.publications) === canonical(publications) && canonical(previous.cards) === canonical(cards)) {
+    const selectionEpoch = selected ? epochId : null;
+    if (previous?.epochId === epochId && (previous.selectionEpoch ?? null) === selectionEpoch &&
+      canonical(previous.publications) === canonical(publications) && canonical(previous.cards) === canonical(cards)) {
       return { version: 1, revision: previous.revision, cards };
     }
     const revision = (previous?.revision ?? 0) + 1;
-    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards });
+    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch });
     return { version: 1, revision, cards };
   }
 
@@ -148,8 +150,16 @@ export class FederatedAgentDirectory {
         return { agentId, publicationId: previous?.publicationId ?? id('pub'),
           publicationVersion: previous ? previous.publicationVersion + Number(canonical(previous.policy) !== canonical(policy)) : 1, policy };
       });
-      return this.publishProjection(state, publications);
+      return this.publishProjection(state, publications, true);
     });
+  }
+
+  applyInvitation(scope, selections) {
+    const friend = this.friend(scope);
+    if (!friend) throw friendUnverified();
+    const state = this.state(friend);
+    if (state.previous?.selectionEpoch === state.epochId || state.publications.length) return this.view(scope);
+    return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections });
   }
 
   currentAgent(publication) {
