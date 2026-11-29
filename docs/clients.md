@@ -171,6 +171,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | UI | Test hook |
 | --- | --- |
 | 账号入口、注册与连接 | `matrix-open`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-account` |
+| 加密历史密钥导出与导入 | `matrix-keys-open`, `matrix-keys-mode`, `matrix-keys-password`, `matrix-keys-confirm`, `matrix-keys-submit`, `matrix-keys-result`, `matrix-keys-error` |
 | 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
 | 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
 | 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |

@@ -14,6 +14,8 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "status" | "logout" }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
+  | { action: "keys-export"; passphrase: string }
+  | { action: "keys-import"; passphrase: string }
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }

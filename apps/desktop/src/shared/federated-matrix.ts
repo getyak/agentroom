@@ -26,9 +26,10 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord }
+  | { action: "keys-import"; passphrase: string; encryptedKeys: string }
   | { action: "agent-authority" }
   | { action: "agent-device-receipt"; receipt: AgentDeviceReceipt }
   | { action: "agent-device-send"; delivery: AgentDeviceSend }
@@ -38,7 +39,7 @@ export type MatrixRuntimeCommand =
 
 export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; selections: FederatedInvitationSelection[] };
 
-export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority;
+export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
   agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck; shareDrafts?: MatrixShareDraft[]; shareDraft?: MatrixShareDraft };
 
 export interface ContactMembership {
@@ -143,6 +144,13 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       const username = field(raw.username, "账号", 255);
       if (action === "register" && !/^[a-z0-9._=/-]+$/.test(username)) throw new Error("请使用小写 Matrix 用户名");
       return { action, homeserver: readMatrixHome(raw.homeserver), username, password: field(raw.password, "密码", 4096, false) };
+    }
+    case "keys-export":
+    case "keys-import": {
+      checkKeys("passphrase");
+      const passphrase = field(raw.passphrase, "密钥文件密码", 1024, false);
+      if (action === "keys-export" && [...passphrase].length < 12) throw new Error("密钥文件密码至少需要 12 个字符");
+      return { action, passphrase };
     }
     case "friend-request":
       checkKeys("mxid", "note");

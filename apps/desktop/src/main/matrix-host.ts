@@ -1,9 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { constants, existsSync } from "node:fs";
+import { open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { BrowserWindow, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
-import type { MatrixAgentCommand, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import { BrowserWindow, dialog, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
+import type { MatrixAgentCommand, MatrixCommand, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { FederatedAgentDirectorySnapshot, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
@@ -14,11 +15,30 @@ import {
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
 import { DesktopStorage } from "./storage";
+import { matrixKeyFileLimit } from "../shared/matrix-key-file";
 
 const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";
 const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] });
 type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
+type KeyFileCommand = Extract<MatrixCommand, { action: "keys-import" | "keys-export" }>;
+
+async function readEncryptedKeys(path: string): Promise<string> {
+  try {
+    const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const info = await file.stat();
+      if (!info.isFile() || !info.size || info.size > matrixKeyFileLimit) throw new Error();
+      const chunks: Buffer[] = [];
+      for await (const chunk of file.createReadStream({ end: matrixKeyFileLimit, autoClose: false })) chunks.push(chunk);
+      const buffer = Buffer.concat(chunks);
+      if (!buffer.length || buffer.length > matrixKeyFileLimit) throw new Error();
+      return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
+    } finally { await file.close(); }
+  } catch {
+    throw new Error("无法读取房间密钥文件");
+  }
+}
 
 function readSession(value: unknown): MatrixSessionRecord {
   const stored = value as MatrixSessionRecord | undefined;
@@ -457,7 +477,38 @@ export class MatrixHost {
     return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };
   }
 
-  request(input: unknown): Promise<MatrixSnapshot> {
+  private async transferKeys(command: KeyFileCommand, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+    if (!this.agentAccount) throw new Error("请先登录 Matrix");
+    const runtime = this.window;
+    const filters = [{ name: "Matrix 房间密钥文件", extensions: ["txt", "keys"] }];
+    const confirmRuntime = () => {
+      if (!this.online || !runtime || this.window !== runtime || runtime.isDestroyed()) throw new Error("Matrix 账号已关闭，请重新打开");
+    };
+    if (command.action === "keys-import") {
+      const options = { title: "选择加密的房间密钥文件", filters, properties: ["openFile" as const] };
+      const selection = await (parent ? dialog.showOpenDialog(parent, options) : dialog.showOpenDialog(options));
+      if (selection.canceled || !selection.filePaths[0]) return (await this.send({ action: "status" })).snapshot;
+      const encryptedKeys = await readEncryptedKeys(selection.filePaths[0]);
+      confirmRuntime();
+      return (await this.send({ ...command, encryptedKeys })).snapshot;
+    }
+
+    const options = { title: "保存加密的房间密钥文件", filters, defaultPath: `agentroom-matrix-keys-${new Date().toISOString().slice(0, 10)}.txt` };
+    const selection = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
+    if (selection.canceled || !selection.filePath) return (await this.send({ action: "status" })).snapshot;
+    confirmRuntime();
+    const { snapshot, encryptedKeys } = await this.send(command);
+    confirmRuntime();
+    if (!encryptedKeys || Buffer.byteLength(encryptedKeys) > matrixKeyFileLimit) throw new Error("无法生成加密的房间密钥文件");
+    try { await writeFile(selection.filePath, encryptedKeys, { flag: "wx", mode: 0o600 }); }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("这个文件已存在，请为备份选择一个新文件名");
+      throw new Error("无法保存房间密钥文件");
+    }
+    return { ...snapshot, notice: "已保存加密的房间密钥文件" };
+  }
+
+  request(input: unknown, parent?: BrowserWindow): Promise<MatrixSnapshot> {
     const command = readMatrixCommand(input);
     const result = this.operations.then(async () => {
       if (!this.online) throw new Error("Matrix 后台正在关闭");
@@ -483,6 +534,7 @@ export class MatrixHost {
       }
       await this.ensure();
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
+      if (command.action === "keys-import" || command.action === "keys-export") return this.transferKeys(command, parent);
       if (command.action === "login" || command.action === "register") {
         if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
         if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");

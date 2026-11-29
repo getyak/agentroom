@@ -58,6 +58,54 @@ function displayError(error: unknown) {
   return message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "");
 }
 
+function MatrixKeyFiles({ act, disabled }: { act: MatrixAction; disabled: boolean }) {
+  const [mode, setMode] = useState<"keys-export" | "keys-import">("keys-export");
+  const [passphrase, setPassphrase] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const [pending, setPending] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const exporting = mode === "keys-export";
+  const clear = () => { setPassphrase(""); setConfirmation(""); };
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (pending || disabled) return;
+    if (exporting && passphrase !== confirmation) { setError("两次输入的密码不同"); return; }
+    const command = { action: mode, passphrase };
+    clear();
+    setError(""); setNotice(""); setPending(true);
+    try { setNotice((await act(command)).notice ?? ""); }
+    catch (failure) { setError(displayError(failure)); }
+    finally { setPending(false); }
+  }
+  return <details className="friends-card" onToggle={event => { if (!event.currentTarget.open) clear(); }}>
+    <summary data-testid="matrix-keys-open">恢复加密历史</summary>
+    <form className="friends-field" onSubmit={event => void submit(event)}>
+      <label className="friends-field">房间密钥
+        <select data-testid="matrix-keys-mode" disabled={pending || disabled} value={mode}
+          onChange={event => { setMode(event.target.value === "keys-import" ? "keys-import" : "keys-export"); clear(); setError(""); setNotice(""); }}>
+          <option value="keys-export">从这台设备导出</option>
+          <option value="keys-import">导入到这台设备</option>
+        </select>
+      </label>
+      <small>{exporting ? "把本机的房间密钥保存为加密文件。请妥善保管文件和密码。" : "使用已有的 Matrix 密钥文件和导出时设置的密码。"}</small>
+      <label className="friends-field">密钥文件密码
+        <input type="password" autoComplete="off" data-testid="matrix-keys-password" value={passphrase} required
+          onChange={event => setPassphrase(event.target.value)} minLength={exporting ? 12 : undefined} disabled={pending || disabled} />
+      </label>
+      {exporting && <label className="friends-field">再次输入密码
+        <input type="password" autoComplete="off" data-testid="matrix-keys-confirm" value={confirmation} required
+          onChange={event => setConfirmation(event.target.value)} disabled={pending || disabled} />
+      </label>}
+      <div className="friends-actions"><button type="submit" className="friends-button" data-testid="matrix-keys-submit" disabled={pending || disabled}>
+        {exporting ? "保存密钥文件" : "选择文件并导入"}
+      </button></div>
+      {error && <p className="friends-error" role="alert" data-testid="matrix-keys-error">{error}</p>}
+      {notice && <small role="status" data-testid="matrix-keys-result">{notice}</small>}
+    </form>
+  </details>;
+}
+
 export function MatrixAccount({ snapshot, act, open, localContacts }: {
   snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[];
 }) {
@@ -122,6 +170,7 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
       <span><strong>{snapshot.account.mxid}</strong><small>{snapshot.state === "ready" ? "已连接" : snapshot.state === "offline" ? "正在重连" : "正在同步"}</small></span>
       <button className="friends-button" type="button" data-testid="matrix-logout" disabled={pending} onClick={() => void run({ action: "logout" })}>退出</button>
     </div>
+    <MatrixKeyFiles key={snapshot.account.mxid} act={act} disabled={pending} />
     {error && <p className="friends-error" role="alert">{error}</p>}
     <form className="friends-field" onSubmit={event => { event.preventDefault(); void run({ action: "friend-request", mxid: friend }, () => setFriend("")); }}>
       <label className="friends-field">添加好友<input value={friend} onChange={event => setFriend(event.target.value)} placeholder="@朋友:服务器" data-testid="matrix-friend-input" required /></label>

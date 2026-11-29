@@ -365,7 +365,7 @@ function registerIpc() {
 function registerPersonalIpc() {
   ipcMain.handle(MATRIX_IPC.action, (event, input: unknown) => {
     if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
-    return matrixHost.request(input);
+    return matrixHost.request(input, BrowserWindow.fromWebContents(event.sender) ?? undefined);
   });
   ipcMain.handle(PERSONAL_IPC.chooseProject, async event => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");

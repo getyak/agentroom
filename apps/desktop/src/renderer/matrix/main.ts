@@ -13,6 +13,7 @@ import {
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
 import { readEncryptedMatrixMessages, sendMatrixText } from "./messages";
+import { decryptMatrixKeyFile, encryptMatrixKeyFile } from "../../shared/matrix-key-file";
 
 interface RuntimePort {
   listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
@@ -762,6 +763,33 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
   }
   if (!client || !account) throw new MatrixActionError("请先登录 Matrix");
   switch (command.action) {
+    case "keys-export": {
+      const active = client;
+      const cryptoApi = active.getCrypto();
+      if (!cryptoApi) throw new MatrixActionError("Matrix 加密尚未就绪");
+      const keys = await cryptoApi.exportRoomKeysAsJson();
+      if (keys === "[]") throw new MatrixActionError("本机还没有可导出的房间密钥");
+      const encryptedKeys = await encryptMatrixKeyFile(keys, command.passphrase);
+      signal.throwIfAborted();
+      if (client !== active) throw new MatrixActionError("Matrix 账号已切换");
+      return { snapshot: snapshot(), encryptedKeys };
+    }
+    case "keys-import": {
+      const active = client;
+      const cryptoApi = active.getCrypto();
+      if (!cryptoApi) throw new MatrixActionError("Matrix 加密尚未就绪");
+      try {
+        const keys = await decryptMatrixKeyFile(command.encryptedKeys, command.passphrase);
+        signal.throwIfAborted();
+        if (client !== active) throw new Error();
+        await cryptoApi.importRoomKeysAsJson(keys);
+      } catch {
+        throw new MatrixActionError("无法导入房间密钥，请检查文件和密码");
+      }
+      receiptLookups.clear();
+      changed();
+      return { snapshot: { ...snapshot(), notice: "已导入房间密钥，正在解密历史消息" } };
+    }
     case "friend-request": {
       if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
       const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid && !room.primaryContactRoomId &&
