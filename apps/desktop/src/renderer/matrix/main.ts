@@ -1,6 +1,6 @@
 import {
   ClientEvent, createClient, EventType, GuestAccess, HistoryVisibility, IndexedDBStore, JoinRule, KnownMembership,
-  MatrixError, MatrixEvent, MatrixEventEvent, MsgType, Preset, RoomEvent, SyncState,
+  MatrixError, MatrixEvent, MatrixEventEvent, Method, MsgType, Preset, RoomEvent, RoomStateEvent, SyncState,
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
@@ -16,6 +16,7 @@ interface RuntimePort {
   listen(callback: (id: string, command: MatrixRuntimeCommand) => void): void;
   reply(id: string, result: MatrixRuntimeResult | { error: string }): void;
   changed(): void;
+  authorityChanged(kind: "rooms" | "owner"): void;
 }
 
 declare global { interface Window { agentRoomMatrixRuntime: RuntimePort } }
@@ -53,7 +54,13 @@ const confirming = new Map<string, Promise<void>>();
 let acceptancePrefix: string | undefined;
 let pendingChanges = false;
 let liveSyncAt = 0;
-let cryptoEpoch = 0;
+let authorityEpoch = 0;
+let syncProofBroken = false;
+
+function invalidateAuthority(kind: "rooms" | "owner") {
+  authorityEpoch++;
+  port.authorityChanged(kind);
+}
 
 function changed() {
   if (pendingChanges) return;
@@ -82,9 +89,17 @@ async function restore(session: MatrixSessionRecord) {
   try {
     await store.startup();
     await next.initRustCrypto({ cryptoDatabasePrefix: prefix, storagePassword: session.storagePassword });
+    next.on(ClientEvent.SyncUnexpectedError, () => {
+      if (client !== next) return;
+      syncProofBroken = true;
+      liveSyncAt = 0;
+      invalidateAuthority("rooms");
+    });
     next.on(ClientEvent.Sync, (nextState, _previous, syncData) => {
       if (client !== next) return;
-      liveSyncAt = nextState === SyncState.Syncing && !syncData?.catchingUp ? Date.now() : 0;
+      const wasLive = liveSyncAt !== 0;
+      liveSyncAt = nextState === SyncState.Syncing && !syncData?.catchingUp && !syncProofBroken ? Date.now() : 0;
+      if (wasLive && !liveSyncAt) invalidateAuthority("rooms");
       state = nextState === SyncState.Syncing || nextState === SyncState.Prepared ? "ready"
         : nextState === SyncState.Error || nextState === SyncState.Reconnecting ? "offline" : "connecting";
       if (state === "ready") resumeAcceptances(next);
@@ -95,11 +110,33 @@ async function restore(session: MatrixSessionRecord) {
     next.on(MatrixEventEvent.Decrypted, changed);
     next.on(RoomEvent.MyMembership, changed);
     next.on(RoomEvent.AccountData, changed);
-    const invalidateAgentKeys = () => { if (client === next) { cryptoEpoch++; changed(); } };
-    next.on(CryptoEvent.UserTrustStatusChanged, invalidateAgentKeys);
-    next.on(CryptoEvent.KeysChanged, invalidateAgentKeys);
-    next.on(CryptoEvent.DevicesUpdated, invalidateAgentKeys);
+    const tracked = (userId: string) => next.getRooms().some(room => {
+      const contact = contactParticipants(room);
+      return contact?.initiator === userId || contact?.recipient === userId;
+    });
+    next.on(CryptoEvent.UserTrustStatusChanged, userId => {
+      if (client !== next) return;
+      if (userId === session.userId) invalidateAuthority("owner");
+      else if (tracked(userId)) invalidateAuthority("rooms");
+    });
+    next.on(CryptoEvent.KeysChanged, () => { if (client === next) invalidateAuthority("owner"); });
+    next.on(CryptoEvent.DevicesUpdated, users => {
+      if (client !== next) return;
+      if (users.includes(session.userId)) invalidateAuthority("owner");
+      else if (users.some(tracked)) invalidateAuthority("rooms");
+    });
+    const changedRoom = (room: Room | undefined) => {
+      if (client === next && room && contactParticipants(room)) invalidateAuthority("rooms");
+    };
+    next.on(RoomStateEvent.Events, (event, roomState) => {
+      if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption]
+        .some(type => type === event.getType())) changedRoom(next.getRoom(roomState.roomId) ?? undefined);
+    });
+    next.on(RoomEvent.MyMembership, changedRoom);
+    next.on(RoomEvent.TimelineReset, changedRoom);
+    next.on(RoomEvent.Redaction, (_event, room) => changedRoom(room));
     client = next;
+    syncProofBroken = false;
     acceptancePrefix = `${prefix}.accept.`;
     account = { mxid: session.userId, homeserver: session.homeserver };
     verification = new MatrixVerification(next, roomId => verifiedContactPeer(next, roomId), changed);
@@ -248,7 +285,14 @@ async function generation(values: string[]) {
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
 }
 
-async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, cryptoApi: CryptoApi): Promise<FederatedRoomAuthority | undefined> {
+type WireDevices = Record<string, { keys?: Record<string, string> }>;
+type LiveKeyQuery = {
+  device_keys?: Record<string, WireDevices>;
+  master_keys?: Record<string, { keys?: Record<string, string> }>;
+  failures?: Record<string, unknown>;
+};
+
+async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, cryptoApi: CryptoApi, liveKeys: LiveKeyQuery): Promise<FederatedRoomAuthority | undefined> {
   const contact = contactParticipants(room);
   if (!contact || (ownMxid !== contact.initiator && ownMxid !== contact.recipient)) return;
   const peerMxid = ownMxid === contact.initiator ? contact.recipient : contact.initiator;
@@ -264,10 +308,16 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
     const status = await cryptoApi.getUserVerificationStatus(peerMxid);
     return { ...edge, state: status.wasCrossSigningVerified() || status.needsUserApproval ? "closed" : "paused" };
   }
+  const wireDevices = liveKeys.device_keys?.[peerMxid];
+  if (liveKeys.master_keys?.[peerMxid]?.keys?.[`ed25519:${peerIdentityKey}`] !== peerIdentityKey || !wireDevices) return { ...edge, state: "paused" };
   const devices = (await cryptoApi.getUserDeviceInfo([peerMxid])).get(peerMxid);
   const peerDeviceIds = (await Promise.all(Array.from(devices?.values() ?? []).slice(0, 200).map(async device => {
     const status = await cryptoApi.getDeviceVerificationStatus(peerMxid, device.deviceId);
-    return !device.dehydrated && status?.crossSigningVerified && status.signedByOwner && !status.blocked ? device.deviceId : undefined;
+    const wire = wireDevices[device.deviceId]?.keys;
+    const ed25519 = device.getFingerprint(), curve25519 = device.getIdentityKey();
+    return !device.dehydrated && status?.crossSigningVerified && status.signedByOwner && !status.blocked && wire &&
+      ed25519 && curve25519 && wire[`ed25519:${device.deviceId}`] === ed25519 && wire[`curve25519:${device.deviceId}`] === curve25519
+      ? device.deviceId : undefined;
   }))).filter((id): id is string => id !== undefined).sort();
   const membershipGeneration = await generation([observedMembers.initiatorJoin, observedMembers.recipientJoin, observedMembers.invitation]);
   if (!peerDeviceIds.length || accepted() !== observedReceipt || membershipLookup(room, contact)?.result !== observedMembers ||
@@ -277,21 +327,33 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
 
 async function agentAuthority(): Promise<MatrixAgentAuthority | undefined> {
   const active = client, cryptoApi = active?.getCrypto(), ownMxid = active?.getUserId(), sourceDeviceId = active?.getDeviceId();
-  const currentEpoch = cryptoEpoch;
+  const currentEpoch = authorityEpoch;
   const observedAt = Date.now();
   const recentSync = () => liveSyncAt !== 0 && Date.now() - liveSyncAt < 60_000;
   if (!active || !cryptoApi || !ownMxid || !sourceDeviceId || !recentSync()) return;
   const identity = await verifiedIdentity(cryptoApi, ownMxid);
   const device = await cryptoApi.getDeviceVerificationStatus(ownMxid, sourceDeviceId);
   if (!identity || !device?.crossSigningVerified || !device.signedByOwner || device.blocked) return;
-  const { ed25519 } = await cryptoApi.getOwnDeviceKeys();
+  const { ed25519, curve25519 } = await cryptoApi.getOwnDeviceKeys();
+  const contacts = active.getRooms().flatMap(room => contactParticipants(room) ? [room] : []).slice(0, 500);
+  const peerIds = new Set([ownMxid]);
+  for (const room of contacts) {
+    const peer = verifiedContactPeer(active, room.roomId);
+    if (peer) peerIds.add(peer);
+  }
+  const liveKeys = await active.http.authedRequest<LiveKeyQuery>(Method.Post, "/keys/query", undefined, {
+    device_keys: Object.fromEntries([...peerIds].map(mxid => [mxid, []])), timeout: 4000,
+  }, { abortSignal: AbortSignal.timeout(5000) });
+  const wire = liveKeys.device_keys?.[ownMxid]?.[sourceDeviceId]?.keys;
+  if (Object.keys(liveKeys.failures ?? {}).length || liveKeys.master_keys?.[ownMxid]?.keys?.[`ed25519:${identity}`] !== identity ||
+      wire?.[`ed25519:${sourceDeviceId}`] !== ed25519 || wire?.[`curve25519:${sourceDeviceId}`] !== curve25519) return;
   const sourceGeneration = await generation([identity, ed25519]);
   const channels: FederatedRoomAuthority[] = [];
-  for (const room of active.getRooms().filter(contactParticipants).slice(0, 500)) {
-    const proof = await roomAuthority(active, room, ownMxid, cryptoApi);
+  for (const room of contacts) {
+    const proof = await roomAuthority(active, room, ownMxid, cryptoApi, liveKeys);
     if (proof) channels.push(proof);
   }
-  if (active !== client || currentEpoch !== cryptoEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
+  if (active !== client || currentEpoch !== authorityEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
   return { owner: { ownerMxid: ownMxid, sourceDeviceId, sourceGeneration }, observedAt,
     validUntil: Math.min(observedAt + 30_000, liveSyncAt + 60_000), channels };
 }

@@ -10,6 +10,7 @@ export const MATRIX_IPC = {
   command: "agentstudio:matrix:command",
   result: "agentstudio:matrix:result",
   signal: "agentstudio:matrix:signal",
+  authorityChanged: "agentstudio:matrix:authority-changed",
 } as const;
 
 export interface MatrixSessionRecord {

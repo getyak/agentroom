@@ -7,4 +7,5 @@ contextBridge.exposeInMainWorld("agentRoomMatrixRuntime", {
   },
   reply: (id: string, result: MatrixRuntimeResult | { error: string }) => ipcRenderer.send(MATRIX_IPC.result, id, result),
   changed: () => ipcRenderer.send(MATRIX_IPC.signal),
+  authorityChanged: (kind: "rooms" | "owner") => ipcRenderer.send(MATRIX_IPC.authorityChanged, kind),
 });

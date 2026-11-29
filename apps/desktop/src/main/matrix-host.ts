@@ -48,6 +48,9 @@ export class MatrixHost {
   private agentAccount?: Pick<MatrixSessionRecord, "userId" | "deviceId">;
   private agentAuthority?: MatrixAgentAuthority;
   private authoritySequence = 0;
+  private authorityEpoch = 0;
+  private ownerLeaseDeadline = 0;
+  private signingOut = false;
   private proofTimer?: ReturnType<typeof setTimeout>;
   private proofInterval?: ReturnType<typeof setInterval>;
   private refreshingProof = false;
@@ -81,6 +84,7 @@ export class MatrixHost {
     });
     ipcMain.on(MATRIX_IPC.result, this.receive);
     ipcMain.on(MATRIX_IPC.signal, this.signal);
+    ipcMain.on(MATRIX_IPC.authorityChanged, this.authorityChanged);
     if (replaceAgentAuthority) this.proofInterval = setInterval(() => this.recheckAgentAuthority(), 12_000);
   }
 
@@ -119,11 +123,19 @@ export class MatrixHost {
   private signal = (event: IpcMainEvent) => {
     if (!this.trusted(event)) return;
     this.onChanged();
+  };
+
+  private authorityChanged = (event: IpcMainEvent, kind: unknown) => {
+    if (!this.trusted(event) || this.signingOut || (kind !== "rooms" && kind !== "owner")) return;
+    this.authorityEpoch++;
+    if (this.agentAuthority?.owner && (kind === "owner" || this.agentAuthority.channels.length)) {
+      void this.pauseAgentAuthority(kind === "owner").catch(() => {});
+    }
     this.recheckAgentAuthority();
   };
 
   recheckAgentAuthority() {
-    if (!this.online || !this.replaceAgentAuthority || !this.agentAccount || !this.window || this.proofTimer) return;
+    if (!this.online || this.signingOut || !this.replaceAgentAuthority || !this.agentAccount || !this.window || this.proofTimer) return;
     this.proofTimer = setTimeout(() => {
       this.proofTimer = undefined;
       void this.refreshAgentAuthority().catch(() => { /* The last lease expires if the utility is unavailable. */ });
@@ -134,11 +146,12 @@ export class MatrixHost {
     if (this.refreshingProof) { this.refreshAgain = true; return; }
     const account = this.agentAccount;
     const win = this.window;
-    if (!account || !win || !this.online) return;
+    const epoch = this.authorityEpoch;
+    if (!account || !win || !this.online || this.signingOut) return;
     this.refreshingProof = true;
     try {
       const proof = (await this.send({ action: "agent-authority" }).catch(() => undefined))?.agentAuthority;
-      if (this.agentAccount !== account || this.window !== win || !this.online) return;
+      if (this.agentAccount !== account || this.window !== win || !this.online || this.signingOut || epoch !== this.authorityEpoch) return;
       if (proof?.owner?.ownerMxid === account.userId && proof.owner.sourceDeviceId === account.deviceId && proof.validUntil > Date.now()) {
         await this.applyAgentAuthority(proof);
       } else if (this.agentAuthority?.channels.length) {
@@ -152,14 +165,28 @@ export class MatrixHost {
 
   private async applyAgentAuthority(proof: MatrixAgentAuthority) {
     const sequence = ++this.authoritySequence;
+    this.agentAuthority = proof;
+    if (proof.owner) this.ownerLeaseDeadline = Math.max(this.ownerLeaseDeadline, proof.validUntil);
     await this.replaceAgentAuthority?.({ ...proof, sequence });
-    if (this.authoritySequence === sequence) this.agentAuthority = proof;
+    if (!proof.owner && this.authoritySequence === sequence) this.ownerLeaseDeadline = 0;
   }
 
   private async pauseAgentAuthority(logout = false) {
     const observedAt = Date.now();
     await this.applyAgentAuthority({ owner: logout ? null : this.agentAuthority?.owner ?? null,
       observedAt, validUntil: observedAt + 12_000, channels: [] });
+  }
+
+  private async endAgentAuthority() {
+    const expiration = this.ownerLeaseDeadline;
+    this.authorityEpoch++;
+    this.agentAccount = undefined;
+    if (expiration <= Date.now()) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const expired = new Promise<void>(resolve => { timer = setTimeout(resolve, Math.max(0, expiration - Date.now())); });
+      await Promise.race([this.pauseAgentAuthority(true).catch(() => expired), expired]);
+    } finally { clearTimeout(timer); }
   }
 
   private async launch() {
@@ -180,6 +207,7 @@ export class MatrixHost {
     win.on("closed", () => {
       if (this.window === win) {
         this.window = undefined;
+        this.authorityEpoch++;
         if (this.online && this.agentAccount) void this.pauseAgentAuthority().catch(() => {});
         this.agentAccount = undefined;
       }
@@ -235,17 +263,19 @@ export class MatrixHost {
       }
       if (command.action === "logout") {
         let outcome: MatrixSnapshot;
+        this.signingOut = true;
         try {
+          await this.endAgentAuthority();
           await this.ensure();
-          this.agentAccount = undefined;
-          void this.pauseAgentAuthority(true).catch(() => { /* A stale lease expires without renewal. */ });
           outcome = (await this.send(command)).snapshot;
         } catch {
           outcome = { state: "signed-out", rooms: [], notice: "已退出本机，服务器注销尚未确认" };
         }
+        this.agentAccount = undefined;
         this.storage.clearSession();
         this.activeOrigin = undefined;
         this.window?.destroy();
+        this.signingOut = false;
         return outcome;
       }
       await this.ensure();
@@ -283,5 +313,6 @@ export class MatrixHost {
     this.window?.destroy();
     ipcMain.removeListener(MATRIX_IPC.result, this.receive);
     ipcMain.removeListener(MATRIX_IPC.signal, this.signal);
+    ipcMain.removeListener(MATRIX_IPC.authorityChanged, this.authorityChanged);
   }
 }
