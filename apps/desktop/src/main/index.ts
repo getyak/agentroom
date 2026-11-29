@@ -626,7 +626,6 @@ if (!gotLock) {
       matrixHost = new MatrixHost(dir, devServerUrl, () => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
       });
-      void matrixHost.startSaved().catch(() => { /* The Matrix view exposes restoration errors. */ });
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
       });
@@ -668,6 +667,7 @@ if (!gotLock) {
     })().catch(() => { /* request() exposes runtime errors without exposing provider diagnostics */ });
     else void connectors.start().catch(() => console.error("[agentstudio] connectors failed to start"));
     createWindow();
+    void matrixHost?.startSaved().catch(() => { /* The Matrix view exposes restoration errors. */ });
     app.on("activate", () => {
       if (!automation.visible) return;
       // Connector windows are hidden but count as windows; check ours. It may

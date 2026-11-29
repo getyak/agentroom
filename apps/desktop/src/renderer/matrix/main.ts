@@ -315,8 +315,19 @@ function confirmContact(active: MatrixClient, room: Room): Promise<void> {
       throw new MatrixActionError("等待核对好友邀请，可在同步后继续确认");
     }
     const transactionId = `agentroom-contact-${membership.recipientJoin.slice(1)}`;
-    await active.sendEvent(room.roomId, MATRIX_CONTACT_ACCEPT, { roomId: room.roomId, ...participants, membership }, transactionId);
+    const receipt = await active.sendEvent(room.roomId, MATRIX_CONTACT_ACCEPT, { roomId: room.roomId, ...participants, membership }, transactionId);
+    const wire = await active.fetchRoomEvent(room.roomId, receipt.event_id);
+    if (client !== active || membershipLookup(room, participants) !== lookup) throw new MatrixActionError("好友邀请的成员发生变化");
+    const persisted = new MatrixEvent(wire);
+    await active.decryptEventIfNeeded(persisted);
+    if (persisted.getId() !== receipt.event_id || !matchesReceipt(persisted, room, participants, membership)) {
+      throw new MatrixActionError("好友确认正在同步，请稍后继续");
+    }
+    receipts.set(room.roomId, persisted);
     localStorage.removeItem(key);
+    void active.setRoomAccountData(room.roomId, MATRIX_CONTACT_ACCOUNT_DATA, { eventId: receipt.event_id })
+      .catch(() => { /* The server event remains authoritative. */ });
+    changed();
   })().finally(() => confirming.delete(room.roomId));
   confirming.set(room.roomId, operation);
   return operation;

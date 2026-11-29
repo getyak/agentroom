@@ -81,9 +81,22 @@ async function desktop(label, callback) {
     env: { ...process.env, AGENTSTUDIO_USER_DATA_DIR: profile, AGENTSTUDIO_MOCK_KEYCHAIN: '1' },
   }, { runtimePath });
   try {
-    const page = await app.firstWindow();
+    let page;
+    for (let attempts = 0; attempts < 80 && !page; attempts++) {
+      page = app.windows().find(window => window.url().endsWith('/personal/index.html'));
+      if (!page) await delay(250);
+    }
+    assert(page, 'The personal desktop window was not available');
     await page.getByTestId('im-app').waitFor({ timeout: 20_000 });
-    await callback(page);
+    try { await callback(page); }
+    catch (error) {
+      const status = await page.evaluate(() => window.agentStudioPersonal?.matrix({ action: 'status' })).catch(() => null);
+      console.error('Matrix desktop fixture', label, JSON.stringify({
+        state: status?.state,
+        rooms: status?.rooms.map(({ kind, membership, accepted, peerMembership }) => ({ kind, membership, accepted, peerMembership })),
+      }));
+      throw error;
+    }
   } finally { await app.close(); }
 }
 
