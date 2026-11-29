@@ -4,6 +4,8 @@
 
 本轮先由 A、B 各自注册独立账号，完成两台 Mac 之间的互通和 E01–E06。用户 C 是可选扩展，可以使用独立的 Tailscale 节点。三人场景保留用于后续验收。
 
+`dev/federated-im-acceptance.mjs` 验证独立注册、跨服好友同意、加密消息和双方重启。脚本在执行主机启动两套原生 Synapse，并记录每个桌面步骤的实际主机名。设置 `AGENTROOM_EVAL_REMOTE_HOST` 和 `AGENTROOM_EVAL_REMOTE_RUNNER` 时，Alice 两步在 MacBook 执行，通过仅绑定回环地址的 SSH 转发连接独立 homeserver。MacBook 使用独立测试目录、相同的构建提交和用户当前登录的 Aqua 会话。远端入口可通过 `dev/federated-im-macos-client.sh` 启动配置为 `AGENTROOM_EVAL_CLIENT=1` 的 Node 客户端。临时密码经 stdin 和私有 FIFO 传递。
+
 ## 已明确的场景
 
 | ID | 操作和通过条件 |
