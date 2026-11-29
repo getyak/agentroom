@@ -392,11 +392,12 @@ function registerPersonalIpc() {
         } });
     } finally { nativeOperations--; }
   });
-  ipcMain.handle(PERSONAL_IPC.copyDeviceInvitation, async event => {
-    if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");
+  ipcMain.handle(PERSONAL_IPC.copyDeviceInvitation, async (event, grantId: unknown) => {
+    if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting ||
+      (grantId !== undefined && (typeof grantId !== "string" || !/^device_grant_[a-f0-9-]{36}$/.test(grantId)))) throw new Error("forbidden");
     nativeOperations++;
     try {
-      const response = await personalHost.request({ path: "/api/sharing/invite", method: "POST", body: {} });
+      const response = await personalHost.request({ path: "/api/sharing/invite", method: "POST", body: grantId ? { grantId } : {} });
       const invitation = response.body as { url?: string; token?: string };
       if (switchingWorkspace || quitting || !fromPersonal(event) || response.status !== 200 || typeof invitation?.url !== "string" || typeof invitation.token !== "string") throw new Error("连接信息暂时不可用");
       clipboard.writeText(JSON.stringify({ url: invitation.url, token: invitation.token }));

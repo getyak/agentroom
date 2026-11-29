@@ -28,7 +28,9 @@ export class GroupTools {
   ownerRequest(context) { const { run, message } = this.run(context); return !run.sharedGroup && !run.groupOrigin && !run.collaboration && !run.agentSchedule && (!message.contactId || message.contactId === 'self'); }
   tools(context) { return definitions.filter(t => t.name === 'group_info' || this.ownerRequest(context)); }
   target(context, threadId) {
-    const { run } = this.run(context), thread = this.store.require('thread', threadId || context.threadId);
+    const { thread: source, run } = this.run(context);
+    if (source.sharedAgent && threadId && threadId !== source.id) fail(403, 'group_scope', '这个群聊不在共享会话范围内');
+    const thread = this.store.require('thread', threadId || context.threadId);
     const organizer = thread.groupOrigin?.runId === context.runId && thread.groupOrigin.organizerMember === false && this.ownerRequest(context);
     if ((!thread.memberIds?.includes(context.contactId) && !organizer) || (run.sharedGroup && thread.id !== context.threadId)) fail(403, 'group_scope', '这个工具只可访问你加入且已授权的群聊');
     return thread;
@@ -60,7 +62,8 @@ export class GroupTools {
     if (['group_info', 'group_contacts'].includes(name)) {
       this.validate(context, name, args);
       if (name === 'group_info') return this.info(context, args.threadId);
-      return { contacts: this.sharing.messenger.contacts().filter(c => c.kind === 'agent' && c.added !== false && !c.externalGuest && !c.groupLegacy && c.binding?.type === 'local' && ['codex', 'pi'].includes(c.binding.localAgentId)).map(c => ({ id: c.id, name: c.name, handle: c.handle, description: c.description, availability: c.availability, backend: c.binding.localAgentId })) };
+      const { thread } = this.run(context);
+      return { contacts: this.sharing.messenger.contacts().filter(c => (!thread.sharedAgent || thread.memberIds.includes(c.id)) && c.kind === 'agent' && c.added !== false && !c.externalGuest && !c.groupLegacy && c.binding?.type === 'local' && ['codex', 'pi'].includes(c.binding.localAgentId)).map(c => ({ id: c.id, name: c.name, handle: c.handle, description: c.description, availability: c.availability, backend: c.binding.localAgentId })) };
     }
     const operationId = `group_tool_${digest(`${context.runId}:${callId}`).slice(0, 40)}`, hash = digest(JSON.stringify({ name, args })), previous = this.store.get('group_tool_operation', operationId);
     if (previous) {
@@ -77,6 +80,8 @@ export class GroupTools {
     try {
       let result;
       if (name === 'group_create' || name === 'group_add_agents') {
+        const { thread } = this.run(context);
+        if (thread.sharedAgent && args.agentIds.some(contactId => !thread.memberIds.includes(contactId))) fail(403, 'group_scope', '请选择此共享会话中的联系人');
         const chat = this.sharing.options.chatTools;
         if (name === 'group_add_agents' && args.agentIds.length !== 1) fail(400, 'one_member_per_approval', '每次确认一位新成员；批准后刷新群信息再继续');
         if (name === 'group_create' && args.agentIds.length < 2) fail(400, 'group_min_members', '群聊需要至少两位联系人');

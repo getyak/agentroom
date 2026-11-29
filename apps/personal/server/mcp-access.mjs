@@ -100,14 +100,22 @@ export class MCPAccess {
   sharingIdentity(threadId) { const rooms = this.store.list('play_room').filter(room => room.threadId === threadId && room.state === 'published'); return rooms.length ? digest(canonical(rooms.map(({ id, state, scopeVersion, closedAt }) => ({ id, state, scopeVersion, closedAt: closedAt || null })).sort((a,b) => a.id.localeCompare(b.id)))) : null; }
   context({ threadId, runId }) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId), contact = this.store.get('contact', run?.contactId);
-    if (run?.sharedGroup || this.store.list('play_room').some(room => room.threadId === threadId && room.state === 'published' && !room.closedAt) || !run || !['running', 'verifying'].includes(run.status) || run.mode !== 'codex' || run.agentSchedule || run.collaboration || thread.purpose === 'device_request' || !local(contact) || contact.binding.localAgentId !== run.localAgentId || !thread.memberIds?.includes(run.contactId)) fail('mcp_access_changed', '本次执行没有聊天工具权限', 403);
+    if (run?.sharedGroup || this.store.list('play_room').some(room => room.threadId === threadId && room.state === 'published' && !room.closedAt) || !run || !['running', 'verifying'].includes(run.status) || run.mode !== 'codex' || run.agentSchedule || run.collaboration || (thread.purpose === 'device_request' && !thread.sharedAgent) || !local(contact) || contact.binding.localAgentId !== run.localAgentId || !thread.memberIds?.includes(run.contactId)) fail('mcp_access_changed', '本次执行没有聊天工具权限', 403);
+    if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, run);
     if (!run.participantMemberships?.length || memberships(run.participantMemberships) !== memberships(thread.members)) fail('mcp_access_changed', '聊天成员身份已经改变');
     if (this.options.canPublish?.(threadId, runId) === false) fail('mcp_access_changed', '已读资料的共享范围不再覆盖这个聊天');
     return { thread, run, contact };
   }
   allowed(connectionId, threadId, contactId) {
     const policy = this.store.get('mcp_access', connectionId);
-    if (!policy?.enabled || !(policy.threadContactIds?.[threadId] ?? policy.contactIds).includes(contactId) || !policy.threadIds.includes(threadId)) return null;
+    if (!policy?.enabled) return null;
+    const thread = this.store.get('thread', threadId);
+    if (thread?.sharedAgent) {
+      // The explicit Agent share carries its existing defaults. Private-chat
+      // overrides remain specific to their original conversations.
+      if (!policy.contactIds.includes(contactId) || !policy.threadIds.some(sourceId =>
+        !Object.hasOwn(policy.threadContactIds || {}, sourceId) && this.store.get('thread', sourceId)?.memberIds?.includes(contactId))) return null;
+    } else if (!policy.threadIds.includes(threadId) || !(policy.threadContactIds?.[threadId] ?? policy.contactIds).includes(contactId)) return null;
     const overrides = policy.agentScopeVersions || {};
     const scopeVersion = Object.hasOwn(overrides, contactId) ? overrides[contactId] : policy.globalScopeVersion ?? policy.version;
     return { ...policy, scopeVersion };
@@ -183,6 +191,7 @@ export class MCPAccess {
   assertRequest(thread, run) {
     const request = this.store.get('mcp_request', run.id);
     if (!request) return false;
+    if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, run);
     const policy = this.allowed(run.connectionId, thread.id, run.contactId), connection = this.store.get('connection', run.connectionId), contact = this.store.get('contact', run.contactId);
     if (run.sharedGroup || this.store.list('play_room').some(room => room.threadId === thread.id && room.state === 'published' && !room.closedAt) || this.sharingIdentity(thread.id) !== (request.sharingIdentity || null) || request.threadId !== thread.id || request.contactId !== run.contactId || !policy || policy.scopeVersion !== request.accessVersion || !local(contact) || canonical(contact.binding) !== canonical(request.localBinding) || !connection || canonical(connectionBinding(connection)) !== canonical(request.binding) || digest(canonical(run.action)) !== request.actionHash || memberships(thread.members) !== memberships(run.participantMemberships) || !thread.memberIds.includes(run.contactId) || this.options.canPublish?.(thread.id, run.id) === false) fail('mcp_access_changed', '工具范围、执行身份或聊天成员已经改变，请重新申请');
     return true;

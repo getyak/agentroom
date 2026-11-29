@@ -22,6 +22,7 @@ export class CreationService {
   context(threadId, runId, { allowYielded = false } = {}) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId);
     if (!run?.contactId || !['running', 'verifying'].includes(run.status) || !thread.memberIds?.includes(run.contactId)) fail(403, 'grant_revoked', '本次 Agent 执行已经停止或不再属于这个群聊');
+    if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, run);
     if (this.options.groupSharing && !this.options.groupSharing.canUseTools(thread, run)) fail(403, 'group_changed', '公开范围或群成员已变化');
     const contact = this.store.require('contact', run.contactId);
     if (contact.binding?.type !== 'local' || contact.binding.localAgentId !== run.localAgentId || !['codex', 'pi'].includes(run.localAgentId)) fail(403, 'binding_changed', '这次执行的助手绑定已经改变');
@@ -262,6 +263,9 @@ export class CreationService {
       if (!allowedStates.includes(proposal.state) || !['approve', 'reject'].includes(body.choice)) fail(409, 'inactive_proposal', '这个方案当前不能执行该决定');
       if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
       const thread = this.store.require('thread', proposal.threadId);
+      if (thread.sharedAgent) for (const contributor of proposal.contributors) {
+        this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === this.contributorRun(proposal, contributor)));
+      }
       this.workInput(proposal);
       if (!proposal.contributors.every(item => this.cardAllowed(thread.id, this.contributorRun(proposal, item), thread.memberIds))) fail(403, 'permission_required', '原方案引用的资料不再向这个群开放，请重新共享后讨论');
       for (const contribution of proposal.contributors) {
@@ -324,6 +328,8 @@ export class CreationService {
       const request = this.store.require('capability_request', requestId);
       if (request.version !== body.version || request.state !== 'pending' || !['approve', 'reject'].includes(body.choice)) fail(409, 'version_conflict', '权限申请已更新或已经处理');
       if (body.choice === 'approve') {
+        const thread = this.store.require('thread', request.threadId);
+        if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === request.runId));
         const work = request.workId ? this.store.require('collaboration', request.workId) : null;
         const grant = work ? this.store.require('capability_grant', work.grantId) : null;
         if (grant && (grant.state !== 'active' || grant.expiresAt <= this.clock())) fail(409, 'grant_revoked', '原计划授权已失效，需要重新审核计划');

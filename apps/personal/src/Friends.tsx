@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Check, Copy, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
-import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary } from "./FriendsGroups";
+import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendsSignIn } from "./FriendsSignIn";
 import "./friends.css";
 
@@ -118,7 +118,7 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, ownerName = "", localCodex = [] }: { browser?: boolean; accountOnly?: boolean; ownerName?: string; localCodex?: { id: string; name: string }[] }) {
+export function Friends({ browser = false, accountOnly = false, ownerName = "", sourceAgents = [] }: { browser?: boolean; accountOnly?: boolean; ownerName?: string; sourceAgents?: SourceAgent[] }) {
   const [state, setState] = useState<FriendsState | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
   const [name, setName] = useState(ownerName);
@@ -364,7 +364,7 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
         <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button></section> :
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
     {!accountOnly && state?.profile && (groupId ?
-      <FriendRoom key={`${state.profile.code}:${groupId}`} groupId={groupId} revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} localCodex={localCodex}
+      <FriendRoom key={`${state.profile.code}:${groupId}`} groupId={groupId} revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
         back={() => setGroupId(null)} refreshState={refresh} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
       <section className="friends-card" aria-label="我的好友名片">

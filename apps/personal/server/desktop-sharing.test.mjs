@@ -346,6 +346,168 @@ const deviceMessage = (messageId, text) => ({ message: {
   kind: 'message', role: 'user', messageId, parts: [{ kind: 'text', text }],
 } });
 
+test('scoped invitations share only the selected agents with the intended device', async t => {
+  const f = await fixture(t);
+  const legacy = await enable(f, { contactIds: [f.contact.id, 'agent_codex'] });
+  const scoped = await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds: [f.contact.id] });
+  assert.equal(scoped.status, 200);
+  assert.notEqual(scoped.body.token, legacy.token);
+  const manifest = invite => fetch(`${invite.url}/.well-known/agentroom-node.json`, { headers: { Authorization: `Bearer ${invite.token}` } }).then(response => response.json());
+  assert.deepEqual((await manifest(scoped.body)).agents.map(agent => [agent.id, agent.deviceAccess]), [[f.contact.id, 'tools']]);
+  assert.ok((await manifest(legacy)).agents.every(agent => agent.deviceAccess === 'chat'));
+  assert.equal((await deviceRPC(scoped.body, 'agent_codex', 'message/send', deviceMessage('not-shared-agent', 'Do not run'))).status, 409);
+  const other = (await f.api(f.host, '/sharing/invite', { recipientAddress: '100.114.89.50', contactIds: [f.contact.id] })).body;
+  assert.equal((await deviceRPC(other, f.contact.id, 'message/send', deviceMessage('wrong-recipient', 'Do not run'), { 'x-forwarded-for': '100.114.89.50' })).status, 401);
+  assert.equal(f.calls(), 0);
+  assert.ok(!JSON.stringify((await f.api(f.host, '/sharing')).body).includes(scoped.body.token));
+  assert.ok(!(await readFile(join(f.root, 'host', 'personal.sqlite'))).includes(Buffer.from(scoped.body.token)));
+});
+
+test('scoped invitations recover the same task across stop and start and revoke it individually', async t => {
+  const f = await fixture(t), legacy = await enable(f);
+  const body = { recipientAddress: '127.0.0.1', contactIds: [f.contact.id] };
+  const invite = (await f.api(f.host, '/sharing/invite', body)).body;
+  const params = deviceMessage('durable-scoped-request', 'Finish the task');
+  assert.equal((await deviceRPC(invite, f.contact.id, 'message/send', params)).status, 200);
+  await until(() => f.calls() === 1);
+  const accepted = f.host.store.list('shared_task').find(task => task.messageId === params.message.messageId);
+  const thread = f.host.store.get('thread', accepted.threadId);
+  assert.equal(f.host.sharing.assertRun(thread, thread.runs[0]), 'shared');
+  const get = () => deviceRPC(invite, f.contact.id, 'tasks/get', { id: params.message.messageId });
+  await until(async () => (await (await get()).json()).result?.status.state === 'completed');
+  assert.equal((await deviceRPC(legacy, f.contact.id, 'tasks/get', { id: params.message.messageId })).status, 404);
+  await f.api(f.host, '/sharing', { enabled: false });
+  await enable(f);
+  const next = (await f.api(f.host, '/sharing/invite', { grantId: invite.grantId })).body;
+  assert.equal(next.token, invite.token);
+  assert.equal((await get()).status, 200);
+  const revoked = await f.api(f.host, '/sharing/invite', { grantId: invite.grantId, revoke: true });
+  assert.equal(revoked.status, 200);
+  assert.equal((await get()).status, 401);
+  const reissued = (await f.api(f.host, '/sharing/invite', body)).body;
+  assert.notEqual(reissued.token, invite.token);
+  assert.equal((await deviceRPC(reissued, f.contact.id, 'tasks/get', { id: params.message.messageId })).status, 404);
+  assert.equal(f.calls(), 1);
+});
+
+test('editing a device grant preserves unchanged scope but cannot restore a removed Agent task', async t => {
+  const f = await fixture(t);
+  await enable(f);
+  const issue = async contactIds => (await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds })).body;
+  const invite = await issue([f.contact.id, 'agent_codex']);
+  const kick = f.host.worker.kick.bind(f.host.worker);
+  f.host.worker.kick = () => {};
+  await f.host.worker.promise;
+  for (const contactId of [f.contact.id, 'agent_codex']) {
+    assert.equal((await deviceRPC(invite, contactId, 'message/send', deviceMessage(`queued-${contactId}`, 'Do the task'))).status, 200);
+  }
+  await issue(['agent_codex']);
+  const updated = await issue([f.contact.id, 'agent_codex']);
+  assert.equal(updated.token, invite.token);
+  const gone = await deviceRPC(updated, f.contact.id, 'tasks/get', { id: `queued-${f.contact.id}` });
+  assert.equal(gone.status, 404);
+  const unchanged = await deviceRPC(updated, 'agent_codex', 'tasks/get', { id: 'queued-agent_codex' });
+  assert.equal(unchanged.status, 200);
+  f.host.worker.kick = kick;
+  kick();
+  await until(() => f.host.store.list('shared_task').every(task => !['queued', 'running'].includes(f.host.store.get('thread', task.threadId).runs[0].status)));
+  assert.deepEqual(f.invocations.map(item => item.id), ['codex']);
+});
+
+test('a scoped invitation upgrades an enrolled device after old tasks finish, preserving the chat', async t => {
+  const f = await fixture(t), legacy = await enable(f);
+  const enrolled = await f.api(f.peer, '/nodes/connect', legacy);
+  assert.equal(enrolled.status, 201);
+  const connection = enrolled.body.connections[0];
+  const chat = (await f.api(f.peer, '/chats', { kind: 'direct', memberIds: [`connection_${connection.id}`], clientId: 'chat-before-invitation-upgrade' })).body;
+  const kick = f.peer.worker.kick.bind(f.peer.worker);
+  f.peer.worker.kick = () => {};
+  await f.peer.worker.promise;
+  await f.api(f.peer, `/threads/${chat.id}/messages`, { text: 'Old pending task', clientId: 'pending-before-invitation-upgrade' });
+  const { url, token } = (await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds: [f.contact.id] })).body;
+  const blocked = await f.api(f.peer, '/nodes/connect', { url, token });
+  assert.equal(blocked.status, 409);
+  assert.equal(blocked.body.error.code, 'node_previous_tasks_pending');
+  f.peer.worker.kick = kick;
+  kick();
+  await until(() => f.peer.store.get('thread', chat.id).runs[0].status === 'completed');
+  const upgraded = await f.api(f.peer, '/nodes/connect', { url, token });
+  assert.equal(upgraded.status, 201, JSON.stringify(upgraded.body));
+  assert.equal(upgraded.body.connections[0].id, connection.id);
+  assert.equal(upgraded.body.node.agents[0].deviceAccess, 'tools');
+  assert.equal(f.peer.store.get('thread', chat.id).runs[0].status, 'completed');
+  assert.equal((await f.api(f.peer, '/nodes/connect', legacy)).body.error.code, 'node_credentials_changed');
+});
+
+test('scoped device tasks report owner approval and return only results linked to the original run', async t => {
+  const f = await fixture(t);
+  await enable(f);
+  const invite = (await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds: [f.contact.id] })).body;
+  const messageId = 'scoped-request-with-tool';
+  assert.equal((await deviceRPC(invite, f.contact.id, 'message/send', deviceMessage(messageId, 'Request the tool'))).status, 200);
+  const task = f.host.store.list('shared_task')[0];
+  await until(() => f.host.store.get('thread', task.threadId).runs[0].status === 'completed');
+  const thread = f.host.store.get('thread', task.threadId), parent = thread.runs[0];
+  const child = { id: 'approved-tool', mode: 'connection', contactId: parent.contactId, status: 'needs_input' };
+  f.host.store.put('mcp_request', { id: child.id, threadId: thread.id, contactId: parent.contactId, parentRunId: parent.id });
+  thread.runs.push(child, { ...child, id: 'ordinary-owner-run', status: 'completed' });
+  thread.messages.push({ role: 'assistant', runId: 'ordinary-owner-run', text: 'PRIVATE_UNLINKED_RUN' });
+  f.host.store.put('thread', thread);
+  const check = () => deviceRPC(invite, f.contact.id, 'tasks/get', { id: messageId }).then(response => response.json()).then(body => body.result);
+  assert.equal((await check()).status.state, 'input-required');
+  assert.equal(f.host.sharing.assertRun(thread, child), 'shared');
+  child.status = 'completed';
+  thread.messages.push({ role: 'assistant', runId: child.id, text: 'SCOPED_APPROVED_TOOL_RESULT' });
+  f.host.store.put('thread', thread);
+  const final = await check();
+  assert.equal(final.status.state, 'completed');
+  const results = JSON.stringify(final.artifacts);
+  assert.match(results, /来自 Mac mini 的回复/);
+  assert.match(results, /SCOPED_APPROVED_TOOL_RESULT/);
+  assert.doesNotMatch(results, /PRIVATE_UNLINKED_RUN/);
+});
+
+test('scoped invitations exclude native service sessions shared with the owner', async t => {
+  const f = await fixture(t);
+  const connection = f.host.store.put('connection', { id: 'native-personal-chat', name: 'Native personal chat', type: 'a2a', url: 'http://127.0.0.1:1/a2a/private' });
+  f.host.store.put('native_service_source', { id: connection.id, identity: connectionIdentity(connection), status: 'ready', service: 'grokbot' });
+  const contactId = `connection_${connection.id}`;
+  const legacy = await enable(f, { contactIds: [contactId], trustedPeerAddresses: ['127.0.0.1'] });
+  const response = await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds: [contactId] });
+  assert.equal(response.status, 400);
+  const old = await fetch(`${legacy.url}/.well-known/agentroom-node.json`, { headers: { Authorization: `Bearer ${legacy.token}` } }).then(response => response.json());
+  assert.equal(old.agents[0].deviceAccess, 'tools');
+});
+
+test('a scoped collaboration child uses the original Agent grant through owner review', async t => {
+  const f = await fixture(t);
+  await enable(f);
+  const invite = (await f.api(f.host, '/sharing/invite', { recipientAddress: '127.0.0.1', contactIds: [f.contact.id] })).body;
+  assert.equal((await deviceRPC(invite, f.contact.id, 'message/send', deviceMessage('scoped-collaboration', 'Plan a document'))).status, 200);
+  const task = f.host.store.list('shared_task')[0];
+  await until(() => f.host.store.get('thread', task.threadId).runs[0].status === 'completed');
+  const thread = f.host.store.get('thread', task.threadId), parent = thread.runs[0];
+  const check = () => deviceRPC(invite, f.contact.id, 'tasks/get', { id: task.messageId }).then(response => response.json()).then(body => body.result);
+  const proposal = { id: 'device-work-proposal', threadId: thread.id, messageId: parent.messageId, contributors: [{ contactId: parent.contactId, runId: parent.id }], state: 'ready' };
+  f.host.store.put('creation_proposal', proposal);
+  assert.equal((await check()).status.state, 'input-required');
+  const child = { id: 'approved-step-run', contactId: parent.contactId, mode: parent.mode, localAgentId: parent.localAgentId,
+    messageId: parent.messageId, collaboration: { workId: 'owner-reviewed-work', stepId: 'approved-step' } };
+  thread.runs.push(child);
+  f.host.store.put('thread', thread);
+  const work = { id: child.collaboration.workId, threadId: thread.id, messageId: parent.messageId, proposalId: proposal.id,
+    status: 'running', steps: [{ id: child.collaboration.stepId, contactId: parent.contactId, runIds: [child.id] }] };
+  f.host.store.put('collaboration', work);
+  f.host.store.put('creation_proposal', { ...proposal, state: 'approved', workId: work.id });
+  assert.equal((await check()).status.state, 'working');
+  assert.equal(f.host.sharing.assertRun(thread, child), 'shared');
+  assert.throws(() => f.host.sharing.assertRun(thread, { ...child, id: 'unapproved-sibling' }), { code: 'device_tools_required' });
+  f.host.store.put('collaboration', { ...work, status: 'completed' });
+  assert.match(JSON.stringify((await check()).artifacts), /来源设备已完成并保存作品/);
+  await f.api(f.host, '/sharing/invite', { grantId: invite.grantId, revoke: true });
+  assert.throws(() => f.host.sharing.assertRun(thread, child), { code: 'device_tools_revoked' });
+});
+
 test('trusted peers use native tools for Codex, Claude and Pi without receiving the host private context', async t => {
   const f = await fixture(t);
   f.host.store.put('workspace_link', { id: 'private-link', label: 'HOST_PRIVATE_LINK', url: 'https://example.org/' });

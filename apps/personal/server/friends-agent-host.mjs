@@ -1,14 +1,20 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { APIError } from './store.mjs';
-import { friendGroupID } from './friends-groups.mjs';
+import { setTimeout as delay } from 'node:timers/promises';
+import { APIError, connectionIdentity, id, now } from './store.mjs';
+import { friendGroupID, SOURCE_WORK_LIFETIME } from './friends-groups.mjs';
 import { createPlayExecutor } from './play-executor.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
+import { nativeSource } from './native-services.mjs';
 
 const bindings = 'friend_group_binding';
-const invalid = () => new APIError(400, 'invalid_group_agent', '请选择自己已添加的本机 Codex');
-const revoked = () => new APIError(403, 'group_agent_revoked', '此群的本机 Agent 授权已撤销');
+const sourceWork = 'friend_source_work';
+const invalid = () => new APIError(400, 'invalid_group_agent', '请选择来源设备已添加的 Agent');
+const revoked = () => new APIError(403, 'group_agent_revoked', '此群的 Agent 共享授权已撤销');
 const outputText = result => typeof result?.markdown === 'string' ? result.markdown.trim().slice(0, 12000) : '';
-const flags = { add: ['groupId', 'contactId'], remove: ['groupId', 'agentId'], list: ['groupId'] };
+const flags = { add: ['groupId', 'contactId', 'recipients'], remove: ['groupId', 'agentId'], list: ['groupId'] };
+const same = (left, right) => JSON.stringify(left) === JSON.stringify(right);
+const account = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
+const retryable = error => error.status === 429 || error.status >= 500;
 
 export class FriendsAgentHost {
   constructor(store, friends, messenger, deps) {
@@ -17,6 +23,7 @@ export class FriendsAgentHost {
     this.messenger = messenger;
     this.deps = deps;
     this.stop = new AbortController();
+    this.sourceJobs = new Map();
     this.executor = createPlayExecutor(store, {
       deps, folder: 'friends-group-work', directoryPattern: friendGroupID,
       authorize: job => this.authorize(job.roomId, job.agentId),
@@ -40,15 +47,21 @@ export class FriendsAgentHost {
   }
 
   accountChanged() {
-    this.running?.controller.abort();
+    this.legacyRun?.controller.abort();
+    for (const job of this.sourceJobs.values()) job.controller.abort();
     this.migrateLegacyBindings();
     this.kick();
   }
 
-  authorize(groupId, agentId) {
+  authorize(groupId, agentId, { requireReady = true } = {}) {
     const binding = this.store.get(bindings, agentId);
     if (!binding?.active || binding.groupId !== groupId || !this.owns(binding)) throw revoked();
     const local = this.store.get('contact', binding.contactId);
+    if (binding.access === 'source') {
+      const resolved = this.shareableContact(local, { requireReady });
+      if (!same(binding.sourceBinding, this.sourceBinding(resolved))) throw revoked();
+      return resolved;
+    }
     if (!local || local.kind !== 'agent' || local.binding?.type !== 'local' || local.binding.localAgentId !== 'codex' ||
       local.discovered && local.added === false) throw invalid();
     const resolved = this.messenger.publicContact(local);
@@ -56,6 +69,120 @@ export class FriendsAgentHost {
       throw new APIError(409, 'group_codex_unavailable', '此群需要当前 Mac 可执行的隔离 Codex，未切换账号');
     }
     return resolved;
+  }
+
+  shareableContact(contact, { requireReady = true } = {}) {
+    if (!contact || contact.kind !== 'agent' || contact.systemRole || contact.externalGuest || contact.groupLegacy || contact.added === false) throw invalid();
+    const binding = contact.binding;
+    if (binding?.type === 'connection') {
+      const connection = this.store.get('connection', binding.connectionId);
+      if (!connection || connection.node || !(connection.type === 'a2a' || (connection.type === 'mcp' && contact.chatBackend))) throw invalid();
+      if (nativeSource(this.store, connection)) throw new APIError(409, 'group_agent_session_unavailable', '此服务目前共用已有账户会话，尚不能单独共享 Agent');
+    } else if (binding?.type !== 'local') throw invalid();
+    const resolved = this.messenger.publicContact(contact);
+    if (requireReady && resolved.availability !== 'ready') throw new APIError(409, 'group_agent_unavailable', '请先让来源设备上的 Agent 可以正常回复');
+    return resolved;
+  }
+
+  sourceBinding(contact) {
+    const { binding, chatBackend } = contact;
+    const connection = binding.type === 'connection' ? this.store.get('connection', binding.connectionId) : null;
+    return [binding, chatBackend || null, connection ? connectionIdentity(connection) : null];
+  }
+
+  assertRun(thread, run) {
+    const grant = thread.friendAgentGrant, active = this.sourceJobs.get(grant?.jobId);
+    if (!run || !active || active.controller.signal.aborted || this.stop.signal.aborted ||
+      this.store.get(sourceWork, grant.jobId)?.threadId !== thread.id || active.agentId !== grant.agentId || active.sessionRef !== this.friends.session?.credentialRef) throw revoked();
+    const contact = this.authorize(grant.groupId, grant.agentId);
+    if (contact.id !== run.contactId) throw revoked();
+    return 'shared';
+  }
+
+  async revalidate(thread, run) {
+    this.assertRun(thread, run);
+    const active = this.sourceJobs.get(thread.friendAgentGrant.jobId);
+    if (!active?.verify) throw revoked();
+    active.checking ||= active.verify().finally(() => { active.checking = undefined; });
+    await active.checking;
+    this.assertRun(thread, run);
+  }
+
+  async sourceRun(job, context, local, claim, signal) {
+    const binding = this.store.require(bindings, job.agentId);
+    const authorized = value => value?.access === 'source' && same(binding.recipients, value.recipients) &&
+      (value.requester === binding.accountCode || binding.recipients.includes(value.requester));
+    if (!authorized(context) || !this.worker || !context.request || typeof context.request !== 'string') throw revoked();
+    const work = this.store.require(sourceWork, job.id);
+    const stamp = now(), threadId = work.threadId || id('thr'), memberIds = ['self', local.id];
+    const thread = { id: threadId, purpose: 'device_request', sharedAgent: true, kind: 'direct', title: `好友共享 · ${context.requester} · ${local.name}`,
+      friendAgentGrant: { jobId: job.id, groupId: job.groupId, agentId: job.agentId, requester: context.requester }, memberIds,
+      members: memberIds.map(contactId => ({ contactId, membershipId: id('membership'), visibleAfterMessageId: null })),
+      responsePolicies: {}, allowSilence: false, version: 1, createdAt: stamp, updatedAt: stamp, status: 'queued', summary: '',
+      messages: [], runs: [], artifacts: [], decisions: [], events: [], memoryIds: [] };
+    const accepted = work.threadId ? this.store.require('thread', threadId) : this.store.transaction(() => {
+      this.store.put('thread', thread);
+      const accepted = this.messenger.appendMessage(thread, { text: context.request,
+        attachments: [{ name: '共享会话.txt', text: JSON.stringify({ title: context.roomTitle, messages: context.messages }) }] }, this.validateInput);
+      accepted.runs[0].imPolicy = { allowSilence: false, allowReactions: false };
+      this.store.put(sourceWork, { ...work, threadId });
+      return this.store.put('thread', accepted);
+    });
+    if (!same(thread.friendAgentGrant, accepted.friendAgentGrant) || accepted.runs[0]?.contactId !== local.id) throw revoked();
+    const runId = accepted.runs[0].id;
+    const cancel = () => {
+      if (this.stop.signal.aborted) return; // A subsequent source process resumes the same approved task.
+      for (const run of this.store.require('thread', threadId).runs) this.worker.cancel(threadId, run.id);
+    };
+    signal.addEventListener('abort', cancel, { once: true });
+    const limit = Date.parse(work.createdAt) + SOURCE_WORK_LIFETIME;
+    let verifyAt = Date.now() + 10_000;
+    const active = this.sourceJobs.get(job.id);
+    active.verify = async () => {
+      while (Date.now() < limit && !signal.aborted) {
+        try {
+          const { context: current } = await this.friends.call({ action: 'group-claim', jobId: job.id, claim }, signal);
+          if (!authorized(current) || current.requester !== context.requester) throw revoked();
+          verifyAt = Date.now() + 10_000;
+          return;
+        } catch (error) {
+          if (!retryable(error)) throw error;
+          await delay(1000, undefined, { signal });
+        }
+      }
+      throw revoked();
+    };
+    let finished = false;
+    try {
+      this.worker.kick();
+      while (Date.now() < limit) {
+        signal.throwIfAborted();
+        const current = this.store.require('thread', threadId), run = current.runs.find(candidate => candidate.id === runId);
+        this.assertRun(current, run);
+        if (['completed', 'cancelled', 'blocked', 'failed', 'unknown'].includes(run.status)) {
+          const works = this.store.listForThread('collaboration', threadId);
+          const pendingRuns = current.runs.some(item => ['queued', 'running', 'verifying', 'needs_input'].includes(item.status));
+          const pendingReviews = current.decisions.some(item => item.state === 'pending') ||
+            this.store.listForThread('creation_proposal', threadId).some(item => item.state === 'ready') ||
+            this.store.listForThread('capability_request', threadId).some(item => item.state === 'pending') ||
+            works.some(item => ['queued', 'running', 'waiting_permission', 'waiting_preview', 'waiting_local_changes'].includes(item.status));
+          if (!pendingRuns && !pendingReviews) {
+            await this.revalidate(current, run);
+            finished = true;
+            const messages = current.messages.filter(message => message.role === 'assistant' && message.runId).map(message => message.text);
+            if (works.some(item => item.status === 'completed')) messages.push('已在来源设备完成并核验作品。');
+            if (current.runs.some(item => item.id !== runId && ['blocked', 'failed', 'unknown'].includes(item.status))) messages.push('有一项来源操作未完成，请由来源方核查。');
+            return { markdown: messages.join('\n\n') };
+          }
+        }
+        if (Date.now() >= verifyAt) await this.revalidate(current, run);
+        await delay(run.status === 'needs_input' || run.status === 'completed' ? 1000 : 250, undefined, { signal });
+      }
+      return { markdown: '' };
+    } finally {
+      signal.removeEventListener('abort', cancel);
+      if (!finished) cancel();
+    }
   }
 
   async act(input) {
@@ -66,7 +193,7 @@ export class FriendsAgentHost {
     const sessionRef = this.friends.session?.credentialRef;
     if (!this.friends.origin) throw new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
     if (input.action === 'list') return { bindings: this.rows(groupId).filter(binding => binding.active || binding.pendingRemove)
-      .map(({ id, contactId, pendingRemove }) => ({ agentId: id, contactId, pendingRemove: Boolean(pendingRemove) })) };
+      .map(({ id, contactId, pendingRemove, access }) => ({ agentId: id, contactId, pendingRemove: Boolean(pendingRemove), ...(access === 'source' ? { access } : {}) })) };
 
     if (input.action === 'remove') {
       const binding = this.store.get(bindings, input.agentId);
@@ -78,6 +205,7 @@ export class FriendsAgentHost {
 
     if (typeof input.contactId !== 'string' || input.contactId.length > 160) throw invalid();
     const contact = this.store.get('contact', input.contactId);
+    if (input.recipients !== undefined) return this.shareSource(groupId, contact, input.recipients, sessionRef);
     if (!contact || contact.kind !== 'agent' || contact.binding?.type !== 'local' || contact.binding.localAgentId !== 'codex' ||
       contact.discovered && contact.added === false) throw invalid();
     const local = this.messenger.publicContact(contact);
@@ -87,7 +215,7 @@ export class FriendsAgentHost {
     try { await codexAuthSource(this.deps); }
     catch { throw new APIError(409, 'group_codex_unavailable', '无法建立本机 Codex 的隔离认证'); }
     if (this.friends.session?.credentialRef !== sessionRef) throw revoked();
-    let binding = this.rows(groupId).find(item => item.contactId === contact.id);
+    let binding = this.rows(groupId).find(item => item.contactId === contact.id && !item.access);
     if (binding?.pendingRemove) throw new APIError(409, 'group_codex_removing', '此群的共享撤销仍在同步');
     if (!binding) {
       binding = { id: randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64), origin: this.friends.origin, accountCode: this.friends.session?.profileCode, active: false };
@@ -101,9 +229,32 @@ export class FriendsAgentHost {
     return { agentId: binding.id };
   }
 
+  async shareSource(groupId, contact, recipients, sessionRef) {
+    const accountCode = this.friends.session?.profileCode;
+    if (!sessionRef || !account.test(accountCode)) throw revoked();
+    if (!Array.isArray(recipients) || !recipients.length || recipients.length > 7 || recipients.some(value => typeof value !== 'string' || !account.test(value) || value === accountCode) || new Set(recipients).size !== recipients.length) throw invalid();
+    const local = this.shareableContact(contact), sourceBinding = this.sourceBinding(local);
+    recipients = [...recipients].sort();
+    let binding = this.rows(groupId).find(item => item.contactId === contact.id && item.access === 'source' && !item.pendingRemove &&
+      same(item.recipients, recipients) && same(item.sourceBinding, sourceBinding));
+    if (!binding) binding = this.store.put(bindings, { id: randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64),
+      origin: this.friends.origin, accountCode, access: 'source', recipients, sourceBinding, active: false });
+    const accepted = await this.friends.act({ action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients });
+    const current = this.store.get(bindings, binding.id);
+    if (!current || current.pendingRemove || this.friends.session?.credentialRef !== sessionRef || !this.owns(current) ||
+      accepted.agentId !== binding.id || accepted.access !== 'source' || !same(accepted.recipients, recipients)) throw revoked();
+    this.store.put(bindings, { ...binding, active: true });
+    for (const old of this.rows(groupId).filter(item => item.contactId === contact.id && item.id !== binding.id && item.active)) this.disable(old);
+    this.kick();
+    return { agentId: binding.id, access: 'source' };
+  }
+
   disable(binding) {
     this.store.put(bindings, { ...binding, active: false, pendingRemove: true });
-    if (this.running?.agentId === binding.id) this.running.controller.abort();
+    if (this.legacyRun?.agentId === binding.id) this.legacyRun.controller.abort();
+    for (const job of this.sourceJobs.values()) if (job.agentId === binding.id) job.controller.abort();
+    for (const work of this.store.list(sourceWork)) if (work.agentId === binding.id) this.store.delete(sourceWork, work.id);
+    this.worker?.kick();
   }
 
   leaveGroup(groupId) {
@@ -122,6 +273,7 @@ export class FriendsAgentHost {
 
   start() {
     this.migrateLegacyBindings();
+    this.kick();
     this.timer = setInterval(() => this.kick(), 2500);
     this.timer.unref();
   }
@@ -139,35 +291,82 @@ export class FriendsAgentHost {
     const { jobs } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
     if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
-    const job = jobs.find(item => item && available.has(item.agentId));
+    const resumes = this.store.list(sourceWork).filter(record => this.owns(record) && available.has(record.agentId));
+    const job = [...resumes, ...jobs].find(item => item && available.has(item.agentId) && !this.sourceJobs.has(item.id) &&
+      (item.access === 'source' ? this.sourceJobs.size < 4 : !this.legacyRun));
     if (!job) return;
-    const claim = randomBytes(32).toString('base64url');
-    const controller = new AbortController();
-    this.running = { agentId: job.agentId, controller };
+    const active = { agentId: job.agentId, sessionRef, controller: new AbortController() };
+    if (job.access === 'source') this.sourceJobs.set(job.id, active);
+    else this.legacyRun = active;
+    active.task = this.executeJob(job, active).catch(() => {}).finally(() => {
+      if (job.access === 'source') this.sourceJobs.delete(job.id);
+      else this.legacyRun = null;
+    });
+  }
+
+  get running() { return this.legacyRun || this.sourceJobs.values().next().value; }
+
+  canDispatch(thread) {
+    const grant = thread.friendAgentGrant;
+    return !grant || !this.store.get(sourceWork, grant.jobId) || Boolean(this.sourceJobs.get(grant.jobId)?.verify);
+  }
+
+  async executeJob(job, { sessionRef, controller }) {
+    const scoped = job.access === 'source';
+    const work = scoped && (this.store.get(sourceWork, job.id) || this.store.put(sourceWork, {
+      id: job.id, agentId: job.agentId, groupId: job.groupId, access: job.access, origin: this.friends.origin,
+      accountCode: this.friends.session?.profileCode, createdAt: now(),
+    }));
+    const claim = scoped ? Buffer.from(this.store.vault.fingerprint(job.id, sourceWork, work.origin), 'hex').toString('base64url') : randomBytes(32).toString('base64url');
     const signal = AbortSignal.any([this.stop.signal, controller.signal]);
-    try {
-      const { context } = await this.friends.call({ action: 'group-claim', jobId: job.id, claim }, signal);
+    let answer = work?.answer;
+    if (!answer) {
+      let context;
+      try { ({ context } = await this.friends.call({ action: 'group-claim', jobId: job.id, claim }, signal)); }
+      catch (error) {
+        if (scoped && [403, 409].includes(error.status)) {
+          this.store.delete(sourceWork, job.id);
+          this.worker?.kick();
+        }
+        throw error;
+      }
       let text = '';
       try {
         const local = this.authorize(job.groupId, job.agentId);
-        text = outputText(await this.executor.execute(context, signal, {
+        const binding = this.store.require(bindings, job.agentId);
+        if (scoped !== (binding.access === 'source')) throw revoked();
+        const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute(context, signal, {
           id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
-        }));
+        });
+        text = outputText(result);
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
-      const answer = { action: 'group-finish', jobId: job.id, claim, text, failed: !text };
-      if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          try { await this.friends.call(answer, signal); break; }
-          catch (error) { if (signal.aborted || error.status !== 503 || this.friends.session?.credentialRef !== sessionRef) break; }
+      if (signal.aborted) return;
+      answer = { text, failed: !text };
+      if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
+    }
+    if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          if (scoped) {
+            if (!this.owns(this.store.get(sourceWork, job.id))) throw revoked();
+            this.authorize(job.groupId, job.agentId, { requireReady: false });
+          }
+          await this.friends.call({ action: 'group-finish', jobId: job.id, claim, ...answer }, signal);
+          if (scoped) this.store.delete(sourceWork, job.id);
+          break;
+        } catch (error) {
+          if (scoped && [400, 403, 409].includes(error.status)) this.store.delete(sourceWork, job.id);
+          if (signal.aborted || !retryable(error) || this.friends.session?.credentialRef !== sessionRef) break;
         }
       }
-    } finally { this.running = null; }
+    }
   }
 
   async close() {
     clearInterval(this.timer);
     this.stop.abort();
     await this.task;
+    await Promise.all([this.legacyRun?.task, ...[...this.sourceJobs.values()].map(job => job.task)]);
     await this.executor.close();
   }
 }

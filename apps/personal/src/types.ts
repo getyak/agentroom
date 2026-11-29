@@ -185,6 +185,7 @@ export type Connection = {
   type: "a2a" | "mcp";
   url: string;
   node?: { id: string; name: string; agentId: string; origin: string; taskIdScheme: "messageId" };
+  nativeService?: boolean;
   status?: string;
   capabilities?: unknown;
   nango?: { integrationId: string; expiresAt: string };

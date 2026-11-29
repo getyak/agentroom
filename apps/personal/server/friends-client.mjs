@@ -6,8 +6,9 @@ const notConnected = () => new APIError(503, 'friends_not_configured', '此工�
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
 
 export class FriendsClient {
-  constructor(store, { origin } = {}) {
+  constructor(store, { origin, fetch: fetchRequest = fetch } = {}) {
     this.store = store;
+    this.fetch = fetchRequest;
     try { this.origin = origin ? friendsOrigin(origin) : null; } catch { this.origin = null; }
     this.endpoint = this.origin && `${this.origin}/api/friends`;
   }
@@ -50,7 +51,7 @@ export class FriendsClient {
     let response;
     try {
       const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
-      response = await fetch(this.endpoint, {
+      response = await this.fetch(this.endpoint, {
         method: input ? 'POST' : 'GET', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { ...headers, ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
         ...(input && { body: JSON.stringify(input) }),
