@@ -17,29 +17,36 @@ async function fixture(t, legacy = false) {
   let clock = Date.now();
   let service = await openFriendsService({ dataDir, clock: () => clock, ...(legacy ? {} : { sendCode }) });
   const stores = [];
+  const listener = () => 'http://127.0.0.1:' + service.port;
   t.after(async () => {
     for (const store of stores) store.close();
     await service.close();
     await rm(root, { recursive: true, force: true });
   });
   const raw = async (action, fields = {}, auth = {}) => {
-    const response = await fetch(service.origin + '/api/friends', {
+    const response = await fetch(listener() + '/api/friends', {
       ...(action && { method: 'POST', body: JSON.stringify({ action, ...fields }) }),
       headers: { Origin: service.origin, 'Content-Type': 'application/json', ...auth },
     });
     return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
   };
   return {
-    raw, outbox, get origin() { return service.origin; }, advance: ms => { clock += ms; },
+    raw, outbox, get origin() { return listener(); }, advance: ms => { clock += ms; },
     async restart(enableLogin) {
-      const { port } = service;
-      await service.close();
-      service = await openFriendsService({ dataDir, port, clock: () => clock, ...(enableLogin ? { sendCode } : {}) });
+      const previous = service;
+      // Keep the vault's logical origin while moving the test listener so that
+      // the new deployment never shares the previous fetch connection pool.
+      service = await openFriendsService({ dataDir, origin: previous.origin, clock: () => clock, ...(enableLogin ? { sendCode } : {}) });
+      await previous.close();
     },
     desktop() {
       const store = new PersonalStore(join(root, randomUUID()));
       stores.push(store);
-      return { store, client: () => new FriendsClient(store, { origin: service.origin }) };
+      return { store, client: () => {
+        const client = new FriendsClient(store, { origin: service.origin });
+        client.endpoint = listener() + '/api/friends';
+        return client;
+      } };
     },
   };
 }
@@ -69,11 +76,7 @@ test('verified browser and desktop sessions recover the same friend code, reques
   await b.client().act({ action: 'group-send', groupId: room.id, targetAgentId: agentId, text: '现有任务', clientId: randomUUID() });
 
   await f.restart(true);
-  const signedOut = await a.client().state().catch(error => {
-    // An idle fetch socket from the previous listener may close during restart.
-    if (error.code !== 'friends_unreachable') throw error;
-    return a.client().state();
-  });
+  const signedOut = await a.client().state();
   assert.deepEqual(signedOut.auth, { required: true, available: true, signedIn: false });
   assert.equal(signedOut.profile, null);
   await assert.rejects(a.client().act({ action: 'messages', code: bLegacy.profile.code }), { code: 'friend_login_required' });
@@ -154,10 +157,7 @@ test('turning off mail delivery keeps existing sessions and the sign-in requirem
   const a = f.desktop();
   const original = await login(a.client(), f.outbox, 'test@example.test');
   await f.restart(false);
-  const state = await a.client().state().catch(error => {
-    if (error.code !== 'friends_unreachable') throw error;
-    return a.client().state();
-  });
+  const state = await a.client().state();
   assert.deepEqual(state.auth, { required: true, available: false, signedIn: true });
   assert.deepEqual(state.profile, original.profile);
   assert.equal((await f.raw('auth-start', { email: 'test@example.test' })).status, 503);
@@ -166,13 +166,13 @@ test('turning off mail delivery keeps existing sessions and the sign-in requirem
 
 test('signing into a different existing account preserves a browser’s unlinked card until it can be verified', async t => {
   const f = await fixture(t, true);
-  const owner = f.desktop().client();
-  const primary = await owner.act({ action: 'register', name: '桌面名片', clientId: randomUUID() });
+  const owner = f.desktop();
+  const primary = await owner.client().act({ action: 'register', name: '桌面名片', clientId: randomUUID() });
   const oldBrowser = await f.raw('register', { name: '网页旧名片', clientId: randomUUID() });
   const legacyCookie = oldBrowser.cookie.split(';')[0];
   const legacy = { Cookie: legacyCookie };
   await f.restart(true);
-  await login(owner, f.outbox, 'owner@example.test');
+  await login(owner.client(), f.outbox, 'owner@example.test');
   f.advance(60_001);
 
   const challenge = await f.raw('auth-start', { email: 'owner@example.test' }, legacy);
