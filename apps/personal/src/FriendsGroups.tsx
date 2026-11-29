@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Plus, Send, Users } from "lucide-react";
+import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import { ShareField } from "./FriendShare";
+import { friendShareUrl } from "./friend-share-links";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
@@ -63,14 +65,16 @@ export function FriendRooms({ rooms, friends, open, refresh }: {
   </section>;
 }
 
-export function FriendRoom({ groupId, revision, refreshCount, profile, browser, sourceAgents, back, refreshState }: {
-  groupId: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, onSwitchAccount, back, refreshState }: {
+  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
-  const [local, setLocal] = useState("");
+  const [local, setLocal] = useState(shareAgentId || "");
+  const [shareLinkAgent, setShareLinkAgent] = useState("");
+  const [copyNotice, setCopyNotice] = useState("");
   const [bindings, setBindings] = useState<{ contactId: string; agentId: string; pendingRemove: boolean }[]>([]);
   const [draft, setDraft] = useState("");
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(requestedAgent || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
@@ -84,6 +88,8 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
   const recipientPeople = view?.people.filter(person => recipients?.includes(person.code)) || [];
   const targets = view?.agents.filter(agent => agent.canCall !== false) || [];
   const targetUnavailable = Boolean(target && !targets.some(agent => agent.id === target));
+  const linkedAgent = requestedAgent && view?.agents.find(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall);
+  const showRoom = view && (!requestedAgent || linkedAgent);
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
@@ -127,8 +133,10 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
   };
   const add = () => void run(async () => {
     if (!selectedAgent || !recipients?.length || recipientPeople.length !== recipients.length) return;
-    await api("/friends/group-codex", { action: "add", groupId, contactId: selectedAgent.id, recipients });
+    const { agentId } = await api<{ agentId: string }>("/friends/group-codex", { action: "add", groupId, contactId: selectedAgent.id, recipients });
     setLocal("");
+    setShareLinkAgent(agentId);
+    setCopyNotice("");
     await Promise.all([refresh(), refreshBindings()]);
   });
   const remove = (agentId: string) => void run(async () => {
@@ -142,10 +150,15 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
   const agentOwners = new Map(view?.people.map(person => [person.code, person.name]));
   return <section className="friends-chat" data-testid="friends-group-chat">
     <header className="friends-row"><button type="button" className="friends-button" disabled={busy} onClick={back} data-testid="friends-group-back"><ArrowLeft size={16} />好友群</button>
-      <strong>{view?.room.title}</strong></header>
+      {showRoom && <div><strong>{linkedAgent ? linkedAgent.name : view.room.title}</strong>
+        {linkedAgent && <small>分享自 {agentOwners.get(linkedAgent.owner)} · {view.room.title}</small>}</div>}</header>
     {error && <p className="friends-error" role="alert" data-testid="friends-group-error">{error}</p>}
-    {view && <>
-      <details className="friends-card" data-testid="friends-group-members">
+    {requestedAgent && !showRoom && <div data-testid="friends-shared-agent-status">
+      {!error && <p className="friends-muted" role="status">{view ? "此 Agent 分享已暂停、撤销，或当前账号未获授权。" : "正在打开共享 Agent…"}</p>}
+      {(view || error) && onSwitchAccount && <button type="button" className="friends-text" data-testid="friends-share-switch-account" onClick={onSwitchAccount}>换一个账号打开</button>}
+    </div>}
+    {view && showRoom && <>
+      <details className="friends-card" data-testid="friends-group-members" open={shareAgentId ? true : undefined}>
         <summary data-testid="friends-group-roster-toggle"><Users size={15} /> {view.people.length} 位好友 · {view.agents.length} 位 Agent</summary>
         <p className="friends-muted">{view.people.map(person => person.name).join("、")}</p>
         {view.agents.map(agent => <div className="friends-row" key={agent.id} data-testid={`friends-group-agent-${agent.id}`}>
@@ -153,8 +166,19 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
             {agent.access !== "source" && " · 隔离 Codex"}
             {agent.canCall === false && " · 成员已变化，共享暂停"}
           </small></span>
-          {bindings.some(binding => binding.agentId === agent.id) && <button type="button" className="friends-text" disabled={busy} onClick={() => remove(agent.id)}>{bindings.some(binding => binding.agentId === agent.id && binding.pendingRemove) ? "重试撤销" : "停止共享"}</button>}
+          <div className="friends-actions">
+            {origin && agent.owner === profile.code && agent.access === "source" && agent.canCall &&
+              <button type="button" className="friends-button" aria-expanded={shareLinkAgent === agent.id} data-testid={`friends-agent-share-link-${agent.id}`}
+                onClick={() => { setShareLinkAgent(current => current === agent.id ? "" : agent.id); setCopyNotice(""); }}><Link2 size={15} />分享链接</button>}
+            {bindings.some(binding => binding.agentId === agent.id) && <button type="button" className="friends-text" disabled={busy} onClick={() => remove(agent.id)}>{bindings.some(binding => binding.agentId === agent.id && binding.pendingRemove) ? "重试撤销" : "停止共享"}</button>}
+          </div>
         </div>)}
+        {origin && view.agents.some(agent => agent.id === shareLinkAgent && agent.owner === profile.code && agent.access === "source" && agent.canCall) &&
+          <div className="friends-field">
+            <ShareField label="Agent 分享链接" value={friendShareUrl(origin, { kind: "agent", groupId, agentId: shareLinkAgent })} testId="friends-agent-share-url" onCopied={setCopyNotice} />
+            <small>发给刚才授权的好友。他们可用网页版或 AgentRoom Mac 客户端打开。</small>
+            {copyNotice && <small role="status">{copyNotice}</small>}
+          </div>}
         {!browser && <><label className="friends-field">共享我的 Agent
           <select value={selectedAgent?.id || ""} disabled={busy || !recipients?.length}
             data-testid="friends-group-codex-picker" onChange={e => setLocal(e.target.value)}>
@@ -181,6 +205,7 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
       <form className="friends-field" onSubmit={send}>
+        {linkedAgent && <small>消息和 Agent 回复将显示在「{view.room.title}」群聊。</small>}
         <label className="friends-field">发送给<select value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
           <option value="">全体群友</option>{targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
           {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}

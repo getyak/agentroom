@@ -34,6 +34,7 @@ import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
 import type { PersonalServiceId } from "./desktop-contract";
+import type { FriendShareTarget } from "./friend-share-links";
 import "./messenger.css";
 import "./messenger-navigation.css";
 
@@ -123,6 +124,13 @@ function Messenger() {
   const [contactEditorKind, setContactEditorKind] = useState<"agent" | "human">("agent");
   const [contactEditor, setContactEditor] = useState<Contact | "new" | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
+  const [shareAgentId, setShareAgentId] = useState<string>();
+  useEffect(() => desktop?.onFriendShare?.(target => {
+    setFriendShare(current => ({ target, sequence: (current?.sequence ?? 0) + 1 }));
+    setShareAgentId(undefined);
+    setFriendsOpen(true);
+  }), [desktop]);
   const [meOpen, setMeOpen] = useState(false);
   const [approvalAgentId, setApprovalAgentId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -385,6 +393,15 @@ function Messenger() {
   const chatTitle = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
   const addressBook = savedContacts(contacts);
+  const shareableFriendAgents = addressBook.filter(contact => {
+    if (contact.kind !== "agent" || contact.systemRole || contact.availability !== "ready") return false;
+    const binding = contact.binding;
+    if (binding?.type === "local") return true;
+    if (binding?.type !== "connection") return false;
+    const connection = data?.connections.find(item => item.id === binding.connectionId);
+    return Boolean(connection && !connection.node && !connection.nativeService &&
+      (connection.type === "a2a" || connection.type === "mcp" && contact.chatBackend));
+  });
   const people = directoryContacts(contacts).filter(c => c.id !== "self" && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description}`) && (filter === "all" || (filter === "agent" ? c.kind === "agent" : c.kind === "human")));
   const shownApprovals = scopedApprovals.filter(a => {
     const contact = approvalContact(a, contacts);
@@ -507,20 +524,21 @@ function Messenger() {
         onConnect={() => { setLocalPicker(null); setPreferences(true); }}
       />
     </Modal>}
-    {friendsOpen && <Modal title="好友" className="im-dialog im-friends-dialog" onClose={() => setFriendsOpen(false)}><Friends ownerName={data?.workspace?.displayName || ""}
-      sourceAgents={addressBook.filter(contact => {
-        if (contact.kind !== "agent" || contact.systemRole || contact.availability !== "ready") return false;
-        const binding = contact.binding;
-        if (binding?.type === "local") return true;
-        if (binding?.type !== "connection") return false;
-        const connection = data?.connections.find(item => item.id === binding.connectionId);
-        return Boolean(connection && !connection.node && !connection.nativeService &&
-          (connection.type === "a2a" || connection.type === "mcp" && contact.chatBackend));
-      })} /></Modal>}
+    {friendsOpen && <Modal key={friendShare?.sequence ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog"
+      onClose={() => { setFriendsOpen(false); setFriendShare(null); setShareAgentId(undefined); }}>
+      <Friends key={shareAgentId ?? "friends-panel"} ownerName={data?.workspace?.displayName || ""}
+        sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId} />
+    </Modal>}
     {discoveryOpen && <Modal title="发现本机助手" className="im-dialog" onClose={() => setDiscoveryOpen(false)}><HostDiscovery onOpenContact={async id => { const peer = contacts.find(item => item.id === id); if (peer) { await startChat(peer); setDiscoveryOpen(false); } }} onPrepareRoles={() => { setDiscoveryOpen(false); setOnboardingOpen(true); }} onConnect={() => { setDiscoveryOpen(false); setPreferences(true); }} /></Modal>}
     {onboardingOpen && <AgentOnboarding contacts={contacts} onClose={() => setOnboardingOpen(false)} onRefresh={refreshContacts} onAdopted={async () => { await refresh(); }} />}
     {groupEditor && <GroupEditor thread={groupEditor === "new" ? undefined : groupEditor} contacts={addressBook} onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []} onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}
     {profileContact && <AgentProfile key={profileContact.id} contact={profileContact} onClose={() => setProfileId(null)} onEdit={() => setContactEditor(profileContact)} onChanged={refresh}
+      onShare={shareableFriendAgents.some(agent => agent.id === profileContact.id) ? () => {
+        setProfileId(null);
+        setFriendShare(null);
+        setShareAgentId(profileContact.id);
+        setFriendsOpen(true);
+      } : undefined}
       pendingApprovals={pending.filter(approval => approval.contact?.id === profileContact.id).length}
       onApprovals={() => { setProfileId(null); setGroupEditor(null); setMeOpen(false); setApprovalId(null); switchScreen("approvals"); setApprovalAgentId(profileContact.id); }}
       onOpenThread={id => { setProfileId(null); setGroupEditor(null); setMeOpen(false); openThread(id); }} />}

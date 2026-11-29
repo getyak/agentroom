@@ -8,6 +8,7 @@
     "./ui": "./src/Messenger.tsx",
     "./styles.css": "./src/styles.css",
     "./desktop-contract": "./src/desktop-contract.ts",
+    "./friend-share-links": "./src/friend-share-links.ts",
     "./native": "./src/native.ts"
   },
   "engines": {

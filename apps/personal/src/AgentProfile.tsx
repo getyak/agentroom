@@ -22,8 +22,8 @@ const formatDate = (value: string, timeZone?: string) => {
   catch { return new Date(value).toLocaleString("zh-CN"); }
 };
 
-export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals }: {
-  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void;
+export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare }: {
+  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void;
 }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [control, setControl] = useState<AgentControl | null>(null);
@@ -116,6 +116,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
       {contact.kind === "agent" && <section className="im-agent-section">
         <div className="im-agent-actions">
+          {onShare && <button className="im-secondary" type="button" data-testid="im-agent-share" onClick={onShare}>分享 Agent</button>}
           <button className="im-secondary" type="button" data-testid="im-agent-tools-open" aria-expanded={toolsOpen}
             aria-controls="im-agent-tools" onClick={() => setToolsOpen(open => !open)}>工具权限</button>
           <button className="im-text-button" type="button" data-testid="im-agent-approvals" onClick={onApprovals}>

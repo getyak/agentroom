@@ -51,11 +51,16 @@ test('friends use exact public codes, explicit acceptance and private, idempoten
 test('invite link enrolls a new browser friend, survives reload and can be revoked', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-friends-invite-'));
   let clock = Date.now();
-  const service = await openFriendsService({ dataDir: join(dir, 'service'), clock: () => clock });
+  const macDownloadUrl = 'https://downloads.example.test/AgentRoom-macOS-arm64.zip';
+  const service = await openFriendsService({ dataDir: join(dir, 'service'), clock: () => clock, macDownloadUrl });
   const store = new PersonalStore(join(dir, 'desktop'));
   t.after(async () => { store.close(); await service.close(); await rm(dir, { recursive: true, force: true }); });
   const desktop = new FriendsClient(store, { origin: service.origin });
-  assert.equal((await desktop.state()).profile, null);
+  const browserState = await (await fetch(service.origin + '/api/friends')).json();
+  assert.equal(browserState.macDownloadUrl, macDownloadUrl);
+  const desktopState = await desktop.state();
+  assert.equal(desktopState.profile, null);
+  assert.equal(desktopState.macDownloadUrl, macDownloadUrl);
   const state = await desktop.act({ action: 'register', name: 'Host', clientId: randomUUID() });
   assert.equal(state.profile.name, 'Host');
   assert.ok(!JSON.stringify(state).includes('credential'));

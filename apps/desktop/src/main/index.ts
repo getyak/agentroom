@@ -39,6 +39,7 @@ import { LocalLoginHost, localExecutionEnv } from "./local-login";
 import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } from "./workspace-profile";
 import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
+import { readDesktopFriendShareUrl, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, type PersonalCommand } from "../shared/personal-api";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
@@ -66,6 +67,7 @@ if (process.env.AGENTSTUDIO_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch(
 app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
+const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL || __AGENTROOM_FRIENDS_URL__;
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;
@@ -76,6 +78,8 @@ let connectors: ConnectorManager;
 let notifier: DesktopNotifier;
 let mainWindow: BrowserWindow | null = null;
 let windowShown = false;
+let rendererReady = false;
+let queuedFriendShare: FriendShareTarget | null = null;
 let quitting = false;
 let personalHost: PersonalHost | undefined;
 let personalServices: PersonalServices | undefined;
@@ -185,6 +189,12 @@ function createWindow() {
     },
   });
   mainWindow = win;
+  rendererReady = false;
+  win.webContents.on("did-start-loading", () => { rendererReady = false; });
+  win.webContents.on("did-finish-load", () => {
+    rendererReady = true;
+    deliverFriendShare();
+  });
   if (automation.title) win.on("page-title-updated", event => { event.preventDefault(); win.setTitle(automation.title!); });
   if (workspaceProfile.testMode && !automation.enabled) win.on("page-title-updated", event => { event.preventDefault(); win.setTitle("AgentRoom · 测试模式"); });
 
@@ -222,6 +232,12 @@ function createWindow() {
 
   if (devServerUrl) void win.loadURL(rendererDocumentUrl);
   else void win.loadFile(rendererHtml);
+}
+
+function deliverFriendShare() {
+  if (!queuedFriendShare || !rendererReady || !mainWindow || mainWindow.isDestroyed()) return;
+  mainWindow.webContents.send(PERSONAL_IPC.friendShare, queuedFriendShare);
+  queuedFriendShare = null;
 }
 
 function focusWindow() {
@@ -595,9 +611,16 @@ if (!gotLock) {
   app.quit();
 } else {
   app.on("second-instance", focusWindow);
-  // Sign-in callbacks (cuedev:// for Cue) come back as links.
+  // Share links and provider sign-in callbacks are delivered here on macOS.
   app.on("open-url", (e, url) => {
     e.preventDefault();
+    const share = personalMode && readDesktopFriendShareUrl(url, friendsServiceUrl);
+    if (share) {
+      queuedFriendShare = share;
+      if (mainWindow) focusWindow();
+      deliverFriendShare();
+      return;
+    }
     if (connectors?.handleLink(url) || personalServices?.handleLink(url)) focusWindow();
   });
   app.whenReady().then(() => {
@@ -622,7 +645,7 @@ if (!gotLock) {
         workerPath: join(__dirname, "personal/worker.mjs"), staticDir: join(__dirname, "../renderer/personal"),
         // Finder launches have a minimal PATH. Add ordinary installation paths
         // without sourcing shell startup files or changing the selected account.
-        env: { ...localExecutionEnv(), AGENTROOM_FRIENDS_URL: process.env.AGENTROOM_FRIENDS_URL || __AGENTROOM_FRIENDS_URL__ },
+        env: { ...localExecutionEnv(), AGENTROOM_FRIENDS_URL: friendsServiceUrl },
         fork: (path, args, options) => utilityProcess.fork(path, args, options),
         processIdentity: (pid) => {
           const metric = app.getAppMetrics().find((entry) => entry.pid === pid && entry.type === "Utility" && entry.name === "AgentRoom Personal Runtime");
