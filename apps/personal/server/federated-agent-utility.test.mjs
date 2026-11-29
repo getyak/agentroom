@@ -167,6 +167,12 @@ test('durable device calls retry with a scoped transport ID and only apply versi
   await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
   await f.packet({ kind: 'directory', directory });
   assert.deepEqual((await f.command({ action: 'device-view', scope })).cards, []);
+  const conversations = await f.command({ action: 'device-conversations' });
+  assert.deepEqual(conversations.map(row => row.roomId).sort(), [scope.roomId, second.roomId].sort());
+  assert(conversations.every(row => row.publicationId === input.publicationId && row.name === 'Peer role'));
+  assert.doesNotMatch(JSON.stringify(conversations), /Answer|multiline|VERIFIED-DEVICE/);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([second]) });
+  assert.deepEqual((await f.command({ action: 'device-conversations' })).map(row => row.roomId), [second.roomId]);
 });
 
 test('source retries a receipt for the same original device without admitting a second request', async t => {
@@ -187,6 +193,33 @@ test('source retries a receipt for the same original device without admitting a 
   assert.notEqual(denied[0].transactionId, denied[1].transactionId);
   assert.deepEqual(denied.map(item => item.recipientDevice), [peerDevice, peerDevice]);
   assert.equal(f.executed.length, 0);
+});
+
+test('same publication on two verified source devices gives independent inbox entries and destinations', async t => {
+  const f = await fixture(t);
+  const second = { deviceId: 'SECOND', curveKey: 'second-curve', edKey: 'second-ed' };
+  const edge = { ...channel, peerDeviceIds: [peerDevice.deviceId, second.deviceId], deviceKeys: { ...channel.deviceKeys, SECOND: second } };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const card = { agentId: 'agent_remote', publicationId: 'reused-publication-id', publicationVersion: 1,
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [{ ...card, name: 'First device' }] } });
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [{ ...card, name: 'Second device' }] } }, second);
+  const { cards } = await f.command({ action: 'device-view', scope });
+  const first = cards.find(item => item.name === 'First device'), other = cards.find(item => item.name === 'Second device');
+  assert.notEqual(first.targetKey, other.targetKey);
+  const input = { requestId, publicationId: card.publicationId, purpose: 'A private task' };
+  const prepare = args => f.command({ action: 'prepare-device-call', scope, input: { ...input, ...args } });
+  await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await prepare({ targetKey: first.targetKey })).peerDevice, peerDevice);
+  await assert.rejects(prepare({ targetKey: other.targetKey }), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await prepare({ requestId: 'verified-request-ID-002', targetKey: other.targetKey })).peerDevice, second);
+  const entries = await f.command({ action: 'device-conversations' });
+  assert.deepEqual(new Map(entries.map(row => [row.name, row.targetKey])), new Map(cards.map(card => [card.name, card.targetKey])));
+  const { outgoing } = await f.command({ action: 'device-view', scope });
+  assert.deepEqual(outgoing.map(item => item.targetKey), [first.targetKey, other.targetKey]);
+  const focused = await f.command({ action: 'device-view', scope, targetKey: other.targetKey });
+  assert.deepEqual(focused.cards, [other]);
+  assert.deepEqual(focused.outgoing, [outgoing[1]]);
 });
 
 test('a withdrawn publication returns a body-free refusal only to the original device', async t => {

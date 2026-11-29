@@ -5,7 +5,7 @@ import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
-import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
+import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
   FederatedArtifactDraft, FederatedFriendScope, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
@@ -26,12 +26,12 @@ export type FederatedAgentCommand =
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" }
+    { action: "candidates" | "requests" | "device-conversations" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
-    | { action: "device-view"; scope: FederatedFriendScope }
-    | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; purpose: string } }
+    | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string }
+    | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
     | { action: "device-artifact-review"; scope: FederatedFriendScope; draftId: string; version: number; decision: "save" | "dismiss" }
     | { action: "grant"; grantId: string }
@@ -48,6 +48,7 @@ export type FederatedReply = {
   "apply-invitation-directory": FederatedAgentDirectorySnapshot;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
   "device-artifact-review": FederatedArtifactDraft;
+  "device-conversations": FederatedAgentConversation[];
 };
 
 export class FederatedAgentBridgeError extends Error {

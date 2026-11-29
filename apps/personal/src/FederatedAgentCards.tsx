@@ -1,5 +1,5 @@
 import { Avatar } from "./ContactAvatar";
-import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection } from "./federated-agent-contract";
+import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedRemoteAgentCard } from "./federated-agent-contract";
 
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
@@ -11,13 +11,13 @@ function CardIdentity({ agent }: { agent: FederatedAgentCard | FederatedAgentCan
   </span>;
 }
 
-export function FederatedAgentCards({ cards, onCall }: { cards: readonly FederatedAgentCard[]; onCall?(card: FederatedAgentCard): void }) {
+export function FederatedAgentCards({ cards, onCall }: { cards: readonly FederatedRemoteAgentCard[]; onCall?(card: FederatedRemoteAgentCard): void }) {
   return <section className="friends-list" aria-label="好友展示的 Agent" data-testid="federated-agent-cards">
-    {cards.length ? cards.map(card => <article className="friends-card" key={card.publicationId} data-testid="federated-agent-card">
+    {cards.length ? cards.map(card => <article className="friends-card" key={card.targetKey} data-testid="federated-agent-card">
       <CardIdentity agent={card} />
       {card.skills.length > 0 && <small>已公开技能 · {card.skills.join("、")}</small>}
       {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
-        onClick={() => onCall(card)}>发起调用</button>}
+        onClick={() => onCall(card)}>打开对话</button>}
     </article>) : <small>这位好友未展示 Agent。</small>}
   </section>;
 }

@@ -59,7 +59,8 @@ const requestView = record => ({ id: record.id, version: record.version, state: 
   purpose: record.request.purpose, grantId: record.grantId, updatedAt: record.updatedAt, expiresAt: record.expiresAt });
 const grantView = grant => ({ id: grant.id, version: grant.version, status: grant.status, duration: grant.duration, expiresAt: grant.expiresAt,
   usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length });
-const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, agentName: call.agentName, purpose: call.purpose,
+const targetKey = (publicationId, device) => digest(canonical([publicationId, device.deviceId, device.curveKey, device.edKey]));
+const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, targetKey: targetKey(call.publicationId, call.device), agentName: call.agentName, purpose: call.purpose,
   createdAt: call.createdAt, sentAt: call.sentAt, state: call.receipt?.state ?? (time - call.createdAt >= 86_400_000 ? 'expired' : null),
   ...(call.receipt?.result ? { result: call.receipt.result } : {}) });
 
@@ -282,6 +283,27 @@ export class FederatedAgentUtility {
       .flatMap(({ device, directory }) => directory.cards.map(card => ({ device, card })));
   }
 
+  #deviceConversations(owner) {
+    const channels = new Map([...this.#lease().channels.values()].filter(channel => channel.state === 'verified')
+      .map(channel => [peerScopeKey(owner, channel), channel]));
+    const cards = new Map();
+    const conversations = new Map();
+    for (const call of this.store.list(outgoingCalls)) {
+      const channel = channels.get(call.scopeKey);
+      if (!channel) continue;
+      const target = targetKey(call.publicationId, call.device);
+      const key = `${call.scopeKey}:${target}`;
+      if (conversations.has(key)) continue;
+      if (!cards.has(call.scopeKey)) {
+        cards.set(call.scopeKey, new Map(this.#deviceCards(channel, call.scopeKey).map(({ card, device }) => [targetKey(card.publicationId, device), card])));
+      }
+      const card = cards.get(call.scopeKey).get(target);
+      conversations.set(key, { roomId: channel.roomId, publicationId: call.publicationId, targetKey: target, name: card?.name ?? call.agentName,
+        avatar: card?.avatar ?? null, updatedAt: call.createdAt });
+    }
+    return [...conversations.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 200);
+  }
+
   #matchesDeviceRequest(owner, scope, channel, record) {
     const access = record?.scope;
     return access?.ownerMxid === owner.ownerMxid && access.roomId === scope.roomId && access.callerMxid === scope.peerMxid &&
@@ -294,29 +316,37 @@ export class FederatedAgentUtility {
       .slice(0, 100).map(record => requestView(this.host.permissions.getRequest(record.id)));
   }
 
-  #deviceView(owner, scope) {
+  #deviceView(owner, scope, selectedTarget) {
     const { channel, scopeKey } = this.#deviceScope(owner, scope);
+    const cards = this.#deviceCards(channel, scopeKey).map(({ card, device }) => ({ ...card, targetKey: targetKey(card.publicationId, device) }));
+    const outgoing = this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey &&
+      (!selectedTarget || targetKey(call.publicationId, call.device) === selectedTarget)).slice(0, 100)
+      .map(call => outgoingView(call, this.clock())).reverse();
+    if (selectedTarget) return { ready: true, cards: cards.filter(card => card.targetKey === selectedTarget), outgoing,
+      candidates: [], shared: null, requests: [], grants: [], artifacts: [] };
     const requests = this.#deviceRequests(owner, scope, channel);
     const grantIds = [...new Set(requests.flatMap(request => request.grantId ? [request.grantId] : []))];
     const grants = grantIds.map(id => grantView(this.host.permissions.getGrant(id))).filter(grant => grant.status === 'active');
-    const cards = this.#deviceCards(channel, scopeKey).map(({ card }) => card);
     const artifacts = this.host.artifactDrafts?.list(key => this.#matchesDeviceRequest(owner, scope, channel, this.store.get('agent_call_request', key))) ?? [];
-    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), requests, grants, artifacts,
-      outgoing: this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey).slice(0, 100).map(call => outgoingView(call, this.clock())).reverse() };
+    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), requests, grants, artifacts, outgoing };
   }
 
   #prepareCall(owner, scope, input) {
-    if (!localRequestId(input?.requestId) || !token(input?.publicationId) || !purposeText(input?.purpose)) throw invalid();
+    if (!localRequestId(input?.requestId) || !token(input?.publicationId) || !purposeText(input?.purpose) ||
+        (input.targetKey !== undefined && (typeof input.targetKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.targetKey)))) throw invalid();
     const { channel, scopeKey } = this.#deviceScope(owner, scope);
     const id = digest(canonical([scopeKey, input.requestId]));
     let call = this.store.get(outgoingCalls, id);
     if (!call) {
-      const target = this.#deviceCards(channel, scopeKey).find(({ card }) => card.publicationId === input.publicationId);
+      const matches = this.#deviceCards(channel, scopeKey).filter(({ card, device }) => card.publicationId === input.publicationId &&
+        (input.targetKey === undefined || input.targetKey === targetKey(card.publicationId, device)));
+      const target = matches.length === 1 ? matches[0] : null;
       if (!target || target.card.availability !== 'ready') throw changed();
       call = { id, scopeKey, attempt: 1, device: target.device, agentName: target.card.name, publicationId: input.publicationId, requestId: input.requestId,
         purpose: input.purpose, createdAt: this.clock(), sentAt: null };
       this.store.put(outgoingCalls, call);
-    } else if (call.publicationId !== input.publicationId || call.purpose !== input.purpose) throw changed();
+    } else if (call.publicationId !== input.publicationId || call.purpose !== input.purpose ||
+        (input.targetKey !== undefined && input.targetKey !== targetKey(call.publicationId, call.device))) throw changed();
     if (call.receipt || (call.sentAt !== null && this.clock() - call.sentAt < 30_000)) return null;
     const current = this.#deviceCards(channel, scopeKey).some(({ device, card }) => canonical(device) === canonical(call.device) &&
       card.publicationId === call.publicationId && card.availability === 'ready');
@@ -359,7 +389,8 @@ export class FederatedAgentUtility {
     }
     const owner = this.#owner(command.owner);
     const { ownerMxid } = owner;
-    if (action === 'device-view') return this.#deviceView(owner, command.scope);
+    if (action === 'device-conversations') return this.#deviceConversations(owner);
+    if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey);
     if (action === 'prepare-device-call') return this.#prepareCall(owner, command.scope, command.input);
     if (action === 'device-call-sent') return this.#markCallSent(owner, command.scope, command.requestId);
     if (action === 'device-artifact-review') {

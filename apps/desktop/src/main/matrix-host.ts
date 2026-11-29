@@ -388,12 +388,14 @@ export class MatrixHost {
     }
     const owner = proof.owner, epoch = this.authorityEpoch, directoryEpoch = this.directoryEpoch;
     const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
-    const view = await this.agentAction({ action: "device-view", owner, scope });
+    const targetKey = "targetKey" in command ? command.targetKey : undefined;
+    const view = await this.agentAction({ action: "device-view", owner, scope, targetKey });
     if (epoch !== this.authorityEpoch) {
       if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
       throw new Error("好友或设备状态已变化，请刷新再试");
     }
     if (command.action === "agent-view") {
+      if (targetKey) return { ...snapshot, agents: view };
       const proposedShare = shareDraft?.peerMxid === scope.peerMxid && shareDraft.receiptId !== edge.channelGeneration
         ? shareDraft.selections.flatMap(({ agentId, skillIds, visibilityVersion }) => {
             const candidate = view.candidates.find(item => item.agentId === agentId && item.visibilityVersion === visibilityVersion);
@@ -412,8 +414,8 @@ export class MatrixHost {
         break;
       }
       case "agent-call": {
-        const { requestId, publicationId, purpose } = command;
-        const delivery = await this.agentAction({ action: "prepare-device-call", owner, scope, input: { requestId, publicationId, purpose } });
+        const { requestId, publicationId, targetKey, purpose } = command;
+        const delivery = await this.agentAction({ action: "prepare-device-call", owner, scope, input: { requestId, publicationId, targetKey, purpose } });
         if (delivery) {
           await this.publishDevicePacket(delivery);
           await this.agentAction({ action: "device-call-sent", owner, scope, requestId });
@@ -435,7 +437,7 @@ export class MatrixHost {
         await this.agentAction({ action: "device-artifact-review", owner, scope, draftId: command.draftId, version: command.version, decision: command.decision });
         break;
     }
-    const updated = await this.agentAction({ action: "device-view", owner, scope });
+    const updated = await this.agentAction({ action: "device-view", owner, scope, targetKey });
     return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };
   }
 
@@ -482,7 +484,14 @@ export class MatrixHost {
           throw error;
         }
       }
-      return (await this.send(command)).snapshot;
+      const { snapshot } = await this.send(command);
+      if (command.action !== "status") return snapshot;
+      const proof = this.agentAuthority, epoch = this.authorityEpoch;
+      if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
+        return { ...snapshot, agentConversations: [] };
+      }
+      const rows = await this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []);
+      return { ...snapshot, agentConversations: epoch === this.authorityEpoch ? rows : [] };
     });
     this.operations = result.then(() => {}, () => {});
     return result;

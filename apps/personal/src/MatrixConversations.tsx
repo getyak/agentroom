@@ -3,8 +3,9 @@ import { ArrowLeft, ChevronRight, LockKeyhole, UserRound, Users } from "lucide-r
 import type { MatrixCommand, MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents } from "./MatrixAgents";
+import { Avatar } from "./ContactAvatar";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
-import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentSelection } from "./federated-agent-contract";
+import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedRemoteAgentCard } from "./federated-agent-contract";
 import type { Contact } from "./types";
 import "./friends.css";
 
@@ -12,10 +13,13 @@ export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
 
 export function useMatrix(bridge?: PersonalDesktopBridge) {
   const [snapshot, setSnapshot] = useState<MatrixSnapshot>();
+  const [agentInbox, setAgentInbox] = useState<{ mxid: string; rows: FederatedAgentConversation[] }>();
   const act = useCallback(async (command: MatrixCommand) => {
     if (!bridge?.matrix) throw new Error("此设备没有 Matrix 连接");
     const result = await bridge.matrix(command);
     setSnapshot(result);
+    if (!result.account) setAgentInbox(undefined);
+    else if (result.agentConversations) setAgentInbox({ mxid: result.account.mxid, rows: result.agentConversations });
     return result;
   }, [bridge]);
   useEffect(() => {
@@ -26,7 +30,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     refresh();
     return bridge.onMatrixChanged?.(refresh);
   }, [act, bridge]);
-  return { enabled: Boolean(bridge?.matrix), snapshot, act };
+  return { enabled: Boolean(bridge?.matrix), snapshot, act, agentConversations: agentInbox && agentInbox.mxid === snapshot?.account?.mxid ? agentInbox.rows : [] };
 }
 
 export function MatrixRoomRow({ room, selected, onOpen }: { room: MatrixRoomSummary; selected?: boolean; onOpen(): void }) {
@@ -34,6 +38,17 @@ export function MatrixRoomRow({ room, selected, onOpen }: { room: MatrixRoomSumm
     <span className="im-avatar im-avatar-group" aria-hidden="true">{room.kind === "group" ? <Users size={20} /> : <UserRound size={20} />}</span>
     <span className="im-row-copy"><strong>{room.title}</strong><small>{room.peerMxid || (room.kind === "group" ? "Matrix 群聊" : "Matrix 私聊")}</small></span>
     <LockKeyhole size={14} className="im-muted" aria-label="端到端加密" />
+    <ChevronRight size={16} className="im-muted" aria-hidden="true" />
+  </button>;
+}
+
+export function MatrixAgentRow({ conversation, peer, selected, onOpen }: {
+  conversation: FederatedAgentConversation; peer?: string; selected: boolean; onOpen(): void;
+}) {
+  const { name, publicationId, avatar } = conversation;
+  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} data-testid="matrix-agent-chat-row" onClick={onOpen}>
+    <Avatar contact={{ id: publicationId, kind: "agent", name, color: avatar?.palette ?? "teal", avatar }} size="small" />
+    <span className="im-row-copy"><strong>{name}</strong><small>{peer || "好友的 Agent"}</small></span>
     <ChevronRight size={16} className="im-muted" aria-hidden="true" />
   </button>;
 }
@@ -159,8 +174,9 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   </div>;
 }
 
-export function MatrixChat({ roomId, room, mxid, act, onBack, bridge }: {
-  roomId: string; room?: MatrixRoomSummary; mxid?: string; act: MatrixAction; onBack(): void; bridge?: PersonalDesktopBridge;
+export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, bridge }: {
+  roomId: string; room?: MatrixRoomSummary; mxid?: string; act: MatrixAction; onBack(): void;
+  onOpenAgent(card: FederatedRemoteAgentCard): void; bridge?: PersonalDesktopBridge;
 }) {
   const [messages, setMessages] = useState<MatrixMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -230,7 +246,7 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, bridge }: {
             onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
         </details>}
     </div>}
-    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} />}
+    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onOpenAgent={onOpenAgent} />}
     <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
         <small>{message.sender}</small>

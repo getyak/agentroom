@@ -102,6 +102,9 @@ async function desktop(label, callback, evaluationId = '') {
       console.error('Matrix desktop fixture', label, JSON.stringify({
         state: status?.state,
         rooms: status?.rooms.map(({ kind, membership, accepted, peerMembership }) => ({ kind, membership, accepted, peerMembership })),
+        accountVisible: await page.getByTestId('matrix-account').isVisible().catch(() => false),
+        friendRows: await page.getByTestId('matrix-room-row').count().catch(() => 0),
+        chatVisible: await page.getByTestId('matrix-timeline').isVisible().catch(() => false),
       }));
       throw error;
     }
@@ -138,7 +141,14 @@ async function exercise(stage, { a, b, evaluationId }) {
   else if (stage === 'bob-register') await desktop(label, async page => {
     await matrixAccount(page, b.mxid, b);
     await page.getByTestId('matrix-invitation').filter({ hasText: a.mxid }).getByTestId('matrix-accept').click({ timeout: 30_000 });
-    await page.getByTestId('matrix-composer').fill('Federated encrypted reply from Bob', { timeout: 30_000 });
+    const composer = page.getByTestId('matrix-composer');
+    const acceptedFriend = page.getByTestId('matrix-account').getByTestId('matrix-room-row').filter({ hasText: a.mxid });
+    await composer.or(acceptedFriend).first().waitFor({ timeout: 40_000 });
+    if (await acceptedFriend.isVisible() && !await composer.isVisible()) {
+      try { await acceptedFriend.click({ timeout: 5000 }); }
+      catch (error) { if (!await composer.isVisible()) throw error; }
+    }
+    await composer.fill('Federated encrypted reply from Bob', { timeout: 30_000 });
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');
   }, evaluationId);
@@ -154,6 +164,13 @@ async function exercise(stage, { a, b, evaluationId }) {
     await matrixAccount(page, b.mxid);
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: a.mxid }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
+    const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: a.mxid });
+    await page.getByTestId('im-filter-toggle').click();
+    await page.getByTestId('im-filter-agent').click();
+    await friendRow.waitFor({ state: 'hidden' });
+    await page.getByTestId('im-filter-toggle').click();
+    await page.getByTestId('im-filter-human').click();
+    await friendRow.waitFor({ state: 'visible' });
   }, evaluationId);
   else throw new Error('Unknown desktop Eval step');
   console.log(`${stage} passed on ${hostname()}`);

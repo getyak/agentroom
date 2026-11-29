@@ -16,11 +16,15 @@ export type FederatedAgentCard = FederatedAgentSummary & {
   publicationVersion: number;
   skills: string[];
 };
+export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string };
 
 export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[] };
 export type FederatedAgentSelection = { agentId: string; skillIds: string[] };
 export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
 export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
+export type FederatedAgentConversation = {
+  roomId: string; publicationId: string; targetKey: string; name: string; avatar: AgentAvatar | null; updatedAt: number;
+};
 export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
 export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
@@ -33,7 +37,7 @@ export type FederatedOwnerGrant = {
   expiresAt: string | null; usesRemaining: number; costUnitsRemaining: number; activeCount: number;
 };
 export type FederatedOutgoingCall = {
-  id: string; publicationId: string; agentName: string; purpose: string; createdAt: number;
+  id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
   sentAt: number | null; state: AgentCallState | null; result?: string;
 };
 export type FederatedArtifactDraft = {
@@ -41,7 +45,7 @@ export type FederatedArtifactDraft = {
   files: { path: string; text?: string }[]; artifactId?: string;
 };
 export type FederatedRoomAgents = {
-  ready: boolean; cards: FederatedAgentCard[]; candidates: FederatedAgentCandidate[];
+  ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
   artifacts: FederatedArtifactDraft[];

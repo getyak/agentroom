@@ -101,6 +101,11 @@ function readAgentSelections(value: unknown): FederatedAgentSelection[] {
   });
 }
 
+function readAgentTargetKey(value: unknown): string {
+  if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("请重新选择 Agent 来源设备");
+  return value;
+}
+
 function readInvitationSelections(value: unknown): FederatedInvitationSelection[] {
   if (!Array.isArray(value) || value.length > 30) throw new Error("无效的 Agent 展示选项");
   return value.map((entry: unknown) => {
@@ -145,17 +150,17 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys("roomId", "mxid");
       return { action, roomId: readRoomId(raw.roomId), mxid: readMxid(raw.mxid) };
     case "agent-view":
-      checkKeys("roomId");
-      return { action, roomId: readRoomId(raw.roomId) };
+      checkKeys("roomId", "targetKey");
+      return { action, roomId: readRoomId(raw.roomId), ...(raw.targetKey === undefined ? {} : { targetKey: readAgentTargetKey(raw.targetKey) }) };
     case "agent-share": {
       checkKeys("roomId", "expectedVersion", "selections");
       return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections: readAgentSelections(raw.selections) };
     }
     case "agent-call": {
-      checkKeys("roomId", "requestId", "publicationId", "purpose");
+      checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose");
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
-      return { action, roomId: readRoomId(raw.roomId), requestId, publicationId: agentIdentifier(raw.publicationId), purpose };
+      return { action, roomId: readRoomId(raw.roomId), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
     }
     case "agent-decide": {
       checkKeys("roomId", "requestKey", "version", "decision");
