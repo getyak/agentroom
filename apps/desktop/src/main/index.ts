@@ -363,9 +363,14 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
-  ipcMain.handle(MATRIX_IPC.action, (event, input: unknown) => {
+  ipcMain.handle(MATRIX_IPC.action, async (event, input: unknown) => {
     if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
-    return matrixHost.request(input, BrowserWindow.fromWebContents(event.sender) ?? undefined);
+    const action = (input as { action?: unknown } | null)?.action;
+    if (action !== "keys-import" && action !== "keys-export") return matrixHost.request(input);
+    if (quitting) throw new Error("forbidden");
+    nativeOperations++;
+    try { return await matrixHost.request(input, BrowserWindow.fromWebContents(event.sender) ?? undefined); }
+    finally { nativeOperations--; }
   });
   ipcMain.handle(PERSONAL_IPC.chooseProject, async event => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");

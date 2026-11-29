@@ -6,7 +6,7 @@
 
 homeserver 允许直接注册或提供单步骤 `m.login.dummy` 时，可以在该入口创建账号。需要验证码、条款确认或其他注册步骤的 homeserver 提供自己的注册流程，完成后使用已有账号登录。
 
-「联系人 → Matrix 好友 → 恢复加密历史」可从旧设备导出带密码的 Matrix 房间密钥文件，再在新设备登录同一账号并导入。导出只包含旧设备持有的房间密钥，消息仍由当前账号从 homeserver 同步。导入不会授予房间成员资格，也不会改变设备核验和 Agent 调用权限。保存时使用新的文件名，可保留前一份备份。 [Matrix 房间密钥文件格式](https://spec.matrix.org/latest/client-server-api/#key-exports)
+「联系人 → Matrix 好友 → 恢复加密历史」可从旧设备导出带密码的 Matrix 房间密钥文件，再在新设备登录同一账号并导入。导出只包含旧设备持有的房间密钥，消息仍由当前账号从 homeserver 同步。导入不会授予房间成员资格，也不会改变设备核验和 Agent 调用权限。若账号已启用加密密钥备份，SDK 可按现有备份设置同步导入的密钥。保存时使用新的文件名，可保留前一份备份。 [Matrix 房间密钥文件格式](https://spec.matrix.org/latest/client-server-api/#key-exports)
 
 新房间启用 `m.megolm.v1.aes-sha2`、邀请制和 `joined` 历史范围。好友房用 `com.agentstudio.contact.v1` 记录双人用途。入房后校验双方和邀请，接收者的加密确认绑定两位成员的加入事件和本次邀请。接收者确认完成前，房间显示等待状态。持久回执指针只定位待核验的原加密事件。
 

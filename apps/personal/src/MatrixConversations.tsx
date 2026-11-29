@@ -88,7 +88,7 @@ function MatrixKeyFiles({ act, disabled }: { act: MatrixAction; disabled: boolea
           <option value="keys-import">导入到这台设备</option>
         </select>
       </label>
-      <small>{exporting ? "把本机的房间密钥保存为加密文件。请妥善保管文件和密码。" : "使用已有的 Matrix 密钥文件和导出时设置的密码。"}</small>
+      <small>{exporting ? "把本机的房间密钥保存为加密文件。请妥善保管文件和密码。" : "使用此账号的密钥文件和导出密码。已启用服务器密钥备份时，导入的密钥也可加入该备份。"}</small>
       <label className="friends-field">密钥文件密码
         <input type="password" autoComplete="off" data-testid="matrix-keys-password" value={passphrase} required
           onChange={event => setPassphrase(event.target.value)} minLength={exporting ? 12 : undefined} disabled={pending || disabled} />
