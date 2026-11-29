@@ -2,10 +2,10 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, ChevronRight, LockKeyhole, UserRound, Users } from "lucide-react";
 import type { MatrixCommand, MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
-import { MatrixAgents } from "./MatrixAgents";
+import { MatrixAgents, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
-import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedRemoteAgentCard } from "./federated-agent-contract";
+import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection } from "./federated-agent-contract";
 import type { Contact } from "./types";
 import "./friends.css";
 
@@ -245,13 +245,14 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   </div>;
 }
 
-export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, bridge }: {
+export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpenRoom, bridge }: {
   roomId: string; room?: MatrixRoomSummary; mxid?: string; act: MatrixAction; onBack(): void;
-  onOpenAgent(card: FederatedRemoteAgentCard): void; bridge?: PersonalDesktopBridge;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; bridge?: PersonalDesktopBridge;
 }) {
   const [messages, setMessages] = useState<MatrixMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState(false);
+  const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
   const [error, setError] = useState("");
   const attempt = useRef<{ text: string; transactionId: string } | undefined>(undefined);
   const timeline = useRef<HTMLDivElement>(null);
@@ -292,6 +293,9 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, bridg
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
       <span className="im-header-copy"><strong>{room?.title || "正在同步会话"}</strong><small>{room?.peerMxid || (room?.encrypted ? "端到端加密" : "Matrix")}</small></span>
+      {canSend && room?.kind === "group" && <div className="im-header-actions">
+        <button className="im-text-button" type="button" aria-haspopup="dialog" data-testid="matrix-group-agent-open" onClick={() => setGroupAgentsOpen(true)}>群 Agent</button>
+      </div>}
     </header>
     {canSend && room?.kind === "contact" && <div className="friends-panel matrix-verification" data-testid="matrix-verification">
       {verification?.phase === "verified" ? <small>加密身份已验证</small> :
@@ -317,7 +321,10 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, bridg
             onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
         </details>}
     </div>}
-    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onOpenAgent={onOpenAgent} />}
+    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge}
+      onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
+    {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
+      onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
     <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
         <small>{message.sender}</small>

@@ -49,6 +49,9 @@ test('group approval is per caller and join while receipts stay on the original 
   }
   const alice = await invoke('alice-call-000001', channel, peerDevice, aCard, '$alice-join');
   assert.equal(alice.roomId, groupRoomId);
+  assert.equal((await f.command({ action: 'device-view', scope })).requests.length, 0);
+  const ownerView = await f.command({ action: 'group-agent-view', roomId: groupRoomId });
+  assert.deepEqual(ownerView.reviews.map(({ channelRoomId, request }) => [channelRoomId, request.id]), [[roomId, alice.id]]);
   try {
     await allow(alice);
     await started.promise;
@@ -106,8 +109,16 @@ test('a requester pins the group membership and the selected source device on ou
   assert.equal(delivery.envelope.kind, 'group-call');
   assert.equal(delivery.envelope.roomId, roomId);
   assert.deepEqual(delivery.envelope.group, { roomId: groupRoomId, ownerJoinEventId: '$peer-join', requesterJoinEventId: '$local-join', enableEventId: '$enabled' });
-  assert.equal((await f.command({ action: 'device-view', scope })).outgoing[0].groupRoomId, groupRoomId);
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing.length, 0);
+  const groupChat = () => f.command({ action: 'device-view', scope, targetKey: card.targetKey, groupRoomId });
+  assert.equal((await groupChat()).outgoing[0].id, requestId);
+  assert.equal((await groupChat()).outgoing[0].canRetry, true);
+  const view = await f.command({ action: 'group-agent-view', roomId: groupRoomId });
+  assert.deepEqual(view.offers.map(({ card: offered, channelRoomId }) => [offered?.targetKey, channelRoomId]), [[card.targetKey, roomId]]);
+  assert.deepEqual(view.reviews, []);
+  assert.equal((await f.command({ action: 'device-conversations' }))[0].groupRoomId, groupRoomId);
   await publishProof({ ...group, members: { ...group.members, [owner.ownerMxid]: '$different-join' } });
+  assert.equal((await groupChat()).outgoing[0].canRetry, false);
   await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
   const next = await f.command({ action: 'prepare-device-call', scope, input: { ...input, requestId: 'verified-request-ID-002' } });
   assert.equal(next.envelope.group.requesterJoinEventId, '$different-join');

@@ -21,7 +21,7 @@ export function readEnabledGroupAgent(event: { id?: string; sender?: string; sta
 }
 
 export type FederatedGroupAuthority = { roomId: string } & (
-  { state: "verified"; members: Record<string, string | null>; agents: FederatedGroupAgent[] }
+  { state: "verified"; members: Record<string, string | null>; agents: FederatedGroupAgent[]; canManage?: boolean }
   | { state: "closed" | "paused" }
 );
 

@@ -6,7 +6,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
+  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -30,13 +30,14 @@ export type FederatedAgentCommand =
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
-    | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string }
+    | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string; groupRoomId?: string }
+    | { action: "group-agent-view"; roomId: string }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
     | { action: "prepare-device-identity"; scope: FederatedFriendScope; input: { targetKey: string; proposal: AgentIdentityProposalInput } }
     | { action: "device-identity-sent"; scope: FederatedFriendScope; proposalId: string }
     | { action: "device-identity-review"; scope: FederatedFriendScope; proposalId: string; version: number; choice: "approve" | "reject" }
-    | { action: "device-artifact-review"; scope: FederatedFriendScope; draftId: string; version: number; decision: "save" | "dismiss" }
+    | { action: "device-artifact-review"; scope: FederatedFriendScope; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" }
     | { action: "grant"; grantId: string }
     | { action: "decide"; requestKey: string; decision: FederatedDecision }
     | { action: "revoke"; grantId: string; version: number }
@@ -48,6 +49,7 @@ export type FederatedReply = {
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
   "receive-device": FederatedOwnerRequest | { accepted: true }; "device-view": FederatedRoomAgents;
+  "group-agent-view": FederatedGroupAgents;
   "apply-invitation-directory": FederatedAgentDirectorySnapshot;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
   "prepare-device-identity": AgentDeviceSend | null; "device-identity-sent": { accepted: true };

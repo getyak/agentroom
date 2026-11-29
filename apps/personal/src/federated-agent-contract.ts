@@ -31,7 +31,7 @@ export type FederatedAgentSelection = { agentId: string; skillIds: string[]; ide
 export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
 export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
 export type FederatedAgentConversation = {
-  roomId: string; publicationId: string; targetKey: string; name: string; avatar: AgentAvatar | null; updatedAt: number;
+  roomId: string; groupRoomId?: string; publicationId: string; targetKey: string; name: string; avatar: AgentAvatar | null; updatedAt: number;
 };
 export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
@@ -47,7 +47,7 @@ export type FederatedOwnerGrant = {
 };
 export type FederatedOutgoingCall = {
   id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
-  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean;
 };
 export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;
@@ -61,6 +61,16 @@ export type FederatedRoomAgents = {
   identityRequests: AgentIdentityRequest[]; identityOutbox: AgentIdentityOutbox[];
   sharedSelections?: FederatedAgentSelection[];
   proposedShare?: FederatedAgentSelection[];
+};
+
+export type FederatedGroupAgents = {
+  ready: boolean;
+  canManage: boolean;
+  own: { agentId: string; name: string; enabled: boolean }[];
+  offers: { ownerMxid: string; agentId: string; channelRoomId?: string; card?: FederatedRemoteAgentCard }[];
+  reviews: { channelRoomId: string; agentName: string; request: FederatedOwnerRequest }[];
+  grants: { channelRoomId: string; agentName: string; requesterMxid: string; grant: FederatedOwnerGrant }[];
+  artifacts: { channelRoomId: string; draft: FederatedArtifactDraft }[];
 };
 
 export function defaultFederatedAgentSelections(candidates: readonly FederatedAgentCandidate[]): FederatedAgentSelection[] {

@@ -27,7 +27,7 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
@@ -75,6 +75,14 @@ function readRoomId(value: unknown): string {
   const id = field(value, "房间", 255);
   if (!/^![^\s/?#]+$/u.test(id)) throw new Error("无效的 Matrix 房间");
   return id;
+}
+
+function readAgentConversation(value: Record<string, unknown>) {
+  const roomId = readRoomId(value.roomId);
+  if (value.groupRoomId === undefined) return { roomId };
+  const groupRoomId = readRoomId(value.groupRoomId);
+  if (groupRoomId === roomId) throw new Error("请选择独立的群聊");
+  return { roomId, groupRoomId };
 }
 
 function verificationId(value: unknown): string {
@@ -166,13 +174,16 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "group-invite":
       checkKeys("roomId", "mxid");
       return { action, roomId: readRoomId(raw.roomId), mxid: readMxid(raw.mxid) };
+    case "group-agent-view":
+      checkKeys("roomId");
+      return { action, roomId: readRoomId(raw.roomId) };
     case "group-agent-set":
       checkKeys("roomId", "agentId", "enabled");
       if (typeof raw.enabled !== "boolean") throw new Error("请选择群内展示状态");
       return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), enabled: raw.enabled };
     case "agent-view":
-      checkKeys("roomId", "targetKey");
-      return { action, roomId: readRoomId(raw.roomId), ...(raw.targetKey === undefined ? {} : { targetKey: readAgentTargetKey(raw.targetKey) }) };
+      checkKeys("roomId", "targetKey", "groupRoomId");
+      return { action, ...readAgentConversation(raw), ...(raw.targetKey === undefined ? {} : { targetKey: readAgentTargetKey(raw.targetKey) }) };
     case "agent-share": {
       checkKeys("roomId", "expectedVersion", "selections");
       return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections: readAgentSelections(raw.selections) };
@@ -181,10 +192,7 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose", "groupRoomId");
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
-      const roomId = readRoomId(raw.roomId), groupRoomId = raw.groupRoomId === undefined ? undefined : readRoomId(raw.groupRoomId);
-      if (groupRoomId === roomId) throw new Error("请选择独立的群聊");
-      return { action, roomId, requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose,
-        ...(groupRoomId ? { groupRoomId } : {}) };
+      return { action, ...readAgentConversation(raw), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
     }
     case "agent-identity-propose": {
       checkKeys("roomId", "targetKey", "proposal");
@@ -198,18 +206,18 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, roomId: readRoomId(raw.roomId), proposalId: raw.proposalId, version: revision(raw.version, 1), choice: raw.choice };
     }
     case "agent-decide": {
-      checkKeys("roomId", "requestKey", "version", "decision");
+      checkKeys("roomId", "groupRoomId", "requestKey", "version", "decision");
       const { decision } = raw;
       if (decision !== "deny" && decision !== "once" && decision !== "day" && decision !== "week" && decision !== "month" && decision !== "long-lived") throw new Error("无效的 Agent 授权期限");
-      return { action, roomId: readRoomId(raw.roomId), requestKey: agentIdentifier(raw.requestKey), version: revision(raw.version, 1), decision };
+      return { action, ...readAgentConversation(raw), requestKey: agentIdentifier(raw.requestKey), version: revision(raw.version, 1), decision };
     }
     case "agent-revoke":
-      checkKeys("roomId", "grantId", "version");
-      return { action, roomId: readRoomId(raw.roomId), grantId: agentIdentifier(raw.grantId), version: revision(raw.version, 1) };
+      checkKeys("roomId", "groupRoomId", "grantId", "version");
+      return { action, ...readAgentConversation(raw), grantId: agentIdentifier(raw.grantId), version: revision(raw.version, 1) };
     case "agent-artifact-review": {
-      checkKeys("roomId", "draftId", "version", "decision");
+      checkKeys("roomId", "groupRoomId", "draftId", "version", "decision");
       if (raw.decision !== "save" && raw.decision !== "dismiss") throw new Error("无效的作品审核决定");
-      return { action, roomId: readRoomId(raw.roomId), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
+      return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
     }
     case "send": {
       checkKeys("roomId", "text", "transactionId");

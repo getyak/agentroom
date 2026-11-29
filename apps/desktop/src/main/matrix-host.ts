@@ -160,7 +160,7 @@ export class MatrixHost {
   private authorityChanged = (event: IpcMainEvent, kind: unknown) => {
     if (!this.trusted(event) || this.signingOut || (kind !== "rooms" && kind !== "owner")) return;
     this.authorityEpoch++;
-    if (this.agentAuthority?.owner && (kind === "owner" || this.agentAuthority.channels.length)) {
+    if (this.agentAuthority?.owner && (kind === "owner" || this.agentAuthority.channels.length || this.agentAuthority.groups?.length)) {
       void this.pauseAgentAuthority(kind === "owner").catch(() => {});
     }
     this.recheckAgentAuthority();
@@ -225,7 +225,7 @@ export class MatrixHost {
           this.onChanged();
           this.recheckAgentAuthority();
         }
-      } else if (this.agentAuthority?.channels.length) {
+      } else if (this.agentAuthority?.channels.length || this.agentAuthority?.groups?.length) {
         await this.pauseAgentAuthority();
       }
     } finally {
@@ -410,13 +410,14 @@ export class MatrixHost {
     const owner = proof.owner, epoch = this.authorityEpoch;
     const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
     const targetKey = "targetKey" in command ? command.targetKey : undefined;
-    const view = await this.agentAction({ action: "device-view", owner, scope, targetKey });
+    const groupRoomId = "groupRoomId" in command ? command.groupRoomId : undefined;
+    const view = await this.agentAction({ action: "device-view", owner, scope, targetKey, groupRoomId });
     if (epoch !== this.authorityEpoch) {
       if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
       throw new Error("好友或设备状态已变化，请刷新再试");
     }
     if (command.action === "agent-view") {
-      if (targetKey) return { ...snapshot, agents: view };
+      if (targetKey || groupRoomId) return { ...snapshot, agents: view };
       const proposedShare = shareDraft?.peerMxid === scope.peerMxid && shareDraft.receiptId !== edge.channelGeneration
         ? shareDraft.selections.flatMap(({ agentId, skillIds, visibilityVersion }) => {
             const candidate = view.candidates.find(item => item.agentId === agentId && item.visibilityVersion === visibilityVersion);
@@ -469,11 +470,23 @@ export class MatrixHost {
         await this.agentAction({ action: "revoke", owner, grantId: command.grantId, version: command.version });
         break;
       case "agent-artifact-review":
-        await this.agentAction({ action: "device-artifact-review", owner, scope, draftId: command.draftId, version: command.version, decision: command.decision });
+        await this.agentAction({ action: "device-artifact-review", owner, scope, groupRoomId, draftId: command.draftId, version: command.version, decision: command.decision });
         break;
     }
-    const updated = await this.agentAction({ action: "device-view", owner, scope, targetKey });
+    const updated = await this.agentAction({ action: "device-view", owner, scope, targetKey, groupRoomId });
     return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };
+  }
+
+  private async requestGroupAgents(roomId: string): Promise<MatrixSnapshot> {
+    const { snapshot } = await this.send({ action: "timeline", roomId });
+    const room = snapshot.rooms.find(entry => entry.id === roomId && entry.kind === "group" && entry.membership === "join" && entry.encrypted);
+    const proof = this.agentAuthority, epoch = this.authorityEpoch;
+    if (!room || !proof?.owner || proof.validUntil <= Date.now() || !this.agentAction || this.signingOut) {
+      this.recheckAgentAuthority();
+      return snapshot;
+    }
+    const groupAgents = await this.agentAction({ action: "group-agent-view", owner: proof.owner, roomId });
+    return epoch === this.authorityEpoch ? { ...snapshot, groupAgents } : snapshot;
   }
 
   private async transferKeys(command: KeyFileCommand, parent?: BrowserWindow): Promise<MatrixSnapshot> {
@@ -533,6 +546,7 @@ export class MatrixHost {
       }
       await this.ensure();
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
+      if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
       if (command.action === "group-agent-set" && command.enabled) {
         const proof = this.agentAuthority;
         if (!this.agentAction || !proof?.owner || proof.validUntil <= Date.now()) {

@@ -1,14 +1,14 @@
-import type { AgentCallDuration, AgentIdentityProposalInput, FederatedAgentConversation, FederatedAgentSelection, FederatedInvitationSelection, FederatedRoomAgents } from "./federated-agent-contract";
+import type { AgentCallDuration, AgentIdentityProposalInput, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents } from "./federated-agent-contract";
 
 export type MatrixAgentCommand =
-  | { action: "agent-view"; roomId: string; targetKey?: string }
+  | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
   | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
   | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
-  | { action: "agent-decide"; roomId: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
-  | { action: "agent-revoke"; roomId: string; grantId: string; version: number }
-  | { action: "agent-artifact-review"; roomId: string; draftId: string; version: number; decision: "save" | "dismiss" };
+  | { action: "agent-decide"; roomId: string; groupRoomId?: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
+  | { action: "agent-revoke"; roomId: string; groupRoomId?: string; grantId: string; version: number }
+  | { action: "agent-artifact-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" };
 
 export type MatrixCommand = MatrixAgentCommand
   | { action: "status" | "logout" }
@@ -19,6 +19,7 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
+  | { action: "group-agent-view"; roomId: string }
   | { action: "group-agent-set"; roomId: string; agentId: string; enabled: boolean }
   | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
   | { action: "reject" | "leave" | "friend-remove" | "timeline"; roomId: string }
@@ -68,6 +69,7 @@ export interface MatrixSnapshot {
   activeRoomId?: string;
   messages?: MatrixMessage[];
   agents?: FederatedRoomAgents;
+  groupAgents?: FederatedGroupAgents;
   agentConversations?: FederatedAgentConversation[];
   notice?: string;
 }

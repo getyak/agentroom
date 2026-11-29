@@ -47,3 +47,8 @@
 .matrix-agent-panel > summary { cursor: pointer; font-weight: 600; }
 .matrix-agent-panel[open] > summary { margin-bottom: 10px; }
 .matrix-agent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.matrix-group-agents { padding-block: 4px; }
+.matrix-group-agents .friends-row > span { min-width: 0; overflow-wrap: anywhere; }
+.matrix-group-agents .friends-row > .friends-button { flex-shrink: 0; }
+.matrix-group-agent-section { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--friends-border); }
+.matrix-group-agent-section > h3 { font-size: 0.9em; margin: 0; }

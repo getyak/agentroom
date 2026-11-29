@@ -176,10 +176,10 @@ async function restore(session: MatrixSessionRecord) {
       else if (users.some(tracked)) invalidateAuthority("rooms");
     });
     const changedRoom = (room: Room | undefined) => {
-      if (client === next && room && (contactParticipants(room) || room.currentState.getStateEvents(MATRIX_GROUP_AGENT).length)) invalidateAuthority("rooms");
+      if (client === next && room && (contactParticipants(room) || groupPolicyAllows(room) || room.currentState.getStateEvents(MATRIX_GROUP_AGENT).length)) invalidateAuthority("rooms");
     };
     next.on(RoomStateEvent.Events, (event, roomState) => {
-      if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption, MATRIX_GROUP_AGENT]
+      if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption, EventType.RoomPowerLevels, MATRIX_GROUP_AGENT]
         .some(type => type === event.getType())) changedRoom(next.getRoom(roomState.roomId) ?? undefined);
     });
     next.on(RoomEvent.MyMembership, changedRoom);
@@ -265,7 +265,7 @@ async function resolveMembership(active: MatrixClient, room: Room, member: Matri
 
 function groupAuthority(active: MatrixClient, room: Room, relevantMembers: Set<string>): FederatedGroupAuthority | undefined {
   const events = room.currentState.getStateEvents(MATRIX_GROUP_AGENT);
-  if (!events.length || contactParticipants(room)) return;
+  if (contactParticipants(room) || (!events.length && !groupPolicyAllows(room))) return;
   const roomId = room.roomId;
   if (room.getMyMembership() === KnownMembership.Leave || room.getMyMembership() === KnownMembership.Ban) return { roomId, state: "closed" };
   if (room.getMyMembership() !== KnownMembership.Join) return { roomId, state: "paused" };
@@ -276,11 +276,13 @@ function groupAuthority(active: MatrixClient, room: Room, relevantMembers: Set<s
     const enabled = readEnabledGroupAgent({ id: event.getId(), sender: event.getSender(), stateKey: event.getStateKey(), content: event.getContent() });
     return enabled ? [enabled] : [];
   });
-  const members = room.getJoinedMembers().filter(member => relevantMembers.has(member.userId));
+  const members = room.getJoinedMembers();
   if (members.length > 500 || agents.length > 100) return { roomId, state: "paused" };
-  return { roomId, state: "verified", agents, members: Object.fromEntries(members.map(member => {
+  const ownMxid = active.getUserId();
+  return { roomId, state: "verified", agents, canManage: Boolean(ownMxid && room.currentState.maySendStateEvent(MATRIX_GROUP_AGENT, ownMxid)),
+    members: Object.fromEntries(members.map(member => {
     const event = member.events.member;
-    if (!event?.getId()) return [member.userId, null];
+    if (!agents.length || !relevantMembers.has(member.userId) || !event?.getId()) return [member.userId, null];
     let lookup = groupJoins.get(event);
     if (!lookup || Date.now() >= lookup.retryAt) {
       const pending = { joinId: undefined as string | undefined, retryAt: Infinity };
