@@ -130,6 +130,35 @@ async function assertMessage(page, text) {
   await page.getByTestId('matrix-message').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
+async function checkInvitationSelection(page, invitation) {
+  const registered = await page.evaluate(async () => {
+    const bridge = window.agentStudioPersonal;
+    if (!bridge) throw new Error('Personal desktop bridge unavailable');
+    const found = await bridge.request({ method: 'GET', path: '/api/contacts' });
+    if (found.status !== 200) throw new Error('Could not discover local Agents');
+    const names = [];
+    for (const [backend, name] of [['codex', 'B1 Invite Eval'], ['pi', 'B2 Invite Eval']]) {
+      const base = found.body.contacts?.find(item => item.id === `agent_${backend}`);
+      if (base?.availability !== 'ready') throw new Error(`${backend} is unavailable on the source host`);
+      const reply = await bridge.request({ method: 'POST', path: '/api/contacts', body: {
+        clientId: crypto.randomUUID(), kind: 'agent', name, handle: `eval-invite-${backend}`, binding: { type: 'local', localAgentId: backend },
+      } });
+      if (reply.status !== 201) throw new Error(`Could not register ${backend} role`);
+      names.push(reply.body.name);
+    }
+    return names;
+  });
+  const selector = invitation.getByTestId('federated-agent-selector');
+  for (const name of registered) await selector.filter({ hasText: name }).waitFor({ timeout: 25_000 });
+  const choices = selector.getByTestId('federated-agent-select');
+  const count = await choices.count();
+  assert(count >= registered.length);
+  for (let index = 0; index < count; index++) assert(await choices.nth(index).isChecked(), 'An eligible Agent was not selected by default');
+  await choices.first().uncheck();
+  assert(!await choices.first().isChecked() && await choices.nth(1).isChecked(), 'Per-Agent choices were not independent');
+  console.log(`Owner invitation defaulted to ${count} selected Agents and allowed deselecting one`);
+}
+
 async function exercise(stage, { a, b, evaluationId }) {
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
   if (stage === 'alice-register') await desktop(label, async page => {
@@ -140,7 +169,9 @@ async function exercise(stage, { a, b, evaluationId }) {
   }, evaluationId);
   else if (stage === 'bob-register') await desktop(label, async page => {
     await matrixAccount(page, b.mxid, b);
-    await page.getByTestId('matrix-invitation').filter({ hasText: a.mxid }).getByTestId('matrix-accept').click({ timeout: 30_000 });
+    const invitation = page.getByTestId('matrix-invitation').filter({ hasText: a.mxid });
+    if (process.env.AGENTROOM_EVAL_NATIVE_SELECTION === '1') await checkInvitationSelection(page, invitation);
+    await invitation.getByTestId('matrix-accept').click({ timeout: 30_000 });
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply from Bob', { timeout: 40_000 });
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');

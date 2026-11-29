@@ -6,6 +6,8 @@
 
 `dev/federated-im-acceptance.mjs` 验证独立注册、跨服好友同意、加密消息和双方重启。脚本在执行主机启动两套原生 Synapse，并记录每个桌面步骤的实际主机名。设置 `AGENTROOM_EVAL_REMOTE_HOST` 和 `AGENTROOM_EVAL_REMOTE_RUNNER` 时，Alice 两步在 MacBook 执行，通过仅绑定回环地址的 SSH 转发连接独立 homeserver。MacBook 使用独立测试目录、相同的构建提交和用户当前登录的 Aqua 会话。远端入口可通过 `dev/federated-im-macos-client.sh` 启动配置为 `AGENTROOM_EVAL_CLIENT=1` 的 Node 客户端。临时密码经 stdin 和私有 FIFO 传递。
 
+B 端已经安装并登录 Codex 和 Pi 时，可设置 `AGENTROOM_EVAL_NATIVE_SELECTION=1`。脚本在隔离资料目录登记两个角色，验证好友申请默认勾选所有候选，并可单独取消某个角色。
+
 ## 已明确的场景
 
 | ID | 操作和通过条件 |
