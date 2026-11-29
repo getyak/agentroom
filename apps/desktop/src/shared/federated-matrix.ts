@@ -219,6 +219,7 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "verify-setup":
     case "reject":
     case "leave":
+    case "friend-remove":
     case "timeline":
       checkKeys("roomId");
       return { action, roomId: readRoomId(raw.roomId) };
@@ -242,4 +243,18 @@ export function contactAccepted(
 
 export function canSendMatrixText(room: Pick<MatrixRoomSummary, "kind" | "encrypted" | "membership" | "accepted">): boolean {
   return room.encrypted && room.membership === "join" && (room.kind !== "contact" || room.accepted === true);
+}
+
+export function organizeMatrixContactRooms(rooms: MatrixRoomSummary[]): MatrixRoomSummary[] {
+  const primary = new Map<string, string>();
+  for (const room of rooms) {
+    if (room.kind !== "contact" || !room.peerMxid || !canSendMatrixText(room)) continue;
+    const candidate = primary.get(room.peerMxid);
+    // Room IDs are stable on both homeservers. Activity and sync order are local.
+    if (!candidate || room.id < candidate) primary.set(room.peerMxid, room.id);
+  }
+  return rooms.map(room => {
+    const main = room.kind === "contact" && room.peerMxid ? primary.get(room.peerMxid) : undefined;
+    return main && main !== room.id ? { ...room, primaryContactRoomId: main } : room;
+  });
 }

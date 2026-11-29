@@ -18,7 +18,7 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
   | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
-  | { action: "reject" | "leave" | "timeline"; roomId: string }
+  | { action: "reject" | "leave" | "friend-remove" | "timeline"; roomId: string }
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
@@ -39,6 +39,9 @@ export interface MatrixRoomSummary {
   encrypted: boolean;
   accepted?: boolean;
   acceptancePending?: boolean;
+  primaryContactRoomId?: string;
+  contactRemovalPending?: boolean;
+  contactHistoryAvailable?: boolean;
   peerMxid?: string;
   peerMembership?: MatrixMembership;
   inviterMxid?: string;

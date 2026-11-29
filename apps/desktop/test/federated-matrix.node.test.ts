@@ -1,14 +1,32 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  canSendMatrixText, contactAccepted, readMatrixCommand, readMatrixHome,
+  canSendMatrixText, contactAccepted, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
+import type { MatrixRoomSummary } from "../../personal/src/matrix-contract";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
 const carol = "@carol:b.example";
 const roomId = "!contact";
+
+test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {
+  const base = { title: "Friend", kind: "contact", membership: "join", encrypted: true, accepted: true, peerMxid: bob } as const;
+  const first: MatrixRoomSummary = { ...base, id: "!a:alpha", updatedAt: 2 };
+  const other: MatrixRoomSummary = { ...base, id: "!z:beta", updatedAt: 4 };
+  const group: MatrixRoomSummary = { ...base, kind: "group", id: "!group:beta", updatedAt: 3 };
+  for (const peers of [[other, first, group], [first, other, group].map(room => ({ ...room, peerMxid: alice, updatedAt: 10 - room.updatedAt }))]) {
+    const rooms = organizeMatrixContactRooms(peers);
+    assert.deepEqual(rooms.map(room => room.id), peers.map(room => room.id));
+    assert.equal(rooms.find(room => room.id === other.id)?.primaryContactRoomId, first.id);
+    assert.equal(rooms.find(room => room.id === first.id)?.primaryContactRoomId, undefined);
+    assert.equal(rooms.find(room => room.id === group.id)?.primaryContactRoomId, undefined);
+  }
+  const pending = { ...first, membership: "invite", accepted: false } as const;
+  assert.deepEqual(organizeMatrixContactRooms([pending]), [pending]);
+  assert.equal(organizeMatrixContactRooms([pending, other])[0]?.primaryContactRoomId, other.id);
+});
 
 test("the Matrix bridge accepts only configured homeserver origins and fixed commands", () => {
   assert.equal(readMatrixHome(" https://a.example/ "), "https://a.example");

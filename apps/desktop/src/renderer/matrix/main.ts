@@ -8,7 +8,7 @@ import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../
 import type { FederatedRoomAuthority, MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
-  canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE,
+  canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE, organizeMatrixContactRooms,
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
@@ -64,12 +64,13 @@ const activeCommands = new Map<string, AbortController>();
 const directoryCommands = new Set<AbortController>();
 
 type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope };
+type ContactRemoval = { generation: string; retired: string[]; reopened: string[] };
 
 function knownInboxContact(entry: Pick<InboxEntry, "envelope" | "sender">) {
   const room = client?.getRoom(entry.envelope.roomId);
   if (!room) return;
   const peer = contactParticipants(room);
-  return Boolean(peer && contactPolicyAllows(room, peer) &&
+  return Boolean(peer && contactPolicyAllows(room, peer) && !contactRoomFenced(entry.sender, room.roomId) &&
     ((peer.initiator === account?.mxid && peer.recipient === entry.sender) || (peer.recipient === account?.mxid && peer.initiator === entry.sender)));
 }
 
@@ -320,8 +321,9 @@ function verifiedContactPeer(active: MatrixClient, roomId: string): string | und
   if (active !== client || !room || !own || room.getMyMembership() !== KnownMembership.Join ||
       room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm !== "m.megolm.v1.aes-sha2") return;
   const contact = contactParticipants(room);
-  if (!contact || (own !== contact.initiator && own !== contact.recipient) || !receiptFor(room, contact)) return;
-  return own === contact.initiator ? contact.recipient : contact.initiator;
+  if (!contact || (own !== contact.initiator && own !== contact.recipient)) return;
+  const peer = own === contact.initiator ? contact.recipient : contact.initiator;
+  if (!contactRoomFenced(peer, roomId) && receiptFor(room, contact)) return peer;
 }
 
 async function verifiedIdentity(cryptoApi: CryptoApi, mxid: string): Promise<string | undefined> {
@@ -358,7 +360,7 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
   if (!contact || (ownMxid !== contact.initiator && ownMxid !== contact.recipient)) return;
   const peerMxid = ownMxid === contact.initiator ? contact.recipient : contact.initiator;
   const edge = { roomId: room.roomId, peerMxid };
-  if (room.getMyMembership() === KnownMembership.Leave || room.getMember(peerMxid)?.membership === KnownMembership.Leave ||
+  if (contactRoomFenced(peerMxid, room.roomId) || room.getMyMembership() === KnownMembership.Leave || room.getMember(peerMxid)?.membership === KnownMembership.Leave ||
       room.getMember(peerMxid)?.membership === KnownMembership.Ban || !contactPolicyAllows(room, contact)) return { ...edge, state: "closed" };
   const accepted = () => verifiedContactPeer(active, room.roomId) === peerMxid ? receipts.get(room.roomId)?.getId() : undefined;
   const observedReceipt = accepted();
@@ -505,7 +507,13 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const peerMembership = peerState === KnownMembership.Join ? "join" : peerState === KnownMembership.Invite ? "invite" : peerState ? "leave" : undefined;
   const inviteReason = membership === "invite" ? room.getMember(own)?.events.member?.getContent().reason : undefined;
   const encrypted = room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2";
-  const accepted = Boolean(contact && encrypted && membership === "join" && receiptFor(room, participants));
+  const removal = peerMxid ? readContactRemoval(peerMxid) : undefined;
+  const fenced = removal && !removal.reopened.includes(room.roomId);
+  const removalPending = fenced && (membership === "join" || (membership === "invite" && removal.retired.includes(room.roomId)));
+  const accepted = Boolean(contact && !fenced && encrypted && membership === "join" && receiptFor(room, participants));
+  const contactHistoryAvailable = Boolean(contact && !removalPending && encrypted && membership === "join" && peerMembership === "leave" &&
+    room.getLiveTimeline().getEvents().some(event => event.getWireType() === EventType.RoomMessageEncrypted && !event.isRedacted() &&
+      (event.isDecryptionFailure() || (event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Text))));
   const draft = contact && own === participants.recipient && !accepted ? shareDraft(room.roomId) : undefined;
   return {
     id: room.roomId, membership, encrypted,
@@ -517,6 +525,8 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
     ...(typeof inviteReason === "string" ? { invitationNote: inviteReason.slice(0, 512) } : {}),
     ...(draft && draft.peerMxid === peerMxid ? { invitationAgentSelections: draft.selections } : {}),
     ...(contact ? { accepted } : {}),
+    ...(removalPending ? { contactRemovalPending: true } : {}),
+    ...(contactHistoryAvailable ? { contactHistoryAvailable: true } : {}),
     ...(accepted && peerMxid ? { verification: verification?.view(room.roomId, peerMxid) } : {}),
     ...(contact && own === participants.recipient && membership === "join" ? { acceptancePending: true } : {}),
     updatedAt: room.getLastActiveTimestamp(),
@@ -528,7 +538,7 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
     const view = roomSummary(room);
     return view ? [view] : [];
   }).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-  return { state, account, rooms, ...(roomId ? { activeRoomId: roomId } : {}),
+  return { state, account, rooms: organizeMatrixContactRooms(rooms), ...(roomId ? { activeRoomId: roomId } : {}),
     ...(roomId && messages ? { messages: timeline(roomId) } : {}) };
 }
 
@@ -557,6 +567,32 @@ function acceptanceKey(roomId: string) {
   return `${acceptancePrefix}${roomId}`;
 }
 
+function contactRemovalKey(peer: string) { return `${acceptancePrefix}removed.${encodeURIComponent(peer)}`; }
+
+function readContactRemoval(peer: string): ContactRemoval | undefined {
+  if (!acceptancePrefix) return;
+  const raw = localStorage.getItem(contactRemovalKey(peer));
+  if (!raw) return;
+  try {
+    const record = JSON.parse(raw) as ContactRemoval;
+    if (typeof record.generation === "string" && Array.isArray(record.retired) && Array.isArray(record.reopened)) return record;
+  } catch { /* An unreadable fence must still block old rooms. */ }
+  return { generation: "unreadable", retired: [], reopened: [] };
+}
+
+function contactRoomFenced(peer: string, roomId: string) {
+  const removal = readContactRemoval(peer);
+  return Boolean(removal && !removal.reopened.includes(roomId));
+}
+
+function openContactRoom(peer: string, roomId: string, generation: string | undefined, active: MatrixClient) {
+  const removal = readContactRemoval(peer);
+  if (client !== active || removal?.generation !== generation) throw new MatrixActionError("好友关系已变化，请重试");
+  if (removal && !removal.reopened.includes(roomId)) {
+    localStorage.setItem(contactRemovalKey(peer), JSON.stringify({ ...removal, reopened: [...removal.reopened, roomId] }));
+  }
+}
+
 function shareDraftKey(roomId: string) { return `${acceptancePrefix}agent-shares.${roomId}`; }
 
 function shareDraft(roomId: string): MatrixShareDraft | undefined {
@@ -572,7 +608,8 @@ function resumeAcceptances(active: MatrixClient) {
   for (const room of active.getRooms()) {
     if (room.getMyMembership() !== KnownMembership.Join || confirming.has(room.roomId)) continue;
     const participants = contactParticipants(room);
-    if (participants?.recipient !== account?.mxid || localStorage.getItem(acceptanceKey(room.roomId)) !== participants?.initiator) continue;
+    if (!participants || participants.recipient !== account?.mxid || contactRoomFenced(participants.initiator, room.roomId) ||
+        localStorage.getItem(acceptanceKey(room.roomId)) !== participants.initiator) continue;
     void confirmContact(active, room).catch(() => {});
   }
 }
@@ -583,20 +620,22 @@ function confirmContact(active: MatrixClient, room: Room): Promise<void> {
   const key = acceptanceKey(room.roomId);
   const operation = (async () => {
     const participants = contactParticipants(room);
-    if (!participants || participants.recipient !== account?.mxid || !roomSummary(room)?.encrypted ||
+    if (!participants || participants.recipient !== account?.mxid || contactRoomFenced(participants.initiator, room.roomId) || !roomSummary(room)?.encrypted ||
         !contactPolicyAllows(room, participants)) throw new MatrixActionError("好友邀请的来源或成员发生变化");
     const lookup = membershipLookup(room, participants);
     const membership = await lookup?.inFlight;
     if (!membership || client !== active || membershipLookup(room, participants) !== lookup ||
-        localStorage.getItem(key) !== participants.initiator || !contactPolicyAllows(room, participants)) {
+        localStorage.getItem(key) !== participants.initiator || contactRoomFenced(participants.initiator, room.roomId) || !contactPolicyAllows(room, participants)) {
       throw new MatrixActionError("等待核对好友邀请，可在同步后继续确认");
     }
     const transactionId = `agentroom-contact-${membership.recipientJoin.slice(1)}`;
     const receipt = await active.sendEvent(room.roomId, MATRIX_CONTACT_ACCEPT, { roomId: room.roomId, ...participants, membership }, transactionId);
     const wire = await active.fetchRoomEvent(room.roomId, receipt.event_id);
-    if (client !== active || membershipLookup(room, participants) !== lookup) throw new MatrixActionError("好友邀请的成员发生变化");
+    if (client !== active || contactRoomFenced(participants.initiator, room.roomId) || membershipLookup(room, participants) !== lookup)
+      throw new MatrixActionError("好友邀请的成员发生变化");
     const persisted = new MatrixEvent(wire);
     await active.decryptEventIfNeeded(persisted);
+    if (client !== active || contactRoomFenced(participants.initiator, room.roomId)) throw new MatrixActionError("好友关系已变化");
     if (persisted.getId() !== receipt.event_id || !matchesReceipt(persisted, room, participants, membership)) {
       throw new MatrixActionError("好友确认正在同步，请稍后继续");
     }
@@ -721,16 +760,19 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
   switch (command.action) {
     case "friend-request": {
       if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
-      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid &&
-        room.membership !== "leave" && room.peerMembership !== "leave");
+      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid && !room.primaryContactRoomId &&
+        !room.contactRemovalPending && room.membership !== "leave" && room.peerMembership !== "leave");
       if (existing) return { snapshot: snapshot(existing.id) };
-      const { room_id } = await client.createRoom({
+      const active = client;
+      const generation = readContactRemoval(command.mxid)?.generation;
+      const { room_id } = await active.createRoom({
         preset: Preset.PrivateChat, is_direct: true,
         creation_content: { type: MATRIX_CONTACT_TYPE, [recipientField]: command.mxid },
         initial_state: encryptionSettings,
         ...(command.note ? {} : { invite: [command.mxid] }),
       });
-      if (command.note) await client.invite(room_id, command.mxid, { reason: command.note });
+      if (command.note) await active.invite(room_id, command.mxid, { reason: command.note });
+      openContactRoom(command.mxid, room_id, generation, active);
       return { snapshot: snapshot(room_id) };
     }
     case "group-create": {
@@ -751,21 +793,24 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const active = client;
       const original = requireRoom(command.roomId);
       const before = roomSummary(original);
-      if (!before?.encrypted || before.membership === "leave") throw new MatrixActionError("此邀请目前无法验证为加密会话");
+      if (!before?.encrypted || before.membership === "leave" || before.contactRemovalPending) throw new MatrixActionError("此邀请目前无法验证为加密会话");
       if (before.membership === "join" && (before.kind !== "contact" || before.accepted)) break;
       const invited = contactParticipants(original);
       if (invited) {
         if (invited.recipient !== account.mxid) throw new MatrixActionError("此邀请属于另一位账号");
+        const generation = readContactRemoval(invited.initiator)?.generation;
         const previous = shareDraft(command.roomId);
         if (command.agentSelections && (!previous || command.agentSelectionsEdited)) {
           const member = original.getMember(account.mxid)?.events.member;
           const inviteEvent = before.membership === "invite" && member?.getSender() === invited.initiator && member.getContent().membership === KnownMembership.Invite
             ? member.getId() : before.membership === "join" ? (await membershipLookup(original, invited)?.inFlight)?.invitation : undefined;
-          if (client !== active || contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
+          if (client !== active || readContactRemoval(invited.initiator)?.generation !== generation ||
+              contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
           const draft: MatrixShareDraft = { roomId: command.roomId, peerMxid: invited.initiator, selections: command.agentSelections,
             ...(inviteEvent?.startsWith("$") ? { invitationId: inviteEvent } : {}) };
           localStorage.setItem(shareDraftKey(command.roomId), JSON.stringify(draft));
         }
+        openContactRoom(invited.initiator, command.roomId, generation, active);
         localStorage.setItem(acceptanceKey(command.roomId), invited.initiator);
       }
       if (before.membership === "invite") await active.joinRoom(command.roomId);
@@ -780,6 +825,36 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       localStorage.removeItem(shareDraftKey(command.roomId));
       await client.leave(command.roomId);
       break;
+    case "friend-remove": {
+      const active = client;
+      const visibleRooms = snapshot().rooms;
+      const contact = visibleRooms.find(room => room.id === command.roomId);
+      if (contact?.kind !== "contact" || !contact.peerMxid ||
+          !(contact.contactRemovalPending || (contact.accepted && !contact.primaryContactRoomId))) throw new MatrixActionError("请从好友列表移除联系人");
+      const related = visibleRooms.filter(room => room.kind === "contact" && room.peerMxid === contact.peerMxid);
+      const rooms = related.filter(room => room.membership !== "leave" && (!contact.contactRemovalPending || room.contactRemovalPending));
+      const previous = readContactRemoval(contact.peerMxid);
+      if (!contact.contactRemovalPending) {
+        const retired = [...new Set([...(previous?.retired ?? []), ...related.map(room => room.id)])];
+        const removal: ContactRemoval = { generation: crypto.randomUUID(), retired, reopened: [] };
+        localStorage.setItem(contactRemovalKey(contact.peerMxid), JSON.stringify(removal));
+        invalidateAuthority("rooms");
+        changed();
+      } else if (previous) {
+        const retired = [...new Set([...previous.retired, ...rooms.map(room => room.id)])];
+        localStorage.setItem(contactRemovalKey(contact.peerMxid), JSON.stringify({ ...previous, retired }));
+      }
+      const results = await Promise.allSettled(rooms.map(async room => {
+        await active.leave(room.id);
+        if (client === active) {
+          localStorage.removeItem(acceptanceKey(room.id));
+          localStorage.removeItem(shareDraftKey(room.id));
+        }
+      }));
+      changed();
+      if (results.some(result => result.status === "rejected")) throw new MatrixActionError("部分会话尚未退出，请重试");
+      break;
+    }
     case "send": {
       const room = roomSummary(requireRoom(command.roomId));
       if (!room || !canSendMatrixText(room)) throw new MatrixActionError("等待加入加密会话并确认好友关系");

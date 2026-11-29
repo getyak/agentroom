@@ -172,7 +172,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | --- | --- |
 | 账号入口、注册与连接 | `matrix-open`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-account` |
 | 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
-| 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove` |
+| 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
 | 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
 | 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |

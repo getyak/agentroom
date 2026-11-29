@@ -78,13 +78,16 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
       (room.kind !== "contact" || room.accepted));
     if (joined) {
       setOpeningInvitation(undefined);
-      open(joined.id);
+      open(joined.primaryContactRoomId ?? joined.id);
     }
   }, [openingInvitation, open, snapshot?.rooms]);
-  const invitations = rooms.filter(room => room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave"));
-  const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.accepted &&
+  const invitations = rooms.filter(room => !room.primaryContactRoomId && !room.contactRemovalPending &&
+    (room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave")));
+  const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.primaryContactRoomId && !room.contactRemovalPending && !room.accepted &&
     !room.acceptancePending && room.peerMembership !== "leave");
-  const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid);
+  const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid && !room.primaryContactRoomId);
+  const departedChats = rooms.filter(room => room.contactHistoryAvailable && !room.primaryContactRoomId);
+  const unfinishedRemovals = [...new Map(rooms.filter(room => room.contactRemovalPending).map(room => [room.peerMxid, room])).values()];
   const candidates: FederatedAgentCandidate[] = localContacts.filter(contact => contact.kind === "agent" && contact.added !== false &&
     contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy &&
     !contact.systemRole && contact.federatedVisibility !== "private")
@@ -154,12 +157,26 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
       <span><strong>{room.title}</strong><small>{room.peerMxid}</small></span>
       <button type="button" className="friends-text" disabled={pending} onClick={() => void run({ action: "leave", roomId: room.id })}>撤回</button>
     </div>)}</section>}
+    {unfinishedRemovals.length > 0 && <section className="friends-list"><h3>尚未退出的会话</h3>{unfinishedRemovals.map(room => <div className="friends-row" key={room.id}>
+      <span>{room.title}</span><button type="button" className="friends-text" data-testid="matrix-friend-removal-retry" disabled={pending}
+        onClick={() => void run({ action: "friend-remove", roomId: room.id })}>重试退出</button>
+    </div>)}</section>}
     {friends.length > 0 && <>
-      <section className="friends-list"><h3>好友</h3>{friends.map(room => <div className="friends-row" key={room.id}>
-        <MatrixRoomRow room={room} onOpen={() => open(room.id)} />
-        <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
-          onClick={() => void run({ action: "leave", roomId: room.id })}>移除</button>
-      </div>)}</section>
+      <section className="friends-list"><h3>好友</h3>{friends.map(room => {
+        const otherChats = rooms.filter(item => item.primaryContactRoomId === room.id && (item.accepted || item.contactHistoryAvailable) && item.membership === "join");
+        return <div key={room.id}>
+          <div className="friends-row">
+            <MatrixRoomRow room={room} onOpen={() => open(room.id)} />
+            <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
+              onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
+          </div>
+          {otherChats.length > 0 && <details className="friends-card">
+            <summary data-testid="matrix-contact-history-open">其他会话</summary>
+            {otherChats.map(item => <button type="button" className="friends-text" key={item.id} data-testid="matrix-contact-history"
+              onClick={() => open(item.id)}>{new Date(item.updatedAt).toLocaleString()} 的会话</button>)}
+          </details>}
+        </div>;
+      })}</section>
       <details className="friends-card"><summary>建立群聊</summary><form className="friends-field" onSubmit={event => {
         event.preventDefault(); void run({ action: "group-create", title, members }, receipt => { if (receipt.activeRoomId) open(receipt.activeRoomId); });
       }}><label className="friends-field">群名称<input data-testid="matrix-group-title" required value={title} onChange={event => setTitle(event.target.value)} /></label>
@@ -171,6 +188,11 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
         <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-group-create" disabled={pending || !members.length}>建立加密群聊</button></div>
       </form></details>
     </>}
+    {departedChats.length > 0 && <details className="friends-card">
+      <summary data-testid="matrix-contact-history-open">过去的会话</summary>
+      {departedChats.map(room => <button type="button" className="friends-text" key={room.id} data-testid="matrix-contact-history"
+        onClick={() => open(room.id)}>{room.title} · {new Date(room.updatedAt).toLocaleString()}</button>)}
+    </details>}
   </div>;
 }
 

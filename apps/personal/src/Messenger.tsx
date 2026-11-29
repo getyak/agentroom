@@ -412,9 +412,9 @@ function Messenger() {
   const people = directoryContacts(contacts).filter(c => c.id !== "self" && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description}`) && (filter === "all" || (filter === "agent" ? c.kind === "agent" : c.kind === "human")));
   const matrixRooms = (matrix.snapshot?.rooms ?? []).filter(room => (["all", "human", "group"].includes(filter)) &&
     (filter !== "group" || room.kind === "group") && (filter !== "human" || room.kind === "contact") && room.encrypted &&
-    room.membership === "join" && (room.kind !== "contact" || room.accepted) && matches(`${room.title} ${room.peerMxid || ""}`));
+    room.membership === "join" && (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId)) && matches(`${room.title} ${room.peerMxid || ""}`));
   const matrixAgentRows = filter === "all" || filter === "agent" ? matrix.agentConversations.filter(row => matches(row.name)) : [];
-  const matrixInvitationCount = matrix.snapshot?.rooms.filter(room => room.membership === "invite").length ?? 0;
+  const matrixInvitationCount = matrix.snapshot?.rooms.filter(room => room.membership === "invite" && !room.primaryContactRoomId && !room.contactRemovalPending).length ?? 0;
   const shownApprovals = scopedApprovals.filter(a => {
     const contact = approvalContact(a, contacts);
     return matches(`${a.title} ${a.threadTitle} ${a.contact?.name || ""} ${contact?.name || ""} ${a.contact?.handle || ""} ${contact?.handle || ""} ${a.source?.label || ""} ${a.source?.name || ""} ${a.source?.botId || ""} ${a.source?.requestText || ""}`) && (filter === "history" ? !unresolvedApproval(a) : unresolvedApproval(a));
