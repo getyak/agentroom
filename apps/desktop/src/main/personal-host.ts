@@ -31,7 +31,7 @@ export type FederatedAgentCommand =
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
     | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string }
-    | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string } }
+    | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
     | { action: "prepare-device-identity"; scope: FederatedFriendScope; input: { targetKey: string; proposal: AgentIdentityProposalInput } }
     | { action: "device-identity-sent"; scope: FederatedFriendScope; proposalId: string }

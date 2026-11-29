@@ -47,7 +47,7 @@ export type FederatedOwnerGrant = {
 };
 export type FederatedOutgoingCall = {
   id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
-  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string;
 };
 export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;

@@ -3,7 +3,7 @@ import type { AgentCallDuration, AgentIdentityProposalInput, FederatedAgentConve
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string }
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
-  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string }
+  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
   | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
   | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
   | { action: "agent-decide"; roomId: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
@@ -19,6 +19,7 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "friend-request"; mxid: string; note?: string }
   | { action: "group-create"; title: string; members: string[] }
   | { action: "group-invite"; roomId: string; mxid: string }
+  | { action: "group-agent-set"; roomId: string; agentId: string; enabled: boolean }
   | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
   | { action: "reject" | "leave" | "friend-remove" | "timeline"; roomId: string }
   | { action: "verify-start" | "verify-setup"; roomId: string }

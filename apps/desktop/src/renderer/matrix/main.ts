@@ -5,7 +5,7 @@ import {
 } from "matrix-js-sdk";
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
 import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
-import type { FederatedRoomAuthority, MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
+import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority, type FederatedRoomAuthority, type MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE, organizeMatrixContactRooms,
@@ -28,6 +28,9 @@ declare global { interface Window { agentRoomMatrixRuntime: RuntimePort } }
 declare module "matrix-js-sdk/lib/@types/event" {
   interface TimelineEvents {
     [MATRIX_CONTACT_ACCEPT]: { roomId: string; initiator: string; recipient: string; membership: ContactMembership };
+  }
+  interface StateEvents {
+    [MATRIX_GROUP_AGENT]: { agentId: string; sourceDeviceId: string; enabled: boolean; version: 1 };
   }
   interface RoomAccountDataEvents {
     [MATRIX_CONTACT_ACCOUNT_DATA]: { eventId: string };
@@ -55,6 +58,7 @@ const receipts = new Map<string, MatrixEvent>();
 const membershipLookups = new Map<string, {
   generation: string; result?: ContactMembership; inFlight: Promise<ContactMembership | undefined>; retryAfter: number;
 }>();
+const groupJoins = new WeakMap<MatrixEvent, { joinId?: string; retryAt: number }>();
 const confirming = new Map<string, Promise<void>>();
 let acceptancePrefix: string | undefined;
 let pendingChanges = false;
@@ -172,10 +176,10 @@ async function restore(session: MatrixSessionRecord) {
       else if (users.some(tracked)) invalidateAuthority("rooms");
     });
     const changedRoom = (room: Room | undefined) => {
-      if (client === next && room && contactParticipants(room)) invalidateAuthority("rooms");
+      if (client === next && room && (contactParticipants(room) || room.currentState.getStateEvents(MATRIX_GROUP_AGENT).length)) invalidateAuthority("rooms");
     };
     next.on(RoomStateEvent.Events, (event, roomState) => {
-      if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption]
+      if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption, MATRIX_GROUP_AGENT]
         .some(type => type === event.getType())) changedRoom(next.getRoom(roomState.roomId) ?? undefined);
     });
     next.on(RoomEvent.MyMembership, changedRoom);
@@ -230,6 +234,13 @@ function contactPolicyAllows(room: Room, participants: { initiator: string; reci
     room.getMembers().every(member => member.userId === participants.initiator || member.userId === participants.recipient);
 }
 
+function groupPolicyAllows(room: Room) {
+  return !contactParticipants(room) && room.getMyMembership() === KnownMembership.Join &&
+    room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2" &&
+    room.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent().join_rule === JoinRule.Invite &&
+    room.currentState.getStateEvents(EventType.RoomHistoryVisibility, "")?.getContent().history_visibility === HistoryVisibility.Joined;
+}
+
 async function priorMember(active: MatrixClient, room: Room, eventId: string, userId: string) {
   const raw = await active.fetchRoomEvent(room.roomId, eventId);
   const event = new MatrixEvent(raw);
@@ -250,6 +261,39 @@ async function resolveMembership(active: MatrixClient, room: Room, member: Matri
     if (typeof previousId !== "string") return;
     joined = await priorMember(active, room, previousId, mxid);
   }
+}
+
+function groupAuthority(active: MatrixClient, room: Room, relevantMembers: Set<string>): FederatedGroupAuthority | undefined {
+  const events = room.currentState.getStateEvents(MATRIX_GROUP_AGENT);
+  if (!events.length || contactParticipants(room)) return;
+  const roomId = room.roomId;
+  if (room.getMyMembership() === KnownMembership.Leave || room.getMyMembership() === KnownMembership.Ban) return { roomId, state: "closed" };
+  if (room.getMyMembership() !== KnownMembership.Join) return { roomId, state: "paused" };
+  if (!groupPolicyAllows(room)) return { roomId, state: "closed" };
+  // Ordinary room state contains only the enabled Agent reference. Requests and results are device messages.
+  const agents = events.flatMap(event => {
+    if (event.isRedacted()) return [];
+    const enabled = readEnabledGroupAgent({ id: event.getId(), sender: event.getSender(), stateKey: event.getStateKey(), content: event.getContent() });
+    return enabled ? [enabled] : [];
+  });
+  const members = room.getJoinedMembers().filter(member => relevantMembers.has(member.userId));
+  if (members.length > 500 || agents.length > 100) return { roomId, state: "paused" };
+  return { roomId, state: "verified", agents, members: Object.fromEntries(members.map(member => {
+    const event = member.events.member;
+    if (!event?.getId()) return [member.userId, null];
+    let lookup = groupJoins.get(event);
+    if (!lookup || Date.now() >= lookup.retryAt) {
+      const pending = { joinId: undefined as string | undefined, retryAt: Infinity };
+      groupJoins.set(event, pending);
+      lookup = pending;
+      void resolveMembership(active, room, event, member.userId).then(result => { pending.joinId = result?.joinId; })
+        .catch(() => {}).finally(() => {
+          if (!pending.joinId) pending.retryAt = Date.now() + 10_000;
+          if (client === active && room.getMember(member.userId)?.events.member === event) changed();
+        });
+    }
+    return [member.userId, lookup.joinId ?? null];
+  })) };
 }
 
 function membershipLookup(room: Room, participants: { initiator: string; recipient: string }) {
@@ -430,9 +474,11 @@ async function agentAuthority(): Promise<RuntimeAgentAuthority | undefined> {
     const proof = await roomAuthority(active, room, ownMxid, cryptoApi, liveKeys);
     if (proof) channels.push(proof);
   }
+  const relevantMembers = new Set([ownMxid, ...channels.filter(edge => edge.state === "verified").map(edge => edge.peerMxid)]);
+  const groups = active.getRooms().flatMap(room => groupAuthority(active, room, relevantMembers) ?? []).slice(0, 200);
   if (active !== client || currentEpoch !== authorityEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
   return { owner: { ownerMxid: ownMxid, sourceDeviceId, sourceGeneration }, observedAt,
-    validUntil: Math.min(observedAt + 30_000, liveSyncAt + 60_000), channels };
+    validUntil: Math.min(observedAt + 30_000, liveSyncAt + 60_000), channels, groups };
 }
 
 function incomingAgentPackets(proof: RuntimeAgentAuthority) {
@@ -457,8 +503,10 @@ function incomingAgentPackets(proof: RuntimeAgentAuthority) {
 
 async function sendAgentReceipt(receipt: AgentDeviceReceipt, signal: AbortSignal) {
   const { owner, recipientMxid, recipientIdentityKey, roomId, channelRoomId, membershipGeneration, channelGeneration, transactionId } = receipt;
-  if (roomId !== channelRoomId || receipt.ownerMxid !== owner.ownerMxid || !receipt.recipientDevice || !receipt.createdAt) throw new MatrixActionError("Agent 回执的原发起设备不可用");
-  const base = { version: 1 as const, transactionId, addressedTo: recipientMxid, createdAt: receipt.createdAt, roomId, membershipGeneration, channelGeneration };
+  if ((roomId !== channelRoomId && "kind" in receipt.event) || receipt.ownerMxid !== owner.ownerMxid || !receipt.recipientDevice || !receipt.createdAt) {
+    throw new MatrixActionError("Agent 回执的原发起设备不可用");
+  }
+  const base = { version: 1 as const, transactionId, addressedTo: recipientMxid, createdAt: receipt.createdAt, roomId: channelRoomId, membershipGeneration, channelGeneration };
   if ("kind" in receipt.event) return sendAgentDevice({ owner, peerIdentityKey: recipientIdentityKey, peerDevice: receipt.recipientDevice,
     envelope: { ...base, kind: "identity-receipt", event: receipt.event } }, signal);
   const original = receipt.event.result?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
@@ -482,6 +530,15 @@ async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {
       edge.channelGeneration !== channelGeneration || (peerDevice && (!edge.peerDeviceIds.includes(peerDevice.deviceId) ||
         edge.deviceKeys[peerDevice.deviceId]?.curveKey !== peerDevice.curveKey || edge.deviceKeys[peerDevice.deviceId]?.edKey !== peerDevice.edKey))) {
     throw new MatrixActionError("等待核对 Agent 消息的收件设备");
+  }
+  if (envelope.kind === "group-call") {
+    const { group } = envelope;
+    const observed = proof.groups?.find(candidate => candidate.roomId === group.roomId);
+    if (observed?.state !== "verified" || observed.members[addressedTo] !== group.ownerJoinEventId ||
+        observed.members[owner.ownerMxid] !== group.requesterJoinEventId ||
+        !observed.agents.some(agent => agent.ownerMxid === addressedTo && agent.sourceDeviceId === peerDevice?.deviceId && agent.eventId === group.enableEventId)) {
+      throw new MatrixActionError("群成员或 Agent 共享状态已变化，请刷新后重新申请");
+    }
   }
   const targets = peerDevice ? [peerDevice.deviceId] : edge.peerDeviceIds;
   const batch = await cryptoApi.encryptToDeviceMessages(AGENT_DEVICE_EVENT, targets.map(deviceId => ({ userId: addressedTo, deviceId })), envelope);
@@ -819,6 +876,20 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const view = roomSummary(room);
       if (view?.kind !== "group" || !view?.encrypted || view.membership !== "join") throw new MatrixActionError("请先加入加密群聊");
       await client.invite(room.roomId, command.mxid);
+      break;
+    }
+    case "group-agent-set": {
+      const active = client, room = requireRoom(command.roomId), ownMxid = account.mxid;
+      const sourceDeviceId = active.getDeviceId();
+      if (!sourceDeviceId || !groupPolicyAllows(room) || !room.currentState.maySendStateEvent(MATRIX_GROUP_AGENT, ownMxid)) {
+        throw new MatrixActionError("需要加密群聊的设置权限才能调整 Agent 展示");
+      }
+      const key = JSON.stringify([ownMxid, command.agentId]);
+      const previous = room.currentState.getStateEvents(MATRIX_GROUP_AGENT, key);
+      if (previous?.getSender() === ownMxid && !previous.isRedacted() && previous.getContent().enabled === command.enabled &&
+          previous.getContent().sourceDeviceId === sourceDeviceId) break;
+      signal.throwIfAborted();
+      await active.sendStateEvent(room.roomId, MATRIX_GROUP_AGENT, { version: 1, agentId: command.agentId, sourceDeviceId, enabled: command.enabled }, key);
       break;
     }
     case "accept": {

@@ -16,6 +16,103 @@ const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-si
   deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
 const requestId = 'verified-request-ID-001';
 
+test('group approval is per caller and join while receipts stay on the original device channel', async t => {
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const f = await fixture(t, { waitBeforeOutput: async () => { started.resolve(); await finish.promise; } });
+  t.after(() => finish.resolve());
+  const carolDevice = { deviceId: 'CAROL-DEVICE', curveKey: 'carol-curve', edKey: 'carol-ed' };
+  const carol = { ...channel, roomId: '!carol-private:beta.test', peerMxid: '@carol:alpha.test', peerIdentityKey: 'carol-signer',
+    peerDeviceIds: [carolDevice.deviceId], deviceKeys: { [carolDevice.deviceId]: carolDevice } };
+  const groupRoomId = '!shared-group:beta.test';
+  const enable = { ownerMxid: owner.ownerMxid, sourceDeviceId: owner.sourceDeviceId, agentId: 'agent_codex', eventId: '$enabled' };
+  const group = { roomId: groupRoomId, state: 'verified', agents: [enable],
+    members: { [owner.ownerMxid]: '$owner-join', [peerMxid]: '$alice-join', [carol.peerMxid]: '$carol-first-join' } };
+  async function install(observed = group) {
+    await f.utility.command({ action: 'replace-authority', snapshot: { ...f.snapshot([channel, carol]), groups: [observed] } });
+  }
+  await install();
+  const aCard = await f.publish();
+  const cScope = { ...scope, peerMxid: carol.peerMxid, roomId: carol.roomId };
+  const { cards: [cCard] } = await f.command({ action: 'save-directory', scope: cScope,
+    input: { expectedVersion: 0, selections: [{ agentId: 'agent_codex', skillIds: [] }] } });
+  async function invoke(id, edge, device, card, memberEventId) {
+    return f.packet({ kind: 'group-call', requestId: id, publicationId: card.publicationId, purpose: 'Private group invocation',
+      group: { roomId: groupRoomId, ownerJoinEventId: '$owner-join', requesterJoinEventId: memberEventId, enableEventId: '$enabled' } }, device, edge);
+  }
+  function allow(row) {
+    return f.command({ action: 'decide', requestKey: row.id,
+      decision: { version: row.version, action: 'allow', duration: 'week', maxUses: 10, maxConcurrent: 1, maxCostUnits: 10 } });
+  }
+  async function settle() {
+    await f.application.worker.promise;
+    await f.application.federatedAgentHost.flush();
+  }
+  const alice = await invoke('alice-call-000001', channel, peerDevice, aCard, '$alice-join');
+  assert.equal(alice.roomId, groupRoomId);
+  try {
+    await allow(alice);
+    await started.promise;
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([]) });
+  } finally { finish.resolve(); }
+  await settle();
+  assert(!f.sent.some(row => row.event.requestId === 'alice-call-000001' && row.event.result));
+  await install({ ...group, members: { ...group.members, '@newcomer:alpha.test': '$newcomer-join' } });
+  await settle();
+  const direct = await f.packet({ kind: 'call', requestId: 'direct-call-00001', publicationId: aCard.publicationId, purpose: 'Direct invocation' });
+  assert.equal(direct.state, 'pending');
+  const cFirst = await invoke('carol-call-000001', carol, carolDevice, cCard, '$carol-first-join');
+  assert.equal(cFirst.state, 'pending');
+  assert.equal(cFirst.grantId, null);
+  await allow(cFirst);
+  await settle();
+  await install({ ...group, members: { [owner.ownerMxid]: '$owner-join', [peerMxid]: '$alice-join' } });
+  const ledger = f.application.federatedAgentHost.permissions;
+  assert.equal(ledger.getGrant(ledger.getRequest(cFirst.id).grantId).status, 'revoked');
+  await install({ ...group, members: { ...group.members, [carol.peerMxid]: '$carol-second-join' } });
+  const stale = await invoke('carol-stale-00001', carol, carolDevice, cCard, '$carol-first-join');
+  assert.equal(stale.accepted, true);
+  await assert.rejects(invoke('carol-stale-00001', carol, carolDevice, cCard, '$carol-second-join'), { code: 'idempotency_conflict' });
+  const cAgain = await invoke('carol-call-000002', carol, carolDevice, cCard, '$carol-second-join');
+  assert.equal(cAgain.state, 'pending');
+  assert.equal(cAgain.grantId, null);
+  const aAgain = await invoke('alice-call-000002', channel, peerDevice, aCard, '$alice-join');
+  assert.equal(aAgain.state, 'allowed');
+  await settle();
+  assert.equal(f.executed.length, 3);
+  const firstResult = f.sent.find(row => row.event.requestId === 'alice-call-000001' && row.event.state === 'succeeded');
+  assert.ok(firstResult, 'the original caller receives the held result after group authority refresh');
+  assert.equal(firstResult.roomId, groupRoomId);
+  assert.equal(firstResult.channelRoomId, roomId);
+  assert.equal(firstResult.recipientMxid, peerMxid);
+  assert.deepEqual(firstResult.recipientDevice, peerDevice);
+  assert(!f.sent.some(row => row.recipientMxid === carol.peerMxid && row.event.requestId === 'alice-call-000001'));
+});
+
+test('a requester pins the group membership and the selected source device on outgoing calls', async t => {
+  const f = await fixture(t);
+  const groupRoomId = '!shared-group:beta.test';
+  const remoteAgent = { agentId: 'agent_peer', publicationId: 'peer-publication', publicationVersion: 1, name: 'Peer', avatar: null,
+    capability: 'conversation', availability: 'ready', skills: [] };
+  const group = { roomId: groupRoomId, state: 'verified', members: { [owner.ownerMxid]: '$local-join', [peerMxid]: '$peer-join' },
+    agents: [{ ownerMxid: peerMxid, sourceDeviceId: peerDevice.deviceId, agentId: remoteAgent.agentId, eventId: '$enabled' }] };
+  const publishProof = observed => f.utility.command({ action: 'replace-authority', snapshot: { ...f.snapshot(), groups: [observed] } });
+  await publishProof(group);
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [remoteAgent] } });
+  const { cards: [card] } = await f.command({ action: 'device-view', scope });
+  const input = { requestId, publicationId: card.publicationId, targetKey: card.targetKey, purpose: 'Private context', groupRoomId };
+  const prepare = () => f.command({ action: 'prepare-device-call', scope, input });
+  const delivery = await prepare();
+  assert.deepEqual(delivery.peerDevice, peerDevice);
+  assert.equal(delivery.envelope.kind, 'group-call');
+  assert.equal(delivery.envelope.roomId, roomId);
+  assert.deepEqual(delivery.envelope.group, { roomId: groupRoomId, ownerJoinEventId: '$peer-join', requesterJoinEventId: '$local-join', enableEventId: '$enabled' });
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing[0].groupRoomId, groupRoomId);
+  await publishProof({ ...group, members: { ...group.members, [owner.ownerMxid]: '$different-join' } });
+  await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
+  const next = await f.command({ action: 'prepare-device-call', scope, input: { ...input, requestId: 'verified-request-ID-002' } });
+  assert.equal(next.envelope.group.requesterJoinEventId, '$different-join');
+});
+
 test('verified identity proposals update only the accepted revision and report conflicts or rejection', async t => {
   const f = await fixture(t);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
@@ -111,7 +208,7 @@ test('identity proposal attempts and receipts remain pinned to the device that p
   assert.equal((await f.command({ action: 'device-view', scope, targetKey: card.targetKey })).identityOutbox[0].state, 'approved');
 });
 
-async function fixture(t) {
+async function fixture(t, { waitBeforeOutput } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
   let time = Date.now(), sequence = 0, proof = 'synthetic-binding', deliveryBlocked = false;
   const sent = [], executed = [], delivered = Promise.withResolvers();
@@ -124,7 +221,7 @@ async function fixture(t) {
     } });
   const application = await createPersonalServer({ dataDir: dir, port: 0, assistantManager: false, codexCommand: '/missing-codex',
     discoverLocalAgents: async () => ({ agents: [] }), federatedAgentCalls: { ...utility.hostOptions(),
-      execute: async ({ context }) => { executed.push(context); return { markdown: 'Synthetic source output' }; } } });
+      execute: async ({ context }) => { executed.push(context); await waitBeforeOutput?.(context); return { markdown: 'Synthetic source output' }; } } });
   utility.attach(application);
   application.store.put('contact', { id: 'agent_codex', kind: 'agent', name: 'Adopted role', added: true, availability: 'ready',
     instructions: 'PRIVATE PERSONA', binding: { type: 'local', localAgentId: 'codex' }, profile: { agentId: 'codex', defaults: { provider: 'openai', model: 'test', thinking: 'medium' },

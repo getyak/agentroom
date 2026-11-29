@@ -9,7 +9,7 @@ const day = 86_400_000;
 const durations = { day, week: 7 * day, month: 30 * day };
 const terminalRunStates = ['succeeded', 'failed'];
 const activeRequestStates = ['pending', 'allowed', 'running', 'unknown'];
-const requestFields = new Set(['version', 'requestId', 'publicationId', 'roomId', 'channelRoomId', 'purpose', 'inputRefs']);
+const requestFields = new Set(['version', 'requestId', 'publicationId', 'roomId', 'channelRoomId', 'purpose', 'inputRefs', 'group']);
 const iso = timestamp => new Date(timestamp).toISOString();
 const text = (value, max = 255) => typeof value === 'string' && value.length > 0 && value.length <= max
   && value.trim() === value && !/[\u0000-\u001f\u007f]/u.test(value);
@@ -25,6 +25,13 @@ const concurrencyLimit = () => new APIError(409, 'agent_call_concurrency_limit',
 const grantExpired = (grant, time) => Boolean(grant?.expiresAt && Date.parse(grant.expiresAt) <= time);
 const requestExpired = (request, time) => Date.parse(request.expiresAt) <= time;
 
+export function readCallGroup(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length !== 4) return null;
+  const { roomId: groupRoomId, ownerJoinEventId, requesterJoinEventId, enableEventId } = input;
+  if (!roomId(groupRoomId) || ![ownerJoinEventId, requesterJoinEventId, enableEventId].every(id => text(id, 255) && id.length > 1 && id.startsWith('$') && !/\s/u.test(id))) return null;
+  return { roomId: groupRoomId, ownerJoinEventId, requesterJoinEventId, enableEventId };
+}
+
 function normalizedRequest(input) {
   if (!input || Object.keys(input).some(key => !requestFields.has(key)) || input.version !== 1
     || !text(input.requestId, 160) || !text(input.publicationId) || !roomId(input.roomId) || !roomId(input.channelRoomId)
@@ -34,9 +41,11 @@ function normalizedRequest(input) {
       || !text(ref.eventId) || ref.eventId.length === 1 || !ref.eventId.startsWith('$')) throw badRequest();
     return { roomId: ref.roomId, eventId: ref.eventId };
   });
+  const group = input.group === undefined ? undefined : readCallGroup(input.group);
+  if (group === null || (group && (group.roomId !== input.roomId || input.channelRoomId === input.roomId))) throw badRequest();
   return {
     version: input.version, requestId: input.requestId, publicationId: input.publicationId,
-    roomId: input.roomId, channelRoomId: input.channelRoomId, purpose: input.purpose, inputRefs,
+    roomId: input.roomId, channelRoomId: input.channelRoomId, purpose: input.purpose, inputRefs, ...(group ? { group } : {}),
   };
 }
 
@@ -50,7 +59,7 @@ function scopeFor(caller, request, access) {
     publicationId: request.publicationId, publicationVersion: access.publicationVersion,
     bindingId: access.bindingId, bindingVersion: access.bindingVersion, roomId: request.roomId,
     membershipGeneration: access.membershipGeneration, channelRoomId: request.channelRoomId,
-    channelGeneration: access.channelGeneration, capability: access.capability,
+    channelGeneration: access.channelGeneration, capability: access.capability, ...(request.group ? { group: request.group } : {}),
   };
 }
 

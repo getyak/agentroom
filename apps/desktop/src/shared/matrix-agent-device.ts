@@ -10,10 +10,13 @@ export type AgentIdentityEvent = { kind: "identity"; version: 1; requestId: stri
 export type AgentDeviceScope = {
   roomId: string; membershipGeneration: string; channelGeneration: string;
 };
+export type AgentCallGroup = { roomId: string; ownerJoinEventId: string; requesterJoinEventId: string; enableEventId: string };
+type AgentCallInput = { requestId: string; publicationId: string; purpose: string };
 export type AgentDeviceEnvelope = AgentDeviceScope & {
   version: 1; transactionId: string; addressedTo: string; createdAt: number;
 } & (
-  { kind: "call"; requestId: string; publicationId: string; purpose: string }
+  ({ kind: "call" } & AgentCallInput)
+  | ({ kind: "group-call"; group: AgentCallGroup } & AgentCallInput)
   | { kind: "receipt"; event: AgentCallEvent }
   | { kind: "directory"; directory: FederatedAgentDirectorySnapshot; identityFiles?: (SharedAgentIdentityFile[] | null)[] }
   | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
@@ -41,6 +44,7 @@ const token = (value: unknown, size = 255): value is string => typeof value === 
 const text = (value: unknown, size: number): value is string => typeof value === "string" && value.length <= size && value.trim() === value &&
   value.length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
+const matrixEventId = (value: unknown): value is string => token(value) && value.startsWith("$") && value.length > 1;
 export const identityPath = (value: unknown): value is AgentIdentityPath => value === "IDENTITY.md" || value === "SOUL.md" || value === "AGENTS.md";
 
 export function wireAgentDirectory(directory: FederatedAgentDirectorySnapshot) {
@@ -77,9 +81,15 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
     return { ...base, kind: "directory", directory: frame.directory as FederatedAgentDirectorySnapshot,
       ...(identityFiles === undefined ? {} : { identityFiles: identityFiles as (SharedAgentIdentityFile[] | null)[] }) };
   }
-  if (frame.kind === "call") {
+  if (frame.kind === "call" || frame.kind === "group-call") {
     const { requestId, publicationId, purpose } = frame;
-    if (id(requestId) && token(publicationId) && text(purpose, 2000)) return { ...base, kind: "call", requestId, publicationId, purpose };
+    if (!id(requestId) || !token(publicationId) || !text(purpose, 2000)) return;
+    if (frame.kind === "call") return frame.group === undefined ? { ...base, kind: "call", requestId, publicationId, purpose } : undefined;
+    if (!frame.group || typeof frame.group !== "object" || Array.isArray(frame.group) || Object.keys(frame.group).length !== 4) return;
+    const { roomId: groupRoomId, ownerJoinEventId, requesterJoinEventId, enableEventId } = frame.group as Record<string, unknown>;
+    if (!token(groupRoomId) || !groupRoomId.startsWith("!") || groupRoomId.length <= 1 || groupRoomId === roomId ||
+        !matrixEventId(ownerJoinEventId) || !matrixEventId(requesterJoinEventId) || !matrixEventId(enableEventId)) return;
+    return { ...base, kind: "group-call", requestId, publicationId, purpose, group: { roomId: groupRoomId, ownerJoinEventId, requesterJoinEventId, enableEventId } };
   }
   if (frame.kind === "identity-proposal") {
     const proposal = readAgentIdentityProposal(frame.proposal);

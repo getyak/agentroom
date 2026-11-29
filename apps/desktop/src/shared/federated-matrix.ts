@@ -166,6 +166,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "group-invite":
       checkKeys("roomId", "mxid");
       return { action, roomId: readRoomId(raw.roomId), mxid: readMxid(raw.mxid) };
+    case "group-agent-set":
+      checkKeys("roomId", "agentId", "enabled");
+      if (typeof raw.enabled !== "boolean") throw new Error("请选择群内展示状态");
+      return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), enabled: raw.enabled };
     case "agent-view":
       checkKeys("roomId", "targetKey");
       return { action, roomId: readRoomId(raw.roomId), ...(raw.targetKey === undefined ? {} : { targetKey: readAgentTargetKey(raw.targetKey) }) };
@@ -174,10 +178,13 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections: readAgentSelections(raw.selections) };
     }
     case "agent-call": {
-      checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose");
+      checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose", "groupRoomId");
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
-      return { action, roomId: readRoomId(raw.roomId), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
+      const roomId = readRoomId(raw.roomId), groupRoomId = raw.groupRoomId === undefined ? undefined : readRoomId(raw.groupRoomId);
+      if (groupRoomId === roomId) throw new Error("请选择独立的群聊");
+      return { action, roomId, requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose,
+        ...(groupRoomId ? { groupRoomId } : {}) };
     }
     case "agent-identity-propose": {
       checkKeys("roomId", "targetKey", "proposal");

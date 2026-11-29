@@ -436,8 +436,8 @@ export class MatrixHost {
         break;
       }
       case "agent-call": {
-        const { requestId, publicationId, targetKey, purpose } = command;
-        const delivery = await this.agentAction({ action: "prepare-device-call", owner, scope, input: { requestId, publicationId, targetKey, purpose } });
+        const { requestId, publicationId, targetKey, purpose, groupRoomId } = command;
+        const delivery = await this.agentAction({ action: "prepare-device-call", owner, scope, input: { requestId, publicationId, targetKey, purpose, groupRoomId } });
         if (delivery) {
           await this.publishDevicePacket(delivery);
           await this.agentAction({ action: "device-call-sent", owner, scope, requestId });
@@ -533,6 +533,15 @@ export class MatrixHost {
       }
       await this.ensure();
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
+      if (command.action === "group-agent-set" && command.enabled) {
+        const proof = this.agentAuthority;
+        if (!this.agentAction || !proof?.owner || proof.validUntil <= Date.now()) {
+          this.recheckAgentAuthority();
+          throw new Error("等待核对当前 Matrix 设备");
+        }
+        const candidates = await this.agentAction({ action: "candidates", owner: proof.owner });
+        if (proof !== this.agentAuthority || !candidates.some(agent => agent.agentId === command.agentId)) throw new Error("这个 Agent 当前不可分享");
+      }
       if (command.action === "keys-import" || command.action === "keys-export") return this.transferKeys(command, parent);
       if (command.action === "login" || command.action === "register") {
         if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");

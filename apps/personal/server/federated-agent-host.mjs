@@ -292,7 +292,11 @@ export class FederatedAgentHost {
       throw interrupted;
     }
     signal.throwIfAborted();
-    this.#assertJob(job.id, 'publish');
+    try { this.#assertJob(job.id, 'publish'); }
+    catch (error) {
+      // Keep completed group work at the source during a membership refresh. The outbox still requires a current proof.
+      if (!error.holdGroupResult) throw error;
+    }
     const body = typeof output?.markdown === 'string' && output.markdown.trim();
     if (!body || Buffer.byteLength(body) > 64_000) throw new APIError(502, 'agent_call_result_invalid', '联邦助手未返回有效的文本结果');
     return this.store.vault.redactString(body);
@@ -343,7 +347,8 @@ export class FederatedAgentHost {
         try { this.#assertJob(job.id, 'dispatch'); }
         catch (error) {
           if (!(error instanceof APIError)) throw error;
-          if (run.status === 'queued' && error.code === 'agent_call_authority_paused') continue;
+          if (error.code === 'agent_call_authority_paused' && (run.status === 'queued' ||
+              (error.holdGroupResult && this.store.get(attempts, job.id)))) continue;
           if (run.status === 'queued') {
             this.store.updateThread(job.threadId, thread => {
               const selected = thread.runs.find(item => item.id === job.runId);

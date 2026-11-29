@@ -4,6 +4,7 @@ import {
   canSendMatrixText, contactAccepted, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
+import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
 import type { MatrixRoomSummary } from "../../personal/src/matrix-contract";
 
 const alice = "@alice:a.example";
@@ -53,6 +54,12 @@ test("Agent device packets bind the room and request and forbid bodies on contro
     roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
   const call = { ...base, requestId: "request-ID-0123456789", publicationId: "published-agent", purpose: "First line\nsecond line" };
   assert.deepEqual(readAgentDeviceEnvelope(call, now), call);
+  const group = { roomId: "!group:beta.test", ownerJoinEventId: "$owner-join", requesterJoinEventId: "$requester-join", enableEventId: "$enabled" };
+  const groupCall = { ...call, kind: "group-call", group };
+  assert.deepEqual(readAgentDeviceEnvelope(groupCall, now), groupCall);
+  assert.equal(readAgentDeviceEnvelope({ ...call, group }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...groupCall, group: { ...group, roomId } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...groupCall, group: { ...group, requesterJoinEventId: "profile" } }, now), undefined);
   assert.equal(readAgentDeviceEnvelope({ ...call, channelGeneration: "no-membership-proof" }, now), undefined);
   assert.equal(readAgentDeviceEnvelope({ ...call, createdAt: now - 90_000_000 }, now), undefined);
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
@@ -76,6 +83,15 @@ test("ordinary Matrix join and wrong-origin events never activate an AgentRoom c
   assert.equal(contactAccepted({ ...room, membership: { ...membership, recipientJoin: "$bob-rejoined" } }, ack), false);
   assert.equal(contactAccepted({ ...room, membership: { ...membership, invitation: "$another-invite" } }, ack), false);
   assert.equal(contactAccepted(room, ack), true);
+});
+
+test("a group Agent enable event binds the host account, source device and state key", () => {
+  const content = { version: 1, enabled: true, agentId: "agent_codex", sourceDeviceId: "BOB-DEVICE" };
+  const event = { id: "$enabled", sender: bob, stateKey: JSON.stringify([bob, content.agentId]), content };
+  assert.deepEqual(readEnabledGroupAgent(event), { ownerMxid: bob, eventId: "$enabled", agentId: content.agentId, sourceDeviceId: "BOB-DEVICE" });
+  assert.equal(readEnabledGroupAgent({ ...event, sender: carol }), undefined);
+  assert.equal(readEnabledGroupAgent({ ...event, content: { ...content, enabled: false } }), undefined);
+  assert.equal(readEnabledGroupAgent({ ...event, content: { ...content, purpose: "private" } }), undefined);
 });
 
 test("identity messages bind the proposed version and carry body-free decision receipts", () => {
