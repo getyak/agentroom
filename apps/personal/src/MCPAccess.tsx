@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import { api, key, RequestError } from "./api";
 
-type Access = {
+export type Access = {
   id: string;
   version: number;
   enabled: boolean;
@@ -11,8 +11,8 @@ type Access = {
   threadIds: string[];
   toolNames: string[];
 };
-type AccessConnection = { id: string; name: string; access: Access };
-type Catalog = {
+export type AccessConnection = { id: string; name: string; access: Access };
+export type Catalog = {
   connections: AccessConnection[];
   contacts: { id: string; name: string; localAgentId: string }[];
   threads: { id: string; title: string; kind: string; memberIds: string[] }[];

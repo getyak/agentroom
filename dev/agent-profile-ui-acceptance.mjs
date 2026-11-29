@@ -48,7 +48,13 @@ try {
     if (request.method() === 'POST') mutations.push({ path, body });
     if (path === '/bootstrap') return fulfill({ threads: Object.values(threads), connections: [], memories: [], settings: { defaultMode: 'local', codexAvailable: true } });
     if (path === '/contacts') return fulfill({ contacts });
-    if (path === '/approvals') return fulfill({ approvals: [] });
+    if (path === '/approvals') return fulfill({ approvals: ['researcher', 'remote'].map(id => ({
+      id: `decision_${id}`, title: `测试审批 ${id}`, state: 'pending', preview: '{}',
+      choices: [{ key: 'approve', label: '确认' }], threadId: 'thr_group', threadTitle: '合成讨论室',
+      contact: contacts.find(person => person.id === id),
+    })) });
+    if (path === '/friends') return fulfill({ enabled: true, profile: { code: 'AR-1111-2222-3333', name: '测试账号' }, relationships: [],
+      invitation: null, auth: { required: true, available: true, signedIn: true } });
     if (path === '/library/artifacts' && request.method() === 'GET') return fulfill({ artifacts: [] });
     if (path.startsWith('/threads/')) return fulfill(threads[path.split('/')[2]]);
     const controlMatch = path.match(/^\/contacts\/([^/]+)\/(control|run)$/);
@@ -233,6 +239,25 @@ try {
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('im-group-editor')).toHaveCount(0);
   check('narrow, dark and reduced-motion views fit and Escape returns through the dialog stack');
+  contacts.push(person('discovered_only', { name: '未添加助手', discovered: true, added: false }));
+  await page.reload();
+  await page.getByTestId('im-back').click();
+  await page.getByTestId('im-profile').click();
+  await expect(page.getByTestId('im-me')).toBeVisible();
+  assert.ok(await page.getByTestId('im-me').evaluate(node => node.scrollWidth <= node.clientWidth));
+  await expect(page.getByTestId('friends-account-signed-in')).toContainText('测试账号');
+  await expect(page.getByTestId('im-me-agent-discovered_only')).toHaveCount(0);
+  await page.getByTestId('im-me-agent-researcher').click();
+  await expect(page.getByTestId('im-agent-profile')).toHaveAttribute('data-contact-id', 'researcher');
+  await expect(page.getByTestId('im-agent-approvals')).toContainText('1 项待处理');
+  await page.getByTestId('im-agent-approvals').click();
+  await expect(page.getByTestId('im-approval-agent-scope')).toContainText('研究伙伴');
+  await expect(page.getByTestId('im-approval-decision_researcher')).toBeVisible();
+  await expect(page.getByTestId('im-approval-decision_remote')).toHaveCount(0);
+  await page.getByTestId('im-approval-clear-agent').click();
+  await expect(page.getByTestId('im-approval-decision_remote')).toBeVisible();
+  check('Me shows the signed-in identity and opens approvals for the chosen Agent only');
+
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify({ checks, errors, synthetic: true }, null, 2));
 } finally {

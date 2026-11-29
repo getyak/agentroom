@@ -1082,6 +1082,19 @@ export class PersonalWorker {
     }
     let externalVerified = false;
     if (call.verification) {
+      const fresh = this.store.require('thread', thread.id);
+      try { this.options.mcpAccess?.assertRequest(fresh, fresh.runs.find(item => item.id === run.id)); }
+      catch (error) {
+        if (error.code !== 'mcp_access_changed') throw error;
+        const note = '已收到工具回执。Agent 权限或对话范围已改变，未发送后续读回。';
+        this.change(thread.id, run.id, (item, selected) => {
+          selected.status = 'blocked'; selected.phase = 'readback_blocked'; selected.verificationState = 'not_provided';
+          selected.error = note; selected.finishedAt = now();
+          item.status = 'blocked'; item.summary = note;
+          this.store.event(item, 'blocked', note, { runId: selected.id });
+        });
+        return;
+      }
       this.change(thread.id, run.id, (_item, selected) => { selected.phase = 'readback'; selected.verificationState = 'running'; });
       const readback = await this.callRPC(connection, 'tools/call', { name: call.verification.toolName, arguments: call.verification.arguments }, signal, `${run.id}_readback`);
       if (signal.aborted) return;
