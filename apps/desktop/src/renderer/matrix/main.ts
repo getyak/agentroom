@@ -63,6 +63,7 @@ let syncProofBroken = false;
 let agentInboxKey: string | undefined;
 const activeCommands = new Map<string, AbortController>();
 const directoryCommands = new Set<AbortController>();
+const shortRequestDeadlineMs = 32_000;
 
 type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope };
 type ContactRemoval = { generation: string; retired: string[]; reopened: string[] };
@@ -107,7 +108,14 @@ function serverFetch(origin: string): typeof fetch {
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin !== origin || !url.pathname.startsWith("/_matrix/")) throw new Error("Matrix 地址与当前账号不一致");
-    return fetch(input, { ...init, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
+    // The SDK stops its fetch timeout once headers arrive. Keep the send deadline through the JSON acknowledgement.
+    let signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (/^\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/m\.room\.encrypted\/[^/]+$/.test(url.pathname)) {
+      const deadline = new AbortController();
+      window.setTimeout(() => deadline.abort(), shortRequestDeadlineMs);
+      signal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+    }
+    return fetch(input, { ...init, signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
   };
 }
 
@@ -120,7 +128,7 @@ async function restore(session: MatrixSessionRecord) {
     logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
     deviceId: session.deviceId, accessToken: session.accessToken, verificationMethods: ["m.sas.v1"],
     // Bound a stalled request before the desktop IPC times out. Sync sets its own long-poll deadline.
-    localTimeoutMs: 32_000,
+    localTimeoutMs: shortRequestDeadlineMs,
     fetchFn: serverFetch(session.homeserver),
   });
   try {
