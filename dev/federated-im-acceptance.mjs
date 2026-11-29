@@ -141,14 +141,7 @@ async function exercise(stage, { a, b, evaluationId }) {
   else if (stage === 'bob-register') await desktop(label, async page => {
     await matrixAccount(page, b.mxid, b);
     await page.getByTestId('matrix-invitation').filter({ hasText: a.mxid }).getByTestId('matrix-accept').click({ timeout: 30_000 });
-    const composer = page.getByTestId('matrix-composer');
-    const acceptedFriend = page.getByTestId('matrix-account').getByTestId('matrix-room-row').filter({ hasText: a.mxid });
-    await composer.or(acceptedFriend).first().waitFor({ timeout: 40_000 });
-    if (await acceptedFriend.isVisible() && !await composer.isVisible()) {
-      try { await acceptedFriend.click({ timeout: 5000 }); }
-      catch (error) { if (!await composer.isVisible()) throw error; }
-    }
-    await composer.fill('Federated encrypted reply from Bob', { timeout: 30_000 });
+    await page.getByTestId('matrix-composer').fill('Federated encrypted reply from Bob', { timeout: 40_000 });
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');
   }, evaluationId);
