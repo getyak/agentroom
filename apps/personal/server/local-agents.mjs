@@ -4,6 +4,7 @@ import { codexAuthSource, codexConversationTransport } from './codex-isolation.m
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { digest } from './store.mjs';
 import { executeACP } from './acp-client.mjs';
+import { executeManagedACP } from './acp-runtime.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import { piThinkingLevels, readAgentProfile, resolveExecution } from './agent-profiles.mjs';
 import { codexQuota } from './agent-info.mjs';
@@ -410,7 +411,14 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
   const deps = options(injected);
   const runtime = executionSnapshot?.runtime || await deps.assistantManager?.launch(id);
   if (runtime?.protocol === 'acp') {
-    if (isolateUserContext || toolSession || conversationSession || deviceAccess === 'chat') throw new LocalAgentError('guest_configuration_unsupported');
+    if (isolateUserContext || toolSession || deviceAccess === 'chat') throw new LocalAgentError('guest_configuration_unsupported');
+    if (conversationSession?.session.adapter.id === 'acp') {
+      const { session, beforeDispatch, assertActive, requestPermission, redact, redactRecord } = conversationSession;
+      return executeManagedACP({ launch: runtime, workspace, directory: session.directory, sessionKey: session.id,
+        previous: session.receipt, prompt, signal, onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact, redactRecord, env: deps.env,
+        maxBytes: deps.maxOutputBytes, timeoutMs: deps.executionTimeoutMs,
+      });
+    }
     return executeACP({ launch: runtime, prompt, workspace, signal, onEvent, onProcess, env: deps.env, spawn: deps.spawn,
       timeoutMs: deps.executionTimeoutMs, maxBytes: deps.maxOutputBytes, allowAgentTools: deviceAccess === 'tools', assertDeviceAccess });
   }

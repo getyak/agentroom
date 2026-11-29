@@ -10,9 +10,19 @@
 .im-app .preferences-layout .preference-tabs button::after { display: none; }
 .im-app .preferences-layout .preferences-content { min-width: 0; min-height: 0; padding: 24px; overscroll-behavior: contain; }
 .im-app .preferences-layout .preferences-content:focus-visible { outline-offset: -4px; }
-.integration-jumps { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 0; margin: -10px 0 16px; border-bottom: 1px solid var(--im-line); background: var(--im-paper); }
-.integration-jumps button { min-height: 32px; padding: 6px 10px; border-radius: 7px; color: var(--im-muted); background: var(--im-hover); font-size: 12px; }
+.integration-jumps { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 0; margin: -10px 0 16px; border-bottom: 1px solid var(--im-line); background: var(--im-paper); box-shadow: 0 -24px var(--im-paper); }
+.integration-jumps button { display: inline-flex; align-items: center; gap: 7px; min-height: 38px; padding: 7px 12px; border-radius: 8px; color: var(--im-ink); background: var(--im-hover); font-size: 13px; font-weight: 600; }
 .integration-jumps button:hover { color: var(--im-blue); background: var(--im-blue-soft); }
+.integration-entry-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 12px 0 4px; }
+.integration-entry-options button { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 8px 10px; border: 1px solid var(--im-line); border-radius: 8px; background: var(--im-paper); color: var(--im-ink); text-align: left; font-size: 13px; }
+.integration-entry-options button:hover { background: var(--im-hover); }
+.integration-entry-options svg { flex: none; color: var(--im-muted); }
+.integration-entry-options svg:last-child { margin-inline-start: auto; }
+.integration-entry-link { min-height: 38px; margin-inline-end: 14px; font-size: 12px; }
+.connections .integration-address-form { margin-block: 8px 12px; }
+.connections .integration-section > .integration-section { margin-block: 12px; }
+.integration-run-fact { display: block; margin-top: 5px; color: var(--im-muted); font-size: 11px; line-height: 1.6; }
+.integration-run-fact time { font-variant-numeric: tabular-nums; }
 .im-app .integration-button.is-selected:disabled { opacity: 1; }
 .connections h3 { scroll-margin-top: 70px; }
 .integration-instances { margin: 0 0 12px 48px; border-left: 1px solid var(--im-line); padding-left: 12px; }
@@ -31,6 +41,9 @@
   .im-app .preferences-layout .preference-tabs { flex-direction: row; flex-shrink: 0; gap: 3px; padding: 8px; border: 0; border-bottom: 1px solid var(--im-line); }
   .im-app .preferences-layout .preference-tabs button { padding: 8px 10px; font-size: 12px; }
   .im-app .preferences-layout .preferences-content { padding: 18px; }
+}
+@media (max-width: 520px) {
+  .integration-entry-options { grid-template-columns: 1fr; }
 }
 
 /* Connection access uses the same quiet forms in preferences and chat details. */

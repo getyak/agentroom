@@ -26,6 +26,26 @@ const failure = code => new ACPError(code);
 const safeCall = (fn, value) => { try { fn?.(value); } catch { /* Observers do not own transport state. */ } };
 const exec = promisify(execFile);
 
+export async function ownedACPProcessGroupAlive(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 2) return true;
+  try { process.kill(process.platform === 'win32' ? pid : -pid, 0); }
+  catch (error) {
+    if (error.code !== 'ESRCH') return true;
+    if (process.platform === 'win32') return false;
+    try { process.kill(pid, 0); } catch (leaderError) { return leaderError.code !== 'ESRCH'; }
+  }
+  if (process.platform === 'win32') return true;
+  // A leader may exit before a TERM-resistant descendant. Zombies cannot run
+  // or receive signals; their reaping is owned by the OS, not this transport.
+  try {
+    const { stdout } = await exec('ps', ['-axo', 'pid=,pgid=,stat='], { timeout: 1000, maxBuffer: 2_000_000 });
+    return stdout.split('\n').some(line => {
+      const [processId, group, state] = line.trim().split(/\s+/);
+      return (Number(group) === pid || Number(processId) === pid) && state && !state.startsWith('Z');
+    });
+  } catch { return true; }
+}
+
 class ACPProcess {
   constructor({ launch, workspace, env = process.env, spawn = nodeSpawn, signal, onProcess, onUpdate, allowAgentTools, assertDeviceAccess, timeoutMs = 300000, maxBytes = 2_000_000 }) {
     if (!launch || !isAbsolute(launch.command || '') || !Array.isArray(launch.args) || launch.args.some(arg => typeof arg !== 'string' || arg.includes('\0')) || !isAbsolute(workspace || '')) throw failure('spawn_failed');
@@ -127,17 +147,7 @@ class ACPProcess {
   async ownedProcessesAlive() {
     if (!this.child.pid) return false;
     if (process.platform === 'win32') return !this.ended;
-    try { process.kill(-this.child.pid, 0); }
-    catch (error) { return error.code !== 'ESRCH'; }
-    // A leader may exit before a TERM-resistant descendant. Zombies cannot run
-    // or receive signals; their reaping is owned by the OS, not this transport.
-    try {
-      const { stdout } = await exec('ps', ['-axo', 'pid=,pgid=,stat='], { timeout: 1000, maxBuffer: 2_000_000 });
-      return stdout.split('\n').some(line => {
-        const [, group, state] = line.trim().split(/\s+/);
-        return Number(group) === this.child.pid && state && !state.startsWith('Z');
-      });
-    } catch { return true; }
+    return ownedACPProcessGroupAlive(this.child.pid);
   }
   async stopOwnedProcesses() {
     this.stopping = true; clearTimeout(this.timer); this.signal?.removeEventListener('abort', this.abort);

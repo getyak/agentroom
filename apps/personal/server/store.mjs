@@ -278,12 +278,15 @@ export class PersonalStore {
   recover() {
     for (const thread of this.list('thread')) {
       let changed = false;
+      for (const decision of thread.decisions) if (decision.kind === 'acp_permission' && decision.state === 'pending') {
+        decision.state = 'cancelled'; decision.version++; changed = true;
+      }
       for (const run of thread.runs) {
         if (!['running', 'verifying'].includes(run.status) && !run.cancelPending) continue;
         delete run.remoteReconnecting;
         const input=this.get('conversation_input',run.id);
         if(input && !run.cancelPending && !run.stopUnconfirmed){run.status='queued';run.phase=input.state==='prepared'?'prepare':'conversation_reconcile';delete run.finishedAt;delete run.error;this.event(thread,'recovery','核对原会话回执；已发送的输入不会重发',{runId:run.id});changed=true;continue;}
-        const unclaimed = thread.decisions.find(item => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind) && item.state === 'decided' && item.decision?.choice === 'approve');
+        const unclaimed = thread.decisions.find(item => item.runId === run.id && !['provider_approval', 'chat_action', 'acp_permission'].includes(item.kind) && item.state === 'decided' && item.decision?.choice === 'approve');
         if (run.mode === 'connection' && run.remoteToolRound > 0 && run.remoteToolResults?.length === run.remoteToolRound
           && run.remoteRounds?.length === run.remoteToolRound && run.phase === 'prepare' && run.deliveryState === 'not_sent'
           && !run.externalTaskId && !run.cancelPending && !run.stopUnconfirmed && !run.requiresReconciliation) {
@@ -304,7 +307,7 @@ export class PersonalStore {
         if (run.deliveryState === 'sending') run.deliveryState = 'unknown';
         if (run.actionState === 'running') run.actionState = 'unknown';
         thread.status = run.status; thread.summary = run.error;
-        const decision = thread.decisions.find((item) => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind) && item.state === 'decided');
+        const decision = thread.decisions.find((item) => item.runId === run.id && !['provider_approval', 'chat_action', 'acp_permission'].includes(item.kind) && item.state === 'decided');
         if (decision) {
           decision.deliveryState = run.deliveryState;
           decision.actionState = run.actionState;
