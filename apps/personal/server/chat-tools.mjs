@@ -42,8 +42,9 @@ export class ChatTools {
   }
   context({ threadId, runId }, { publishOnly = false } = {}) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(r => r.id === runId), contact = this.store.get('contact', run?.contactId);
-    if (run?.sharedGroup || this.options.creation?.options?.groupSharing?.current(thread.id)?.state === 'published' || !['direct', 'group'].includes(thread.kind) || (!publishOnly && thread.purpose) || !run || !['running', 'verifying'].includes(run.status) || (!publishOnly && (run.collaboration || run.agentSchedule))
+    if (run?.sharedGroup || this.options.creation?.options?.groupSharing?.current(thread.id)?.state === 'published' || !['direct', 'group'].includes(thread.kind) || (!publishOnly && thread.purpose && !thread.sharedAgent) || !run || !['running', 'verifying'].includes(run.status) || (!publishOnly && (run.collaboration || run.agentSchedule))
       || !contact || contact.kind !== 'agent' || !thread.memberIds.includes(contact.id)) fail('inactive_chat_tool', '当前运行不能调用聊天工具');
+    if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, run);
     const binding = contact.chatBackend || contact.binding;
     if (run.mode === 'codex') {
       if (binding?.type !== 'local' || binding.localAgentId !== run.localAgentId || !(['codex', 'claude', 'pi'].includes(run.localAgentId) || publishOnly && run.executionSnapshot?.runtime?.protocol === 'acp')) fail('chat_scope_changed', '助手执行绑定已经改变');
@@ -62,12 +63,13 @@ export class ChatTools {
   publicRoom(threadId) { return this.store.list('play_room').some(room => room.threadId === threadId && room.state === 'published' && !room.closedAt); }
   room(context, targetId, shared = true) {
     const target = this.store.get('thread', targetId || context.thread.id);
-    if (!target || this.publicRoom(target.id) || target.purpose || !['direct', 'group'].includes(target.kind) || !target.memberIds.includes(context.contact.id)
+    const inSharedConversation = context.thread.sharedAgent && target?.id === context.thread.id;
+    if (!target || this.publicRoom(target.id) || (target.purpose && !inSharedConversation) || (context.thread.sharedAgent && !inSharedConversation) || !['direct', 'group'].includes(target.kind) || !target.memberIds.includes(context.contact.id)
       || (shared && !context.audienceIds.every(id => target.memberIds.includes(id)))) fail('room_not_visible', '这个聊天不在共同可见范围内');
     return target;
   }
   ownerGroup(context, target) {
-    return this.adopted(context.contact) && this.ownerAgentAudience(context.audienceIds) && target?.kind === 'group' && !target.purpose && target.memberIds.includes('self');
+    return !context.thread.sharedAgent && this.adopted(context.contact) && this.ownerAgentAudience(context.audienceIds) && target?.kind === 'group' && !target.purpose && target.memberIds.includes('self');
   }
   directoryRoom(context, targetId) {
     const target = this.store.get('thread', targetId || context.thread.id);
@@ -155,7 +157,7 @@ export class ChatTools {
     });
   }
   read(context, name, args) {
-    if (name === 'list_contacts') return { contacts: this.store.list('contact').filter(c => this.adopted(c) && (!args.query || lower(`${c.name} ${c.handle}`).includes(lower(args.query)))).slice(0, 100).map(c => this.publicContact(c)) };
+    if (name === 'list_contacts') return { contacts: this.store.list('contact').filter(c => (!context.thread.sharedAgent || context.audienceIds.includes(c.id)) && this.adopted(c) && (!args.query || lower(`${c.name} ${c.handle}`).includes(lower(args.query)))).slice(0, 100).map(c => this.publicContact(c)) };
     if (name === 'list_rooms') {
       let rooms = this.store.list('thread').filter(t => {
         try { this.directoryRoom(context, t.id); return !args.query || lower(t.title).includes(lower(args.query)); } catch { return false; }
@@ -194,6 +196,7 @@ export class ChatTools {
     return contact;
   }
   prepare(context, name, args) {
+    if (context.thread.sharedAgent && [args.contactId, ...(args.memberIds || [])].some(id => id && !context.audienceIds.includes(id))) fail('room_not_visible', '请选择此共享会话中的联系人');
     const artifactReads = structuredClone(this.store.require('thread', context.thread.id).runs.find(r => r.id === context.run.id).artifactReads || []);
     if (artifactReads.length && !this.options.creation?.readDependenciesAllowed(context.thread.id, artifactReads, context.audienceIds)) fail('artifact_scope_changed', '已读取作品的共享范围发生改变，未发布聊天操作申请');
     const actor = context.contact, input = structuredClone(args), target = name === 'add_room_member' || name === 'send_message' ? this.room(context, args.roomId, false) : null;
@@ -254,6 +257,7 @@ export class ChatTools {
       if (action.artifactReads.length && !this.options.creation?.readDependenciesAllowed(action.source.roomId, action.artifactReads, action.source.members.map(m => m.contactId))) fail('artifact_scope_changed', '已读取作品的共享范围发生改变，未执行聊天操作');
       const sourceRun = thread.runs.find(run => run.id === action.sourceRunId);
       if (!sourceRun || ['cancelled', 'failed', 'unknown'].includes(sourceRun.status) || sourceRun.stopUnconfirmed) fail('inactive_decision', '原执行已取消或需要核查，未执行聊天操作', 409);
+      if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, sourceRun);
       if (!Object.entries(action.identities).every(([id, binding]) => this.store.get('contact', id) && this.identity(id) === binding)) fail('chat_scope_changed', '目标联系人的身份已经改变');
       if (action.target) { this.assertSnapshot(action.target); if (this.store.require('thread', action.target.roomId).version !== action.target.version) fail('chat_scope_changed', '目标群信息已经改变'); }
       let target;

@@ -12,6 +12,7 @@ export function nodePresence(node, clock = Date.now()) {
   return { state: node.status === 'attention' ? 'attention' : !recent ? 'offline' : node.status === 'reachable' ? 'online' : 'reconnecting', deviceName: node.name, lastSeenAt: lastSeenAt || null, checkedAt: node.checkedAt, reason: node.error || '' };
 }
 const safeName = value => typeof value === 'string' && value.trim() && value.length <= 100 && !/[\u0000-\u001f\u007f]/.test(value);
+const credentialChanged = () => new APIError(409, 'node_credentials_changed', '这台服务器已使用另一个令牌连接；请先处理旧任务并移除原连接');
 
 async function inspect(origin, headers) {
   let response;
@@ -35,7 +36,9 @@ async function inspect(origin, headers) {
       deviceAccess, ...(manifest.kind === 'desktop' ? { appearance: readSharedAppearance(agent.appearance) } : {}),
       activity: { running: Math.max(0, Math.min(1000, Number(agent.activity?.running) || 0)), waiting: Math.max(0, Math.min(1000, Number(agent.activity?.waiting) || 0)) } };
   });
-  return { id: manifest.id, name: manifest.name, kind: manifest.kind === 'desktop' ? 'desktop' : 'server', origin, agents, checkedAt: now(), lastSeenAt: now(), status: 'reachable', error: '' };
+  return { id: manifest.id, name: manifest.name, kind: manifest.kind === 'desktop' ? 'desktop' : 'server',
+    scopedInvitation: manifest.kind === 'desktop' && manifest.scopedInvitation === true,
+    origin, agents, checkedAt: now(), lastSeenAt: now(), status: 'reachable', error: '' };
 }
 
 /** Enrollment creates ordinary A2A connections; no new execution scheduler. */
@@ -60,35 +63,57 @@ export class RemoteNodes {
     const fingerprint = this.store.vault.fingerprint(token, 'node', origin), input = { origin, credentialFingerprint: fingerprint };
     if (body.clientId) { const receipt = this.store.replay('nodes:connect', body.clientId, input); if (receipt.found) return receipt.value; }
     const known = this.list().find(n => n.origin === origin);
-    if (known && this.store.require('remote_node', known.id).credentialFingerprint !== fingerprint) throw new APIError(409, 'node_credentials_changed', '这台服务器已使用另一个令牌连接；请先处理旧任务并移除原连接');
+    const knownFingerprint = known && this.store.require('remote_node', known.id).credentialFingerprint;
+    if (known && known.kind !== 'desktop' && knownFingerprint !== fingerprint) throw credentialChanged();
     const node = await inspect(origin, { Authorization: `Bearer ${token}` });
     if (!node.agents.length) throw new APIError(409, 'node_empty', '这台设备尚未共享联系人，请先在来源设备选择联系人');
     if (known && known.id !== node.id || this.list().some(n => n.id === node.id && n.origin !== origin)) throw new APIError(409, 'node_identity_changed', '服务器身份或地址已改变，请先核对并移除原连接');
-    const created = [];
+    const created = [], retired = [];
     const save = () => {
       // Discovery awaited network I/O. Re-read authority inside the write
       // transaction; another enrollment may have committed while it waited.
       const current = this.list();
       const atOrigin = current.find(n => n.origin === origin);
       if (atOrigin && atOrigin.id !== node.id || current.some(n => n.id === node.id && n.origin !== origin)) throw new APIError(409, 'node_identity_changed', '服务器身份或地址已改变，请先核对并移除原连接');
-      if (atOrigin && this.store.require('remote_node', atOrigin.id).credentialFingerprint !== fingerprint) throw new APIError(409, 'node_credentials_changed', '服务器已登记其他凭据，请先处理旧任务并移除原连接');
-      const connections = node.agents.filter(agent => !node.suppressedAgentIds?.includes(agent.id)).map(agent => {
-        const previous = this.store.list('connection').find(c => c.node?.id === node.id && c.node.agentId === agent.id);
+      const previousNode = this.store.get('remote_node', node.id);
+      const existing = this.store.list('connection').filter(c => c.node?.id === node.id);
+      const changed = atOrigin && previousNode.credentialFingerprint !== fingerprint;
+      if (changed) {
+        if (!node.scopedInvitation || known?.kind !== 'desktop' || previousNode.credentialFingerprint !== knownFingerprint) throw credentialChanged();
+        const connectionIds = new Set(existing.map(connection => connection.id));
+        if (this.store.list('thread').some(thread => thread.runs.some(run => connectionIds.has(run.connectionId) &&
+            (['queued', 'running', 'verifying', 'needs_input'].includes(run.status) || this.store.unresolved(run) || run.requiresReconciliation)))) {
+          throw new APIError(409, 'node_previous_tasks_pending', '请先完成或核查这台设备的原任务，再粘贴新邀请');
+        }
+        for (const connection of existing) {
+          const next = { ...connection, credentialVersion: (connection.credentialVersion || 0) + 1 };
+          next.credentialRef = this.store.vault.create(token, next);
+          created.push(next.credentialRef);
+          retired.push(connection.credentialRef);
+          next.credentialFingerprint = this.store.vault.fingerprint(token, 'a2a', next.url);
+          Object.assign(connection, this.store.put('connection', next));
+        }
+      }
+      const connections = node.agents.filter(agent => !previousNode?.suppressedAgentIds?.includes(agent.id)).map(agent => {
+        const previous = existing.find(c => c.node.agentId === agent.id);
         if (previous) return previous;
         const connection = { id: id('con'), name: `${agent.name} · ${node.name}`, type: 'a2a', url: agent.url, createdAt: now(), checkedAt: node.checkedAt,
           credentialVersion: 1, node: { id: node.id, name: node.name, agentId: agent.id, origin, taskIdScheme: 'messageId' } };
-        created.push(connection.id);
         connection.credentialRef = this.store.vault.create(token, connection);
+        created.push(connection.credentialRef);
         connection.credentialFingerprint = this.store.vault.fingerprint(token, 'a2a', agent.url);
         return this.store.put('connection', connection);
       });
-      this.store.put('remote_node', { ...node, suppressedAgentIds: this.store.get('remote_node', node.id)?.suppressedAgentIds || [], credentialFingerprint: fingerprint });
+      this.store.put('remote_node', { ...node, suppressedAgentIds: previousNode?.suppressedAgentIds || [], credentialFingerprint: fingerprint });
       return { node: this.list().find(n => n.id === node.id), connections: connections.map(this.publicConnection) };
     };
     let result;
     try { result = body.clientId ? this.store.idempotent('nodes:connect', body.clientId, input, save) : this.store.transaction(save); }
-    catch (error) { for (const connectionId of created) this.store.vault.removeForConnection(connectionId); throw error; }
-    await this.syncPhotos(node.id, { Authorization: `Bearer ${token}` }, () => this.store.get('remote_node', node.id)?.credentialFingerprint === fingerprint);
+    catch (error) { for (const ref of created) this.store.vault.remove(ref); throw error; }
+    for (const ref of retired.filter(Boolean)) {
+      try { this.store.vault.remove(ref); } catch { /* Removing the connection can still clear an obsolete vault record. */ }
+    }
+    await this.syncPhotos(node.id, { Authorization: `Bearer ${token}` }, () => this.store.get('remote_node', node.id)?.credentialFingerprint === fingerprint, known?.agents);
     return result;
   }
   check(nodeId) {

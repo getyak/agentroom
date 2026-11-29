@@ -4,10 +4,10 @@ import { api, key, RequestError } from "./api";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
-type RoomAgent = { id: string; name: string; owner: string };
+type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed" };
-type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; messages: RoomMessage[] };
-type LocalCodex = { id: string; name: string };
+type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
+export type SourceAgent = { id: string; name: string };
 
 export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
 export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
@@ -63,8 +63,8 @@ export function FriendRooms({ rooms, friends, open, refresh }: {
   </section>;
 }
 
-export function FriendRoom({ groupId, revision, refreshCount, profile, browser, localCodex, back, refreshState }: {
-  groupId: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; localCodex: LocalCodex[]; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, revision, refreshCount, profile, browser, sourceAgents, back, refreshState }: {
+  groupId: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; back: () => void; refreshState: () => Promise<unknown>;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState("");
@@ -78,6 +78,12 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
   const pending = useRef<{ text: string; target: string; clientId: string }>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const available = sourceAgents.filter(contact => !bindings.some(binding => binding.contactId === contact.id));
+  const selectedAgent = available.find(contact => contact.id === local);
+  const recipients = view?.shareRecipients;
+  const recipientPeople = view?.people.filter(person => recipients?.includes(person.code)) || [];
+  const targets = view?.agents.filter(agent => agent.canCall !== false) || [];
+  const targetUnavailable = Boolean(target && !targets.some(agent => agent.id === target));
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
@@ -107,8 +113,8 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
   const send = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
-    const destination = view?.agents.some(agent => agent.id === target) ? target : "";
+    if (!text || busy || targetUnavailable) return;
+    const destination = target;
     if (pending.current?.text !== text || pending.current.target !== destination) pending.current = { text, target: destination, clientId: key() };
     const clientId = pending.current.clientId;
     void run(async () => {
@@ -120,13 +126,13 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
     });
   };
   const add = () => void run(async () => {
-    await api("/friends/group-codex", { action: "add", groupId, contactId: local });
+    if (!selectedAgent || !recipients?.length || recipientPeople.length !== recipients.length) return;
+    await api("/friends/group-codex", { action: "add", groupId, contactId: selectedAgent.id, recipients });
     setLocal("");
     await Promise.all([refresh(), refreshBindings()]);
   });
   const remove = (agentId: string) => void run(async () => {
     await api("/friends/group-codex", { action: "remove", groupId, agentId });
-    if (target === agentId) setTarget("");
     await Promise.all([refresh(), refreshBindings()]);
   });
   const leave = () => void run(async () => {
@@ -134,8 +140,6 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
     await refreshState(); back();
   });
   const agentOwners = new Map(view?.people.map(person => [person.code, person.name]));
-  const available = localCodex.filter(contact => !bindings.some(binding => binding.contactId === contact.id));
-  const resolvedTarget = view?.agents.some(agent => agent.id === target) ? target : "";
   return <section className="friends-chat" data-testid="friends-group-chat">
     <header className="friends-row"><button type="button" className="friends-button" disabled={busy} onClick={back} data-testid="friends-group-back"><ArrowLeft size={16} />好友群</button>
       <strong>{view?.room.title}</strong></header>
@@ -145,16 +149,24 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
         <summary data-testid="friends-group-roster-toggle"><Users size={15} /> {view.people.length} 位好友 · {view.agents.length} 位 Agent</summary>
         <p className="friends-muted">{view.people.map(person => person.name).join("、")}</p>
         {view.agents.map(agent => <div className="friends-row" key={agent.id} data-testid={`friends-group-agent-${agent.id}`}>
-          <span><Bot size={14} /> {agent.name}<small>{agentOwners.get(agent.owner)} 的本机 Agent</small></span>
+          <span><Bot size={14} /> {agent.name}<small>{agentOwners.get(agent.owner)} 的 Agent
+            {agent.access !== "source" && " · 隔离 Codex"}
+            {agent.canCall === false && " · 成员已变化，共享暂停"}
+          </small></span>
           {bindings.some(binding => binding.agentId === agent.id) && <button type="button" className="friends-text" disabled={busy} onClick={() => remove(agent.id)}>{bindings.some(binding => binding.agentId === agent.id && binding.pendingRemove) ? "重试撤销" : "停止共享"}</button>}
         </div>)}
-        {!browser && <><label className="friends-field">添加我的 Codex
-          <select value={local} data-testid="friends-group-codex-picker" onChange={e => setLocal(e.target.value)}>
-            <option value="">{available.length ? "选择已添加的本机联系人" : "先在联系人中添加本机 Codex"}</option>
+        {!browser && <><label className="friends-field">共享我的 Agent
+          <select value={selectedAgent?.id || ""} disabled={busy || !recipients?.length}
+            data-testid="friends-group-codex-picker" onChange={e => setLocal(e.target.value)}>
+            <option value="">{available.length ? "选择 Agent" : "没有可共享的 Agent"}</option>
             {available.map(contact => <option value={contact.id} key={contact.id}>{contact.name}</option>)}
           </select></label>
-          {local && <div className="friends-field"><small>加入后，群友可点名调用。Codex 在这台 Mac 上隔离运行，只接收共享后的本群文字。</small>
-            <button type="button" className="friends-button primary" data-testid="friends-group-codex-share" disabled={busy} onClick={add}>同意并加入群聊</button></div>}</>}
+          {!recipients?.length && <small>共享前，至少一位好友需加入，且全体已加入成员需使用验证账号。</small>}
+          {selectedAgent && Boolean(recipients?.length) && <div className="friends-field">
+            <small>以下账号可以点名调用 {selectedAgent.name}。Agent 在来源设备执行，可使用来源为它配置的默认工具，工具操作沿用来源的审批规则。回复发送到本群。</small>
+            <ul data-testid="friends-group-share-recipients">{recipientPeople.map(person => <li key={person.code}>{person.name} · {person.code}</li>)}</ul>
+            <button type="button" className="friends-button primary" data-testid="friends-group-codex-share" disabled={busy} onClick={add}>确认共享 Agent</button>
+          </div>}</>}
         <div className="friends-actions">{leaving ? <><button className="friends-text" type="button" onClick={() => setLeaving(false)}>取消</button>
           <button type="button" className="friends-button" disabled={busy} onClick={leave}>确认退出</button></> :
           <button type="button" className="friends-text" onClick={() => setLeaving(true)}>退出该群</button>}</div>
@@ -165,15 +177,16 @@ export function FriendRoom({ groupId, revision, refreshCount, profile, browser, 
         {view.messages.length ? view.messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}
           key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}>
           <small>{message.name}{message.agentId && " · Agent"}</small><span>{message.text}</span>
-          {message.jobState && message.jobState !== "finished" && <small>{({ queued: "等待来源 Mac", running: "Codex 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
+          {message.jobState && message.jobState !== "finished" && <small>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
       <form className="friends-field" onSubmit={send}>
-        <label className="friends-field">发送给<select value={resolvedTarget} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
-          <option value="">全体群友</option>{view.agents.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
+        <label className="friends-field">发送给<select value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
+          <option value="">全体群友</option>{targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
+          {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
         </select></label>
         <div className="friends-row"><textarea aria-label="发送好友群消息" data-testid="friends-group-input" value={draft} maxLength={4000} rows={2} onChange={e => setDraft(e.target.value)} />
-          <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || !draft.trim()}><Send size={16} />发送</button></div>
+          <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || targetUnavailable || !draft.trim()}><Send size={16} />发送</button></div>
       </form>
     </>}
   </section>;

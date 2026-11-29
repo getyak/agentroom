@@ -12,7 +12,7 @@ const state = await mkdtemp(join(output, 'isolated-data-')), checks = [], errors
 const discovered = async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true } }] });
 const host = await createPersonalServer({ dataDir: join(state, 'host'), port: 0, staticDir: resolve(process.env.AGENTROOM_PEER_STATIC_DIR || 'apps/personal/dist'),
   codexCommand: '/missing-peer-device-codex', discoverLocalAgents: discovered, sharingAddresses: () => ['127.0.0.1'], sharingPort: 0, nodePollMs: 0,
-  executeLocalAgent: async ({ deviceAccess }) => ({ markdown: deviceAccess === 'tools' ? '我在工作室 Mac mini 上，可以使用工具。' : '我在工作室 Mac mini 上，已收到你的消息。' }) });
+  executeLocalAgent: async ({ toolSession }) => ({ markdown: toolSession ? '我在工作室 Mac mini 上，可以使用工具。' : '我在工作室 Mac mini 上，已收到你的消息。' }) });
 const peer = await createPersonalServer({ dataDir: join(state, 'peer'), port: 0, staticDir: resolve(process.env.AGENTROOM_PEER_STATIC_DIR || 'apps/personal/dist'),
   codexCommand: '/missing-peer-device-codex', discoverLocalAgents: async () => ({ agents: [] }), nodePollMs: 0, remotePollMs: 10 });
 let browser;
@@ -32,13 +32,12 @@ try {
   await source.goto(`http://127.0.0.1:${host.address().port}`); await settings(source);
   await expect(source.getByTestId('device-sharing-state')).toHaveText('未开启');
   await source.getByTestId('device-sharing-name').fill('工作室 Mac mini');
-  await source.getByTestId('device-share-agent_pi').uncheck();
+  await source.getByTestId('device-sharing-recipient').fill('127.0.0.1');
   await source.getByTestId(`device-share-${contact.id}`).check();
   await source.getByTestId('device-sharing-save').click();
   await expect(source.getByTestId('device-sharing-state')).toHaveText('共享中');
-  await source.getByTestId('device-sharing-reveal').click();
   const invitation = { url: await source.getByTestId('device-sharing-url').inputValue(), token: await source.getByTestId('device-sharing-token').inputValue() };
-  await source.getByTestId('device-sharing-reveal').click();
+  await source.getByTestId('device-sharing-hide-invite').click();
   await source.getByTestId('device-sharing').screenshot({ path: join(output, 'sharing-desktop.png') });
   checks.push('sharing is opt-in and selected contacts have an explicit private invitation');
   await target.goto(`http://127.0.0.1:${peer.address().port}`); await settings(target);
@@ -55,10 +54,10 @@ try {
   expect(imported.avatar).toEqual(contact.avatar);
   await expect(row.getByTestId('im-presence-dot')).toHaveAttribute('data-state', 'online');
   await row.click();
-  await expect(target.getByTestId('im-agent-card-access')).toHaveText('仅聊天');
+  await expect(target.getByTestId('im-agent-card-access')).toHaveText('可聊天和使用工具');
   await target.getByTestId('im-start-chat').click();
   await target.getByTestId('im-message-input').fill('你好，介绍一下你所在的设备。'); await target.getByTestId('im-send').click();
-  await expect(target.getByTestId('im-message-content').last()).toContainText('已收到你的消息', { timeout: 15_000 });
+  await expect(target.getByTestId('im-message-content').last()).toContainText('可以使用工具', { timeout: 15_000 });
   checks.push('pasted invitation imports the selected contact and preserves device provenance and chat replies');
   await target.screenshot({ path: join(output, 'peer-chat-desktop.png') });
   const node = (await api(peer, '/integrations')).nodes[0];
@@ -73,9 +72,10 @@ try {
   expect(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await target.screenshot({ path: join(output, 'peer-offline-narrow-dark.png') });
   await source.getByTestId('personal-modal-close').click(); await settings(source);
+  await source.getByTestId('device-sharing-edit-grant').click();
   await expect(source.getByTestId('device-share-agent_pi')).not.toBeChecked();
   await expect(source.getByTestId(`device-share-${contact.id}`)).toBeChecked();
-  await source.getByTestId('device-sharing-save').click(); await expect(source.getByTestId('device-sharing-state')).toHaveText('共享中');
+  await source.getByTestId('device-sharing-resume').click(); await expect(source.getByTestId('device-sharing-state')).toHaveText('共享中');
   await target.setViewportSize({ width: 1280, height: 900 });
   await api(peer, `/nodes/${node.id}/check`, {}); await target.getByTestId('im-refresh').click();
   await expect(target.getByTestId('im-header-status')).toContainText('在线');
@@ -83,18 +83,20 @@ try {
   await api(peer, `/nodes/${node.id}/check`, {}); await target.getByTestId('im-refresh').click();
   await expect(target.getByTestId('im-chat-info').getByTestId('im-avatar')).toHaveAttribute('data-avatar-source', 'custom');
   checks.push('source avatar survives a disconnect and a later edit appears in the existing chat');
-  await source.getByTestId('device-sharing-trusted-peers').fill('127.0.0.1');
-  const grant = source.waitForResponse(response => new URL(response.url()).pathname === '/api/sharing' && response.request().method() === 'POST');
-  await source.getByTestId('device-sharing-save').click(); expect((await grant).ok()).toBe(true);
-  await api(peer, `/nodes/${node.id}/check`, {}); await target.getByTestId('im-refresh').click();
-  await target.getByTestId('im-message-input').fill('现在可以使用工具吗？'); await target.getByTestId('im-send').click();
-  await expect(target.getByTestId('im-message-content').last()).toContainText('可以使用工具', { timeout: 15_000 });
-  checks.push('the already connected contact gains tool access when its source address is trusted');
   checks.push('disconnect transitions through reconnecting to offline and the same enrollment recovers after re-enable');
+  await source.getByTestId('device-sharing-revoke').click();
+  await expect(source.getByTestId('device-sharing-revoke')).toHaveCount(0);
+  await assertDeviceRevoked(invitation);
+  checks.push('revoking one device invalidates its original invitation');
   expect(errors).toEqual([]);
 } finally {
   await browser?.close(); await peer.close(); await host.close();
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ checks, errors, synthetic: true, browserFallback: 'Browser plugin not available; existing Playwright used' }, null, 2));
   await rm(state, { recursive: true, force: true });
   console.log(JSON.stringify({ checks, errors, output }));
+}
+
+async function assertDeviceRevoked({ url, token }) {
+  const result = await fetch(`${url}/.well-known/agentroom-node.json`, { headers: { Authorization: `Bearer ${token}` } });
+  expect(result.status).toBe(401);
 }

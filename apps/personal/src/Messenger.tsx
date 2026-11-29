@@ -498,8 +498,15 @@ function Messenger() {
       onApprovals={() => { setMeOpen(false); switchScreen("approvals"); }} />}
     {localPickerOpen && <Modal title="添加联系人" className="im-dialog im-contact-picker-dialog" onClose={() => setLocalPickerOpen(false)}><LocalAgentPicker onConfigure={peer => { setLocalPickerOpen(false); setContactEditor(peer); }} onFriends={() => { setLocalPickerOpen(false); setFriendsOpen(true); }} recentContactIds={(data?.threads || []).filter(item => item.kind === "direct").flatMap(item => item.memberIds?.filter(id => id !== "self") || [])} onCustomize={kind => { setLocalPickerOpen(false); setContactEditorKind(kind); setContactEditor("new"); }} onAdded={refresh} onOpen={async peer => { await startChat(peer, true); setLocalPickerOpen(false); }} onConnect={() => { setLocalPickerOpen(false); setPreferences(true); }} /></Modal>}
     {friendsOpen && <Modal title="好友" className="im-dialog im-friends-dialog" onClose={() => setFriendsOpen(false)}><Friends ownerName={data?.workspace?.displayName || ""}
-      localCodex={addressBook.filter(contact => contact.kind === "agent" && !contact.systemRole &&
-        contact.binding?.type === "local" && contact.binding.localAgentId === "codex" && contact.availability === "ready")} /></Modal>}
+      sourceAgents={addressBook.filter(contact => {
+        if (contact.kind !== "agent" || contact.systemRole || contact.availability !== "ready") return false;
+        const binding = contact.binding;
+        if (binding?.type === "local") return true;
+        if (binding?.type !== "connection") return false;
+        const connection = data?.connections.find(item => item.id === binding.connectionId);
+        return Boolean(connection && !connection.node && !connection.nativeService &&
+          (connection.type === "a2a" || connection.type === "mcp" && contact.chatBackend));
+      })} /></Modal>}
     {discoveryOpen && <Modal title="发现本机助手" className="im-dialog" onClose={() => setDiscoveryOpen(false)}><HostDiscovery onOpenContact={async id => { const peer = contacts.find(item => item.id === id); if (peer) { await startChat(peer); setDiscoveryOpen(false); } }} onPrepareRoles={() => { setDiscoveryOpen(false); setOnboardingOpen(true); }} onConnect={() => { setDiscoveryOpen(false); setPreferences(true); }} /></Modal>}
     {onboardingOpen && <AgentOnboarding contacts={contacts} onClose={() => setOnboardingOpen(false)} onRefresh={refreshContacts} onAdopted={async () => { await refresh(); }} />}
     {groupEditor && <GroupEditor thread={groupEditor === "new" ? undefined : groupEditor} contacts={addressBook} onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []} onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}

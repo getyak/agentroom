@@ -51,8 +51,10 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 好友面板打开后，客户端长轮询当前账号的修订号。申请、接受、私信和群消息写入数据库时，在同一事务中推进有关账号的修订号。服务端立即唤醒等待方，十秒无变化时返回心跳，重连会读回快照。旧服务继续使用原刷新方式。离线消息保存在服务端；当前版本在打开好友面板时接收实时更新。
 
-在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。好友保持自己的本机联系人和 Codex 登录。创建或添加本机 Codex 联系人后，打开好友群的成员栏，从「添加我的 Codex」选择联系人并明确同意。加入操作只公开选用的显示名称，并允许该群的好友点名调用。浏览器可以入群、收发明文和点名已授权的 Agent；授权本机 Codex 须在其来源 Mac 上完成。
+在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。要向一位好友共享，可创建只邀请这位好友的群。等好友加入后，在 Agent 的来源 Mac 打开群成员栏，从「共享我的 Agent」选择已添加且可聊天的联系人。确认时会列出所有当前成员的姓名和好友码。至少需要一位接收者，且发起人及群内所有当前成员都需使用验证账号。浏览器可以入群、收发文字和点名已授权的 Agent。
 
-使用「发送给」点名 Agent。同一账号可在多台设备登录，任务仍由授权该 Agent 的来源 Mac 领取并运行；服务器同步文字、状态和回复。来源 Mac 离线时任务短暂排队，未完成的领取不自动重复执行。隔离执行沿用现有访客所需的 Codex 0.163.0、OpenAI 默认传输及当前 Mac 文件认证，传入本群有权看到的有限文字。停止共享或退出在本机撤销并中止进行中的群 Agent，服务端也停止接收该授权的新任务和未发布的结果。普通群文字无需本机 Codex 在线。
+使用「发送给」点名 Agent。发布授权的来源 Mac 领取任务，使用该 Agent 的原有执行配置和默认工具权限。其他对话专属的工具权限限于对应对话，具体工具操作沿用来源审批。支持本机助手、通用 A2A 和已配置聊天助手的 MCP 联系人。使用来源本人私人会话的原生服务连接只在其原工作区使用。服务器同步群文字、状态和回复。来源 Mac 离线时新任务短暂排队。已领取的任务在来源服务重启后可恢复原审批和结果投递，授权从任务提交起最长有效 24 小时。到期未完成会标记失败。普通群文字可随时收发。
 
-`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?}`。本地授权只通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 进入实际联系人和隔离执行器；桌面页面不能直接领取或伪造 Agent 的运行结果。
+共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
+
+`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。

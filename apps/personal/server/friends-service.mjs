@@ -213,6 +213,7 @@ class FriendDirectory {
   claimLegacy(code, token) {
     this.db.prepare('UPDATE friend_group_agents SET device_key=? WHERE owner=? AND device_key IS NULL').run(digest(token), code);
     this.db.prepare('UPDATE people SET token_hash=? WHERE code=?').run(digest(randomBytes(32)), code);
+    this.groups.accountVerified(code);
   }
 
   pair(code, peer) {
@@ -511,11 +512,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'send': result = directory.send(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
-        case 'group-view': result = directory.groups.view(code, input.groupId); break;
+        case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
         case 'group-send': result = directory.groups.send(code, input); break;
         case 'group-agent-add':
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
+          if (input.access === 'source' && !session) throw mustLogin();
           result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove');
           break;
         case 'group-work':

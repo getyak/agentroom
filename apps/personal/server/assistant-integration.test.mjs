@@ -15,7 +15,8 @@ async function host(run) {
  const manager = { version: '1.0.0', busy: false, calls: [], snapshot: async () => ({ checkedAt: new Date().toISOString(), source: { status: 'fresh', checkedAt: new Date().toISOString() }, entries: [{...entry,installed:manager.installed!==false}], operations: [] }), launch: async () => manager.installed===false?null:launch(manager.version, manager.mode), close: async () => {}, hasPendingOperations: () => manager.busy,
   start: async body => { manager.calls.push(body); if(body.expectedVersion!=='2.0.0')throw new AssistantManagerError(409,'version_changed','版本已变化'); return { id: 'op_fixture', ...body, state: 'queued', version: body.expectedVersion }; } };
  try {
-  server = await createPersonalServer({ dataDir, autoGroupNetwork: false, discoverLocalAgents: async () => ({ agents: [] }), assistantManager: manager, onChange: () => events.emit('change') });
+  server = await createPersonalServer({ dataDir, autoGroupNetwork: false, sharingAddresses: () => ['127.0.0.1'], sharingPort: 0,
+   discoverLocalAgents: async () => ({ agents: [] }), assistantManager: manager, onChange: () => events.emit('change') });
   await server.listen();
   const api = async (path, body) => { const response = await fetch(`http://127.0.0.1:${server.address().port}/api${path}`, { method: body === undefined ? 'GET' : 'POST', headers: { 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }); return { status: response.status, body: await response.json() }; };
   const until = condition => new Promise((done, reject) => { const timer = setTimeout(() => { events.off('change', check); reject(new Error('fixture did not complete')); }, 8000); const check = () => { if(condition()){clearTimeout(timer);events.off('change',check);done();} }; events.on('change',check);check(); });
@@ -34,6 +35,30 @@ test('installed ACP joins contacts, chats and persisted executable snapshots wit
  const diagnostic=server.store.require('thread',created.body.id).runs.at(-1);assert.equal(diagnostic.status,'completed',JSON.stringify(diagnostic));
  const saved=server.store.require('thread',created.body.id);assert.equal(saved.messages.at(-1).text,'ACP 合成回复');assert.equal(saved.runs.at(-1).executionSnapshot.runtime.version,'1.0.0');assert.equal(saved.runs.at(-1).localAgentIdentity.version,'1.0.0');
  const original=await api('/contacts');assert.equal(original.body.contacts.find(c=>c.id==='agent_acp_synthetic').id,discovered.id);
+}));
+
+test('a scoped shared ACP uses the same source runtime and permission policy as a direct chat', () => host(async ({ server, manager, api, until }) => {
+ manager.mode='chat-permissions';
+ const contactId='agent_acp_synthetic';
+ await api('/contacts');
+ assert.equal((await api('/contacts/local',{agentIds:['acp_synthetic'],clientId:'shared-acp-adopt'})).status,200);
+ const chat=(await api('/chats',{kind:'direct',memberIds:[contactId],clientId:'shared-acp-local'})).body;
+ await api('/threads/'+chat.id+'/messages',{text:'Synthetic direct permission',clientId:'shared-acp-local-send'});
+ const configured=await api('/sharing',{enabled:true,host:'127.0.0.1',name:'Source',contactIds:[contactId]});
+ assert.equal(configured.status,200);
+ const invitation=(await api('/sharing/invite',{recipientAddress:'127.0.0.1',contactIds:[contactId]})).body;
+ const response=await fetch(invitation.url+'/agents/'+contactId,{method:'POST',headers:{Authorization:'Bearer '+invitation.token,'Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:'shared-acp',method:'message/send',params:{message:{role:'user',kind:'message',messageId:'scoped-acp-test',parts:[{kind:'text',text:'Synthetic scoped permission'}]}}})});
+ assert.equal(response.status,200);
+ const task=server.store.list('shared_task')[0];
+ const ids=[chat.id,task.threadId];
+ await until(()=>ids.every(id=>['completed','blocked','failed'].includes(server.store.require('thread',id).runs[0].status)));
+ for(const id of ids){
+  const thread=server.store.require('thread',id);
+  assert.equal(thread.runs[0].status,'completed');
+  assert.equal(thread.runs[0].acpPermissionsDenied,1);
+  assert.equal(thread.messages.at(-1).text,'权限已拒绝');
+ }
 }));
 test('install API rejects command injection and preserves version conflict errors', () => host(async ({ api, manager }) => {
  const rejected=await api('/assistants/install',{agentId:'acp_synthetic',action:'update',expectedVersion:'2.0.0',clientId:'a',command:'bad'});assert.equal(rejected.status,400);assert.equal(manager.calls.length,0);

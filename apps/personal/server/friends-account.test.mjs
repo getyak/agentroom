@@ -4,6 +4,7 @@ import { request } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { FriendsClient } from './friends-client.mjs';
 import { openFriendsService } from './friends-service.mjs';
@@ -31,7 +32,7 @@ async function fixture(t, legacy = false) {
     return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
   };
   return {
-    raw, outbox, get origin() { return listener(); }, advance: ms => { clock += ms; },
+    raw, outbox, dataDir, get origin() { return listener(); }, advance: ms => { clock += ms; },
     async restart(enableLogin) {
       const previous = service;
       // Keep the vault's logical origin while moving the test listener so that
@@ -150,6 +151,125 @@ test('two desktop sessions on the same account cannot claim or remove each other
   await assert.rejects(otherMac.act({ action: 'group-claim', jobId: job.id, claim }), { status: 403 });
   await assert.rejects(otherMac.act({ action: 'group-agent-remove', groupId: room.id, agentId }), { status: 403 });
   assert.equal((await a.act({ action: 'group-claim', jobId: job.id, claim })).context.request, '你好');
+});
+
+test('source Agent sharing pins verified recipients, the Agent, and its authorizing device', async t => {
+  const f = await fixture(t);
+  const source = f.desktop().client(), bob = f.desktop().client(), late = f.desktop().client(), otherMac = f.desktop().client();
+  const codes = await Promise.all([[source, 'source'], [bob, 'bob'], [late, 'late']].map(async ([client, name]) =>
+    (await login(client, f.outbox, `${name}@example.test`, name)).profile.code));
+  const [owner, recipient, notYetJoined] = codes;
+  for (const [client, code] of [[bob, recipient], [late, notYetJoined]]) {
+    const { relationship } = await source.act({ action: 'request', code, version: 0 });
+    await client.act({ action: 'respond', code: owner, version: relationship.version, decision: 'accept' });
+  }
+  f.advance(60_001);
+  assert.equal((await login(otherMac, f.outbox, 'source@example.test')).profile.code, owner);
+  const { room: { id: groupId } } = await source.act({ action: 'group-create', title: 'Source share', people: [recipient, notYetJoined], clientId: randomUUID() });
+  const agentId = randomUUID();
+  const add = { action: 'group-agent-add', groupId, agentId, name: 'Source Agent', access: 'source', recipients: [recipient] };
+  assert.equal((await source.act({ action: 'group-view', groupId })).shareRecipients, null);
+  await assert.rejects(source.act(add), { status: 409 });
+  await bob.act({ action: 'group-answer', groupId, decision: 'join' });
+  assert.deepEqual((await source.act({ action: 'group-view', groupId })).shareRecipients, [recipient]);
+  await assert.rejects(source.act({ ...add, recipients: [recipient, notYetJoined] }), { status: 409 });
+
+  const legacyId = randomUUID();
+  await source.act({ action: 'group-agent-add', groupId, agentId: legacyId, name: add.name });
+  await assert.rejects(source.act({ ...add, agentId: legacyId }), { status: 409 });
+  const accepted = { agentId, access: 'source', recipients: [recipient] };
+  assert.deepEqual(await source.act(add), accepted);
+  assert.deepEqual(await source.act(add), accepted);
+  await assert.rejects(otherMac.act(add), { status: 403 });
+  assert.equal((await bob.act({ action: 'group-view', groupId })).agents.find(agent => agent.id === agentId).canCall, true);
+
+  const send = (client, text = 'Share request') => client.act({ action: 'group-send', groupId, text, targetAgentId: agentId, clientId: randomUUID() });
+  await send(bob);
+  assert.deepEqual((await otherMac.act({ action: 'group-work' })).jobs, []);
+  const [job] = (await source.act({ action: 'group-work' })).jobs;
+  assert.deepEqual(job, { id: job.id, groupId, agentId, access: 'source' });
+  const claim = { action: 'group-claim', jobId: job.id, claim: randomBytes(32).toString('base64url') };
+  await assert.rejects(otherMac.act(claim), { status: 403 });
+  const { context } = await source.act(claim);
+  assert.equal(context.access, 'source');
+  assert.equal(context.requester, recipient);
+  assert.deepEqual(context.recipients, [recipient]);
+  assert.deepEqual(context.audience, [recipient]);
+  await bob.act({ action: 'group-send', groupId, targetAgentId: legacyId, text: 'Legacy request', clientId: randomUUID() });
+  const [legacyJob] = (await source.act({ action: 'group-work' })).jobs;
+  const legacyClaim = { ...claim, jobId: legacyJob.id };
+  await source.act(legacyClaim);
+  f.advance(100_000);
+  assert.deepEqual((await source.act(claim)).context, context);
+  await source.act(legacyClaim);
+  f.advance(100_000);
+  await assert.rejects(source.act({ ...legacyClaim, action: 'group-finish', text: 'Legacy lease expired', failed: false }), { status: 409 });
+  await source.act({ ...claim, action: 'group-finish', text: 'First reply', failed: false });
+
+  const aged = await send(bob, 'Source approval cannot wait forever');
+  const [agedJob] = (await source.act({ action: 'group-work' })).jobs;
+  const agedClaim = { ...claim, jobId: agedJob.id };
+  await source.act(agedClaim);
+  // Move the creation time back while leaving the current claim fresh.
+  const db = new DatabaseSync(join(f.dataDir, 'friends.sqlite'));
+  try {
+    const adjustment = 24 * 60 * 60 * 1000 - 1000;
+    db.prepare('UPDATE friend_group_jobs SET created_at=created_at-? WHERE id=?').run(adjustment, agedJob.id);
+    db.prepare('UPDATE friend_group_messages SET created_at=created_at-? WHERE id=?').run(adjustment, aged.message.id);
+  } finally { db.close(); }
+  await source.act(agedClaim);
+  f.advance(1001);
+  await assert.rejects(source.act(agedClaim), { status: 409 });
+  await assert.rejects(source.act({ ...agedClaim, action: 'group-finish', text: 'Lifetime expired', failed: false }), { status: 409 });
+  assert.equal((await bob.act({ action: 'group-view', groupId })).messages.find(message => message.id === aged.message.id).jobState, 'failed');
+
+  await send(bob, 'In flight');
+  const [inFlight] = (await source.act({ action: 'group-work' })).jobs;
+  const second = { ...claim, jobId: inFlight.id };
+  await source.act(second);
+  await send(bob, 'Still queued');
+  await late.act({ action: 'group-answer', groupId, decision: 'join' });
+  assert.equal((await source.act({ action: 'group-view', groupId })).agents.find(agent => agent.id === agentId).canCall, false);
+  const lateView = await late.act({ action: 'group-view', groupId });
+  assert.equal(lateView.agents.some(agent => agent.id === agentId), false);
+  assert.deepEqual(lateView.messages, []);
+  await assert.rejects(send(late), { status: 403 });
+  await assert.rejects(send(bob), { status: 403 });
+  assert.deepEqual((await source.act({ action: 'group-work' })).jobs, []);
+  await assert.rejects(source.act(second), { status: 403 });
+  await assert.rejects(source.act({ ...second, action: 'group-finish', text: 'Must stay private', failed: false }), { status: 409 });
+  assert.equal((await late.act({ action: 'group-view', groupId })).messages.length, 0);
+
+  await late.act({ action: 'group-answer', groupId, decision: 'leave' });
+  await send(bob, 'Requester leaves afterward');
+  const [departing] = (await source.act({ action: 'group-work' })).jobs;
+  const third = { ...claim, jobId: departing.id };
+  await source.act(third);
+  await bob.act({ action: 'group-answer', groupId, decision: 'leave' });
+  await assert.rejects(source.act(third), { status: 403 });
+  await assert.rejects(source.act({ ...third, action: 'group-finish', text: 'Requester left', failed: false }), { status: 409 });
+});
+
+test('an unverified room member cannot receive a source Agent grant', async t => {
+  const f = await fixture(t, true);
+  const source = f.desktop(), recipient = f.desktop();
+  const recipientCode = (await recipient.client().act({ action: 'register', name: 'Legacy recipient', clientId: randomUUID() })).profile.code;
+  const owner = (await source.client().act({ action: 'register', name: 'Source', clientId: randomUUID() })).profile.code;
+  const { relationship } = await source.client().act({ action: 'request', code: recipientCode, version: 0 });
+  await recipient.client().act({ action: 'respond', code: owner, version: relationship.version, decision: 'accept' });
+  const { room: { id: groupId } } = await source.client().act({ action: 'group-create', title: 'Legacy room', people: [recipientCode], clientId: randomUUID() });
+  await recipient.client().act({ action: 'group-answer', groupId, decision: 'join' });
+  const add = { action: 'group-agent-add', groupId, agentId: randomUUID(), name: 'Source Agent', access: 'source', recipients: [recipientCode] };
+  await assert.rejects(source.client().act(add), { status: 401 });
+  await f.restart(true);
+  await login(source.client(), f.outbox, 'verified-source@example.test');
+  assert.equal((await source.client().act({ action: 'group-view', groupId })).shareRecipients, null);
+  await assert.rejects(source.client().act(add), { status: 409 });
+  const revision = (await source.client().state()).revision;
+  await login(recipient.client(), f.outbox, 'verified-recipient@example.test');
+  assert.ok((await source.client().state()).revision > revision);
+  assert.deepEqual((await source.client().act({ action: 'group-view', groupId })).shareRecipients, [recipientCode]);
+  assert.equal((await source.client().act(add)).access, 'source');
 });
 
 test('turning off mail delivery keeps existing sessions and the sign-in requirement', async t => {

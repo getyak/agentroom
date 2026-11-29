@@ -139,9 +139,10 @@ export async function createPersonalServer(options = {}) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
   const store = new PersonalStore(dataDir);
-  const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL });
+  const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch });
   const friendWatch = new AbortController();
-  const publicConnection = connection => connectionView({ ...connection, nango: store.get('nango_connection', connection.id) });
+  const publicConnection = connection => ({ ...connectionView({ ...connection, nango: store.get('nango_connection', connection.id) }),
+    ...(nativeSource(store, connection) ? { nativeService: true } : {}) });
   const unread = new UnreadMessages(store);
   store.recover();
   try { await sweepGuestHomes(join(dataDir, 'workspaces'), /^run_[A-Za-z0-9_-]+$/); } catch (error) { store.close(); throw error; }
@@ -176,7 +177,10 @@ export async function createPersonalServer(options = {}) {
   const projects = new ProjectResources(store, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   roomie.recover();
   const worker = new PersonalWorker(store, { ...options, localAgentDeps, executeOnboarding: (thread, run, signal) => thread.roomieJobId ? roomie.execute(thread, run, signal) : onboarding.execute(thread, run, signal) }, notify);
-  creation = new CreationService(store, { ...options, localAgentDeps, notify, cancelRun: (threadId, runId) => worker.cancel(threadId, runId) });
+  const assertSharedAgentRun = (thread, run) => {
+    if (worker.options.assertDeviceRun(thread, run) !== 'shared') throw new APIError(403, 'shared_agent_revoked', '这次 Agent 共享授权已撤销');
+  };
+  creation = new CreationService(store, { ...options, localAgentDeps, notify, assertSharedAgentRun, cancelRun: (threadId, runId) => worker.cancel(threadId, runId) });
   worker.options.creationService = creation;
   creation.options.projects = projects;
   creation.artifacts.recover(); creation.runtime.recover();
@@ -187,10 +191,10 @@ export async function createPersonalServer(options = {}) {
     let binding; const catalog = await discoverMCP(store, connection, signal, value => { binding = value; });
     return { ...catalog, binding };
   }, validateAction: validatedPlannedAction,
-    notify, kick: () => worker.kick(), canPublish: (threadId, runId) => creation.canPublishConversation(threadId, runId) });
+    notify, assertSharedAgentRun, kick: () => worker.kick(), canPublish: (threadId, runId) => creation.canPublishConversation(threadId, runId) });
   worker.options.mcpAccess = mcpAccess; creation.runtime.options.mcpAccess = mcpAccess;
   decisions.options.assertMCPRequest = (thread, run) => mcpAccess.assertRequest(thread, run);
-  const chatTools = new ChatTools(store, messenger, { creation, notify });
+  const chatTools = new ChatTools(store, messenger, { creation, notify, assertSharedAgentRun });
   Object.assign(roomie.options, { chatTools, kick: () => worker.kick(), canSchedule: () => !shuttingDown && !switchPrepared,
     cancelObservation: job => worker.cancel(job.threadId, store.require('thread', job.threadId).runs[0].id) });
   worker.options.chatTools = chatTools; creation.runtime.options.chatTools = chatTools; decisions.options.chatTools = chatTools; creation.options.chatTools = chatTools;
@@ -225,7 +229,10 @@ export async function createPersonalServer(options = {}) {
     const detected = await localAgents();
     if (!shuttingDown && !switchPrepared) messenger.sync(detected);
   }, validateInput: input => validateInput(store, input), kick: () => worker.kick(), notify, addresses: options.sharingAddresses, port: options.sharingPort });
-  worker.options.assertDeviceRun = (thread, run) => sharing.assertRun(thread, run);
+  Object.assign(friendsAgentHost, { worker, validateInput: input => validateInput(store, input) });
+  worker.options.friendsAgentCanDispatch = thread => friendsAgentHost.canDispatch(thread);
+  worker.options.assertDeviceRun = (thread, run) => thread.friendAgentGrant ? friendsAgentHost.assertRun(thread, run) : sharing.assertRun(thread, run);
+  worker.options.revalidateSharedAgentRun = (thread, run) => thread.friendAgentGrant ? friendsAgentHost.revalidate(thread, run) : sharing.assertRun(thread, run);
   const playExecutor = createPlayExecutor(store, { deps: localAgentDeps, authorize: job => {
     const room = store.require('play_room', job.roomId); playrooms.active(room);
     if (!room.participants.some(p => p.id === job.actorId && !p.removedAt)) throw new APIError(403, 'guest_removed', '访客已经离开房间');
@@ -439,9 +446,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && path === '/api/sharing') { messenger.sync(await localAgents()); return json(response, 200, sharing.status()); }
       if (method === 'POST' && path === '/api/sharing') return json(response, 200, await sharing.save(await readJSON(request)));
       if (method === 'POST' && path === '/api/sharing/invite') {
-        await readJSON(request);
+        const body = await readJSON(request);
         // Explicit, trusted local reveal: ordinary responses always redact secrets.
-        const invitation = sharing.invitation();
+        const invitation = sharing.invitation(body);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify(invitation)); return;
       }
