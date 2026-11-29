@@ -37,6 +37,25 @@ function fixture(t) {
 const selection = (agentId, skillIds = []) => ({ agentId, skillIds });
 const invitationSelection = (agentId, visibilityVersion = 1) => ({ ...selection(agentId), visibilityVersion });
 
+test('an owner enables or withdraws template import for one friend without changing the call publication', t => {
+  const f = fixture(t);
+  const identityFiles = [{ path: 'SOUL.md', revision: 1 }];
+  f.agents.get('writer').identityFiles = [{ ...identityFiles[0], text: 'Selected role' }];
+  const save = (scope, expectedVersion, allowTemplateImport) => f.directory.save(scope, { expectedVersion,
+    selections: [{ ...selection('writer'), identityFiles, allowTemplateImport }] });
+  assert.throws(() => f.directory.save(alice, { expectedVersion: 0, selections: [{ ...selection('writer'), allowTemplateImport: true }] }));
+  const initial = save(alice, 0, false);
+  const other = save(cory, 0, false);
+  const shared = save(alice, initial.revision, true);
+  assert.equal(readFederatedAgentDirectory(shared).cards[0].allowTemplateImport, true);
+  assert.equal(f.directory.selections(alice)[0].allowTemplateImport, true);
+  assert.equal(other.cards[0].allowTemplateImport, undefined);
+  const removed = save(alice, shared.revision, false);
+  assert(removed.revision > shared.revision && shared.revision > initial.revision);
+  assert.deepEqual(removed.cards, initial.cards);
+  assert.equal(shared.cards[0].publicationVersion, initial.cards[0].publicationVersion);
+});
+
 test('identity sharing gives one friend the selected revision and keeps later private edits out of the directory', t => {
   const f = fixture(t);
   const file = { path: 'IDENTITY.md', revision: 1, text: 'Shared identity' };

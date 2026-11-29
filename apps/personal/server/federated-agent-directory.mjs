@@ -18,7 +18,7 @@ const roomId = value => token(value) && value.startsWith('!') && value.length > 
 const label = (value, max) => typeof value === 'string' && value.trim() && value.trim().length <= max && !/[\x00-\x1f\x7f<>\\/]/u.test(value) ? value.trim() : null;
 const publicSeed = (seed, agentId) => /^[A-Za-z0-9_.-]{1,128}$/.test(seed) || seed === `agentroom:${agentId}`;
 const epochFields = ['ownerMxid', 'peerMxid', 'roomId', 'peerIdentityKey', 'membershipGeneration', 'channelGeneration', 'sourceDeviceId'];
-const cardFields = ['agentId', 'publicationId', 'publicationVersion', 'name', 'avatar', 'capability', 'availability', 'skills', 'identityFiles'];
+const cardFields = ['agentId', 'publicationId', 'publicationVersion', 'name', 'avatar', 'capability', 'availability', 'skills', 'identityFiles', 'allowTemplateImport'];
 export const shareableIdentityPaths = ['IDENTITY.md', 'SOUL.md', 'AGENTS.md'];
 export const validIdentityText = text => typeof text === 'string' && Buffer.byteLength(text) <= 2048 && !text.includes('\0');
 
@@ -81,10 +81,13 @@ function normalizedSelections(input) {
   if (!fields(input, ['expectedVersion', 'selections']) || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || !Array.isArray(input.selections) || input.selections.length > maxAgents) throw badDirectory();
   const seen = new Set();
   return input.selections.map(selection => {
-    if (!fields(selection, ['agentId', 'skillIds', 'identityFiles']) || !identifier(selection.agentId) || seen.has(selection.agentId) || !Array.isArray(selection.skillIds) ||
+    if (!fields(selection, ['agentId', 'skillIds', 'identityFiles', 'allowTemplateImport']) || !identifier(selection.agentId) || seen.has(selection.agentId) ||
+        (selection.allowTemplateImport !== undefined && typeof selection.allowTemplateImport !== 'boolean') || !Array.isArray(selection.skillIds) ||
       selection.skillIds.length > maxSkills || !selection.skillIds.every(identifier) || new Set(selection.skillIds).size !== selection.skillIds.length) throw badDirectory();
     seen.add(selection.agentId);
-    return { agentId: selection.agentId, skillIds: [...selection.skillIds].sort(), identityFiles: readIdentityFiles(selection.identityFiles) };
+    const identityFiles = readIdentityFiles(selection.identityFiles);
+    if (selection.allowTemplateImport && !identityFiles.length) throw invalidIdentity();
+    return { agentId: selection.agentId, skillIds: [...selection.skillIds].sort(), identityFiles, allowTemplateImport: selection.allowTemplateImport === true };
   });
 }
 
@@ -104,8 +107,10 @@ export function readFederatedAgentDirectory(value) {
     }
     agents.add(card.agentId); publications.add(card.publicationId);
     const identityFiles = readIdentityFiles(card.identityFiles, true);
+    if (card.allowTemplateImport !== undefined && (card.allowTemplateImport !== true || !identityFiles.length)) throw badDirectory();
     return { agentId: card.agentId, publicationId: card.publicationId, publicationVersion: card.publicationVersion, name: card.name, avatar,
-      capability: card.capability, availability: card.availability, skills: [...card.skills], ...(identityFiles.length ? { identityFiles } : {}) };
+      capability: card.capability, availability: card.availability, skills: [...card.skills], ...(identityFiles.length ? { identityFiles } : {}),
+      ...(card.allowTemplateImport ? { allowTemplateImport: true } : {}) };
   });
   return { version: 1, revision: value.revision, cards };
 }
@@ -152,7 +157,7 @@ export class FederatedAgentDirectory {
     if (!fits(cards)) {
       if (enforceSize) throw new APIError(400, 'federated_agent_directory_too_large', '这位好友的分享目录超过大小限制，请减少已选文件或技能');
       // Optional details can be compacted to deliver a current directory, including withdrawals.
-      const minimal = cards.map(({ identityFiles: _identity, ...card }) => ({ ...card, skills: [] }));
+      const minimal = cards.map(({ identityFiles: _identity, allowTemplateImport: _template, ...card }) => ({ ...card, skills: [] }));
       while (!fits(minimal)) minimal.pop();
       for (let index = 0; index < minimal.length; index++) {
         const fallback = minimal[index];
@@ -176,7 +181,7 @@ export class FederatedAgentDirectory {
       if (!friend) throw friendUnverified();
       const state = this.state(friend);
       if ((state.previous?.revision ?? 0) !== input.expectedVersion) throw revisionConflict();
-      const publications = selections.map(({ agentId, skillIds, identityFiles }) => {
+      const publications = selections.map(({ agentId, skillIds, identityFiles, allowTemplateImport }) => {
         const agent = this.resolveAgent(agentId);
         if (!eligible(agent) || agent.id !== agentId) throw agentUnavailable();
         const catalog = skillCatalog(agent);
@@ -191,16 +196,18 @@ export class FederatedAgentDirectory {
           if (!file) throw invalidIdentity();
           return { ...file, shareId: prior?.shareId ?? id('is') };
         });
-        const policy = { ...publicationBinding(agent), approvedSkills, ...(approvedIdentityFiles.length ? { approvedIdentityFiles } : {}) };
-        const { approvedIdentityFiles: _oldFiles, ...previousBinding } = previous?.policy ?? {};
-        const { approvedIdentityFiles: _newFiles, ...newBinding } = policy;
+        const policy = { ...publicationBinding(agent), approvedSkills, ...(approvedIdentityFiles.length ? { approvedIdentityFiles } : {}),
+          ...(allowTemplateImport ? { allowTemplateImport: true } : {}) };
+        const { approvedIdentityFiles: _oldFiles, allowTemplateImport: _oldTemplate, ...previousBinding } = previous?.policy ?? {};
+        const { approvedIdentityFiles: _newFiles, allowTemplateImport: _newTemplate, ...newBinding } = policy;
         const sameRuntime = previous?.policy.bindingId === policy.bindingId && previous?.policy.bindingVersion === policy.bindingVersion;
         return { agentId, publicationId: sameRuntime ? previous.publicationId : id('pub'),
           publicationVersion: previous ? previous.publicationVersion + Number(canonical(previousBinding) !== canonical(newBinding)) : 1, policy };
       });
       const expands = publications.some(item => {
         const prior = state.publications.find(previous => previous.publicationId === item.publicationId);
-        return !prior || item.policy.approvedSkills.some(skill => !prior.policy.approvedSkills.some(existing => existing.id === skill.id && existing.name === skill.name)) ||
+        return !prior || (item.policy.allowTemplateImport && !prior.policy.allowTemplateImport) ||
+          item.policy.approvedSkills.some(skill => !prior.policy.approvedSkills.some(existing => existing.id === skill.id && existing.name === skill.name)) ||
           item.policy.approvedIdentityFiles?.some(file =>
           !prior.policy.approvedIdentityFiles?.some(existing => existing.shareId === file.shareId && existing.revision === file.revision));
       });
@@ -236,7 +243,7 @@ export class FederatedAgentDirectory {
       const skills = [...new Set(publication.policy.approvedSkills.filter(skill => catalog.get(skill.id) === skill.name).map(skill => skill.name))];
       const identityFiles = publication.policy.approvedIdentityFiles;
       return [{ ...agentSummary(agent), publicationId: publication.publicationId, publicationVersion: publication.publicationVersion, skills,
-        ...(identityFiles?.length ? { identityFiles } : {}) }];
+        ...(identityFiles?.length ? { identityFiles } : {}), ...(publication.policy.allowTemplateImport && identityFiles?.length ? { allowTemplateImport: true } : {}) }];
     });
   }
 
@@ -280,7 +287,8 @@ export class FederatedAgentDirectory {
       const { approvedSkills, approvedIdentityFiles } = publication.policy;
       const skills = skillCatalog(agent);
       return [{ agentId: publication.agentId, skillIds: approvedSkills.filter(skill => skills.get(skill.id) === skill.name).map(skill => skill.id),
-        ...(approvedIdentityFiles?.length ? { identityFiles: approvedIdentityFiles.map(({ path, revision }) => ({ path, revision })) } : {}) }];
+        ...(approvedIdentityFiles?.length ? { identityFiles: approvedIdentityFiles.map(({ path, revision }) => ({ path, revision })) } : {}),
+        ...(publication.policy.allowTemplateImport ? { allowTemplateImport: true } : {}) }];
     });
   }
 

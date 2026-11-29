@@ -34,6 +34,18 @@ const validProposal = proposal => localRequestId(proposal?.id) && token(proposal
   Number.isSafeInteger(proposal.expectedRevision) && proposal.expectedRevision > 0 && validIdentityText(proposal.text);
 const identityStates = ['pending', 'approved', 'rejected', 'conflict'];
 const retryableCallStates = ['pending', 'allowed', 'running', 'unknown'];
+const templateRuntimes = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi' };
+
+function extendsDirectory(previous, incoming) {
+  if (previous.cards.length !== incoming.cards.length) return false;
+  let extended = false;
+  return previous.cards.every((card, index) => {
+    const { identityFiles: oldFiles, allowTemplateImport: oldFlag, ...base } = card;
+    const { identityFiles: files, allowTemplateImport: flag, ...nextBase } = incoming.cards[index];
+    extended ||= Boolean((files && !oldFiles) || (flag && !oldFlag));
+    return canonical(base) === canonical(nextBase) && (!oldFiles || canonical(oldFiles) === canonical(files)) && (!oldFlag || flag);
+  }) && extended;
+}
 
 function readGroups(input) {
   if (!Array.isArray(input) || input.length > 200) throw invalid();
@@ -96,6 +108,7 @@ const requestView = record => ({ id: record.id, version: record.version, state: 
 const grantView = grant => ({ id: grant.id, version: grant.version, status: grant.status, duration: grant.duration, expiresAt: grant.expiresAt,
   usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length });
 const targetKey = (publicationId, device) => digest(canonical([publicationId, device.deviceId, device.curveKey, device.edKey]));
+const templateKey = card => digest(canonical([card.publicationId, card.publicationVersion, card.identityFiles]));
 const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, targetKey: targetKey(call.publicationId, call.device), agentName: call.agentName, purpose: call.purpose,
   createdAt: call.createdAt, sentAt: call.sentAt, state: call.receipt?.state ?? (time - call.createdAt >= 86_400_000 ? 'expired' : null),
   ...(call.group ? { groupRoomId: call.group.roomId } : {}),
@@ -350,17 +363,21 @@ export class FederatedAgentUtility {
     if (envelope.kind === 'directory') {
       const basic = readFederatedAgentDirectory(envelope.directory);
       let directory = basic;
-      if (envelope.identityFiles !== undefined) {
-        if (!Array.isArray(envelope.identityFiles) || envelope.identityFiles.length !== directory.cards.length ||
-            directory.cards.some(card => card.identityFiles) || Buffer.byteLength(JSON.stringify([envelope.directory, envelope.identityFiles])) > 25_500) throw invalid();
-        directory = readFederatedAgentDirectory({ ...directory, cards: directory.cards.map((card, index) => ({ ...card,
-          ...(envelope.identityFiles[index] !== null ? { identityFiles: envelope.identityFiles[index] } : {}) })) });
+      const { identityFiles, templateImports } = envelope;
+      if (identityFiles !== undefined || templateImports !== undefined) {
+        if (identityFiles !== undefined && (!Array.isArray(identityFiles) || identityFiles.length !== basic.cards.length || basic.cards.some(card => card.identityFiles))) throw invalid();
+        if (templateImports !== undefined && (!Array.isArray(templateImports) || templateImports.length !== basic.cards.length ||
+            !templateImports.every(flag => typeof flag === 'boolean') || basic.cards.some(card => card.allowTemplateImport))) throw invalid();
+        if (Buffer.byteLength(JSON.stringify([envelope.directory, identityFiles, templateImports])) > 25_500) throw invalid();
+        directory = readFederatedAgentDirectory({ ...basic, cards: basic.cards.map((card, index) => ({ ...card,
+          ...(identityFiles?.[index] != null ? { identityFiles: identityFiles[index] } : {}),
+          ...(templateImports?.[index] ? { allowTemplateImport: true } : {}) })) });
       }
       const id = digest(canonical([scopeKey, sender.deviceId]));
       const previous = this.store.get(peerDirectories, id);
       // A device upgraded from a base-only client can fill in the same already-seen revision once.
-      const fillsLegacy = previous && directory.revision === previous.directory.revision && envelope.identityFiles !== undefined &&
-        directory.cards.some(card => card.identityFiles) && canonical(previous.device) === canonical(device) && canonical(previous.directory) === canonical(basic);
+      const fillsLegacy = previous && directory.revision === previous.directory.revision && canonical(previous.device) === canonical(device) &&
+        extendsDirectory(previous.directory, directory);
       if (!previous || directory.revision > previous.directory.revision || fillsLegacy) this.store.put(peerDirectories, { id, scopeKey, device, directory });
       return { accepted: true };
     }
@@ -422,6 +439,48 @@ export class FederatedAgentUtility {
       .flatMap(({ device, directory }) => directory.cards.map(card => ({ device, card })));
   }
 
+  #templateRuntimes() {
+    return Object.entries(templateRuntimes).flatMap(([id, name]) => {
+      const contact = this.store.get('contact', `agent_${id}`);
+      return contact?.kind === 'agent' && contact.binding?.type === 'local' && contact.binding.localAgentId === id && contact.availability === 'ready' && contact.profile?.agentId === id
+        ? [{ id, name }] : [];
+    });
+  }
+
+  #importTemplate(owner, scope, input) {
+    const { channel, scopeKey } = this.#deviceScope(owner, scope);
+    if (!input || Object.keys(input).length !== 7 || !localRequestId(input.requestId) || !token(input.publicationId) ||
+        typeof input.targetKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.targetKey) || typeof input.name !== 'string' ||
+        typeof input.templateKey !== 'string' || !/^[a-f0-9]{64}$/.test(input.templateKey) ||
+        !input.name.trim() || input.name.length > 80 || /[\u0000-\u001f\u007f]/u.test(input.name) || typeof input.localAgentId !== 'string' || !Object.hasOwn(templateRuntimes, input.localAgentId) ||
+        !Array.isArray(input.files) || !input.files.length || input.files.length > shareableIdentityPaths.length) throw invalid();
+    const seen = new Set();
+    const files = input.files.map(file => {
+      if (!file || Object.keys(file).length !== 3 || !shareableIdentityPaths.includes(file.path) || seen.has(file.path) ||
+          !Number.isSafeInteger(file.revision) || file.revision < 1 || !localRequestId(file.shareId)) throw invalid();
+      seen.add(file.path);
+      return { path: file.path, revision: file.revision, shareId: file.shareId };
+    }).sort((a, b) => a.path.localeCompare(b.path));
+    const { requestId, targetKey: selectedTarget, publicationId, localAgentId } = input;
+    const name = input.name.trim();
+    const result = this.store.idempotent(`agent-template:${scopeKey}`, requestId, { selectedTarget, publicationId, name, localAgentId, files, templateKey: input.templateKey }, () => {
+      if (this.host.suspended) throw paused();
+      const target = this.#deviceCards(channel, scopeKey).find(({ card, device }) => card.publicationId === publicationId &&
+        targetKey(card.publicationId, device) === selectedTarget);
+      if (!target?.card.allowTemplateImport) throw new APIError(403, 'agent_template_unavailable', '这位好友当前没有开放这个模板');
+      if (templateKey(target.card) !== input.templateKey) throw new APIError(409, 'agent_template_changed', '模板版本已变化，请重新打开并选择文件');
+      const revisions = files.map(file => {
+        const original = target.card.identityFiles?.find(candidate => candidate.path === file.path && candidate.revision === file.revision && candidate.shareId === file.shareId);
+        if (!original) throw new APIError(409, 'agent_template_changed', '模板版本已变化，请重新打开并选择文件');
+        return { path: original.path, text: original.text };
+      });
+      if (!this.#templateRuntimes().some(option => option.id === localAgentId)) throw new APIError(409, 'local_agent_unavailable', '请选择已经就绪的本机运行器');
+      return this.application.createAgentFromTemplate({ name, localAgentId, files: revisions });
+    });
+    this.host.options.onChange?.({ contactId: result.contactId });
+    return result;
+  }
+
   #deviceConversations(owner) {
     const channels = new Map([...this.#lease().channels.values()].filter(channel => channel.state === 'verified')
       .map(channel => [peerScopeKey(owner, channel), channel]));
@@ -463,8 +522,8 @@ export class FederatedAgentUtility {
       const target = targetKey(card.publicationId, device);
       if (groupRoomId && (group?.state !== 'verified' || !group.members.get(owner.ownerMxid) || !group.members.get(channel.peerMxid) ||
           group.publications.get(canonical([channel.peerMxid, card.agentId]))?.sourceDeviceId !== device.deviceId)) return [];
-      if (!groupRoomId) return [{ ...card, targetKey: target }];
-      const { identityFiles: _files, ...publicCard } = card;
+      if (!groupRoomId) return [{ ...card, targetKey: target, ...(card.allowTemplateImport ? { templateKey: templateKey(card) } : {}) }];
+      const { identityFiles: _files, allowTemplateImport: _template, ...publicCard } = card;
       return [{ ...publicCard, targetKey: target }];
     });
     const outgoing = this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey && call.group?.roomId === groupRoomId &&
@@ -475,7 +534,9 @@ export class FederatedAgentUtility {
     const identityOutbox = groupRoomId ? [] : this.store.list(outgoingIdentity).filter(entry => entry.scopeKey === scopeKey &&
       (!selectedTarget || entry.targetKey === selectedTarget)).slice(0, 30).map(entry => ({ ...entry.proposal, targetKey: entry.targetKey,
         sentAt: entry.sentAt, state: entry.receipt?.state ?? (this.clock() - entry.createdAt > 86_400_000 ? 'expired' : null) }));
-    if (selectedTarget) return { ready: true, cards: cards.filter(card => card.targetKey === selectedTarget), outgoing,
+    const templateOptions = cards.some(card => card.allowTemplateImport && (!selectedTarget || card.targetKey === selectedTarget))
+      ? { templateRuntimes: this.#templateRuntimes() } : {};
+    if (selectedTarget) return { ready: true, cards: cards.filter(card => card.targetKey === selectedTarget), outgoing, ...templateOptions,
       candidates: [], shared: null, requests: [], grants: [], artifacts: [], identityOutbox, identityRequests: [] };
     const contextRoomId = groupRoomId ?? scope.roomId;
     const requests = this.#deviceRequests(owner, scope, channel, contextRoomId);
@@ -487,7 +548,7 @@ export class FederatedAgentUtility {
     }) ?? [];
     const identityRequests = groupRoomId ? [] : this.store.list(workspaceProposals).filter(entry => entry.federated?.scopeKey === scopeKey && sameDevice(channel, entry.federated.device))
       .slice(0, 30).map(({ id, agentId, path, expectedRevision, baseText, text, version, state }) => ({ id, agentId, path, expectedRevision, baseText, text, version, state }));
-    return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope),
+    return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope) }),
       requests, grants, artifacts, outgoing, identityOutbox, identityRequests };
   }
@@ -620,6 +681,7 @@ export class FederatedAgentUtility {
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey, command.groupRoomId);
     if (action === 'group-agent-view') return this.#groupView(owner, command.roomId);
+    if (action === 'import-agent-template') return this.#importTemplate(owner, command.scope, command.input);
     if (action === 'prepare-device-call') return this.#prepareCall(owner, command.scope, command.input);
     if (action === 'prepare-device-identity') return this.#prepareIdentity(owner, command.scope, command.input);
     if (action === 'device-identity-sent') {

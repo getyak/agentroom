@@ -426,6 +426,10 @@ export class MatrixHost {
       return { ...snapshot, agents: { ...view, ...(proposedShare ? { proposedShare } : {}) } };
     }
     switch (command.action) {
+      case "agent-template-import": {
+        const importedAgent = await this.agentAction({ action: "import-agent-template", owner, scope, input: command.input });
+        return { ...snapshot, importedAgent };
+      }
       case "agent-share": {
         const directory = await this.changeAgentVisibility(() => this.agentAction!({ action: "save-directory", owner, scope,
           input: { expectedVersion: command.expectedVersion, selections: command.selections } }));

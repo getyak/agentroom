@@ -245,9 +245,9 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   </div>;
 }
 
-export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpenRoom, bridge }: {
+export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpenRoom, onImported, bridge }: {
   roomId: string; room?: MatrixRoomSummary; mxid?: string; act: MatrixAction; onBack(): void;
-  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; bridge?: PersonalDesktopBridge;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; bridge?: PersonalDesktopBridge;
 }) {
   const [messages, setMessages] = useState<MatrixMessage[]>([]);
   const [draft, setDraft] = useState("");
@@ -321,7 +321,7 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpe
             onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
         </details>}
     </div>}
-    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge}
+    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported}
       onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}

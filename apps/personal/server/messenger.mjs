@@ -197,6 +197,15 @@ export class Messenger {
     return this.publicContact(contact);
   }
 
+  createAgentFromTemplate({ name, localAgentId, files }) {
+    return this.store.transaction(() => {
+      const contact = this.saveContact({ kind: 'agent', name, handle: id('fork').slice(0, 29), binding: { type: 'local', localAgentId },
+        ...(['codex', 'pi'].includes(localAgentId) ? { federatedVisibility: 'private' } : {}) });
+      for (const { path, text } of files) this.workspaces.save(contact.id, { path, text, expectedRevision: 0 });
+      return { contactId: contact.id, name: contact.name };
+    });
+  }
+
   members(values, threadId) {
     if (!Array.isArray(values) || values.length < 1 || values.length > 30 || values.some(v => typeof v !== 'string')) fail('请选择 1–30 位联系人');
     const ids = [...new Set([SELF, ...values])];

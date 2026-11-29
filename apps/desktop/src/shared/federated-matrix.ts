@@ -1,7 +1,7 @@
 import type { MatrixAgentCommand, MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
-import type { FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
+import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
@@ -105,8 +105,9 @@ function revision(value: unknown, minimum: number): number {
 function readAgentSelections(value: unknown): FederatedAgentSelection[] {
   if (!Array.isArray(value) || value.length > 30) throw new Error("无效的 Agent 展示选项");
   return value.map((entry: unknown) => {
-    const selection = entry as { agentId?: unknown; skillIds?: unknown; identityFiles?: unknown } | undefined;
-    if (!selection || Object.keys(selection).some(key => !["agentId", "skillIds", "identityFiles"].includes(key)) ||
+    const selection = entry as { agentId?: unknown; skillIds?: unknown; identityFiles?: unknown; allowTemplateImport?: unknown } | undefined;
+    if (!selection || Object.keys(selection).some(key => !["agentId", "skillIds", "identityFiles", "allowTemplateImport"].includes(key)) ||
+        (selection.allowTemplateImport !== undefined && typeof selection.allowTemplateImport !== "boolean") ||
         !Array.isArray(selection.skillIds) || selection.skillIds.length > 20) throw new Error("无效的 Agent 展示选项");
     const files = selection.identityFiles;
     if (files !== undefined && (!Array.isArray(files) || files.length > 3)) throw new Error("无效的 Agent 身份资料选项");
@@ -114,13 +115,29 @@ function readAgentSelections(value: unknown): FederatedAgentSelection[] {
       if (!file || Object.keys(file).length !== 2 || !identityPath(file.path)) throw new Error("无效的 Agent 身份资料选项");
       return { path: file.path, revision: revision(file.revision, 1) };
     });
-    return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier), ...(identityFiles ? { identityFiles } : {}) };
+    if (selection.allowTemplateImport && !identityFiles?.length) throw new Error("请先选择要分享的身份文件版本");
+    return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier), ...(identityFiles ? { identityFiles } : {}),
+      ...(selection.allowTemplateImport ? { allowTemplateImport: true } : {}) };
   });
 }
 
 function readAgentTargetKey(value: unknown): string {
   if (typeof value !== "string" || !/^[a-f0-9]{64}$/.test(value)) throw new Error("请重新选择 Agent 来源设备");
   return value;
+}
+
+function readTemplateImport(value: unknown): AgentTemplateImport {
+  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 7) throw new Error("无效的 Agent 模板选择");
+  const { name, requestId, publicationId, targetKey, templateKey, localAgentId, files } = value as Record<string, unknown>;
+  if (localAgentId !== "codex" && localAgentId !== "claude" && localAgentId !== "pi") throw new Error("请选择本机运行器");
+  if (!Array.isArray(files) || !files.length || files.length > 3) throw new Error("请选择要导入的文件版本");
+  const refs = files.map(file => {
+    if (!file || Object.keys(file).length !== 3 || !identityPath(file.path)) throw new Error("无效的模板文件");
+    return { path: file.path, revision: revision(file.revision, 1), shareId: verificationId(file.shareId) };
+  });
+  if (new Set(refs.map(file => file.path)).size !== refs.length) throw new Error("模板文件重复");
+  return { requestId: verificationId(requestId), publicationId: agentIdentifier(publicationId), targetKey: readAgentTargetKey(targetKey), templateKey: readAgentTargetKey(templateKey),
+    name: field(name, "本机 Agent 名称", 320), localAgentId, files: refs };
 }
 
 function readInvitationSelections(value: unknown): FederatedInvitationSelection[] {
@@ -188,6 +205,9 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys("roomId", "expectedVersion", "selections");
       return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections: readAgentSelections(raw.selections) };
     }
+    case "agent-template-import":
+      checkKeys("roomId", "input");
+      return { action, roomId: readRoomId(raw.roomId), input: readTemplateImport(raw.input) };
     case "agent-call": {
       checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose", "groupRoomId");
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);

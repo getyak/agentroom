@@ -57,8 +57,11 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
           {paths.map(path => {
             const current = availableFiles.find(file => file.path === path);
             const pinned = savedFiles.find(file => file.path === path);
-            const choose = (next?: typeof current) => onChange(selections.map(item => item.agentId === candidate.agentId
-              ? { ...item, identityFiles: [...savedFiles.filter(file => file.path !== path), ...(next ? [next] : [])] } : item));
+            const choose = (next?: typeof current) => {
+              const identityFiles = [...savedFiles.filter(file => file.path !== path), ...(next ? [next] : [])];
+              onChange(selections.map(item => item.agentId === candidate.agentId
+                ? { ...item, identityFiles, allowTemplateImport: identityFiles.length ? item.allowTemplateImport : undefined } : item));
+            };
             return <div key={path}>
               <label><input type="checkbox" data-testid="matrix-agent-identity-share" checked={!!pinned} disabled={!pinned && !current}
                 onChange={event => choose(event.target.checked ? current : undefined)} />{path} · 第 {(pinned ?? current)?.revision} 版</label>
@@ -66,6 +69,9 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
                 onClick={() => choose(current)}>分享第 {current.revision} 版</button>}
             </div>;
           })}
+          {savedFiles.length > 0 && <label><input type="checkbox" checked={selection.allowTemplateImport === true} data-testid="matrix-agent-template-share"
+            onChange={event => onChange(selections.map(item => item.agentId === candidate.agentId
+              ? { ...item, allowTemplateImport: event.target.checked } : item))} />允许这位好友用已选文件创建自己的 Agent</label>}
         </details>}
       </div>;
     }) : <small>还没有可以展示的 Agent。</small>}

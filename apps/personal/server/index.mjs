@@ -907,6 +907,7 @@ export async function createPersonalServer(options = {}) {
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
     server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, agentWorkspaces: messenger.workspaces,
+    createAgentFromTemplate: input => messenger.createAgentFromTemplate(input),
     registerNativeSource: (source) => providerApprovals.register(source),
     syncNativeServices: (snapshot) => { const catalog = syncNativeServices(store, snapshot, notify); worker.kick(); return catalog; },
     cancelWorkspaceSwitch,

@@ -23,17 +23,24 @@ export type FederatedAgentCard = FederatedAgentSummary & {
   publicationVersion: number;
   skills: string[];
   identityFiles?: SharedAgentIdentityFile[];
+  allowTemplateImport?: true;
 };
-export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string };
+export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string; templateKey?: string };
 
 export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[]; identityFiles?: SharedAgentIdentityVersion[] };
-export type FederatedAgentSelection = { agentId: string; skillIds: string[]; identityFiles?: SharedAgentIdentityVersion[] };
+export type FederatedAgentSelection = { agentId: string; skillIds: string[]; identityFiles?: SharedAgentIdentityVersion[]; allowTemplateImport?: boolean };
 export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
 export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
 export type FederatedAgentConversation = {
   roomId: string; groupRoomId?: string; publicationId: string; targetKey: string; name: string; avatar: AgentAvatar | null; updatedAt: number;
 };
 export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
+export type AgentTemplateRuntime = { id: "codex" | "claude" | "pi"; name: string };
+export type AgentTemplateImport = {
+  requestId: string; publicationId: string; targetKey: string; templateKey: string; name: string; localAgentId: AgentTemplateRuntime["id"];
+  files: Omit<SharedAgentIdentityFile, "text">[];
+};
+export type ImportedAgent = { contactId: string; name: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
 export type AgentCallReason = "scope-changed";
 export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
@@ -61,6 +68,7 @@ export type FederatedRoomAgents = {
   identityRequests: AgentIdentityRequest[]; identityOutbox: AgentIdentityOutbox[];
   sharedSelections?: FederatedAgentSelection[];
   proposedShare?: FederatedAgentSelection[];
+  templateRuntimes?: AgentTemplateRuntime[];
 };
 
 export type FederatedGroupAgents = {

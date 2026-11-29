@@ -16,6 +16,55 @@ const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-si
   deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
 const requestId = 'verified-request-ID-001';
 
+test('an opted-in friend template creates an independent local role from selected file versions', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const local = f.application.store;
+  const workspace = f.application.agentWorkspaces;
+  workspace.save('agent_codex', { path: 'MEMORY.md', expectedRevision: 0, text: 'A private memory' });
+  const file = { path: 'SOUL.md', revision: 3, shareId: 'friend-template-file-01', text: 'B shared role' };
+  const identity = { path: 'IDENTITY.md', revision: 1, shareId: 'friend-template-file-02', text: 'B shared identity' };
+  const card = { agentId: 'agent_peer', publicationId: 'peer-template', publicationVersion: 1, name: 'B role', avatar: null,
+    capability: 'conversation', availability: 'ready', skills: ['Advertised skill'] };
+  const publish = (revision, allowTemplateImport = false, files = [file, identity]) => f.packet({ kind: 'directory',
+    directory: { version: 1, revision, cards: [card] }, identityFiles: [files], ...(allowTemplateImport ? { templateImports: [true] } : {}) });
+  await publish(1);
+  const view = () => f.command({ action: 'device-view', scope });
+  const targetKey = (await view()).cards[0].targetKey;
+  const input = { requestId, targetKey, templateKey: 'a'.repeat(64), publicationId: card.publicationId, name: 'A’s new Agent', localAgentId: 'codex',
+    files: [{ path: file.path, revision: file.revision, shareId: file.shareId }] };
+  const importRole = (changes = {}) => f.command({ action: 'import-agent-template', scope, input: { ...input, ...changes } });
+  await assert.rejects(importRole(), { code: 'agent_template_unavailable' });
+  await publish(2, true);
+  const shown = (await view()).cards[0];
+  assert.equal(shown.allowTemplateImport, true);
+  input.templateKey = shown.templateKey;
+  await assert.rejects(importRole({ files: [{ path: 'MEMORY.md', revision: 1, shareId: file.shareId }] }), { code: 'federated_authority_invalid' });
+  await assert.rejects(importRole({ files: [{ ...input.files[0], revision: 2 }] }), { code: 'agent_template_changed' });
+  await publish(3, true, [{ ...file, text: 'Different bytes with the old version claim' }, identity]);
+  await assert.rejects(importRole(), { code: 'agent_template_changed' });
+  await publish(4, true);
+  const created = await importRole();
+  assert.deepEqual(await importRole(), created);
+  await assert.rejects(importRole({ name: 'Another name' }), { code: 'idempotency_conflict' });
+  assert.notEqual(created.contactId, card.agentId);
+  const imported = local.get('contact', created.contactId);
+  assert.deepEqual(imported.binding, { type: 'local', localAgentId: 'codex' });
+  assert.equal(imported.federatedVisibility, 'private');
+  assert.equal(imported.configuration.modelMode, 'follow');
+  assert.deepEqual(workspace.get(created.contactId).files.map(({ path, revision, text }) => ({ path, revision, text })),
+    [{ path: file.path, revision: 1, text: file.text }]);
+  assert.equal(local.list('agent_call_grant').length, 0);
+  assert.equal(local.list('thread').length, 0);
+  workspace.save(created.contactId, { path: file.path, expectedRevision: 1, text: 'A changed the role' });
+  assert.equal((await view()).cards[0].identityFiles.find(item => item.path === file.path).text, 'B shared role');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'A private memory');
+  await publish(5);
+  await publish(4, true);
+  await assert.rejects(importRole({ requestId: 'verified-request-ID-002' }), { code: 'agent_template_unavailable' });
+  assert.deepEqual(await importRole(), created);
+});
+
 test('group approval is per caller and join while receipts stay on the original device channel', async t => {
   const started = Promise.withResolvers(), finish = Promise.withResolvers();
   const f = await fixture(t, { waitBeforeOutput: async () => { started.resolve(); await finish.promise; } });

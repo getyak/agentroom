@@ -121,6 +121,20 @@ test("identity snapshots leave the version-one card directory readable to older 
     roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64), kind: "directory", ...wire };
   assert.deepEqual(readAgentDeviceEnvelope(frame, now), frame);
   assert.equal(readAgentDeviceEnvelope({ ...frame, identityFiles: { path: file.path } }, now), undefined);
+  const withTemplate = wireAgentDirectory({ ...directory, cards: [{ ...directory.cards[0]!, allowTemplateImport: true }] });
+  assert.deepEqual(withTemplate.directory, wire.directory);
+  assert.deepEqual(withTemplate.templateImports, [true]);
+  assert.deepEqual(readAgentDeviceEnvelope({ ...frame, ...withTemplate }, now), { ...frame, ...withTemplate });
+  assert.equal(readAgentDeviceEnvelope({ ...frame, templateImports: ["true"] }, now), undefined);
+});
+
+test("template import accepts local runtime and version references without caller-supplied file contents", () => {
+  const input = { requestId: "request-ID-0123456789", publicationId: "publication", targetKey: "a".repeat(64), templateKey: "b".repeat(64), name: "My Agent",
+    localAgentId: "codex", files: [{ path: "SOUL.md", revision: 2, shareId: "identity-share-1234" }] };
+  assert.deepEqual(readMatrixCommand({ action: "agent-template-import", roomId, input }), { action: "agent-template-import", roomId, input });
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, localAgentId: "remote" } }));
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, files: [{ ...input.files[0], text: "Injected" }] } }));
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, files: [...input.files, ...input.files] } }));
 });
 
 test("friend acceptance carries local selections without accepting a claimed inviter or sharing receipt", () => {
