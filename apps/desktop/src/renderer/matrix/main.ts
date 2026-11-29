@@ -224,6 +224,8 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   if (markedContact && !contact) return;
   const inviterMxid = membership === "invite" ? room.getDMInviter() ?? room.getMember(own)?.events.member?.getSender() : undefined;
   const peerMxid = contact ? (own === participants.initiator ? participants.recipient : participants.initiator) : undefined;
+  const peerState = peerMxid ? room.getMember(peerMxid)?.membership : undefined;
+  const peerMembership = peerState === KnownMembership.Join ? "join" : peerState === KnownMembership.Invite ? "invite" : peerState ? "leave" : undefined;
   const inviteReason = membership === "invite" ? room.getMember(own)?.events.member?.getContent().reason : undefined;
   const encrypted = room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2";
   return {
@@ -231,6 +233,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
     title: peerMxid ? room.getMember(peerMxid)?.name ?? peerMxid : room.name || room.roomId,
     kind: contact ? "contact" : membership === "invite" && room.getDMInviter() ? "direct" : "group",
     ...(peerMxid ? { peerMxid } : {}),
+    ...(peerMembership ? { peerMembership } : {}),
     ...(inviterMxid ? { inviterMxid } : {}),
     ...(typeof inviteReason === "string" ? { invitationNote: inviteReason.slice(0, 512) } : {}),
     ...(contact ? { accepted: encrypted && membership === "join" && receiptFor(room, participants) } : {}),
@@ -356,7 +359,8 @@ async function execute(command: MatrixRuntimeCommand): Promise<MatrixRuntimeResu
   switch (command.action) {
     case "friend-request": {
       if (command.mxid === account.mxid) throw new MatrixActionError("请选择其他账号");
-      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid && room.membership !== "leave");
+      const existing = snapshot().rooms.find(room => room.kind === "contact" && room.peerMxid === command.mxid &&
+        room.membership !== "leave" && room.peerMembership !== "leave");
       if (existing) return { snapshot: snapshot(existing.id) };
       const { room_id } = await client.createRoom({
         preset: Preset.PrivateChat, is_direct: true,

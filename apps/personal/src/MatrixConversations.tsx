@@ -49,8 +49,9 @@ export function MatrixAccount({ snapshot, act, open }: { snapshot?: MatrixSnapsh
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const rooms = snapshot?.rooms ?? [];
-  const invitations = rooms.filter(room => room.membership === "invite" || (room.acceptancePending && !room.accepted));
-  const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.accepted && !room.acceptancePending);
+  const invitations = rooms.filter(room => room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave"));
+  const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.accepted &&
+    !room.acceptancePending && room.peerMembership !== "leave");
   const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid);
   async function run(command: MatrixCommand, complete?: (receipt: MatrixSnapshot) => void) {
     setPending(true); setError("");
@@ -101,7 +102,11 @@ export function MatrixAccount({ snapshot, act, open }: { snapshot?: MatrixSnapsh
       <button type="button" className="friends-text" disabled={pending} onClick={() => void run({ action: "leave", roomId: room.id })}>撤回</button>
     </div>)}</section>}
     {friends.length > 0 && <>
-      <section className="friends-list"><h3>好友</h3>{friends.map(room => <MatrixRoomRow key={room.id} room={room} onOpen={() => open(room.id)} />)}</section>
+      <section className="friends-list"><h3>好友</h3>{friends.map(room => <div className="friends-row" key={room.id}>
+        <MatrixRoomRow room={room} onOpen={() => open(room.id)} />
+        <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
+          onClick={() => void run({ action: "leave", roomId: room.id })}>移除</button>
+      </div>)}</section>
       <details className="friends-card"><summary>建立群聊</summary><form className="friends-field" onSubmit={event => {
         event.preventDefault(); void run({ action: "group-create", title, members }, receipt => { if (receipt.activeRoomId) open(receipt.activeRoomId); });
       }}><label className="friends-field">群名称<input data-testid="matrix-group-title" required value={title} onChange={event => setTitle(event.target.value)} /></label>
@@ -168,6 +173,6 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, bridge }: {
     {canSend ? <form className="im-composer" onSubmit={event => void send(event)}>
       <textarea aria-label="消息" data-testid="matrix-composer" value={draft} onChange={event => setDraft(event.target.value)} rows={2} />
       <button className="im-primary" data-testid="matrix-send" disabled={pending || !draft.trim()}>发送</button>
-    </form> : <p className="im-composer-hint">{room?.kind === "contact" ? "等待好友确认" : "等待加密会话就绪"}</p>}
+    </form> : <p className="im-composer-hint">{room?.kind === "contact" ? room.peerMembership === "leave" ? "好友会话已结束" : "等待好友确认" : "等待加密会话就绪"}</p>}
   </>;
 }

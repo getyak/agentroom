@@ -75,7 +75,9 @@ export class MatrixHost {
   }
 
   private documentCsp() {
-    const connection = ["'self'", "https:", "http://localhost:*", "http://127.0.0.1:*", "http://[::1]:*"];
+    // Chromium's CSP source grammar does not accept IPv6 host literals.
+    // The session network filter and SDK fetch still pin the chosen Matrix origin.
+    const connection = ["'self'", "https:", "http:"];
     return ["default-src 'none'", "script-src 'self' 'wasm-unsafe-eval'", `connect-src ${connection.join(" ")}`,
       "worker-src 'self' blob:", "base-uri 'none'", "object-src 'none'", "frame-ancestors 'none'"].join("; ");
   }

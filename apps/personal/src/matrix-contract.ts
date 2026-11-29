@@ -19,6 +19,7 @@ export interface MatrixRoomSummary {
   accepted?: boolean;
   acceptancePending?: boolean;
   peerMxid?: string;
+  peerMembership?: MatrixMembership;
   inviterMxid?: string;
   invitationNote?: string;
   updatedAt: number;
