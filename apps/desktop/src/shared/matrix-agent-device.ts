@@ -1,5 +1,5 @@
 import type { FederatedSourceOwner } from "./matrix-agent-authority";
-import type { AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot } from "../../../personal/src/federated-agent-contract";
+import type { AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
 
 export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
 
@@ -15,7 +15,7 @@ export type AgentDeviceEnvelope = AgentDeviceScope & {
 } & (
   { kind: "call"; requestId: string; publicationId: string; purpose: string }
   | { kind: "receipt"; event: AgentCallEvent }
-  | { kind: "directory"; directory: FederatedAgentDirectorySnapshot }
+  | { kind: "directory"; directory: FederatedAgentDirectorySnapshot; identityFiles?: (SharedAgentIdentityFile[] | null)[] }
   | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
   | { kind: "identity-receipt"; event: AgentIdentityEvent }
 );
@@ -43,6 +43,12 @@ const text = (value: unknown, size: number): value is string => typeof value ===
 const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 export const identityPath = (value: unknown): value is AgentIdentityPath => value === "IDENTITY.md" || value === "SOUL.md" || value === "AGENTS.md";
 
+export function wireAgentDirectory(directory: FederatedAgentDirectorySnapshot) {
+  if (!directory.cards.some(card => card.identityFiles?.length)) return { directory };
+  return { directory: { ...directory, cards: directory.cards.map(({ identityFiles: _files, ...card }) => card) },
+    identityFiles: directory.cards.map(card => card.identityFiles ?? null) };
+}
+
 export function readAgentIdentityProposal(value: unknown): AgentIdentityProposalInput | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
   const { id: proposalId, publicationId, path, shareId, expectedRevision, text } = value as Record<string, unknown>;
@@ -62,9 +68,14 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
   const base = { version: 1 as const, transactionId, addressedTo, createdAt, roomId, membershipGeneration, channelGeneration };
   if (frame.kind === "directory" && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
       new TextEncoder().encode(JSON.stringify(frame.directory)).length <= 25_000) {
+    const identityFiles = frame.identityFiles;
+    if (identityFiles !== undefined && (!Array.isArray(identityFiles) || identityFiles.length > 30 ||
+        identityFiles.some(files => files !== null && (!Array.isArray(files) || files.length > 3)) ||
+        new TextEncoder().encode(JSON.stringify([frame.directory, identityFiles])).length > 25_500)) return;
     // The originating utility owns the strict directory schema. The recipient
     // validates it again before persisting anything or exposing any card.
-    return { ...base, kind: "directory", directory: frame.directory as FederatedAgentDirectorySnapshot };
+    return { ...base, kind: "directory", directory: frame.directory as FederatedAgentDirectorySnapshot,
+      ...(identityFiles === undefined ? {} : { identityFiles: identityFiles as (SharedAgentIdentityFile[] | null)[] }) };
   }
   if (frame.kind === "call") {
     const { requestId, publicationId, purpose } = frame;

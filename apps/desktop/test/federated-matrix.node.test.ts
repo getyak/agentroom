@@ -3,7 +3,7 @@ import { test } from "vitest";
 import {
   canSendMatrixText, contactAccepted, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
-import { readAgentDeviceEnvelope } from "../src/shared/matrix-agent-device";
+import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
@@ -68,6 +68,21 @@ test("identity messages bind the proposed version and carry body-free decision r
   assert.deepEqual(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event }, now), { ...base, kind: "identity-receipt", event });
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, text: "private" } }, now), undefined);
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, requestVersion: 1 } }, now), undefined);
+});
+
+test("identity snapshots leave the version-one card directory readable to older devices", () => {
+  const now = 1_800_000_200_000;
+  const card = { agentId: "agent", name: "Agent", avatar: null, capability: "conversation" as const, availability: "ready" as const,
+    publicationId: "published-agent", publicationVersion: 1, skills: [] };
+  const file = { path: "IDENTITY.md" as const, revision: 1, shareId: "identity-share-1234", text: "Shared name" };
+  const directory = { version: 1 as const, revision: 9, cards: [{ ...card, identityFiles: [file] }] };
+  const wire = wireAgentDirectory(directory);
+  assert.deepEqual(wire.directory, { ...directory, cards: [card] });
+  assert.deepEqual(wire.identityFiles, [[file]]);
+  const frame = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64), kind: "directory", ...wire };
+  assert.deepEqual(readAgentDeviceEnvelope(frame, now), frame);
+  assert.equal(readAgentDeviceEnvelope({ ...frame, identityFiles: { path: file.path } }, now), undefined);
 });
 
 test("friend acceptance carries local selections without accepting a claimed inviter or sharing receipt", () => {

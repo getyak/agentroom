@@ -283,10 +283,20 @@ export class FederatedAgentUtility {
       return { accepted: true };
     }
     if (envelope.kind === 'directory') {
-      const directory = readFederatedAgentDirectory(envelope.directory);
+      const basic = readFederatedAgentDirectory(envelope.directory);
+      let directory = basic;
+      if (envelope.identityFiles !== undefined) {
+        if (!Array.isArray(envelope.identityFiles) || envelope.identityFiles.length !== directory.cards.length ||
+            directory.cards.some(card => card.identityFiles) || Buffer.byteLength(JSON.stringify([envelope.directory, envelope.identityFiles])) > 25_500) throw invalid();
+        directory = readFederatedAgentDirectory({ ...directory, cards: directory.cards.map((card, index) => ({ ...card,
+          ...(envelope.identityFiles[index] !== null ? { identityFiles: envelope.identityFiles[index] } : {}) })) });
+      }
       const id = digest(canonical([scopeKey, sender.deviceId]));
       const previous = this.store.get(peerDirectories, id);
-      if (!previous || directory.revision > previous.directory.revision) this.store.put(peerDirectories, { id, scopeKey, device, directory });
+      // A device upgraded from a base-only client can fill in the same already-seen revision once.
+      const fillsLegacy = previous && directory.revision === previous.directory.revision && envelope.identityFiles !== undefined &&
+        directory.cards.some(card => card.identityFiles) && canonical(previous.device) === canonical(device) && canonical(previous.directory) === canonical(basic);
+      if (!previous || directory.revision > previous.directory.revision || fillsLegacy) this.store.put(peerDirectories, { id, scopeKey, device, directory });
       return { accepted: true };
     }
     if (envelope.kind !== 'receipt') throw invalid();

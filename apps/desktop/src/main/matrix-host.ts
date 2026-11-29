@@ -7,7 +7,7 @@ import type { MatrixAgentCommand, MatrixSnapshot } from "../../../personal/src/m
 import type { FederatedAgentDirectorySnapshot, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
-import type { AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
+import { wireAgentDirectory, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
   MATRIX_IPC, isMatrixAgentCommand, readMatrixCommand, readMatrixHome, readMxid,
   type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
@@ -338,14 +338,16 @@ export class MatrixHost {
     const current = await this.agentAction?.({ action: "directory", owner, scope: { ownerMxid: owner.ownerMxid, peerMxid: edge.peerMxid, roomId: edge.roomId } });
     if (!current || current.revision !== directory.revision || this.directoryWrites || directoryEpoch !== this.directoryEpoch || epoch !== this.authorityEpoch || this.signingOut) return;
     const interval = Math.floor(Date.now() / 120_000);
-    const transactionId = createHash("sha256").update(JSON.stringify([owner, edge.roomId, edge.channelGeneration, edge.peerDeviceIds, interval, current])).digest("hex");
+    const wire = wireAgentDirectory(current);
+    const transactionId = createHash("sha256").update(JSON.stringify([owner, edge.roomId, edge.channelGeneration, edge.peerDeviceIds, interval, current,
+      ...(wire.identityFiles ? ["identity-sidecar"] : [])])).digest("hex");
     if (this.sharedTransactions.get(edge.roomId) === transactionId) return;
     const controller = new AbortController();
     this.directorySends.add(controller);
     try {
       await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
         envelope: { version: 1, kind: "directory", transactionId, addressedTo: edge.peerMxid, createdAt: interval * 120_000, roomId: edge.roomId,
-          membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration, directory: current } },
+          membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration, ...wire } },
       AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
       if (!controller.signal.aborted) this.sharedTransactions.set(edge.roomId, transactionId);
     } finally { this.directorySends.delete(controller); }

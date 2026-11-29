@@ -73,6 +73,44 @@ test('withdrawing a file keeps a queued proposal invalid even after sharing the 
   assert.equal(workspace.proposals('agent_codex')[0].state, 'pending');
 });
 
+test('identity proposal attempts and receipts remain pinned to the device that published the snapshot', async t => {
+  const f = await fixture(t);
+  const alternate = { deviceId: 'SECOND', curveKey: 'second-curve', edKey: 'second-ed' };
+  const edge = { ...channel, peerDeviceIds: [peerDevice.deviceId, alternate.deviceId], deviceKeys: { ...channel.deviceKeys, SECOND: alternate } };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const file = { path: 'SOUL.md', revision: 1, shareId: 'test-share-0123456789', text: 'Shared soul' };
+  const published = { agentId: 'agent_peer', publicationId: 'peer-publication', publicationVersion: 1, name: 'Peer',
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  const directory = { version: 1, revision: 1, cards: [published] };
+  await f.packet({ kind: 'directory', directory }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope })).cards[0].identityFiles, undefined);
+  await f.packet({ kind: 'directory', directory: { ...directory, cards: [{ ...published, name: 'Changed' }] }, identityFiles: [[file]] }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope })).cards[0].identityFiles, undefined);
+  await f.packet({ kind: 'directory', directory, identityFiles: [[file]] }, peerDevice, edge);
+  await f.packet({ kind: 'directory', directory }, peerDevice, edge);
+  await f.packet({ kind: 'directory', directory, identityFiles: [[{ ...file, text: 'Replayed replacement' }]] }, peerDevice, edge);
+  await assert.rejects(f.packet({ kind: 'directory', directory, identityFiles: [] }, peerDevice, edge), { code: 'federated_authority_invalid' });
+  const { cards: [card] } = await f.command({ action: 'device-view', scope });
+  assert.deepEqual(card.identityFiles, [file]);
+  const proposal = { id: requestId, publicationId: card.publicationId, path: file.path, shareId: file.shareId, expectedRevision: file.revision, text: 'Suggested soul' };
+  const send = () => f.command({ action: 'prepare-device-identity', scope, input: { proposal, targetKey: card.targetKey } });
+  const first = await send();
+  assert.deepEqual(first.peerDevice, peerDevice);
+  assert.deepEqual(await send(), first);
+  await f.command({ action: 'device-identity-sent', scope, proposalId: requestId });
+  assert.equal(await send(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const retry = await send();
+  assert.notEqual(retry.envelope.transactionId, first.envelope.transactionId);
+  assert.deepEqual(retry.envelope.proposal, proposal);
+  const event = { kind: 'identity', version: 1, requestId, publicationId: card.publicationId, requestVersion: 2, state: 'approved' };
+  await assert.rejects(f.packet({ kind: 'identity-receipt', event }, alternate, edge), { code: 'agent_call_access_changed' });
+  await f.packet({ kind: 'identity-receipt', event }, peerDevice, edge);
+  await f.packet({ kind: 'identity-receipt', event: { ...event, requestVersion: 1, state: 'pending' } }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope, targetKey: card.targetKey })).identityOutbox[0].state, 'approved');
+});
+
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
   let time = Date.now(), sequence = 0, proof = 'synthetic-binding';
