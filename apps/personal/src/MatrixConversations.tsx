@@ -55,8 +55,17 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   const [members, setMembers] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [openingInvitation, setOpeningInvitation] = useState<string>();
   const [invitationSelections, setInvitationSelections] = useState<Record<string, FederatedAgentSelection[]>>({});
   const rooms = snapshot?.rooms ?? [];
+  useEffect(() => {
+    const joined = snapshot?.rooms.find(room => room.id === openingInvitation && room.membership === "join" &&
+      (room.kind !== "contact" || room.accepted));
+    if (joined) {
+      setOpeningInvitation(undefined);
+      open(joined.id);
+    }
+  }, [openingInvitation, open, snapshot?.rooms]);
   const invitations = rooms.filter(room => room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave"));
   const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.accepted &&
     !room.acceptancePending && room.peerMembership !== "leave");
@@ -112,12 +121,15 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
         </>}
         <div className="friends-actions">
           <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
-            onClick={() => void run({ action: "accept", roomId: room.id, ...(room.kind === "contact" && candidates.length
+            onClick={() => {
+              setOpeningInvitation(room.id);
+              void run({ action: "accept", roomId: room.id, ...(room.kind === "contact" && candidates.length
               ? { agentSelections: (invitationSelections[room.id] ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates)).flatMap(selection => {
                   const candidate = candidates.find(agent => agent.agentId === selection.agentId);
                   return candidate ? [{ ...selection, visibilityVersion: candidate.visibilityVersion }] : [];
                 }),
-                ...(invitationSelections[room.id] ? { agentSelectionsEdited: true } : {}) } : {}) }, () => open(room.id))}>{room.acceptancePending ? "继续确认" : "接受"}</button>
+                ...(invitationSelections[room.id] ? { agentSelectionsEdited: true } : {}) } : {}) });
+            }}>{room.acceptancePending ? "继续确认" : "接受"}</button>
           <button className="friends-text" type="button" data-testid="matrix-reject" disabled={pending}
             onClick={() => void run({ action: "reject", roomId: room.id })}>拒绝</button>
         </div>
