@@ -23,13 +23,31 @@ export class FriendsAgentHost {
     });
   }
 
+  owns(binding) {
+    return binding && binding.origin === this.friends.origin && binding.accountCode === this.friends.session?.profileCode;
+  }
+
   rows(groupId) {
-    return this.store.list(bindings).filter(binding => binding.origin === this.friends.origin && (!groupId || binding.groupId === groupId));
+    return this.store.list(bindings).filter(binding => this.owns(binding) && (!groupId || binding.groupId === groupId));
+  }
+
+  migrateLegacyBindings() {
+    const accountCode = this.friends.legacyProfileCode;
+    if (!accountCode) return;
+    for (const binding of this.store.list(bindings)) {
+      if (binding.origin === this.friends.origin && !binding.accountCode) this.store.put(bindings, { ...binding, accountCode });
+    }
+  }
+
+  accountChanged() {
+    this.running?.controller.abort();
+    this.migrateLegacyBindings();
+    this.kick();
   }
 
   authorize(groupId, agentId) {
     const binding = this.store.get(bindings, agentId);
-    if (!binding?.active || binding.groupId !== groupId || binding.origin !== this.friends.origin) throw revoked();
+    if (!binding?.active || binding.groupId !== groupId || !this.owns(binding)) throw revoked();
     const local = this.store.get('contact', binding.contactId);
     if (!local || local.kind !== 'agent' || local.binding?.type !== 'local' || local.binding.localAgentId !== 'codex' ||
       local.discovered && local.added === false) throw invalid();
@@ -45,13 +63,14 @@ export class FriendsAgentHost {
       !Object.hasOwn(flags, input.action) || typeof input.groupId !== 'string' || !friendGroupID.test(input.groupId) ||
       Object.keys(input).some(key => key !== 'action' && !flags[input.action].includes(key))) throw invalid();
     const { groupId } = input;
+    const sessionRef = this.friends.session?.credentialRef;
     if (!this.friends.origin) throw new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
     if (input.action === 'list') return { bindings: this.rows(groupId).filter(binding => binding.active || binding.pendingRemove)
       .map(({ id, contactId, pendingRemove }) => ({ agentId: id, contactId, pendingRemove: Boolean(pendingRemove) })) };
 
     if (input.action === 'remove') {
       const binding = this.store.get(bindings, input.agentId);
-      if (!binding || binding.groupId !== groupId || binding.origin !== this.friends.origin) throw revoked();
+      if (!binding || binding.groupId !== groupId || !this.owns(binding)) throw revoked();
       this.disable(binding);
       await this.notifyRemoval(binding);
       return { agentId: binding.id };
@@ -67,10 +86,11 @@ export class FriendsAgentHost {
     }
     try { await codexAuthSource(this.deps); }
     catch { throw new APIError(409, 'group_codex_unavailable', '无法建立本机 Codex 的隔离认证'); }
+    if (this.friends.session?.credentialRef !== sessionRef) throw revoked();
     let binding = this.rows(groupId).find(item => item.contactId === contact.id);
     if (binding?.pendingRemove) throw new APIError(409, 'group_codex_removing', '此群的共享撤销仍在同步');
     if (!binding) {
-      binding = { id: randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64), origin: this.friends.origin, active: false };
+      binding = { id: randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64), origin: this.friends.origin, accountCode: this.friends.session?.profileCode, active: false };
       this.store.put(bindings, binding);
     }
     await this.friends.act({ action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name });
@@ -93,12 +113,15 @@ export class FriendsAgentHost {
   }
 
   async notifyRemoval(binding) {
+    if (!this.owns(binding)) return;
+    const sessionRef = this.friends.session?.credentialRef;
     try { await this.friends.act({ action: 'group-agent-remove', groupId: binding.groupId, agentId: binding.id }, this.stop.signal); }
     catch (error) { if (!(error instanceof APIError) || error.status !== 403) throw error; }
-    this.store.delete(bindings, binding.id);
+    if (this.friends.session?.credentialRef === sessionRef) this.store.delete(bindings, binding.id);
   }
 
   start() {
+    this.migrateLegacyBindings();
     this.timer = setInterval(() => this.kick(), 2500);
     this.timer.unref();
   }
@@ -112,8 +135,9 @@ export class FriendsAgentHost {
   async tick() {
     for (const binding of this.rows().filter(binding => binding.pendingRemove)) await this.notifyRemoval(binding);
     if (!this.rows().some(binding => binding.active)) return;
+    const sessionRef = this.friends.session?.credentialRef;
     const { jobs } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
-    if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted) return;
+    if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
     const job = jobs.find(item => item && available.has(item.agentId));
     if (!job) return;
@@ -131,10 +155,10 @@ export class FriendsAgentHost {
         }));
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
       const answer = { action: 'group-finish', jobId: job.id, claim, text, failed: !text };
-      if (!signal.aborted) {
+      if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
         for (let attempt = 0; attempt < 2; attempt++) {
           try { await this.friends.call(answer, signal); break; }
-          catch (error) { if (signal.aborted || error.status !== 503) break; }
+          catch (error) { if (signal.aborted || error.status !== 503 || this.friends.session?.credentialRef !== sessionRef) break; }
         }
       }
     } finally { this.running = null; }

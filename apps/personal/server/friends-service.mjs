@@ -7,17 +7,20 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
+import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 
 const API = '/api/friends';
 const DAY = 86_400_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const clientPattern = /^[A-Za-z0-9_-]{22,80}$/;
 const cookieName = 'agentroom_friends';
+const accountCookieName = 'agentroom_account';
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version'],
   respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code'], send: ['code', 'text', 'clientId'],
   watch: ['revision'],
+  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
   ...friendGroupActions,
 };
 const failure = (status, code, message) => new APIError(status, code, message);
@@ -25,6 +28,7 @@ const invalid = () => failure(400, 'invalid_input', '请检查填写的内容');
 const unavailable = () => failure(404, 'invite_unavailable', '邀请已失效，请向对方索取新链接');
 const missing = () => failure(404, 'friend_not_found', '没有找到该好友码');
 const forbidden = () => failure(403, 'friend_access_denied', '你无法进行这项操作');
+const mustLogin = () => failure(401, 'friend_login_required', '请先登录 AgentRoom 账号');
 const conflict = () => failure(409, 'friend_state_changed', '状态已变化，请刷新后重试');
 const secureHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
@@ -193,16 +197,22 @@ class FriendDirectory {
 
   register(name, token) {
     const normalized = validString(name, 64);
-    return this.transaction(() => {
-      const current = this.account(token);
-      if (current) return current;
-      for (let attempt = 0; attempt < 4; attempt++) {
-        const code = peerCode(`AR${randomBytes(6).toString('hex')}`);
-        const result = this.db.prepare('INSERT INTO people VALUES (?, ?, ?) ON CONFLICT(code) DO NOTHING').run(code, normalized, digest(token));
-        if (result.changes) return { code, name: normalized };
-      }
-      throw failure(503, 'registration_unavailable', '暂时无法创建好友名片');
-    });
+    return this.transaction(() => this.account(token) || this.createPerson(normalized, token));
+  }
+
+  createPerson(name, token) {
+    const normalized = validString(name, 64);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const code = peerCode(`AR${randomBytes(6).toString('hex')}`);
+      const result = this.db.prepare('INSERT INTO people VALUES (?, ?, ?) ON CONFLICT(code) DO NOTHING').run(code, normalized, digest(token));
+      if (result.changes) return { code, name: normalized };
+    }
+    throw failure(503, 'registration_unavailable', '暂时无法创建好友名片');
+  }
+
+  claimLegacy(code, token) {
+    this.db.prepare('UPDATE friend_group_agents SET device_key=? WHERE owner=? AND device_key IS NULL').run(digest(token), code);
+    this.db.prepare('UPDATE people SET token_hash=? WHERE code=?').run(digest(randomBytes(32)), code);
   }
 
   pair(code, peer) {
@@ -219,17 +229,18 @@ class FriendDirectory {
       state: row.state, source: row.source, version: row.version, updatedAt: new Date(row.updated_at).toISOString() };
   }
 
-  state(profile) {
+  state(profile, sharedAccount = false) {
     const rows = profile ? this.db.prepare(`
       SELECT r.*, p.code AS peer_code, p.name AS peer_name FROM relationships r
       JOIN people p ON p.code=CASE WHEN r.low=? THEN r.high ELSE r.low END
       WHERE (r.low=? OR r.high=?) ORDER BY r.updated_at DESC
     `).all(profile.code, profile.code, profile.code) : [];
-    const invitation = profile && this.db.prepare('SELECT client_id, expires_at, claims FROM invites WHERE owner=? AND revoked=0 AND expires_at>?').get(profile.code, this.clock());
+    const invitation = profile && this.db.prepare('SELECT client_id, expires_at, claims, token_hash FROM invites WHERE owner=? AND revoked=0 AND expires_at>?').get(profile.code, this.clock());
     return { enabled: true, profile: profile || null,
       revision: profile ? this.revision(profile.code) : 0, rooms: profile ? this.groups.list(profile.code) : [],
       relationships: rows.map(row => this.relationship(row, profile.code, { code: row.peer_code, name: row.peer_name })),
-      invitation: invitation ? { id: invitation.client_id, expiresAt: new Date(invitation.expires_at).toISOString(), claims: invitation.claims } : null };
+      invitation: invitation ? { id: invitation.client_id, expiresAt: new Date(invitation.expires_at).toISOString(), claims: invitation.claims,
+        ...(sharedAccount && { revealable: invitation.token_hash === digest(this.accountInvite(profile.code, invitation.client_id)) }) } : null };
   }
 
   lookup(code, input) {
@@ -294,10 +305,16 @@ class FriendDirectory {
     });
   }
 
-  invite(code, accountToken, clientId, origin) {
+  accountInvite(code, clientId) {
+    return createHmac('sha256', this.browserKey).update(JSON.stringify(['account invite', code, clientId])).digest('base64url');
+  }
+
+  invite(code, accountToken, clientId, origin, sharedAccount) {
     receiptKey(clientId);
     return this.transaction(() => {
-      const token = createHmac('sha256', accountToken).update(`agentroom friend invite ${clientId}`).digest('base64url');
+      const token = sharedAccount
+        ? this.accountInvite(code, clientId)
+        : createHmac('sha256', accountToken).update(`agentroom friend invite ${clientId}`).digest('base64url');
       const previous = this.db.prepare('SELECT * FROM invites WHERE owner=?').get(code);
       const expires = previous?.client_id === clientId ? previous.expires_at : this.clock() + 7 * DAY;
       if (previous?.client_id === clientId) {
@@ -393,11 +410,12 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, clock = Date.now, proxyIpHeader = null }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, clock = Date.now, proxyIpHeader = null, sendCode }) {
   if (proxyIpHeader !== null && !['x-real-ip', 'cf-connecting-ip'].includes(proxyIpHeader)) {
     throw new Error('Invalid trusted proxy IP header');
   }
   const directory = new FriendDirectory(dataDir, clock);
+  const accounts = new FriendsAccounts(directory, sendCode);
   const buckets = new Map();
   const shutdown = new AbortController();
   let origin = publicOrigin && friendsOrigin(publicOrigin);
@@ -408,33 +426,67 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       if (url.pathname !== API || url.search || !['GET', 'POST'].includes(request.method)) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
-      const sessionCookie = https ? `__Host-${cookieName}` : cookieName;
-      const identity = readAccountToken(request, sessionCookie);
-      const profile = directory.account(identity.token);
-      if (request.method === 'GET') return json(response, 200, directory.state(profile));
-      if (identity.browser && request.headers.origin !== origin) throw forbidden();
-      const realIp = proxyIpHeader && request.headers[proxyIpHeader];
-      const ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
-      checkRate(buckets, `ip:${ip}`, 240);
-      const input = await readAction(request);
+      const cookieKey = name => https ? `__Host-${name}` : name;
+      const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
+      let input;
+      let ip;
+      if (request.method === 'POST') {
+        if (!request.headers.authorization && request.headers.origin !== origin) throw forbidden();
+        const realIp = proxyIpHeader && request.headers[proxyIpHeader];
+        ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
+        checkRate(buckets, `ip:${ip}`, 240);
+        input = await readAction(request);
+      }
+      const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
+      const session = accounts.session(accountIdentity);
+      const identity = session || !accountIdentity.browser ? accountIdentity : readAccountToken(request, cookieKey(cookieName));
+      const profile = accounts.required ? session && { code: session.code, name: session.name } : directory.account(identity.token);
+      const state = (person, currentSession) => ({
+        ...directory.state(person, Boolean(currentSession)),
+        ...(accounts.required && { auth: accounts.state(currentSession) }),
+      });
+      if (!input) return json(response, 200, state(profile, session));
+      if (input.action === 'auth-start') {
+        if (session) throw conflict();
+        checkRate(buckets, `email-start:${ip}`, 12);
+        const started = await accounts.start(input.email, identity);
+        if (!response.destroyed) return json(response, 200, started);
+        return;
+      }
+      if (input.action === 'auth-verify') {
+        if (!accounts.required || session) throw conflict();
+        checkRate(buckets, `email-verify:${ip}`, 40);
+        const verified = accounts.verify(input, identity);
+        return json(response, 200, {
+          ...state(verified.profile, true),
+          ...(!identity.browser && { sessionToken: verified.token, legacyLinked: verified.legacyLinked }),
+        }, identity.browser ? { 'Set-Cookie': cookie(accountCookieName, verified.token, sessionSeconds) } : {});
+      }
+      if (input.action === 'auth-logout') {
+        accounts.logout(identity);
+        return json(response, 200, state(null, null), identity.browser ? { 'Set-Cookie': cookie(accountCookieName, '', 0) } : {});
+      }
       if (input.action === 'register') {
+        if (accounts.required) throw mustLogin();
         const clientId = receiptKey(input.clientId);
         const token = identity.browser && !profile
           ? createHmac('sha256', directory.browserKey).update(clientId).digest('base64url')
           : identity.token;
         if (!profile) checkRate(buckets, `register:${ip}`, 24);
         const account = directory.register(input.name, token);
-        const cookie = `${sessionCookie}=${token}; Path=/; Max-Age=31536000; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
-        return json(response, 200, directory.state(account), identity.browser ? { 'Set-Cookie': cookie } : {});
+        return json(response, 200, state(account, null), identity.browser ? { 'Set-Cookie': cookie(cookieName, token, 31536000) } : {});
       }
       if (input.action === 'preview') {
         const invitation = directory.activeInvite(input.token);
         if (invitation.claims >= 20) throw unavailable();
         return json(response, 200, { person: directory.person(invitation.owner) });
       }
-      if (!profile) throw failure(401, 'friend_profile_required', '请先创建好友名片');
+      if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
-      checkRate(buckets, `account:${code}`, 90);
+      const device = session?.device || digest(identity.token);
+      if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
+      else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
+      else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
       let result;
       switch (input.action) {
@@ -442,12 +494,13 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           const closed = new AbortController();
           response.once('close', () => closed.abort());
           result = await directory.watch(code, input.revision, AbortSignal.any([closed.signal, shutdown.signal]));
+          if (accounts.required && !accounts.session(identity)) throw mustLogin();
           break;
         }
         case 'lookup': result = directory.lookup(code, input.code); break;
         case 'request': result = directory.request(code, peerCode(input.code), input.version, 'code'); break;
         case 'respond': result = directory.respond(code, input); break;
-        case 'invite': result = directory.invite(code, identity.token, input.clientId, origin); break;
+        case 'invite': result = directory.invite(code, identity.token, input.clientId, origin, Boolean(session)); break;
         case 'revoke': result = directory.revoke(code, input.inviteId); break;
         case 'join': {
           const invitation = directory.activeInvite(input.token);
@@ -463,14 +516,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-agent-add':
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
-          result = directory.groups.agent(code, input, input.action === 'group-agent-remove');
+          result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove');
           break;
         case 'group-work':
         case 'group-claim':
         case 'group-finish':
           if (identity.browser) throw forbidden();
-          result = input.action === 'group-work' ? directory.groups.work(code) :
-            input.action === 'group-claim' ? directory.groups.claim(code, input) : directory.groups.finish(code, input);
+          result = input.action === 'group-work' ? directory.groups.work(code, device) :
+            input.action === 'group-claim' ? directory.groups.claim(code, device, input) : directory.groups.finish(code, device, input);
           break;
         default: throw invalid();
       }
@@ -501,6 +554,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const appDir = dirname(dirname(fileURLToPath(import.meta.url)));
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
+    sendCode: friendsMailFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),

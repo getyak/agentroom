@@ -46,7 +46,7 @@ export class FriendGroups {
       CREATE INDEX IF NOT EXISTS friend_group_members_by_code ON friend_group_members(code,group_id);
       CREATE TABLE IF NOT EXISTS friend_group_agents (
         id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES friend_groups(id), owner TEXT NOT NULL REFERENCES people(code),
-        name TEXT NOT NULL, visible_after INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0
+        name TEXT NOT NULL, visible_after INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0, device_key TEXT
       );
       CREATE INDEX IF NOT EXISTS friend_group_agents_by_group ON friend_group_agents(group_id,owner);
       CREATE TABLE IF NOT EXISTS friend_group_messages (
@@ -64,6 +64,9 @@ export class FriendGroups {
       );
       CREATE INDEX IF NOT EXISTS friend_group_jobs_by_owner ON friend_group_jobs(owner,state,created_at);
     `);
+    if (!this.db.prepare('PRAGMA table_info(friend_group_agents)').all().some(column => column.name === 'device_key')) {
+      this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN device_key TEXT');
+    }
   }
 
   list(code) {
@@ -147,13 +150,13 @@ export class FriendGroups {
     });
   }
 
-  agent(code, input, remove) {
+  agent(code, device, input, remove) {
     const agentId = id(input.agentId);
     const name = remove ? null : clean(input.name, 64);
     return this.directory.transaction(() => {
       const group = this.joined(code, input.groupId);
       const existing = this.db.prepare('SELECT * FROM friend_group_agents WHERE id=? AND group_id=?').get(agentId, group.id);
-      if (existing && existing.owner !== code) throw forbidden();
+      if (existing && (existing.owner !== code || (existing.device_key && existing.device_key !== device))) throw forbidden();
       if (remove && !existing) throw forbidden();
       if (remove) {
         this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE id=?').run(agentId);
@@ -163,7 +166,7 @@ export class FriendGroups {
         return { agentId };
       } else {
         if (this.db.prepare('SELECT COUNT(*) AS n FROM friend_group_agents WHERE group_id=? AND owner=? AND removed=0').get(group.id, code).n >= 4) throw conflict();
-        this.db.prepare('INSERT INTO friend_group_agents VALUES (?,?,?,?,?,0)').run(agentId, group.id, code, name, this.latest(group.id));
+        this.db.prepare('INSERT INTO friend_group_agents(id,group_id,owner,name,visible_after,device_key) VALUES (?,?,?,?,?,?)').run(agentId, group.id, code, name, this.latest(group.id), device);
       }
       this.bump(group.id);
       return { agentId };
@@ -234,24 +237,28 @@ export class FriendGroups {
     });
   }
 
-  work(code) {
+  work(code, device) {
     return { jobs: this.db.prepare(`
-      SELECT id,group_id AS groupId,agent_id AS agentId FROM friend_group_jobs
-      WHERE owner=? AND state='queued' AND created_at>? ORDER BY created_at,id LIMIT 20
-    `).all(code, this.directory.clock() - MAX_WAIT) };
+      SELECT j.id,j.group_id AS groupId,j.agent_id AS agentId FROM friend_group_jobs j JOIN friend_group_agents a ON a.id=j.agent_id
+      WHERE j.owner=? AND (a.device_key IS NULL OR a.device_key=?) AND j.state='queued' AND j.created_at>?
+      ORDER BY j.created_at,j.id LIMIT 20
+    `).all(code, device, this.directory.clock() - MAX_WAIT) };
   }
 
-  job(code, input) {
+  job(code, device, input) {
     id(input.jobId);
     id(input.claim, claimKey);
-    const job = this.db.prepare('SELECT * FROM friend_group_jobs WHERE id=? AND owner=?').get(input.jobId, code);
+    const job = this.db.prepare(`
+      SELECT j.* FROM friend_group_jobs j JOIN friend_group_agents a ON a.id=j.agent_id
+      WHERE j.id=? AND j.owner=? AND (a.device_key IS NULL OR a.device_key=?)
+    `).get(input.jobId, code, device);
     if (!job) throw forbidden();
     return job;
   }
 
-  claim(code, input) {
+  claim(code, device, input) {
     return this.directory.transaction(() => {
-      const job = this.job(code, input);
+      const job = this.job(code, device, input);
       const group = this.joined(code, job.group_id), stamp = this.directory.clock();
       const agent = this.db.prepare('SELECT * FROM friend_group_agents WHERE id=? AND removed=0').get(job.agent_id);
       if (!agent) throw conflict();
@@ -278,12 +285,12 @@ export class FriendGroups {
     });
   }
 
-  finish(code, input) {
+  finish(code, device, input) {
     if (typeof input.failed !== 'boolean') throw invalid();
     const text = input.failed ? null : clean(input.text, 12000);
     const completion = digest(JSON.stringify({ text, failed: input.failed }));
     return this.directory.transaction(() => {
-      const job = this.job(code, input);
+      const job = this.job(code, device, input);
       this.joined(code, job.group_id);
       if (job.claim_hash !== digest(input.claim)) throw conflict();
       if (job.state !== 'running') {

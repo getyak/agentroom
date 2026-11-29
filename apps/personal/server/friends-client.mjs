@@ -12,11 +12,17 @@ export class FriendsClient {
     this.endpoint = this.origin && `${this.origin}/api/friends`;
   }
 
-  credential(create = false) {
+  get sessionID() { return `friend-login-${digest(this.origin)}`; }
+  get legacyID() { return `friend-${digest(this.origin)}`; }
+  get legacyProfileCode() { return this.origin ? this.store.get('friends_identity', this.legacyID)?.claimedProfileCode : undefined; }
+  get session() { return this.origin ? this.store.get('friends_identity', this.sessionID) : undefined; }
+
+  credential(action) {
     if (!this.origin) throw notConnected();
-    const id = `friend-${digest(this.origin)}`;
+    if (this.session && !['auth-start', 'auth-verify'].includes(action)) return this.store.vault.authorization(this.session);
+    const id = this.legacyID;
     let account = this.store.get('friends_identity', id);
-    if (!account && create) {
+    if (!account && ['register', 'auth-start'].includes(action)) {
       account = { id, type: 'friend-session', url: this.origin, credentialVersion: 1 };
       account.credentialRef = this.store.vault.create(randomBytes(32).toString('base64url'), account);
       this.store.put('friends_identity', account);
@@ -24,8 +30,23 @@ export class FriendsClient {
     return account ? this.store.vault.authorization(account) : {};
   }
 
+  setSession(token, profileCode, legacyLinked) {
+    const previous = this.session;
+    if (token) {
+      const legacy = legacyLinked && this.store.get('friends_identity', this.legacyID);
+      if (legacy) this.store.put('friends_identity', { ...legacy, claimedProfileCode: profileCode });
+      const next = { id: this.sessionID, type: 'friend-account-session', url: this.origin, credentialVersion: 1, profileCode };
+      next.credentialRef = this.store.vault.create(token, next);
+      this.store.put('friends_identity', next);
+    } else {
+      this.store.delete('friends_identity', this.sessionID);
+    }
+    if (previous?.credentialRef) this.store.vault.remove(previous.credentialRef);
+  }
+
   async call(input, signal) {
-    const headers = this.credential(input?.action === 'register');
+    const sessionRef = this.session?.credentialRef;
+    const headers = this.credential(input?.action);
     let response;
     try {
       const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
@@ -35,10 +56,20 @@ export class FriendsClient {
         ...(input && { body: JSON.stringify(input) }),
       });
     } catch { throw unreachable(); }
-    const result = this.store.vault.redact(await response.json().catch(() => null));
-    if (!result || typeof result !== 'object' || Array.isArray(result)) throw unreachable();
-    if (!response.ok) throw new APIError(response.status, result.error?.code || 'friends_unreachable', result.error?.message || unreachable().message);
-    return result;
+    const payload = await response.json().catch(() => null);
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw unreachable();
+    const { sessionToken, legacyLinked, ...result } = payload;
+    if (!response.ok) {
+      const error = this.store.vault.redact(result.error);
+      throw new APIError(response.status, error?.code || 'friends_unreachable', error?.message || unreachable().message);
+    }
+    if (input?.action === 'auth-verify') {
+      if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
+      if (this.session?.credentialRef !== sessionRef) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+      this.setSession(sessionToken, result.profile.code, legacyLinked === true);
+    }
+    if (input?.action === 'auth-logout' && this.session?.credentialRef === sessionRef) this.setSession(null);
+    return this.store.vault.redact(result);
   }
 
   async state() {
