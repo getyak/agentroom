@@ -41,3 +41,6 @@
 .friends-options input[type="checkbox"] { width: auto; }
 .friends-panel details[open] > summary { margin-bottom: 8px; }
 .friends-panel summary > svg, .friends-row > span > svg { vertical-align: middle; }
+.friends-share-entry { gap: 14px; }
+.friends-share-entry h2 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+.friends-share-entry a.friends-button { text-decoration: none; }

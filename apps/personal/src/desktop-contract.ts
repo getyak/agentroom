@@ -1,5 +1,7 @@
 // Pure types shared by the bundled renderer and its narrow Electron preload.
 // Credentials, filesystem APIs and arbitrary network destinations are not exposed.
+import type { FriendShareTarget } from "./friend-share-links";
+
 export type DesktopCommand = "new" | "search" | "settings";
 export type DesktopMethod = "GET" | "POST" | "DELETE";
 export type PersonalServiceId = "grokbot" | "muse" | "dots" | "cue";
@@ -41,6 +43,7 @@ export interface PersonalDesktopBridge {
     body?: unknown;
   }): Promise<{ status: number; body: unknown }>;
   onChanged(listener: () => void): () => void;
+  onFriendShare?(listener: (target: FriendShareTarget) => void): () => void;
   onCommand(listener: (command: DesktopCommand) => void): () => void;
   saveArtifact(id: string): Promise<{
     cancelled: boolean;

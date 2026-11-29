@@ -160,15 +160,16 @@ The shared reader, connection preferences and decision cards retain these IDs:
 
 ### Friends
 
-The personal Contacts screen opens Friends through `im-friends-open` or the add-contact picker's `im-local-add-friend`. A configured service hosts the same friends panel at `/friends`. The public invitation uses a URL fragment and is submitted only after the recipient chooses to send a request.
+The personal Contacts screen opens Friends through `im-friends-open` or the add-contact picker's `im-local-add-friend`. A configured service hosts the same friends panel at `/friends`. Profile invitations and shared Agents use URL fragments. The landing offers browser continuation, the Mac client, a Mac download and copying the link. Friend requests require an explicit send, and linked Agents open with the target preselected after verifying access through the existing group view.
 
 | UI | Test hook |
 | --- | --- |
 | Public card, registration and search | `friends-panel`, `friends-name`, `friends-register`, `friends-my-code`, `friends-search`, `friends-find`, `friends-result` |
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
+| Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
-| Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
+| Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-agent-share-link-<id>`, `friends-agent-share-url`, `friends-shared-agent-status`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
 
 ## Retained Matrix clients
 
@@ -502,7 +503,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 我与 Agent 管理
 
-侧栏头像使用 `im-profile`。个人页使用 `im-me`，添加 Agent 使用 `im-me-add-agent`，Agent 行使用 `im-me-agent-<id>`，审批入口使用 `im-me-approvals`。Agent 设置使用 `im-agent-tools-open`、`im-agent-tool-access` 和 `im-agent-approvals`。按连接的按钮使用 `im-agent-tool-<connectionId>-toggle`、`-default` 与 `-revoke`。审批筛选使用 `im-approval-agent-scope` 和 `im-approval-clear-agent`。
+侧栏头像使用 `im-profile`。个人页使用 `im-me`，添加 Agent 使用 `im-me-add-agent`，Agent 行使用 `im-me-agent-<id>`，审批入口使用 `im-me-approvals`。Agent 设置使用 `im-agent-share`、`im-agent-tools-open`、`im-agent-tool-access` 和 `im-agent-approvals`。按连接的按钮使用 `im-agent-tool-<connectionId>-toggle`、`-default` 与 `-revoke`。审批筛选使用 `im-approval-agent-scope` 和 `im-approval-clear-agent`。
 
 
 本机 ACP 私聊执行中，`im-acp-stop` 停止当前轮。逐次权限卡沿用 `im-inline-decision`，可用选项通过 `personal-decision-once-0` 等顺序键投影，拒绝使用 `personal-decision-reject`。

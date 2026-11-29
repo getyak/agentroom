@@ -65,7 +65,7 @@ export default defineConfig({
       },
     }],
     // Brand images are imported with ?asset and copied into out/; don't leave them as a runtime require.
-    build: { externalizeDeps: { exclude: ["@agentstudio/brand"] } },
+    build: { externalizeDeps: { exclude: ["@agentstudio/brand", "@agentstudio/personal"] } },
   },
   preload: {
     build: { rollupOptions: { input: {

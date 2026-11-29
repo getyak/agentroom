@@ -60,6 +60,7 @@ try {
     icon: join(directory, "resources/icon.icns"),
     asar: false, prune: false, overwrite: false,
     darwinDarkModeSupport: true,
+    protocols: [{ name: "AgentRoom invitation", schemes: ["agentroom"] }],
     osxSign: macSigningOptions(signing),
   });
   if (paths.length !== 1) throw new Error("Expected exactly one local application bundle.");

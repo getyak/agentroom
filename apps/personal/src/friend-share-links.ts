@@ -1,0 +1,51 @@
+export type FriendShareTarget =
+  | { kind: "friend"; token: string }
+  | { kind: "agent"; groupId: string; agentId: string };
+
+export const friendShareScheme = "agentroom";
+const opaque = /^[0-9a-f-]{36}$/;
+
+export function readFriendShareHash(hash: string): FriendShareTarget | null {
+  const fields = new URLSearchParams(hash.replace(/^#/, ""));
+  const token = fields.get("invite");
+  if (fields.size === 1 && token && /^[A-Za-z0-9_-]{43}$/.test(token)) return { kind: "friend", token };
+  const groupId = fields.get("group"), agentId = fields.get("agent");
+  if (fields.size === 2 && groupId?.startsWith("fg_") && opaque.test(groupId.slice(3)) && agentId && opaque.test(agentId)) {
+    return { kind: "agent", groupId, agentId };
+  }
+  return null;
+}
+
+function shareFragment(target: FriendShareTarget): string {
+  if (target.kind === "friend") return new URLSearchParams({ invite: target.token }).toString();
+  return new URLSearchParams({ group: target.groupId, agent: target.agentId }).toString();
+}
+
+export function friendShareUrl(origin: string, target: FriendShareTarget): string {
+  return `${origin}/friends#${shareFragment(target)}`;
+}
+
+export function desktopFriendShareUrl(origin: string, target: FriendShareTarget): string {
+  return `${friendShareScheme}://friends?${new URLSearchParams({ origin })}#${shareFragment(target)}`;
+}
+
+export function readFriendShareUrl(value: string, origin: string): FriendShareTarget | null {
+  try {
+    const url = new URL(value);
+    if (url.origin !== origin || url.username || url.password || url.pathname !== "/friends" || url.search) return null;
+    return readFriendShareHash(url.hash);
+  } catch { return null; }
+}
+
+export function readDesktopFriendShareUrl(value: string, configuredOrigin: string): FriendShareTarget | null {
+  if (!configuredOrigin) return null;
+  try {
+    const expected = new URL(configuredOrigin);
+    const url = new URL(value);
+    if (expected.username || expected.password || expected.pathname !== "/" || expected.search || expected.hash) return null;
+    if (expected.protocol !== "https:" && !(expected.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(expected.hostname))) return null;
+    if (url.protocol !== `${friendShareScheme}:` || url.host !== "friends" || url.username || url.password || url.pathname ||
+        url.searchParams.size !== 1 || url.searchParams.get("origin") !== expected.origin) return null;
+    return readFriendShareHash(url.hash);
+  } catch { return null; }
+}

@@ -411,7 +411,11 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, clock = Date.now, proxyIpHeader = null, sendCode }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode }) {
+  const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
+  if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
+    throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
+  }
   if (proxyIpHeader !== null && !['x-real-ip', 'cf-connecting-ip'].includes(proxyIpHeader)) {
     throw new Error('Invalid trusted proxy IP header');
   }
@@ -446,7 +450,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...directory.state(person, Boolean(currentSession)),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
       });
-      if (!input) return json(response, 200, state(profile, session));
+      if (!input) return json(response, 200, {
+        ...state(profile, session), ...(download && accountIdentity.browser && { macDownloadUrl: download.href }),
+      });
       if (input.action === 'auth-start') {
         if (session) throw conflict();
         checkRate(buckets, `email-start:${ip}`, 12);
@@ -560,6 +566,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),
+    macDownloadUrl: process.env.AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL,
     proxyIpHeader: process.env.AGENTROOM_FRIENDS_TRUST_PROXY === '1'
       ? process.env.AGENTROOM_FRIENDS_PROXY_IP_HEADER || 'x-real-ip'
       : null,
