@@ -12,7 +12,7 @@ const nextHeartbeat = (date, minutes) => new Date(+date + minutes * 60_000).toIS
 const scopedAdapters = ['codex', 'claude', 'pi'];
 const lifecycleAdapters = ['codex', 'pi'];
 
-const WORKSPACE_READ_TOOL = {
+export const WORKSPACE_READ_TOOL = {
   name: 'workspace_read', description: 'Read a file version explicitly selected by the owner for this Agent and this run. Discover approved paths and revisions in agentWorkspace.onDemand.',
   inputSchema: { type: 'object', additionalProperties: false, required: ['path', 'revision'], properties: { path: { type: 'string' }, revision: { type: 'integer' } } },
   annotations: { readOnlyHint: true, destructiveHint: false },
@@ -91,6 +91,29 @@ export class AgentWorkspaces {
       const { revision, text } = this.store.require('agent_workspace_revision', reference);
       return { path, revision, size: Buffer.byteLength(text) };
     }).sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  pinForAgentCall(agentId, references) {
+    this.ownerAgent(agentId);
+    return references.map(({ path, revision }) => {
+      if (!onDemandPath(path)) workspaceError(400, 'workspace_invalid_path', '请选择可按需读取的工作区资料');
+      const file = this.store.get('agent_workspace_revision', fileKey(agentId, path, revision));
+      if (file?.agentId !== agentId || file.path !== path || file.revision !== revision) {
+        workspaceError(404, 'workspace_missing_revision', '找不到批准的资料版本');
+      }
+      return { path, revision, size: Buffer.byteLength(file.text), contentHash: digest(file.text) };
+    });
+  }
+
+  readForAgentCall(agentId, allowed, input) {
+    const { path, revision } = input || {};
+    const pin = allowed.find(file => file.path === path && file.revision === revision);
+    if (!pin || Object.keys(input).length !== 2) workspaceError(403, 'workspace_read_forbidden', '本次运行没有读取这份资料的此版本权限');
+    const file = this.store.get('agent_workspace_revision', fileKey(agentId, path, revision));
+    if (file?.agentId !== agentId || file.path !== path || file.revision !== revision || digest(file.text) !== pin.contentHash) {
+      workspaceError(404, 'workspace_missing_revision', '找不到批准的资料版本');
+    }
+    return { path, revision, text: file.text };
   }
 
   save(agentId, input) {

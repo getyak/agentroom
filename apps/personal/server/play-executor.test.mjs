@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, readFile, readlink, lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { PersonalStore } from './store.mjs';
+import { APIError, PersonalStore } from './store.mjs';
 import { createPlayExecutor, guestCodexSession } from './play-executor.mjs';
 import { spawn } from 'node:child_process';
 
@@ -30,6 +30,47 @@ test('guest execution supplies exactly one room read tool and closes its authori
   assert.ok(!accepted.prompt.includes(accepted.toolSession.token));
   assert.equal((await fetch(accepted.toolSession.endpoint, { headers: { authorization: `Bearer ${accepted.toolSession.token}` } })).status, 401);
 });
+
+test('approved workspace tool rechecks permission and closes on abort before a detached process exits', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'play-workspace-'));
+  const store = new PersonalStore(dir);
+  const controller = new AbortController();
+  const file = { path: 'docs/brief.md', revision: 1 };
+  const { promise: started, resolve: reading } = Promise.withResolvers();
+  const { promise: paused, resolve: release } = Promise.withResolvers();
+  let permitted = true, reads = 0;
+  const executor = createPlayExecutor(store, {
+    authorize: () => { if (!permitted) throw new APIError(403, 'approval_required', 'Grant is no longer active'); },
+    readWorkspaceFile: async (_job, args) => {
+      assert.deepEqual(args, file);
+      if (++reads === 2) { reading(); await paused; }
+      return { ...file, text: 'exact-approved-text' };
+    },
+    execute: async ({ toolSession }) => {
+      assert.deepEqual(toolSession.toolNames, ['room_read', 'workspace_read']);
+      const headers = { authorization: `Bearer ${toolSession.token}`, 'content-type': 'application/json' };
+      const read = () => fetch(toolSession.endpoint, { method: 'POST', headers,
+        body: JSON.stringify({ name: 'workspace_read', arguments: file, callId: 'read-brief' }) });
+      const initial = await read();
+      assert.equal(initial.status, 200);
+      assert.deepEqual((await initial.json()).result, { ...file, text: 'exact-approved-text' });
+      permitted = false;
+      assert.equal((await read()).status, 403);
+      permitted = true;
+      const inFlight = read();
+      await started;
+      controller.abort();
+      try { assert.equal((await read()).status, 401); }
+      finally { release(); }
+      assert.equal((await inFlight).status, 401);
+      return { markdown: 'process exited' };
+    },
+  });
+  t.after(async () => { await executor.close(); store.close(); await rm(dir, { recursive: true, force: true }); });
+  await executor.execute({ workspaceFiles: [file] }, controller.signal, { id: 'pj_workspace', roomId: 'pr_workspace', backend: 'unsupported' });
+  assert.equal(reads, 2);
+});
+
 test('isolated auth keeps one private owner file, rejects conflicting sources, and sweeps a killed session without following its link', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'play-auth-')); t.after(() => rm(dir, { recursive: true, force: true }));
   const source = join(dir, 'source'), root = join(dir, 'workspace'), room = join(root, 'play-work/pr_fixture');

@@ -13,6 +13,7 @@ const receipts = 'federated_call_receipt';
 const requestOrigins = 'federated_call_origin';
 const attempts = 'federated_call_attempt';
 const requests = 'agent_call_request';
+const workspaceReads = 'federated_call_workspace_read';
 const receiptLifetime = 86_400_000;
 const accessChanged = () => new APIError(403, 'agent_call_access_changed', '这次联邦调用的身份、权限或执行绑定已变化');
 const versionConflict = () => new APIError(409, 'version_conflict', '联邦调用状态已更新，请刷新后重试');
@@ -22,6 +23,7 @@ const deferred = new Set(['agent_call_access_changed', 'agent_call_concurrency_l
 const unconfirmed = new Set(['aborted', 'output_limit', 'timeout', 'stop_unconfirmed']);
 const receiptKey = (key, version) => digest(JSON.stringify([key, version]));
 const unresolvedCall = run => Boolean(run.federatedCallId && (run.stopUnconfirmed || run.status === 'unknown'));
+const threadScope = (request, run) => run.workspaceFiles?.length ? digest(JSON.stringify([request.scopeId, run.grantId])) : request.scopeId;
 
 function originalProcessAbsent(processId) {
   if (!Number.isSafeInteger(processId) || processId < 2) return false;
@@ -41,12 +43,15 @@ export class FederatedAgentHost {
     this.options = options;
     this.stop = new AbortController();
     this.artifactDrafts = options.artifacts ? new FederatedAgentArtifacts(store, options.artifacts) : null;
-    this.permissions = new AgentCallPermissions(store, { clock: options.clock, resolveAccess: input => this.#access(input) });
+    this.workspaces = options.messenger?.workspaces;
+    this.permissions = new AgentCallPermissions(store, { clock: options.clock, resolveAccess: input => this.#access(input),
+      ...(this.workspaces ? { pinWorkspaceFiles: (agentId, files) => this.workspaces.pinForAgentCall(agentId, files) } : {}) });
     this.executor = options.execute ? null : createPlayExecutor(store, {
       deps: options.localAgentDeps, folder: 'federated-call-work', directoryPattern: /^callrun_[A-Za-z0-9_-]+$/,
       protectedDirectories: new Set(store.list('thread').filter(thread => thread.federatedAgentScope)
         .flatMap(thread => thread.runs.filter(unresolvedCall).map(run => run.federatedCallId))),
       authorize: job => this.#assertJob(job.id, 'tool'),
+      readWorkspaceFile: (job, args) => this.#readWorkspaceFile(job.id, args),
       ...(this.artifactDrafts ? { draftArtifact: (job, args) => this.artifactDrafts.propose(this.#assertJob(job.id, 'tool'), args) } : {}),
       execute: params => {
         const job = this.store.require(jobs, basename(params.workspace));
@@ -64,8 +69,7 @@ export class FederatedAgentHost {
 
   #access(input) {
     const access = this.options.resolveAccess(input);
-    // The initial remote adapter handles only isolated conversation. File and
-    // tool capabilities require their own authority and cannot enter this path.
+    // Workspace reads are separately approved on the grant; the transport still admits conversation only.
     return access?.capability === 'conversation' ? access : null;
   }
 
@@ -97,13 +101,25 @@ export class FederatedAgentHost {
     if (this.stop.signal.aborted || this.suspended) throw accessChanged();
     const job = this.store.require(jobs, jobId);
     const run = this.permissions.assertRunAccess(job.requestKey, phase, { undispatched: !this.store.get(attempts, jobId) });
-    if (run.id !== jobId) throw accessChanged();
+    if (run.id !== jobId || !isDeepStrictEqual(run.workspaceFiles ?? [], job.workspaceFiles ?? []) ||
+        (run.workspaceFiles?.length && run.grantId !== job.grantId)) throw accessChanged();
     const record = this.permissions.getRequest(job.requestKey);
     const access = this.#access({ caller: record.caller, request: record.request, scope: record.scope, phase });
     if (!access || !isDeepStrictEqual(this.#binding(record, access), job.binding)
       || !isDeepStrictEqual(this.#sources(record.request, access), job.sources)
       || !isDeepStrictEqual(access.sharedIdentity ?? [], job.sharedIdentity ?? [])) throw accessChanged();
     return job;
+  }
+
+  #readWorkspaceFile(jobId, args) {
+    return this.store.transaction(() => {
+      const job = this.#assertJob(jobId, 'tool');
+      if (!this.workspaces || !job.workspaceFiles?.length) throw new APIError(403, 'workspace_read_forbidden', '本次运行没有读取这份资料的此版本权限');
+      const file = this.workspaces.readForAgentCall(job.binding.contactId, job.workspaceFiles, args);
+      const id = digest(JSON.stringify([job.id, file.path, file.revision]));
+      if (!this.store.get(workspaceReads, id)) this.store.put(workspaceReads, { id, runId: job.id, path: file.path, revision: file.revision, readAt: now() });
+      return file;
+    });
   }
 
   #beforeDispatch(job) {
@@ -232,16 +248,18 @@ export class FederatedAgentHost {
     const binding = this.#binding(record, access);
     const backend = binding.execution?.agentId || this.#contact(binding.contactId).binding.localAgentId;
     const sources = this.#sources(request, access);
-    const threadId = `thr_federated_${record.scopeId}`;
+    const scopeId = threadScope(record, claim);
+    const threadId = `thr_federated_${scopeId}`;
     const thread = this.store.get('thread', threadId) || { id: threadId, purpose: 'device_request', kind: 'direct',
-      federatedAgentScope: record.scopeId, title: '联邦 Agent 调用', createdAt: now(), version: 1, memberIds: [], members: [],
+      federatedAgentScope: scopeId, title: '联邦 Agent 调用', createdAt: now(), version: 1, memberIds: [], members: [],
       messages: [], runs: [], artifacts: [], decisions: [], events: [], memoryIds: [] };
-    if (thread.federatedAgentScope !== record.scopeId || thread.purpose !== 'device_request') throw accessChanged();
+    if (thread.federatedAgentScope !== scopeId || thread.purpose !== 'device_request') throw accessChanged();
     const run = this.store.appendRun(thread, { text: request.purpose, mode: 'codex', contactId: binding.contactId,
       localAgentId: backend, executionSnapshot: binding.execution, memoryIds: [], resourceLinksSnapshot: [] });
     run.federatedCallId = claim.id;
     this.store.put('thread', thread);
     this.store.put(jobs, { id: claim.id, requestKey: record.id, threadId, runId: run.id, binding, sources,
+      ...(claim.workspaceFiles?.length ? { workspaceFiles: claim.workspaceFiles, grantId: claim.grantId } : {}),
       ...(access.sharedIdentity?.length ? { sharedIdentity: access.sharedIdentity } : {}),
       agentName: typeof access.publicName === 'string' && access.publicName.trim() ? access.publicName.trim().slice(0, 80) : 'AgentRoom Agent' });
     this.#receipt(record);
@@ -267,7 +285,7 @@ export class FederatedAgentHost {
     const backend = job.binding.execution?.agentId || this.#contact(job.binding.contactId).binding.localAgentId;
     if (job.threadId !== thread.id || job.runId !== run.id || run.localAgentId !== backend) throw accessChanged();
     const request = this.permissions.getRequest(job.requestKey);
-    if (thread.federatedAgentScope !== request.scopeId) throw accessChanged();
+    if (thread.federatedAgentScope !== threadScope(request, job)) throw accessChanged();
     if (this.executor) {
       const identity = await this.#bindingProof(job);
       if (identity !== job.binding.fingerprint) throw accessChanged();
@@ -275,6 +293,7 @@ export class FederatedAgentHost {
     signal.throwIfAborted();
     const context = { agentName: job.agentName, title: 'AgentRoom private conversation', task: request.request.purpose,
       messages: this.#history(thread, run, job), sources: job.sources,
+      ...(job.workspaceFiles?.length ? { workspaceFiles: job.workspaceFiles.map(({ path, revision, size }) => ({ path, revision, size })) } : {}),
       ...(job.sharedIdentity?.length ? { identityFiles: job.sharedIdentity.map(({ path, revision, text }) => ({ path, revision, text })) } : {}) };
     const beforeTool = () => this.#assertJob(job.id, 'tool');
     let output;
@@ -283,7 +302,7 @@ export class FederatedAgentHost {
         bindingFingerprint: job.binding.fingerprint });
       else {
         this.#beforeDispatch(job);
-        output = await this.options.execute({ context, signal, beforeTool });
+        output = await this.options.execute({ context, signal, beforeTool, readWorkspaceFile: args => this.#readWorkspaceFile(job.id, args) });
       }
     } catch (error) {
       if (!unconfirmed.has(error.code) || !this.store.get(attempts, job.id)) throw error;

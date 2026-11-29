@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { APIError, digest, id } from './store.mjs';
 
 const requests = 'agent_call_request';
@@ -67,6 +68,16 @@ function longLivedEligible(access) {
   return access.verifiedContact === true && ['conversation', 'read-only'].includes(access.capability);
 }
 
+function workspaceReferences(input) {
+  if (!Array.isArray(input) || input.length > 20) throw badRequest();
+  const paths = new Set();
+  return input.map(ref => {
+    if (!ref || Object.keys(ref).length !== 2 || !text(ref.path, 200) || paths.has(ref.path) || !positiveInteger(ref.revision)) throw badRequest();
+    paths.add(ref.path);
+    return { path: ref.path, revision: ref.revision };
+  }).sort((a, b) => a.path.localeCompare(b.path));
+}
+
 function grantWindow(grant, time) {
   if (grant.revokedAt || grant.duration !== 'long-lived') return grant;
   const start = Date.parse(grant.createdAt);
@@ -93,9 +104,10 @@ function canConsume(grant, access, time) {
 }
 
 export class AgentCallPermissions {
-  constructor(store, { resolveAccess, clock = Date.now }) {
+  constructor(store, { resolveAccess, pinWorkspaceFiles, clock = Date.now }) {
     this.store = store;
     this.resolveAccess = resolveAccess;
+    this.pinWorkspaceFiles = pinWorkspaceFiles;
     this.clock = clock;
   }
 
@@ -185,14 +197,17 @@ export class AgentCallPermissions {
     return grantView(this.store.require(grants, grantId), this.clock());
   }
 
-  decide(requestKey, { version, action, duration = 'once', maxUses, maxConcurrent, maxCostUnits }) {
+  decide(requestKey, { version, action, duration = 'once', maxUses, maxConcurrent, maxCostUnits, workspaceFiles = [] }) {
     if (!positiveInteger(version) || !['allow', 'deny'].includes(action)) throw badRequest();
     if (action === 'allow' && !['once', 'day', 'week', 'month', 'long-lived'].includes(duration)) throw badRequest();
     if (action === 'allow' && duration !== 'once' && (![maxUses, maxConcurrent, maxCostUnits].every(positiveInteger)
       || maxConcurrent > maxUses)) throw badRequest();
+    const references = workspaceReferences(workspaceFiles);
+    if (references.length && (action !== 'allow' || !this.pinWorkspaceFiles)) throw badRequest();
     const decisionKey = `${requestKey}:${version}`;
-    const fingerprint = digest(JSON.stringify(action === 'deny' || duration === 'once'
-      ? [action] : [action, duration, maxUses, maxConcurrent, maxCostUnits]));
+    const scope = action === 'deny' || duration === 'once' ? [action] : [action, duration, maxUses, maxConcurrent, maxCostUnits];
+    if (references.length) scope.push(references);
+    const fingerprint = digest(JSON.stringify(scope));
     const result = this.store.transaction(() => {
       const time = this.clock();
       const record = this.#refresh(this.store.require(requests, requestKey), time);
@@ -219,12 +234,13 @@ export class AgentCallPermissions {
         throw new APIError(409, 'agent_call_grant_exists', '此范围已有有效许可，请使用或撤销该许可');
       }
       if (existing?.activeRunIds.length) throw concurrencyLimit();
+      const files = references.length ? this.pinWorkspaceFiles(record.scope.agentId, references) : [];
       const expiresAt = duration === 'once' ? record.expiresAt : duration === 'long-lived' ? null : iso(time + durations[duration]);
       const grant = this.store.put(grants, {
         id: id('callgrant'), scope: record.scope, scopeId: record.scopeId, version: 1,
         requestKey: duration === 'once' ? record.id : null, fingerprint: duration === 'once' ? record.fingerprint : null,
         duration, createdAt: iso(time), expiresAt, maxUses, maxConcurrent, maxCostUnits, uses: 0, costUnits: 0,
-        budgetWindowStart: iso(time), activeRunIds: [], lastUsedAt: null, revokedAt: null,
+        budgetWindowStart: iso(time), activeRunIds: [], lastUsedAt: null, revokedAt: null, ...(files.length ? { workspaceFiles: files } : {}),
       });
       if (duration !== 'once') this.store.put(slots, { id: record.scopeId, grantId: grant.id });
       this.store.put(decisions, { ...decision, id: decisionKey, requestKey, fingerprint, grantId: grant.id });
@@ -253,7 +269,7 @@ export class AgentCallPermissions {
       if (grant.activeRunIds.length >= grant.maxConcurrent) throw concurrencyLimit();
       const run = this.store.put(runs, {
         id: id('callrun'), requestKey, grantId: grant.id, scope: record.scope, state: 'running', costUnits: access.costUnits,
-        externalTaskId: null, startedAt: iso(time), updatedAt: iso(time),
+        externalTaskId: null, startedAt: iso(time), updatedAt: iso(time), ...(grant.workspaceFiles?.length ? { workspaceFiles: grant.workspaceFiles } : {}),
       });
       // Usage changes cannot invalidate an owner's outstanding revoke action.
       this.store.put(grants, { ...grant, uses: grant.uses + 1,
@@ -281,7 +297,8 @@ export class AgentCallPermissions {
         throw new APIError(403, 'agent_call_expired', '这次调用的许可已过期');
       }
       const access = this.#currentAccess(record, phase);
-      if ((run.state !== 'running' && !(phase === 'publish' && run.state === 'succeeded'))
+      if (!isDeepStrictEqual(run.workspaceFiles ?? [], grant.workspaceFiles ?? []) ||
+        (run.state !== 'running' && !(phase === 'publish' && run.state === 'succeeded'))
         || (grant.duration === 'long-lived' && !longLivedEligible(access))) throw accessChanged();
       return run;
     });

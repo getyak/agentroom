@@ -5,6 +5,7 @@ import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
+import type { WorkspaceReference } from "../../../personal/src/conversation-state";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
   FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
@@ -19,7 +20,7 @@ export type FederatedInvocation = {
 export type FederatedReceipt = AgentDeviceReceipt;
 export type FederatedReceiptAck = AgentDeviceAck;
 type FederatedDecision = { version: number; action: "deny" }
-  | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number };
+  | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number; workspaceFiles?: WorkspaceReference[] };
 
 export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }

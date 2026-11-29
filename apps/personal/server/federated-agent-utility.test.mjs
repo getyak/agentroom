@@ -16,6 +16,56 @@ const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-si
   deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
 const requestId = 'verified-request-ID-001';
 
+test('file approval pins a version throughout its grant and fences tools and history after revoke', async t => {
+  const firstRead = Promise.withResolvers(), continueRead = Promise.withResolvers();
+  const f = await fixture(t, { output: async ({ context, readWorkspaceFile }) => {
+    if (!context.workspaceFiles?.length) {
+      assert.deepEqual(context.messages, []);
+      assert.throws(() => readWorkspaceFile({ path: 'docs/brief.md', revision: 1 }), { code: 'workspace_read_forbidden' });
+      return { markdown: 'No workspace permission' };
+    }
+    firstRead.resolve();
+    await continueRead.promise;
+    assert.doesNotMatch(JSON.stringify(context.workspaceFiles), /APPROVED_VERSION_ONE|PRIVATE_NEVER|UPDATED_VERSION_TWO/);
+    assert.throws(() => readWorkspaceFile({ path: 'docs/private.md', revision: 1 }), { code: 'workspace_read_forbidden' });
+    assert.throws(() => readWorkspaceFile({ path: 'docs/brief.md', revision: 2 }), { code: 'workspace_read_forbidden' });
+    const exact = readWorkspaceFile({ path: 'docs/brief.md', revision: 1 });
+    return { markdown: exact.text };
+  } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const save = (path, expectedRevision, text) => workspace.save('agent_codex', { path, expectedRevision, text });
+  save('docs/brief.md', 0, 'APPROVED_VERSION_ONE');
+  save('docs/private.md', 0, 'PRIVATE_NEVER');
+  const card = await f.publish();
+  const call = requestId => f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Use approved workspace version' });
+  const request = await call(requestId);
+  const view = () => f.command({ action: 'device-view', scope });
+  assert.deepEqual((await view()).requests[0].workspaceChoices.map(({ path, revision }) => [path, revision]), [['docs/brief.md', 1], ['docs/private.md', 1]]);
+  assert.doesNotMatch(JSON.stringify(await view()), /APPROVED_VERSION_ONE|PRIVATE_NEVER/);
+  const allow = (row, options = {}) => f.command({ action: 'decide', requestKey: row.id, decision: { action: 'allow', version: row.version, ...options } });
+  await assert.rejects(allow(request, { workspaceFiles: [{ path: 'docs/brief.md', revision: 7 }] }), { code: 'workspace_missing_revision' });
+  assert.equal(f.application.store.list('agent_call_grant').length, 0);
+  const approved = await allow(request, { duration: 'week', maxUses: 5, maxConcurrent: 1, maxCostUnits: 5, workspaceFiles: [{ path: 'docs/brief.md', revision: 1 }] });
+  try {
+    await firstRead.promise;
+    save('docs/brief.md', 1, 'UPDATED_VERSION_TWO');
+  } finally { continueRead.resolve(); }
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  await settle();
+  const followUp = await call('workspace-call-002');
+  assert.equal(followUp.grantId, approved.grantId);
+  await settle();
+  const grant = await f.command({ action: 'grant', grantId: approved.grantId });
+  assert.deepEqual(grant.workspaceFiles, [{ path: 'docs/brief.md', revision: 1 }]);
+  await f.command({ action: 'revoke', grantId: approved.grantId, version: grant.version });
+  await allow(await call('workspace-call-003'));
+  await settle();
+  assert.deepEqual(f.sent.filter(row => row.event.state === 'succeeded').map(row => row.event.result),
+    ['APPROVED_VERSION_ONE', 'APPROVED_VERSION_ONE', 'No workspace permission']);
+  assert.equal(f.application.store.list('federated_call_workspace_read').length, 2);
+});
+
 test('an opted-in friend template creates an independent local role from selected file versions', async t => {
   const f = await fixture(t);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
@@ -268,7 +318,7 @@ test('identity proposal attempts and receipts remain pinned to the device that p
   assert.equal((await f.command({ action: 'device-view', scope, targetKey: card.targetKey })).identityOutbox[0].state, 'approved');
 });
 
-async function fixture(t, { waitBeforeOutput } = {}) {
+async function fixture(t, { waitBeforeOutput, output } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
   let time = Date.now(), sequence = 0, proof = 'synthetic-binding', deliveryBlocked = false;
   const sent = [], executed = [], delivered = Promise.withResolvers();
@@ -281,7 +331,7 @@ async function fixture(t, { waitBeforeOutput } = {}) {
     } });
   const application = await createPersonalServer({ dataDir: dir, port: 0, assistantManager: false, codexCommand: '/missing-codex',
     discoverLocalAgents: async () => ({ agents: [] }), federatedAgentCalls: { ...utility.hostOptions(),
-      execute: async ({ context }) => { executed.push(context); await waitBeforeOutput?.(context); return { markdown: 'Synthetic source output' }; } } });
+      execute: async input => { executed.push(input.context); await waitBeforeOutput?.(input.context); return output ? output(input) : { markdown: 'Synthetic source output' }; } } });
   utility.attach(application);
   application.store.put('contact', { id: 'agent_codex', kind: 'agent', name: 'Adopted role', added: true, availability: 'ready',
     instructions: 'PRIVATE PERSONA', binding: { type: 'local', localAgentId: 'codex' }, profile: { agentId: 'codex', defaults: { provider: 'openai', model: 'test', thinking: 'medium' },

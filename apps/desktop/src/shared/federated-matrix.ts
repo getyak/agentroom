@@ -140,6 +140,16 @@ function readTemplateImport(value: unknown): AgentTemplateImport {
     name: field(name, "本机 Agent 名称", 320), localAgentId, files: refs };
 }
 
+function readWorkspaceReferences(value: unknown) {
+  if (!Array.isArray(value) || value.length > 20) throw new Error("请选择最多 20 份工作区资料");
+  const refs = value.map(item => {
+    if (!item || Object.keys(item).length !== 2 || typeof item.path !== "string" || item.path.length > 200) throw new Error("无效的资料路径或版本");
+    return { path: field(item.path, "资料路径", 800, false), revision: revision(item.revision, 1) };
+  });
+  if (new Set(refs.map(item => item.path)).size !== refs.length) throw new Error("同一资料只能授权一个版本");
+  return refs;
+}
+
 function readInvitationSelections(value: unknown): FederatedInvitationSelection[] {
   if (!Array.isArray(value) || value.length > 30) throw new Error("无效的 Agent 展示选项");
   return value.map((entry: unknown) => {
@@ -226,10 +236,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, roomId: readRoomId(raw.roomId), proposalId: raw.proposalId, version: revision(raw.version, 1), choice: raw.choice };
     }
     case "agent-decide": {
-      checkKeys("roomId", "groupRoomId", "requestKey", "version", "decision");
+      checkKeys("roomId", "groupRoomId", "requestKey", "version", "decision", "workspaceFiles");
       const { decision } = raw;
       if (decision !== "deny" && decision !== "once" && decision !== "day" && decision !== "week" && decision !== "month" && decision !== "long-lived") throw new Error("无效的 Agent 授权期限");
-      return { action, ...readAgentConversation(raw), requestKey: agentIdentifier(raw.requestKey), version: revision(raw.version, 1), decision };
+      if (decision === "deny" && raw.workspaceFiles !== undefined) throw new Error("拒绝调用时无需选择文件");
+      return { action, ...readAgentConversation(raw), requestKey: agentIdentifier(raw.requestKey), version: revision(raw.version, 1), decision,
+        ...(raw.workspaceFiles === undefined ? {} : { workspaceFiles: readWorkspaceReferences(raw.workspaceFiles) }) };
     }
     case "agent-revoke":
       checkKeys("roomId", "groupRoomId", "grantId", "version");

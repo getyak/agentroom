@@ -1,4 +1,5 @@
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, ImportedAgent } from "./federated-agent-contract";
+import type { WorkspaceReference } from "./conversation-state";
 
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
@@ -7,7 +8,7 @@ export type MatrixAgentCommand =
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
   | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
   | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
-  | { action: "agent-decide"; roomId: string; groupRoomId?: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
+  | { action: "agent-decide"; roomId: string; groupRoomId?: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration; workspaceFiles?: WorkspaceReference[] }
   | { action: "agent-revoke"; roomId: string; groupRoomId?: string; grantId: string; version: number }
   | { action: "agent-artifact-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" };
 

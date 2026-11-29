@@ -463,10 +463,10 @@ export class MatrixHost {
         this.recheckAgentAuthority();
         break;
       case "agent-decide": {
-        const { requestKey, version, decision } = command;
+        const { requestKey, version, decision, workspaceFiles } = command;
         if (!view.requests.some(request => request.id === requestKey)) throw new Error("调用已不在这位好友的范围内");
         await this.agentAction({ action: "decide", owner, requestKey, decision: decision === "deny" ? { version, action: "deny" }
-          : { version, action: "allow", duration: decision, ...(decision === "once" ? {} : { maxUses: 100, maxConcurrent: 1, maxCostUnits: 100 }) } });
+          : { version, action: "allow", duration: decision, workspaceFiles, ...(decision === "once" ? {} : { maxUses: 100, maxConcurrent: 1, maxCostUnits: 100 }) } });
         break;
       }
       case "agent-revoke":

@@ -9,6 +9,7 @@ import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCall
 import type { MatrixAgentCommand, MatrixCommand } from "./matrix-contract";
 import type { MatrixAction } from "./MatrixConversations";
 import type { PersonalDesktopBridge } from "./desktop-contract";
+import type { WorkspaceReference } from "./conversation-state";
 
 const durationLabels: Record<AgentCallDuration, string> = { once: "仅这次", day: "24 小时", week: "7 天", month: "30 天", "long-lived": "长期" };
 const statusLabels: Record<AgentCallState, string> = { pending: "待审批", allowed: "已允许", running: "运行中", succeeded: "已完成",
@@ -84,7 +85,8 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
       </section>}
       {view.requests.filter(request => request.state === "pending").map(request => <MatrixApprovalCard key={request.id} request={request}
         agentName={view.candidates.find(candidate => candidate.agentId === request.agentId)?.name ?? "Agent"} pending={pending}
-        decide={decision => void perform({ action: "agent-decide", roomId, requestKey: request.id, version: request.version, decision })} />)}
+        decide={(decision, workspaceFiles) => void perform({ action: "agent-decide", roomId, requestKey: request.id, version: request.version, decision,
+          ...(workspaceFiles?.length ? { workspaceFiles } : {}) })} />)}
       {view.identityRequests.filter(proposal => proposal.state === "pending" || proposal.state === "conflict").map(proposal => <details className="friends-card" key={proposal.id}>
         <summary data-testid="matrix-agent-identity-review">{view.candidates.find(agent => agent.agentId === proposal.agentId)?.name ?? "Agent"} · {proposal.path}</summary>
         <small>已分享的第 {proposal.expectedRevision} 版</small><pre className="matrix-agent-text">{proposal.baseText}</pre>
@@ -104,9 +106,12 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
 }
 
 function MatrixApprovalCard({ request, agentName, pending, decide }: {
-  request: FederatedOwnerRequest; agentName: string; pending: boolean; decide(decision: AgentCallDuration | "deny"): void;
+  request: FederatedOwnerRequest; agentName: string; pending: boolean; decide(decision: AgentCallDuration | "deny", workspaceFiles?: WorkspaceReference[]): void;
 }) {
   const [duration, setDuration] = useState<AgentCallDuration>("once");
+  const [selectedFiles, setSelectedFiles] = useState<WorkspaceReference[]>([]);
+  const choices = request.workspaceChoices ?? [];
+  const olderSelectedFiles = selectedFiles.filter(selected => !choices.some(file => file.path === selected.path && file.revision === selected.revision));
   return <article className="friends-card" data-testid="matrix-agent-approval">
     <strong>{agentName}</strong>
     <small>{request.requesterMxid} 请求使用。回复仅发给申请设备。</small>
@@ -115,8 +120,21 @@ function MatrixApprovalCard({ request, agentName, pending, decide }: {
       {Object.entries(durationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></label>
     {duration !== "once" && <small>最多 100 次，同一时间一次。长期授权每 30 天更新用量。</small>}
+    {(choices.length > 0 || olderSelectedFiles.length > 0) && <details>
+      <summary data-testid="matrix-agent-workspace-open">工作区文件{selectedFiles.length ? ` · 已选 ${selectedFiles.length} 份` : ""}</summary>
+      <small>只授权所选版本。文件内容可能出现在发给申请人的回复中。</small>
+      <fieldset className="friends-options" disabled={pending} aria-label="授权的文件版本">
+        {[...olderSelectedFiles, ...choices].map(({ path, revision }) => {
+          const checked = selectedFiles.some(file => file.path === path && file.revision === revision);
+          return <label key={`${path}:${revision}`}><input type="checkbox" data-testid="matrix-agent-workspace-file" checked={checked}
+            disabled={selectedFiles.length >= 20 && !selectedFiles.some(file => file.path === path)}
+            onChange={event => setSelectedFiles([...selectedFiles.filter(file => file.path !== path), ...(event.target.checked ? [{ path, revision }] : [])])} />
+            <span className="matrix-agent-text">{path} · 第 {revision} 版</span></label>;
+        })}
+      </fieldset>
+    </details>}
     <div className="friends-actions">
-      <button type="button" className="friends-button primary" data-testid="matrix-agent-allow" disabled={pending} onClick={() => decide(duration)}>允许</button>
+      <button type="button" className="friends-button primary" data-testid="matrix-agent-allow" disabled={pending} onClick={() => decide(duration, selectedFiles)}>允许</button>
       <button type="button" className="friends-text" data-testid="matrix-agent-deny" disabled={pending} onClick={() => decide("deny")}>拒绝</button>
     </div>
   </article>;
@@ -124,7 +142,8 @@ function MatrixApprovalCard({ request, agentName, pending, decide }: {
 
 function MatrixGrantCard({ grant, pending, subject, revoke }: { grant: FederatedOwnerGrant; pending: boolean; subject?: string; revoke(): void }) {
   return <article className="friends-card friends-row" data-testid="matrix-agent-grant">
-    <span><strong>{subject ?? durationLabels[grant.duration]}</strong><small>{grant.expiresAt ? `有效至 ${new Date(grant.expiresAt).toLocaleString()}` : "长期有效"} · 剩余 {grant.usesRemaining} 次</small></span>
+    <span><strong>{subject ?? durationLabels[grant.duration]}</strong><small>{grant.expiresAt ? `有效至 ${new Date(grant.expiresAt).toLocaleString()}` : "长期有效"} · 剩余 {grant.usesRemaining} 次</small>
+      {grant.workspaceFiles?.map(file => <small className="matrix-agent-text" key={file.path}>{file.path} · 第 {file.revision} 版</small>)}</span>
     <button type="button" className="friends-text" data-testid="matrix-agent-revoke" disabled={pending} onClick={revoke}>撤销</button>
   </article>;
 }
@@ -191,7 +210,8 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
         {view.reviews.length > 0 && <section className="matrix-group-agent-section" aria-label="待审批">
           <h3>待审批</h3>
           {view.reviews.map(({ channelRoomId, agentName, request }) => <MatrixApprovalCard key={request.id} request={request} agentName={agentName} pending={pending}
-            decide={decision => void perform({ action: "agent-decide", roomId: channelRoomId, groupRoomId: roomId, requestKey: request.id, version: request.version, decision })} />)}
+            decide={(decision, workspaceFiles) => void perform({ action: "agent-decide", roomId: channelRoomId, groupRoomId: roomId, requestKey: request.id, version: request.version, decision,
+              ...(workspaceFiles?.length ? { workspaceFiles } : {}) })} />)}
         </section>}
         {view.grants.length > 0 && <details className="matrix-group-agent-section"><summary>现有授权</summary>
           {view.grants.map(({ channelRoomId, agentName, requesterMxid, grant }) => <MatrixGrantCard key={grant.id} grant={grant} pending={pending} subject={`${agentName} · ${requesterMxid}`}

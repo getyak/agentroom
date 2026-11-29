@@ -106,7 +106,8 @@ const requestView = record => ({ id: record.id, version: record.version, state: 
   purpose: record.request.purpose, grantId: record.grantId, updatedAt: record.updatedAt, expiresAt: record.expiresAt,
   ...(record.reason ? { reason: record.reason } : {}) });
 const grantView = grant => ({ id: grant.id, version: grant.version, status: grant.status, duration: grant.duration, expiresAt: grant.expiresAt,
-  usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length });
+  usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length,
+  ...(grant.workspaceFiles?.length ? { workspaceFiles: grant.workspaceFiles.map(({ path, revision }) => ({ path, revision })) } : {}) });
 const targetKey = (publicationId, device) => digest(canonical([publicationId, device.deviceId, device.curveKey, device.edKey]));
 const templateKey = card => digest(canonical([card.publicationId, card.publicationVersion, card.identityFiles]));
 const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, targetKey: targetKey(call.publicationId, call.device), agentName: call.agentName, purpose: call.purpose,
@@ -511,7 +512,16 @@ export class FederatedAgentUtility {
 
   #deviceRequests(owner, scope, channel, contextRoomId) {
     return this.store.list('agent_call_request').filter(record => record.scope.roomId === contextRoomId && this.#matchesDeviceRequest(owner, scope, channel, record))
-      .slice(0, 100).map(record => requestView(this.host.permissions.getRequest(record.id)));
+      .slice(0, 100).map(record => {
+        const current = this.host.permissions.getRequest(record.id);
+        if (current.state !== 'pending') return requestView(current);
+        try {
+          return { ...requestView(current), workspaceChoices: this.workspaces.index(current.scope.agentId) };
+        } catch (error) {
+          if (error.code !== 'workspace_agent_unavailable') throw error;
+          return requestView(current);
+        }
+      });
   }
 
   #deviceView(owner, scope, selectedTarget, groupRoomId) {

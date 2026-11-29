@@ -70,6 +70,16 @@ test("Agent device packets bind the room and request and forbid bodies on contro
   assert.equal(readAgentDeviceEnvelope({ ...receipt, event: { ...receipt.event, state: "pending" } }, now), undefined);
 });
 
+test("local approval accepts exact workspace references and rejects payload overrides", () => {
+  const approval = { action: "agent-decide", roomId, requestKey: "request", version: 1, decision: "week" };
+  const file = { path: "docs/brief.md", revision: 1 };
+  const command = { ...approval, workspaceFiles: [file] };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({ ...command, decision: "deny" }));
+  assert.throws(() => readMatrixCommand({ ...command, workspaceFiles: [file, { ...file, revision: 2 }] }));
+  assert.throws(() => readMatrixCommand({ ...command, workspaceFiles: [{ ...file, text: "injected-in-approval" }] }));
+});
+
 test("ordinary Matrix join and wrong-origin events never activate an AgentRoom contact", () => {
   const membership = { initiatorJoin: "$alice", recipientJoin: "$bob", invitation: "$invite" };
   const room = { roomId, initiator: alice, recipient: bob, joined: [alice, bob], membership };
