@@ -62,5 +62,6 @@ B 端已经安装并登录 Codex 和 Pi 时，可设置 `AGENTROOM_EVAL_NATIVE_S
 | E20 | B 在 Mac mini 通过已核验的 Olm 好友通道发布两个身份文件版本。A 在 MacBook 桌面点击「用作模板」，只选择 `SOUL.md`，新角色从本机第 1 版开始。A 编辑角色文件、写入自己的记忆并设置本机推理深度。两台 Mac 上的真实 Codex 分别返回各自身份与记忆中的标识。B 的文件和已生效授权保留，A 的新角色没有导入授权。 |
 | E21 | MacBook 的 A 用独立 Matrix 账号和已核验设备发起两次加密调用。Mac mini 的 B 在 AgentRoom 桌面批准 B1 读取 `docs/brief.md` 第 1 版，为期七天。B 保存第 2 版后，同一授权直接通过第二次调用。两个真实 Codex 进程均在来源账本留下第 1 版读取记录。新版本和未选文件被拒绝，A 的回复只包含第 1 版的验证标识。 |
 | E22 | MacBook 的 A 从已核验的 Matrix 设备发起两次调用，Mac mini 的 B1 用真实 Codex 基于第 1 版生成两份文档草稿。B 在原生桌面核对补丁并把第一份保存为第 2 版。第二份在 B 保存本地修改后显示冲突，保留了 B 的版本和可查看的草稿。A 两次均收到待审阅回执，来源账本核对了读取、草稿与真实进程的关联。 |
+| E23 | MacBook 的 A 发起两次加密调用，Mac mini 的两个真实 Codex 进程分别提出 `append_note` 操作。B 在桌面审批中核对 Matrix 发起人、服务端点、目标和精确参数。拒绝的操作没有造成写入。批准的操作在独立 MCP 服务只写入一次，参数与审批一致。来源只向 A 返回待审批回执。 |
 
 前期双 Mac、E11、E14 和 E15 使用同一主机上的两套隔离 Synapse。E10 验证了独立 homeserver 停机及恢复，E11 验证了来源客户端断网和运行进程恢复。Synapse 1.164.1 在 C 跨服重入试跑中以 `duplicate auth_events` 拒绝加入。最终 E14 采用 C 与 B 同服并保留三个独立账号和设备。E24 的三人多 Agent 协作仍需运行证据。 [Synapse 同类问题记录](https://github.com/element-hq/synapse/issues/20222)
