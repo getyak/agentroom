@@ -294,7 +294,7 @@ export class AgentWorkspaces {
 
   proposals(agentId) {
     this.ownerAgent(agentId);
-    return this.store.listForThread('agent_workspace_proposal', agentId).map(({ threadId: _threadId, ...proposal }) => proposal);
+    return this.store.listForThread('agent_workspace_proposal', agentId).map(({ threadId: _threadId, federated: _federated, deliveredVersion: _delivered, ...proposal }) => proposal);
   }
 
   // The caller supplies a verified sender and room from the transport, never the event body.
@@ -308,7 +308,7 @@ export class AgentWorkspaces {
     if (typeof proposalId !== 'string' || !/^[a-zA-Z0-9_-]{8,160}$/.test(proposalId)) workspaceError(400, 'workspace_invalid_proposal', '身份提案缺少有效标识');
     validateFile(input);
     const id = digest(JSON.stringify([agentId, source.senderMxid, source.roomId, proposalId]));
-    const fingerprint = digest(JSON.stringify([path, expectedRevision, text]));
+    const fingerprint = digest(JSON.stringify([path, expectedRevision, text, ...(source.federated ? [source.federated.publicationId, source.federated.shareId] : [])]));
     return this.store.transaction(() => {
       const previous = this.store.get('agent_workspace_proposal', id);
       if (previous) {
@@ -316,7 +316,8 @@ export class AgentWorkspaces {
         return { id, state: previous.state, version: previous.version };
       }
       this.store.put('agent_workspace_proposal', { id, threadId: agentId, agentId, senderMxid: source.senderMxid, roomId: source.roomId,
-        path, expectedRevision, text, fingerprint, state: 'pending', version: 1, createdAt: now() });
+        path, expectedRevision, text, fingerprint, state: 'pending', version: 1, createdAt: now(),
+        ...(source.federated ? { federated: source.federated, baseText: source.baseText } : {}) });
       return { id, state: 'pending', version: 1 };
     });
   }
@@ -328,8 +329,18 @@ export class AgentWorkspaces {
       const proposal = this.store.get('agent_workspace_proposal', proposalId);
       if (proposal?.agentId !== agentId) workspaceError(404, 'workspace_proposal_not_found', '找不到这个 Agent 的身份提案');
       if (proposal.version !== version || proposal.state !== 'pending') workspaceError(409, 'workspace_proposal_conflict', '身份提案已更新，请刷新后处理');
-      const file = choice === 'approve' ? this.save(agentId, proposal) : null;
-      const state = choice === 'approve' ? 'approved' : 'rejected';
+      let file = null, state = choice === 'approve' ? 'approved' : 'rejected';
+      if (choice === 'approve') {
+        if (proposal.federated) {
+          if (!this.options.federatedProposalApproved) workspaceError(403, 'workspace_proposal_unverified', '请先恢复已验证的好友会话');
+          const current = this.manifest(agentId).files[proposal.path];
+          if (this.store.get('agent_workspace_revision', current ?? '')?.revision !== proposal.expectedRevision) state = 'conflict';
+          else {
+            file = this.save(agentId, proposal);
+            this.options.federatedProposalApproved(proposal, file);
+          }
+        } else file = this.save(agentId, proposal);
+      }
       this.store.put('agent_workspace_proposal', { ...proposal, state, version: version + 1, decidedAt: now(), ...(file ? { acceptedRevision: file.revision } : {}) });
       return { id: proposal.id, state, version: version + 1, ...(file ? { file } : {}) };
     });

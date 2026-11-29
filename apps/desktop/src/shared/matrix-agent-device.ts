@@ -1,11 +1,12 @@
 import type { FederatedSourceOwner } from "./matrix-agent-authority";
-import type { AgentCallState, FederatedAgentDirectorySnapshot } from "../../../personal/src/federated-agent-contract";
+import type { AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot } from "../../../personal/src/federated-agent-contract";
 
 export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
 
 export type AgentCallEvent = {
   version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentCallState; result?: string;
 };
+export type AgentIdentityEvent = { kind: "identity"; version: 1; requestId: string; publicationId: string; requestVersion: number; state: AgentIdentityState };
 export type AgentDeviceScope = {
   roomId: string; membershipGeneration: string; channelGeneration: string;
 };
@@ -15,6 +16,8 @@ export type AgentDeviceEnvelope = AgentDeviceScope & {
   { kind: "call"; requestId: string; publicationId: string; purpose: string }
   | { kind: "receipt"; event: AgentCallEvent }
   | { kind: "directory"; directory: FederatedAgentDirectorySnapshot }
+  | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
+  | { kind: "identity-receipt"; event: AgentIdentityEvent }
 );
 
 export type AgentDeviceIncoming = {
@@ -25,7 +28,7 @@ export type AgentDeviceReceipt = {
   transactionId: string; owner: FederatedSourceOwner; ownerMxid: string; recipientMxid: string; recipientIdentityKey: string;
   recipientDevice?: { deviceId: string; curveKey: string; edKey: string }; createdAt?: number;
   roomId: string; channelRoomId: string; channelGeneration: string; membershipGeneration: string; publicationVersion: number;
-  event: AgentCallEvent;
+  event: AgentCallEvent | AgentIdentityEvent;
 };
 
 export type AgentDeviceAck = { transactionId: string; eventId: string };
@@ -38,6 +41,16 @@ const token = (value: unknown, size = 255): value is string => typeof value === 
 const text = (value: unknown, size: number): value is string => typeof value === "string" && value.length <= size && value.trim() === value &&
   value.length > 0 && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 const id = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9_-]{16,64}$/.test(value);
+export const identityPath = (value: unknown): value is AgentIdentityPath => value === "IDENTITY.md" || value === "SOUL.md" || value === "AGENTS.md";
+
+export function readAgentIdentityProposal(value: unknown): AgentIdentityProposalInput | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { id: proposalId, publicationId, path, shareId, expectedRevision, text } = value as Record<string, unknown>;
+  if (Object.keys(value).length !== 6 || !id(proposalId) || !token(publicationId) || !identityPath(path) || !id(shareId) ||
+      typeof expectedRevision !== "number" || !Number.isSafeInteger(expectedRevision) || expectedRevision < 1 ||
+      typeof text !== "string" || text.includes("\0") || new TextEncoder().encode(text).length > 2048) return;
+  return { id: proposalId, publicationId, path, shareId, expectedRevision, text };
+}
 
 export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): AgentDeviceEnvelope | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return;
@@ -56,6 +69,18 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
   if (frame.kind === "call") {
     const { requestId, publicationId, purpose } = frame;
     if (id(requestId) && token(publicationId) && text(purpose, 2000)) return { ...base, kind: "call", requestId, publicationId, purpose };
+  }
+  if (frame.kind === "identity-proposal") {
+    const proposal = readAgentIdentityProposal(frame.proposal);
+    if (proposal) return { ...base, kind: "identity-proposal", proposal };
+  }
+  if (frame.kind === "identity-receipt" && frame.event && typeof frame.event === "object" && !Array.isArray(frame.event)) {
+    const { kind, version, requestId, publicationId, requestVersion, state } = frame.event as Record<string, unknown>;
+    if (Object.keys(frame.event).length === 6 && kind === "identity" && version === 1 && id(requestId) && token(publicationId) &&
+        (state === "pending" || state === "approved" || state === "rejected" || state === "conflict") && typeof requestVersion === "number" &&
+        requestVersion === (state === "pending" ? 1 : 2)) {
+      return { ...base, kind: "identity-receipt", event: { kind, version, requestId, publicationId, requestVersion, state } };
+    }
   }
   if (frame.kind === "receipt" && frame.event && typeof frame.event === "object" && !Array.isArray(frame.event)) {
     const body = frame.event as Record<string, unknown>;

@@ -2,13 +2,15 @@ import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { canonical } from './decisions.mjs';
-import { FederatedAgentDirectory, readFederatedAgentDirectory } from './federated-agent-directory.mjs';
+import { FederatedAgentDirectory, readFederatedAgentDirectory, shareableIdentityPaths, validIdentityText } from './federated-agent-directory.mjs';
 import { APIError, digest } from './store.mjs';
 
 const runtimeBindings = 'federated_agent_runtime_binding';
 const peerDirectories = 'federated_agent_peer_cards';
 const outgoingCalls = 'federated_agent_outgoing_call';
 const rejectedCalls = 'federated_agent_rejected_call';
+const outgoingIdentity = 'federated_agent_outgoing_identity';
+const workspaceProposals = 'agent_workspace_proposal';
 const maxLease = 60_000;
 const paused = () => new APIError(503, 'agent_call_authority_paused', '正在等待当前加密好友关系的同步凭据');
 const changed = () => new APIError(403, 'agent_call_access_changed', '当前 Matrix 账号、来源设备或好友关系已变化');
@@ -26,6 +28,9 @@ const sameDevice = (channel, device) => Boolean(device && channel?.peerDeviceIds
 const localRequestId = value => typeof value === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(value);
 const purposeText = value => typeof value === 'string' && value.length > 0 && value.length <= 2000 && value.trim() === value
   && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
+const validProposal = proposal => localRequestId(proposal?.id) && token(proposal.publicationId) && localRequestId(proposal.shareId) && shareableIdentityPaths.includes(proposal.path) &&
+  Number.isSafeInteger(proposal.expectedRevision) && proposal.expectedRevision > 0 && validIdentityText(proposal.text);
+const identityStates = ['pending', 'approved', 'rejected', 'conflict'];
 
 function readSnapshot(input, time) {
   if (!input || !Number.isSafeInteger(input.sequence) || input.sequence < 1 || !Number.isSafeInteger(input.observedAt)
@@ -85,6 +90,15 @@ export class FederatedAgentUtility {
       listAgents: () => this.store.list('contact').map(contact => this.#agent(contact.id)),
       resolveAgent: agentId => this.#agent(agentId),
     });
+    this.workspaces = application.agentWorkspaces;
+    this.workspaces.options.federatedProposalApproved = (proposal, file) => {
+      const { owner, scope, scopeKey, device, publicationId, shareId } = proposal.federated;
+      this.#owner(owner);
+      const active = this.#deviceScope(owner, scope);
+      if (active.scopeKey !== scopeKey || !sameDevice(active.channel, device)) throw changed();
+      this.directory.advanceIdentity(scope, publicationId, shareId, proposal.expectedRevision, file);
+      queueMicrotask(() => { this.host.authorityChanged(); this.#flushIdentityReceipts(); });
+    };
   }
 
   #lease() {
@@ -141,7 +155,12 @@ export class FederatedAgentUtility {
     // stores the owner's explicit per-friend role selection separately.
     return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: contact.federatedVisibilityVersion ?? 1,
       bindingId, bindingVersion, name: contact.name, avatar: contact.avatar, capability: 'conversation',
-      availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1 };
+      availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1,
+      identityFiles: shareableIdentityPaths.flatMap(path => {
+        const reference = manifest?.files?.[path];
+        const file = reference && this.store.get('agent_workspace_revision', reference);
+        return file ? [{ path, revision: file.revision, text: file.text }] : [];
+      }) };
   }
 
   #resolve({ caller, request, scope }) {
@@ -176,6 +195,7 @@ export class FederatedAgentUtility {
         pi: pi.status === 'fulfilled' ? pi.value : new Map(), validUntil: snapshot.validUntil };
       this.host.authorityChanged();
       this.#flushRejectedCalls();
+      this.#flushIdentityReceipts();
     }
     return { sequence: snapshot.sequence };
   }
@@ -214,6 +234,29 @@ export class FederatedAgentUtility {
         channel.membershipGeneration !== envelope.membershipGeneration || channel.channelGeneration !== envelope.channelGeneration) throw changed();
     const device = { deviceId: sender.deviceId, curveKey: sender.curveKey, edKey: sender.edKey };
     const scopeKey = peerScopeKey(owner, channel);
+    if (envelope.kind === 'identity-proposal') {
+      const proposal = envelope.proposal;
+      if (!validProposal(proposal)) throw invalid();
+      const scope = { ownerMxid: owner.ownerMxid, roomId: channel.roomId, peerMxid: channel.peerMxid };
+      const access = this.directory.identityAccess(scope, { ...proposal, identityKey: sender.identityKey });
+      if (!access || access.file.shareId !== proposal.shareId || access.file.revision !== proposal.expectedRevision || access.file.text === proposal.text) throw changed();
+      this.workspaces.propose(access.agentId, { verified: true, senderMxid: sender.mxid, roomId: channel.roomId, baseText: access.file.text,
+        federated: { owner, scope, scopeKey, device, publicationId: proposal.publicationId, shareId: proposal.shareId, requestId: proposal.id, peerIdentityKey: channel.peerIdentityKey,
+          membershipGeneration: channel.membershipGeneration, channelGeneration: channelEpoch(owner, channel) } },
+      { ...proposal, proposalId: digest(canonical([scopeKey, device, proposal.id])) });
+      this.host.options.onChange?.({});
+      this.#flushIdentityReceipts();
+      return { accepted: true };
+    }
+    if (envelope.kind === 'identity-receipt') {
+      const event = envelope.event;
+      if (!localRequestId(event?.requestId) || !token(event.publicationId) || event.version !== 1 || !identityStates.includes(event.state) ||
+          event.requestVersion !== (event.state === 'pending' ? 1 : 2)) throw invalid();
+      const entry = this.store.get(outgoingIdentity, digest(canonical([scopeKey, event.requestId])));
+      if (!entry || entry.proposal.publicationId !== event.publicationId || canonical(entry.device) !== canonical(device)) throw changed();
+      if (!entry.receipt || entry.receipt.requestVersion < event.requestVersion) this.store.put(outgoingIdentity, { ...entry, receipt: event });
+      return { accepted: true };
+    }
     if (envelope.kind === 'call') {
       if (!localRequestId(envelope.requestId)) throw invalid();
       const id = digest(canonical([scopeKey, envelope.requestId]));
@@ -271,6 +314,26 @@ export class FederatedAgentUtility {
     })().catch(() => {}).finally(() => { this.flushingRejections = null; });
   }
 
+  #flushIdentityReceipts() {
+    if (this.flushingIdentityReceipts || this.host.stop.signal.aborted) return;
+    const waiting = this.store.list(workspaceProposals).filter(proposal => proposal.federated && proposal.version !== proposal.deliveredVersion);
+    this.flushingIdentityReceipts = (async () => {
+      for (const proposal of waiting) {
+        const source = proposal.federated;
+        try {
+          await this.#publish({ transactionId: digest(canonical(['identity-receipt', proposal.id, proposal.version])),
+            ownerMxid: source.owner.ownerMxid, roomId: source.scope.roomId, channelRoomId: source.scope.roomId,
+            membershipGeneration: source.membershipGeneration, channelGeneration: source.channelGeneration,
+            recipientMxid: source.scope.peerMxid, recipientIdentityKey: source.peerIdentityKey, recipientDevice: source.device,
+            createdAt: this.clock(), publicationVersion: 1, signal: this.host.stop.signal,
+            event: { kind: 'identity', version: 1, requestId: source.requestId, publicationId: source.publicationId, requestVersion: proposal.version, state: proposal.state } });
+          const current = this.store.get(workspaceProposals, proposal.id);
+          if (current?.version === proposal.version) this.store.put(workspaceProposals, { ...current, deliveredVersion: current.version });
+        } catch { /* The original verified device may reconnect. */ }
+      }
+    })().catch(() => {}).finally(() => { this.flushingIdentityReceipts = null; });
+  }
+
   #deviceScope(owner, scope) {
     if (scope?.ownerMxid !== owner.ownerMxid || !roomId(scope.roomId) || !mxid(scope.peerMxid)) throw changed();
     const channel = this.#channel(scope.roomId, scope.peerMxid);
@@ -322,13 +385,39 @@ export class FederatedAgentUtility {
     const outgoing = this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey &&
       (!selectedTarget || targetKey(call.publicationId, call.device) === selectedTarget)).slice(0, 100)
       .map(call => outgoingView(call, this.clock())).reverse();
+    const identityOutbox = this.store.list(outgoingIdentity).filter(entry => entry.scopeKey === scopeKey &&
+      (!selectedTarget || entry.targetKey === selectedTarget)).slice(0, 30).map(entry => ({ ...entry.proposal, targetKey: entry.targetKey,
+        sentAt: entry.sentAt, state: entry.receipt?.state ?? (this.clock() - entry.createdAt > 86_400_000 ? 'expired' : null) }));
     if (selectedTarget) return { ready: true, cards: cards.filter(card => card.targetKey === selectedTarget), outgoing,
-      candidates: [], shared: null, requests: [], grants: [], artifacts: [] };
+      candidates: [], shared: null, requests: [], grants: [], artifacts: [], identityOutbox, identityRequests: [] };
     const requests = this.#deviceRequests(owner, scope, channel);
     const grantIds = [...new Set(requests.flatMap(request => request.grantId ? [request.grantId] : []))];
     const grants = grantIds.map(id => grantView(this.host.permissions.getGrant(id))).filter(grant => grant.status === 'active');
     const artifacts = this.host.artifactDrafts?.list(key => this.#matchesDeviceRequest(owner, scope, channel, this.store.get('agent_call_request', key))) ?? [];
-    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), requests, grants, artifacts, outgoing };
+    const identityRequests = this.store.list(workspaceProposals).filter(entry => entry.federated?.scopeKey === scopeKey && sameDevice(channel, entry.federated.device))
+      .slice(0, 30).map(({ id, agentId, path, expectedRevision, baseText, text, version, state }) => ({ id, agentId, path, expectedRevision, baseText, text, version, state }));
+    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), sharedSelections: this.directory.selections(scope),
+      requests, grants, artifacts, outgoing, identityOutbox, identityRequests };
+  }
+
+  #prepareIdentity(owner, scope, input) {
+    const { proposal, targetKey: selectedTarget } = input;
+    if (!validProposal(proposal)) throw invalid();
+    const { channel, scopeKey } = this.#deviceScope(owner, scope);
+    const id = digest(canonical([scopeKey, proposal.id]));
+    const existing = this.store.get(outgoingIdentity, id);
+    if (existing && (canonical(existing.proposal) !== canonical(proposal) || existing.targetKey !== selectedTarget)) throw changed();
+    if (existing?.receipt || (existing?.sentAt != null && this.clock() - existing.sentAt < 30_000)) return null;
+    const target = this.#deviceCards(channel, scopeKey).find(({ card, device }) => card.publicationId === proposal.publicationId &&
+      targetKey(card.publicationId, device) === selectedTarget && card.identityFiles?.some(file => file.path === proposal.path && file.shareId === proposal.shareId &&
+        file.revision === proposal.expectedRevision && file.text !== proposal.text));
+    if (!target || (existing && this.clock() - existing.createdAt > 86_400_000)) throw changed();
+    const entry = existing ? (existing.sentAt === null ? existing : { ...existing, attempt: (existing.attempt ?? 1) + 1, sentAt: null })
+      : { id, scopeKey, targetKey: selectedTarget, proposal, device: target.device, createdAt: this.clock(), sentAt: null, attempt: 1 };
+    if (entry !== existing) this.store.put(outgoingIdentity, entry);
+    return { owner, peerIdentityKey: channel.peerIdentityKey, peerDevice: entry.device,
+      envelope: { version: 1, kind: 'identity-proposal', transactionId: digest(canonical(['identity-proposal', id, entry.attempt ?? 1])), addressedTo: channel.peerMxid,
+        createdAt: entry.createdAt, roomId: channel.roomId, membershipGeneration: channel.membershipGeneration, channelGeneration: channel.channelGeneration, proposal } };
   }
 
   #prepareCall(owner, scope, input) {
@@ -392,6 +481,23 @@ export class FederatedAgentUtility {
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey);
     if (action === 'prepare-device-call') return this.#prepareCall(owner, command.scope, command.input);
+    if (action === 'prepare-device-identity') return this.#prepareIdentity(owner, command.scope, command.input);
+    if (action === 'device-identity-sent') {
+      const { scopeKey } = this.#deviceScope(owner, command.scope);
+      const entry = this.store.get(outgoingIdentity, digest(canonical([scopeKey, command.proposalId])));
+      if (!entry) throw changed();
+      this.store.put(outgoingIdentity, { ...entry, sentAt: this.clock() });
+      return { accepted: true };
+    }
+    if (action === 'device-identity-review') {
+      const { channel, scopeKey } = this.#deviceScope(owner, command.scope);
+      const proposal = this.store.get(workspaceProposals, command.proposalId);
+      if (proposal?.federated?.scopeKey !== scopeKey || !sameDevice(channel, proposal.federated.device)) throw changed();
+      const result = this.workspaces.decide(proposal.agentId, proposal.id, command);
+      this.host.options.onChange?.({ contactId: proposal.agentId });
+      this.#flushIdentityReceipts();
+      return result;
+    }
     if (action === 'device-call-sent') return this.#markCallSent(owner, command.scope, command.requestId);
     if (action === 'device-artifact-review') {
       const { channel } = this.#deviceScope(owner, command.scope);
@@ -409,7 +515,10 @@ export class FederatedAgentUtility {
     if (action === 'candidates') return this.directory.candidates();
     if (action === 'directory' || action === 'save-directory') {
       if (command.scope?.ownerMxid !== ownerMxid) throw changed();
-      return action === 'directory' ? this.directory.view(command.scope) : this.directory.save(command.scope, command.input);
+      if (action === 'directory') return this.directory.view(command.scope);
+      const directory = this.directory.save(command.scope, command.input);
+      this.host.authorityChanged();
+      return directory;
     }
     if (action === 'requests') return this.store.list('agent_call_request').filter(record => record.scope.ownerMxid === ownerMxid)
       .slice(0, 200).map(record => requestView(this.host.permissions.getRequest(record.id)));

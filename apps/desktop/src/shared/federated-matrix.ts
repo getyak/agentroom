@@ -1,6 +1,6 @@
 import type { MatrixAgentCommand, MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
-import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "./matrix-agent-device";
+import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
@@ -95,9 +95,16 @@ function revision(value: unknown, minimum: number): number {
 function readAgentSelections(value: unknown): FederatedAgentSelection[] {
   if (!Array.isArray(value) || value.length > 30) throw new Error("无效的 Agent 展示选项");
   return value.map((entry: unknown) => {
-    const selection = entry as { agentId?: unknown; skillIds?: unknown } | undefined;
-    if (!selection || Object.keys(selection).length !== 2 || !Array.isArray(selection.skillIds) || selection.skillIds.length > 20) throw new Error("无效的 Agent 展示选项");
-    return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier) };
+    const selection = entry as { agentId?: unknown; skillIds?: unknown; identityFiles?: unknown } | undefined;
+    if (!selection || Object.keys(selection).some(key => !["agentId", "skillIds", "identityFiles"].includes(key)) ||
+        !Array.isArray(selection.skillIds) || selection.skillIds.length > 20) throw new Error("无效的 Agent 展示选项");
+    const files = selection.identityFiles;
+    if (files !== undefined && (!Array.isArray(files) || files.length > 3)) throw new Error("无效的 Agent 身份资料选项");
+    const identityFiles = files?.map(file => {
+      if (!file || Object.keys(file).length !== 2 || !identityPath(file.path)) throw new Error("无效的 Agent 身份资料选项");
+      return { path: file.path, revision: revision(file.revision, 1) };
+    });
+    return { agentId: agentIdentifier(selection.agentId), skillIds: selection.skillIds.map(agentIdentifier), ...(identityFiles ? { identityFiles } : {}) };
   });
 }
 
@@ -111,6 +118,7 @@ function readInvitationSelections(value: unknown): FederatedInvitationSelection[
   return value.map((entry: unknown) => {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) throw new Error("无效的 Agent 展示选项");
     const { visibilityVersion, ...selection } = entry as Record<string, unknown>;
+    if (selection.identityFiles !== undefined) throw new Error("请在好友会话中选择分享身份资料");
     return { ...readAgentSelections([selection])[0]!, visibilityVersion: revision(visibilityVersion, 1) };
   });
 }
@@ -161,6 +169,17 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
       return { action, roomId: readRoomId(raw.roomId), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
+    }
+    case "agent-identity-propose": {
+      checkKeys("roomId", "targetKey", "proposal");
+      const proposal = readAgentIdentityProposal(raw.proposal);
+      if (!proposal) throw new Error("身份提案无效，最多支持 2 KiB 纯文本");
+      return { action, roomId: readRoomId(raw.roomId), targetKey: readAgentTargetKey(raw.targetKey), proposal };
+    }
+    case "agent-identity-review": {
+      checkKeys("roomId", "proposalId", "version", "choice");
+      if (typeof raw.proposalId !== "string" || !/^[a-f0-9]{64}$/.test(raw.proposalId) || (raw.choice !== "approve" && raw.choice !== "reject")) throw new Error("无效的身份审批");
+      return { action, roomId: readRoomId(raw.roomId), proposalId: raw.proposalId, version: revision(raw.version, 1), choice: raw.choice };
     }
     case "agent-decide": {
       checkKeys("roomId", "requestKey", "version", "decision");

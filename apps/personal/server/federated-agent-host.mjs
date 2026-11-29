@@ -100,7 +100,8 @@ export class FederatedAgentHost {
     const record = this.permissions.getRequest(job.requestKey);
     const access = this.#access({ caller: record.caller, request: record.request, scope: record.scope, phase });
     if (!access || !isDeepStrictEqual(this.#binding(record, access), job.binding)
-      || !isDeepStrictEqual(this.#sources(record.request, access), job.sources)) throw accessChanged();
+      || !isDeepStrictEqual(this.#sources(record.request, access), job.sources)
+      || !isDeepStrictEqual(access.sharedIdentity ?? [], job.sharedIdentity ?? [])) throw accessChanged();
     return job;
   }
 
@@ -227,6 +228,7 @@ export class FederatedAgentHost {
     run.federatedCallId = claim.id;
     this.store.put('thread', thread);
     this.store.put(jobs, { id: claim.id, requestKey: record.id, threadId, runId: run.id, binding, sources,
+      ...(access.sharedIdentity?.length ? { sharedIdentity: access.sharedIdentity } : {}),
       agentName: typeof access.publicName === 'string' && access.publicName.trim() ? access.publicName.trim().slice(0, 80) : 'AgentRoom Agent' });
     this.#receipt(record);
   }
@@ -258,7 +260,8 @@ export class FederatedAgentHost {
     }
     signal.throwIfAborted();
     const context = { agentName: job.agentName, title: 'AgentRoom private conversation', task: request.request.purpose,
-      messages: this.#history(thread, run, job), sources: job.sources };
+      messages: this.#history(thread, run, job), sources: job.sources,
+      ...(job.sharedIdentity?.length ? { identityFiles: job.sharedIdentity.map(({ path, revision, text }) => ({ path, revision, text })) } : {}) };
     const beforeTool = () => this.#assertJob(job.id, 'tool');
     let output;
     try {

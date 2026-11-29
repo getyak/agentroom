@@ -16,6 +16,63 @@ const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-si
   deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
 const requestId = 'verified-request-ID-001';
 
+test('verified identity proposals update only the accepted revision and report conflicts or rejection', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  workspace.save('agent_codex', { path: 'IDENTITY.md', expectedRevision: 0, text: 'Base identity' });
+  const directory = await f.command({ action: 'save-directory', scope, input: { expectedVersion: 0, selections: [{ agentId: 'agent_codex', skillIds: [],
+    identityFiles: [{ path: 'IDENTITY.md', revision: 1 }] }] } });
+  const publicationId = directory.cards[0].publicationId;
+  const shareId = directory.cards[0].identityFiles[0].shareId;
+  const submit = (id, expectedRevision, text) => f.packet({ kind: 'identity-proposal', proposal: { id, publicationId, path: 'IDENTITY.md', shareId, expectedRevision, text } });
+  await submit(requestId, 1, 'Accepted identity');
+  await submit(requestId, 1, 'Accepted identity');
+  const pending = (await f.command({ action: 'device-view', scope })).identityRequests;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].baseText, 'Base identity');
+  assert.equal(workspace.get('agent_codex').files[0].revision, 1);
+  const review = (proposal, choice) => f.command({ action: 'device-identity-review', scope, proposalId: proposal.id, version: proposal.version, choice });
+  assert.equal((await review(pending[0], 'approve')).state, 'approved');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'Accepted identity');
+  assert.equal((await f.command({ action: 'directory', scope })).cards[0].identityFiles[0].revision, 2);
+  await submit('verified-request-ID-002', 2, 'Stale proposal');
+  const stale = (await f.command({ action: 'device-view', scope })).identityRequests.find(item => item.state === 'pending');
+  workspace.save('agent_codex', { path: 'IDENTITY.md', expectedRevision: 2, text: 'Local edit' });
+  assert.equal((await review(stale, 'approve')).state, 'conflict');
+  await submit('verified-request-ID-003', 2, 'Declined proposal');
+  const declined = (await f.command({ action: 'device-view', scope })).identityRequests.find(item => item.state === 'pending');
+  assert.equal((await review(declined, 'reject')).state, 'rejected');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'Local edit');
+  await assert.rejects(f.packet({ kind: 'identity-proposal', proposal: { id: 'verified-request-ID-004', publicationId,
+    path: 'MEMORY.md', shareId, expectedRevision: 1, text: 'Private' } }));
+});
+
+test('withdrawing a file keeps a queued proposal invalid even after sharing the same revision again', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const path = 'IDENTITY.md';
+  workspace.save('agent_codex', { path, expectedRevision: 0, text: 'Base identity' });
+  const setFiles = (expectedVersion, identityFiles) => f.command({ action: 'save-directory', scope, input: { expectedVersion, selections: [
+    { agentId: 'agent_codex', skillIds: [], identityFiles },
+  ] } });
+  const first = await setFiles(0, [{ path, revision: 1 }]);
+  const { publicationId, identityFiles: [{ shareId }] } = first.cards[0];
+  const packet = { kind: 'identity-proposal', proposal: { id: requestId, publicationId, path, shareId, expectedRevision: 1, text: 'Old proposal' } };
+  await f.packet(packet);
+  const [review] = (await f.command({ action: 'device-view', scope })).identityRequests;
+  const removed = await setFiles(first.revision, []);
+  const reopened = await setFiles(removed.revision, [{ path, revision: 1 }]);
+  assert.equal(reopened.cards[0].publicationId, publicationId);
+  assert.notEqual(reopened.cards[0].identityFiles[0].shareId, shareId);
+  await assert.rejects(f.packet(packet), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.command({ action: 'device-identity-review', scope, proposalId: review.id, version: review.version, choice: 'approve' }),
+    { code: 'federated_agent_identity_changed' });
+  assert.equal(workspace.get('agent_codex').files[0].revision, 1);
+  assert.equal(workspace.proposals('agent_codex')[0].state, 'pending');
+});
+
 async function fixture(t) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
   let time = Date.now(), sequence = 0, proof = 'synthetic-binding';

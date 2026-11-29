@@ -2,6 +2,13 @@ import type { AgentAvatar } from "../server/agent-avatar.mjs";
 
 export type FederatedAgentCapability = "conversation" | "read-only";
 export type FederatedAgentAvailability = "ready" | "unavailable" | "unknown";
+export type AgentIdentityPath = "IDENTITY.md" | "SOUL.md" | "AGENTS.md";
+export type SharedAgentIdentityVersion = { path: AgentIdentityPath; revision: number };
+export type SharedAgentIdentityFile = SharedAgentIdentityVersion & { text: string; shareId: string };
+export type AgentIdentityProposalInput = { id: string; publicationId: string; path: AgentIdentityPath; shareId: string; expectedRevision: number; text: string };
+export type AgentIdentityState = "pending" | "approved" | "rejected" | "conflict";
+export type AgentIdentityRequest = Omit<AgentIdentityProposalInput, "publicationId" | "shareId"> & { agentId: string; baseText: string; version: number; state: AgentIdentityState };
+export type AgentIdentityOutbox = AgentIdentityProposalInput & { targetKey: string; sentAt: number | null; state: AgentIdentityState | "expired" | null };
 
 type FederatedAgentSummary = {
   agentId: string;
@@ -15,11 +22,12 @@ export type FederatedAgentCard = FederatedAgentSummary & {
   publicationId: string;
   publicationVersion: number;
   skills: string[];
+  identityFiles?: SharedAgentIdentityFile[];
 };
 export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string };
 
-export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[] };
-export type FederatedAgentSelection = { agentId: string; skillIds: string[] };
+export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[]; identityFiles?: SharedAgentIdentityVersion[] };
+export type FederatedAgentSelection = { agentId: string; skillIds: string[]; identityFiles?: SharedAgentIdentityVersion[] };
 export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
 export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
 export type FederatedAgentConversation = {
@@ -49,6 +57,8 @@ export type FederatedRoomAgents = {
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
   artifacts: FederatedArtifactDraft[];
+  identityRequests: AgentIdentityRequest[]; identityOutbox: AgentIdentityOutbox[];
+  sharedSelections?: FederatedAgentSelection[];
   proposedShare?: FederatedAgentSelection[];
 };
 

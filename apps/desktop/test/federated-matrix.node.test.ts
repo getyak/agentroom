@@ -56,6 +56,20 @@ test("ordinary Matrix join and wrong-origin events never activate an AgentRoom c
   assert.equal(contactAccepted(room, ack), true);
 });
 
+test("identity messages bind the proposed version and carry body-free decision receipts", () => {
+  const now = 1_800_000_200_000;
+  const base = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
+  const proposal = { id: "request-ID-0123456789", publicationId: "published-agent", path: "IDENTITY.md", shareId: "identity-share-1234", expectedRevision: 2, text: " First line\n" };
+  assert.deepEqual(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal }, now), { ...base, kind: "identity-proposal", proposal });
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal: { ...proposal, path: "MEMORY.md" } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal: { ...proposal, text: "你".repeat(700) } }, now), undefined);
+  const event = { kind: "identity", version: 1, requestId: proposal.id, publicationId: proposal.publicationId, requestVersion: 2, state: "approved" };
+  assert.deepEqual(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event }, now), { ...base, kind: "identity-receipt", event });
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, text: "private" } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, requestVersion: 1 } }, now), undefined);
+});
+
 test("friend acceptance carries local selections without accepting a claimed inviter or sharing receipt", () => {
   const agentSelections = [{ agentId: "agent_codex", skillIds: [], visibilityVersion: 2 }];
   assert.deepEqual(readMatrixCommand({ action: "accept", roomId, agentSelections }), { action: "accept", roomId, agentSelections });

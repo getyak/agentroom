@@ -17,7 +17,7 @@ import { DesktopStorage } from "./storage";
 
 const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";
-const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [] });
+const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] });
 type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
 
 function readSession(value: unknown): MatrixSessionRecord {
@@ -386,7 +386,7 @@ export class MatrixHost {
       if (command.action === "agent-view") return { ...snapshot, agents: waitingAgents() };
       throw new Error("请先核验这位好友的加密身份，等待双方设备同步");
     }
-    const owner = proof.owner, epoch = this.authorityEpoch, directoryEpoch = this.directoryEpoch;
+    const owner = proof.owner, epoch = this.authorityEpoch;
     const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
     const targetKey = "targetKey" in command ? command.targetKey : undefined;
     const view = await this.agentAction({ action: "device-view", owner, scope, targetKey });
@@ -405,8 +405,9 @@ export class MatrixHost {
     }
     switch (command.action) {
       case "agent-share": {
-        const directory = await this.agentAction({ action: "save-directory", owner, scope,
-          input: { expectedVersion: command.expectedVersion, selections: command.selections } });
+        const directory = await this.changeAgentVisibility(() => this.agentAction!({ action: "save-directory", owner, scope,
+          input: { expectedVersion: command.expectedVersion, selections: command.selections } }));
+        const directoryEpoch = this.directoryEpoch;
         if (shareDraft?.peerMxid === scope.peerMxid && epoch === this.authorityEpoch) {
           await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration });
         }
@@ -422,6 +423,19 @@ export class MatrixHost {
         }
         break;
       }
+      case "agent-identity-propose": {
+        const { proposal, targetKey } = command;
+        const delivery = await this.agentAction({ action: "prepare-device-identity", owner, scope, input: { proposal, targetKey } });
+        if (delivery) {
+          await this.publishDevicePacket(delivery);
+          await this.agentAction({ action: "device-identity-sent", owner, scope, proposalId: proposal.id });
+        }
+        break;
+      }
+      case "agent-identity-review":
+        await this.agentAction({ action: "device-identity-review", owner, scope, proposalId: command.proposalId, version: command.version, choice: command.choice });
+        this.recheckAgentAuthority();
+        break;
       case "agent-decide": {
         const { requestKey, version, decision } = command;
         if (!view.requests.some(request => request.id === requestKey)) throw new Error("调用已不在这位好友的范围内");

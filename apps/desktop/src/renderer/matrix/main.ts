@@ -444,11 +444,13 @@ function incomingAgentPackets(proof: RuntimeAgentAuthority) {
 async function sendAgentReceipt(receipt: AgentDeviceReceipt, signal: AbortSignal) {
   const { owner, recipientMxid, recipientIdentityKey, roomId, channelRoomId, membershipGeneration, channelGeneration, transactionId } = receipt;
   if (roomId !== channelRoomId || receipt.ownerMxid !== owner.ownerMxid || !receipt.recipientDevice || !receipt.createdAt) throw new MatrixActionError("Agent 回执的原发起设备不可用");
+  const base = { version: 1 as const, transactionId, addressedTo: recipientMxid, createdAt: receipt.createdAt, roomId, membershipGeneration, channelGeneration };
+  if ("kind" in receipt.event) return sendAgentDevice({ owner, peerIdentityKey: recipientIdentityKey, peerDevice: receipt.recipientDevice,
+    envelope: { ...base, kind: "identity-receipt", event: receipt.event } }, signal);
   const original = receipt.event.result?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
   const result = original && (original.length > 8192 ? `${original.slice(0, 8188).trimEnd()}\n…` : original);
   return sendAgentDevice({ owner, peerIdentityKey: recipientIdentityKey, peerDevice: receipt.recipientDevice,
-    envelope: { version: 1, kind: "receipt", transactionId, addressedTo: recipientMxid, createdAt: receipt.createdAt,
-      roomId, membershipGeneration, channelGeneration, event: { ...receipt.event, result: result || undefined } } }, signal);
+    envelope: { ...base, kind: "receipt", event: { ...receipt.event, result: result || undefined } } }, signal);
 }
 
 async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {

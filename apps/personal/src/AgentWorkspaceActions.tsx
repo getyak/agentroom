@@ -8,7 +8,7 @@ type Lifecycle = {
   bootstrap: Receipt | null;
   heartbeat: { version: number; enabled: boolean; intervalMinutes: number; nextRunAt: string | null; lastRun: Receipt | null; lastError?: string | null };
 };
-type Proposal = { id: string; senderMxid: string; state: string; version: number; path: string; expectedRevision: number; text: string };
+type Proposal = { id: string; senderMxid: string; state: string; version: number; path: string; expectedRevision: number; text: string; baseText?: string };
 const status: Record<string, string> = { queued: "已排队", running: "运行中", verifying: "核验中", completed: "已完成", blocked: "受阻", cancelled: "已停止", unknown: "等待核查", unavailable: "记录暂不可用" };
 
 export function AgentWorkspaceActions({ endpoint, files, editing, receiveFile }: {
@@ -65,11 +65,13 @@ export function AgentWorkspaceActions({ endpoint, files, editing, receiveFile }:
     {proposals.map(proposal => <details key={proposal.id}>
       <summary data-testid="im-agent-workspace-proposal">{proposal.senderMxid} 提议修改 {proposal.path}</summary>
       <p className="im-field-hint">基于第 {proposal.expectedRevision} 版</p>
+      {proposal.baseText !== undefined && <pre>{proposal.baseText}</pre>}
       <pre>{proposal.text}</pre>
       <div className="im-agent-actions">{(["approve", "reject"] as const).map(choice => <button key={choice} type="button" className={choice === "approve" ? "im-primary" : "im-secondary"}
         data-testid={`im-agent-workspace-proposal-${choice}`} disabled={busy || (choice === "approve" && editing)} onClick={() => void act(async () => {
-          const result = await api<{ file?: WorkspaceFile }>(`${endpoint}/proposals/${proposal.id}`, { clientId: key(), choice, version: proposal.version });
+          const result = await api<{ file?: WorkspaceFile; state: string }>(`${endpoint}/proposals/${proposal.id}`, { clientId: key(), choice, version: proposal.version });
           if (result.file) receiveFile(result.file);
+          if (result.state === "conflict") setError("本地版本已更新。分享新版本后可请对方重新提交。");
           setProposals(previous => previous.filter(item => item.id !== proposal.id));
         })}>{choice === "approve" ? "接受修改" : "拒绝修改"}</button>)}</div>
     </details>)}

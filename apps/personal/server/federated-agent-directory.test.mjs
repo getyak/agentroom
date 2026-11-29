@@ -37,6 +37,48 @@ function fixture(t) {
 const selection = (agentId, skillIds = []) => ({ agentId, skillIds });
 const invitationSelection = (agentId, visibilityVersion = 1) => ({ ...selection(agentId), visibilityVersion });
 
+test('identity sharing gives one friend the selected revision and keeps later private edits out of the directory', t => {
+  const f = fixture(t);
+  const file = { path: 'IDENTITY.md', revision: 1, text: 'Shared identity' };
+  f.agents.get('writer').identityFiles = [file, { path: 'USER.md', revision: 1, text: 'Private owner details' }];
+  assert.throws(() => f.directory.save(alice, { expectedVersion: 0, selections: [{ ...selection('writer'), identityFiles: [{ path: 'USER.md', revision: 1 }] }] }));
+  const first = f.directory.save(alice, { expectedVersion: 0, selections: [{ ...selection('writer'), identityFiles: [{ path: file.path, revision: 1 }] }] });
+  const other = f.directory.save(cory, { expectedVersion: 0, selections: [selection('writer')] });
+  const { shareId } = first.cards[0].identityFiles[0];
+  assert.deepEqual(readFederatedAgentDirectory(first).cards[0].identityFiles, [{ ...file, shareId }]);
+  assert.equal(other.cards[0].identityFiles, undefined);
+  f.agents.get('writer').identityFiles = [{ ...file, revision: 2, text: 'Unpublished local edit' }];
+  f.restart();
+  assert.deepEqual(f.directory.view(alice).cards[0].identityFiles, [{ ...file, shareId }]);
+  const latest = f.agents.get('writer').identityFiles[0];
+  const advanced = f.directory.advanceIdentity(alice, first.cards[0].publicationId, shareId, 1, latest);
+  assert.deepEqual(advanced.cards[0].identityFiles, [{ ...latest, shareId }]);
+  assert.equal(advanced.cards[0].publicationVersion, first.cards[0].publicationVersion);
+  assert.equal(f.directory.view(cory).cards[0].identityFiles, undefined);
+});
+
+test('a directory near the transport limit still delivers privacy withdrawals after display names grow', t => {
+  const f = fixture(t);
+  const file = { path: 'IDENTITY.md', revision: 1, text: 'a'.repeat(1770) };
+  const selections = Array.from({ length: 12 }, (_, i) => {
+    const agentId = `r${i}`;
+    f.agents.set(agentId, agent(agentId, { name: agentId, identityFiles: [file] }));
+    return { ...selection(agentId), identityFiles: [{ path: file.path, revision: 1 }] };
+  });
+  const first = f.directory.save(alice, { expectedVersion: 0, selections });
+  assert.equal(first.cards.length, 12);
+  for (const { agentId } of selections.slice(0, -1)) f.agents.get(agentId).name = '长'.repeat(80);
+  f.agents.get(selections.at(-1).agentId).visibility = 'private';
+  const shorter = f.directory.view(alice);
+  assert.equal(shorter.cards.length, 11);
+  assert(shorter.cards.some(card => !card.identityFiles), 'the profile should require compaction');
+  assert(shorter.revision > first.revision && Buffer.byteLength(JSON.stringify(shorter)) <= 25_000);
+  assert.deepEqual(f.directory.selections(alice), selections.slice(0, -1));
+  const explicit = f.directory.save(alice, { expectedVersion: shorter.revision, selections: selections.slice(0, -2) });
+  assert.equal(explicit.cards.length, 10);
+  assert(explicit.cards.every(card => card.identityFiles?.length));
+});
+
 test('only explicit eligible choices are published to each verified friend and a restart preserves them', t => {
   const f = fixture(t);
   assert.deepEqual(f.directory.candidates().map(card => card.agentId).sort(), ['reader', 'writer']);

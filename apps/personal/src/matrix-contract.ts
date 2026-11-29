@@ -1,9 +1,11 @@
-import type { AgentCallDuration, FederatedAgentConversation, FederatedAgentSelection, FederatedInvitationSelection, FederatedRoomAgents } from "./federated-agent-contract";
+import type { AgentCallDuration, AgentIdentityProposalInput, FederatedAgentConversation, FederatedAgentSelection, FederatedInvitationSelection, FederatedRoomAgents } from "./federated-agent-contract";
 
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string }
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string }
+  | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
+  | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
   | { action: "agent-decide"; roomId: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
   | { action: "agent-revoke"; roomId: string; grantId: string; version: number }
   | { action: "agent-artifact-review"; roomId: string; draftId: string; version: number; decision: "save" | "dismiss" };

@@ -1,4 +1,4 @@
-import type { FederatedAgentAvailability, FederatedAgentCandidate, FederatedAgentCapability, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope } from "../src/federated-agent-contract";
+import type { AgentIdentityPath, FederatedAgentAvailability, FederatedAgentCandidate, FederatedAgentCapability, FederatedAgentDirectorySnapshot, FederatedAgentSelection, FederatedFriendScope, SharedAgentIdentityFile } from "../src/federated-agent-contract";
 
 export type VerifiedFederatedFriend = FederatedFriendScope & {
   verified: true;
@@ -23,6 +23,7 @@ export type FederatedDirectoryAgent = {
   availability: FederatedAgentAvailability;
   costUnits?: number;
   skillCatalog?: { id: string; name: string }[];
+  identityFiles?: Omit<SharedAgentIdentityFile, "shareId">[];
 };
 
 export type FederatedDirectoryGrantScope = {
@@ -53,7 +54,12 @@ export class FederatedAgentDirectory {
   candidates(): FederatedAgentCandidate[];
   save(scope: FederatedFriendScope, input: { expectedVersion: number; selections: FederatedAgentSelection[] }): FederatedAgentDirectorySnapshot;
   view(scope: FederatedFriendScope): FederatedAgentDirectorySnapshot | null;
+  selections(scope: FederatedFriendScope): FederatedAgentSelection[];
   access(scope: FederatedFriendScope, input: { publicationId: string; identityKey: string }): FederatedDirectoryGrantScope | null;
+  identityAccess(scope: FederatedFriendScope, input: { publicationId: string; path: AgentIdentityPath; identityKey: string }): { agentId: string; file: SharedAgentIdentityFile } | null;
+  advanceIdentity(scope: FederatedFriendScope, publicationId: string, shareId: string, expectedRevision: number, file: Omit<SharedAgentIdentityFile, "shareId">): FederatedAgentDirectorySnapshot;
 }
 
 export function readFederatedAgentDirectory(value: unknown): FederatedAgentDirectorySnapshot;
+export const shareableIdentityPaths: readonly AgentIdentityPath[];
+export function validIdentityText(value: unknown): value is string;

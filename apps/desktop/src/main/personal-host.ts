@@ -5,7 +5,7 @@ import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
-import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
   FederatedArtifactDraft, FederatedFriendScope, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
@@ -33,6 +33,9 @@ export type FederatedAgentCommand =
     | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
+    | { action: "prepare-device-identity"; scope: FederatedFriendScope; input: { targetKey: string; proposal: AgentIdentityProposalInput } }
+    | { action: "device-identity-sent"; scope: FederatedFriendScope; proposalId: string }
+    | { action: "device-identity-review"; scope: FederatedFriendScope; proposalId: string; version: number; choice: "approve" | "reject" }
     | { action: "device-artifact-review"; scope: FederatedFriendScope; draftId: string; version: number; decision: "save" | "dismiss" }
     | { action: "grant"; grantId: string }
     | { action: "decide"; requestKey: string; decision: FederatedDecision }
@@ -47,6 +50,8 @@ export type FederatedReply = {
   "receive-device": FederatedOwnerRequest | { accepted: true }; "device-view": FederatedRoomAgents;
   "apply-invitation-directory": FederatedAgentDirectorySnapshot;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
+  "prepare-device-identity": AgentDeviceSend | null; "device-identity-sent": { accepted: true };
+  "device-identity-review": { state: AgentIdentityState };
   "device-artifact-review": FederatedArtifactDraft;
   "device-conversations": FederatedAgentConversation[];
 };

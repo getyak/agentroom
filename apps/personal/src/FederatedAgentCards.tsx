@@ -4,17 +4,20 @@ import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelecti
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
 
-function CardIdentity({ agent }: { agent: FederatedAgentCard | FederatedAgentCandidate }) {
+function CardIdentity({ agent, onIdentity }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void }) {
+  const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />;
   return <span className="friends-row">
-    <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />
+    {onIdentity ? <button className="im-icon" type="button" aria-label={`查看 ${agent.name} 的身份`} data-testid="matrix-agent-identity-open" onClick={onIdentity}>{avatar}</button> : avatar}
     <span><strong>{agent.name}</strong><small>{capabilityLabel[agent.capability]} · {availabilityLabel[agent.availability]}</small></span>
   </span>;
 }
 
-export function FederatedAgentCards({ cards, onCall }: { cards: readonly FederatedRemoteAgentCard[]; onCall?(card: FederatedRemoteAgentCard): void }) {
+export function FederatedAgentCards({ cards, onCall, onIdentity }: {
+  cards: readonly FederatedRemoteAgentCard[]; onCall?(card: FederatedRemoteAgentCard): void; onIdentity?(card: FederatedRemoteAgentCard): void;
+}) {
   return <section className="friends-list" aria-label="好友展示的 Agent" data-testid="federated-agent-cards">
     {cards.length ? cards.map(card => <article className="friends-card" key={card.targetKey} data-testid="federated-agent-card">
-      <CardIdentity agent={card} />
+      <CardIdentity agent={card} onIdentity={onIdentity ? () => onIdentity(card) : undefined} />
       {card.skills.length > 0 && <small>已公开技能 · {card.skills.join("、")}</small>}
       {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
         onClick={() => onCall(card)}>打开对话</button>}
@@ -32,6 +35,9 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
     <legend>向这位好友展示</legend>
     {candidates.length ? candidates.map(candidate => {
       const selection = selections.find(item => item.agentId === candidate.agentId);
+      const availableFiles = candidate.identityFiles ?? [];
+      const savedFiles = selection?.identityFiles ?? [];
+      const paths = [...new Set([...availableFiles, ...savedFiles].map(file => file.path))];
       return <div key={candidate.agentId}>
         <label><input type="checkbox" checked={Boolean(selection)} data-testid="federated-agent-select" onChange={event => {
           onChange(event.target.checked ? [...selections, { agentId: candidate.agentId, skillIds: [] }] : selections.filter(item => item.agentId !== candidate.agentId));
@@ -45,6 +51,21 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
                 onChange(selections.map(item => item.agentId === candidate.agentId ? { ...item, skillIds } : item));
               }} />{skill.name}
           </label>)}
+        </details>}
+        {selection && paths.length > 0 && <details>
+          <summary data-testid="matrix-agent-identity-share-open">分享身份文件版本</summary>
+          {paths.map(path => {
+            const current = availableFiles.find(file => file.path === path);
+            const pinned = savedFiles.find(file => file.path === path);
+            const choose = (next?: typeof current) => onChange(selections.map(item => item.agentId === candidate.agentId
+              ? { ...item, identityFiles: [...savedFiles.filter(file => file.path !== path), ...(next ? [next] : [])] } : item));
+            return <div key={path}>
+              <label><input type="checkbox" data-testid="matrix-agent-identity-share" checked={!!pinned} disabled={!pinned && !current}
+                onChange={event => choose(event.target.checked ? current : undefined)} />{path} · 第 {(pinned ?? current)?.revision} 版</label>
+              {pinned && current && pinned.revision !== current.revision && <button type="button" className="friends-text" data-testid="matrix-agent-identity-share-update"
+                onClick={() => choose(current)}>分享第 {current.revision} 版</button>}
+            </div>;
+          })}
         </details>}
       </div>;
     }) : <small>还没有可以展示的 Agent。</small>}
