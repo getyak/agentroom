@@ -17,7 +17,7 @@ import { DesktopStorage } from "./storage";
 
 const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";
-const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [] });
+const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [] });
 type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
 
 function readSession(value: unknown): MatrixSessionRecord {
@@ -399,6 +399,9 @@ export class MatrixHost {
       case "agent-revoke":
         if (!view.grants.some(grant => grant.id === command.grantId)) throw new Error("授权已不在这位好友的范围内");
         await this.agentAction({ action: "revoke", owner, grantId: command.grantId, version: command.version });
+        break;
+      case "agent-artifact-review":
+        await this.agentAction({ action: "device-artifact-review", owner, scope, draftId: command.draftId, version: command.version, decision: command.decision });
         break;
     }
     const updated = await this.agentAction({ action: "device-view", owner, scope });

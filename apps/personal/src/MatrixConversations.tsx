@@ -62,7 +62,7 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
     !room.acceptancePending && room.peerMembership !== "leave");
   const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid);
   const candidates: FederatedAgentCandidate[] = localContacts.filter(contact => contact.kind === "agent" && contact.added !== false &&
-    contact.binding?.type === "local" && contact.binding.localAgentId === "codex" && !contact.externalGuest && !contact.groupLegacy && !contact.systemRole)
+    contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy && !contact.systemRole)
     .slice(0, 30).map(contact => ({ agentId: contact.id, name: contact.name, avatar: contact.avatar ?? null, capability: "conversation",
       availability: contact.availability === "ready" ? "ready" : "unavailable", skills: [] }));
   async function run(command: MatrixCommand, complete?: (receipt: MatrixSnapshot) => void) {

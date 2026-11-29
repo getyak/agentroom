@@ -156,6 +156,11 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "agent-revoke":
       checkKeys("roomId", "grantId", "version");
       return { action, roomId: readRoomId(raw.roomId), grantId: agentIdentifier(raw.grantId), version: revision(raw.version, 1) };
+    case "agent-artifact-review": {
+      checkKeys("roomId", "draftId", "version", "decision");
+      if (raw.decision !== "save" && raw.decision !== "dismiss") throw new Error("无效的作品审核决定");
+      return { action, roomId: readRoomId(raw.roomId), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
+    }
     case "send": {
       checkKeys("roomId", "text", "transactionId");
       const transactionId = field(raw.transactionId, "发送标识", 128);

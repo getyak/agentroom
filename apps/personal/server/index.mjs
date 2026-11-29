@@ -136,7 +136,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
-  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
+  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
@@ -181,14 +181,15 @@ export async function createPersonalServer(options = {}) {
   const projects = new ProjectResources(store, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   roomie.recover();
   const worker = new PersonalWorker(store, { ...options, localAgentDeps, executeOnboarding: (thread, run, signal) => thread.roomieJobId ? roomie.execute(thread, run, signal) : onboarding.execute(thread, run, signal) }, notify);
-  const federatedAgentHost = options.federatedAgentCalls && new FederatedAgentHost(store, worker, { ...options.federatedAgentCalls, messenger, localAgentDeps, onChange: notify });
-  worker.options.federatedAgentHost = federatedAgentHost;
   worker.options.agentWorkspaces = messenger.workspaces;
   const assertSharedAgentRun = (thread, run) => {
     if (worker.options.assertDeviceRun(thread, run) !== 'shared') throw new APIError(403, 'shared_agent_revoked', '这次 Agent 共享授权已撤销');
   };
   creation = new CreationService(store, { ...options, localAgentDeps, notify, assertSharedAgentRun, cancelRun: (threadId, runId) => worker.cancel(threadId, runId) });
   worker.options.creationService = creation;
+  const federatedAgentHost = options.federatedAgentCalls && new FederatedAgentHost(store, worker, { ...options.federatedAgentCalls, messenger, localAgentDeps,
+    artifacts: creation.artifacts, onChange: notify });
+  worker.options.federatedAgentHost = federatedAgentHost;
   creation.options.projects = projects;
   creation.artifacts.recover(); creation.runtime.recover();
   const artifactAPI = new ArtifactAPI(creation, () => worker.kick());

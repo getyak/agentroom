@@ -233,6 +233,12 @@ async function authentication(agent, command, deps, signal) {
       if (event.id !== 'agentstudio-models' || event.success !== true || !Array.isArray(event.data?.models)) continue;
       for (const model of event.data.models.slice(0, 1000)) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/.test(model.provider || '') || !/^[a-zA-Z0-9][a-zA-Z0-9_.:/@+-]{0,159}$/.test(model.id || '')) continue;
+        if (deps.piGuest) {
+          let endpoint;
+          try { endpoint = new URL(model.baseUrl).href; } catch { continue; }
+          if (model.provider !== deps.piGuest.provider || model.id !== deps.piGuest.model || model.api !== deps.piGuest.api ||
+              endpoint !== deps.piGuest.baseUrl || Object.keys(model.samplingParams ?? {}).length) continue;
+        }
         const thinkingLevels = piThinkingLevels(model);
         deps.piModels.push({ provider: model.provider, id: model.id, name: typeof model.name === 'string' ? model.name.slice(0, 100) : model.id, reasoning: model.reasoning === true, images: Array.isArray(model.input) && model.input.includes('image'), thinkingLevels });
       }
@@ -429,6 +435,10 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
   if (!command) throw new LocalAgentError('not_installed');
   let version;
   if (isolateUserContext && id === 'codex') { version = await probe(command, ['--version'], deps, signal); if (version?.code !== 0 || versionOf(version.stdout + version.stderr) !== '0.163.0') throw new LocalAgentError('unsupported_cli_version'); }
+  if (isolateUserContext && id === 'pi' && deps.piGuest) {
+    version = await probe(command, ['--version'], deps, signal);
+    if (version?.code !== 0 || versionOf(version.stdout + version.stderr) !== '0.85.1' || !toolSession) throw new LocalAgentError('unsupported_cli_version');
+  }
   const auth = await authentication(agent, command, deps, signal);
   if (auth.status !== 'configured') throw new LocalAgentError(auth.status === 'required' ? 'authentication_required' : 'authentication_unknown');
   version ||= await probe(command, ['--version'], deps, signal);

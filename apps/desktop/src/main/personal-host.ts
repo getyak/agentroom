@@ -6,7 +6,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { AgentCallDuration, FederatedAgentCandidate, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedFriendScope, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
+  FederatedArtifactDraft, FederatedFriendScope, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -33,6 +33,7 @@ export type FederatedAgentCommand =
     | { action: "device-view"; scope: FederatedFriendScope }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; purpose: string } }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
+    | { action: "device-artifact-review"; scope: FederatedFriendScope; draftId: string; version: number; decision: "save" | "dismiss" }
     | { action: "grant"; grantId: string }
     | { action: "decide"; requestKey: string; decision: FederatedDecision }
     | { action: "revoke"; grantId: string; version: number }
@@ -46,6 +47,7 @@ export type FederatedReply = {
   "receive-device": FederatedOwnerRequest | { accepted: true }; "device-view": FederatedRoomAgents;
   "apply-invitation-directory": FederatedAgentDirectorySnapshot;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
+  "device-artifact-review": FederatedArtifactDraft;
 };
 
 export class FederatedAgentBridgeError extends Error {

@@ -1,4 +1,5 @@
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
+import { piGuestBindings } from './pi-isolation.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { canonical } from './decisions.mjs';
 import { FederatedAgentDirectory, readFederatedAgentDirectory } from './federated-agent-directory.mjs';
@@ -64,10 +65,11 @@ const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.
 
 /** Trusted utility command endpoint. Room proof and publisher come only from the app's main process. */
 export class FederatedAgentUtility {
-  constructor({ publish, clock = Date.now, bindingIdentity = agentBindingIdentity }) {
+  constructor({ publish, clock = Date.now, bindingIdentity = agentBindingIdentity, piBindings = piGuestBindings }) {
     this.publish = publish;
     this.clock = clock;
     this.bindingIdentity = bindingIdentity;
+    this.piBindings = piBindings;
     this.publishing = new Set();
   }
 
@@ -111,17 +113,19 @@ export class FederatedAgentUtility {
   }
 
   #agent(agentId) {
-    const fingerprint = this.proof?.fingerprint;
-    if (!fingerprint || this.proof.validUntil <= this.clock()) return null;
+    if (!this.proof || this.proof.validUntil <= this.clock()) return null;
     const contact = this.store.get('contact', agentId);
-    const base = this.store.get('contact', 'agent_codex');
+    const backend = contact?.binding?.localAgentId;
+    const base = this.store.get('contact', `agent_${backend}`);
     const profile = base?.profile;
     if (contact?.kind !== 'agent' || contact.added === false || contact.systemRole || contact.externalGuest || contact.groupLegacy
-      || contact.binding?.type !== 'local' || contact.binding.localAgentId !== 'codex' || !profile || profile.guestCompatible === false) return null;
+      || contact.binding?.type !== 'local' || !['codex', 'pi'].includes(backend) || !profile || profile.guestCompatible === false) return null;
     let execution;
     try { execution = resolveExecution(profile, contact.configuration || {}); }
     catch { return null; }
-    if (execution.provider !== 'openai' || execution.runtime?.protocol === 'acp') return null;
+    if (execution.agentId !== backend || execution.runtime?.protocol === 'acp') return null;
+    const fingerprint = backend === 'pi' ? this.proof.pi.get(execution.provider) : execution.provider === 'openai' ? this.proof.codex : null;
+    if (!fingerprint) return null;
     const bindingId = digest(canonical([contact.id, contact.addedAt || null, contact.binding, execution, fingerprint]));
     const previous = this.store.get(runtimeBindings, agentId);
     const bindingVersion = previous?.bindingId === bindingId ? previous.version : (previous?.version || 0) + 1;
@@ -136,7 +140,7 @@ export class FederatedAgentUtility {
     // stores the owner's explicit per-friend role selection separately.
     return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: 1,
       bindingId, bindingVersion, name: contact.name, avatar: contact.avatar, capability: 'conversation',
-      availability: base.availability === 'ready' ? 'ready' : 'unavailable', skillCatalog, costUnits: 1 };
+      availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1 };
   }
 
   #resolve({ caller, request, scope }) {
@@ -145,11 +149,11 @@ export class FederatedAgentUtility {
     const room = { ownerMxid: owner.ownerMxid, peerMxid: caller.mxid, roomId: request.channelRoomId };
     const friend = this.#friend(room);
     if (!friend || friend.peerIdentityKey !== caller.identityKey) return null;
-    if (!this.proof?.fingerprint || this.proof.validUntil <= this.clock()) throw paused();
+    if (!this.proof || this.proof.validUntil <= this.clock() || (!this.proof.codex && !this.proof.pi.size)) throw paused();
     const access = this.directory.access(room, { publicationId: request.publicationId, identityKey: caller.identityKey });
     const agent = access && this.#agent(access.agentId);
     if (!agent || agent.availability !== 'ready') return null;
-    return { ...access, bindingFingerprint: this.proof.fingerprint, publicName: agent.name };
+    return { ...access, bindingFingerprint: agent.fingerprint, publicName: agent.name };
   }
 
   async #replace(input) {
@@ -164,11 +168,11 @@ export class FederatedAgentUtility {
     // Install membership fences before the asynchronous local credential probe.
     this.host.authorityChanged();
     if (!snapshot.owner) return { sequence: snapshot.sequence };
-    let fingerprint;
-    try { fingerprint = await this.bindingIdentity('codex', this.application.worker.options.localAgentDeps); }
-    catch { /* A missing local credential source leaves execution paused. */ }
+    const deps = this.application.worker.options.localAgentDeps;
+    const [codex, pi] = await Promise.allSettled([this.bindingIdentity('codex', deps), this.piBindings(deps)]);
     if (this.snapshot === snapshot) {
-      this.proof = token(fingerprint) ? { fingerprint, validUntil: snapshot.validUntil } : null;
+      this.proof = { codex: codex.status === 'fulfilled' && token(codex.value) ? codex.value : null,
+        pi: pi.status === 'fulfilled' ? pi.value : new Map(), validUntil: snapshot.validUntil };
       this.host.authorityChanged();
       this.#flushRejectedCalls();
     }
@@ -278,16 +282,26 @@ export class FederatedAgentUtility {
       .flatMap(({ device, directory }) => directory.cards.map(card => ({ device, card })));
   }
 
+  #matchesDeviceRequest(owner, scope, channel, record) {
+    const access = record?.scope;
+    return access?.ownerMxid === owner.ownerMxid && access.roomId === scope.roomId && access.callerMxid === scope.peerMxid &&
+      access.callerIdentityKey === channel.peerIdentityKey && access.membershipGeneration === channel.membershipGeneration &&
+      access.channelGeneration === channelEpoch(owner, channel);
+  }
+
+  #deviceRequests(owner, scope, channel) {
+    return this.store.list('agent_call_request').filter(record => this.#matchesDeviceRequest(owner, scope, channel, record))
+      .slice(0, 100).map(record => requestView(this.host.permissions.getRequest(record.id)));
+  }
+
   #deviceView(owner, scope) {
     const { channel, scopeKey } = this.#deviceScope(owner, scope);
-    const requests = this.store.list('agent_call_request').filter(record => record.scope.ownerMxid === owner.ownerMxid && record.scope.roomId === scope.roomId &&
-      record.scope.callerMxid === scope.peerMxid && record.scope.callerIdentityKey === channel.peerIdentityKey &&
-      record.scope.membershipGeneration === channel.membershipGeneration && record.scope.channelGeneration === channelEpoch(owner, channel))
-      .slice(0, 100).map(record => requestView(this.host.permissions.getRequest(record.id)));
+    const requests = this.#deviceRequests(owner, scope, channel);
     const grantIds = [...new Set(requests.flatMap(request => request.grantId ? [request.grantId] : []))];
     const grants = grantIds.map(id => grantView(this.host.permissions.getGrant(id))).filter(grant => grant.status === 'active');
     const cards = this.#deviceCards(channel, scopeKey).map(({ card }) => card);
-    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), requests, grants,
+    const artifacts = this.host.artifactDrafts?.list(key => this.#matchesDeviceRequest(owner, scope, channel, this.store.get('agent_call_request', key))) ?? [];
+    return { ready: true, cards, candidates: this.directory.candidates(), shared: this.directory.view(scope), requests, grants, artifacts,
       outgoing: this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey).slice(0, 100).map(call => outgoingView(call, this.clock())).reverse() };
   }
 
@@ -348,6 +362,14 @@ export class FederatedAgentUtility {
     if (action === 'device-view') return this.#deviceView(owner, command.scope);
     if (action === 'prepare-device-call') return this.#prepareCall(owner, command.scope, command.input);
     if (action === 'device-call-sent') return this.#markCallSent(owner, command.scope, command.requestId);
+    if (action === 'device-artifact-review') {
+      const { channel } = this.#deviceScope(owner, command.scope);
+      if (!this.host.artifactDrafts) throw changed();
+      const draft = this.host.artifactDrafts.decide(command.draftId, command, key =>
+        this.#matchesDeviceRequest(owner, command.scope, channel, this.store.get('agent_call_request', key)));
+      this.host.options.onChange?.({});
+      return draft;
+    }
     if (action === 'apply-invitation-directory') {
       const { channel } = this.#deviceScope(owner, command.scope);
       if (channel.channelGeneration !== command.receiptId) throw changed();

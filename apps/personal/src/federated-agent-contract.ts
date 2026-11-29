@@ -35,10 +35,15 @@ export type FederatedOutgoingCall = {
   id: string; publicationId: string; agentName: string; purpose: string; createdAt: number;
   sentAt: number | null; state: AgentCallState | null; result?: string;
 };
+export type FederatedArtifactDraft = {
+  id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;
+  files: { path: string; text?: string }[]; artifactId?: string;
+};
 export type FederatedRoomAgents = {
   ready: boolean; cards: FederatedAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
+  artifacts: FederatedArtifactDraft[];
   proposedShare?: FederatedAgentSelection[];
 };
 

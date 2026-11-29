@@ -2,8 +2,10 @@ import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { AgentCallPermissions } from './agent-call-permissions.mjs';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
+import { piGuestBindings } from './pi-isolation.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
 import { createPlayExecutor } from './play-executor.mjs';
+import { FederatedAgentArtifacts } from './federated-agent-artifacts.mjs';
 import { APIError, digest, now } from './store.mjs';
 
 const jobs = 'federated_call_job';
@@ -37,16 +39,18 @@ export class FederatedAgentHost {
     this.worker = worker;
     this.options = options;
     this.stop = new AbortController();
+    this.artifactDrafts = options.artifacts ? new FederatedAgentArtifacts(store, options.artifacts) : null;
     this.permissions = new AgentCallPermissions(store, { clock: options.clock, resolveAccess: input => this.#access(input) });
     this.executor = options.execute ? null : createPlayExecutor(store, {
       deps: options.localAgentDeps, folder: 'federated-call-work', directoryPattern: /^callrun_[A-Za-z0-9_-]+$/,
       protectedDirectories: new Set(store.list('thread').filter(thread => thread.federatedAgentScope)
         .flatMap(thread => thread.runs.filter(unresolvedCall).map(run => run.federatedCallId))),
       authorize: job => this.#assertJob(job.id, 'tool'),
+      ...(this.artifactDrafts ? { draftArtifact: (job, args) => this.artifactDrafts.propose(this.#assertJob(job.id, 'tool'), args) } : {}),
       execute: params => {
         const job = this.store.require(jobs, basename(params.workspace));
         return executeLocalAgent({ ...params, beforeDispatch: async () => {
-          if (await agentBindingIdentity('codex', this.options.localAgentDeps) !== job.binding.fingerprint) throw accessChanged();
+          if (await this.#bindingProof(job) !== job.binding.fingerprint) throw accessChanged();
           this.#beforeDispatch(job);
         },
         assertDeviceAccess: () => this.#assertJob(job.id, 'dispatch'), onProcess: ({ pid }) => {
@@ -67,7 +71,7 @@ export class FederatedAgentHost {
   #contact(agentId) {
     const contact = this.store.get('contact', agentId);
     if (!contact || contact.kind !== 'agent' || contact.added === false || contact.systemRole || contact.externalGuest
-      || contact.binding?.type !== 'local' || contact.binding.localAgentId !== 'codex') throw accessChanged();
+      || contact.binding?.type !== 'local' || !['codex', 'pi'].includes(contact.binding.localAgentId)) throw accessChanged();
     return contact;
   }
 
@@ -75,9 +79,17 @@ export class FederatedAgentHost {
     const contact = this.#contact(record.scope.agentId);
     if (!this.executor) return { contactId: contact.id };
     const current = this.options.messenger.publicContact(contact);
-    if (current.availability !== 'ready' || current.profile?.guestCompatible === false || current.execution?.provider !== 'openai'
+    const backend = contact.binding.localAgentId;
+    if (current.availability !== 'ready' || current.profile?.guestCompatible === false || current.execution?.agentId !== backend ||
+      !current.execution.provider || (backend === 'codex' && current.execution.provider !== 'openai')
       || current.execution.runtime?.protocol === 'acp' || typeof access?.bindingFingerprint !== 'string' || !access.bindingFingerprint) throw accessChanged();
     return { contactId: contact.id, fingerprint: access.bindingFingerprint, execution: current.execution };
+  }
+
+  #bindingProof(job) {
+    const execution = job.binding.execution;
+    if (execution.agentId === 'pi') return piGuestBindings(this.options.localAgentDeps).then(bindings => bindings.get(execution.provider));
+    return agentBindingIdentity('codex', this.options.localAgentDeps);
   }
 
   #assertJob(jobId, phase) {
@@ -95,7 +107,7 @@ export class FederatedAgentHost {
   #beforeDispatch(job) {
     this.store.transaction(() => {
       this.#assertJob(job.id, 'dispatch');
-      this.store.assertExecutorReady('codex');
+      this.store.assertExecutorReady(job.binding.execution?.agentId || this.#contact(job.binding.contactId).binding.localAgentId);
       if (this.store.get(attempts, job.id)) throw new APIError(409, 'agent_call_already_dispatched', '原调用已记录派发尝试，需核查原运行');
       this.store.put(attempts, { id: job.id, threadId: job.threadId, runId: job.runId, attemptedAt: now() });
     });
@@ -203,6 +215,7 @@ export class FederatedAgentHost {
     const access = this.#access({ caller: record.caller, request, scope, phase: 'begin' });
     if (!access) throw accessChanged();
     const binding = this.#binding(record, access);
+    const backend = binding.execution?.agentId || this.#contact(binding.contactId).binding.localAgentId;
     const sources = this.#sources(request, access);
     const threadId = `thr_federated_${record.scopeId}`;
     const thread = this.store.get('thread', threadId) || { id: threadId, purpose: 'device_request', kind: 'direct',
@@ -210,7 +223,7 @@ export class FederatedAgentHost {
       messages: [], runs: [], artifacts: [], decisions: [], events: [], memoryIds: [] };
     if (thread.federatedAgentScope !== record.scopeId || thread.purpose !== 'device_request') throw accessChanged();
     const run = this.store.appendRun(thread, { text: request.purpose, mode: 'codex', contactId: binding.contactId,
-      localAgentId: 'codex', executionSnapshot: binding.execution, memoryIds: [], resourceLinksSnapshot: [] });
+      localAgentId: backend, executionSnapshot: binding.execution, memoryIds: [], resourceLinksSnapshot: [] });
     run.federatedCallId = claim.id;
     this.store.put('thread', thread);
     this.store.put(jobs, { id: claim.id, requestKey: record.id, threadId, runId: run.id, binding, sources,
@@ -235,11 +248,12 @@ export class FederatedAgentHost {
 
   async execute(thread, run, signal) {
     const job = this.#assertJob(run.federatedCallId, 'dispatch');
-    if (job.threadId !== thread.id || job.runId !== run.id || run.localAgentId !== 'codex') throw accessChanged();
+    const backend = job.binding.execution?.agentId || this.#contact(job.binding.contactId).binding.localAgentId;
+    if (job.threadId !== thread.id || job.runId !== run.id || run.localAgentId !== backend) throw accessChanged();
     const request = this.permissions.getRequest(job.requestKey);
     if (thread.federatedAgentScope !== request.scopeId) throw accessChanged();
     if (this.executor) {
-      const identity = await agentBindingIdentity('codex', this.options.localAgentDeps);
+      const identity = await this.#bindingProof(job);
       if (identity !== job.binding.fingerprint) throw accessChanged();
     }
     signal.throwIfAborted();
@@ -248,7 +262,8 @@ export class FederatedAgentHost {
     const beforeTool = () => this.#assertJob(job.id, 'tool');
     let output;
     try {
-      if (this.executor) output = await this.executor.execute(context, signal, { id: job.id, roomId: job.id, backend: 'codex', executionSnapshot: job.binding.execution });
+      if (this.executor) output = await this.executor.execute(context, signal, { id: job.id, roomId: job.id, backend, executionSnapshot: job.binding.execution,
+        bindingFingerprint: job.binding.fingerprint });
       else {
         this.#beforeDispatch(job);
         output = await this.options.execute({ context, signal, beforeTool });

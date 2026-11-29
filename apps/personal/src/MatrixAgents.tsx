@@ -107,6 +107,21 @@ export function MatrixAgents({ roomId, act, bridge }: { roomId: string; act: Mat
         <button type="button" className="friends-text" data-testid="matrix-agent-revoke" disabled={pending}
           onClick={() => void perform({ action: "agent-revoke", roomId, grantId: grant.id, version: grant.version })}>撤销</button>
       </article>)}
+      {view.artifacts.filter(draft => draft.state !== "dismissed").map(draft => <article className="friends-card" key={draft.id} data-testid="matrix-agent-artifact-draft">
+        <strong>{draft.title}</strong>
+        {draft.state === "saved" ? <small>已保存到 Libraries</small> : <>
+          <small>审核要保存的文档与代码</small>
+          {draft.files.map(file => <details key={file.path} data-testid="matrix-agent-artifact-file">
+            <summary>{file.path}</summary><pre className="matrix-agent-text">{file.text}</pre>
+          </details>)}
+          <div className="friends-actions">
+            <button type="button" className="friends-button primary" data-testid="matrix-agent-artifact-save" disabled={pending}
+              onClick={() => void perform({ action: "agent-artifact-review", roomId, draftId: draft.id, version: draft.version, decision: "save" })}>保存到 Libraries</button>
+            <button type="button" className="friends-text" data-testid="matrix-agent-artifact-dismiss" disabled={pending}
+              onClick={() => void perform({ action: "agent-artifact-review", roomId, draftId: draft.id, version: draft.version, decision: "dismiss" })}>忽略</button>
+          </div>
+        </>}
+      </article>)}
       {view.outgoing.map(call => <article className="friends-card" key={call.id} data-testid="matrix-agent-call-result">
         <strong>{call.agentName}</strong><small>{call.state ? statusLabels[call.state] : call.sentAt ? "已发送，等待来源设备" : "发送待确认"}</small>
         <p className="matrix-agent-text">{call.purpose}</p>

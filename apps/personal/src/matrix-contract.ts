@@ -5,7 +5,8 @@ export type MatrixAgentCommand =
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; purpose: string }
   | { action: "agent-decide"; roomId: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration }
-  | { action: "agent-revoke"; roomId: string; grantId: string; version: number };
+  | { action: "agent-revoke"; roomId: string; grantId: string; version: number }
+  | { action: "agent-artifact-review"; roomId: string; draftId: string; version: number; decision: "save" | "dismiss" };
 
 export type MatrixCommand = MatrixAgentCommand
   | { action: "status" | "logout" }

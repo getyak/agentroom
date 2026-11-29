@@ -18,6 +18,8 @@ homeserver 允许直接注册或提供单步骤 `m.login.dummy` 时，可以在�
 
 已核验好友的 Agent 名片、调用和回执通过 `com.agentstudio.agent.call.v1` 的 Olm 设备消息传输。发起端核对公布名片的来源设备，来源端只向原发起设备交付回执，并复核该设备的当前信任和密钥。客户端根据持久申请标识重投，由来源端识别重复调用。服务器确认表示接受投递，调用状态和结果由随后收到的来源回执确认。名片只包含已选的 Agent 与技能名称。 [联邦 IM 设计](superpowers/specs/2026-11-29-federated-im-design.md)
 
+已登记的 Codex 和 Pi 可以成为联邦调用的来源。Pi 访客运行使用匹配的固定配置和临时私有目录，并在派发前核对所选模型的实际 API 与端点。来源 Agent 可用 `library_propose_artifact` 提交同一轮调用产生的文档和源码草稿，所有者在好友会话审核精确文件后，作品进入其 Libraries。
+
 ## 旧 Matrix 模式
 
 - Namespace: `com.agentstudio.*`.
