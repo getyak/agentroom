@@ -23,6 +23,7 @@ esac
 case "$client" in /*) ;; *) exit 2 ;; esac
 case "$0" in /*) ;; *) exit 2 ;; esac
 test -x "$client"
+if [ "$(launchctl managername)" = Aqua ]; then exec "$client"; fi
 stage=$(mktemp -d "$(dirname "$client")/gui-stage.XXXXXXXX")
 domain=gui/$(id -u)
 job=local.agentroom.federated-eval.${stage##*.}
