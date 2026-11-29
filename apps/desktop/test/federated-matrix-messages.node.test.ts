@@ -22,10 +22,24 @@ function fixture() {
 
 test("an acknowledged send uses its existing sync echo", async () => {
   const { client, room } = fixture();
-  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([encryptedEvent("$confirmed")]);
+  const confirmed = encryptedEvent("$confirmed");
+  confirmed.makeReplaced(new MatrixEvent({ event_id: "$edit", sender: own, type: EventType.RoomMessage,
+    content: { "m.new_content": { msgtype: MsgType.Text, body: "edited by the sender" } } }));
+  assert.equal(confirmed.getContent().body, "edited by the sender");
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([confirmed]);
   const send = vi.spyOn(client, "sendMessage");
   await sendMatrixText(client, room, text, transactionId);
   await assert.rejects(sendMatrixText(client, room, "other text", transactionId), /发送标识/);
+  assert.equal(send.mock.calls.length, 0);
+});
+
+test("an undecryptable prior record leaves the retry unresolved without sending new content", async () => {
+  const { client, room } = fixture();
+  const opaque = new MatrixEvent({ event_id: "$confirmed", sender: own, room_id: roomId, type: EventType.RoomMessageEncrypted,
+    content: { ciphertext: "fixture" }, unsigned: { transaction_id: transactionId } });
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([opaque]);
+  const send = vi.spyOn(client, "sendMessage");
+  await assert.rejects(sendMatrixText(client, room, text, transactionId), /等待原消息解密/);
   assert.equal(send.mock.calls.length, 0);
 });
 

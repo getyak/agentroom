@@ -119,6 +119,8 @@ async function restore(session: MatrixSessionRecord) {
   const next = createClient({
     logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
     deviceId: session.deviceId, accessToken: session.accessToken, verificationMethods: ["m.sas.v1"],
+    // Bound a stalled request before the desktop IPC times out. Sync sets its own long-poll deadline.
+    localTimeoutMs: 32_000,
     fetchFn: serverFetch(session.homeserver),
   });
   try {

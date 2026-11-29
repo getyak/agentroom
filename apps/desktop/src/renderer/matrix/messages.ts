@@ -20,8 +20,12 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
   const existing = room.getEventForTxnId(transactionId) ?? room.getLiveTimeline().getEvents().find(event =>
     event.getSender() === client.getUserId() && event.getUnsigned().transaction_id === transactionId &&
     event.getWireType() === EventType.RoomMessageEncrypted);
-  if (existing && !existing.isDecryptionFailure() && existing.getType() !== EventType.RoomMessageEncrypted) {
-    const content = existing.getContent();
+  if (existing) {
+    if (existing.isRedacted()) throw new Error("原消息已撤回");
+    if (existing.isDecryptionFailure() || existing.getType() === EventType.RoomMessageEncrypted) {
+      throw new Error("已有发送记录，等待原消息解密后可以确认");
+    }
+    const content = existing.getOriginalContent();
     if (existing.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || content.body !== text) throw conflict();
   }
   if (existing && (existing.status === null || existing.status === EventStatus.SENT)) return;
