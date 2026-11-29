@@ -307,7 +307,7 @@ test('switching through an unavailable runtime permanently supersedes the old pu
   assert.equal(f.executed.length, 0);
 });
 
-test('a timed-out receipt cannot block a newer withdrawal after a transport outage', async t => {
+test('a timed-out receipt cannot block a newer expiration after a transport outage', async t => {
   const f = await fixture(t);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   const card = await f.publish();
@@ -321,11 +321,10 @@ test('a timed-out receipt cannot block a newer withdrawal after a transport outa
     await f.application.federatedAgentHost.flush();
     assert.equal(f.sent.length, 0);
     f.advance(25 * 3_600_000);
-    f.changeProof('new-source-binding');
     f.blockDelivery(false);
     await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
     await f.application.federatedAgentHost.flush();
-    assert(f.sent.some(packet => packet.event.requestId === requestId && packet.event.state === 'revoked' && packet.event.reason === 'scope-changed'));
+    assert(f.sent.some(packet => packet.event.requestId === requestId && packet.event.state === 'expired' && packet.event.result === undefined));
     assert(f.application.store.list('federated_call_receipt').some(receipt => receipt.requestKey === request.id && receipt.delivery === 'expired'));
     assert.equal(f.executed.length, 0);
   } finally { f.application.worker.kick = kick; }

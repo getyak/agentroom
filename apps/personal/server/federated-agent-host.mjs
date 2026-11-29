@@ -13,6 +13,7 @@ const receipts = 'federated_call_receipt';
 const requestOrigins = 'federated_call_origin';
 const attempts = 'federated_call_attempt';
 const requests = 'agent_call_request';
+const receiptLifetime = 86_400_000;
 const accessChanged = () => new APIError(403, 'agent_call_access_changed', '这次联邦调用的身份、权限或执行绑定已变化');
 const versionConflict = () => new APIError(409, 'version_conflict', '联邦调用状态已更新，请刷新后重试');
 const stopUnconfirmed = () => new APIError(409, 'agent_call_stop_unconfirmed', '原执行的停止尚未核实，已保留原记录与运行目录');
@@ -95,7 +96,7 @@ export class FederatedAgentHost {
   #assertJob(jobId, phase) {
     if (this.stop.signal.aborted || this.suspended) throw accessChanged();
     const job = this.store.require(jobs, jobId);
-    const run = this.permissions.assertRunAccess(job.requestKey, phase);
+    const run = this.permissions.assertRunAccess(job.requestKey, phase, { undispatched: !this.store.get(attempts, jobId) });
     if (run.id !== jobId) throw accessChanged();
     const record = this.permissions.getRequest(job.requestKey);
     const access = this.#access({ caller: record.caller, request: record.request, scope: record.scope, phase });
@@ -114,12 +115,12 @@ export class FederatedAgentHost {
     });
   }
 
-  #receipt(record, retryId) {
+  #receipt(record, retryId, createdAt = (this.options.clock ?? Date.now)()) {
     const original = receiptKey(record.id, record.version);
     const key = retryId ? digest(JSON.stringify([original, retryId])) : original;
     if (!this.store.get(receipts, key)) this.store.put(receipts, { id: key, requestKey: record.id, state: record.state, version: record.version,
       ...(record.reason ? { reason: record.reason } : {}),
-      createdAt: (this.options.clock ?? Date.now)(), delivery: 'queued' });
+      createdAt, delivery: 'queued' });
   }
 
   receive(identity, input, { eventRoomId, eventTimestamp, recipientDevice, transportId, verifiedChannelGeneration } = {}) {
@@ -302,7 +303,7 @@ export class FederatedAgentHost {
     const job = run?.federatedCallId && this.store.get(jobs, run.federatedCallId);
     if (!job || job.threadId !== threadId || job.runId !== runId || !terminal.includes(run.status) || job.observedState === run.status) return;
     this.store.transaction(() => {
-      const record = this.permissions.finish(job.requestKey, { runId: job.id,
+      const record = this.permissions.finish(job.requestKey, { runId: job.id, undispatched: !this.store.get(attempts, job.id),
         state: run.status === 'completed' ? 'succeeded' : run.status === 'unknown' ? 'unknown' : 'failed' });
       this.#receipt(record);
       this.store.put(jobs, { ...job, observedState: run.status });
@@ -312,7 +313,13 @@ export class FederatedAgentHost {
 
   authorityChanged() {
     if (this.stop.signal.aborted || this.suspended) return;
+    const time = (this.options.clock ?? Date.now)();
     for (const stored of this.store.list(requests)) {
+      if (stored.state === 'expired') {
+        // A status read can persist expiration before the next reconciliation.
+        const expiredAt = Date.parse(stored.updatedAt);
+        if (time - expiredAt <= receiptLifetime) this.#receipt(stored, undefined, expiredAt);
+      }
       if (!stored.grantId && !['pending', 'allowed', 'running', 'unknown'].includes(stored.state)) continue;
       this.store.transaction(() => {
         const current = this.permissions.reconcileAccess(stored.id);
@@ -400,7 +407,7 @@ export class FederatedAgentHost {
       if (row.delivery !== 'queued' || failed.has(row.requestKey)) continue;
       const record = this.permissions.getRequest(row.requestKey);
       const createdAt = row.createdAt ?? Date.parse(record.updatedAt);
-      if ((this.options.clock ?? Date.now)() - createdAt > 86_400_000) {
+      if ((this.options.clock ?? Date.now)() - createdAt > receiptLifetime) {
         this.store.put(receipts, { ...row, delivery: 'expired' });
         continue;
       }

@@ -22,6 +22,8 @@ const badRequest = () => new APIError(400, 'invalid_agent_call', '调用请求�
 const accessChanged = () => new APIError(403, 'agent_call_access_changed', '调用身份或当前授权范围已变化，来源未放行');
 const versionConflict = () => new APIError(409, 'version_conflict', '许可状态已更新，请查看最新记录');
 const concurrencyLimit = () => new APIError(409, 'agent_call_concurrency_limit', '许可中的并发调用已满');
+const grantExpired = (grant, time) => Boolean(grant?.expiresAt && Date.parse(grant.expiresAt) <= time);
+const requestExpired = (request, time) => Date.parse(request.expiresAt) <= time;
 
 function normalizedRequest(input) {
   if (!input || Object.keys(input).some(key => !requestFields.has(key)) || input.version !== 1
@@ -141,8 +143,8 @@ export class AgentCallPermissions {
     if (!activeRequestStates.includes(record.state)) return record;
     const grant = record.grantId ? this.store.require(grants, record.grantId) : null;
     if (grant?.revokedAt) return this.#updateRequest(record, time, { state: 'revoked', ...(grant.revocationReason ? { reason: grant.revocationReason } : {}) });
-    if (['pending', 'allowed'].includes(record.state) && (Date.parse(record.expiresAt) <= time
-      || (grant?.expiresAt && Date.parse(grant.expiresAt) <= time))) return this.#updateRequest(record, time, { state: 'expired' });
+    if (['pending', 'allowed'].includes(record.state) && (requestExpired(record, time)
+      || grantExpired(grant, time))) return this.#updateRequest(record, time, { state: 'expired' });
     return record;
   }
 
@@ -254,15 +256,19 @@ export class AgentCallPermissions {
     });
   }
 
-  assertRunAccess(requestKey, phase = 'dispatch') {
+  assertRunAccess(requestKey, phase = 'dispatch', { undispatched = false } = {}) {
     if (!['dispatch', 'tool', 'publish'].includes(phase)) throw badRequest();
     return this.store.transaction(() => {
       const record = this.store.require(requests, requestKey);
       if (!record.runId) throw accessChanged();
       const run = this.store.require(runs, record.runId);
       const grant = this.store.require(grants, run.grantId);
+      const time = this.clock();
       if (grant.revokedAt) throw new APIError(403, 'agent_call_revoked', '这次调用的许可已撤销');
-      if (grant.expiresAt && Date.parse(grant.expiresAt) <= this.clock()) {
+      if (phase === 'dispatch' && undispatched && requestExpired(record, time)) {
+        throw new APIError(403, 'agent_call_expired', '这次调用在启动前已过期');
+      }
+      if (grantExpired(grant, time)) {
         throw new APIError(403, 'agent_call_expired', '这次调用的许可已过期');
       }
       const access = this.#currentAccess(record, phase);
@@ -272,7 +278,7 @@ export class AgentCallPermissions {
     });
   }
 
-  finish(requestKey, { runId, state, externalTaskId }) {
+  finish(requestKey, { runId, state, externalTaskId, undispatched = false }) {
     if (!['running', 'unknown', ...terminalRunStates].includes(state)
       || (externalTaskId !== undefined && !text(externalTaskId, 512))) throw badRequest();
     return this.store.transaction(() => {
@@ -286,11 +292,13 @@ export class AgentCallPermissions {
       if (state === run.state && taskId === run.externalTaskId) return record;
       if (terminalRunStates.includes(run.state) || (state === 'running' && run.state !== 'running')) throw conflict();
       this.store.put(runs, { ...run, state, externalTaskId: taskId, updatedAt: iso(time) });
+      let requestState = record.state === 'revoked' ? 'revoked' : state;
       if (terminalRunStates.includes(state)) {
         const grant = this.store.require(grants, run.grantId);
         this.store.put(grants, { ...grant, activeRunIds: grant.activeRunIds.filter(id => id !== runId) });
+        if (requestState === 'failed' && undispatched && (requestExpired(record, time) || grantExpired(grant, time))) requestState = 'expired';
       }
-      return this.#updateRequest(record, time, { state: record.state === 'revoked' ? 'revoked' : state });
+      return this.#updateRequest(record, time, { state: requestState });
     });
   }
 

@@ -221,6 +221,82 @@ test('a crash before any dispatch attempt restores the original queue entry exac
   assert.equal(f.steps.length, 1);
 });
 
+test('a recovered job misses its request deadline before dispatch even under a reusable grant', async t => {
+  let paused = false;
+  const f = await fixture(t, { resolveAccess: (_input, access) => {
+    if (paused) throw new APIError(503, 'agent_call_authority_paused', 'source offline');
+    return access;
+  } });
+  const approved = f.allow(f.receive('queued-before-outage'), { duration: 'week', maxUses: 4, maxConcurrent: 1, maxCostUnits: 4 });
+  paused = true;
+  await f.settle();
+  assert.equal(f.store.list('thread')[0].runs[0].status, 'queued');
+  await f.reopen();
+  f.advance(day + 1);
+  f.host.authorityChanged();
+  await f.settle();
+  paused = false;
+  f.host.authorityChanged();
+  await f.settle();
+  assert.equal(f.host.permissions.getRequest(approved.id).state, 'expired');
+  assert.deepEqual(f.store.list('federated_call_attempt'), []);
+  assert.equal(f.steps.length, 0);
+  assert.ok(f.receipts.some(payload => payload.event.state === 'expired' && !Object.hasOwn(payload.event, 'result')));
+
+  const next = f.receive('fresh-after-recovery');
+  await f.settle();
+  assert.equal(next.grantId, approved.grantId);
+  assert.equal(f.host.permissions.getRequest(next.id).state, 'succeeded');
+  assert.equal(f.steps.length, 1);
+});
+
+test('the dispatch deadline does not interrupt an attempted run with an active grant', async t => {
+  const started = Promise.withResolvers();
+  const response = Promise.withResolvers();
+  const f = await fixture(t, { execute: () => {
+    started.resolve();
+    return response.promise;
+  } });
+  try {
+    const approved = f.allow(f.receive(), { duration: 'week', maxUses: 4, maxConcurrent: 1, maxCostUnits: 4 });
+    await started.promise;
+    assert.equal(f.store.list('federated_call_attempt').length, 1);
+    f.advance(day + 1);
+    f.host.authorityChanged();
+    response.resolve({ markdown: 'Completed after the dispatch deadline' });
+    await f.settle();
+    assert.equal(f.host.permissions.getRequest(approved.id).state, 'succeeded');
+    assert.equal(f.steps.length, 1);
+  } finally {
+    response.resolve({ markdown: 'Completed' });
+  }
+});
+
+test('a pending request expired by an owner status read recovers its receipt after reconnect', async t => {
+  let online = true;
+  const f = await fixture(t, { publish: () => {
+    if (!online) throw new Error('transport offline');
+  } });
+  const pending = f.receive();
+  await f.settle();
+  online = false;
+  f.advance(day + 1);
+  const expired = f.host.permissions.getRequest(pending.id);
+  assert.equal(expired.state, 'expired');
+  assert.equal(f.store.list('federated_call_receipt').length, 1);
+  f.host.authorityChanged();
+  await f.settle();
+  assert.equal(f.store.list('federated_call_receipt').find(row => row.state === 'expired').delivery, 'queued');
+  online = true;
+  f.host.authorityChanged();
+  await f.settle();
+  const expirationReceipts = f.store.list('federated_call_receipt').filter(row => row.state === 'expired');
+  assert.equal(expirationReceipts.length, 1);
+  assert.equal(expirationReceipts[0].createdAt, Date.parse(expired.updatedAt));
+  assert.equal(expirationReceipts[0].delivery, 'sent');
+  assert.ok(f.receipts.some(payload => payload.event.state === 'expired' && !Object.hasOwn(payload.event, 'result')));
+});
+
 test('owner acknowledgment releases an unknown run only after the original recorded PID is absent', async t => {
   const child = spawn(process.execPath, ['-e', ''], { stdio: 'ignore' });
   await once(child, 'close');
