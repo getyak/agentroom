@@ -4,7 +4,7 @@ export type GroupArtifactAction = { action: 'create' | 'edit' | 'act'; clientId:
 export type GroupSnapshot = { id: string; threadId: string; title: string; brief: string; hostName: string; expiresAt: string; closed: boolean; version: number; remainingTurns: number;
   uncertainRuns?: { id: string; status: string }[]; migrationWarnings?: { id: string; text: string }[];
   legacyJobs?: { id: string; roomId: string; status: string }[];
-  share: { id: string; state: 'draft' | 'published'; version: number; maxGuests: number; maxTurns: number; agents: { contactId: string; persona: string }[] } | null;
+  share: { id: string; state: 'draft' | 'published'; version: number; invitationVersion?: number; maxGuests: number; maxTurns: number; agents: { contactId: string; persona: string }[] } | null;
   roster: (Omit<Contact, 'presence' | 'execution'> & { membership: string; presence: string; execution: string | null })[];
   contacts: Contact[]; me: { id: string }; thread: Thread; artifacts: GroupArtifact[] };
 export type GroupRules = { id: string; version: number; createGroups: boolean; externalInvites: 'review' | 'auto_new_group' | 'disabled'; maxGroupsPerRequest: number };

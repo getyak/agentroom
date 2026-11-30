@@ -6,6 +6,7 @@ import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type Mat
 import { Avatar } from "./ContactAvatar";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
+import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { MatrixChatComposer } from "./MatrixChatComposer";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
@@ -471,7 +472,7 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpe
       {agent && <div className="matrix-chat-agent-byline">
         <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
       </div>}
-      <p className="matrix-chat-bubble" dir="auto">{message.text ?? "正在等待解密密钥"}</p>
+      <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : <GroupInvitationMessage text={message.text} />}</p>
       {mine && !agent && failedAgent && <small className="matrix-chat-agent-failure" data-testid="matrix-own-agent-failure">{failedAgent} 未回复</small>}
     </div>
   </article>;

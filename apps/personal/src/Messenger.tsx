@@ -29,6 +29,7 @@ import { ConversationTimeline } from "./ConversationTimeline";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
+import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { Friends, type FriendsState } from "./Friends";
 import { isEstablishedMatrixContact, MatrixAgentRow, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
@@ -178,6 +179,7 @@ function Messenger() {
   const [approvalAgentId, setApprovalAgentId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [groupEditor, setGroupEditor] = useState<Thread | "new" | null>(null);
+  const [groupInviteFriend, setGroupInviteFriend] = useState<GroupInviteFriend>();
   const [reading, setReading] = useState<Artifact | null>(null), [source, setSource] = useState<Attachment | null>(null);
   const [sending, setSending] = useState(false), [busy, setBusy] = useState("");
   const sendingRef = useRef(false), syncing = useRef(0), threadFetch = useRef(0), mounted = useRef(true);
@@ -547,6 +549,32 @@ function Messenger() {
     (filter !== "group" || room.kind === "group") && (filter !== "human" || room.kind === "contact") && room.encrypted &&
     room.membership === "join" && (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId)) && matches(`${matrixRoomName(room)} ${room.peerMxid || ""}`));
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
+  const inviteFriends: GroupInviteFriend[] = [];
+  if (groupEditor && groupEditor !== "new") {
+    if (friendsState?.profile) {
+      const account = friendsState.profile.code;
+      for (const relationship of friendsState.relationships) {
+        if (relationship.state === "accepted") inviteFriends.push({ kind: "friend", id: relationship.person.code, name: relationship.person.name, account });
+      }
+    }
+    if (matrix.snapshot?.account) {
+      const account = matrix.snapshot.account.mxid;
+      for (const room of matrixContacts) {
+        inviteFriends.push({ kind: "matrix", id: room.peerMxid, name: matrixRoomName(room), account, roomId: room.id });
+      }
+    }
+    inviteFriends.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
+  }
+  const sendGroupFriendInvite = async (friend: GroupInviteFriend, text: string, clientId: string) => {
+    const current = inviteFriends.find(item => item.id === friend.id && item.kind === friend.kind && item.account === friend.account &&
+      (friend.kind === "friend" || item.kind === "matrix" && item.roomId === friend.roomId));
+    if (!current) throw new Error("好友关系或账号已变化，请重新选择。");
+    if (current.kind === "matrix") {
+      await matrix.act({ action: "send", roomId: current.roomId, text, transactionId: clientId, expectedAccount: current.account });
+    } else {
+      await api("/friends", { action: "send", code: current.id, text, clientId, expectedProfileCode: current.account });
+    }
+  };
   const shownMatrixContacts = matrixRooms.filter(isEstablishedMatrixContact);
   const selectedMatrixContact = contactSelection?.kind === "matrix" ? matrixContacts.find(room => room.peerMxid === contactSelection.id) : undefined;
   const activeMatrixRoom = allMatrixRooms.find(room => room.id === matrixRoomId);
@@ -815,7 +843,12 @@ function Messenger() {
     </Modal>}
     {discoveryOpen && <Modal title="发现本机助手" className="im-dialog" onClose={() => setDiscoveryOpen(false)}><HostDiscovery onOpenContact={async id => { const peer = contacts.find(item => item.id === id); if (peer) { await startChat(peer); setDiscoveryOpen(false); } }} onPrepareRoles={() => { setDiscoveryOpen(false); setOnboardingOpen(true); }} onConnect={() => { setDiscoveryOpen(false); setPreferences(true); }} /></Modal>}
     {onboardingOpen && <AgentOnboarding contacts={contacts} onClose={() => setOnboardingOpen(false)} onRefresh={refreshContacts} onAdopted={async () => { await refresh(); }} />}
-    {groupEditor && <GroupEditor thread={groupEditor === "new" ? undefined : groupEditor} contacts={addressBook} onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []} onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}
+    {groupEditor && <GroupEditor thread={groupEditor === "new" ? undefined : groupEditor}
+      latestThread={groupEditor !== "new" && thread?.id === groupEditor.id ? thread : undefined}
+      contacts={groupEditor === "new" ? addressBook : [...addressBook, ...contacts.filter(contact => contact.externalGuest)]}
+      inviteFriends={inviteFriends} onInviteFriend={friend => { setGroupInviteFriend(friend); setPlayOpen(true); }}
+      onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []}
+      onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}
     {shareCard && <Modal title="分享 Agent" className="im-dialog im-agent-dialog im-friends-dialog" onClose={() => setShareCardId(undefined)}>
       <AgentShareControls key={shareCard.id} contact={shareCard} openConfiguration={() => { setShareCardId(undefined); setProfileId(shareCard.id); setContactEditor(shareCard); }} />
     </Modal>}
@@ -829,7 +862,9 @@ function Messenger() {
       onOpenThread={id => { setProfileId(null); setGroupEditor(null); setMeOpen(false); openThread(id); }} />}
     {contactEditor && <ContactEditor contact={contactEditor === "new" ? undefined : contactEditor} initialKind={contactEditorKind} contacts={contacts} onRefresh={refresh} onClose={() => setContactEditor(null)} onSaved={async saved => { setContactEditor(null); await refresh(); if (profileId === saved.id) return; setContactId(saved.id); setScreen("contacts"); setMobileDetail(true); }} />}
     {details && thread && <ConversationDetails thread={thread} connections={data?.connections || []} busy={busy} onClose={() => setDetails(false)} onRead={setReading} onRun={(run, action) => void mutateRun(run, action)} onDecide={(decision, choice) => void decide(decision, choice)} />}
-    {playOpen && thread?.kind === "group" && <GroupCollaboration key={thread.id} contacts={contacts} owner={data?.workspace?.displayName || contacts.find(c => c.id === 'self')?.name || '小熊'} thread={thread} onChanged={refresh} onClose={() => setPlayOpen(false)} />}
+    {playOpen && thread?.kind === "group" && <GroupCollaboration key={thread.id} contacts={contacts} owner={data?.workspace?.displayName || contacts.find(c => c.id === 'self')?.name || '小熊'} thread={thread}
+      inviteFriend={groupEditor !== "new" && groupEditor?.id === thread.id ? groupInviteFriend : undefined}
+      onSendInvite={sendGroupFriendInvite} onChanged={refresh} onClose={() => { setPlayOpen(false); setGroupInviteFriend(undefined); }} />}
     {preferences && data && <Preferences data={data} runs={screen === "chats" && thread?.id === selected ? thread.runs : undefined} onRefresh={refresh} onOpenAgentPicker={setLocalPicker}
       matrixSettings={matrix.enabled && <MatrixConnectionSettings snapshot={matrix.snapshot} act={command => {
         if (command.action === "logout") managedMatrix.pauseAutoConnect();

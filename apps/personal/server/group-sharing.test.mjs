@@ -33,6 +33,20 @@ test('sharing is a permission on an existing group and a draft reveals no contex
   assert.equal((await f.request('/g-api/preview', { invite: token })).status, 403);
   f.publish(); const preview = await f.request('/g-api/preview', { invite: token }); assert.equal(preview.status, 200); assert.equal(preview.body.brief, '公开的周末预算'); assert.ok(!JSON.stringify(preview.body).includes('PRIVATE'));
 });
+test('an invitation can open the existing group for human conversation with no published agents', async t => {
+  const f = await fixture(t);
+  const draft = f.prepare({ agents: [] });
+  assert.deepEqual(draft.share.agents, []);
+  f.publish();
+  const guest = await f.enter();
+  assert.equal(guest.status, 201);
+  assert.ok(!JSON.stringify(guest.body).includes('PRIVATE_'));
+  const receipt = await f.request(`/g-api/${guest.body.id}/actions`, { type: 'message', text: '只有成员发言', clientId: crypto.randomUUID() }, guest.cookie);
+  assert.equal(receipt.status, 200);
+  const thread = f.store.require('thread', f.thread.id);
+  assert.equal(thread.messages.at(-1).text, '只有成员发言');
+  assert.equal(thread.runs.length, 0);
+});
 test('an accepted visitor writes the same canonical thread and worker run with public context only', async t => {
   const f = await fixture(t); f.prepare(); f.publish(); const a = await f.enter();
   assert.equal(a.status, 201); const actor = a.body.me.id; assert.ok(f.store.require('thread', f.thread.id).memberIds.includes(actor)); assert.equal(f.store.require('contact', actor).kind, 'human');

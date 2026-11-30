@@ -55,7 +55,8 @@ export class Playrooms {
   invitation(roomId) {
     const room = this.store.require('play_room', roomId); this.active(room);
     const token = this.store.vault.authorization(room.credential).Authorization.slice(7);
-    return { roomId, token, localUrl: `http://127.0.0.1:${this.server.address()?.port}/g/${room.id}#${token}`, url: this.publicOrigin ? `${this.publicOrigin}/g/${room.id}#${token}` : null };
+    return { roomId, token, invitationVersion: room.credential.credentialVersion,
+      localUrl: `http://127.0.0.1:${this.server.address()?.port}/g/${room.id}#${token}`, url: this.publicOrigin ? `${this.publicOrigin}/g/${room.id}#${token}` : null };
   }
   project(room, actorId) {
     const participants = room.participants.filter(p => !p.removedAt).map(({ id, name, isOwner }) => ({ id, name, isOwner: Boolean(isOwner) }));

@@ -47,7 +47,7 @@ export class GroupSharing extends Playrooms {
   prepare(threadId, body, inTransaction = false) {
     groupFields(body, ['clientId', 'brief', 'hostName', 'agents', 'maxGuests', 'maxTurns', 'ttlHours', 'template']);
     const thread = this.member(threadId, 'self');
-    if (!Array.isArray(body.agents) || !body.agents.length || body.agents.length > 10) groupError(400, 'agents_required', '请选择公开的 Agent 及其角色说明');
+    if (!Array.isArray(body.agents) || body.agents.length > 10) groupError(400, 'invalid_agents', '最多可公开 10 位 Agent');
     const agents = body.agents.map(item => {
       groupFields(item, ['contactId', 'persona']);
       const contact = this.store.require('contact', item.contactId);
@@ -70,7 +70,7 @@ export class GroupSharing extends Playrooms {
       const credential = { id: roomId, type: 'play-invite', url: `https://agentroom.invalid/${roomId}`, credentialVersion: 1 };
       credential.credentialRef = this.store.vault.create(token, credential);
       const room = { id: roomId, threadId, state: 'draft', title: thread.title, template: body.template || 'project', brief, hostName, agents,
-        agentName: agents.map(a => this.store.require('contact', a.contactId).name).join('、'), backend: agents[0].backend,
+        agentName: agents.map(a => this.store.require('contact', a.contactId).name).join('、'), backend: agents[0]?.backend,
         maxGuests, maxTurns, turns: 0, version: 1, scopeVersion: 1, createdAt: this.stamp(), expiresAt: new Date(this.clock() + ttlHours * 3600000).toISOString(),
         credential, inviteHash: digest(token), participants: [{ id: 'self', name: hostName, isOwner: true, joinedAt: this.stamp() }], artifactGrants: [] };
       this.store.put('play_room', room); return { id: roomId };
@@ -122,7 +122,8 @@ export class GroupSharing extends Playrooms {
     const messages = this.publicMessages(thread, room), runs = thread.runs.filter(r => r.sharedGroup?.id === room.id && (r.sharedPublishedAt || this.canPublishRun(thread, r))).map(r => ({ id: r.id, contactId: r.contactId, contactSnapshot: roster.find(p => p.id === r.contactId), mode: 'codex', messageId: r.messageId, status: r.status, createdAt: r.createdAt, deliveryState: r.deliveryState, ...(['blocked', 'failed', 'unknown'].includes(r.status) ? { error: '这次回复需要主人核查，可以继续整理群作品。' } : {}) }));
     return { id: room.id, threadId: thread.id, title: thread.title, template: room.template, brief: room.brief, hostName: room.hostName, agentName: room.agentName,
       expiresAt: room.expiresAt, closed: Boolean(room.closedAt) || Date.parse(room.expiresAt) <= this.clock(), version: room.version,
-      share: { id: room.id, state: room.state, version: room.version, maxGuests: room.maxGuests, maxTurns: room.maxTurns, agents: room.agents?.map(({ contactId, persona }) => ({ contactId, persona })) },
+      share: { id: room.id, state: room.state, version: room.version, maxGuests: room.maxGuests, maxTurns: room.maxTurns, agents: room.agents?.map(({ contactId, persona }) => ({ contactId, persona })),
+        ...(actorId === 'self' && { invitationVersion: room.credential?.credentialVersion }) },
       ...(actorId === 'self' ? { legacyJobs: this.legacyJobs(thread.id), uncertainRuns: this.uncertainRuns(thread.id), migrationWarnings: this.migrationWarnings(thread.id) } : {}),
       roster, contacts: roster, participants: roster.filter(p => p.kind === 'human').map(p => ({ ...p, isOwner: p.id === 'self' })), me: roster.find(p => p.id === actorId),
       remainingTurns: Math.max(0, room.maxTurns - room.turns),

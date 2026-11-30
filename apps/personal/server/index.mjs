@@ -427,7 +427,8 @@ export async function createPersonalServer(options = {}) {
           if (body.action === 'profile-agent-visibility') invalid('请从本机 Agent 列表更改名片可见性');
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
-                (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision))))) invalid('无效的好友审批请求');
+                (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
+                body.action === 'send'))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
