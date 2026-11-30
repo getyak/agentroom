@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { AtSign, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ChatSendButton } from "./ChatMessage";
@@ -10,8 +10,8 @@ type Draft = { text: string; agent?: Contact; includeHistory?: boolean };
 type Attempt = { text: string; agentId?: string; includeHistory: boolean; transactionId: string };
 const emptyDraft: Draft = { text: "" };
 
-export function MatrixChatComposer({ roomId, isGroup, agents, act, onSent }: {
-  roomId: string; isGroup: boolean; agents?: readonly Contact[]; act: MatrixAction; onSent(snapshot: MatrixSnapshot): void;
+export function MatrixChatComposer({ inputRef: input, roomId, isGroup, agents, act, onSent }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; isGroup: boolean; agents?: readonly Contact[]; act: MatrixAction; onSent(snapshot: MatrixSnapshot): void;
 }) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [sending, setSending] = useState(false);
@@ -20,7 +20,6 @@ export function MatrixChatComposer({ roomId, isGroup, agents, act, onSent }: {
   const [manualPicker, setManualPicker] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
-  const input = useRef<HTMLTextAreaElement>(null);
   const pending = useRef(false);
   const attempt = useRef<Attempt>(undefined);
   const { text, agent } = draft;

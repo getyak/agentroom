@@ -25,29 +25,58 @@ export function Modal({
   children,
   onClose,
   className = "",
+  anchor,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   className?: string;
+  anchor?: HTMLElement;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useLayoutEffect(() => {
     const dialog = ref.current;
-    const previous = document.activeElement as HTMLElement | null;
-    dialog?.showModal();
+    if (!dialog) return;
+    const previous = anchor ?? (document.activeElement as HTMLElement | null);
+    dialog.showModal();
+
+    const place = () => {
+      if (!anchor) return;
+      const viewportInset = 12;
+      const gap = 8;
+      const trigger = anchor.getBoundingClientRect();
+      const { width, height } = dialog.getBoundingClientRect();
+      const below = trigger.bottom + gap;
+      const above = trigger.top - height - gap;
+      const bottom = window.innerHeight - height - viewportInset;
+      const top = below <= bottom || above < viewportInset ? below : above;
+      dialog.style.left = `${Math.max(viewportInset, Math.min(trigger.left, window.innerWidth - width - viewportInset))}px`;
+      dialog.style.top = `${Math.max(viewportInset, Math.min(top, bottom))}px`;
+    };
+
+    let observer: ResizeObserver | undefined;
+    if (anchor) {
+      place();
+      observer = new ResizeObserver(place);
+      observer.observe(anchor);
+      observer.observe(dialog);
+      window.addEventListener("resize", place);
+    }
     return () => {
-      dialog?.close();
+      observer?.disconnect();
+      if (anchor) window.removeEventListener("resize", place);
+      dialog.close();
       previous?.focus({ preventScroll: true });
     };
-  }, []);
+  }, [anchor]);
   return (
     <dialog
       ref={ref}
       data-testid="personal-modal"
       className={`modal ${className}`}
+      data-anchored={anchor ? "" : undefined}
       aria-label={title}
       onCancel={(event) => {
         event.preventDefault();

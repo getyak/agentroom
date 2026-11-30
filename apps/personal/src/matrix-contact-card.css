@@ -1,0 +1,178 @@
+.im-conversation-header .im-chat-identity.matrix-contact-trigger {
+  flex: 0 1 auto;
+  gap: 8px;
+  margin-inline-start: -5px;
+  padding: 3px 7px 3px 5px;
+  border-radius: 10px;
+}
+.matrix-contact-trigger:hover,
+.matrix-message-contact:hover { background: var(--im-hover); }
+
+.matrix-directory-contacts { margin-block: 8px 10px; }
+.matrix-directory-contacts h2 {
+  margin: 0;
+  padding: 4px 9px 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--im-muted);
+}
+.matrix-directory-row > svg { flex: none; }
+.im-contact-list .matrix-directory-row.selected { background: var(--im-blue-soft); box-shadow: none; }
+
+.im-app .im-dialog.modal[data-anchored] {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  max-height: calc(100dvh - 24px);
+}
+.im-app .im-dialog.matrix-contact-popover.modal {
+  width: min(344px, calc(100vw - 24px));
+  height: auto;
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgb(17 34 53 / 20%);
+  overflow: hidden;
+}
+.im-app .im-dialog.matrix-contact-popover::backdrop {
+  background: rgb(20 31 43 / 7%);
+  backdrop-filter: none;
+}
+.im-app .im-dialog.matrix-contact-popover .modal-inner {
+  height: auto;
+  max-height: calc(100dvh - 26px);
+  overflow: hidden;
+}
+.im-app .im-dialog.matrix-contact-popover .modal-header {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-end: 10px;
+  z-index: 1;
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.matrix-contact-popover .modal-header h2 { display: none; }
+.matrix-contact-popover .modal-header .icon-button {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+}
+.matrix-contact-popover .modal-header .icon-button svg { width: 16px; height: 16px; }
+
+.matrix-contact-card {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 15px 16px 8px;
+  color: var(--im-ink);
+  background: var(--im-paper);
+}
+.matrix-contact-popover .matrix-contact-card {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.matrix-contact-card .im-contact-summary { align-items: center; gap: 11px; }
+.matrix-contact-popover .im-contact-summary { padding-inline-end: 27px; }
+.matrix-contact-card .im-contact-summary > .im-avatar { width: 49px; height: 49px; flex: 0 0 49px; }
+.matrix-contact-card .im-contact-summary h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 650;
+  line-height: 1.23;
+  overflow-wrap: anywhere;
+}
+.matrix-contact-card .im-contact-summary p { margin-block: 3px 0; font-size: 12px; }
+
+.matrix-contact-actions { display: grid; gap: 5px; min-width: 0; }
+.matrix-contact-actions > .im-primary {
+  min-height: 35px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+.matrix-contact-agent-link {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 35px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  text-align: start;
+}
+.matrix-contact-agent-link > svg:first-child { color: var(--im-blue); }
+.matrix-contact-agent-link > svg:last-child { color: var(--im-muted); }
+.matrix-contact-agent-link > svg,
+.matrix-contact-settings :is(summary, .matrix-edit-name) > svg { flex: none; }
+.matrix-contact-agent-link > span { flex: 1; min-width: 0; }
+.matrix-contact-agent-link strong { display: block; font-size: 13px; font-weight: 600; }
+.matrix-contact-agent-link small {
+  display: block;
+  margin-block-start: 1px;
+  color: var(--im-muted);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.matrix-contact-settings {
+  --friends-accent: var(--im-outgoing);
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  padding-block-start: 5px;
+  border-top: 1px solid var(--im-line);
+}
+.matrix-contact-settings :is(summary, .matrix-edit-name) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 4px 8px;
+  border-radius: 8px;
+  color: var(--im-muted);
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+}
+.matrix-contact-agent-link:hover,
+.matrix-contact-settings :is(summary, .matrix-edit-name):hover { background: var(--im-hover); color: var(--im-ink); }
+.matrix-contact-settings summary::-webkit-details-marker { display: none; }
+.matrix-contact-settings summary > svg:last-child { margin-inline-start: auto; }
+.matrix-contact-account[open] > summary > svg:last-child { transform: rotate(90deg); }
+.matrix-contact-settings .matrix-contact-account p {
+  margin: 1px 8px 5px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background: var(--im-well);
+  color: var(--im-muted);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.matrix-contact-settings .matrix-name-editor {
+  padding: 7px 8px;
+  border-radius: 8px;
+  background: var(--im-hover);
+}
+.matrix-contact-settings .matrix-name-editor small { opacity: 1; font-size: 11px; }
+.matrix-contact-settings .matrix-name-editor input { background: var(--im-paper); }
+.matrix-contact-settings .matrix-name-editor input:focus-visible { outline-offset: 1px; }
+
+.im-contact-detail.matrix-contact-pane {
+  align-items: flex-start;
+  padding: clamp(12px, 4vw, 32px);
+  background: var(--im-bg);
+}
+.matrix-contact-pane .matrix-contact-card {
+  max-width: 416px;
+  flex: none;
+  border: 1px solid var(--im-line);
+  border-radius: 14px;
+  padding: 18px 18px 9px;
+}
