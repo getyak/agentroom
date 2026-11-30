@@ -23,6 +23,9 @@ let testComposer = process.env.AGENTROOM_EVAL_COMPOSER === '1';
 let testGroupComposer = process.env.AGENTROOM_EVAL_COMPOSER_GROUP === '1';
 const testAgentComposer = process.env.AGENTROOM_EVAL_COMPOSER_AGENT === '1';
 let testQuotes = process.env.AGENTROOM_EVAL_QUOTES === '1';
+const testDrafts = process.env.AGENTROOM_EVAL_DRAFTS === '1';
+const draftOriginal = '回执中断后只发送一次 👍🏽\n确认草稿保留';
+const draftNewer = '下一封消息仍在草稿里 🇨🇳';
 const quoteSeedText = '有两位不同发送者的同文引用样例';
 const quoteReplyText = '这条回复引用另一位发送者的同文消息。';
 let testReactions = process.env.AGENTROOM_EVAL_REACTIONS === '1';
@@ -330,6 +333,49 @@ async function verifyQuoteReceived(page) {
   await page.screenshot({ path: join(artifact, 'quote-received-and-located.png') });
 }
 
+async function verifyDraftRecovery(page, otherChat, peerChat) {
+  const input = page.getByTestId('matrix-composer');
+  const source = page.getByTestId('matrix-message').filter({ hasText: reactionSeed });
+  await input.fill(draftOriginal);
+  await source.hover();
+  await source.getByTestId('matrix-reply').click();
+  const replyTo = await source.getAttribute('data-message-id');
+  await otherChat.click();
+  assert.equal(await page.getByTestId('im-message-input').inputValue(), '');
+  await peerChat.click();
+  assert.equal(await input.inputValue(), draftOriginal, 'Draft survives switching conversations');
+  const quote = page.getByTestId('matrix-composer-quote');
+  assert.equal(await quote.getAttribute('data-reply-to'), replyTo);
+  await page.screenshot({ path: join(artifact, 'draft-room-restored.png') });
+  await page.reload();
+  await peerChat.click();
+  assert.equal(await input.inputValue(), draftOriginal, 'Draft survives renderer restart');
+  assert.equal(await quote.getAttribute('data-reply-to'), replyTo);
+
+  // Reload immediately after normal form submission to interrupt the renderer's receipt.
+  await Promise.all([
+    page.waitForEvent('domcontentloaded'),
+    page.getByTestId('matrix-send').evaluate(button => { button.click(); location.reload(); }),
+  ]);
+  await peerChat.click();
+  const retry = page.getByTestId('matrix-send');
+  await page.getByTestId('matrix-send-recovery').waitFor({ timeout: 10000 });
+  assert.equal(await input.inputValue(), draftOriginal);
+  await input.fill(draftNewer);
+  await page.screenshot({ path: join(artifact, 'draft-send-recovery.png') });
+  await retry.click();
+  await page.getByTestId('matrix-send-recovery').waitFor({ state: 'hidden' });
+  assert.equal(await input.inputValue(), draftNewer, 'A resumed send cannot erase later edits');
+  const sent = page.getByTestId('matrix-message-text').filter({ hasText: '回执中断后只发送一次' });
+  await sent.waitFor();
+  await page.reload();
+  await peerChat.click();
+  await sent.waitFor();
+  assert.equal(await sent.count(), 1);
+  assert.equal(await input.inputValue(), draftNewer);
+  await page.screenshot({ path: join(artifact, 'draft-send-recovered.png') });
+}
+
 async function exercise(stage, { a, b, evaluationId }) {
   const bobDisplayName = testFriendOnboarding ? 'Bob River' : 'bob';
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
@@ -523,6 +569,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       await page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer }).waitFor({ timeout: 65_000 });
     }
     if (testQuotes) await verifyQuoteSend(page);
+    if (testDrafts) await verifyDraftRecovery(page, localRow, friendRow);
     if (testGroupComposer) {
       const panel = await openFriendsPanel(page);
       const invitation = panel.getByTestId('matrix-invitation').filter({ hasText: composerGroupTitle });
@@ -555,6 +602,16 @@ async function exercise(stage, { a, b, evaluationId }) {
       await page.getByTestId('im-main').screenshot({ path: join(artifact, 'private-chat-agent-reply.png') });
     }
     if (testQuotes) await verifyQuoteReceived(page);
+    if (testDrafts) {
+      const received = page.getByTestId('matrix-message-text').filter({ hasText: '回执中断后只发送一次' });
+      await received.waitFor({ timeout: 30000 });
+      assert.equal(await received.count(), 1);
+      assert.equal(await received.textContent(), draftOriginal);
+      const row = page.getByTestId('matrix-message').filter({ has: received });
+      await row.getByTestId('matrix-message-quote').waitFor();
+      assert.equal(await page.getByTestId('matrix-message-text').filter({ hasText: draftNewer }).count(), 0);
+      await page.screenshot({ path: join(artifact, 'draft-send-once-received.png') });
+    }
     if (testGroupComposer) {
       await page.getByTestId('im-nav-chats').click();
       await page.getByTestId('im-list-scroll').getByTestId('matrix-room-row')
