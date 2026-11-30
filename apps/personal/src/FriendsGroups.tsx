@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
-import { ShareField } from "./FriendShare";
+import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl } from "./friend-share-links";
 
 export type FriendPerson = { code: string; name: string };
@@ -148,10 +148,11 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
     await refreshState(); back();
   });
   const agentOwners = new Map(view?.people.map(person => [person.code, person.name]));
+  const linkPreview = origin && view?.agents.find(agent => agent.id === shareLinkAgent && agent.owner === profile.code && agent.access === "source" && agent.canCall);
   return <section className="friends-chat" data-testid="friends-group-chat">
     <header className="friends-row"><button type="button" className="friends-button" disabled={busy} onClick={back} data-testid="friends-group-back"><ArrowLeft size={16} />好友群</button>
-      {showRoom && <div><strong>{linkedAgent ? linkedAgent.name : view.room.title}</strong>
-        {linkedAgent && <small>分享自 {agentOwners.get(linkedAgent.owner)} · {view.room.title}</small>}</div>}</header>
+      {showRoom && <strong>{view.room.title}</strong>}</header>
+    {linkedAgent && <SharedAgentIdentity name={linkedAgent.name} owner={agentOwners.get(linkedAgent.owner)} />}
     {error && <p className="friends-error" role="alert" data-testid="friends-group-error">{error}</p>}
     {requestedAgent && !showRoom && <div data-testid="friends-shared-agent-status">
       {!error && <p className="friends-muted" role="status">{view ? "此 Agent 分享已暂停、撤销，或当前账号未获授权。" : "正在打开共享 Agent…"}</p>}
@@ -173,9 +174,10 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
             {bindings.some(binding => binding.agentId === agent.id) && <button type="button" className="friends-text" disabled={busy} onClick={() => remove(agent.id)}>{bindings.some(binding => binding.agentId === agent.id && binding.pendingRemove) ? "重试撤销" : "停止共享"}</button>}
           </div>
         </div>)}
-        {origin && view.agents.some(agent => agent.id === shareLinkAgent && agent.owner === profile.code && agent.access === "source" && agent.canCall) &&
-          <div className="friends-field">
-            <ShareField label="Agent 分享链接" value={friendShareUrl(origin, { kind: "agent", groupId, agentId: shareLinkAgent })} testId="friends-agent-share-url" onCopied={setCopyNotice} />
+        {origin && linkPreview &&
+          <div className="friends-share-preview">
+            <SharedAgentIdentity name={linkPreview.name} owner={agentOwners.get(linkPreview.owner)} />
+            <ShareField label="Agent 分享链接" value={friendShareUrl(origin, { kind: "agent", groupId, agentId: linkPreview.id })} testId="friends-agent-share-url" onCopied={setCopyNotice} />
             <small>发给刚才授权的好友。他们可用网页版或 AgentRoom Mac 客户端打开。</small>
             {copyNotice && <small role="status">{copyNotice}</small>}
           </div>}
@@ -195,7 +197,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           <button type="button" className="friends-button" disabled={busy} onClick={leave}>确认退出</button></> :
           <button type="button" className="friends-text" onClick={() => setLeaving(true)}>退出该群</button>}</div>
       </details>
-      <div role="log" aria-label="好友群消息" className="friends-messages" ref={timeline} onScroll={e => {
+      <div role="log" aria-label="好友群消息" className={`friends-messages${linkedAgent && !view.messages.length ? " friends-share-empty-chat" : ""}`} ref={timeline} onScroll={e => {
         const list = e.currentTarget; follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
       }}>
         {view.messages.length ? view.messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}

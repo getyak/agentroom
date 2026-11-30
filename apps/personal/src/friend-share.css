@@ -1,0 +1,48 @@
+.friends-share-entry.friends-card { padding: 0; gap: 0; overflow: hidden; }
+.friends-share-entry > :not(.friends-share-hero) { margin-inline: 14px; }
+.friends-share-entry > .friends-actions { margin-block: 14px 8px; }
+.friends-share-entry > .friends-field { margin-block: 12px 14px; padding-top: 10px; border-top: 1px solid var(--friends-border); }
+.friends-share-entry > .friends-copy-notice:empty { display: none; }
+.friends-copy-notice { margin-bottom: 10px; font-size: .79rem; }
+.friends-share-hero, .friends-agent-identity {
+  --friends-mark: #17664f;
+  --friends-mark-surface: #f2fbf6;
+  display: flex; gap: 12px; align-items: center; min-width: 0; padding: 14px;
+  background: linear-gradient(108deg, color-mix(in srgb, var(--friends-mark) 12%, var(--im-paper, white)), var(--im-paper, white));
+}
+.friends-share-hero { min-height: 92px; border-bottom: 1px solid var(--friends-border); }
+.friends-share-hero > div, .friends-agent-identity-copy { min-width: 0; overflow-wrap: anywhere; }
+.friends-share-hero p { display: flex; align-items: baseline; gap: 5px; margin-top: 4px; font-size: .82rem; }
+.friends-share-hero p svg { flex-shrink: 0; align-self: center; color: var(--friends-mark); }
+.friends-share-mark {
+  display: grid; place-items: center; flex: none; width: 48px; height: 48px;
+  border-radius: 13px; border: 1px solid color-mix(in srgb, var(--friends-mark) 23%, transparent);
+  color: var(--friends-mark); background: var(--friends-mark-surface);
+}
+.friends-share-hero .friends-share-mark { width: 52px; height: 52px; }
+.friends-agent-identity { align-items: flex-start; border: 1px solid var(--friends-border); border-radius: 11px; font-size: 14px; }
+.friends-agent-identity-copy > strong { font-size: 17px; line-height: 1.35; }
+.friends-agent-identity-copy > p { margin-top: 7px; font-size: 12px; }
+.friends-share-facts { display: flex; flex-wrap: wrap; gap: 4px 11px; margin-top: 5px; font-size: 12px; }
+.friends-share-facts > span { display: inline-flex; align-items: center; gap: 4px; }
+.friends-share-facts svg { flex-shrink: 0; color: var(--friends-mark); }
+.friends-share-preview { display: grid; gap: 8px; min-width: 0; padding-block: 6px; }
+.friends-messages.friends-share-empty-chat { height: auto; min-height: 48px; }
+.friends-copy-check { animation: friends-copy-in 180ms ease-out; }
+@keyframes friends-copy-in { from { transform: scale(.65); opacity: .5; } to { transform: scale(1); opacity: 1; } }
+@media (prefers-color-scheme: dark) {
+  .im-app .friends-share-hero, .im-app .friends-agent-identity { --friends-mark: #8cceb7; --friends-mark-surface: #203d34; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .friends-copy-check { animation: none; }
+}
+.friends-directory-card > header { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.friends-directory-identity { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.friends-directory-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.friends-panel .friends-directory-facts { display: flex; flex-wrap: wrap; gap: 2px 9px; }
+.friends-directory-facts > span { display: inline-flex; align-items: center; gap: 4px; }
+.friends-directory-facts i { width: 6px; height: 6px; border: 1px solid currentColor; border-radius: 50%; }
+.friends-directory-facts i[data-availability="ready"] { background: #3f9d80; border-color: #3f9d80; }
+.friends-directory-facts i[data-availability="unavailable"] { background: #b58b52; border-color: #b58b52; }
+.friends-directory-skills { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.friends-directory-skills li { min-width: 0; padding: 3px 6px; border-radius: 5px; background: var(--im-well, #edf5f1); font-size: 12px; overflow-wrap: anywhere; }

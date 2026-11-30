@@ -1,14 +1,20 @@
+import { MessageCircle, ShieldCheck } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
 import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedRemoteAgentCard } from "./federated-agent-contract";
+import "./friend-share.css";
 
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
 
 function CardIdentity({ agent, onIdentity }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void }) {
   const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />;
-  return <span className="friends-row">
+  const Capability = agent.capability === "conversation" ? MessageCircle : ShieldCheck;
+  return <span className="friends-directory-identity">
     {onIdentity ? <button className="im-icon" type="button" aria-label={`查看 ${agent.name} 的身份`} data-testid="matrix-agent-identity-open" onClick={onIdentity}>{avatar}</button> : avatar}
-    <span><strong>{agent.name}</strong><small>{capabilityLabel[agent.capability]} · {availabilityLabel[agent.availability]}</small></span>
+    <span><strong>{agent.name}</strong><small className="friends-directory-facts">
+      <span><Capability size={12} aria-hidden="true" />{capabilityLabel[agent.capability]}</span>
+      <span><i data-availability={agent.availability} aria-hidden="true" />{availabilityLabel[agent.availability]}</span>
+    </small></span>
   </span>;
 }
 
@@ -16,11 +22,13 @@ export function FederatedAgentCards({ cards, onCall, onIdentity }: {
   cards: readonly FederatedRemoteAgentCard[]; onCall?(card: FederatedRemoteAgentCard): void; onIdentity?(card: FederatedRemoteAgentCard): void;
 }) {
   return <section className="friends-list" aria-label="好友展示的 Agent" data-testid="federated-agent-cards">
-    {cards.length ? cards.map(card => <article className="friends-card" key={card.targetKey} data-testid="federated-agent-card">
-      <CardIdentity agent={card} onIdentity={onIdentity ? () => onIdentity(card) : undefined} />
-      {card.skills.length > 0 && <small>已公开技能 · {card.skills.join("、")}</small>}
-      {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
-        onClick={() => onCall(card)}>打开对话</button>}
+    {cards.length ? cards.map(card => <article className="friends-card friends-directory-card" key={card.targetKey} data-testid="federated-agent-card">
+      <header>
+        <CardIdentity agent={card} onIdentity={onIdentity ? () => onIdentity(card) : undefined} />
+        {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
+          onClick={() => onCall(card)}><MessageCircle size={14} aria-hidden="true" />打开对话</button>}
+      </header>
+      {card.skills.length > 0 && <ul className="friends-directory-skills" aria-label="已公开技能">{card.skills.map((skill, index) => <li key={index}>{skill}</li>)}</ul>}
     </article>) : <small>这位好友未展示 Agent。</small>}
   </section>;
 }
