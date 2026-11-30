@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { ArrowLeft, ArrowRight, Check, FolderOpen, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { Avatar, groupAvatarMembers } from "./ContactAvatar";
@@ -13,15 +13,15 @@ function UnreadBadge({ count = 0, testId }: { count?: number; testId: string }) 
   return count > 0 ? <span className="im-unread-badge" data-testid={testId} aria-label={`${count} 条未读消息`}>{count > 99 ? "99+" : count}</span> : null;
 }
 
-export function NavigationRail({ screen, owner, ownerContact, pending, unread = 0, onScreen, onProfile, onSettings, onRefresh }: {
+export function NavigationRail({ screen, owner, ownerContact, pending, unread = 0, onScreen, onProfile, onSettings, onRefresh, updateControl }: {
   screen: MessengerScreen; owner: string; ownerContact?: Contact; pending: number; unread?: number;
-  onScreen: (screen: MessengerScreen) => void; onProfile: () => void; onSettings: () => void; onRefresh: () => void;
+  onScreen: (screen: MessengerScreen) => void; onProfile: () => void; onSettings: () => void; onRefresh: () => void; updateControl?: ReactNode;
 }) {
   return <nav className="im-rail" aria-label="主导航" data-testid="im-rail">
     <div className="im-rail-drag" />
     <button className="im-owner" aria-label="我" title={owner || "我"} data-testid="im-profile" onClick={onProfile}><Avatar contact={ownerContact || { id: "self", name: owner || "我", kind: "human", color: "blue" }} /><span className="im-owner-dot" /></button>
     <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" && unread > 0 ? `${label}，${unread} 条未读消息` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />{id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}{id === "approvals" && pending > 0 && <b>{pending}</b>}</span></button>)}</div>
-    <div className="im-rail-bottom"><button className="im-icon" aria-label="刷新联系人和会话" title="刷新联系人和会话" data-testid="im-refresh" onClick={onRefresh}><RefreshCw size={18} /></button><button className="im-icon" aria-label="连接与设置" title="连接与设置" data-testid="im-settings" onClick={onSettings}><Settings2 size={21} strokeWidth={1.7} /></button></div>
+    <div className="im-rail-bottom">{updateControl}<button className="im-icon" aria-label="刷新联系人和会话" title="刷新联系人和会话" data-testid="im-refresh" onClick={onRefresh}><RefreshCw size={18} /></button><button className="im-icon" aria-label="连接与设置" title="连接与设置" data-testid="im-settings" onClick={onSettings}><Settings2 size={21} strokeWidth={1.7} /></button></div>
   </nav>;
 }
 
@@ -30,7 +30,7 @@ export function ListToolbar({ screen, search, filter, pending, inputRef, onSearc
   onSearch: (value: string) => void; onFilter: (value: string) => void; onNew: () => void;
 }) {
   const disclosure = useRef<HTMLDetailsElement>(null);
-  const options = screen === "chats" ? [["all", "全部会话"], ["unread", "未读消息"], ["agent", "Agent"], ["human", "人"], ["group", "群聊"], ["pinned", "已置顶"], ["attention", "待审批"]] : screen === "contacts" ? [["all", "全部联系人"], ["agent", "Agent"], ["human", "人"]] : [["all", `待处理${pending ? ` ${pending}` : ""}`], ["history", "历史"]];
+  const options = screen === "chats" ? [["all", "全部会话"], ["unread", "未读消息"], ["agent", "Agent"], ["human", "人"], ["group", "群聊"], ["pinned", "已置顶"], ["attention", "待审批"]] : screen === "contacts" ? [["all", "全部联系人"], ["agent", "Agent"], ["human", "人"]] : [["all", `待处理${pending ? ` ${pending}` : ""}`], ["people", "好友申请"], ["groups", "群聊与共创"], ["agents", "Agent 授权"], ["operations", "外部操作"], ["outgoing", "已发出"], ["history", "历史"]];
   const activeLabel = options.find(([id]) => id === filter)?.[1];
   useEffect(() => { if (disclosure.current) disclosure.current.open = false; }, [screen]);
   return <div className="im-list-toolbar" data-testid="im-list-toolbar">
@@ -41,7 +41,7 @@ export function ListToolbar({ screen, search, filter, pending, inputRef, onSearc
         <div className="im-filter-options" aria-label="列表筛选" data-testid="im-filter-options">{options.map(([id, label]) => <button key={id} aria-pressed={filter === id} data-testid={`im-filter-${id}`} onClick={() => { onFilter(id!); if (disclosure.current) { disclosure.current.open = false; disclosure.current.querySelector("summary")?.focus(); } }}><span>{label}</span>{filter === id && <Check size={15} />}</button>)}</div>
       </details>}
     </div>
-    {screen !== "library" && <button className="im-new-button" aria-label={screen === "contacts" ? "添加联系人" : "发起聊天"} title={screen === "contacts" ? "添加联系人" : "发起聊天 (⌘N)"} data-testid="im-new" onClick={onNew}><Plus size={21} strokeWidth={1.7} /></button>}
+    {(screen === "chats" || screen === "contacts") && <button className="im-new-button" aria-label={screen === "contacts" ? "添加联系人" : "发起聊天"} title={screen === "contacts" ? "添加联系人" : "发起聊天 (⌘N)"} data-testid="im-new" onClick={onNew}><Plus size={21} strokeWidth={1.7} /></button>}
   </div>;
 }
 

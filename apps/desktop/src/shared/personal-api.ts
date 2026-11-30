@@ -4,11 +4,13 @@ export type { PersonalDesktopBridge as AgentStudioPersonal, DesktopMethod } from
 export type PersonalCommand = DesktopCommand;
 export type PersonalRequest = Parameters<PersonalDesktopBridge["request"]>[0];
 export type PersonalResponse = Awaited<ReturnType<PersonalDesktopBridge["request"]>>;
-export type PersonalChange = { threadId?: string; agentCardInbox?: boolean; agentCardPending?: boolean; previewCheck?: { workId: string; artifactId: string; revisionId: string } };
+export type PersonalChange = { threadId?: string; agentCardInbox?: boolean; friendsAccountChanged?: boolean; agentCardPending?: boolean; previewCheck?: { workId: string; artifactId: string; revisionId: string } };
 export type PersonalSaveResult = Awaited<ReturnType<PersonalDesktopBridge["saveArtifact"]>>;
 
 export const PERSONAL_IPC = {
   info: "agentstudio:personal:info",
+  update: "agentstudio:personal:update",
+  updateChanged: "agentstudio:personal:update-changed",
   request: "agentstudio:personal:request",
   changed: "agentstudio:personal:changed",
   command: "agentstudio:personal:command",

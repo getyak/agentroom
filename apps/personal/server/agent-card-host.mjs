@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
+import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
@@ -89,6 +90,9 @@ export class AgentCardHost {
     const owner = this.ownerKey;
     const sessionRef = this.friends.session?.credentialRef;
     if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号。');
+    const { includeModel, ...card } = input;
+    if (Object.keys(card).some(key => !['action', 'clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient'].includes(key)) ||
+        includeModel !== undefined && typeof includeModel !== 'boolean') throw new APIError(400, 'invalid_input', '请检查分享信息');
     if (typeof input.clientId !== 'string' || !/^[A-Za-z0-9_-]{16,100}$/.test(input.clientId)) throw unavailable();
     let binding;
     try { binding = await this.resolveBinding(input.localAgentId); }
@@ -96,14 +100,35 @@ export class AgentCardHost {
     if (this.ownerKey !== owner || this.friends.session?.credentialRef !== sessionRef) throw sessionChanged();
     const id = bindingKey(owner, input.clientId);
     const previous = this.store.get(bindings, id);
-    if (previous && (previous.localAgentId !== input.localAgentId || !isDeepStrictEqual(binding, previous.binding))) throw unavailable();
-    const pinned = previous || this.store.put(bindings, { id, owner, localAgentId: input.localAgentId, binding });
+    if (previous && (previous.localAgentId !== input.localAgentId || previous.includeModel !== includeModel || !isDeepStrictEqual(binding, previous.binding))) throw unavailable();
+    let pinned = previous;
+    if (!pinned) {
+      const profile = includeModel === undefined ? undefined : this.shareProfile(input.localAgentId, input.clientId, binding, includeModel);
+      pinned = this.store.put(bindings, { id, owner, localAgentId: input.localAgentId, binding, includeModel, profile });
+    }
     // The owner list can reconcile this pin if the service creates a card but the response is lost.
     this.store.put(publishers, { id: owner });
-    const result = await this.friends.act(input, this.stop.signal);
+    const result = await this.friends.act({ ...card, ...(pinned.profile && { profile: pinned.profile }) }, this.stop.signal);
     this.store.put(bindings, { ...pinned, cardId: result.card.id });
     if (this.timer) this.kick();
     return result;
+  }
+
+  shareProfile(localAgentId, clientId, binding, includeModel) {
+    const contact = this.store.get('contact', localAgentId);
+    const color = avatarChoices.palette.includes(contact?.color) ? contact.color : 'teal';
+    const icon = ['spark', 'code', 'research', 'write', 'compass', 'brain', 'person'].includes(contact?.icon) ? contact.icon : 'auto';
+    const profile = { harness: binding.backend, color, icon };
+    if (icon === 'auto' && contact?.avatar) {
+      const avatar = normalizeAgentAvatar(contact.avatar);
+      const generated = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(avatar.seed);
+      profile.avatar = { ...avatar, seed: generated ? avatar.seed : digest(JSON.stringify([clientId, avatar.seed])) };
+    }
+    if (includeModel) {
+      const { model, provider, thinking } = binding.execution;
+      profile.model = { name: model, provider, ...(thinking && { thinking }) };
+    }
+    return profile;
   }
 
   async pinnedBinding(cardId, localAgentId, owner) {

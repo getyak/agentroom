@@ -5,7 +5,7 @@
 // renderer is bundled locally and served from file:// (dev: the Vite server).
 // A strict CSP limits network access to the configured server origin.
 
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -13,6 +13,7 @@ import {
   BrowserWindow,
   clipboard,
   app,
+  autoUpdater,
   dialog,
   ipcMain,
   Menu,
@@ -20,6 +21,7 @@ import {
   Notification,
   net,
   protocol,
+  powerMonitor,
   session,
   shell,
   utilityProcess,
@@ -46,6 +48,9 @@ import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
 import { MatrixHost } from "./matrix-host";
 import { MATRIX_IPC } from "../shared/federated-matrix";
+import { DesktopUpdater } from "./desktop-updater";
+import { checkWritableBundle, fetchMacUpdate, stageMacUpdate, supportsMacUpdate } from "./macos-update";
+import { findUpdate } from "./update-release";
 
 declare const __APP_VERSION__: string;
 declare const __APP_REVISION__: string;
@@ -106,6 +111,11 @@ const nativeRemovals = new Set<string>();
 let shutdownPromise: Promise<void> | undefined;
 let shutdownComplete = false;
 let switchingWorkspace = false;
+let updatePreparing = false;
+let quitRequestedDuringUpdate = false;
+let updater: DesktopUpdater | undefined;
+const updateResume = join(workspaceProfile.userData, "update-resume.json");
+const resumableThread = /^(?:new|thr_[A-Za-z0-9_-]{1,160})$/;
 let nativeOperations = 0;
 
 function serverUrl(): string {
@@ -240,7 +250,7 @@ function createWindow() {
   win.webContents.on("will-attach-webview", (e) => e.preventDefault());
 
   if (devServerUrl) void win.loadURL(rendererDocumentUrl);
-  else void win.loadFile(rendererHtml);
+  else void win.loadFile(rendererHtml, { query: personalMode ? updateResumeQuery() : undefined });
 }
 
 function openAgentCardWindow(target: AgentCardShareTarget) {
@@ -423,13 +433,25 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
+  ipcMain.handle(PERSONAL_IPC.update, async (event, input: unknown) => {
+    if (!fromPersonal(event) || !updater || !input || typeof input !== "object") throw new Error("forbidden");
+    const { kind, version } = input as { kind?: unknown; version?: unknown };
+    if (kind !== "state") {
+      if (typeof version !== "string" || version.length > 48) throw new Error("forbidden");
+      if (kind === "apply" && !switchingWorkspace) updater.action(version);
+      else if (kind === "postpone") await updater.postpone(version);
+      else throw new Error("forbidden");
+    }
+    return updater.snapshot();
+  });
   ipcMain.handle(MATRIX_IPC.action, async (event, input: unknown) => {
     if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
     const action = (input as { action?: unknown } | null)?.action;
-    if (action !== "keys-import" && action !== "keys-export") return matrixHost.request(input);
-    if (quitting) throw new Error("forbidden");
     nativeOperations++;
-    try { return await matrixHost.request(input, BrowserWindow.fromWebContents(event.sender) ?? undefined); }
+    try {
+      const parent = action === "keys-import" || action === "keys-export" ? BrowserWindow.fromWebContents(event.sender) : null;
+      return await matrixHost.request(input, parent ?? undefined);
+    }
     finally { nativeOperations--; }
   });
   ipcMain.handle(PERSONAL_IPC.chooseProject, async event => {
@@ -652,6 +674,104 @@ async function switchTestWorkspace(action: unknown) {
   } catch (error) { switchingWorkspace = false; throw error; }
 }
 
+function closeOwnedResources() {
+  return shutdownPromise ??= (async () => {
+    matrixHost?.stop();
+    artifactPreviewChecker?.close();
+    localLogin?.stop();
+    await personalHost?.stop();
+    await personalServices?.stop();
+    await connectors?.stop();
+  })();
+}
+
+function updateResumeQuery() {
+  try {
+    const saved = readFileSync(updateResume, "utf8");
+    rmSync(updateResume);
+    const resume = JSON.parse(saved) as { from?: unknown; to?: unknown; thread?: unknown; at?: number };
+    if ((resume.from === app.getVersion() || resume.to === app.getVersion()) &&
+        typeof resume.thread === "string" && resumableThread.test(resume.thread) &&
+        typeof resume.at === "number" && Date.now() - resume.at >= 0 && Date.now() - resume.at < 86_400_000) {
+      return { thread: resume.thread };
+    }
+  } catch { /* An unavailable receipt does not prevent startup. */ }
+}
+
+function rememberUpdateConversation(version: string, target: string) {
+  const url = mainWindow?.webContents.getURL();
+  if (!url || !isOwnUrl(url)) return;
+  const location = new URL(url);
+  const thread = location.searchParams.get("thread") ?? location.hash.slice(1);
+  if (!resumableThread.test(thread)) return;
+  try { writeFileSync(updateResume, JSON.stringify({ from: version, to: target, thread, at: Date.now() }), { mode: 0o600 }); }
+  catch { /* Conversation drafts already live in the same persistent browser profile. */ }
+}
+
+function configureUpdates() {
+  const enabled = process.platform === "darwin" && app.isPackaged && !workspaceProfile.testMode && !automation.enabled && !userDataDir &&
+    !process.env.AGENTSTUDIO_PERSONAL_DATA_DIR && !process.env.AGENTROOM_PERSONAL_DATA_DIR;
+  const version = app.isPackaged ? app.getVersion() : __APP_VERSION__;
+  const bundle = resolve(process.execPath, "../../..");
+  function nativeBusy() {
+    return nativeOperations > 0 || Boolean(localLogin?.hasPendingLogin() || personalServices?.hasPendingLogin() || personalServices?.hasUnresolvedTasks());
+  }
+
+  updater = new DesktopUpdater({
+    version, enabled,
+    find: async () => findUpdate(version, process.arch, await supportsMacUpdate(bundle)),
+    download: (release, signal) => fetchMacUpdate(release, app.getPath("temp"), signal),
+    openRelease: page => shell.openExternal(page),
+    changed: state => {
+      const contents = mainWindow?.webContents;
+      if (rendererReady && contents && !contents.isDestroyed() && isOwnUrl(contents.getURL())) contents.send(PERSONAL_IPC.updateChanged, state);
+    },
+    install: async (release, file, signal, preparing) => {
+      await personalStartup;
+      const host = personalHost;
+      if (!host || personalStartupFailed || quitting) throw new Error("本机后台尚未就绪");
+      if (signal.aborted || switchingWorkspace || nativeBusy()) return "busy";
+      const status = await host.request({ path: "/api/workspace/status", method: "GET" });
+      const blockingRuns = (status.body as { blockingRuns?: number } | null)?.blockingRuns;
+      if (status.status !== 200 || !Number.isSafeInteger(blockingRuns) || blockingRuns! < 0) throw new Error("无法核查任务状态");
+      await checkWritableBundle(bundle);
+      if (blockingRuns || signal.aborted || switchingWorkspace || nativeBusy()) return "busy";
+      switchingWorkspace = updatePreparing = true;
+      let stopped = false;
+      try {
+        if (!await host.tryPrepareWorkspaceSwitch() || signal.aborted || nativeBusy()) return "busy";
+        preparing();
+        mainWindow?.webContents.session.flushStorageData();
+        await host.stop(true, "graceful");
+        stopped = true;
+        await stageMacUpdate(release, file.path);
+        rememberUpdateConversation(version, release.version);
+        // The updater closes windows before Electron emits before-quit.
+        quitting = true;
+        await closeOwnedResources().catch(() => {});
+        shutdownComplete = true;
+        // A native handoff can fail even after it has closed the windows.
+        // Relaunch the original app normally if ShipIt cannot restart it.
+        const reopen = () => { app.relaunch(); app.quit(); };
+        autoUpdater.once("error", reopen);
+        try { autoUpdater.quitAndInstall(); }
+        catch { autoUpdater.off("error", reopen); reopen(); }
+        return "installing";
+      } finally {
+        if (!quitting) {
+          host.cancelWorkspaceSwitch();
+          if (stopped) await host.restart().catch(() => {});
+        }
+        switchingWorkspace = updatePreparing = false;
+        if (quitRequestedDuringUpdate && !quitting) app.quit();
+        quitRequestedDuringUpdate = false;
+      }
+    },
+  });
+  if (enabled) powerMonitor.on("resume", () => void updater?.check());
+  updater.start();
+}
+
 function installMenu() {
   const personalItems: Electron.MenuItemConstructorOptions[] = personalMode ? [
     { label: "新聊天", accelerator: "CmdOrCtrl+N", click: () => sendPersonalCommand("new") },
@@ -660,6 +780,7 @@ function installMenu() {
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "AgentRoom", submenu: [
       { role: "about", label: "关于 AgentRoom" },
+      ...(updater && updater.snapshot().phase !== "unsupported" ? [{ label: "检查更新…", click: () => { focusWindow(); void updater?.check(true); } }] : []),
       ...(personalMode ? [{ label: "设置…", accelerator: "CmdOrCtrl+,", click: () => sendPersonalCommand("settings") }, { type: "separator" as const }] : []),
       { role: "services" }, { type: "separator" }, { role: "hide", label: "隐藏 AgentRoom" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit", label: "退出 AgentRoom" },
     ] },
@@ -763,6 +884,7 @@ if (!gotLock) {
     session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(!personalMode && permission === "notifications"));
     installCsp();
     registerIpc();
+    if (personalMode) configureUpdates();
     registerPersonalIpc(); installMenu();
     if (personalMode) personalStartup = (async () => {
       let restored = false;
@@ -787,11 +909,14 @@ if (!gotLock) {
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") app.quit();
   });
+  app.on("will-quit", () => updater?.close());
   app.on("before-quit", (event) => {
-    quitting = true;
     if (shutdownComplete) return;
     event.preventDefault();
-    if (!shutdownPromise) shutdownPromise = (async () => { matrixHost?.stop(); artifactPreviewChecker?.close(); localLogin?.stop(); await personalHost?.stop(); await personalServices?.stop(); await connectors?.stop(); })()
-      .finally(() => { shutdownComplete = true; app.quit(); });
+    if (updatePreparing) { quitRequestedDuringUpdate = true; return; }
+    if (quitting) return;
+    quitting = true;
+    updater?.close();
+    void closeOwnedResources().catch(() => {}).finally(() => { shutdownComplete = true; app.quit(); });
   });
 }

@@ -7,9 +7,10 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
+  FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
+import type { MatrixOwnAgentReceipt } from "../shared/federated-matrix";
 
 export type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 export type FederatedInvocation = {
@@ -19,6 +20,8 @@ export type FederatedInvocation = {
 };
 export type FederatedReceipt = AgentDeviceReceipt;
 export type FederatedReceiptAck = AgentDeviceAck;
+export type MatrixOwnAgentScope = { roomId: string; ownerMxid: string; peerMxid: string; deviceId: string; membership: string };
+export type MatrixOwnAgentReply = { scope: MatrixOwnAgentScope; requestId: string; name: string; runtime: "codex" | "claude" | "pi"; text: string };
 type FederatedDecision = { version: number; action: "deny" }
   | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number; workspaceFiles?: WorkspaceReference[] };
 
@@ -26,8 +29,14 @@ export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
+  | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string; includeHistory?: boolean }
+  | { action: "matrix-dm-dispatch"; scope: MatrixOwnAgentScope; requestId: string; receipt: MatrixOwnAgentReceipt }
+  | { action: "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
+  | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
+  | { action: "profile-list"; ownerMxid: string }
+  | { action: "profile-visibility"; ownerMxid: string; contactId: string; visible: boolean }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" | "device-conversations" }
+    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
@@ -49,6 +58,8 @@ export type FederatedAgentCommand =
   ));
 
 export type FederatedReply = {
+  "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
+  "profile-visibility": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
@@ -62,6 +73,13 @@ export type FederatedReply = {
   "device-artifact-review": FederatedArtifactDraft;
   "device-workspace-edit-preview": FederatedWorkspaceEdit; "device-workspace-edit-review": FederatedWorkspaceEdit;
   "device-conversations": FederatedAgentConversation[];
+  "matrix-dm-prepare": { humanText: string };
+  "matrix-dm-dispatch": { accepted: true };
+  "matrix-dm-replies": { pending: boolean; replies: MatrixOwnAgentReply[];
+    prepared: { scope: MatrixOwnAgentScope; requestId: string; humanTextHash: string }[];
+    failures: { scope: MatrixOwnAgentScope; requestId: string; name: string }[] };
+  "matrix-dm-finish": { accepted: true };
+  "approval-inbox": FederatedApproval[];
 };
 
 export class FederatedAgentBridgeError extends Error {
@@ -178,7 +196,7 @@ export class PersonalHost {
           const event = data.event && typeof data.event === "object" ? data.event as PersonalChange : {};
           const preview = event.previewCheck;
           const valid = preview && [preview.workId, preview.artifactId, preview.revisionId].every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value));
-          this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
+          this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.friendsAccountChanged === true ? { friendsAccountChanged: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
         } else if (data.type === "federated-agent-receipt" && this.state === "ready") {
           void this.publishFederatedReceipt(child, ownerId, data);
         } else if (data.type === "federated-agent-receipt-cancel" && typeof data.requestId === "string") {
@@ -356,7 +374,7 @@ export class PersonalHost {
     }
   }
 
-  private async stopOwned(): Promise<void> {
+  private async stopOwned(force = true): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.state = "stopping"; this.origin = null;
     this.abortFederatedPublishes();
@@ -367,38 +385,56 @@ export class PersonalHost {
     this.stopPromise = new Promise<void>((resolve) => {
       let done = false;
       let reapTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (terminated: boolean) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(reapTimer); if (terminated && this.child === child) this.child = null; resolve(); };
+      const exited = () => finish(true);
+      const finish = (terminated: boolean) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(reapTimer); child.removeListener("exit", exited); if (terminated && this.child === child) this.child = null; resolve(); };
       const timer = setTimeout(() => {
+        if (!force) { finish(false); return; }
         child.kill();
         this.forceOwnedChild(child);
         // Without a matching OS identity keep the tracked handle. A restart may
         // not overlap it; app shutdown still owns and reaps its utility handle.
         if (!done) { reapTimer = setTimeout(() => finish(false), 250); reapTimer.unref(); }
       }, this.options.stopTimeoutMs || 5000);
-      timer.unref(); child.once("exit", () => finish(true));
-      try { child.postMessage({ type: "stop" }); } catch { child.kill(); }
+      timer.unref(); child.once("exit", exited);
+      try { child.postMessage({ type: "stop" }); } catch { if (force) child.kill(); else finish(false); }
     }).finally(() => { this.stopPromise = null; });
     return this.stopPromise;
   }
 
-  async stop(requireExit = false): Promise<void> {
-    this.shutdownRequested = true; this.generation++;
-    await this.stopOwned();
-    if (requireExit && this.child) throw new Error("原后台尚未确认停止，工作区没有切换。请重新启动后台后核查。");
+  async stop(requireExit = false, mode: "force-after-timeout" | "graceful" = "force-after-timeout"): Promise<void> {
+    this.shutdownRequested = true;
+    const generation = ++this.generation;
+    await this.stopOwned(mode === "force-after-timeout");
+    if (!requireExit || !this.child) return;
+    if (mode === "graceful") {
+      // If an update was refused because shutdown is slow, restore the old
+      // workspace after this exact child finishes. A later stop owns its exit.
+      this.child.once("exit", () => {
+        if (this.generation !== generation || this.child) return;
+        void this.restart().catch(() => this.options.onChanged({}));
+      });
+    }
+    throw new Error("原后台尚未确认停止，请在重新启动后核查。");
   }
 
   async prepareWorkspaceSwitch(): Promise<void> {
+    if (!await this.tryPrepareWorkspaceSwitch()) throw new Error("仍有执行、待审批或待核查结果。请先在原对话处理，再切换工作区。");
+  }
+
+  async tryPrepareWorkspaceSwitch(): Promise<boolean> {
     if (this.state !== "ready" || !this.child) throw new Error("后台尚未就绪，工作区没有切换");
     const child = this.child, requestId = randomUUID();
-    await new Promise<void>((resolveReady, reject) => {
+    return new Promise<boolean>((resolveReady, reject) => {
       const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
       const exited = () => { cleanup(); reject(new Error("后台已停止，请恢复后再切换工作区")); };
       const received = (value: unknown) => {
         const data = value as { type?: string; requestId?: string; blockingRuns?: number; error?: boolean };
         if (data?.type !== "switch-ready" || data.requestId !== requestId) return;
         cleanup();
-        if (data.error || data.blockingRuns !== 0) { this.cancelWorkspaceSwitch(); reject(new Error("仍有执行、待审批或待核查结果。请先在原对话处理，再切换工作区。")); }
-        else resolveReady();
+        if (data.error || !Number.isSafeInteger(data.blockingRuns) || data.blockingRuns! < 0) {
+          this.cancelWorkspaceSwitch();
+          reject(new Error("无法核查后台状态"));
+        } else resolveReady(data.blockingRuns === 0);
       };
       const timer = setTimeout(() => { cleanup(); this.cancelWorkspaceSwitch(); reject(new Error("未能确认后台空闲，工作区没有切换")); }, 10_000);
       child.on("message", received); child.once("exit", exited);

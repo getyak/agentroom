@@ -1,4 +1,4 @@
-// Local macOS bundle. Optional machine-local certificate; no notarization or publication.
+// Package the local Mac app or sign and notarize a distribution build.
 import { packager } from "@electron/packager";
 import { createReadStream } from "node:fs";
 import { builtinModules, createRequire } from "node:module";
@@ -14,6 +14,8 @@ import { desktopSource } from "../../dev/desktop-test-env.mjs";
 if (process.platform !== "darwin") throw new Error("Build this local macOS app on a Mac.");
 const directory = dirname(fileURLToPath(import.meta.url));
 const signing = await loadMacSigning();
+const notaryProfile = process.env.AGENTROOM_MAC_NOTARY_PROFILE;
+if (notaryProfile && signing.identity === "-") throw new Error("Distribution requires a pinned Developer ID Application certificate.");
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
 const electronVersion = pkg.devDependencies.electron;
@@ -61,15 +63,18 @@ try {
     asar: false, prune: false, overwrite: false,
     darwinDarkModeSupport: true,
     protocols: [{ name: "AgentRoom invitation", schemes: ["agentroom"] }],
-    osxSign: macSigningOptions(signing),
+    extendInfo: { AgentRoomUpdateArchitecture: process.arch },
+    osxSign: macSigningOptions(signing, Boolean(notaryProfile)),
+    ...(notaryProfile ? { osxNotarize: { keychainProfile: notaryProfile } } : {}),
   });
   if (paths.length !== 1) throw new Error("Expected exactly one local application bundle.");
   const bundle = join(paths[0], "AgentRoom.app");
-  const signatureReceipt = await inspectMacSigning(bundle, signing);
+  const signatureReceipt = await inspectMacSigning(bundle, signing, Boolean(notaryProfile));
+  if (notaryProfile) execFileSync("/usr/bin/xcrun", ["stapler", "validate", bundle], { stdio: "pipe" });
   const ui = await readFile(join(bundle, "Contents/Resources/app/out/renderer/personal/index.html"));
   const receipt = {
     bundle, electron: electronVersion, arch: process.arch,
-    ...signatureReceipt, hardenedRuntime: false, notarized: false,
+    ...signatureReceipt, hardenedRuntime: Boolean(notaryProfile), notarized: Boolean(notaryProfile),
     uiEntrySha256: createHash("sha256").update(ui).digest("hex"),
     sourceRef: execFileSync("git", ["rev-parse", "HEAD"], { cwd: directory, encoding: "utf8" }).trim(),
     dirty: Boolean(execFileSync("git", ["status", "--porcelain"], { cwd: directory, encoding: "utf8" }).trim()),

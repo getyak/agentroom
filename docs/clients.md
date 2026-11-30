@@ -4,6 +4,10 @@
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.
 
+## A2A profiles and Tormie note statistics
+
+Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes AgentRoom’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
+
 ## Nango and MCP access (GET-538)
 
 Settings → Connections offers separate Agent and tool entries. Add Agent opens the existing local picker or its registry tab, accepts a typed A2A address, and links to the device invitation flow. Personal-service sign-in and the default local assistant settings remain available. Add Tool accepts a typed MCP address or uses the existing Nango OAuth setup. The advanced panel still offers address auto-detection and manual protocol selection. Settings labels installation, detected login, and adapter support separately. When the selected conversation contains a matching run record, its latest recorded status and time appear alongside that Agent or connection.
@@ -69,9 +73,22 @@ Custom roles and human contacts are secondary picker actions. The role editor pl
 | Unsupported disclosure / empty / connect | `im-local-other`, `im-local-empty`, `im-local-connect-empty`, `im-local-connect` |
 | Secondary role / human entry | `im-local-customize`, `im-local-human` |
 | Editor disclosures | `im-contact-appearance`, `im-contact-advanced` |
-| Shared contact/profile card | `im-agent-card`, `im-agent-card-model`, `im-agent-card-thinking`, `im-agent-card-quota`, `im-agent-card-source`, `im-agent-card-refresh`, `im-agent-card-error`, `im-agent-card-capabilities`, `im-agent-card-access`, `im-agent-card-meter`, `im-agent-card-details`, `im-agent-card-details-toggle`, `im-contact-business-card` |
+| Shared contact/profile card | `im-agent-card`, `im-agent-card-model`, `im-agent-card-thinking`, `im-agent-card-quota`, `im-agent-card-source`, `im-agent-card-refresh`, `im-agent-card-error`, `im-agent-card-capabilities`, `im-agent-card-access`, `im-agent-card-meter`, `im-agent-card-details`, `im-agent-card-details-toggle`, `im-contact-business-card`, `im-contact-share` |
+| 访客对话与公开名片 | `agent-share-conversation`, `agent-share-inbox`, `agent-share-profile-open`, `agent-shared-profile`, `agent-shared-model`, `im-agent-sharing-model` |
 
-The card is shared by contact details and the chat-header profile. Contact details combine the portrait, identity, configuration, quota and actions into one rounded calling card. Model and thinking are paired; verified quota windows expose accessible remaining-percentage meters, including zero. Unknown quotas never display a meter. Connection facts/capabilities and identity/reply explanations are collapsed disclosures; source timestamps, stale observations and errors remain visible. Generated remote handles move into connection details, while chosen handles retain their identity placement. It describes next-message configuration and adapter capabilities, not a verified execution or cross-model intelligence score. Quota shows service-reported remaining percentages, reset times and credits, or a specific unavailable reason; common accounts may share quota. Source and read time remain visible, and offline/old observations are labeled. “重新读取” refreshes just this contact and preserves old information on failure. Remote nodes forward only public configuration and usage metadata; older peers that omit it remain unknown. Isolated synthetic acceptance: `node dev/local-agent-cards-acceptance.mjs` (or `--native`), output selected through `AGENTROOM_CARDS_EVIDENCE_DIR`.
+The contact directory shows compact portraits, status, known models and a device or service icon. Contact details and the chat-header profile share the Agent card. It shows known adapter capabilities, device access, next-message model and thinking, and reported quota windows with accessible remaining-percentage meters. Zero stays visible, unknown quotas explain the reason, and reset times, credits, source and stale observations stay readable. Connection and reply details can be expanded. Generated remote handles are listed in connection details. “重新读取” refreshes just this contact and preserves the last available information on failure. The meter, refresh icon and disclosure honor reduced motion. Remote nodes forward only public configuration and usage metadata. Older peers that omit it remain unknown. Isolated synthetic acceptance uses `node dev/local-agent-cards-acceptance.mjs` or `--native` with `AGENTROOM_CARDS_EVIDENCE_DIR`.
+
+Eligible contacts open the existing Friends sharing flow from `im-contact-share`. An Agent link offers Web, Mac and download options. The recipient sees the Agent name, sharer and interaction mode after authorization. Sender and recipient cards use `friends-agent-identity`. Federated friend cards display the owner's chosen avatar, reported availability, collaboration capability and the skill names they shared.
+
+## macOS updates
+
+On packaged personal desktop builds, a compatible newer release adds an update control above Refresh in the lower-left rail. Hover or keyboard focus reveals the version change. Clicking downloads and automatically restarts when the workspace is idle. Pending work shows the waiting card and the option **稍后更新**. Manual checks are available in the AgentRoom menu.
+
+| Element | `data-testid` |
+| --- | --- |
+| Update action / version tooltip | `im-update` / `im-update-tooltip` |
+| Postpone the queued restart | `im-update-postpone` |
+| Manual check feedback | `im-update-status` |
 
 ## Personal conversation workspace
 
@@ -108,7 +125,10 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
 | Composer / text / send / file / mentions | `im-composer`, `im-message-input`, `im-send`, `im-attach`, `im-mention-list`, `im-mention-<contactId>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |
-| Approvals / return | `im-pending-bar`, `im-approval-open-chat` |
+| Approvals / return | `im-pending-bar`, `im-approval-open-chat`, `im-approval-receipt` |
+| Relationship approval rows / detail | `im-approval-relationship-people`, `im-approval-relationship-groups`, `im-approval-relationship-agents`, `im-approval-relationship-detail` |
+| Relationship actions / failure | `im-approval-accept`, `im-approval-decline`, `im-approval-withdraw`, `im-approval-error`, `im-approval-agent-identity`, `im-approval-agent-outgoing` |
+| Approval filters | `im-filter-people`, `im-filter-groups`, `im-filter-agents`, `im-filter-operations`, `im-filter-outgoing`, `im-filter-history` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
 | Matrix requester on a local tool decision | `im-approval-matrix-requester` |
@@ -119,7 +139,9 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | List scroll surface | `im-list-scroll` (a fresh surface when switching sections) |
 | Focus reading / reveal list | `im-focus-toggle` (`aria-expanded`, `aria-controls`) |
 
-Every approval row names its sender with “由 … 发起”, followed by the request title, provider, contact handle, Bot ID and original direct/group/task conversation. Rows, detail headings and the toolbar use the same sender label. A provider's default `New Bot` name is displayed as the service plus the full stable Bot ID (or handle/connection ID when unavailable); details explain that the original service has not named it. Custom contact names stay intact. If the contact is missing, known provider attribution is still shown; an unidentifiable sender is explicitly marked for checking. Details put the contact portrait, address-book link, accepted name when renamed, provider/Bot identity, original conversation and the bound user request before the choices. Standalone provider cards explicitly say when no local message is linked. Search includes both names, handle, provider, Bot ID, conversation and request text. Display labels do not rename contacts or change the approval's decision/run/connection binding.
+The approval page combines incoming Friends and Matrix relationship requests, group invitations, verified Matrix Agent calls and collaboration reviews, local group creation proposals and capability requests, and AgentRoom-authorized actions such as forwarding or external MCP calls. The rail counts requests awaiting this owner's decision. Filters show incoming relationships, outgoing requests still waiting for the recipient, and available resolved history. Decisions keep their existing version, account, recipient, and scope checks. An accepted Matrix friendship can show selected Agent cards after verification, and calling an Agent requires a separate use authorization. Provider choices and runtime permission cards, including Grok Bot and ACP, stay in their source conversation and do not count in the approval rail.
+
+Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 
 Every personal conversation uses this Messenger shell, including old `?workspace=tasks&thread=…` links and scratch drafts (`?thread=new`). The old workspace parameter is removed without replacing the shell. Historical threads retain their IDs, mode/connection and draft recovery keys; no message is sent during migration. The conversation title opens its contact/group information; the single `im-results` information button opens result versions and execution records. `im-new-notes` continues the old unsent scratch draft or starts local organization. Native New Chat opens the conversation picker.
 
@@ -184,6 +206,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+| 好友名片 | `matrix-contact-row`, `matrix-chat-contact`, `matrix-message-contact`, `matrix-contact-card`, `matrix-contact-send` |
+| 私聊详情和 @Agent | `matrix-chat-details`, `matrix-chat-details-panel`, `matrix-mention-open`, `matrix-mention-list`, `matrix-mention-option`, `matrix-mention-selected`, `matrix-mention-include-history`（默认关闭，仅用于本次提问）, `matrix-agent-message`, `matrix-own-agent-failure` |
 | 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |
 | Agent 名片与分享 | `matrix-agent-panel`, `matrix-agent-panel-open`, `matrix-agents-waiting`, `federated-agent-cards`, `federated-agent-card`, `federated-agent-call-open`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select`, `matrix-agent-share-edit`, `matrix-agent-share-save` |
 | Agent 调用与授权 | `matrix-agent-call-form`, `matrix-agent-call-purpose`, `matrix-agent-call-submit`, `matrix-agent-approval`, `matrix-agent-duration`, `matrix-agent-workspace-open`, `matrix-agent-workspace-file`, `matrix-agent-allow`, `matrix-agent-deny`, `matrix-agent-grant`, `matrix-agent-revoke`, `matrix-agent-call-result`, `matrix-agent-result-text`, `matrix-agent-retry` |
@@ -192,6 +216,9 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Agent 模板 | `matrix-agent-template-share`, `matrix-agent-template-open`, `matrix-agent-template-form`, `matrix-agent-template-name`, `matrix-agent-template-runtime`, `matrix-agent-template-file`, `matrix-agent-template-create` |
 | 好友 Agent 会话 | `matrix-agent-chat-row`, `matrix-agent-chat`, `matrix-agent-chat-back` |
 | Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
+
+Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题、对方的消息头像或联系人列表中的好友可打开同一张名片，从名片发送消息会回到已有的私聊。核验加密身份和管理 Agent 分享在聊天详情里。在已接受的加密好友私聊中，输入 `@` 或点击输入栏的 `@` 可选择已添加的本机 Agent。Agent 会结合本条提及之前已解密且可见的近期消息来回答，并以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
+
 
 ## Retained Matrix clients
 
@@ -533,6 +560,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
+已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。启用的名称通过现有加密好友通道显示给已互加且身份已核验的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片消息独立于可调用 Agent 目录，关闭开关会同步新的名称列表。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏，避免保留已无法从该设备撤回的展示。
+
 ## 我与 Agent 管理
 
 侧栏头像使用 `im-profile`。个人页使用 `im-me`，添加 Agent 使用 `im-me-add-agent`，Agent 行使用 `im-me-agent-<id>`，审批入口使用 `im-me-approvals`。Agent 设置使用 `im-agent-share`、`im-agent-tools-open`、`im-agent-tool-access` 和 `im-agent-approvals`。按连接的按钮使用 `im-agent-tool-<connectionId>-toggle`、`-default` 与 `-revoke`。审批筛选使用 `im-approval-agent-scope` 和 `im-approval-clear-agent`。
@@ -544,5 +573,5 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 - 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
-- 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，对话 `agent-share-conversation`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
+- 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
 - 运行器配对 `runner-panel`、`runner-pair-start`、`runner-pair-code`，查看和发送 `runner-open-<id>`、`runner-chat`、`runner-message`、`runner-send`、`runner-revoke`。

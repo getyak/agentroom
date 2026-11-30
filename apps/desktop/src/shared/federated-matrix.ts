@@ -1,7 +1,20 @@
-import type { MatrixAgentCommand, MatrixCommand, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import type { MatrixOwnAgentScope } from "../main/personal-host";
+import type { MatrixAgentCommand, MatrixCommand, MatrixOwnAgentPresentation, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
+
+export function sameMatrixOwnAgentScope(a: MatrixOwnAgentScope, b: MatrixOwnAgentScope) {
+  return a.roomId === b.roomId && a.ownerMxid === b.ownerMxid && a.peerMxid === b.peerMxid &&
+    a.deviceId === b.deviceId && a.membership === b.membership;
+}
+
+export type MatrixOwnAgentReceipt = {
+  eventId: string;
+  ownerName: string;
+  peerName: string;
+  history: { id: string; speaker: "owner" | "peer"; text: string; agentName?: string }[];
+};
 
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
@@ -27,10 +40,13 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
+  | { action: "own-agent-context"; roomId: string }
+  | { action: "own-agent-confirm"; scope: MatrixOwnAgentScope; transactionId: string; humanTextHash: string }
+  | { action: "own-agent-message"; scope: MatrixOwnAgentScope; text: string; transactionId: string; agent?: MatrixOwnAgentPresentation }
   | { action: "agent-authority" }
   | { action: "agent-device-receipt"; receipt: AgentDeviceReceipt }
   | { action: "agent-device-send"; delivery: AgentDeviceSend }
@@ -41,6 +57,8 @@ export type MatrixRuntimeCommand =
 export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; selections: FederatedInvitationSelection[] };
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
+  ownAgentScope?: MatrixOwnAgentScope | null;
+  ownAgentReceipt?: MatrixOwnAgentReceipt;
   agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck; shareDrafts?: MatrixShareDraft[]; shareDraft?: MatrixShareDraft };
 
 export interface ContactMembership {
@@ -174,6 +192,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "logout":
       checkKeys();
       return { action };
+    case "profile-agent-set":
+      checkKeys("agentId", "visible");
+      if (typeof raw.visible !== "boolean") throw new Error("请选择名片可见性");
+      return { action, agentId: agentIdentifier(raw.agentId), visible: raw.visible };
     case "login":
     case "register": {
       checkKeys("homeserver", "username", "password");
@@ -259,6 +281,14 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (raw.decision !== "apply" && raw.decision !== "dismiss") throw new Error("请选择应用或忽略修改草稿");
       return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
     }
+    case "own-agent-ask": {
+      checkKeys("roomId", "agentId", "text", "transactionId", "includeHistory");
+      if (raw.includeHistory !== undefined && typeof raw.includeHistory !== "boolean") throw new Error("无效的私聊上下文设置");
+      const transactionId = agentIdentifier(raw.transactionId);
+      if (transactionId.length < 16 || transactionId.length > 64) throw new Error("无效的发送标识");
+      const text = field(raw.text, "提问", 8000);
+      return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), text, transactionId, ...(raw.includeHistory && { includeHistory: true }) };
+    }
     case "send": {
       checkKeys("roomId", "text", "transactionId");
       const transactionId = field(raw.transactionId, "发送标识", 128);
@@ -279,10 +309,13 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (raw.agentSelectionsEdited !== undefined && (raw.agentSelectionsEdited !== true || raw.agentSelections === undefined)) throw new Error("无效的 Agent 展示选项");
       return { action, roomId: readRoomId(raw.roomId), ...(raw.agentSelections === undefined ? {} : { agentSelections: readInvitationSelections(raw.agentSelections) }),
         ...(raw.agentSelectionsEdited === true ? { agentSelectionsEdited: true } : {}) };
-    case "verify-start":
-    case "verify-setup":
     case "reject":
     case "leave":
+      checkKeys("roomId", "approvalMembership");
+      if (raw.approvalMembership !== undefined && raw.approvalMembership !== "invite" && raw.approvalMembership !== "join") throw new Error("无效的邀请状态");
+      return { action, roomId: readRoomId(raw.roomId), ...(raw.approvalMembership && { approvalMembership: raw.approvalMembership }) };
+    case "verify-start":
+    case "verify-setup":
     case "friend-remove":
     case "timeline":
       checkKeys("roomId");
@@ -290,6 +323,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     default:
       throw new Error("未知的 Matrix 操作");
   }
+}
+
+export function matchesPriorContactInvite(unsigned: Record<string, unknown>, invitationId: string, initiator: string): boolean {
+  if (!invitationId.startsWith("$") || unsigned.replaces_state !== invitationId || unsigned.prev_sender !== initiator) return false;
+  const previous = unsigned.prev_content;
+  return Boolean(previous && typeof previous === "object" && "membership" in previous && previous.membership === "invite");
 }
 
 export function contactAccepted(

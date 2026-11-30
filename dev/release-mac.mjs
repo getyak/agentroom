@@ -2,7 +2,7 @@
 import { createReadStream } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,7 +21,21 @@ if (receipt.dirty || receipt.sourceRef !== sourceRef || info.revision !== source
 execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle], { stdio: 'pipe' });
 const releaseDir = resolve(process.argv[2], 'release');
 await mkdir(releaseDir, { recursive: true });
-const asset = `AgentRoom-${pkg.version}-macOS-${process.arch}.zip`;
+const forUpdate = receipt.notarized === true && receipt.hardenedRuntime === true && receipt.signed === 'certificate';
+if (forUpdate) {
+  const { stderr: signature, status } = spawnSync('/usr/bin/codesign', ['-dvv', bundle], { encoding: 'utf8' });
+  if (status !== 0 || !/^Authority=Developer ID Application: /m.test(signature) || !/flags=[^\n]*runtime/.test(signature)) {
+    throw new Error('Update ZIPs require a hardened Developer ID signature.');
+  }
+  execFileSync('/usr/bin/xcrun', ['stapler', 'validate', bundle], { stdio: 'pipe' });
+  const plist = join(bundle, 'Contents/Info.plist');
+  const property = key => execFileSync('/usr/libexec/PlistBuddy', ['-c', `Print :${key}`, plist], { encoding: 'utf8' }).trim();
+  if (property('CFBundleShortVersionString') !== pkg.version || property('AgentRoomUpdateArchitecture') !== process.arch ||
+      receipt.arch !== process.arch || property('CFBundleIdentifier') !== 'com.cubxxw.agentstudio') {
+    throw new Error('Bundle version, architecture, or identifier does not match the release.');
+  }
+}
+const asset = `AgentRoom-${pkg.version}-macOS-${process.arch}${forUpdate ? '-update' : ''}.zip`;
 execFileSync('/usr/bin/ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', bundle, join(releaseDir, asset)]);
 const hash = createHash('sha256');
 for await (const chunk of createReadStream(join(releaseDir, asset))) hash.update(chunk);

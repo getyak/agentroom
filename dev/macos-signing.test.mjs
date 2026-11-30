@@ -88,3 +88,11 @@ test('explicit ad-hoc builds still verify as ad-hoc and disclose the changing id
     signed: 'ad-hoc', teamIdentifier: null, signingIdentitySha1: null, designatedRequirement: 'cdhash H"0123456789"',
   });
 });
+
+test('distribution signing requires Hardened Runtime and a Developer ID Application certificate', () => {
+  const hardened = certificateSignature.replace('0x0(none)', '0x10000(runtime)');
+  assert.throws(() => verifyMacSigning(config, hardened, entitlements, identity, true), /Developer ID/i);
+  const developerID = hardened.replace('Apple Development:', 'Developer ID Application:');
+  assert.equal(verifyMacSigning(config, developerID, entitlements, identity, true).signed, 'certificate');
+  assert.throws(() => verifyMacSigning(config, developerID.replace('0x10000(runtime)', '0x0(none)'), entitlements, identity, true), /runtime/i);
+});

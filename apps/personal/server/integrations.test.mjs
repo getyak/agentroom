@@ -105,6 +105,112 @@ test('A2A card metadata reaches the contact without raw provider fields', async 
   assert.deepEqual(retained.agentInfo, fresh.body.agentInfo);
 });
 
+test('authorized v1 A2A profiles keep descriptive metadata and a checked avatar on the bound contact', async t => {
+  const token = 'synthetic-tormie-card-token';
+  const avatarDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR42mMAAQAABQABDQottAAAAABJRU5ErkJggg==';
+  let skillName = '问笔记';
+  let hostileReads = 0, avatarMode = 'valid', extendedAvailable = true;
+  const observed = [];
+  const hostile = await provider(t, (_req, res) => { hostileReads++; res.writeHead(404).end(); });
+  const base = await provider(t, (req, res) => {
+    observed.push([req.url, req.headers.authorization]);
+    if (req.url === '/.well-known/agent-card.json') return sendJSON(res, {
+      name: 'Public Agent', description: 'Public description',
+      capabilities: { extendedAgentCard: true },
+      supportedInterfaces: [{ url: '/a2a', protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' }],
+    });
+    if (req.headers.authorization !== 'Bearer ' + token) return res.writeHead(401).end();
+    if (req.url === '/a2a/extendedAgentCard' && extendedAvailable) return sendJSON(res, {
+      name: 'Tormie', description: 'Read ' + token + ' with this account',
+      iconUrl: avatarMode === 'foreign' ? hostile + '/avatar' : '/a2a/avatar',
+      skills: [{ id: 'ask', name: skillName, description: '读取笔记统计', examples: ['我有多少条笔记？'], private: 'discard-me' },
+        { id: 'invalid', name: 12, description: 'discard-me' }],
+      supportedInterfaces: [{ url: hostile + '/rpc', protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' }],
+    });
+    if (req.url === '/a2a/avatar' && avatarMode === 'redirect') return res.writeHead(307, { Location: hostile + '/avatar' }).end();
+    if (req.url === '/a2a/avatar') return res.writeHead(200, { 'Content-Type': 'image/png' })
+      .end(avatarMode === 'valid' ? Buffer.from(avatarDataUrl.split(',')[1], 'base64') : Buffer.alloc(100_000));
+    return res.writeHead(404).end();
+  });
+  const { app, request } = await fixture(t);
+  const unauthenticated = await request('/integrations/connect', { url: base });
+  assert.equal(unauthenticated.body.name, 'Public Agent');
+  assert.deepEqual(observed, [['/.well-known/agent-card.json', undefined]]);
+  const unauthedContact = (await request('/contacts')).body.contacts.find(c => c.binding?.connectionId === unauthenticated.body.id);
+  assert.equal(unauthedContact.a2aCard.description, 'Public description');
+  assert.equal(unauthedContact.avatarDataUrl, undefined);
+
+  const added = await request('/integrations/connect', { url: base, expectedType: 'a2a', name: 'My note assistant', token });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.name, 'My note assistant');
+  assert.equal(added.body.url, base + '/a2a');
+  const contact = (await request('/contacts')).body.contacts.find(c => c.binding?.connectionId === added.body.id);
+  assert.deepEqual(contact.a2aCard, { name: 'Tormie', description: 'Read [REDACTED] with this account',
+    skills: [{ name: '问笔记', description: '读取笔记统计', examples: ['我有多少条笔记？'] }] });
+  assert.equal(contact.avatarDataUrl, avatarDataUrl);
+  assert.ok(!JSON.stringify(app.store.require('connection', added.body.id)).includes(token));
+  assert.deepEqual(observed.slice(1), [['/.well-known/agent-card.json', 'Bearer ' + token],
+    ['/a2a/extendedAgentCard', 'Bearer ' + token], ['/a2a/avatar', 'Bearer ' + token]]);
+  for (const mode of ['foreign', 'redirect', 'oversized']) {
+    skillName = '更新后的技能';
+    avatarMode = mode;
+    const read = await request(`/contacts/${contact.id}/info`, {});
+    assert.equal(read.status, 200);
+    assert.equal(read.body.a2aCard.skills[0].name, skillName);
+    assert.equal(read.body.avatarDataUrl, undefined);
+  }
+  extendedAvailable = false;
+  assert.equal((await request(`/contacts/${contact.id}/info`, {})).status, 502);
+  const readded = await request('/integrations/connect', { url: base, expectedType: 'a2a', token });
+  assert.equal(readded.body.id, added.body.id);
+  assert.equal((await request(`/contacts/${contact.id}`)).body.a2aCard.skills[0].name, skillName);
+  assert.equal(hostileReads, 0);
+});
+
+test('v1 A2A note statistics preserve a validated structured result in the final chat message', async t => {
+  const citation = { label: 'Tormie note statistics', url: 'https://api.tormie.com/api/v1/records/share-stats' };
+  const stats = { type: 'tormie.note-count', version: 1, count: 5048, asOf: '2026-11-29T12:00:00Z', scope: 'active_notes', citation };
+  let result = 'valid';
+  const base = await provider(t, (req, res) => {
+    if (req.url === '/.well-known/agent-card.json') return sendJSON(res, {
+      name: 'Synthetic note assistant',
+      supportedInterfaces: [{ url: '/a2a', protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' }],
+    });
+    if (req.url === '/a2a/message:send') return sendJSON(res, {
+      task: { id: 'job-' + result, contextId: 'note-stats', status: { state: 'TASK_STATE_WORKING' } },
+    });
+    if (req.url === '/a2a/tasks/job-' + result) return sendJSON(res, {
+      id: 'job-' + result, contextId: 'note-stats', status: { state: 'TASK_STATE_COMPLETED' },
+      artifacts: [{ artifactId: 'stats', parts: [
+        { text: '共有 **5,048** 条笔记。' },
+        { mediaType: 'application/json', data: { ...stats, debug: 'discard-me',
+          ...(result === 'unsafe-citation' ? { citation: { ...citation, url: 'https://evil.example/api/v1/records/share-stats' } } : {}),
+          ...(result === 'invalid-count' ? { count: -1 } : {}) } },
+      ] }],
+    });
+    return res.writeHead(404).end();
+  });
+  const { app, request } = await fixture(t);
+  const connection = (await request('/integrations/connect', { url: base })).body;
+  const contact = (await request('/contacts')).body.contacts.find(c => c.binding?.connectionId === connection.id);
+  const chat = (await request('/chats', { kind: 'direct', memberIds: [contact.id], clientId: 'note-stats-chat' })).body;
+  const thread = () => app.store.require('thread', chat.id);
+  await request(`/threads/${chat.id}/messages`, { text: 'How many notes?', clientId: 'stats-valid' });
+  await until(() => thread().runs[0]?.status === 'completed');
+  const first = (await request(`/threads/${chat.id}`)).body.messages.at(-1);
+  assert.equal(first.text, '共有 **5,048** 条笔记。');
+  assert.deepEqual(first.noteStatistics, { ...stats, asOf: '2026-11-29T12:00:00.000Z' });
+
+  for (const [index, invalid] of ['unsafe-citation', 'invalid-count'].entries()) {
+    result = invalid;
+    await request(`/threads/${chat.id}/messages`, { text: 'How many now?', clientId: 'stats-' + invalid });
+    await until(() => thread().runs[index + 1]?.status === 'completed');
+    const reply = (await request(`/threads/${chat.id}`)).body.messages.at(-1);
+    assert.equal(reply.text, first.text);
+    assert.equal(reply.noteStatistics, undefined);
+  }
+});
+
 test('standard v1 A2A discovery pins the binding and reconciles only the original task', async t => {
   const events = [];
   let complete = false, advertisedBinding = 'JSONRPC';

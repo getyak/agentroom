@@ -64,6 +64,7 @@ export class FriendsClient {
       const error = this.store.vault.redact(result.error);
       throw new APIError(response.status, error?.code || 'friends_unreachable', error?.message || unreachable().message);
     }
+    if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
     if (input?.action === 'auth-verify') {
       if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
       if (this.session?.credentialRef !== sessionRef) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
@@ -76,6 +77,15 @@ export class FriendsClient {
   async state() {
     if (!this.origin) return { enabled: false, profile: null, relationships: [], invitation: null };
     return { ...await this.call(), origin: this.origin };
+  }
+
+  async actForProfile(input, expectedProfileCode) {
+    const sessionRef = this.session?.credentialRef;
+    const { profile } = await this.state();
+    if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) {
+      throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新审批');
+    }
+    return this.act(input);
   }
 
   act(input, signal) {

@@ -1,8 +1,9 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
+import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 
 export const agentCardActions = {
-  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient'],
+  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile'],
   'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
@@ -46,6 +47,29 @@ function field(value, limit, optional = false) {
   return value.trim();
 }
 
+function profileSnapshot(value) {
+  if (value === undefined) return null;
+  const keys = ['harness', 'color', 'icon', 'avatar', 'model'];
+  const modelId = /^[A-Za-z0-9][A-Za-z0-9_.:/@+-]{0,159}$/;
+  const providerId = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$/;
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw invalid();
+  const { harness, color, icon, avatar, model } = value;
+  if (!['codex', 'pi'].includes(harness) || !avatarChoices.palette.includes(color) ||
+      !['auto', 'spark', 'code', 'research', 'write', 'compass', 'brain', 'person'].includes(icon)) throw invalid();
+  const snapshot = { harness, color, icon };
+  if (avatar !== undefined) {
+    if (typeof avatar?.seed !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(avatar.seed)) throw invalid();
+    try { snapshot.avatar = normalizeAgentAvatar(avatar); } catch { throw invalid(); }
+  }
+  if (model !== undefined) {
+    if (!model || typeof model !== 'object' || Array.isArray(model) || Object.keys(model).some(key => !['name', 'provider', 'thinking'].includes(key))) throw invalid();
+    const name = validate(modelId, model.name), provider = validate(providerId, model.provider);
+    const thinking = model.thinking === undefined ? undefined : validate(/^(off|minimal|low|medium|high|xhigh|max)$/, model.thinking);
+    snapshot.model = { name, provider, ...(thinking && { thinking }) };
+  }
+  return JSON.stringify(snapshot);
+}
+
 function sessionToken(request, name) {
   const cookies = request.headers.cookie?.split(';') ?? [];
   const match = cookies.map(value => value.trim()).find(value => value.startsWith(`${name}=`));
@@ -65,6 +89,9 @@ export class AgentCardSharing {
         device TEXT NOT NULL, local_agent_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL,
         audience TEXT NOT NULL, recipient TEXT NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
         revoked INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,device,client_id)
+      );
+      CREATE TABLE IF NOT EXISTS agent_card_profiles (
+        card_id TEXT PRIMARY KEY REFERENCES agent_cards(id) ON DELETE CASCADE, snapshot TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS agent_card_conversations (
         id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES agent_cards(id),
@@ -110,7 +137,7 @@ export class AgentCardSharing {
       if (action === 'card-preview') {
         const conversation = this.resume(card, ctx.session, credential);
         const eligible = this.eligible(card, ctx.session) || Boolean(conversation);
-        return { card: this.publicCard(card), eligible, canResume: Boolean(conversation),
+        return { card: this.publicCard(card, eligible), eligible, canResume: Boolean(conversation),
           authRequired: card.audience !== 'public' && !eligible, signedIn: Boolean(ctx.session),
           authAvailable: Boolean(this.accounts.sendCode), ...(ctx.macDownloadUrl && { macDownloadUrl: ctx.macDownloadUrl }) };
       }
@@ -158,8 +185,14 @@ export class AgentCardSharing {
     return card;
   }
 
-  publicCard(card) {
-    return { name: card.name, description: card.description, audience: card.audience, ownerName: this.directory.person(card.owner)?.name };
+  profile(cardId) {
+    return this.db.prepare('SELECT snapshot FROM agent_card_profiles WHERE card_id=?').get(cardId)?.snapshot ?? null;
+  }
+
+  publicCard(card, eligible) {
+    const snapshot = eligible ? this.profile(card.id) : null;
+    return { name: card.name, description: card.description, audience: card.audience, ownerName: this.directory.person(card.owner)?.name,
+      ...(snapshot && { profile: JSON.parse(snapshot) }) };
   }
 
   ownerCard(card, origin) {
@@ -184,6 +217,7 @@ export class AgentCardSharing {
     const localAgentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
     const name = field(input.name, 64);
     const description = field(input.description ?? '', 400, true);
+    const snapshot = profileSnapshot(input.profile);
     const { audience } = input;
     let recipient = '';
     switch (audience) {
@@ -204,7 +238,7 @@ export class AgentCardSharing {
         .get(session.code, session.device, clientId);
       if (old) {
         if (old.revoked || old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
-            old.audience !== audience || old.recipient !== recipient) throw stale();
+            old.audience !== audience || old.recipient !== recipient || this.profile(old.id) !== snapshot) throw stale();
         return old;
       }
       const count = this.db.prepare('SELECT count(*) AS n FROM agent_cards WHERE owner=? AND device=? AND revoked=0')
@@ -215,6 +249,7 @@ export class AgentCardSharing {
       this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at)
         VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
         localAgentId, name, description, audience, recipient, clientId, created.created_at);
+      if (snapshot) this.db.prepare('INSERT INTO agent_card_profiles VALUES (?,?)').run(created.id, snapshot);
       return created;
     });
     const result = this.ownerCard(card, origin);
@@ -374,7 +409,7 @@ export class AgentCardSharing {
       return this.conversation(conversation.id);
     });
     const access = this.access(conversation);
-    const messages = this.db.prepare('SELECT id, role, text, status FROM agent_card_messages WHERE conversation_id=? ORDER BY seq')
+    const messages = this.db.prepare('SELECT id, role, text, status, created_at AS createdAt FROM agent_card_messages WHERE conversation_id=? ORDER BY seq')
       .all(conversation.id);
     return { conversation: { id: conversation.id, nickname: conversation.nickname },
       access, expiresAt: access === 'allowed' ? conversation.expires_at : null,

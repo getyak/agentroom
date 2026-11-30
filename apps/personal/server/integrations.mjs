@@ -1,6 +1,7 @@
 import { publicAgentInfo } from './agent-info.mjs';
 import { readA2AJSON, selectA2AInterface } from './a2a-transport.mjs';
 import { APIError } from './store.mjs';
+import { validateGroupAvatar } from './group-avatar.mjs';
 
 // Fixed first-party documented endpoints; adding one performs discovery only.
 export const TOOL_PRESETS = Object.freeze([
@@ -20,8 +21,25 @@ export function integrationURL(value) {
   return url.href;
 }
 
-function safeName(value) {
-  return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) : '';
+function cardText(value, limit, token) {
+  if (typeof value !== 'string') return '';
+  const safe = token ? value.replaceAll(token, '[REDACTED]') : value;
+  return safe.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, limit);
+}
+
+function cardProfile(card, token) {
+  const name = cardText(card?.name, 100, token);
+  if (!name) return null;
+  const description = cardText(card.description, 800, token);
+  const skills = (Array.isArray(card.skills) ? card.skills : []).slice(0, 12).flatMap(skill => {
+    const name = cardText(skill?.name, 100, token);
+    if (!name) return [];
+    const description = cardText(skill.description, 400, token);
+    const examples = (Array.isArray(skill.examples) ? skill.examples : []).slice(0, 4)
+      .map(value => cardText(value, 240, token)).filter(Boolean);
+    return [{ name, description, examples }];
+  });
+  return { name, description, skills };
 }
 
 function assertNoRoutingCredential(token, ...values) {
@@ -35,6 +53,41 @@ function assertNoRoutingCredential(token, ...values) {
   }
 }
 
+async function extendedCard(endpoint, a2aTransport, request) {
+  const tenant = a2aTransport.tenant ? '/' + encodeURIComponent(a2aTransport.tenant) : '';
+  try {
+    const response = await request(endpoint.href.replace(/\/+$/, '') + tenant + '/extendedAgentCard', 'application/json');
+    if (response.ok) return await readA2AJSON(response, 128_000);
+    await response.body?.cancel();
+  } catch { /* Keep the connection usable from its public card. */ }
+  return null;
+}
+
+async function cardAvatar(value, endpoint, token, request) {
+  if (typeof value !== 'string' || !value.trim() || value.length > 2048) return null;
+  try {
+    const icon = new URL(value, endpoint);
+    if (icon.origin !== endpoint.origin) return null;
+    const url = integrationURL(icon.href);
+    assertNoRoutingCredential(token, url);
+    const response = await request(url, 'image/png');
+    if (!response.ok || response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'image/png' || !response.body) {
+      await response.body?.cancel();
+      return null;
+    }
+    let size = 0;
+    const chunks = [];
+    for await (const chunk of response.body) {
+      size += chunk.length;
+      if (size > 96 * 1024) return null;
+      chunks.push(chunk);
+    }
+    const bytes = Buffer.concat(chunks);
+    if (bytes.includes(Buffer.from(token))) return null;
+    return validateGroupAvatar({ kind: 'image', dataUrl: 'data:image/png;base64,' + bytes.toString('base64') }).dataUrl;
+  } catch { return null; }
+}
+
 /** Agent cards are metadata, never identity proof or permission to cross origins. */
 export async function inspectAgentCard(value, { token, fetch: fetcher = fetch, timeoutMs = 1800 } = {}) {
   const input = new URL(integrationURL(value));
@@ -44,19 +97,20 @@ export async function inspectAgentCard(value, { token, fetch: fetcher = fetch, t
     new URL('/.well-known/agent-card.json', input).href,
     new URL('/.well-known/agent.json', input).href,
   ];
+  const request = (url, accept) => fetcher(url, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+    headers: { Accept: accept, 'A2A-Version': '1.0', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
   for (const path of paths) {
     let card;
     try {
-      const response = await fetcher(path, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-        headers: { Accept: 'application/json', 'A2A-Version': '1.0', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+      const response = await request(path, 'application/json');
       if (!response.ok) {
         await response.body?.cancel().catch(() => {});
         continue;
       }
       card = await readA2AJSON(response, 128_000);
     } catch { continue; } // Absence or a bounded read failure can still be a valid MCP endpoint.
-    if (!card || typeof card !== 'object' || !safeName(card.name) ||
-        (typeof card.url !== 'string' && !Array.isArray(card.supportedInterfaces))) continue;
+    const publicProfile = cardProfile(card, token);
+    if (!publicProfile || (typeof card.url !== 'string' && !Array.isArray(card.supportedInterfaces))) continue;
     const { url, ...a2aTransport } = selectA2AInterface(card);
     let endpoint;
     try { endpoint = new URL(url, input); }
@@ -64,9 +118,16 @@ export async function inspectAgentCard(value, { token, fetch: fetcher = fetch, t
     if (endpoint.origin !== input.origin) throw new APIError(400, 'cross_origin_agent_card', '服务提供了另一个网站的地址。请向服务方核对后，直接粘贴那个连接地址');
     assertNoRoutingCredential(token, endpoint.href, a2aTransport.tenant);
     const checkedAt = new Date().toISOString();
-    return { type: 'a2a', name: safeName(card.name), url: integrationURL(endpoint.href), a2aTransport,
-      agentInfo: publicAgentInfo(card.agentInfo, { checkedAt }),
-      discovery: { kind: 'agent_card', checkedAt, identityVerified: false } };
+    const safeEndpoint = integrationURL(endpoint.href);
+    const useExtended = token && a2aTransport.capabilities.extendedAgentCard
+      && a2aTransport.protocolBinding === 'HTTP+JSON' && a2aTransport.protocolVersion === '1.0';
+    const extended = useExtended ? await extendedCard(endpoint, a2aTransport, request) : null;
+    const authorizedProfile = cardProfile(extended, token);
+    const a2aCard = authorizedProfile || publicProfile;
+    const avatarDataUrl = authorizedProfile ? await cardAvatar(extended.iconUrl, endpoint, token, request) : null;
+    return { type: 'a2a', name: a2aCard.name, url: safeEndpoint, a2aTransport, a2aCard, avatarDataUrl,
+      agentInfo: publicAgentInfo(authorizedProfile && extended.agentInfo || card.agentInfo, { checkedAt }),
+      discovery: { kind: 'agent_card', checkedAt, identityVerified: false, extendedUnavailable: Boolean(useExtended && !authorizedProfile) } };
   }
   return null;
 }

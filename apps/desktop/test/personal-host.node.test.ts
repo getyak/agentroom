@@ -96,6 +96,22 @@ describe("owned personal runtime", () => {
     expect((await f.host.request({ path: "/api/bootstrap", method: "GET" })).status).toBe(503); expect(f.children).toHaveLength(1);
   });
 
+  it("refuses an update without killing the utility and restores it after a delayed exit", async () => {
+    const f = await fixture((_request, response) => response.end("{}"));
+    await f.host.start();
+    const child = f.children[0]!;
+    child.ignoreStop = true;
+    await expect(f.host.stop(true, "graceful")).rejects.toThrow(/尚未确认停止/);
+    expect(child.killed).toBe(0);
+    expect(f.children).toHaveLength(1);
+    const restarted = once(f.forks, "fork");
+    child.pid = undefined;
+    child.emit("exit", 0);
+    await restarted;
+    expect((await f.host.request({ path: "/api/health", method: "GET" })).status).toBe(200);
+    expect(f.children).toHaveLength(2);
+  });
+
   it("coalesces concurrent restarts into one stop and one ready replacement", async () => {
     const f = await fixture((_request, response) => { response.setHeader("Content-Type", "application/json"); response.end('{}'); });
     await f.host.start();

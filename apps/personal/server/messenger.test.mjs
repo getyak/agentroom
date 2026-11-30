@@ -588,3 +588,40 @@ test('new groups need three distinct members while a pair reuses its direct chat
   const group = await f.api('/chats',{kind:'group',title:'三位刚刚好',memberIds:[a.id,b.id],clientId:key()});
   assert.equal(group.status,201); assert.deepEqual(group.body.memberIds,['self',a.id,b.id]);
 });
+
+test('A2A working messages are visible as progress and repeated polls do not duplicate events', async t => {
+  const f = await fixture(t);
+  let finish = false;
+  let reads = 0;
+  let repeated;
+  const duplicatePoll = new Promise(resolve => { repeated = resolve; });
+  const server = http.createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    const rpc = JSON.parse(text);
+    if (rpc.method === 'tasks/get') reads++;
+    const result = { kind: 'task', id: 'progress-task', status: finish
+      ? { state: 'completed' } : { state: 'working', message: { kind: 'message', role: 'agent', messageId: 'remote-progress',
+        parts: [{ kind: 'text', text: '已核对笔记统计。' }] } },
+      ...(finish ? { artifacts: [{ parts: [{ kind: 'text', text: '已交付带引用的结果。' }] }] } : {}) };
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+    if (reads === 2) repeated();
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const connection = (await f.api('/connections', { name: 'Remote progress', type: 'a2a',
+    url: 'http://127.0.0.1:' + server.address().port + '/rpc' })).body;
+  const contact = (await f.api('/contacts')).body.contacts.find(item => item.binding?.connectionId === connection.id);
+  const chat = (await f.api('/chats', { kind: 'direct', memberIds: [contact.id], clientId: key() })).body;
+  await f.api('/threads/' + chat.id + '/messages', { text: '我有多少个笔记', clientId: key() });
+  const working = await f.wait(chat.id, thread => thread.runs[0]?.progress?.text === '已核对笔记统计。');
+  assert.equal(working.runs[0].status, 'running');
+  assert.equal(working.messages.filter(message => message.role === 'assistant').length, 0);
+  await duplicatePoll;
+  finish = true;
+  const done = await f.wait(chat.id, thread => thread.runs[0]?.status === 'completed');
+  assert.ok(reads >= 2);
+  assert.equal(done.events.filter(event => event.text === '已核对笔记统计。').length, 1);
+  assert.equal(done.messages.at(-1).text, '已交付带引用的结果。');
+});

@@ -60,7 +60,12 @@ export type Attachment = {
 };
 export type Reaction = { emoji: string; contactId: string; contactSnapshot?: Contact; runId?: string; createdAt: string };
 export type IMSettings = { version: number; allowSilence: boolean };
+export type NoteStatistics = {
+  type: "tormie.note-count"; version: 1; count: number; asOf: string; scope: "active_notes";
+  citation: { label: string; url: string };
+};
 export type Message = {
+  noteStatistics?: NoteStatistics;
   roomieObservation?: { jobId: string; sampledAt: string; sources: { roomId?: string; roomName?: string; messageId?: string; environment?: boolean; sampledAt: string }[] };
   groupCard?: { threadId: string; title: string; state: string; originRunId: string };
   reactions?: Reaction[];
@@ -209,6 +214,7 @@ export type AgentInfo = {
 };
 export type Contact = {
   agentInfo?: AgentInfo;
+  a2aCard?: { name: string; description: string; skills: { name: string; description: string; examples: string[] }[] };
   systemRole?: "guide";
   externalGuest?: boolean; groupLegacy?: boolean;
   avatar?: AgentAvatar | null;

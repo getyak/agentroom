@@ -3,7 +3,7 @@ import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react
 import { api, key, RequestError } from "./api";
 import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendsSignIn } from "./FriendsSignIn";
-import { FriendShareEntry, ShareField } from "./FriendShare";
+import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import "./friends.css";
@@ -18,7 +18,7 @@ type Relationship = {
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
 type ProfileAgent = { id: string; name: string };
-type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean }; profileAgents?: ProfileAgent[]; localProfileAgents?: ProfileAgent[]; otherProfileAgents?: ProfileAgent[] };
+export type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean }; profileAgents?: ProfileAgent[]; localProfileAgents?: ProfileAgent[]; otherProfileAgents?: ProfileAgent[] };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
 type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string };
@@ -370,6 +370,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const profileFriend = viewedProfile && accepted.find(item => item.person.code === viewedProfile);
   const supportsAgentProfiles = state?.profileAgents !== undefined || state?.localProfileAgents !== undefined;
   const signedInAccount = accountOnly && state?.auth?.signedIn;
+  const agentToShare = shareAgentId ? sourceAgents.find(agent => agent.id === shareAgentId) : undefined;
 
   const profileCard = state?.profile && (
     <section className="friends-card" aria-label="我的好友名片" data-testid={signedInAccount ? "friends-account-signed-in" : undefined}>
@@ -398,7 +399,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
 
   return <><div className="friends-panel" data-testid="friends-panel">
     {error && <p role="alert" className="friends-error" data-testid="friends-error">{error} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh(); }}>刷新</button></p>}
-    {notice && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
+    {notice && !profileFriend && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
     {!state && !error && <p role="status" className="friends-muted">正在连接好友服务…</p>}
     {state?.enabled === false && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
     {state?.enabled && !state.profile && <>
@@ -421,8 +422,9 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.person.code}`} person={profileFriend.person}
         revision={state.revision} back={() => setViewedProfile(null)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
-      {profileCard}
-      {shareAgentId && <p className="friends-muted">选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>}
+      {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
+        <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
+      </SharedAgentIdentity> : profileCard}
       <form className="friends-field" onSubmit={search}>
         <label htmlFor="friend-search">加好友</label>
         <div className="friends-row"><input id="friend-search" value={query} maxLength={500} placeholder="输入好友码或粘贴分享链接" onChange={event => setQuery(event.target.value)} data-testid="friends-search" />

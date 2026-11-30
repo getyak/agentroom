@@ -30,7 +30,7 @@ const action = { toolName: 'write_note', arguments: { text: 'Exact synthetic con
 const check = name => { checks.push(name); console.log(`PASS ${name}`); };
 try {
   await new Promise(resolveListen => remote.listen(0, '127.0.0.1', resolveListen));
-  app = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, staticDir: resolve('apps/personal/dist'), discoverLocalAgents: async () => ({ agents: [] }), codexCommand: '/missing-synthetic-approvals-cli' });
+  app = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, staticDir: resolve(process.env.AGENTROOM_DECISIONS_WEB_DIR || 'apps/personal/dist'), discoverLocalAgents: async () => ({ agents: [] }), codexCommand: '/missing-synthetic-approvals-cli' });
   app.store.put('connection', { id: 'synthetic_tools', type: 'mcp', name: '合成笔记工具', url: `http://127.0.0.1:${remote.address().port}/mcp` });
   await app.listen();
   const base = `http://127.0.0.1:${app.address().port}`;
@@ -95,12 +95,32 @@ try {
   await expect(page.getByTestId('personal-decision-original')).toBeVisible();
   await page.screenshot({ path: join(output, 'narrow-decisions.png'), fullPage: true });
   assert.deepEqual(errors, []); check('original-app-only and delivered provider choices remain truthful on wide and narrow screens');
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.getByTestId('im-nav-approvals').click();
+  await expect(page.getByTestId('im-approval-original_permission')).toHaveCount(0);
+  await page.getByTestId('im-filter-toggle').click();
+  await page.getByTestId('im-filter-history').click();
+  await expect(page.getByTestId('im-approval-accepted_choice')).toHaveCount(0);
+  check('provider choices stay in chat and do not appear in either inbox view');
   // Exercise Messenger with the actual native catalog shape (`id`, not instanceId).
   await page.addInitScript(() => {
     window.syntheticOpenedInstances = [];
+    window.syntheticMatrixCommands = [];
+    const account = { mxid: '@owner:fixture.test', homeserver: 'https://fixture.test' };
+    const contact = { id: '!private:fixture.test', title: '合成好友', membership: 'join', kind: 'contact', encrypted: true, accepted: true, updatedAt: 100 };
+    let rooms = [contact, { id: '!group:fixture.test', title: '合成群聊', membership: 'invite', kind: 'group', encrypted: true, inviterMxid: '@friend:fixture.test', updatedAt: 101 }];
+    let agentApprovals = [{ kind: 'call', agentName: '合成 Pi', channelRoomId: contact.id, requesterMxid: '@friend:fixture.test',
+      request: { id: 'synthetic-agent-call', version: 3, agentId: 'agent_pi', requesterMxid: '@friend:fixture.test', purpose: '整理本次会议记录', state: 'pending' } }];
+    window.syntheticMatrixStatus = () => ({ state: 'ready', account, rooms, agentApprovals });
     window.agentStudioPersonal = {
       platform: 'synthetic', version: 'synthetic',
-      onChanged: () => () => {}, onCommand: () => () => {},
+      onChanged: () => () => {}, onCommand: () => () => {}, onMatrixChanged: () => () => {},
+      matrix: async command => {
+        window.syntheticMatrixCommands.push(command);
+        if (command.action === 'agent-decide') agentApprovals = [];
+        if (command.action === 'accept') rooms = rooms.map(room => room.id === command.roomId ? { ...room, membership: 'join' } : room);
+        return window.syntheticMatrixStatus();
+      },
       request: async ({ path, method, body }) => {
         const response = await fetch(path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}) });
         return { status: response.status, body: await response.json() };
@@ -117,6 +137,48 @@ try {
   await page.evaluate(() => localStorage.setItem('synthetic-opener-supported', 'false'));await page.reload();
   await expect(page.getByTestId('personal-decision-original')).toBeVisible();await expect(page.getByTestId('personal-decision-open-original')).toHaveCount(0);
   assert.deepEqual(errors, []);check('native opener uses the actual live instance ID and is absent when opening is unsupported');
+
+  const friendWrites = [];
+  let friendState = 'pending';
+  const friends = () => ({ enabled: true, profile: { code: 'OWNER-CODE', name: '合成账号' }, invitation: null,
+    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3 }] });
+  await page.route('**/api/friends', async route => {
+    if (route.request().method() === 'POST') {
+      friendWrites.push(route.request().postDataJSON());
+      friendState = 'accepted';
+    }
+    await route.fulfill({ json: friends() });
+  });
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.reload();
+  await page.getByTestId('im-nav-approvals').click();
+  for (const type of ['people', 'groups', 'agents']) await expect(page.getByTestId(`im-approval-relationship-${type}`)).toHaveCount(1);
+  await page.getByTestId('im-approval-relationship-people').click();
+  await page.getByTestId('im-approval-accept').click();
+  await expect(page.getByTestId('im-approval-receipt')).toHaveText('已添加好友');
+  await expect(page.getByTestId('im-approval-relationship-people')).toHaveCount(0);
+  assert.deepEqual(friendWrites, [{ action: 'respond', code: 'FRIEND-CODE', version: 3, decision: 'accept', expectedProfileCode: 'OWNER-CODE' }]);
+  await page.getByTestId('im-approval-relationship-agents').click();
+  await expect(page.getByTestId('matrix-agent-duration')).toHaveValue('once');
+  await page.screenshot({ path: join(output, 'unified-agent-approval.png') });
+  await page.getByTestId('matrix-agent-duration').selectOption('week');
+  await page.getByTestId('matrix-agent-allow').click();
+  await expect(page.getByTestId('im-approval-relationship-agents')).toHaveCount(0);
+  assert.deepEqual(await page.evaluate(() => window.syntheticMatrixCommands.find(item => item.action === 'agent-decide')), {
+    action: 'agent-decide', expectedAccount: '@owner:fixture.test', roomId: '!private:fixture.test',
+    requestKey: 'synthetic-agent-call', version: 3, decision: 'week', workspaceFiles: []
+  });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('im-back').click();
+  await page.getByTestId('im-approval-relationship-groups').click();
+  await expect(page.getByTestId('matrix-accept')).toHaveText('加入群聊');
+  await page.getByTestId('matrix-accept').click();
+  await expect(page.getByTestId('im-nav-chats')).toHaveAttribute('aria-current', 'page');
+  assert.deepEqual(await page.evaluate(() => window.syntheticMatrixCommands.find(item => item.action === 'accept')), {
+    action: 'accept', expectedAccount: '@owner:fixture.test', roomId: '!group:fixture.test'
+  });
+  assert.deepEqual(errors, []);
+  check('one inbox accepts friends and group invitations and grants a specified Agent duration using the original commands');
 } finally {
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, checks, errors, dispatchedOperations: calls.length }, null, 2));
   await browser?.close(); await app?.close(); remote.closeAllConnections(); await new Promise(resolveClose => remote.close(resolveClose));

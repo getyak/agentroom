@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowDownToLine, ArrowUpRight, Bot, MessageCircle, Send } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
+import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
+import { Modal } from "./ConversationPanels";
+import { Avatar } from "./ContactAvatar";
+import { SharedAgentProfile, sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import { api, key, RequestError } from "./api";
 import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
 import { friendError } from "./FriendsGroups";
+import { RichText } from "./Markdown";
 import { FriendsSignIn } from "./FriendsSignIn";
+import "./styles.css";
+import "./messenger.css";
+import "./messenger-navigation.css";
 import "./agent-share-card.css";
 
 type CardPreview = {
-  card: { name: string; description: string; ownerName: string; audience: "public" | "friend" | "email" };
+  card: SharedAgentCard;
   eligible: boolean;
   authRequired: boolean;
   canResume: boolean;
@@ -19,6 +27,7 @@ type CardMessage = {
   id: string;
   role: "visitor" | "agent";
   text: string;
+  createdAt?: number;
   status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied";
 };
 type CardConversation = {
@@ -58,6 +67,10 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [desktopLink, setDesktopLink] = useState<string | null>(null);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [copyNotice, setCopyNotice] = useState("");
+  const [newMessages, setNewMessages] = useState(false);
+  const nearBottom = useRef(true);
   const requestVersion = useRef(0);
   const action = useRef(false);
   const pending = useRef<{ text: string; clientId: string }>(null);
@@ -78,7 +91,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const handleFailure = useCallback((error: unknown) => {
     const code = errorCode(error);
     if (code === "card_unavailable" || code === "card_conversation_changed") { setUnavailable(true); setView(null); setPreview(null); }
-    if (accessErrors.includes(code)) setView(null);
+    if (accessErrors.includes(code)) { setView(null); setPreview(null); setProfileOpen(false); }
     setProblem(friendError(error));
   }, []);
 
@@ -98,7 +111,13 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           }
           try {
             const conversation = await redeeming.current.result;
-            if (!signal.aborted && clearHandoff()) { setPreview(next); setView(conversation); }
+            if (!signal.aborted && clearHandoff()) {
+              const authorized = await cardAction<CardPreview>("card-preview", { token }, signal);
+              if (!signal.aborted) {
+                setPreview(authorized);
+                if (authorized.eligible && authorized.canResume) setView(conversation);
+              }
+            }
           } catch (error) {
             if (signal.aborted) return;
             redeeming.current = null;
@@ -159,8 +178,20 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     return () => { document.title = previous; };
   }, [preview?.card.name]);
 
-  useEffect(() => {
+  const scrollToLatest = () => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
+    nearBottom.current = true;
+    setNewMessages(false);
+  };
+  useEffect(() => {
+    nearBottom.current = true;
+    setNewMessages(false);
+    setProfileOpen(false);
+  }, [conversationId]);
+  useEffect(() => {
+    if (!list.current) return;
+    if (nearBottom.current) list.current.scrollTop = list.current.scrollHeight;
+    else setNewMessages(true);
   }, [view?.messages.at(-1)?.id]);
 
   const run = async (work: (signal: AbortSignal) => Promise<void>) => {
@@ -193,10 +224,13 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const send = (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || !view || view.busy || view.access === "pending" || view.access === "denied") return;
+    if (!text || !view || busy || view.busy || view.access === "pending" || view.access === "denied") return;
     void run(async signal => {
       if (pending.current?.text !== text) pending.current = { text, clientId: key() };
       const next = await cardAction<CardConversation>("card-send", { token, conversationId: view.conversation.id, ...pending.current }, signal);
+      nearBottom.current = true;
+      setNewMessages(false);
+      setCopyNotice("");
       setView(next);
       pending.current = null;
       setDraft(current => current.trim() === text ? "" : current);
@@ -231,30 +265,84 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const publicCard = card.audience === "public";
   const locked = view?.access === "pending" || view?.access === "denied";
   const status = view ? syncProblem || statusText(view) : "";
+  const desktopActions = !appWindow && <>
+    {mac && <button type="button" className="friends-text" disabled={busy} data-testid="agent-share-open-mac" onClick={openDesktop}><ArrowUpRight size={15} aria-hidden="true" /><span>在 AgentRoom 中打开</span></button>}
+    {mac && desktopLink && <a href={desktopLink} className="friends-text" data-testid="agent-share-retry-mac"><ArrowUpRight size={15} aria-hidden="true" /><span>重新打开 App</span></a>}
+    <a href={preview.macDownloadUrl || releaseUrl} target="_blank" rel="noopener noreferrer" className="friends-text" data-testid="agent-share-download"><ArrowDownToLine size={15} aria-hidden="true" /><span>下载 Mac 版</span></a>
+  </>;
+  const portrait = sharedAgentPortrait(card);
+  const avatar = <Avatar contact={portrait} />;
+  const date = (value: number) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
+
+  if (view) return <section className="im-app agent-share-shell" data-testid="agent-share-card">
+    <aside className="im-list-panel agent-share-inbox" data-testid="agent-share-inbox" aria-label="会话列表">
+      <div className="agent-share-inbox-title"><MessageCircle size={17} aria-hidden="true" />AgentRoom</div>
+      <div className="im-chat-row selected" aria-current="true">
+        {avatar}
+        <span className="im-row-copy"><strong>{card.name}</strong><small>{view.access === "pending" ? "等待审批" : card.ownerName + " 分享的 Agent"}</small></span>
+      </div>
+    </aside>
+    <section className="im-main agent-share-chat" aria-label={`与 ${card.name} 的对话`} data-testid="agent-share-conversation" data-access={view.access}>
+      <header className="im-header im-conversation-header">
+        <button type="button" className="im-chat-identity" onClick={() => setProfileOpen(true)} data-testid="agent-share-profile-open" aria-label={`查看 ${card.name} 的名片`}>
+          {avatar}
+          <span><strong data-testid="agent-share-name">{card.name}<ChevronRight size={13} aria-hidden="true" /></strong><small>{card.ownerName} 分享的 Agent</small></span>
+        </button>
+        {!appWindow && <div className="friends-panel agent-share-header-actions">{desktopActions}</div>}
+      </header>
+      {problem && <p role="alert" className="im-error-banner" data-testid="agent-share-error">{problem}</p>}
+      <div className="im-timeline" role="log" aria-label="对话消息" data-testid="agent-share-timeline" ref={list} onScroll={event => {
+        const node = event.currentTarget;
+        nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100;
+        if (nearBottom.current) setNewMessages(false);
+      }}>
+        {view.messages.map((message, index) => {
+          const incoming = message.role === "agent";
+          const day = message.createdAt ? date(message.createdAt) : null;
+          const previousAt = view.messages[index - 1]?.createdAt;
+          return <div key={message.id} className="agent-share-message-group">
+            {day && (!previousAt || day !== date(previousAt)) && <div className="im-date"><span>{day}</span></div>}
+            <ChatBubble incoming={incoming} label={incoming ? `${card.name} 的回复` : "你的消息"}
+              messageId={message.id} testId={`agent-share-message-${message.role}`}
+              avatar={incoming && <button type="button" className="im-message-avatar" aria-label="查看 Agent 名片" onClick={() => setProfileOpen(true)}><Avatar contact={portrait} size="small" /></button>}
+              actions={<div className="im-message-actions"><CopyMessageButton text={message.text} onError={setProblem} onCopied={() => setCopyNotice("已复制消息")} /></div>}>
+              {incoming ? <RichText text={message.text} /> : <span className="agent-share-plain-message">{message.text}</span>}
+            </ChatBubble>
+          </div>;
+        })}
+        {!view.messages.length && <div className="im-conversation-start">
+          {avatar}<h2>和 {card.name} 聊聊</h2>
+          {card.description && <p data-testid="agent-share-description">{card.description}</p>}
+        </div>}
+      </div>
+      {newMessages && <button type="button" className="im-new-messages" onClick={scrollToLatest}><ArrowDown size={16} />回到最新</button>}
+      <span role="status" className="agent-share-copy-notice">{copyNotice}</span>
+      {status && <div className="agent-share-status" role="status" data-testid="agent-share-status">
+        {locked && <ShieldCheck size={17} aria-hidden="true" />}{status}
+      </div>}
+      {!locked && <form className="im-composer-area" onSubmit={send}>
+        <div className="im-composer">
+          <textarea aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={1} maxLength={4000}
+            value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
+              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
+                event.preventDefault();
+                event.currentTarget.form?.requestSubmit();
+              }
+            }} />
+          <ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />
+        </div>
+      </form>}
+    </section>
+    {profileOpen && <Modal title="Agent 名片" className="im-dialog agent-shared-profile-dialog" onClose={() => setProfileOpen(false)}>
+      <SharedAgentProfile card={card} />
+    </Modal>}
+  </section>;
+
   return <section className="friends-panel agent-share-card" data-testid="agent-share-card">
-    <header className="agent-share-identity">
-      <div className="agent-share-avatar"><Bot aria-hidden="true" size={30} strokeWidth={1.6} /></div>
-      <div><h1 data-testid="agent-share-name">{card.name}</h1><p>{card.ownerName} 的 Agent</p></div>
-    </header>
-    {card.description && <p className="agent-share-description" data-testid="agent-share-description">{card.description}</p>}
+    <SharedAgentProfile card={card} landing />
     {problem && <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>}
 
-    {view ? <section className="agent-share-conversation" aria-label={`与 ${card.name} 的对话`} data-testid="agent-share-conversation" data-access={view.access}>
-      <div className="friends-messages agent-share-messages" role="log" aria-label="对话消息" ref={list}>
-        {view.messages.map(message => <div className={`friends-message${message.role === "visitor" ? " mine" : ""}`} key={message.id}
-          data-testid={`agent-share-message-${message.role}`}>
-          <span className="agent-share-message-author">{message.role === "visitor" ? view.conversation.nickname : card.name}</span>
-          <span>{message.text}</span>
-        </div>)}
-        {!view.messages.length && <p className="friends-muted">发条消息，开始和 {card.name} 聊天。</p>}
-      </div>
-      {status && <p role="status" className="agent-share-status" data-testid="agent-share-status">{status}</p>}
-      {!locked && <form className="agent-share-compose" onSubmit={send}>
-        <textarea aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={2} maxLength={4000}
-          value={draft} onChange={event => setDraft(event.target.value)} />
-        <button type="submit" className="friends-button primary" disabled={busy || view.busy || !draft.trim()} data-testid="agent-share-send"><Send size={16} aria-hidden="true" />发送</button>
-      </form>}
-    </section> : publicCard || preview.eligible ? <form className="agent-share-start" onSubmit={event => { event.preventDefault(); void open(); }}>
+    {publicCard || preview.eligible ? <form className="agent-share-start" onSubmit={event => { event.preventDefault(); void open(); }}>
       {publicCard && <>
         <p className="friends-muted">无需登录。发出第一条消息后，Agent 主人会先收到审批。</p>
         <label className="friends-field">昵称（选填）<input maxLength={48} autoComplete="nickname" data-testid="agent-share-nickname"
@@ -269,10 +357,6 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       <FriendsSignIn available={preview.authAvailable} ownerName="" onSignedIn={afterSignIn} />
     </>}
 
-    {!appWindow && <footer className="agent-share-footer">
-      {mac && <button type="button" className="friends-text" disabled={busy} data-testid="agent-share-open-mac" onClick={openDesktop}><ArrowUpRight size={15} aria-hidden="true" />在 AgentRoom 中打开</button>}
-      {mac && desktopLink && <a href={desktopLink} className="friends-text" data-testid="agent-share-retry-mac">重新打开 App</a>}
-      <a href={preview.macDownloadUrl || releaseUrl} target="_blank" rel="noopener noreferrer" className="friends-text" data-testid="agent-share-download"><ArrowDownToLine size={15} aria-hidden="true" />下载 Mac 版</a>
-    </footer>}
+    {!appWindow && <footer className="agent-share-footer">{desktopActions}</footer>}
   </section>;
 }

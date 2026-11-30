@@ -87,7 +87,7 @@ export class Messenger {
     const agentInfo = chatBinding?.type === 'local'
       ? localAgentInfo(profile, displayConfiguration, base?.quota || contact.quota, base?.profileCheckedAt || contact.profileCheckedAt)
       : publicAgentInfo(node ? observed?.agentInfo : connection?.agentInfo, { source: node ? `${node.name} 的助手` : '接入服务', checkedAt: node?.lastSeenAt || connection?.checkedAt });
-    const threads = this.store.list('thread');
+    const threads = this.store.list('thread').filter(thread => thread.purpose !== 'matrix_dm_agent');
     const runs = threads.flatMap(thread => thread.runs).filter(run => run.contactId === contact.id);
     let presence = contact.kind !== 'agent' ? null : node ? { ...nodePresence(node), ...(observed?.activity || {}), deviceAccess: observed?.deviceAccess }
       : chatBinding?.type === 'local' ? { state: !configurationError && (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac',
@@ -116,7 +116,9 @@ export class Messenger {
       appearance = { ...(localStyle ? {} : visual), followsDeviceAvatar: !localStyle,
         ...(cached ? { avatarDataUrl: cached.avatarDataUrl } : {}) };
     }
-    return { ...contact, ...appearance, agentInfo, avatarActivity, presence, ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
+    const a2aCard = connection?.type === 'a2a' && connection.a2aCard;
+    return { ...contact, ...appearance, agentInfo, avatarActivity, presence,
+      ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }
         : { availability: remoteAvailability || (native && native.status !== 'ready' ? native.status === 'needs_login' ? 'login_required' : 'disconnected' : connection ? 'ready' : 'disconnected'), providerName: connection?.name || '连接已移除' }) };

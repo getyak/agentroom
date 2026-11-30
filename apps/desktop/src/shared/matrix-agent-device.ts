@@ -19,6 +19,7 @@ export type AgentDeviceEnvelope = AgentDeviceScope & {
   | ({ kind: "group-call"; group: AgentCallGroup } & AgentCallInput)
   | { kind: "receipt"; event: AgentCallEvent }
   | { kind: "directory"; directory: FederatedAgentDirectorySnapshot; identityFiles?: (SharedAgentIdentityFile[] | null)[]; templateImports?: boolean[] }
+  | { kind: "profile-card"; profileEpoch: string; profileRevision: number; names: string[] }
   | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
   | { kind: "identity-receipt"; event: AgentIdentityEvent }
 );
@@ -71,6 +72,13 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
       typeof membershipGeneration !== "string" || !/^[a-f0-9]{64}$/.test(membershipGeneration) || !token(channelGeneration) || !channelGeneration.startsWith("$") ||
       typeof createdAt !== "number" || !Number.isSafeInteger(createdAt) || createdAt > now + 120_000 || now - createdAt > 86_400_000) return;
   const base = { version: 1 as const, transactionId, addressedTo, createdAt, roomId, membershipGeneration, channelGeneration };
+  if (frame.kind === "profile-card") {
+    const { names, profileEpoch, profileRevision } = frame;
+    if (Object.keys(frame).length !== 11 || typeof profileRevision !== "number" || !Number.isSafeInteger(profileRevision) ||
+        profileRevision < 1 || !id(profileEpoch) || !Array.isArray(names) || names.length > 128 || !names.every(name => text(name, 80)) ||
+        new TextEncoder().encode(JSON.stringify(names)).length > 24_000) return;
+    return { ...base, kind: "profile-card", profileEpoch, profileRevision, names };
+  }
   if (frame.kind === "directory" && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
       new TextEncoder().encode(JSON.stringify(frame.directory)).length <= 25_000) {
     const { identityFiles, templateImports } = frame;

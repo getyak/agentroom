@@ -86,19 +86,43 @@ export async function readA2AJSON(response, limit) {
   }
 }
 
-function partView(part) {
-  return part?.content?.$case === 'text' ? { kind: 'text', text: part.content.value } : { kind: part?.content?.$case || 'unknown' };
+function noteStatistics(value, endpoint, vault) {
+  if (value?.type !== 'tormie.note-count' || value.version !== 1 || value.scope !== 'active_notes'
+    || !Number.isSafeInteger(value.count) || value.count < 0 || typeof value.asOf !== 'string'
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/.test(value.asOf)) return null;
+  const timestamp = Date.parse(value.asOf);
+  const { label, url } = value.citation || {};
+  if (!Number.isFinite(timestamp) || typeof label !== 'string' || !label.trim() || label.length > 100
+    || /[\u0000-\u001f\u007f]/.test(label) || typeof url !== 'string' || url.length > 512
+    || vault.redactString(url) !== url) return null;
+  let source;
+  try { source = new URL(url); } catch { return null; }
+  if ((source.origin !== endpoint.origin && source.origin !== 'https://api.tormie.com')
+    || source.pathname !== '/api/v1/records/share-stats' || source.username || source.password
+    || source.href !== source.origin + source.pathname) return null;
+  return { type: value.type, version: value.version, count: value.count, asOf: new Date(timestamp).toISOString(),
+    scope: value.scope, citation: { label: label.trim(), url: source.href } };
 }
 
-function messageView(message) {
+function partView(part, endpoint, vault) {
+  const kind = part?.content?.$case || 'unknown';
+  if (kind === 'text') return { kind, text: part.content.value };
+  if (kind === 'data' && part.mediaType === 'application/json') {
+    const data = noteStatistics(part.content.value, endpoint, vault);
+    if (data) return { kind, data };
+  }
+  return { kind };
+}
+
+function messageView(message, viewPart) {
   return { kind: 'message', messageId: message.messageId, role: message.role === Role.ROLE_AGENT ? 'agent' : undefined,
-    parts: message.parts?.map(partView) };
+    parts: message.parts?.map(viewPart) };
 }
 
-function taskView(task) {
+function taskView(task, viewPart) {
   return { kind: 'task', id: task.id,
-    status: task.status && { state: states[task.status.state], ...(task.status.message ? { message: messageView(task.status.message) } : {}) },
-    artifacts: task.artifacts?.map(artifact => ({ parts: artifact.parts?.map(partView) })),
+    status: task.status && { state: states[task.status.state], ...(task.status.message ? { message: messageView(task.status.message, viewPart) } : {}) },
+    artifacts: task.artifacts?.map(artifact => ({ parts: artifact.parts?.map(viewPart) })),
     ...(task.metadata?.uncertain === true ? { metadata: { uncertain: true } } : {}) };
 }
 
@@ -124,6 +148,7 @@ export async function callStandardA2A(connection, method, params, signal, vault,
   const { protocolBinding, protocolVersion, tenant } = connection.a2aTransport;
   const endpoint = new URL(connection.url);
   const authorization = vault.authorization(connection);
+  const viewPart = part => partView(part, endpoint, vault);
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
     if (url.origin !== endpoint.origin || url.username || url.password) throw new APIError(400, 'cross_origin_agent_card', 'A2A 接口的来源与连接地址不一致');
@@ -153,12 +178,12 @@ export async function callStandardA2A(connection, method, params, signal, vault,
       supportedInterfaces: [{ url: endpoint.href, protocolBinding, protocolVersion, tenant }] });
     if (method === 'tasks/get') {
       if (protocolBinding === 'HTTP+JSON' && dotSegment(params.id)) throw new APIError(502, 'invalid_a2a_identity', '远端返回的任务标识不能用于查询');
-      return vault.redact(taskView(await client.getTask({ id: params.id }, { signal })));
+      return vault.redact(taskView(await client.getTask({ id: params.id }, { signal }), viewPart));
     }
     const message = vault.redact(params.message);
     const result = await client.sendMessage({ message: { messageId: message.messageId, role: Role.ROLE_USER,
       parts: message.parts.map(part => ({ content: { $case: 'text', value: part.text } })) } }, { signal });
-    return vault.redact('messageId' in result ? messageView(result) : taskView(result));
+    return vault.redact('messageId' in result ? messageView(result, viewPart) : taskView(result, viewPart));
   } catch (error) {
     if (error instanceof APIError) throw error;
     // SDK errors can contain raw upstream response bodies.

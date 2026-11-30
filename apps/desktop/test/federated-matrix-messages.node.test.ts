@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { EventStatus, EventType, MatrixEvent, MsgType, Room, createClient } from "matrix-js-sdk";
-import { readEncryptedMatrixMessages, sendMatrixText } from "../src/renderer/matrix/messages";
+import { EventStatus, EventTimeline, EventType, MatrixEvent, MsgType, RelationType, Room, createClient } from "matrix-js-sdk";
+import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText } from "../src/renderer/matrix/messages";
 
 const own = "@alice:alpha.example";
 const roomId = "!example:alpha.example";
 const transactionId = "same-send";
 const text = "An encrypted message";
 
-function encryptedEvent(id: string, sender = own) {
+function encryptedEvent(id: string, sender = own, extra: Record<string, unknown> = {}) {
   const message = new MatrixEvent({ event_id: id, sender, room_id: roomId, type: EventType.RoomMessage,
-    content: { msgtype: MsgType.Text, body: text }, unsigned: { transaction_id: transactionId }, origin_server_ts: 42 });
+    content: { msgtype: MsgType.Text, body: text, ...extra }, unsigned: { transaction_id: transactionId }, origin_server_ts: 42 });
   message.makeEncrypted(EventType.RoomMessageEncrypted, { ciphertext: "fixture" }, "sender-key", "signing-key");
   return message;
 }
@@ -72,4 +72,100 @@ test("two echoes of one event display once alongside distinct messages with the 
     content: { msgtype: MsgType.Text, body: "unencrypted" } });
   assert.deepEqual(readEncryptedMatrixMessages([first, duplicate, next, clear]).map(message => [message.id, message.text]),
     [["$first", text], ["$next", text]]);
+});
+
+
+test("private chat names use the profile and fall back to a local nickname", () => {
+  assert.equal(matrixDisplayName(own, "Alice"), "Alice");
+  assert.equal(matrixDisplayName(own, own), "alice");
+  assert.equal(matrixDisplayName(own, "Alice (@" + "alice:alpha.example)"), "Alice");
+  const event = encryptedEvent("$name");
+  assert.equal(readEncryptedMatrixMessages([event], () => "Alice")[0]?.senderName, "Alice");
+});
+
+test("an encrypted owned Agent reply has distinct attribution and cannot replace a human send", async () => {
+  const agent = {name: "Research", runtime: "codex"} as const;
+  const marked = encryptedEvent("$reply", own, {"com.agentstudio.own_agent.v1": agent});
+  assert.deepEqual(readEncryptedMatrixMessages([marked])[0]?.agent, agent);
+  const malformed = encryptedEvent("$malformed", own, {"com.agentstudio.own_agent.v1": { ...agent, runtime: "foreign" }});
+  assert.equal(readEncryptedMatrixMessages([malformed])[0]?.agent, undefined);
+  const { client, room } = fixture();
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([marked]);
+  const send = vi.spyOn(client, "sendMessage");
+  await sendMatrixText(client, room, text, transactionId, agent);
+  await assert.rejects(sendMatrixText(client, room, text, transactionId), /发送标识/);
+  assert.equal(send.mock.calls.length, 0);
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([]);
+  send.mockResolvedValue({ event_id: "$new" });
+  await sendMatrixText(client, room, text, "new-agent-reply", agent);
+  assert.deepEqual(send.mock.calls[0]?.[1], { msgtype: MsgType.Text, body: text, "com.agentstudio.own_agent.v1": agent });
+});
+
+
+test("recovery waits for the original encrypted human send and ignores another sender", () => {
+  const { room } = fixture();
+  const other = encryptedEvent("$other", "@peer:example.test");
+  const timeline = vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([other]);
+  assert.equal(acknowledgedMatrixText(room, own, transactionId), undefined);
+  const human = encryptedEvent("$own");
+  timeline.mockReturnValue([other, human]);
+  assert.equal(acknowledgedMatrixText(room, own, transactionId), text);
+  assert.equal(readEncryptedMatrixMessages([other, human], undefined, own)[0]?.ownTransactionId, undefined);
+  assert.equal(readEncryptedMatrixMessages([other, human], undefined, own)[1]?.ownTransactionId, transactionId);
+});
+
+test("the mention uses the existing timeline up to the matching encrypted human event", () => {
+  const { room } = fixture();
+  const peer = "@peer:example.test";
+  const joins = { owner: ["$ownerJoin"], peer: ["$peerJoin"] };
+  const join = (id: string, user: string) => new MatrixEvent({ event_id: id, room_id: roomId, type: EventType.RoomMember, sender: user,
+    state_key: user, content: { membership: "join" } });
+  const previous = encryptedEvent("$previous", peer, { body: "The case number is originally rose" });
+  const marked = encryptedEvent("$agent", own, { body: "Noted", "com.agentstudio.own_agent.v1": { name: "Guide" } });
+  const mention = encryptedEvent("$mention");
+  const future = encryptedEvent("$next", peer, { body: "After the mention" });
+  const edit = (id: string, body: string, sender = peer) => {
+    const event = encryptedEvent(id, sender, { "m.new_content": { msgtype: MsgType.Text, body } });
+    event.getWireContent()["m.relates_to"] = { rel_type: RelationType.Replace, event_id: "$previous" };
+    return event;
+  };
+  const earlierEdit = edit("$editBefore", "The case number is orchid");
+  const laterEdit = edit("$editAfter", "Changed after the mention");
+  previous.makeReplaced(laterEdit);
+  vi.spyOn(room, "getEventForTxnId").mockReturnValue(mention);
+  const live = room.getLiveTimeline();
+  const timeline = vi.spyOn(live, "getEvents").mockReturnValue([
+    join("$ownerJoin", own), encryptedEvent("$ownerOnly", own, { body: "Before the peer joined" }), join("$peerJoin", peer),
+    previous, previous, earlierEdit, edit("$otherEdit", "Changed by someone else", own), marked,
+    encryptedEvent("$other", "@other:example.test"), mention, future, laterEdit,
+  ]);
+  const name = (sender: string) => sender === own ? "Alice" : "Bob";
+  assert.equal(matrixOwnAgentReceipt(room, own, peer, transactionId, "different", joins, name), undefined);
+  assert.deepEqual(matrixOwnAgentReceipt(room, own, peer, transactionId, text, joins, name), {
+    eventId: "$mention", ownerName: "Alice", peerName: "Bob",
+    history: [
+      { id: "$previous", speaker: "peer", text: "The case number is orchid" },
+      { id: "$agent", speaker: "owner", text: "Noted", agentName: "Guide" },
+    ],
+  });
+  assert.deepEqual(matrixOwnAgentReceipt(room, own, peer, transactionId, text, { ...joins, peer: ["$unknown"] }, name)?.history, []);
+  live.getState(EventTimeline.BACKWARDS)!.setStateEvents([join("$ownerJoin", own), join("$peerRename", peer)]);
+  timeline.mockReturnValue([previous, earlierEdit, mention]);
+  const afterRestart = matrixOwnAgentReceipt(room, own, peer, transactionId, text, { ...joins, peer: ["$peerRename", "$peerJoin"] }, name);
+  assert.deepEqual(afterRestart?.history, [{ id: "$previous", speaker: "peer", text: "The case number is orchid" }]);
+});
+
+test("the Agent send checks the same targets that the Matrix SDK reads for encryption", async () => {
+  const { client, room } = fixture();
+  const peer = "@peer:example.test", intruder = "@third:example.test";
+  const targets = (users: string[]) => users.map(userId => ({userId})) as Awaited<ReturnType<Room["getEncryptionTargetMembers"]>>;
+  const original = vi.spyOn(room, "getEncryptionTargetMembers").mockResolvedValueOnce(targets([own, peer]))
+    .mockResolvedValueOnce(targets([own, peer, intruder]));
+  vi.spyOn(client, "sendMessage").mockImplementation(async () => {
+    await room.getEncryptionTargetMembers();
+    throw new Error("Unexpected recipient acceptance");
+  });
+  const validate = async (members: readonly { userId: string }[]) => members.length === 2 && members.some(member => member.userId === peer);
+  await assert.rejects(sendScopedMatrixText(client, room, text, transactionId, validate), /加密收件人已变化/);
+  assert.equal(room.getEncryptionTargetMembers, original);
 });

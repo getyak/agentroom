@@ -4,7 +4,7 @@ import { syncNativeServices, nativeSource } from './native-services.mjs';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, extname, join, resolve, sep } from 'node:path';
-import { APIError, PersonalStore, digest, id, now } from './store.mjs';
+import { APIError, PersonalStore, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
 import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
 import { discoverMCP, initializeMCP, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
@@ -31,6 +31,7 @@ import { FriendsClient } from './friends-client.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
 import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
+import { MatrixOwnAgentRuns } from './matrix-own-agent.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
 import { createPlayExecutor, sweepGuestHomes } from './play-executor.mjs';
@@ -143,7 +144,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
-  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
+  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
@@ -300,7 +301,7 @@ export async function createPersonalServer(options = {}) {
     response.end(JSON.stringify(store.vault.redact(body)));
   };
 
-  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport } = {}) {
+  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport, a2aCard, avatarDataUrl, extendedUnavailable } = {}) {
     const name = textValue(body.name, '连接名称', 100), urlValue = endpointURL(body.url);
     if (!['a2a', 'mcp'].includes(body.type)) invalid('连接类型必须是 a2a 或 mcp');
     if (body.headers !== undefined || body.authorization !== undefined || body.authHeader !== undefined) invalid('连接仅支持可选 Bearer token，不支持自定义认证头');
@@ -325,11 +326,13 @@ export async function createPersonalServer(options = {}) {
         if (current?.type === 'a2a' && !sameA2ABinding(current.a2aTransport, a2aTransport)) {
           throw new APIError(409, 'a2a_binding_conflict', '此地址和账号已连接到另一 A2A 接口。请核对原连接和服务提供的地址。');
         }
+        const retainProfile = extendedUnavailable && current?.a2aCard;
         return store.put('connection', { ...candidate, ...(current || {}),
           ...(candidate.type === 'mcp' ? { protocolVersion: candidate.protocolVersion, sessionId: candidate.sessionId, initializedAt: candidate.initializedAt } : {}),
-          ...(agentInfo ? { agentInfo } : {}), ...(agentCardURL ? { agentCardURL } : {}),
+          ...(!retainProfile && agentInfo ? { agentInfo } : {}), ...(agentCardURL ? { agentCardURL } : {}),
+          ...(!retainProfile && a2aCard ? { a2aCard, avatarDataUrl } : {}),
           ...(!current && a2aTransport ? { a2aTransport } : {}),
-          ...(checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
+          ...(!retainProfile && checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
       };
       const safeInput = token ? { ...body, token: undefined, authFingerprint: fingerprint } : body;
       const connection = body.clientId ? store.idempotent('connections:create', body.clientId, safeInput, make) : store.transaction(make);
@@ -341,12 +344,22 @@ export async function createPersonalServer(options = {}) {
     }
   }
 
-  let switchPrepared = false, activeMutations = 0;
-  const blockingRuns = () => (assistants?.hasPendingOperations?.() ? 1 : 0) + store.list('thread').flatMap(thread => thread.runs || []).filter(run =>
-    ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + store.list('thread').flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
+  let switchPrepared = false, activeMutations = 0, switchGeneration = 0;
+  const matrixOwnAgent = federatedAgentHost && new MatrixOwnAgentRuns(store, worker, {
+    isSuspended: () => switchPrepared || shuttingDown, deps: localAgentDeps, execute: options.executeLocalAgent,
+  });
+  worker.options.matrixOwnAgent = matrixOwnAgent;
+  const blockingRuns = () => {
+    const threads = store.list('thread');
+    store.reconcileMatrixOwnAgentStops(threads);
+    return (assistants?.hasPendingOperations?.() ? 1 : 0) + threads.flatMap(thread => thread.runs || []).filter(run =>
+      ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + threads.flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
+  };
+  const workspaceBlockers = () => blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
   const cancelWorkspaceSwitch = () => {
     if (!switchPrepared || shuttingDown) return;
     sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false; agentCardHost.suspended = false;
+    switchGeneration++;
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
@@ -369,18 +382,23 @@ export async function createPersonalServer(options = {}) {
       if (request.headers['sec-fetch-site'] === 'cross-site') throw new APIError(403, 'forbidden_origin', '不允许跨站访问');
       const url = new URL(request.url, `http://${request.headers.host}`);
       const path = url.pathname;
+      const threadRoute = path.match(/^\/api\/(?:threads|chats)\/([^/]+)(?:\/|$)/);
+      if (threadRoute && store.get('thread', threadRoute[1])?.purpose === matrixOwnAgentPurpose) throw new APIError(404, 'not_found', '找不到这条记录');
       const method = request.method;
       let match;
       if (path === '/api/friends') {
         if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
         if (method === 'POST') {
-          const body = await readJSON(request);
+          const { expectedProfileCode, ...body } = await readJSON(request);
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
             if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
-            if (body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
+            if (expectedProfileCode === undefined && body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
+            const act = input => expectedProfileCode === undefined
+              ? friends.act(input) : friends.actForProfile(input, expectedProfileCode);
+            if (expectedProfileCode !== undefined && typeof expectedProfileCode !== 'string') invalid('无效的名片设置');
             if (body.action === 'hide-published-profile-agent') {
               if (Object.keys(body).some(key => !['action', 'agentId', 'profileCode'].includes(key))) invalid('无效的名片设置');
-              const result = await friends.act({ action: 'profile-agent-visibility', agentId: body.agentId, visible: false });
+              const result = await act({ action: 'profile-agent-visibility', agentId: body.agentId, visible: false });
               return json(response, 200, localFriendState(result));
             }
             if (Object.keys(body).some(key => !['action', 'contactId', 'visible', 'profileCode'].includes(key)) ||
@@ -389,22 +407,27 @@ export async function createPersonalServer(options = {}) {
             if (!canPublishFriendCard(contact)) invalid('只能展示自己的 Agent');
             const setting = store.get('setting', friendCardSetting) ||
               store.put('setting', { id: friendCardSetting, source: id('profile') });
-            const result = await friends.act({
+            const result = await act({
               action: 'profile-agent-visibility', agentId: friendCardId(setting.source, contact.id), visible: body.visible,
               ...(body.visible && { name: contact.name }),
             });
             return json(response, 200, localFriendState(result));
           }
           if (body.action === 'profile-agent-visibility') invalid('请从本机 Agent 列表更改名片可见性');
+          if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
+              !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
+                (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision))))) invalid('无效的好友审批请求');
+
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
-          const result = body.action === 'card-create' ? await agentCardHost.create(body) : await friends.act(body);
-          if (['auth-verify', 'auth-logout', 'card-decide', 'card-revoke'].includes(body.action)) {
+          const result = body.action === 'card-create' ? await agentCardHost.create(body) : expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
+          const friendsAccountChanged = body.action === 'auth-verify' || body.action === 'auth-logout';
+          if (friendsAccountChanged || ['card-decide', 'card-revoke'].includes(body.action)) {
             agentCardHost.kick();
-            notify({ agentCardInbox: true });
+            notify({ agentCardInbox: true, ...(friendsAccountChanged && { friendsAccountChanged }) });
           }
-          if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
+          if (friendsAccountChanged) friendsAgentHost.accountChanged();
           return json(response, 200, localFriendState(result));
         }
       }
@@ -474,7 +497,7 @@ export async function createPersonalServer(options = {}) {
       const artifactResult = await artifactAPI.route(method, path, () => readJSON(request));
       if (artifactResult !== undefined) return json(response, 200, artifactResult);
       if (method === 'GET' && path === '/api/workspace/status') {
-        return json(response, 200, { blockingRuns: blockingRuns() });
+        return json(response, 200, { blockingRuns: workspaceBlockers() });
       }
       if (method === 'POST' && path === '/api/workspace/onboarding') {
         const body = await readJSON(request);
@@ -565,13 +588,13 @@ export async function createPersonalServer(options = {}) {
           else if (connection?.node) await remoteNodes.check(connection.node.id);
           else if (connection?.type === 'a2a' && !nativeSource(store, connection)) {
             const card = await inspectAgentCard(connection.agentCardURL || connection.url, { token: store.vault.authorization(connection).Authorization?.slice(7), ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
-            if (!card || card.url !== connection.url || (connection.a2aTransport && !sameA2ABinding(connection.a2aTransport, card.a2aTransport))) {
+            if (!card || card.discovery.extendedUnavailable || card.url !== connection.url || (connection.a2aTransport && !sameA2ABinding(connection.a2aTransport, card.a2aTransport))) {
               throw new APIError(502, 'agent_info_unavailable', '服务没有返回此连接的最新信息，保留上次读取结果');
             }
             // Never revive a removed/replaced connection after network I/O.
             const latest = store.get('connection', connection.id);
             if (!latest || latest.credentialRef !== connection.credentialRef) throw new APIError(409, 'connection_changed', '连接已经变化，请重新打开联系人');
-            store.put('connection', { ...latest, agentInfo: card.agentInfo, checkedAt: card.discovery.checkedAt });
+            store.put('connection', { ...latest, agentInfo: card.agentInfo, a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, checkedAt: card.discovery.checkedAt });
           }
           return messenger.publicContact(store.require('contact', contactId));
         })());
@@ -655,7 +678,7 @@ export async function createPersonalServer(options = {}) {
         if (action === 'cancel') { const job = onboarding.get(jobId), thread = store.require('thread', job.threadId); worker.cancel(thread.id, thread.runs[0].id); }
         notify({ onboardingId: jobId }); worker.kick(); return json(response, 200, result);
       }
-      if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read() });
+      if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read(), collaboration: creation.approvalInbox() });
       if (method === 'POST' && (path === '/api/chats' || (match = path.match(/^\/api\/chats\/([A-Za-z0-9_-]+)$/)))) {
         const threadId = match?.[1], body = await readJSON(request);
         const result = store.idempotent(`chats:${threadId || 'create'}`, body.clientId, body, () => threadId ? messenger.updateChat(threadId, body) : messenger.createChat(body));
@@ -704,7 +727,7 @@ export async function createPersonalServer(options = {}) {
         if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId', 'expectedType', 'name'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
         const typedA2A = body.expectedType === 'a2a';
         if (body.expectedType !== undefined && !typedA2A || body.name !== undefined && !typedA2A || typedA2A && body.presetId) invalid('连接类型不受支持');
-        const name = typedA2A ? textValue(body.name, '名称', 100) : undefined;
+        const name = typedA2A && body.name !== undefined && body.name !== '' ? textValue(body.name, '名称', 100) : undefined;
         const token = validateBearerToken(body.token);
         const original = { ...body, token: undefined, ...(token ? { authFingerprint: store.vault.fingerprint(token, 'auto', String(body.url)) } : {}) };
         if (body.clientId) {
@@ -728,10 +751,11 @@ export async function createPersonalServer(options = {}) {
             const credentials = token ? { token } : {};
             if (card) {
               connection = await saveConnection({ name: name || card.name, type: 'a2a', url: card.url, ...credentials }, { checkedAt: card.discovery.checkedAt,
-                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport });
+                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport,
+                a2aCard: card.a2aCard, avatarDataUrl: card.avatarDataUrl, extendedUnavailable: card.discovery.extendedUnavailable });
             } else if (typedA2A) {
               if (new URL(urlValue).pathname.endsWith('.json')) throw new APIError(400, 'agent_card_unavailable', '无法读取这个 Agent Card，请核对地址或访问令牌');
-              connection = await saveConnection({ name, type: 'a2a', url: urlValue, ...credentials });
+              connection = await saveConnection({ name: name || new URL(urlValue).hostname, type: 'a2a', url: urlValue, ...credentials });
             } else {
               const host = new URL(urlValue).hostname;
               connection = await saveConnection({ name: host === 'localhost' ? '本机工具' : `${host} 的工具`, type: 'mcp', url: urlValue, ...credentials }, { verifyTools: true });
@@ -746,9 +770,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && path === '/api/bootstrap') {
         messenger.sync(await localAgents());
         return json(response, 200, {
-          ...(friends.session && { friendsAccountReady: true }),
+          friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
-          threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request'].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
+          threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request', matrixOwnAgentPurpose].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
             pendingApprovals: decisions.filter(d => d.state === 'pending').length, ...unread.state({ id: threadId, messages }) })),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),
@@ -969,27 +993,39 @@ export async function createPersonalServer(options = {}) {
   agentCardHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
-    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, agentWorkspaces: messenger.workspaces,
+    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, agentWorkspaces: messenger.workspaces,
     createAgentFromTemplate: input => messenger.createAgentFromTemplate(input),
     registerNativeSource: (source) => providerApprovals.register(source),
     syncNativeServices: (snapshot) => { const catalog = syncNativeServices(store, snapshot, notify); worker.kick(); return catalog; },
     cancelWorkspaceSwitch,
     async prepareWorkspaceSwitch() {
       if (switchPrepared || shuttingDown) throw new Error('Workspace is already switching');
+      const currentBlockers = workspaceBlockers();
+      if (currentBlockers) return { blockingRuns: currentBlockers };
+      const generation = ++switchGeneration;
+      const ensurePrepared = () => {
+        if (generation !== switchGeneration || shuttingDown) throw new Error('Workspace switch was cancelled');
+      };
       switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true; agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       try {
         await roomieTask;
+        ensurePrepared();
         await scheduler.close();
+        ensurePrepared();
         const deadline = Date.now() + 5000;
         while (activeMutations) {
           if (Date.now() > deadline) throw new Error('Workspace still has pending requests');
           await new Promise(resolveWait => setTimeout(resolveWait, 10));
+          ensurePrepared();
         }
-        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
+        const count = workspaceBlockers();
         if (count) cancelWorkspaceSwitch();
         return { blockingRuns: count };
-      } catch (error) { cancelWorkspaceSwitch(); throw error; }
+      } catch (error) {
+        if (generation === switchGeneration) cancelWorkspaceSwitch();
+        throw error;
+      }
     },
     listen: () => new Promise((resolveListen, reject) => {
       server.once('error', reject);

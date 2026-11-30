@@ -1,5 +1,5 @@
 import { humanAvatarUrl } from "./human-avatar";
-import type { CSSProperties } from "react";
+import { useState, type CSSProperties } from "react";
 import { robotAvatarUrl, defaultAgentAvatar, avatarPalettes, activityLabels, observeAvatar } from "./agent-avatar";
 import "./agent-avatar.css";
 import { Brain, Code2, Compass, FileText, PenLine, Search, Sparkles, SquareTerminal, UserRound } from "lucide-react";
@@ -27,6 +27,7 @@ export function groupAvatarMembers(ids: readonly string[] | undefined, contacts:
 }
 
 export function Avatar({ contact, group, members = [], embedded = false, activity, size = "" }: { contact?: AvatarContact; members?: readonly AvatarContact[]; embedded?: boolean; activity?: AvatarActivity; group?: boolean; size?: string }) {
+  const [failedImage, setFailedImage] = useState<string>();
   if (group) {
     const peer = members.find(member => member.id !== "self") || members[0];
     return <GroupAvatar size={size} peer={peer ? <Avatar contact={peer} embedded /> : undefined} members={members.slice(0, 9).map((member, index) => <Avatar key={member.id || index} contact={member} embedded />)} />;
@@ -34,7 +35,7 @@ export function Avatar({ contact, group, members = [], embedded = false, activit
   const agent = contact?.avatarAgent || (contact?.binding?.type === "local" ? contact.binding.localAgentId : null);
   const Icon = avatarIcons[(contact?.icon || "auto") as keyof typeof avatarIcons] || SquareTerminal;
   const automatic = !contact?.icon || contact.icon === "auto";
-  const botImage = contact?.avatarDataUrl && contact.avatarDataUrl.length <= 683_000 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(contact.avatarDataUrl) ? contact.avatarDataUrl : undefined;
+  const botImage = contact?.avatarDataUrl && contact.avatarDataUrl !== failedImage && contact.avatarDataUrl.length <= 683_000 && /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(contact.avatarDataUrl) ? contact.avatarDataUrl : undefined;
   const source = (contact?.systemRole === "guide" || contact?.id === "agentroom_roomie") ? "agentroom" : contact?.kind === "agent" && automatic ? botImage ? "bot" : agent || contact.avatarService : undefined;
   const providerImage = source === "agentroom" ? roomIcon : source === "bot" ? botImage : source && agentImages[source];
   const generated = contact?.systemRole !== "guide" && contact?.id !== "agentroom_roomie" && contact?.kind === "agent" && automatic ? contact.avatar || ((!providerImage || (contact.id && !contact.discovered && !contact.avatarService && contact.avatar !== null)) ? defaultAgentAvatar(contact) : null) : null;
@@ -46,7 +47,7 @@ export function Avatar({ contact, group, members = [], embedded = false, activit
   const variables = { "--avatar-accent": palette.color, "--avatar-soft": palette.soft } as CSSProperties;
   return <span ref={embedded ? undefined : observeAvatar} className={`im-avatar ${contact?.color || "blue"} ${size} ${embedded ? "im-group-member" : ""} ${contact?.kind === "agent" ? "im-avatar-agent" : ""} ${human ? "im-avatar-human" : generated ? "im-avatar-robot" : image ? `im-avatar-brand im-avatar-${source}` : !contact ? "im-avatar-group" : ""}`} data-testid={embedded ? "im-group-member-avatar" : "im-avatar"} data-member-id={embedded ? contact?.id : undefined} style={variables} data-activity={state} data-motion={embedded || generated?.motion === false ? "off" : "on"} title={contact?.kind === "agent" ? activityLabels[state] : undefined} data-avatar-source={human ? "person" : generated ? "bottts" : image ? source : !contact ? "notes" : automatic || contact.kind === "human" ? "initials" : "custom"} role="img" aria-label={contact ? `${contact.name}${contact.kind === "agent" ? `：${activityLabels[state]}` : ""}` : "资料"}>
     {!embedded && contact?.kind === "agent" && <span className="im-avatar-orbit" aria-hidden="true" key={`${state}-${live.runId || "preview"}`} />}
-    {!contact ? <FileText size={23} strokeWidth={1.6} /> : image ? <img src={image} alt="" draggable={false} data-testid="im-avatar-image" /> : <Icon size={23} strokeWidth={1.8} />}
+    {!contact ? <FileText size={23} strokeWidth={1.6} /> : image ? <img src={image} alt="" draggable={false} onError={botImage && image === botImage ? () => setFailedImage(botImage) : undefined} data-testid="im-avatar-image" /> : <Icon size={23} strokeWidth={1.8} />}
     {!embedded && contact?.kind === "agent" && ["waiting", "attention", "queued", "completed"].includes(state) && <span className="im-avatar-state-mark" aria-hidden="true">{state === "waiting" ? "!" : state === "attention" ? "?" : state === "queued" ? "·" : "✓"}</span>}
     {!embedded && contact?.presence && <span className={`im-presence-dot ${contact.presence.state}`} title={presenceText(contact)} data-testid="im-presence-dot" data-state={contact.presence.state} />}
   </span>;
