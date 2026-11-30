@@ -26,20 +26,20 @@ export async function loadMacSigning(env = process.env, defaultPath = join(homed
   return { identity: config.identity.toUpperCase(), teamId: config.teamId };
 }
 
-export function macSigningOptions(signing) {
+export function macSigningOptions(signing, distribution = false) {
   return {
     identity: signing.identity, identityValidation: signing.identity !== '-', continueOnError: false,
-    // Preserve the existing local runtime profile. This is not a notarized
-    // distribution profile, even when an Apple Development certificate is used.
-    optionsForFile: () => ({ hardenedRuntime: false, timestamp: 'none', entitlements: ['com.apple.security.cs.allow-jit'],
-      additionalArguments: ['--options', '0'] }),
+    optionsForFile: () => ({ hardenedRuntime: distribution, entitlements: ['com.apple.security.cs.allow-jit'],
+      ...(distribution ? {} : { timestamp: 'none', additionalArguments: ['--options', '0'] }) }),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, gatekeeperAssess: false,
   };
 }
 
-export function verifyMacSigning(signing, signature, entitlements, leafSha1 = null) {
+export function verifyMacSigning(signing, signature, entitlements, leafSha1 = null, distribution = false) {
   if (!/^Identifier=com\.cubxxw\.agentstudio$/m.test(signature)) throw new Error('Unexpected macOS bundle signing identifier.');
-  if (/flags=[^\n]*runtime/.test(signature)) throw new Error('Unexpected Hardened Runtime in the local signing profile.');
+  const hardenedRuntime = /flags=[^\n]*runtime/.test(signature);
+  if (hardenedRuntime !== distribution) throw new Error('Unexpected Hardened Runtime for this signing profile.');
+  if (distribution && !/^Authority=Developer ID Application: /m.test(signature)) throw new Error('Distribution requires a Developer ID Application certificate.');
   if (!entitlements.includes('<key>com.apple.security.cs.allow-jit</key>') || (entitlements.match(/<key>/g) || []).length !== 1) throw new Error('Unexpected entitlements in the local signing profile.');
   const requirement = signature.match(/^\s*(?:#\s*)?designated => (.+)$/m)?.[1];
   if (!requirement) throw new Error('The app has no readable designated requirement.');
@@ -58,7 +58,7 @@ export function verifyMacSigning(signing, signature, entitlements, leafSha1 = nu
   };
 }
 
-export async function inspectMacSigning(bundle, signing) {
+export async function inspectMacSigning(bundle, signing, distribution = false) {
   execFileSync('/usr/bin/codesign', ['--verify', '--deep', '--strict', bundle]);
   const signature = spawnSync('/usr/bin/codesign', ['-dvv', '-r-', bundle], { encoding: 'utf8' });
   const entitlements = spawnSync('/usr/bin/codesign', ['-d', '--entitlements', ':-', bundle], { encoding: 'utf8' });
@@ -73,5 +73,5 @@ export async function inspectMacSigning(bundle, signing) {
     } finally { await rm(directory, { recursive: true, force: true }); }
   }
   // codesign writes metadata to stderr but the designated requirement to stdout.
-  return verifyMacSigning(signing, `${signature.stderr}\n${signature.stdout}`, entitlements.stdout, leafSha1);
+  return verifyMacSigning(signing, `${signature.stderr}\n${signature.stdout}`, entitlements.stdout, leafSha1, distribution);
 }

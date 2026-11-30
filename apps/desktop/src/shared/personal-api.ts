@@ -9,6 +9,8 @@ export type PersonalSaveResult = Awaited<ReturnType<PersonalDesktopBridge["saveA
 
 export const PERSONAL_IPC = {
   info: "agentstudio:personal:info",
+  update: "agentstudio:personal:update",
+  updateChanged: "agentstudio:personal:update-changed",
   request: "agentstudio:personal:request",
   changed: "agentstudio:personal:changed",
   command: "agentstudio:personal:command",

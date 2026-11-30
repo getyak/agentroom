@@ -372,7 +372,7 @@ export class PersonalHost {
     }
   }
 
-  private async stopOwned(): Promise<void> {
+  private async stopOwned(force = true): Promise<void> {
     if (this.stopPromise) return this.stopPromise;
     this.state = "stopping"; this.origin = null;
     this.abortFederatedPublishes();
@@ -383,38 +383,56 @@ export class PersonalHost {
     this.stopPromise = new Promise<void>((resolve) => {
       let done = false;
       let reapTimer: ReturnType<typeof setTimeout> | undefined;
-      const finish = (terminated: boolean) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(reapTimer); if (terminated && this.child === child) this.child = null; resolve(); };
+      const exited = () => finish(true);
+      const finish = (terminated: boolean) => { if (done) return; done = true; clearTimeout(timer); clearTimeout(reapTimer); child.removeListener("exit", exited); if (terminated && this.child === child) this.child = null; resolve(); };
       const timer = setTimeout(() => {
+        if (!force) { finish(false); return; }
         child.kill();
         this.forceOwnedChild(child);
         // Without a matching OS identity keep the tracked handle. A restart may
         // not overlap it; app shutdown still owns and reaps its utility handle.
         if (!done) { reapTimer = setTimeout(() => finish(false), 250); reapTimer.unref(); }
       }, this.options.stopTimeoutMs || 5000);
-      timer.unref(); child.once("exit", () => finish(true));
-      try { child.postMessage({ type: "stop" }); } catch { child.kill(); }
+      timer.unref(); child.once("exit", exited);
+      try { child.postMessage({ type: "stop" }); } catch { if (force) child.kill(); else finish(false); }
     }).finally(() => { this.stopPromise = null; });
     return this.stopPromise;
   }
 
-  async stop(requireExit = false): Promise<void> {
-    this.shutdownRequested = true; this.generation++;
-    await this.stopOwned();
-    if (requireExit && this.child) throw new Error("原后台尚未确认停止，工作区没有切换。请重新启动后台后核查。");
+  async stop(requireExit = false, mode: "force-after-timeout" | "graceful" = "force-after-timeout"): Promise<void> {
+    this.shutdownRequested = true;
+    const generation = ++this.generation;
+    await this.stopOwned(mode === "force-after-timeout");
+    if (!requireExit || !this.child) return;
+    if (mode === "graceful") {
+      // If an update was refused because shutdown is slow, restore the old
+      // workspace after this exact child finishes. A later stop owns its exit.
+      this.child.once("exit", () => {
+        if (this.generation !== generation || this.child) return;
+        void this.restart().catch(() => this.options.onChanged({}));
+      });
+    }
+    throw new Error("原后台尚未确认停止，请在重新启动后核查。");
   }
 
   async prepareWorkspaceSwitch(): Promise<void> {
+    if (!await this.tryPrepareWorkspaceSwitch()) throw new Error("仍有执行、待审批或待核查结果。请先在原对话处理，再切换工作区。");
+  }
+
+  async tryPrepareWorkspaceSwitch(): Promise<boolean> {
     if (this.state !== "ready" || !this.child) throw new Error("后台尚未就绪，工作区没有切换");
     const child = this.child, requestId = randomUUID();
-    await new Promise<void>((resolveReady, reject) => {
+    return new Promise<boolean>((resolveReady, reject) => {
       const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
       const exited = () => { cleanup(); reject(new Error("后台已停止，请恢复后再切换工作区")); };
       const received = (value: unknown) => {
         const data = value as { type?: string; requestId?: string; blockingRuns?: number; error?: boolean };
         if (data?.type !== "switch-ready" || data.requestId !== requestId) return;
         cleanup();
-        if (data.error || data.blockingRuns !== 0) { this.cancelWorkspaceSwitch(); reject(new Error("仍有执行、待审批或待核查结果。请先在原对话处理，再切换工作区。")); }
-        else resolveReady();
+        if (data.error || !Number.isSafeInteger(data.blockingRuns) || data.blockingRuns! < 0) {
+          this.cancelWorkspaceSwitch();
+          reject(new Error("无法核查后台状态"));
+        } else resolveReady(data.blockingRuns === 0);
       };
       const timer = setTimeout(() => { cleanup(); this.cancelWorkspaceSwitch(); reject(new Error("未能确认后台空闲，工作区没有切换")); }, 10_000);
       child.on("message", received); child.once("exit", exited);

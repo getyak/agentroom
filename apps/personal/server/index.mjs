@@ -342,7 +342,7 @@ export async function createPersonalServer(options = {}) {
     }
   }
 
-  let switchPrepared = false, activeMutations = 0;
+  let switchPrepared = false, activeMutations = 0, switchGeneration = 0;
   const matrixOwnAgent = federatedAgentHost && new MatrixOwnAgentRuns(store, worker, {
     isSuspended: () => switchPrepared || shuttingDown, deps: localAgentDeps, execute: options.executeLocalAgent,
   });
@@ -353,9 +353,11 @@ export async function createPersonalServer(options = {}) {
     return (assistants?.hasPendingOperations?.() ? 1 : 0) + threads.flatMap(thread => thread.runs || []).filter(run =>
       ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + threads.flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
   };
+  const workspaceBlockers = () => blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
   const cancelWorkspaceSwitch = () => {
     if (!switchPrepared || shuttingDown) return;
     sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false; agentCardHost.suspended = false;
+    switchGeneration++;
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
@@ -492,7 +494,7 @@ export async function createPersonalServer(options = {}) {
       const artifactResult = await artifactAPI.route(method, path, () => readJSON(request));
       if (artifactResult !== undefined) return json(response, 200, artifactResult);
       if (method === 'GET' && path === '/api/workspace/status') {
-        return json(response, 200, { blockingRuns: blockingRuns() });
+        return json(response, 200, { blockingRuns: workspaceBlockers() });
       }
       if (method === 'POST' && path === '/api/workspace/onboarding') {
         const body = await readJSON(request);
@@ -994,20 +996,32 @@ export async function createPersonalServer(options = {}) {
     cancelWorkspaceSwitch,
     async prepareWorkspaceSwitch() {
       if (switchPrepared || shuttingDown) throw new Error('Workspace is already switching');
+      const currentBlockers = workspaceBlockers();
+      if (currentBlockers) return { blockingRuns: currentBlockers };
+      const generation = ++switchGeneration;
+      const ensurePrepared = () => {
+        if (generation !== switchGeneration || shuttingDown) throw new Error('Workspace switch was cancelled');
+      };
       switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true; agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       try {
         await roomieTask;
+        ensurePrepared();
         await scheduler.close();
+        ensurePrepared();
         const deadline = Date.now() + 5000;
         while (activeMutations) {
           if (Date.now() > deadline) throw new Error('Workspace still has pending requests');
           await new Promise(resolveWait => setTimeout(resolveWait, 10));
+          ensurePrepared();
         }
-        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
+        const count = workspaceBlockers();
         if (count) cancelWorkspaceSwitch();
         return { blockingRuns: count };
-      } catch (error) { cancelWorkspaceSwitch(); throw error; }
+      } catch (error) {
+        if (generation === switchGeneration) cancelWorkspaceSwitch();
+        throw error;
+      }
     },
     listen: () => new Promise((resolveListen, reject) => {
       server.once('error', reject);

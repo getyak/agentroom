@@ -1,3 +1,4 @@
+import type { DesktopUpdate } from "@agentstudio/personal/desktop-contract";
 import { contextBridge, ipcRenderer } from "electron";
 import type { FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, type AgentStudioPersonal, type PersonalCommand } from "../shared/personal-api";
@@ -17,6 +18,12 @@ const api: AgentStudioPersonal = {
   platform: info.platform,
   version: info.version,
   testMode: info.testMode,
+  update: command => ipcRenderer.invoke(PERSONAL_IPC.update, command),
+  onUpdate: callback => {
+    const listener = (_event: Electron.IpcRendererEvent, state: DesktopUpdate) => callback(state);
+    ipcRenderer.on(PERSONAL_IPC.updateChanged, listener);
+    return () => ipcRenderer.removeListener(PERSONAL_IPC.updateChanged, listener);
+  },
   chooseProject: () => ipcRenderer.invoke(PERSONAL_IPC.chooseProject),
   testWorkspace: (action) => ipcRenderer.invoke(PERSONAL_IPC.testWorkspace, action),
   request: (input) => ipcRenderer.invoke(PERSONAL_IPC.request, input),

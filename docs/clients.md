@@ -73,6 +73,16 @@ Custom roles and human contacts are secondary picker actions. The role editor pl
 
 The card is shared by contact details and the chat-header profile. Contact details combine the portrait, identity, configuration, quota and actions into one rounded calling card. Model and thinking are paired; verified quota windows expose accessible remaining-percentage meters, including zero. Unknown quotas never display a meter. Connection facts/capabilities and identity/reply explanations are collapsed disclosures; source timestamps, stale observations and errors remain visible. Generated remote handles move into connection details, while chosen handles retain their identity placement. It describes next-message configuration and adapter capabilities, not a verified execution or cross-model intelligence score. Quota shows service-reported remaining percentages, reset times and credits, or a specific unavailable reason; common accounts may share quota. Source and read time remain visible, and offline/old observations are labeled. “重新读取” refreshes just this contact and preserves old information on failure. Remote nodes forward only public configuration and usage metadata; older peers that omit it remain unknown. Isolated synthetic acceptance: `node dev/local-agent-cards-acceptance.mjs` (or `--native`), output selected through `AGENTROOM_CARDS_EVIDENCE_DIR`.
 
+## macOS updates
+
+On packaged personal desktop builds, a compatible newer release adds an update control above Refresh in the lower-left rail. Hover or keyboard focus reveals the version change. Clicking downloads and automatically restarts when the workspace is idle. Pending work shows the waiting card and the option **稍后更新**. Manual checks are available in the AgentRoom menu.
+
+| Element | `data-testid` |
+| --- | --- |
+| Update action / version tooltip | `im-update` / `im-update-tooltip` |
+| Postpone the queued restart | `im-update-postpone` |
+| Manual check feedback | `im-update-status` |
+
 ## Personal conversation workspace
 
 The Mac Electron app opens the personal workspace by default. Its renderer shares `apps/personal` UI, uses the dedicated `window.agentStudioPersonal` preload and fixed IPC, and leaves API HTTP to its owned utility. It does not read the old session or start legacy connectors. Personal data belongs to the Electron profile's `personal` directory; the auxiliary web build has separate `.local/personal` data. See [setup](personal/README.md) and [the IPC contract](api.md#default-personal-desktop-ipc).

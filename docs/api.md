@@ -75,6 +75,10 @@ Native `artifactAction({kind:"reveal|export",artifactId,revisionId?})` accepts o
 
 Discussion tools: `artifact_list/read`, `creation_propose/update`, `permission_request`, `collaboration_status`. `creation_update` can join another participant's existing draft by its current ID/version without restating the global artifact kind. Approved work also has `task_claim/delegate/yield`, `collaboration_message`, `artifact_write/submit/check` and `task_complete`. Every write includes the expected file SHA-256 (null for creation). Sessions bind trusted run/contact/backend/grant context, deduplicate call IDs, and revalidate cached reads after scope changes. Only a pre-execution unsupported-capability failure may retain the same backend's ordinary read-only chat path. See [full boundaries](personal/artifact-coauthoring.md).
 
+## macOS update IPC
+
+The trusted personal preload provides `update({kind: "state"})`, `update({kind: "apply", version})`, `update({kind: "postpone", version})`, and `onUpdate(listener)`. Snapshots contain the phase, installed version, optional target version, a manual-download flag and user-facing failure detail. Main owns release discovery, candidate selection and installation. The renderer supplies only a displayed version. The native menu triggers a manual check. No HTTP update endpoint is exposed.
+
 ## Default personal desktop IPC
 
 The Mac app's default personal renderer calls `window.agentStudioPersonal`, exposed only by its dedicated preload. The shared source of types is `apps/personal/src/desktop-contract.ts`; desktop re-exports it in `src/shared/personal-api.ts`. The built renderer is a trusted local file, has no API HTTP connection permission, and cannot use the retained Matrix session/connector bridge.

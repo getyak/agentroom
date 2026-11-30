@@ -30,10 +30,21 @@ export type NativeIntegrationReply = {
   error?: string;
   link?: { label: string; url: string };
 };
+export type DesktopUpdate = {
+  phase: "unsupported" | "idle" | "checked" | "checking" | "check-error" | "available" | "downloading" | "waiting" | "preparing" | "installing" | "error";
+  currentVersion: string;
+  targetVersion?: string;
+  manual?: boolean;
+  detail?: string;
+};
+export type DesktopUpdateCommand = { kind: "state" } | { kind: "apply" | "postpone"; version: string };
+
 export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
   readonly platform: string;
   readonly version: string;
   readonly testMode?: boolean;
+  update?(command: DesktopUpdateCommand): Promise<DesktopUpdate>;
+  onUpdate?(listener: (state: DesktopUpdate) => void): () => void;
   chooseProject?(): Promise<{ cancelled: boolean }>;
   copyDeviceInvitation?(grantId?: string): Promise<void>;
   copyPlayInvitation?(input: { roomId: string; local: boolean }): Promise<void>;

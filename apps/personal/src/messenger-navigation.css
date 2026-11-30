@@ -91,3 +91,47 @@
 .im-pinned-portrait > .im-unread-badge { top: -2px; right: -3px; border-color: var(--im-sidebar); }
 .im-pinned-portrait:has(.im-unread-badge) > .im-pinned-attention { top: auto; bottom: 1px; }
 .im-nav-item .im-unread-badge { top: -8px; right: -12px; border-color: var(--im-sidebar); }
+
+.im-update-control { position: relative; }
+.im-update-control .im-update-button { position: relative; color: var(--im-blue); background: var(--im-blue-soft); }
+.im-update-control .im-update-button.is-busy { color: var(--im-muted); background: transparent; }
+.im-update-dot { position: absolute; top: 6px; right: 6px; width: 5px; height: 5px; border-radius: 50%; background: currentColor; }
+.im-update-tooltip, .im-update-check {
+  position: absolute;
+  bottom: 0;
+  left: calc(100% + 9px);
+  z-index: 12;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 74px));
+  padding: 12px 14px;
+  border: 1px solid var(--im-line);
+  border-radius: 12px;
+  background: var(--im-paper);
+  box-shadow: 0 6px 24px rgb(20 40 60 / 14%);
+  color: var(--im-ink);
+  font-size: 12px;
+}
+.im-update-tooltip { visibility: hidden; opacity: 0; transition: opacity 120ms ease; }
+.im-update-tooltip::before { content: ""; position: absolute; inset: 0 100% 0 -10px; }
+.im-update-control:is(:hover, :focus-within)[data-dismissed="false"] .im-update-tooltip,
+.im-update-control[data-waiting="true"] .im-update-tooltip { visibility: visible; opacity: 1; }
+.im-update-tooltip strong { font-size: 13px; }
+.im-update-versions { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; margin: 4px 0; font-variant-numeric: tabular-nums; color: var(--im-muted); }
+.im-update-versions span:last-child { color: var(--im-blue); font-weight: 600; }
+.im-update-tooltip p { color: var(--im-muted); }
+.im-update-tooltip button { margin-top: 6px; padding: 4px 7px; border-radius: 6px; color: var(--im-blue); background: var(--im-blue-soft); }
+.im-update-check { position: fixed; left: 61px; bottom: 113px; padding: 8px 12px; }
+.im-update-spinner { animation: im-update-spin 1.5s linear infinite; }
+@keyframes im-update-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .im-update-spinner { animation: none; }
+  .im-update-tooltip { transition: none; }
+}
+@media (max-height: 560px) {
+  .im-native .im-rail:has(.im-update-control) .im-owner { margin-bottom: 14px; }
+  .im-native .im-rail:has(.im-update-control) .im-rail-bottom { gap: 8px; padding-top: 14px; }
+}
+@media (width: 760px) {
+  .im-app.im-native.im-show-detail { grid-template-columns: 60px minmax(0, 1fr); }
+  .im-app.im-native.im-show-detail > .im-rail { display: flex; }
+}
