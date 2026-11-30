@@ -195,7 +195,7 @@ export function MatrixContactCard({ room, account, act, onChat, onAgents }: {
   return <div className="im-contact-identity matrix-contact-card" data-testid="matrix-contact-card">
     <ContactSummary contact={matrixPeer(room)}>
       {room.alias && <p>原名 {matrixRoomName(room, false)}</p>}
-      <p className="im-handle">{room.peerMxid}</p>
+      <p className="im-handle matrix-contact-mxid">{room.peerMxid}</p>
     </ContactSummary>
     <div className="im-profile-actions">
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={18} />发送消息</button>

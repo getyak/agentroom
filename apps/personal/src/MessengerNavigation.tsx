@@ -56,8 +56,8 @@ export type ConversationEntry = {
   selected: boolean; onOpen(): void;
 };
 
-export function ConversationList({ threads, contacts, otherConversations, search, filter, selected, loading, onOpen, onNew }: {
-  threads: ThreadSummary[]; contacts: Contact[]; otherConversations: ConversationEntry[];
+export function ConversationList({ threads, contacts, otherConversations = [], search, filter, selected, loading, onOpen, onNew }: {
+  threads: ThreadSummary[]; contacts: Contact[]; otherConversations?: ConversationEntry[];
   search: string; filter: string; selected: string | null; loading: boolean;
   onOpen: (id: string) => void; onNew: () => void;
 }) {
