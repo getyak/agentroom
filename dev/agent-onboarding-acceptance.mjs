@@ -8,6 +8,7 @@ const desktop = createRequire(new URL('../apps/desktop/package.json', import.met
 const { chromium, _electron } = createRequire(desktop.resolve('@playwright/test'))('playwright');
 const { expect } = desktop('@playwright/test');
 const native = process.argv.includes('--native'), real = process.argv.includes('--real');
+const verifiedModel = real && process.env.AGENTROOM_EVAL_CODEX_MODEL;
 const parent = process.env.AGENTSTUDIO_MESSENGER_EVIDENCE_DIR || resolve('output/playwright/agent-onboarding'); await mkdir(parent, { recursive: true });
 const output = await mkdtemp(join(parent, real ? 'onboarding-real-' : native ? 'onboarding-native-' : 'onboarding-browser-'));
 const cli = join(output, 'synthetic-codex'), codexHome = join(output, 'codex-home'); await mkdir(codexHome);
@@ -39,6 +40,12 @@ try {
  else{server=await createPersonalServer({dataDir:join(output,'data'),port:0,...(!real?{codexCommand:cli,localAgentDeps:{env,commands:{claude:'/synthetic-missing-claude',pi:'/synthetic-missing-pi'}}}:{}),staticDir:resolve('apps/personal/dist')});await server.listen();browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1200,height:850}});await page.goto(`http://127.0.0.1:${server.address().port}`);}
  page.on('pageerror',e=>errors.push(e.message));await expect(page.getByTestId('im-app')).toBeVisible();
  const contacts=await request('/contacts');expect(contacts.contacts.find(c=>c.id==='agent_codex').availability).toBe('ready');
+ if (verifiedModel) {
+   const contact = contacts.contacts.find(item => item.id === 'agent_codex');
+   await request('/contacts/agent_codex', { version: contact.version, clientId: crypto.randomUUID(),
+     configuration: { modelMode: 'fixed', provider: 'openai', model: verifiedModel, thinking: 'low' } });
+ }
+
  const groupPeer=await request('/contacts',{kind:'human',name:'同行朋友',handle:'acceptance-peer',clientId:crypto.randomUUID()});
   const group=await request('/chats',{kind:'group',title:'合成发布讨论',memberIds:['agent_codex',groupPeer.id],clientId:crypto.randomUUID()});
  await request(`/threads/${group.id}/messages`,{text:'这是隔离验收。请保持安静，无需公开回复。',clientId:crypto.randomUUID()});
@@ -47,11 +54,24 @@ try {
  await request(`/threads/${group.id}/messages`,{text:'@codex 这是合成验收，请简短回应你当前配置的名称。不要调用工具。',clientId:crypto.randomUUID()});
  await expect.poll(async()=>{completed=await request(`/threads/${group.id}`);return completed.runs.at(-1)?.status;},{timeout:real?180000:15000}).toBe('completed');expect(completed.messages.filter(m=>m.role==='assistant')).toHaveLength(1);check('explicit attention produces attributed text without protocol JSON');
  await page.getByTestId('im-nav-contacts').click();await page.getByTestId('im-onboarding-open').click();await expect(page.getByTestId('im-onboarding')).toBeVisible();
+ if (verifiedModel) {
+   await page.getByTestId('im-onboarding-agent').selectOption('agent_codex');
+   const policy = page.getByTestId('im-model-policy');
+   if (!await policy.isVisible()) await page.getByTestId('im-model-options-toggle').click();
+   await policy.selectOption('fixed');
+   await page.getByTestId('im-model-provider').selectOption('openai');
+   await page.getByTestId('im-model-name').fill(verifiedModel);
+   await page.getByTestId('im-model-thinking').selectOption('low');
+ }
+
  await page.getByTestId('im-onboarding-goal').fill('这是合成验收，请基于合成发布讨论建议一个审查伙伴。不要推断不存在的历史习惯。');
  await page.getByTestId('im-onboarding-context').click();await expect(page.getByTestId('im-onboarding')).toContainText('合成发布讨论');
+ if (real) await page.screenshot({path:join(output,'first-use-review.png')});
  await page.getByTestId('im-onboarding-start').click();
  await expect(page.getByTestId('im-role-suggestion').first()).toBeVisible({timeout:real?300000:20000});check('actual configured adapter passes challenge before grounded role suggestions appear');
- expect((await request('/agent-onboarding')).jobs[0].probe.status).toBe('passed');
+ const prepared=(await request('/agent-onboarding')).jobs[0];
+ expect(prepared.probe.status).toBe('passed');
+ if (verifiedModel) expect(prepared.executionSnapshot.model).toBe(verifiedModel);
  await page.screenshot({path:join(output,'suggestions.png')});
  await page.reload();await page.getByTestId('im-nav-contacts').click();await page.getByTestId('im-onboarding-open').click();await expect(page.getByTestId('im-role-suggestion').first()).toBeVisible();check('reload recovers the durable suggestion and its evidence');
  const before=(await request('/contacts')).contacts.length;await page.getByTestId('im-adopt-role').first().click();await expect(page.getByTestId('im-adopt-role').first()).toContainText('已添加');expect((await request('/contacts')).contacts.length).toBe(before+1);check('explicit adoption creates one model-bound contact without joining existing groups');
