@@ -59,6 +59,9 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
                   ].filter(Boolean).join(" · ")}</small>
                   {published && published.name !== agent.name && <small>名片显示为 {published.name}</small>}</span>
                 </button>
+                {matrixProfile && canShow && publishedAgents && <span className="im-my-visibility-state">
+                  {published ? "已展示" : "未展示"}
+                </span>}
                 <button className="im-my-visibility" type="button" role="switch" aria-checked={Boolean(published)}
                   aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${agent.name}`} disabled={!publishedAgents || busy || !canShow}
                   data-testid={`im-me-agent-visibility-${agent.id}`} onClick={() => onToggle(agent.id, !published)} />

@@ -24,6 +24,7 @@ let testGroupComposer = process.env.AGENTROOM_EVAL_COMPOSER_GROUP === '1';
 const testAgentComposer = process.env.AGENTROOM_EVAL_COMPOSER_AGENT === '1';
 const testAgentLifecycle = process.env.AGENTROOM_EVAL_AGENT_LIFECYCLE === '1';
 let testQuotes = process.env.AGENTROOM_EVAL_QUOTES === '1';
+const testQuoteUnavailable = process.env.AGENTROOM_EVAL_QUOTE_UNAVAILABLE === '1';
 const testDrafts = process.env.AGENTROOM_EVAL_DRAFTS === '1';
 const testCards = process.env.AGENTROOM_EVAL_CONTACT_CARDS === '1';
 const draftOriginal = '回执中断后只发送一次 👍🏽\n确认草稿保留';
@@ -342,7 +343,7 @@ async function verifyQuoteSend(page) {
   assert.equal(await sent.getAttribute('data-reply-to'), targetId);
 }
 
-async function verifyQuoteReceived(page) {
+async function verifyQuoteReceived(page, account, senderMxid) {
   const duplicate = page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText });
   const quote = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText }).getByTestId('matrix-message-quote');
   await quote.waitFor();
@@ -364,6 +365,53 @@ async function verifyQuoteReceived(page) {
   assert.equal(await original.filter({ has: page.getByTestId('matrix-message-contact') }).count(), 1);
   assert.notEqual(await original.filter({ has: page.getByTestId('matrix-message-contact') }).getAttribute('data-message-id'), selected.id);
   await page.screenshot({ path: join(artifact, 'quote-received-and-located.png') });
+  if (testQuoteUnavailable) {
+    const roomId = await page.evaluate(async mxid => {
+      const snapshot = await window.agentStudioPersonal.matrix({ action: 'status' });
+      return snapshot.rooms.find(room => room.peerMxid === mxid && room.encrypted && room.accepted)?.id;
+    }, senderMxid);
+    assert(roomId);
+    await redactOwnFixtureEvent(account, roomId, targetId);
+    await verifyUnavailableQuote(page, 'quote-original-redacted.png');
+    console.log('A server-redacted encrypted quote target becomes unavailable without exposing the original text');
+  }
+}
+
+async function verifyUnavailableQuote(page, screenshot) {
+  const text = page.getByTestId('matrix-message-text').filter({ hasText: quoteReplyText });
+  const reply = page.getByTestId('matrix-message').filter({ has: text });
+  await reply.getByTestId('matrix-message-quote-unavailable').waitFor({ timeout: 30_000 });
+  assert.equal(await reply.getByTestId('matrix-message-quote').count(), 0);
+  await page.waitForFunction(seed => [...document.querySelectorAll('[data-testid="matrix-message-text"]')]
+    .filter(element => element.textContent === seed).length === 1, quoteSeedText);
+  assert(!(await reply.innerText()).includes(quoteSeedText));
+  await reply.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(artifact, screenshot) });
+}
+
+async function redactOwnFixtureEvent(account, roomId, eventId) {
+  const client = `${account.endpoint}/_matrix/client/v3`;
+  const send = (url, method, body, token) => fetch(url, {
+    method, headers: { 'Content-Type': 'application/json', ...(token && { Authorization: `Bearer ${token}` }) },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(8000),
+  });
+  const login = await send(`${client}/login`, 'POST', { type: 'm.login.password',
+    identifier: { type: 'm.id.user', user: account.username }, password: account.password,
+    initial_device_display_name: 'Isolated quote redaction eval',
+  });
+  assert(login.ok, `Could not authenticate the isolated fixture: ${login.status}`);
+  const credentials = await login.json();
+  assert.equal(credentials.user_id, account.mxid);
+  const token = credentials.access_token;
+  assert(typeof token === 'string' && token.length > 0, 'Missing isolated Matrix session');
+  try {
+    const endpoint = `${client}/rooms/${encodeURIComponent(roomId)}/redact/${encodeURIComponent(eventId)}/${randomBytes(12).toString('hex')}`;
+    const redacted = await send(endpoint, 'PUT', {}, token);
+    assert(redacted.ok, `Homeserver did not accept the redaction: ${redacted.status}`);
+  } finally {
+    const logout = await send(`${client}/logout`, 'POST', {}, token);
+    assert(logout.ok, `Could not close the isolated fixture session: ${logout.status}`);
+  }
 }
 
 function synapseLookup(server, column, id) {
@@ -701,7 +749,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       assert.equal(await reply.count(), 1, 'A private Agent reply should appear once');
       await page.getByTestId('im-main').screenshot({ path: join(artifact, 'private-chat-agent-reply.png') });
     }
-    if (testQuotes) await verifyQuoteReceived(page);
+    if (testQuotes) await verifyQuoteReceived(page, b, a.mxid);
     if (testDrafts) {
       const received = page.getByTestId('matrix-message-text').filter({ hasText: '回执中断后只发送一次' });
       await received.waitFor({ timeout: 30000 });
@@ -755,6 +803,13 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('im-filter-toggle').click();
     await page.getByTestId('im-filter-human').click();
     await friendRow.waitFor({ state: 'visible' });
+  }, evaluationId);
+  else if (stage === 'alice-quote-redacted') await desktop(label, async page => {
+    await matrixAccount(page, a.mxid);
+    await page.getByTestId('personal-modal').getByTestId('matrix-room-row')
+      .filter({ hasText: testFriendOnboarding ? '小河' : bobDisplayName }).click();
+    await verifyUnavailableQuote(page, 'quote-original-redacted-author.png');
+    console.log('The replying device also hides the withdrawn original and keeps the reply visible after reconnecting');
   }, evaluationId);
   else if (stage === 'alice-reactions') await desktop(label, async page => {
     await matrixAccount(page, a.mxid);
@@ -1095,7 +1150,7 @@ if (remoteClient) {
       const a = aHome.account('alice'), b = bHome.account('bob');
       const evaluationId = randomBytes(12).toString('hex');
       assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
-      for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testReactions ? ['alice-reactions'] : [])]) {
+      for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart', ...(testQuoteUnavailable && !remote ? ['alice-quote-redacted'] : []), ...(testReactions ? ['alice-reactions'] : [])]) {
         if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
         else await exercise(stage, { a, b });
       }
