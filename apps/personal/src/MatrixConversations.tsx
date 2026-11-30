@@ -186,17 +186,20 @@ function MatrixPreviewNames({ names, open }: { names: string[]; open?(): void })
   </section>;
 }
 
-export function MatrixContactCard({ room, account, act, onChat }: { room: MatrixRoomSummary; account?: string; act: MatrixAction; onChat(): void }) {
+export function MatrixContactCard({ room, account, act, onChat, onAgents }: {
+  room: MatrixRoomSummary; account?: string; act: MatrixAction; onChat(): void; onAgents(): void;
+}) {
   useEffect(() => { void act({ action: "contact-preview-view", roomId: room.id }).catch(() => {}); }, [act, room.id]);
   return <div className="im-contact-identity matrix-contact-card" data-testid="matrix-contact-card">
     <ContactSummary contact={matrixPeer(room)} />
     <small className="matrix-contact-mxid">{room.peerMxid}</small>
     <div className="im-profile-actions">
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={18} />发送消息</button>
+      <button className="friends-button" type="button" data-testid="matrix-contact-agent-directory" onClick={onAgents}><Sparkles size={15} aria-hidden="true" />查看 Agent</button>
       <MatrixNameEditor key={room.peerMxid} name={room.alias ?? ""} label="设置备注" hint="仅此设备可见。清空后恢复对方的显示名。" optional
         testId="matrix-contact-alias" save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
     </div>
-    <MatrixPreviewNames names={room.agentPreview ?? []} open={onChat} />
+    <MatrixPreviewNames names={room.agentPreview ?? []} />
   </div>;
 }
 
@@ -447,8 +450,8 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
   </div>;
 }
 
-function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImported, localAgents, showAgents, identityReady }: {
-  room: MatrixRoomSummary; act: MatrixAction; bridge?: PersonalDesktopBridge; onClose(): void;
+function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent, onImported, localAgents, showAgents, identityReady }: {
+  room: MatrixRoomSummary; account?: string; act: MatrixAction; bridge?: PersonalDesktopBridge; onClose(): void;
   onOpenAgent(target: MatrixAgentTarget): void; onImported(contactId: string): void;
   localAgents: readonly Contact[]; showAgents: boolean; identityReady?: boolean;
 }) {
@@ -487,7 +490,7 @@ function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImpor
             <button type="button" className="friends-button primary" disabled={pending} data-testid="matrix-preview-share-save" onClick={async () => {
               const entries = candidates.filter(candidate => previewSelection.some(selection => selection.agentId === candidate.agentId))
                 .map(({ agentId, name, visibilityVersion }) => ({ agentId, name, visibilityVersion }));
-              if (await verify({ action: "contact-preview-share", roomId, entries })) setPreviewSelection(undefined);
+              if (await verify({ action: "contact-preview-share", roomId, entries, expectedAccount: account })) setPreviewSelection(undefined);
             }}>分享预览</button>
             <button type="button" className="friends-text" disabled={pending} onClick={() => setPreviewSelection(undefined)}>取消</button>
           </div>
@@ -560,14 +563,14 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpe
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady }: {
+export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen }: {
+  contactDetailsOpen: "chat" | "agents" | null; setContactDetailsOpen(value: "chat" | "agents" | null): void;
   roomId: string; room?: MatrixRoomSummary; mxid?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
   onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(): void; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? [];
   const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
-  const [contactDetailsOpen, setContactDetailsOpen] = useState<"chat" | "agents" | null>(null);
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
   const timeline = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -609,7 +612,7 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
       </div>}
     </header>
     {contact && <MatrixPreviewNames names={contact.agentPreview ?? []} open={() => setContactDetailsOpen("agents")} />}
-    {contact && contactDetailsOpen && <MatrixContactDetails room={contact} act={act} bridge={bridge} onClose={() => setContactDetailsOpen(null)}
+    {contact && contactDetailsOpen && <MatrixContactDetails room={contact} account={mxid} act={act} bridge={bridge} onClose={() => setContactDetailsOpen(null)}
       onOpenAgent={onOpenAgent} onImported={onImported} localAgents={ownAgents} showAgents={contactDetailsOpen === "agents"} identityReady={identityReady} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}

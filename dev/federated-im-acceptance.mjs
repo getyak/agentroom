@@ -20,9 +20,8 @@ assert(artifact, 'Set AGENTROOM_EVIDENCE_DIR');
 const appRoot = resolve(process.env.AGENTROOM_MATRIX_APP_ROOT || join(root, 'apps/desktop'));
 const runtimePath = process.env.AGENTROOM_ELECTRON_EXECUTABLE;
 const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
-const testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
+let testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
 const previewAgentName = 'Arrival Storyteller';
-const bobDisplayName = testFriendOnboarding ? 'Bob River' : 'bob';
 const ownAgentQuestion = "Repeat Bob's first message in this chat exactly";
 const ownAgentAnswer = 'Federated encrypted reply from Bob';
 const children = [];
@@ -90,13 +89,13 @@ async function homeserver(label, managedSecret) {
     account: username => ({ endpoint, username, password: randomBytes(24).toString('base64url'), mxid: `@${username}:${serverName}` }) };
 }
 
-async function desktop(label, callback, evaluationId = '', extraEnv = {}) {
+async function desktop(label, callback, evaluationId = '', extraEnv = {}, lockPath) {
   const profile = join(artifact, `profile-${label}${evaluationId ? `-${evaluationId}` : ''}`);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   const app = await launchDesktopTest(_electron, {
     args: [appRoot],
     env: { ...process.env, ...extraEnv, AGENTSTUDIO_USER_DATA_DIR: profile, AGENTSTUDIO_MOCK_KEYCHAIN: '1' },
-  }, { runtimePath });
+  }, { runtimePath, lockPath });
   try {
     let page;
     for (let attempts = 0; attempts < 80 && !page; attempts++) {
@@ -190,6 +189,7 @@ async function checkInvitationSelection(page, invitation) {
 }
 
 async function exercise(stage, { a, b, evaluationId }) {
+  const bobDisplayName = testFriendOnboarding ? 'Bob River' : 'bob';
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
   if (stage === 'alice-register') await desktop(label, async page => {
     await matrixAccount(page, a.mxid, a);
@@ -309,6 +309,41 @@ async function exercise(stage, { a, b, evaluationId }) {
   console.log(`${stage} passed on ${hostname()}`);
 }
 
+async function verifyAgentRequest(a, b) {
+  const purpose = 'A story prompt for the shared Agent';
+  await desktop('alice', async alice => {
+    await matrixAccount(alice, a.mxid);
+    await alice.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: '小河' }).click({ timeout: 30_000 });
+    await desktop('bob', async bob => {
+      await matrixAccount(bob, b.mxid);
+      await bob.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'alice' }).click({ timeout: 30_000 });
+      await bob.getByTestId('matrix-chat-contact').click();
+      await bob.getByTestId('matrix-contact-agent-directory').click();
+      await bob.getByTestId('matrix-agent-verify-and-open').click();
+      await alice.getByTestId('matrix-verify-request').click({ timeout: 30_000 });
+      await alice.getByTestId('matrix-verify-accept').click();
+
+      const comparison = page => page.getByTestId('matrix-verification').getByLabel('表情验证码');
+      await Promise.all([comparison(alice).waitFor({ timeout: 30_000 }), comparison(bob).waitFor({ timeout: 30_000 })]);
+      assert.equal(await comparison(alice).innerText(), await comparison(bob).innerText());
+      await Promise.all([alice.getByTestId('matrix-verify-match').click(), bob.getByTestId('matrix-verify-match').click()]);
+      await alice.getByTestId('matrix-verify-open').filter({ hasText: '加密身份已验证' }).waitFor({ timeout: 30_000 });
+      await alice.getByTestId('personal-modal-close').click();
+      await alice.getByTestId('matrix-contact-agents-open').click();
+
+      const card = bob.getByTestId('federated-agent-card').filter({ hasText: previewAgentName });
+      await card.getByTestId('federated-agent-call-open').click({ timeout: 40_000 });
+      await bob.getByTestId('matrix-agent-call-purpose').fill(purpose);
+      await bob.getByTestId('matrix-agent-call-submit').click();
+      const approval = alice.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
+      await approval.getByTestId('matrix-agent-deny').click({ timeout: 40_000 });
+      await bob.getByTestId('matrix-agent-call-result').filter({ hasText: '已拒绝' }).waitFor({ timeout: 30_000 });
+    // Alice's launch already owns the host-wide lock for this isolated pair.
+    }, '', {}, join(artifact, 'paired-desktop.lock'));
+  });
+  console.log('Friend verification, Agent preview promotion and owner approval request passed');
+}
+
 async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
   assert(/^[a-zA-Z0-9][a-zA-Z0-9.-]+$/.test(host) && /^\/[a-zA-Z0-9/_.-]+$/.test(runner), 'Use an SSH host alias and an absolute remote runner path');
   const endpoint = new URL(a.endpoint);
@@ -321,7 +356,7 @@ async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
     child.once('error', reject);
     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Remote desktop ${stage} failed`)));
     child.stdin.on('error', reject);
-    child.stdin.end(JSON.stringify({ stage, evaluationId, a: stage === 'alice-register' ? a : { mxid: a.mxid }, b: { mxid: b.mxid } }));
+    child.stdin.end(JSON.stringify({ stage, evaluationId, testFriendOnboarding, a: stage === 'alice-register' ? a : { mxid: a.mxid }, b: { mxid: b.mxid } }));
   });
 }
 
@@ -452,7 +487,8 @@ async function managedFriends() {
 if (remoteClient) {
   let body = '';
   for await (const chunk of process.stdin) body += chunk;
-  const { stage, a, b, evaluationId } = JSON.parse(body);
+  const { stage, a, b, evaluationId, testFriendOnboarding: extended } = JSON.parse(body);
+  testFriendOnboarding = extended === true;
   assert(stage === 'alice-register' || stage === 'alice-restart', 'Unknown remote desktop Eval step');
   assert(typeof evaluationId === 'string' && /^[a-f0-9]{24}$/.test(evaluationId), 'Use a distinct Eval profile identifier');
   await exercise(stage, { a, b, evaluationId });
@@ -473,6 +509,7 @@ if (remoteClient) {
         if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
         else await exercise(stage, { a, b });
       }
+      if (testFriendOnboarding && !remote) await verifyAgentRequest(a, b);
       console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
     }
   } finally {

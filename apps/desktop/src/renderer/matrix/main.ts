@@ -732,7 +732,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const contactVerification = accepted && peerMxid ? verification?.view(room.roomId, peerMxid) : undefined;
   const preview = confirmedReceipt && peerMxid && contactVerification?.phase !== "verified" ? contactAgentPreview(room, peerMxid, confirmedReceipt) : undefined;
   const previewDraft = confirmedReceipt ? shareDraft(room.roomId) : undefined;
-  const alias = peerMxid && acceptancePrefix ? localStorage.getItem(contactAliasKey(peerMxid)) : null;
+  const alias = peerMxid && account ? localStorage.getItem(contactAliasKey(account, peerMxid)) : null;
   const peer = peerMxid ? room.getMember(peerMxid) : undefined;
   const last = accepted ? room.getLiveTimeline().getEvents().findLast(event =>
     event.getWireType() === EventType.RoomMessageEncrypted && !event.isRedacted() && !event.isDecryptionFailure() &&
@@ -820,7 +820,9 @@ function openContactRoom(peer: string, roomId: string, generation: string | unde
 }
 
 function shareDraftKey(roomId: string) { return `${acceptancePrefix}agent-shares.${roomId}`; }
-function contactAliasKey(peer: string) { return `${acceptancePrefix}contact-alias.${peer}`; }
+function contactAliasKey({ homeserver, mxid }: NonNullable<MatrixSnapshot["account"]>, peer: string) {
+  return `agentroom.matrix.contact-alias.${JSON.stringify([homeserver, mxid, peer])}`;
+}
 
 function shareDraft(roomId: string): MatrixShareDraft | undefined {
   if (!acceptancePrefix) return;
@@ -997,9 +999,9 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     }
     case "contact-alias-set": {
       const peer = verifiedContactPeer(client, command.roomId);
-      if (!peer) throw new MatrixActionError("请先确认这位好友");
-      if (command.name) localStorage.setItem(contactAliasKey(peer), command.name);
-      else localStorage.removeItem(contactAliasKey(peer));
+      if (!account || !peer) throw new MatrixActionError("请先确认这位好友");
+      if (command.name) localStorage.setItem(contactAliasKey(account, peer), command.name);
+      else localStorage.removeItem(contactAliasKey(account, peer));
       changed();
       return { snapshot: snapshot() };
     }
