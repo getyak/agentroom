@@ -15,6 +15,8 @@ await mkdir(parent, { recursive: true, mode: 0o700 });
 const output = await mkdtemp(join(parent, 'mixed-group-'));
 const marker = `GROUP_${randomUUID().slice(0, 8)}`;
 const errors = [];
+const testRouting = process.env.AGENTROOM_EVAL_GROUP_ROUTING === '1';
+const routing = [];
 
 const app = await launchDesktopTest(_electron, {
   args: [resolve('apps/desktop')],
@@ -43,7 +45,15 @@ try {
     binding: { type: 'local', localAgentId: 'codex' },
     configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' },
   });
-  const thread = await api('/chats', { kind: 'group', title: '混合群输入验收', memberIds: [human.id, agent.id], clientId: randomUUID() });
+  const second = testRouting ? await api('/contacts', {
+    kind: 'agent', name: '验收复核 Agent', handle: 'eval-group-second', clientId: randomUUID(),
+    binding: { type: 'local', localAgentId: 'codex' },
+    configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' },
+  }) : null;
+  const thread = await api('/chats', { kind: 'group', title: '混合群输入验收',
+    memberIds: [human.id, agent.id, ...(second ? [second.id] : [])], clientId: randomUUID() });
+  if (second) await api('/chats/' + thread.id, { version: thread.version,
+    responsePolicies: { [agent.id]: 'mention', [second.id]: 'mention' }, clientId: randomUUID() });
   await page.evaluate(id => {
     const url = new URL(location.href);
     url.searchParams.set('thread', id);
@@ -128,9 +138,56 @@ try {
     await page.screenshot({ path: join(output, 'mixed-group-quote.png') });
     console.log('The real Codex followed the quoted request, and the quote focused exactly the original reply');
   }
+  if (second) {
+    async function sendAndRead(text, expected, label) {
+      const before = await api('/threads/' + thread.id);
+      const prior = new Set(before.runs.map(run => run.id));
+      await input.fill(text);
+      await input.press('Enter');
+      let chat, message, runs;
+      await expect.poll(async () => {
+        chat = await api('/threads/' + thread.id);
+        message = chat.messages.find(item => item.role === 'user' && item.text === text);
+        runs = chat.runs.filter(run => !prior.has(run.id));
+        if (runs.some(run => ['failed', 'unknown', 'canceled', 'blocked'].includes(run.status)))
+          throw new Error(`Unexpected terminal run for ${label}`);
+        return Boolean(message && runs.length === expected.length && runs.every(run => run.status === 'completed'));
+      }, { timeout: 150_000 }).toBe(true);
+      assert.deepEqual(runs.map(run => run.contactId).sort(), [...expected].sort(), label);
+      assert(runs.every(run => run.messageId === message.id && run.executionSnapshot?.model === model));
+      const replies = chat.messages.filter(item => item.role === 'assistant' && runs.some(run => run.id === item.runId));
+      assert.equal(replies.length, expected.length);
+      const latest = page.getByTestId('im-message').last();
+      await latest.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(output, `group-routing-${label}.png`) });
+      routing.push({ label, runs: runs.map(({id, contactId, groupTask}) => ({id, contactId, groupTask: groupTask?.prerequisiteRunIds ?? [] })),
+        replies: replies.length });
+      return { runs, replies };
+    }
+    await sendAndRead('继续', [agent.id], 'focused-follow-up');
+    await sendAndRead('收到，周五见。', [], 'casual-no-dispatch');
+    await sendAndRead('继续。', [], 'ambiguous-no-dispatch');
+    const sequential = await sendAndRead('请先让 @eval-group-codex Pick ten uncommon uppercase letters and output only those ten letters，再让 @eval-group-second Read the previous partner reply and return only the last four letters of their reply.',
+      [agent.id, second.id], 'serial-handoff');
+    const a = sequential.runs.find(run => run.contactId === agent.id);
+    const b = sequential.runs.find(run => run.contactId === second.id);
+    assert.deepEqual(b.groupTask.prerequisiteRunIds, [a.id]);
+    const initial = sequential.replies.find(reply => reply.runId === a.id)?.text.trim();
+    const followup = sequential.replies.find(reply => reply.runId === b.id)?.text.trim();
+    assert.match(initial, /^[A-Z]{10}$/);
+    assert.equal(followup, initial.slice(-4));
+    const parallel = await sendAndRead('请先让 @eval-group-codex 和 @eval-group-second Each respond with only READY，最后由 @eval-group-codex Reply with only the number of preceding partners that replied.',
+      [agent.id, second.id, agent.id], 'parallel-handoff');
+    const ordered = parallel.runs.sort((a, b) => a.groupTask.step - b.groupTask.step);
+    assert.deepEqual(ordered.slice(0, 2).map(run => run.groupTask.prerequisiteRunIds), [[], []]);
+    assert.deepEqual(ordered[2].groupTask.prerequisiteRunIds, ordered.slice(0, 2).map(run => run.id));
+    assert.equal(parallel.replies.filter(reply => reply.text.trim() === 'READY').length, 2);
+    assert.equal(parallel.replies.find(reply => reply.runId === ordered[2].id)?.text.trim(), '2');
+    console.log('Real model group dispatch passed focus, silent cases, serial context and parallel dependencies');
+  }
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'mixed-group-receipt.json'), JSON.stringify({
-    host: hostname(), model, participants: ['self', 'local-human', 'codex'], runs: 1, replies: 1,
+    host: hostname(), model, participants: ['self', 'local-human', 'codex'], runs: 1, replies: 1, ...(testRouting && { routing }),
   }, null, 2) + '\n', { mode: 0o600 });
   console.log('Mixed group composer delivered one emoji-bearing message to the addressed real Codex and received one reply');
 } finally {
