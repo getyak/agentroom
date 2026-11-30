@@ -26,6 +26,7 @@ let testQuotes = process.env.AGENTROOM_EVAL_QUOTES === '1';
 const testDrafts = process.env.AGENTROOM_EVAL_DRAFTS === '1';
 const draftOriginal = '回执中断后只发送一次 👍🏽\n确认草稿保留';
 const draftNewer = '下一封消息仍在草稿里 🇨🇳';
+let draftEventId;
 const quoteSeedText = '有两位不同发送者的同文引用样例';
 const quoteReplyText = '这条回复引用另一位发送者的同文消息。';
 let testReactions = process.env.AGENTROOM_EVAL_REACTIONS === '1';
@@ -164,7 +165,7 @@ async function matrixAccount(page, expectedMxid, credentials) {
 }
 
 async function assertMessage(page, text) {
-  await page.getByTestId('matrix-message').filter({ hasText: text }).waitFor({ timeout: 30_000 });
+  await page.getByTestId('matrix-message-text').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
 async function assertContactCard(page, nickname) {
@@ -333,9 +334,32 @@ async function verifyQuoteReceived(page) {
   await page.screenshot({ path: join(artifact, 'quote-received-and-located.png') });
 }
 
-async function verifyDraftRecovery(page, otherChat, peerChat) {
+function synapseLookup(server, column, id) {
+  return execFileSync(python, ['-c', `
+import sqlite3, sys
+from pathlib import Path
+db = Path(sys.argv[1]).resolve().as_uri() + '?mode=ro'
+query = 'select event_id from event_txn_id_device_id where txn_id = ?' if sys.argv[2] == 'transaction' else 'select event_id from events where event_id = ?'
+with sqlite3.connect(db, uri=True, timeout=2) as conn:
+    row = conn.execute(query, (sys.argv[3],)).fetchone()
+    if row:
+        print(row[0])
+`, join(artifact, `server-${server}`, 'synapse.sqlite'), column, id], { encoding: 'utf8' }).trim();
+}
+
+async function waitForCommittedDraft(transactionId) {
+  const deadline = performance.now() + 20_000;
+  while (performance.now() < deadline) {
+    const originEvent = synapseLookup('a', 'transaction', transactionId);
+    if (originEvent && synapseLookup('b', 'event', originEvent) === originEvent) return originEvent;
+    await delay(200);
+  }
+  throw new Error('The original transaction must reach both homeservers before retry');
+}
+
+async function verifyDraftRecovery(page, otherChat, peerChat, account) {
   const input = page.getByTestId('matrix-composer');
-  const source = page.getByTestId('matrix-message').filter({ hasText: reactionSeed });
+  const source = page.getByTestId('matrix-message').filter({ hasText: 'Federated encrypted reply after Alice restart' });
   await input.fill(draftOriginal);
   await source.hover();
   await source.getByTestId('matrix-reply').click();
@@ -358,16 +382,33 @@ async function verifyDraftRecovery(page, otherChat, peerChat) {
     page.getByTestId('matrix-send').evaluate(button => { button.click(); location.reload(); }),
   ]);
   await peerChat.click();
-  const retry = page.getByTestId('matrix-send');
+  const retry = page.getByTestId('matrix-retry-send');
   await page.getByTestId('matrix-send-recovery').waitFor({ timeout: 10000 });
   assert.equal(await input.inputValue(), draftOriginal);
+  const originalTx = await page.evaluate(mxid => {
+    const key = Object.keys(localStorage).find(key => key.startsWith(`agentstudio.messenger.matrix-draft.["${mxid}",`));
+    return key ? JSON.parse(localStorage.getItem(key)).attempt?.transactionId : null;
+  }, account);
+  assert(originalTx, 'A durable retry must keep the original transaction ID');
+  draftEventId = await waitForCommittedDraft(originalTx);
   await input.fill(draftNewer);
+  await input.press('Enter');
+  await page.getByTestId('matrix-send-recovery').waitFor();
+  assert.equal(await input.inputValue(), draftNewer, 'Enter in the editor does not replay the previous message');
+  await page.getByTestId('matrix-discard-retry').dblclick();
+  const confirm = page.getByTestId('matrix-discard-confirm');
+  if (!await confirm.isVisible()) await page.getByTestId('matrix-discard-retry').click();
+  await confirm.waitFor();
+  await page.getByTestId('personal-modal-close').click();
+  await page.getByTestId('matrix-send-recovery').waitFor();
+
   await page.screenshot({ path: join(artifact, 'draft-send-recovery.png') });
   await retry.click();
   await page.getByTestId('matrix-send-recovery').waitFor({ state: 'hidden' });
   assert.equal(await input.inputValue(), draftNewer, 'A resumed send cannot erase later edits');
   const sent = page.getByTestId('matrix-message-text').filter({ hasText: '回执中断后只发送一次' });
   await sent.waitFor();
+  assert.equal(await page.getByTestId('matrix-message').filter({ has: sent }).getAttribute('data-message-id'), draftEventId);
   await page.reload();
   await peerChat.click();
   await sent.waitFor();
@@ -569,7 +610,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       await page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer }).waitFor({ timeout: 65_000 });
     }
     if (testQuotes) await verifyQuoteSend(page);
-    if (testDrafts) await verifyDraftRecovery(page, localRow, friendRow);
+    if (testDrafts) await verifyDraftRecovery(page, localRow, friendRow, a.mxid);
     if (testGroupComposer) {
       const panel = await openFriendsPanel(page);
       const invitation = panel.getByTestId('matrix-invitation').filter({ hasText: composerGroupTitle });
@@ -608,6 +649,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       assert.equal(await received.count(), 1);
       assert.equal(await received.textContent(), draftOriginal);
       const row = page.getByTestId('matrix-message').filter({ has: received });
+      assert.equal(await row.getAttribute('data-message-id'), draftEventId);
       await row.getByTestId('matrix-message-quote').waitFor();
       assert.equal(await page.getByTestId('matrix-message-text').filter({ hasText: draftNewer }).count(), 0);
       await page.screenshot({ path: join(artifact, 'draft-send-once-received.png') });

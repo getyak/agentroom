@@ -138,3 +138,5 @@
 @media (hover: hover) and (pointer: fine) {
   .matrix-chat-message:not(:hover):not(:focus-within) .matrix-reply-action { opacity: 0; pointer-events: none; }
 }
+
+.matrix-retry-send { flex: none; white-space: nowrap; }

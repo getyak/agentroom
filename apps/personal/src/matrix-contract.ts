@@ -46,7 +46,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string }
   | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
-  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string };
+  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string; expectedDeviceId?: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
 export type MatrixRoomKind = "contact" | "group" | "direct";
@@ -108,7 +108,7 @@ export interface MatrixMessage {
 
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
-  account?: { mxid: string; homeserver: string; managed?: boolean; displayName?: string; identityReady?: boolean };
+  account?: { mxid: string; homeserver: string; deviceId?: string; managed?: boolean; displayName?: string; identityReady?: boolean };
   profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;

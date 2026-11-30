@@ -8,6 +8,7 @@ import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { MatrixChatComposer } from "./MatrixChatComposer";
+import { matrixDraftKey, updateMatrixDraft, useMatrixDraft } from "./matrix-draft";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
 import type { Contact } from "./types";
@@ -641,17 +642,17 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reaction
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef }: {
+export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef }: {
   contactDetailsOpen: "chat" | "agents" | null; setContactDetailsOpen(value: "chat" | "agents" | null): void;
   composerRef: RefObject<HTMLTextAreaElement | null>;
-  roomId: string; room?: MatrixRoomSummary; mxid?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
+  roomId: string; room?: MatrixRoomSummary; mxid?: string; deviceId?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
   onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(trigger: HTMLButtonElement): void; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? [];
   const messagesById = new Map(messages.map(message => [message.id, message]));
-  const [replyTo, setReplyTo] = useState<string>();
-  useEffect(() => setReplyTo(undefined), [roomId, mxid]);
+  const draftKey = mxid ? matrixDraftKey(mxid, roomId) : undefined;
+  const draft = useMatrixDraft(draftKey);
   const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
   const reactionRequests = useRef(new Set<string>());
@@ -738,16 +739,16 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
           onReact={canReact ? emoji => void react(message.id, emoji) : undefined} />;
         return <MatrixChatMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
           original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
-          onReply={canReact ? () => { setReplyTo(message.id); composerRef.current?.focus(); } : undefined}
+          onReply={canReact && draftKey ? () => { updateMatrixDraft(draftKey, { replyTo: message.id }); composerRef.current?.focus(); } : undefined}
           reactions={reactions} failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
       })}
     </div>
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
-    {canSend ? <MatrixChatComposer inputRef={composerRef} roomId={roomId} mxid={mxid} agents={contact ? ownAgents : undefined} act={act}
-      replyTo={replyTo} original={replyTo ? messagesById.get(replyTo) : undefined} onCancelReply={() => setReplyTo(undefined)}
-      onSent={(result, sentReply) => {
+    {canSend && mxid && deviceId && draftKey ? <MatrixChatComposer key={deviceId} inputRef={composerRef} roomId={roomId} mxid={mxid} deviceId={deviceId}
+      agents={contact ? ownAgents : undefined} act={act} draft={draft} draftKey={draftKey}
+      original={draft.replyTo ? messagesById.get(draft.replyTo) : undefined}
+      onSent={result => {
         nearBottom.current = true;
-        setReplyTo(current => current === sentReply ? undefined : current);
         if (result.messages) setChatTimeline(current => ({ messages: result.messages, ownAgentFailures: result.ownAgentFailures ?? current.ownAgentFailures }));
         void loadTimeline();
       }} />

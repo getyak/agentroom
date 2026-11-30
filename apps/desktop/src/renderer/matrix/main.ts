@@ -262,7 +262,7 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
     agentInboxKey = `${prefix}.agent-device-inbox`;
     syncProofBroken = false;
     acceptancePrefix = `${prefix}.accept.`;
-    account = { mxid: session.userId, homeserver: session.homeserver };
+    account = { mxid: session.userId, homeserver: session.homeserver, deviceId: session.deviceId };
     verification = nextVerification;
     state = "connecting";
     void next.startClient({ initialSyncLimit: 50, disablePresence: true, lazyLoadMembers: false }).catch(() => {

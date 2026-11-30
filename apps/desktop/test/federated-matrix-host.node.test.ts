@@ -93,6 +93,16 @@ function lastRestore() {
   return electron.windows.at(-1)?.commands.find(call => call.command.action === "restore")?.command as Extract<MatrixRuntimeCommand, { action: "restore" }>;
 }
 
+it("rejects a retry from a different Matrix device before sending to the runtime", async () => {
+  const { host } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const win = electron.windows.at(-1)!;
+  await expect(host.request({ action: "send", roomId: "!room:fixture.test", transactionId: "transaction-1",
+    text: "Do not publish", expectedAccount: win.account?.mxid, expectedDeviceId: "old-device" }))
+    .rejects.toThrow("请在原 Matrix 设备核对这条消息");
+  expect(win.commands.some(command => command.action === "send")).toBe(false);
+});
+
 it("preserves a custom Matrix session when a managed connection is requested", async () => {
   const { host, account, open } = await managedFixture();
   await host.request({ action: "register", homeserver: "https://fixture.test", username: "owner", password: "synthetic" });

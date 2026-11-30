@@ -1,0 +1,105 @@
+import { useSyncExternalStore } from "react";
+
+type MatrixDraftFields = { text: string; agentId?: string; includeHistory?: boolean; replyTo?: string };
+export type MatrixSendAttempt = MatrixDraftFields & { transactionId: string; revision: number; deviceId: string };
+export type MatrixDraft = MatrixDraftFields & { revision: number; attempt?: MatrixSendAttempt; recoveryError?: string };
+
+const emptyDraft: MatrixDraft = { text: "", revision: 0 };
+const unreadableDraft = "原发送记录无法恢复。请先核对对方是否已收到消息。";
+const drafts = new Map<string, MatrixDraft>();
+const listeners = new Set<() => void>();
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+export function matrixDraftKey(mxid: string, roomId: string) {
+  return `agentstudio.messenger.matrix-draft.${JSON.stringify([mxid, roomId])}`;
+}
+
+function fields(value: unknown): value is MatrixDraftFields & Record<string, unknown> {
+  if (!value || typeof value !== "object") return false;
+  const data = value as Record<string, unknown>;
+  return typeof data.text === "string" &&
+    (data.agentId === undefined || typeof data.agentId === "string") &&
+    (data.includeHistory === undefined || typeof data.includeHistory === "boolean") &&
+    (data.replyTo === undefined || (typeof data.replyTo === "string" && data.replyTo.startsWith("$")));
+}
+
+function restore(key: string): MatrixDraft {
+  let value: unknown;
+  try { value = JSON.parse(localStorage.getItem(key) ?? "null"); }
+  catch { return { ...emptyDraft, recoveryError: unreadableDraft }; }
+  if (value === null) return emptyDraft;
+  if (!fields(value) || typeof value.revision !== "number" || !Number.isSafeInteger(value.revision) || value.revision < 0)
+    return { ...emptyDraft, recoveryError: unreadableDraft };
+  const revision = value.revision;
+  const { text, agentId, includeHistory, replyTo } = value;
+  const draft: MatrixDraft = { text, agentId, includeHistory, replyTo, revision };
+  const attempt = value.attempt;
+  if (attempt === undefined) return draft;
+  if (!fields(attempt) || !attempt.text.trim() || typeof attempt.revision !== "number" ||
+      !Number.isSafeInteger(attempt.revision) || attempt.revision < 0 || attempt.revision > revision ||
+      typeof attempt.deviceId !== "string" || !attempt.deviceId ||
+      typeof attempt.transactionId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(attempt.transactionId) ||
+      (attempt.agentId && attempt.replyTo) || (attempt.includeHistory && !attempt.agentId))
+    return { ...draft, recoveryError: unreadableDraft };
+  return { ...draft, attempt: { text: attempt.text, agentId: attempt.agentId, includeHistory: attempt.includeHistory,
+    replyTo: attempt.replyTo, transactionId: attempt.transactionId, revision: attempt.revision, deviceId: attempt.deviceId } };
+}
+
+function read(key: string): MatrixDraft {
+  const cached = drafts.get(key);
+  if (cached) return cached;
+  const draft = restore(key);
+  drafts.set(key, draft);
+  return draft;
+}
+
+function persist(key: string, draft: MatrixDraft, requireDurable: boolean) {
+  let saved = false;
+  if (!draft.recoveryError) {
+    try {
+      if (draft.text || draft.replyTo || draft.agentId || draft.attempt) localStorage.setItem(key, JSON.stringify(draft));
+      else localStorage.removeItem(key);
+      saved = true;
+    } catch { /* The current window can still preserve edits. */ }
+  }
+  if (saved || !requireDurable) {
+    drafts.set(key, draft);
+    for (const listener of listeners) listener();
+  }
+  return saved;
+}
+
+export function useMatrixDraft(key: string | undefined) {
+  return useSyncExternalStore(subscribe, () => key ? read(key) : emptyDraft);
+}
+
+export function updateMatrixDraft(key: string, changes: Partial<MatrixDraftFields>) {
+  const current = read(key);
+  return persist(key, { ...current, ...changes, revision: current.revision + 1 }, false);
+}
+
+export function beginMatrixSend(key: string, deviceId: string): MatrixSendAttempt | undefined {
+  const current = read(key);
+  const { attempt, text, agentId, replyTo, revision } = current;
+  if (current.recoveryError || (attempt ? attempt.deviceId !== deviceId : !text.trim())) return;
+  const request = attempt ?? { text: agentId ? text.trim() : text, agentId, replyTo,
+    includeHistory: Boolean(agentId && current.includeHistory), revision, deviceId, transactionId: crypto.randomUUID() };
+  return persist(key, { ...current, attempt: request, includeHistory: undefined }, true) ? request : undefined;
+}
+
+export function finishMatrixSend(key: string, attempt: MatrixSendAttempt) {
+  const current = read(key);
+  if (current.attempt?.transactionId !== attempt.transactionId) return true;
+  return persist(key, current.revision === attempt.revision ? emptyDraft :
+    { ...current, attempt: undefined, includeHistory: undefined,
+      replyTo: current.replyTo === attempt.replyTo ? undefined : current.replyTo }, false);
+}
+
+
+export function discardMatrixAttempt(key: string) {
+  const current = read(key);
+  return persist(key, { ...current, attempt: undefined, includeHistory: undefined, recoveryError: undefined }, true);
+}
