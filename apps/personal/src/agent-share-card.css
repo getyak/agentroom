@@ -30,7 +30,8 @@
 .agent-share-shell .agent-share-header-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 3px 10px; flex-shrink: 0; max-width: 55%; }
 .agent-share-header-actions .friends-text { display: inline-flex; align-items: center; gap: 4px; color: var(--im-blue); font-size: 12px; text-decoration: none; }
 .agent-share-header-actions .friends-text:hover { text-decoration: underline; }
-.agent-share-bubble { white-space: pre-wrap; }
+.agent-share-bubble { min-width: 0; }
+.agent-share-shell .im-message.outgoing .agent-share-bubble { color: #fff; white-space: pre-wrap; }
 .agent-share-shell .im-timeline { display: flex; flex-direction: column; gap: 9px; }
 .agent-share-shell .im-timeline > .im-message { margin-block: 0; }
 .agent-share-status { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--im-line); color: var(--im-muted); background: var(--im-sidebar); font-size: 12px; text-align: center; }

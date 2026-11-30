@@ -3,6 +3,7 @@ import { ArrowDownToLine, ArrowUp, ArrowUpRight, Bot, MessageCircle, ShieldCheck
 import { api, key, RequestError } from "./api";
 import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
 import { friendError } from "./FriendsGroups";
+import { RichText } from "./Markdown";
 import { FriendsSignIn } from "./FriendsSignIn";
 import "./styles.css";
 import "./messenger.css";
@@ -261,7 +262,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       <div className="im-timeline" role="log" aria-label="对话消息" data-testid="agent-share-timeline" ref={list}>
         {view.messages.map(message => <article className={`im-message ${message.role === "visitor" ? "outgoing" : "incoming"}`} key={message.id}
           aria-label={message.role === "visitor" ? "你的消息" : `${card.name} 的回复`} data-testid={`agent-share-message-${message.role}`}>
-          <div className="im-bubble agent-share-bubble">{message.text}</div>
+          <div className="im-bubble agent-share-bubble">{message.role === "agent" ? <RichText text={message.text} /> : message.text}</div>
         </article>)}
         {!view.messages.length && <div className="im-conversation-start">
           {avatar}<h2>和 {card.name} 聊聊</h2>
