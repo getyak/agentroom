@@ -677,7 +677,7 @@ function Messenger() {
       id: JSON.stringify(["friends-social", friendsActorCode, person.code]), testId: `friends-social-chat-${person.code}`,
       title: person.name, searchTerms: person.code, kind: "human", updatedAt: lastMessageAt,
       fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === person.code,
-      onOpen: () => { setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
+      onOpen: () => { cancelNotificationRouting(); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
     }] : [])
     : [];
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
@@ -781,7 +781,7 @@ function Messenger() {
             modes: notificationPrefs.modes,
             setMode: (threadId, value) => changeNotificationSettings({ kind: "mode", threadId, value }),
           }} />}
-        {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => setFriendsOpen(true)}>
+        {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => { cancelNotificationRouting(); setFriendsOpen(true); }}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
           <span className="im-row-copy"><strong>好友管理</strong>{friendInvitationCount > 0 && <small>{friendInvitationCount} 份待处理邀请</small>}</span>
           <ChevronRight size={16} className="im-muted" />
@@ -945,7 +945,7 @@ function Messenger() {
     {localPicker && <Modal title={preferences ? "添加 Agent" : "添加联系人"} className="im-dialog im-contact-picker-dialog" onClose={() => setLocalPicker(null)}>
       <LocalAgentPicker initialTab={localPicker}
         onConfigure={peer => { setLocalPicker(null); setPreferences(false); setContactEditor(peer); }}
-        onFriends={() => { setLocalPicker(null); setPreferences(false); setFriendsOpen(true); }}
+        onFriends={() => { cancelNotificationRouting(); setLocalPicker(null); setPreferences(false); setFriendsOpen(true); }}
         recentContactIds={(data?.threads || []).filter(item => item.kind === "direct").flatMap(item => item.memberIds?.filter(id => id !== "self") || [])}
         onCustomize={kind => { setLocalPicker(null); setPreferences(false); setContactEditorKind(kind); setContactEditor("new"); }}
         onAdded={refresh}
