@@ -50,6 +50,10 @@ try {
  const state=await api('/roomie');expect(state.settings.agentId).toBeTruthy();expect((await api('/threads/'+threadId)).runs).toHaveLength(0);check('sidebar and setup use one automatically bound Roo conversation with one composer and no model call on opening');
  // The removed setup composer retains its unsent draft through migration.
  await page.evaluate(()=>localStorage.setItem('agentroom.roomie.draft','旧配置草稿'));await page.getByTestId('roomie-open').click();await expect(page.getByTestId('im-message-input')).toHaveValue('旧配置草稿');check('legacy setup draft transfers into the ordinary chat composer');
+ if (composerEval) {
+  const settings=page.getByTestId('roo-settings');
+  if (await settings.getAttribute('open') !== null) await settings.locator('summary').first().click();
+ }
  const send=async(text,count)=>{
   const input=page.getByTestId('im-message-input');
   await input.fill(text);
@@ -71,6 +75,11 @@ try {
   },{timeout:real?300000:15000}).toBe(true);
   if (composerEval && count === 1) {
    expect(thread.messages.some(message=>message.text==='👨‍👩‍👧‍👦' + text)).toBe(true);
+   const finalReply=thread.messages.findLast(message=>message.role==='assistant' && message.text);
+   expect(finalReply).toBeTruthy();
+   const bubble=page.getByTestId('im-message-content').filter({hasText:finalReply.text}).last();
+   await expect(bubble).toBeVisible();
+   await bubble.scrollIntoViewIfNeeded();
    await page.screenshot({path:join(output,'roo-composer-reply.png')});
    check('the composer inserts a full emoji and delivers the draft into the local Agent run');
   }
