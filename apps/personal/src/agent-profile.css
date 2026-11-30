@@ -57,3 +57,20 @@
   .im-agent-field-row { grid-template-columns: 1fr; }
   .im-agent-actions { gap: 9px; }
 }
+
+.im-agent-profile-identity .im-agent-profile-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.im-agent-profile-name .im-agent-share-button { color: var(--im-ink); display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; }
+.im-agent-sharing { display: grid; gap: 16px; padding: 3px 0 10px; }
+.im-agent-sharing-lede { display: flex; align-items: center; gap: 9px; }
+.im-agent-sharing-lede p, .im-agent-sharing .im-callout p { margin: 0; }
+.im-agent-sharing .im-callout { display: grid; gap: 8px; justify-items: start; }
+.im-agent-sharing-form { display: grid; gap: 12px; }
+.im-agent-sharing-form fieldset { display: flex; flex-wrap: wrap; gap: 10px 16px; border: 0; padding: 0; margin: 0; }
+.im-agent-sharing-form legend { margin-bottom: 7px; font-weight: 600; }
+.im-agent-sharing-form fieldset label { display: inline-flex; align-items: center; gap: 6px; }
+.im-agent-sharing-form input[type="radio"] { width: auto; margin: 0; accent-color: var(--im-blue); }
+.im-agent-sharing-form .im-primary { justify-self: start; }
+.im-agent-sharing-links { display: grid; gap: 8px; }
+.im-agent-sharing-links h3, .im-visitor-approval h3 { margin: 0; }
+.im-visitor-approval h3 { display: flex; align-items: center; gap: 8px; }
+.im-visitor-approval blockquote { margin: 12px 0; padding: 9px 14px; border-inline-start: 2px solid var(--im-line); white-space: pre-wrap; overflow-wrap: anywhere; }

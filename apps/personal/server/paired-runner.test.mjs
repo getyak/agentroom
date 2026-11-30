@@ -1,0 +1,307 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { setTimeout as wait } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { PairedRunnerService } from './paired-runner-service.mjs';
+import { createPairedRunnerClient, runPairedRunner } from './paired-runner-worker.mjs';
+import { openFriendsService } from './friends-service.mjs';
+import { PersonalStore } from './store.mjs';
+
+const owner = { code: 'AR-0000-0000-0001' };
+const other = { code: 'AR-0000-0000-0002' };
+const clientId = () => randomUUID();
+const claimKey = () => randomBytes(32).toString('base64url');
+const rejected = (status, callback) => assert.throws(callback, error => error?.status === status);
+const setup = t => {
+  const db = new DatabaseSync(':memory:');
+  t.after(() => db.close());
+  let time = Date.now();
+  let service = new PairedRunnerService(db, () => time);
+  const web = (action, data = {}, session = owner) => service.act({ action, ...data }, { session });
+  const cli = (action, data, token) => service.act({ action, ...data }, { authorization: token && 'Runner ' + token });
+  const pair = (code = web('start-pair').code, platform = 'linux') => cli('pair', { code, name: 'Workshop', harness: 'codex', platform });
+  return { web, cli, pair, advance: ms => { time += ms; }, restart: () => { service = new PairedRunnerService(db, () => time); } };
+};
+
+test('pairing is verified-account owned, expiring, role-bound, and single use', t => {
+  const { web, cli, pair, advance } = setup(t);
+  rejected(401, () => web('start-pair', {}, {}));
+  const { code } = web('start-pair');
+  const { runner, token } = pair(code);
+  assert.equal(runner.platform, 'linux');
+  assert.equal(token.length, 43);
+  assert.equal('token' in web('state').runners[0], false);
+  assert.deepEqual(web('state', {}, other).runners, []);
+  rejected(404, () => web('chat', { runnerId: runner.id }, other));
+  rejected(403, () => cli('state', {}, token));
+  rejected(401, () => cli('poll', {}, claimKey()));
+  rejected(404, () => pair(code));
+  const expired = web('start-pair').code;
+  advance(10 * 60_000);
+  rejected(404, () => pair(expired));
+});
+
+test('browser sends idempotently and a restarted service does not dispatch a claimed run twice', t => {
+  const { pair, web, cli, restart } = setup(t);
+  const { runner, token } = pair(undefined, 'darwin');
+  const send = { runnerId: runner.id, clientId: clientId(), text: 'Hello' };
+  const { jobId } = web('send', send);
+  assert.equal(web('send', send).jobId, jobId);
+  rejected(409, () => web('send', { ...send, text: 'Different text' }));
+  assert.equal(cli('poll', {}, token).job.id, jobId);
+  const claim = claimKey();
+  assert.deepEqual(cli('claim', { jobId, claim }, token).messages, [{ role: 'user', text: 'Hello' }]);
+  restart();
+  assert.equal(cli('poll', {}, token).job, null);
+  rejected(409, () => cli('claim', { jobId, claim: claimKey() }, token));
+  assert.equal(cli('claim', { jobId, claim }, token).id, jobId);
+  const payload = { jobId, claim, text: 'Hi' };
+  cli('finish', payload, token);
+  cli('finish', payload, token);
+  assert.deepEqual(web('chat', { runnerId: runner.id }).turns.map(({ text, status, reply }) => ({ text, status, reply })), [{ text: 'Hello', status: 'completed', reply: 'Hi' }]);
+  rejected(409, () => cli('finish', { ...payload, text: 'Changed outcome' }, token));
+});
+
+test('lease expiry prevents late results and revocation immediately disables runner authority', t => {
+  const { pair, web, cli, advance } = setup(t);
+  const { runner, token } = pair();
+  const { jobId } = web('send', { runnerId: runner.id, clientId: clientId(), text: 'Hello' });
+  const claim = claimKey();
+  cli('claim', { jobId, claim }, token);
+  advance(150_000);
+  assert.equal(web('state').runners[0].online, false);
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].status, 'failed');
+  rejected(409, () => cli('finish', { jobId, claim, text: 'too late' }, token));
+  cli('poll', {}, token);
+  const second = web('send', { runnerId: runner.id, clientId: clientId(), text: 'Next' });
+  web('revoke', { runnerId: runner.id });
+  assert.equal(web('chat', { runnerId: runner.id }).turns.find(turn => turn.id === second.jobId).status, 'failed');
+  rejected(401, () => cli('poll', {}, token));
+});
+
+test('portable worker retries transport receipts while executing each job once', async t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  const { jobId } = web('send', { runnerId: runner.id, clientId: clientId(), text: 'Run this' });
+  const shutdown = new AbortController();
+  let claimFailures = 1;
+  let finishFailures = 1;
+  let executions = 0;
+  const client = {
+    async act(action, fields = {}) {
+      const response = cli(action, fields, token);
+      if (action === 'claim' && claimFailures-- > 0) throw new Error('connection lost after claim');
+      if (action === 'finish') {
+        if (finishFailures-- > 0) throw new Error('connection lost after finish');
+        shutdown.abort();
+      }
+      return response;
+    },
+  };
+  await runPairedRunner({ client, signal: shutdown.signal, pollMs: 1, retryMs: 1, execute: async (job, signal) => {
+    signal.throwIfAborted();
+    executions++;
+    assert.equal(job.id, jobId);
+    return 'Result';
+  } });
+  assert.equal(executions, 1);
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].reply, 'Result');
+});
+
+test('revoking a runner stops an active local execution and prevents publication', async t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  web('send', { runnerId: runner.id, clientId: clientId(), text: 'Work in progress' });
+  const shutdown = new AbortController();
+  const started = Promise.withResolvers();
+  t.after(() => shutdown.abort());
+  let stopped = false;
+  const process = runPairedRunner({
+    client: { act: async (action, fields = {}) => cli(action, fields, token) },
+    signal: shutdown.signal,
+    pollMs: 1,
+    execute: async (_job, signal) => {
+      started.resolve();
+      if (!signal.aborted) await once(signal, 'abort');
+      stopped = true;
+      return 'Must not be published';
+    },
+  });
+  await started.promise;
+  web('revoke', { runnerId: runner.id });
+  await assert.rejects(process, { status: 401 });
+  assert.equal(stopped, true);
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].reply, null);
+});
+
+for (const shutdownRequested of [false, true]) test(`an unconfirmed stop acknowledges failure without claiming more work (shutdown=${shutdownRequested})`, async t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  web('send', { runnerId: runner.id, clientId: clientId(), text: 'First task' });
+  const shutdown = new AbortController();
+  t.after(() => shutdown.abort());
+  let polls = 0;
+  const client = { async act(action, fields = {}) {
+    if (action === 'poll' && ++polls > 1) shutdown.abort();
+    return cli(action, fields, token);
+  } };
+  await assert.rejects(runPairedRunner({ client, signal: shutdown.signal, pollMs: 1, retryMs: 1,
+    execute: async () => {
+      if (shutdownRequested) shutdown.abort();
+      throw Object.assign(new Error('CLI still alive'), { code: 'stop_unconfirmed' });
+    },
+  }), { code: 'stop_unconfirmed' });
+  assert.equal(polls, 1);
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].status, 'failed');
+});
+
+test('worker sends credentials only to a validated origin with redirects disabled', async () => {
+  assert.throws(() => createPairedRunnerClient('http://example.com', 'token'));
+  assert.throws(() => createPairedRunnerClient('https://example.com/#hidden', 'token'));
+  const client = createPairedRunnerClient('https://friends.example.com', 'token', async (url, options) => {
+    assert.equal(url, 'https://friends.example.com/api/agent-runner');
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.headers.Origin, 'https://friends.example.com');
+    assert.equal(options.headers.Authorization, 'Runner token');
+    return Response.json({ job: null });
+  });
+  assert.deepEqual(await client.act('poll'), { job: null });
+});
+
+const mockCodex = String.raw`
+const args = process.argv.slice(2);
+if (args[0] === '--version') console.log('codex-cli 0.163.0');
+else if (args[0] === 'login' && args[1] === 'status') console.log('Logged in');
+else if (args[0] === 'mcp' && args[1] === 'list') console.log('[]');
+else if (args[0] === 'features' && args[1] === 'list') console.log('apps browser_use browser_use_external computer_use view_image shell_tool unified_exec multi_agent plugins remote_plugin in_app_browser memories hooks skill_search skip_host_skill_discovery');
+else if (args[0] === 'exec' && args.includes('--help')) console.log('--ignore-user-config --ignore-rules');
+else if (args[0] === 'exec') {
+  if (!args.includes('--ignore-user-config') || !args.includes('--ignore-rules') || !args.includes('read-only') ||
+      !args.includes('shell_tool') || !args.includes('--ephemeral') ||
+      !process.env.CODEX_HOME.includes('guest-home-') || process.env.ONLY_OWNER_KNOWS) process.exit(4);
+  let text = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', chunk => text += chunk);
+  process.stdin.on('end', () => {
+    if (!text.includes('Synthetic runner hello')) process.exit(5);
+    console.log(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'Synthetic runner reply' } }));
+    console.log(JSON.stringify({ type: 'turn.completed' }));
+  });
+}
+`;
+
+async function until(check, timeout = 15_000) {
+  const expires = Date.now() + timeout;
+  while (true) {
+    const value = await check();
+    if (value) return value;
+    if (Date.now() >= expires) throw new Error('Runner acceptance condition timed out');
+    await wait(100);
+  }
+}
+
+test('verified browser pairs an actual local CLI process, chats, and revokes it', { timeout: 45_000 }, async t => {
+  const home = await mkdtemp(join(tmpdir(), 'agentroom-runner-e2e-'));
+  const bin = join(home, 'bin');
+  const codexHome = join(home, '.codex');
+  const stateDir = join(home, 'runner');
+  await mkdir(bin); await mkdir(codexHome, { mode: 0o700 });
+  await writeFile(join(bin, 'codex'), '#!' + process.execPath + '\n' + mockCodex, { mode: 0o700 });
+  await writeFile(join(codexHome, 'config.toml'), 'model="test-model"\nmodel_reasoning_effort="medium"\n', { mode: 0o600 });
+  await writeFile(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'fixture-key' }), { mode: 0o600 });
+  let loginCode;
+  const service = await openFriendsService({ dataDir: join(home, 'service'), sendCode: async (_email, code) => { loginCode = code; } });
+  const children = [];
+  t.after(async () => {
+    for (const child of children) if (child.exitCode === null && child.signalCode === null) {
+      child.kill();
+      await once(child, 'close');
+    }
+    await service.close();
+    await rm(home, { recursive: true, force: true });
+  });
+  const cli = (...args) => {
+    const path = fileURLToPath(new URL('./paired-runner-cli.mjs', import.meta.url));
+    const child = spawn(process.execPath, [path, ...args, '--state-dir', stateDir], {
+      env: { HOME: home, PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), ONLY_OWNER_KNOWS: 'private test flag' },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    });
+    children.push(child);
+    return child;
+  };
+  async function post(path, action, fields = {}, options = {}) {
+    const response = await fetch(service.origin + path, {
+      method: 'POST', headers: { Origin: service.origin, 'Content-Type': 'application/json', ...options },
+      body: JSON.stringify({ action, ...fields }),
+    });
+    return { status: response.status, headers: response.headers, body: await response.json() };
+  }
+  const api = '/api/agent-runner';
+  assert.equal((await post(api, 'start-pair')).status, 401);
+  const { body: authStart } = await post('/api/friends', 'auth-start', { email: 'runner@example.test' });
+  const auth = await post('/api/friends', 'auth-verify', { challengeId: authStart.challengeId, code: loginCode, name: 'Runner Owner' });
+  assert.equal(auth.status, 200);
+  const browser = { Cookie: auth.headers.get('set-cookie').split(';')[0] };
+  assert.equal((await post(api, 'start-pair', {}, { ...browser, Origin: 'https://wrong.example' })).status, 403);
+  const started = await post(api, 'start-pair', {}, browser);
+  assert.equal(started.status, 200);
+  const pairing = cli('pair', '--origin', service.origin, '--harness', 'codex');
+  let pairingOutput = '';
+  pairing.stderr.on('data', chunk => pairingOutput += chunk);
+  pairing.stdout.on('data', chunk => pairingOutput += chunk);
+  await until(() => pairingOutput.includes('一次性配对码') || pairing.exitCode !== null);
+  assert.equal(pairing.exitCode, null, pairingOutput);
+  pairing.stdin.end(started.body.code + '\n');
+  assert.deepEqual(await once(pairing, 'close'), [0, null], pairingOutput);
+  const configPath = join(stateDir, 'pairing.json');
+  assert.equal((await stat(configPath)).mode & 0o777, 0o600);
+  const config = JSON.parse(await readFile(configPath, 'utf8'));
+  assert.equal(config.harness, 'codex');
+  assert.equal(config.token.length, 43);
+  const executionKind = 'paired_runner_execution';
+  const privateDir = join(stateDir, 'worker-private');
+  const writeExecution = pid => {
+    const store = new PersonalStore(privateDir);
+    try { store.put(executionKind, { id: 'current', pid }); }
+    finally { store.close(); }
+  };
+  writeExecution(process.pid);
+  const blocked = cli('run');
+  let blockedOutput = '';
+  blocked.stderr.on('data', chunk => blockedOutput += chunk);
+  assert.deepEqual(await once(blocked, 'close'), [1, null]);
+  assert.match(blockedOutput, /停止状态尚未确认/);
+  writeExecution(pairing.pid);
+  const running = cli('run');
+  let output = '';
+  running.stdout.on('data', chunk => output += chunk);
+  running.stderr.on('data', chunk => output += chunk);
+  await until(() => output.includes('已连接') || running.exitCode !== null);
+  assert.equal(running.exitCode, null, output);
+  const listed = await post(api, 'state', {}, browser);
+  assert.equal(listed.body.runners[0].id, config.id);
+  assert.equal(listed.body.runners[0].platform, process.platform);
+  assert.equal(listed.body.runners[0].online, true);
+  assert.equal(JSON.stringify(listed.body).includes(config.token), false);
+  const queued = await post(api, 'send', { runnerId: config.id, clientId: randomUUID(), text: 'Synthetic runner hello' }, browser);
+  assert.equal(queued.status, 200);
+  const turn = await until(async () => {
+    const chat = await post(api, 'chat', { runnerId: config.id }, browser);
+    const turn = chat.body.turns.at(-1);
+    if (['completed', 'failed'].includes(turn?.status)) return turn;
+  });
+  assert.equal(turn.reply, 'Synthetic runner reply', output);
+  assert.equal((await post(api, 'revoke', { runnerId: config.id }, browser)).status, 200);
+  assert.deepEqual(await once(running, 'close'), [1, null], output);
+  assert.match(output, /访问权已经失效/);
+  const store = new PersonalStore(privateDir);
+  try { assert.equal(store.get(executionKind, 'current'), null); }
+  finally { store.close(); }
+});

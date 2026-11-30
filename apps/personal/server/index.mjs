@@ -29,6 +29,7 @@ import { DesktopSharing } from './desktop-sharing.mjs';
 import { GroupSharing } from './group-sharing.mjs';
 import { FriendsClient } from './friends-client.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
+import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
@@ -139,7 +140,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -149,6 +150,19 @@ export async function createPersonalServer(options = {}) {
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
   const store = new PersonalStore(dataDir);
   const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch });
+  const friendCardSetting = 'friend-profile-agent-source';
+  const friendCardId = (source, contactId) => digest(JSON.stringify([source, contactId]));
+  const canPublishFriendCard = contact => contact.kind === 'agent' && !contact.systemRole && !contact.externalGuest &&
+    !contact.groupLegacy && (contact.added !== false || contact.availability !== 'not_installed');
+  const localFriendState = result => {
+    if (!Array.isArray(result.profileAgents)) return result;
+    const { profileAgents, ...state } = result;
+    const source = store.get('setting', friendCardSetting)?.source;
+    const local = new Map(source ? store.list('contact').filter(canPublishFriendCard)
+      .map(contact => [friendCardId(source, contact.id), contact.id]) : []);
+    return { ...state, localProfileAgents: profileAgents.flatMap(agent => local.has(agent.id) ? [{ id: local.get(agent.id), name: agent.name }] : []),
+      otherProfileAgents: profileAgents.filter(agent => !local.has(agent.id)) };
+  };
   const friendWatch = new AbortController();
   const publicConnection = connection => ({ ...connectionView({ ...connection, nango: store.get('nango_connection', connection.id) }),
     ...(nativeSource(store, connection) ? { nativeService: true } : {}) });
@@ -177,6 +191,8 @@ export async function createPersonalServer(options = {}) {
   const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
   Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
+  const agentCardHost = new AgentCardHost(store, friends, messenger, { deps: localAgentDeps, notify,
+    ...(options.agentCardExecutor && { executor: options.agentCardExecutor, resolveBinding: options.agentCardBinding }) });
   const isolatedCatalog = Boolean(options.discoverLocalAgents || options.localAgentDeps?.spawn || process.env.AGENTROOM_AUTOMATION_MODE);
   const assistants = options.assistantManager === false ? null : options.assistantManager || (options.discoverLocalAgents ? null : new AssistantManager({ dataDir, home: localAgentDeps.home, env: localAgentDeps.env, commands: localAgentDeps.commands,
     fetch: options.assistantFetch || (isolatedCatalog ? async () => { throw new Error('Synthetic catalog offline'); } : fetch), notify: () => notify({ kind: 'assistant_management' }) }));
@@ -330,7 +346,7 @@ export async function createPersonalServer(options = {}) {
     ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + store.list('thread').flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
   const cancelWorkspaceSwitch = () => {
     if (!switchPrepared || shuttingDown) return;
-    sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false;
+    sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false; agentCardHost.suspended = false;
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
@@ -356,14 +372,40 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') return json(response, 200, await friends.state());
+        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
         if (method === 'POST') {
           const body = await readJSON(request);
+          if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
+            if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+            if (body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
+            if (body.action === 'hide-published-profile-agent') {
+              if (Object.keys(body).some(key => !['action', 'agentId', 'profileCode'].includes(key))) invalid('无效的名片设置');
+              const result = await friends.act({ action: 'profile-agent-visibility', agentId: body.agentId, visible: false });
+              return json(response, 200, localFriendState(result));
+            }
+            if (Object.keys(body).some(key => !['action', 'contactId', 'visible', 'profileCode'].includes(key)) ||
+                typeof body.contactId !== 'string' || typeof body.visible !== 'boolean') invalid('无效的名片设置');
+            const contact = store.require('contact', body.contactId);
+            if (!canPublishFriendCard(contact)) invalid('只能展示自己的 Agent');
+            const setting = store.get('setting', friendCardSetting) ||
+              store.put('setting', { id: friendCardSetting, source: id('profile') });
+            const result = await friends.act({
+              action: 'profile-agent-visibility', agentId: friendCardId(setting.source, contact.id), visible: body.visible,
+              ...(body.visible && { name: contact.name }),
+            });
+            return json(response, 200, localFriendState(result));
+          }
+          if (body.action === 'profile-agent-visibility') invalid('请从本机 Agent 列表更改名片可见性');
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
-          const result = await friends.act(body);
+          if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
+          const result = body.action === 'card-create' ? await agentCardHost.create(body) : await friends.act(body);
+          if (['auth-verify', 'auth-logout', 'card-decide', 'card-revoke'].includes(body.action)) {
+            agentCardHost.kick();
+            notify({ agentCardInbox: true });
+          }
           if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
-          return json(response, 200, result);
+          return json(response, 200, localFriendState(result));
         }
       }
       if (path === '/api/friends/watch' && method === 'POST') {
@@ -704,6 +746,7 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && path === '/api/bootstrap') {
         messenger.sync(await localAgents());
         return json(response, 200, {
+          ...(friends.session && { friendsAccountReady: true }),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
           threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request'].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
@@ -923,6 +966,7 @@ export async function createPersonalServer(options = {}) {
   worker.start();
   providerApprovals.start();
   friendsAgentHost.start();
+  agentCardHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
     server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, agentWorkspaces: messenger.workspaces,
@@ -932,7 +976,7 @@ export async function createPersonalServer(options = {}) {
     cancelWorkspaceSwitch,
     async prepareWorkspaceSwitch() {
       if (switchPrepared || shuttingDown) throw new Error('Workspace is already switching');
-      switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true;
+      switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true; agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       try {
         await roomieTask;
@@ -942,7 +986,7 @@ export async function createPersonalServer(options = {}) {
           if (Date.now() > deadline) throw new Error('Workspace still has pending requests');
           await new Promise(resolveWait => setTimeout(resolveWait, 10));
         }
-        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running));
+        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
         if (count) cancelWorkspaceSwitch();
         return { blockingRuns: count };
       } catch (error) { cancelWorkspaceSwitch(); throw error; }
@@ -955,6 +999,7 @@ export async function createPersonalServer(options = {}) {
     async close() {
       if (shuttingDown) return;
       shuttingDown = true;
+      agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       friendWatch.abort();
       clearInterval(roomieTimer);
@@ -963,7 +1008,7 @@ export async function createPersonalServer(options = {}) {
       const stopped = server.listening ? new Promise((resolveClose) => server.close(resolveClose)) : Promise.resolve();
       server.closeIdleConnections();
       await roomieTask;
-      await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close();
+      await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
       await sharing.close(); await remoteNodes.close();
       stopProfileWatch();
       let assistantStopError;

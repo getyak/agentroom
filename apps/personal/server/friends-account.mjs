@@ -12,6 +12,14 @@ const invalidCode = () => new APIError(422, 'friend_login_invalid_code', '验证
 const slowDown = () => new APIError(429, 'friend_login_rate_limited', '验证码请求过于频繁，请稍后再试');
 const mailUnavailable = () => new APIError(503, 'friend_login_unavailable', '暂时无法发送验证码，请稍后再试');
 
+function normalizeEmail(value) {
+  const email = typeof value === 'string' && value.length <= 254 ? value.trim().toLowerCase() : '';
+  if (!emailPattern.test(email) || email.split('@')[0].split('.').some(part => !part)) {
+    throw new APIError(400, 'friend_login_invalid_email', '请填写有效的邮箱地址');
+  }
+  return email;
+}
+
 export class FriendsAccounts {
   constructor(directory, sendCode) {
     this.directory = directory;
@@ -52,12 +60,13 @@ export class FriendsAccounts {
     return this.mac('proof', identity.browser, identity.token);
   }
 
+  emailKey(value) {
+    return this.mac('email', normalizeEmail(value));
+  }
+
   async start(value, identity) {
     if (!this.sendCode) throw mailUnavailable();
-    const email = typeof value === 'string' && value.length <= 254 ? value.trim().toLowerCase() : '';
-    if (!emailPattern.test(email) || email.split('@')[0].split('.').some(part => !part)) {
-      throw new APIError(400, 'friend_login_invalid_email', '请填写有效的邮箱地址');
-    }
+    const email = normalizeEmail(value);
     const emailKey = this.mac('email', email);
     const challengeId = randomToken();
     const code = String(randomInt(1_000_000)).padStart(6, '0');

@@ -22,6 +22,8 @@ const thread = (id, kind, memberIds) => ({ id, kind, memberIds, title: kind === 
 const threads = { thr_direct: thread('thr_direct', 'direct', ['self', 'researcher']), thr_group: thread('thr_group', 'group', ['self', 'researcher', 'remote', 'unavailable', 'tool', 'human']) };
 const controls = Object.fromEntries(contacts.filter(contact => contact.kind === 'agent').map(contact => [contact.id, { contactId: contact.id, version: 1, goal: { text: '', status: 'paused' }, scheduler: { enabled: false, mode: 'interval', intervalMinutes: 60, time: '09:00', timeZone: 'Asia/Shanghai', maxRunsPerDay: 4 }, supported: !['unavailable', 'tool'].includes(contact.id), autonomousSupported: !['remote', 'unavailable', 'tool'].includes(contact.id), unsupportedReason: contact.id === 'unavailable' ? '连接已移除，目标仍可保存在本机。' : contact.id === 'tool' ? '工具操作需要逐项确认，暂不支持自动调度。' : '', state: 'idle', nextRunAt: null, runsToday: 0, recentRuns: [] }]));
 const receipts = new Map();
+const localProfileAgents = new Map();
+let otherProfileAgents = [{ id: "other-device", name: "另一台 Mac 的助手" }];
 let conflictNextSave = false, dropNextSave = false;
 const server = http.createServer(async (req, res) => {
   try {
@@ -37,7 +39,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
-  const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await context.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} }; });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -53,8 +55,21 @@ try {
       choices: [{ key: 'approve', label: '确认' }], threadId: 'thr_group', threadTitle: '合成讨论室',
       contact: contacts.find(person => person.id === id),
     })) });
-    if (path === '/friends') return fulfill({ enabled: true, profile: { code: 'AR-1111-2222-3333', name: '测试账号' }, relationships: [],
-      invitation: null, auth: { required: true, available: true, signedIn: true } });
+    if (path === '/friends') {
+      if (body?.action === 'set-local-profile-agent') {
+        assert.equal(body.profileCode, 'AR-1111-2222-3333');
+        if (body.visible) localProfileAgents.set(body.contactId, { id: body.contactId, name: contacts.find(contact => contact.id === body.contactId).name });
+        else localProfileAgents.delete(body.contactId);
+        return fulfill({ localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
+      }
+      if (body?.action === 'hide-published-profile-agent') {
+        assert.equal(body.profileCode, 'AR-1111-2222-3333');
+        otherProfileAgents = otherProfileAgents.filter(agent => agent.id !== body.agentId);
+        return fulfill({ localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
+      }
+      return fulfill({ enabled: true, profile: { code: 'AR-1111-2222-3333', name: '测试账号' }, relationships: [],
+        invitation: null, auth: { required: true, available: true, signedIn: true }, localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
+    }
     if (path === '/library/artifacts' && request.method() === 'GET') return fulfill({ artifacts: [] });
     if (path.startsWith('/threads/')) return fulfill(threads[path.split('/')[2]]);
     const controlMatch = path.match(/^\/contacts\/([^/]+)\/(control|run)$/);
@@ -240,13 +255,36 @@ try {
   await expect(page.getByTestId('im-group-editor')).toHaveCount(0);
   check('narrow, dark and reduced-motion views fit and Escape returns through the dialog stack');
   contacts.push(person('discovered_only', { name: '未添加助手', discovered: true, added: false }));
+  contacts.push(person('not_installed', { name: '未安装助手', discovered: true, added: false, availability: 'not_installed' }));
+  contacts.push(person('missing_model', { name: 'Codex', providerName: 'Codex', availability: 'configuration_required',
+    execution: null, configurationError: '无法确认本机默认模型，请为联系人单独选择模型后再发送',
+    presence: { state: 'attention', deviceName: '这台 Mac' } }));
   await page.reload();
   await page.getByTestId('im-back').click();
   await page.getByTestId('im-profile').click();
   await expect(page.getByTestId('im-me')).toBeVisible();
   assert.ok(await page.getByTestId('im-me').evaluate(node => node.scrollWidth <= node.clientWidth));
   await expect(page.getByTestId('friends-account-signed-in')).toContainText('测试账号');
-  await expect(page.getByTestId('im-me-agent-discovered_only')).toHaveCount(0);
+  const friendCode = page.getByTestId('friends-my-code');
+  await expect(friendCode).toHaveValue('AR-1111-2222-3333');
+  await friendCode.click();
+  await expect(page.getByTestId('friends-notice')).toContainText('已复制');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'AR-1111-2222-3333');
+  const missingModel = page.getByTestId('im-me-agent-missing_model');
+  await expect(missingModel).toContainText('无法确认本机默认模型');
+  await expect(missingModel.getByTestId('im-presence-dot')).toHaveAttribute('data-state', 'attention');
+  await expect(page.getByTestId('im-me-agent-discovered_only')).toBeVisible();
+  await expect(page.getByTestId('im-me-agent-not_installed')).toHaveCount(0);
+  const visibility = page.getByTestId('im-me-agent-visibility-discovered_only');
+  await expect(visibility).toHaveAttribute('aria-checked', 'false');
+  await visibility.click();
+  await expect(visibility).toHaveAttribute('aria-checked', 'true');
+  await visibility.click();
+  await expect(visibility).toHaveAttribute('aria-checked', 'false');
+  const elsewhere = page.getByTestId('im-me-agent-visibility-other-other-device');
+  await expect(elsewhere).toHaveAttribute('aria-checked', 'true');
+  await elsewhere.click();
+  await expect(elsewhere).toHaveCount(0);
   await page.getByTestId('im-me-agent-researcher').click();
   await expect(page.getByTestId('im-agent-profile')).toHaveAttribute('data-contact-id', 'researcher');
   await expect(page.getByTestId('im-agent-approvals')).toContainText('1 项待处理');

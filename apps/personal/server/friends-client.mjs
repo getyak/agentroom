@@ -78,5 +78,9 @@ export class FriendsClient {
     return { ...await this.call(), origin: this.origin };
   }
 
-  act(input, signal) { return this.call(readFriendAction(input), signal); }
+  act(input, signal) {
+    const request = readFriendAction(input);
+    if (request.action === 'card-inbox' && !this.session) return Promise.resolve({ requests: [] });
+    return this.call(request, signal);
+  }
 }

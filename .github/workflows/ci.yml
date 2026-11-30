@@ -96,6 +96,9 @@ jobs:
           AGENTROOM_CONTEXT_EVIDENCE_DIR=output/playwright/contact-context node dev/contact-context-acceptance.mjs
           node dev/macos-design-acceptance.mjs
           node dev/peer-devices-acceptance.mjs
+          mkdir -p output/playwright/agent-card output/playwright/paired-runner
+          AGENTROOM_EVIDENCE_DIR=output/playwright/agent-card node dev/agent-card-browser-acceptance.mjs
+          AGENTROOM_EVIDENCE_DIR=output/playwright/paired-runner node dev/paired-runner-browser-acceptance.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -123,4 +126,6 @@ jobs:
             output/playwright/contact-context/
             output/playwright/macos-design/
             output/playwright/peer-devices/
+            output/playwright/agent-card/
+            output/playwright/paired-runner/
           if-no-files-found: ignore

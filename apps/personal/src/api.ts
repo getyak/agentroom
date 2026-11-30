@@ -15,6 +15,7 @@ export async function api<T>(
   path: string,
   body?: unknown,
   method?: string,
+  signal?: AbortSignal,
 ): Promise<T> {
   const desktop = desktopBridge();
   if (desktop) {
@@ -32,8 +33,9 @@ export async function api<T>(
       );
     return response.body as T;
   }
+  const timeout = AbortSignal.timeout(15000);
   const response = await fetch(`/api${path}`, {
-    signal: AbortSignal.timeout(15000),
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
     method: method ?? (body === undefined ? "GET" : "POST"),
     headers:
       body === undefined ? undefined : { "Content-Type": "application/json" },

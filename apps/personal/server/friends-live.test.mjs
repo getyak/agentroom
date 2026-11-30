@@ -27,6 +27,18 @@ async function fixture(t) {
   };
 }
 
+test('a local workspace without Friends starts with an empty visitor inbox', async t => {
+  const dataDir = await mkdtemp(join(tmpdir(), 'friends-local-inbox-'));
+  const server = await createPersonalServer({ dataDir, port: 0, friendsOrigin: '' });
+  t.after(async () => { await server.close(); await rm(dataDir, { recursive: true, force: true }); });
+  await server.listen();
+  const response = await fetch(`http://127.0.0.1:${server.address().port}/api/friends`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'card-inbox' }),
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { requests: [] });
+});
+
 async function makeFriends(first, second) {
   const { value: { relationship } } = await first.call('request', { code: second.code, version: 0 });
   assert.equal((await second.call('respond', { code: first.code, version: relationship.version, decision: 'accept' })).status, 200);

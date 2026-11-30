@@ -476,6 +476,8 @@ The `artifact-workspace` contains `artifact-revision-select`, tabs `artifact-tab
 
 Added agents use the existing contact, direct-message and group test IDs. Connectivity labels are last-check observations rather than continuous presence.
 
+Remote chat distinguishes sending, a confirmed receipt awaiting reply, and a confirmed execution failure. In ordinary conversations, a confirmed failure opens the execution record via `im-run-recovery`. Unknown outcomes with a task ID offer reconciliation of that same task.
+
 Native service recovery keeps the existing `im-run-status` and `im-execution-record` selectors. Group failure labels include the original Bot name, and a known unsent failure reads “未发送”. Unknown runs without a task receipt offer “检查连接”; this opens connection preferences without issuing a task query. `personal-service-instance` includes a safe avatar, while `personal-service-missing` retains an owned legacy connection whose service metadata is unavailable. Missing credential records cannot be removed through a nonexistent native instance.
 
 
@@ -527,7 +529,9 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 好友账号
 
-桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。已登录账号在设置页显示 `friends-account-signed-in`，退出按钮使用 `friends-account-logout`。
+桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
+
+「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
 ## 我与 Agent 管理
 
@@ -535,3 +539,10 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 
 本机 ACP 私聊执行中，`im-acp-stop` 停止当前轮。逐次权限卡沿用 `im-inline-decision`，可用选项通过 `personal-decision-once-0` 等顺序键投影，拒绝使用 `personal-decision-reject`。
+
+### Agent 名片与运行器
+
+- 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
+- 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
+- 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，对话 `agent-share-conversation`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
+- 运行器配对 `runner-panel`、`runner-pair-start`、`runner-pair-code`，查看和发送 `runner-open-<id>`、`runner-chat`、`runner-message`、`runner-send`、`runner-revoke`。

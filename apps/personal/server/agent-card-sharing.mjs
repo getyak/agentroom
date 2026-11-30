@@ -1,0 +1,555 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { APIError, digest } from './store.mjs';
+
+export const agentCardActions = {
+  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient'],
+  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId'],
+  'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
+  'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
+  'card-handoff': ['token', 'conversationId'],
+  'card-decide': ['conversationId', 'requestId', 'decision'],
+  'card-work': [], 'card-claim': ['jobId', 'claim'],
+  'card-finish': ['jobId', 'claim', 'text', 'failed'],
+};
+export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-handoff']);
+
+const hour = 3600_000;
+const day = 24 * hour;
+const pendingLifetime = day;
+const abandonedLifetime = 7 * day;
+const pendingPerCard = 24;
+const conversationSeconds = 60 * day / 1000;
+const jobLifetime = 15 * 60_000;
+const scopes = { once: hour, '1d': day, '7d': 7 * day, '30d': 30 * day };
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const receiptPattern = /^[A-Za-z0-9_-]{22,80}$/;
+const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const friendPattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
+const randomToken = () => randomBytes(32).toString('base64url');
+const error = (status, code, message) => new APIError(status, code, message);
+const invalid = () => error(400, 'invalid_input', '请检查分享信息');
+const unavailable = () => error(404, 'card_unavailable', '这张 Agent 名片已失效');
+const required = () => error(401, 'card_conversation_required', '请从名片开启对话');
+const denied = () => error(403, 'card_access_denied', '这次对话的授权已失效');
+const mismatch = () => error(403, 'card_recipient_mismatch', '当前账号不是这张名片的受邀者');
+const stale = () => error(409, 'card_request_changed', '对话申请已变化，请刷新后重试');
+const invalidHandoff = () => error(409, 'card_handoff_invalid', '打开 App 的授权已失效，请从原网页重试');
+const limited = () => error(429, 'card_rate_limited', '这张名片的使用量已达上限，请稍后重试');
+
+function validate(pattern, value) {
+  if (typeof value !== 'string' || !pattern.test(value)) throw invalid();
+  return value;
+}
+
+function field(value, limit, optional = false) {
+  if (typeof value !== 'string' || value.length > limit || !optional && !value.trim()) throw invalid();
+  return value.trim();
+}
+
+function sessionToken(request, name) {
+  const cookies = request.headers.cookie?.split(';') ?? [];
+  const match = cookies.map(value => value.trim()).find(value => value.startsWith(`${name}=`));
+  const token = match?.slice(name.length + 1);
+  return tokenPattern.test(token ?? '') ? token : null;
+}
+
+export class AgentCardSharing {
+  constructor(directory, accounts) {
+    this.directory = directory;
+    this.accounts = accounts;
+    this.db = directory.db;
+    this.clock = directory.clock;
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS agent_cards (
+        id TEXT PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, owner TEXT NOT NULL REFERENCES people(code),
+        device TEXT NOT NULL, local_agent_id TEXT NOT NULL, name TEXT NOT NULL, description TEXT NOT NULL,
+        audience TEXT NOT NULL, recipient TEXT NOT NULL, client_id TEXT NOT NULL, created_at INTEGER NOT NULL,
+        revoked INTEGER NOT NULL DEFAULT 0, UNIQUE(owner,device,client_id)
+      );
+      CREATE TABLE IF NOT EXISTS agent_card_conversations (
+        id TEXT PRIMARY KEY, card_id TEXT NOT NULL REFERENCES agent_cards(id),
+        account TEXT REFERENCES people(code), nickname TEXT NOT NULL, access TEXT NOT NULL,
+        request_id TEXT, decision TEXT, expires_at INTEGER,
+        created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE(card_id,account)
+      );
+      CREATE INDEX IF NOT EXISTS agent_card_conversation_card ON agent_card_conversations(card_id,updated_at);
+      CREATE INDEX IF NOT EXISTS agent_card_conversation_created ON agent_card_conversations(card_id,created_at);
+      CREATE TABLE IF NOT EXISTS agent_card_sessions (
+        token_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
+        expires_at INTEGER NOT NULL, handoff INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS agent_card_session_expiry ON agent_card_sessions(expires_at);
+      CREATE INDEX IF NOT EXISTS agent_card_session_conversation ON agent_card_sessions(conversation_id);
+      CREATE TABLE IF NOT EXISTS agent_card_handoffs (
+        token_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
+        expires_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS agent_card_handoff_expiry ON agent_card_handoffs(expires_at);
+      CREATE INDEX IF NOT EXISTS agent_card_handoff_conversation ON agent_card_handoffs(conversation_id);
+      CREATE TABLE IF NOT EXISTS agent_card_messages (
+        seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
+        client_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created_at INTEGER NOT NULL,
+        UNIQUE(conversation_id,client_id)
+      );
+      CREATE INDEX IF NOT EXISTS agent_card_message_conversation ON agent_card_messages(conversation_id,seq);
+      CREATE TABLE IF NOT EXISTS agent_card_jobs (
+        id TEXT PRIMARY KEY REFERENCES agent_card_messages(id), conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
+        status TEXT NOT NULL, claim_hash TEXT, deadline INTEGER NOT NULL, created_at INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS agent_card_active_jobs ON agent_card_jobs(conversation_id,status,deadline);
+    `);
+  }
+
+  act(input, ctx) {
+    const { action } = input;
+    if (publicAgentCardActions.has(action)) {
+      const card = this.card(input.token);
+      ctx.checkCardRate(card.id);
+      const cookie = this.cookieName(card);
+      const credential = sessionToken(ctx.request, ctx.cookieKey(cookie));
+      if (action === 'card-preview') {
+        const conversation = this.resume(card, ctx.session, credential);
+        const eligible = this.eligible(card, ctx.session) || Boolean(conversation);
+        return { card: this.publicCard(card), eligible, canResume: Boolean(conversation),
+          authRequired: card.audience !== 'public' && !eligible, signedIn: Boolean(ctx.session),
+          authAvailable: Boolean(this.accounts.sendCode), ...(ctx.macDownloadUrl && { macDownloadUrl: ctx.macDownloadUrl }) };
+      }
+      if (action === 'card-open') return this.open(card, input, ctx.session, credential, cookie, ctx.cookie);
+      const conversation = this.resume(card, ctx.session, credential);
+      if (!conversation) {
+        if (card.audience !== 'public' && !this.eligible(card, ctx.session)) {
+          if (!ctx.session) throw error(401, 'card_login_required', '请验证受邀邮箱后继续');
+          throw mismatch();
+        }
+        throw required();
+      }
+      if (input.conversationId !== undefined && validate(uuidPattern, input.conversationId) !== conversation.id) {
+        throw error(409, 'card_conversation_changed', '当前对话已切换，请重新打开名片');
+      }
+      if (action === 'card-view') return this.view(conversation);
+      if (action === 'card-send') return this.send(card, conversation, input);
+      return this.handoff(conversation);
+    }
+    if (!ctx.session || ctx.browser) throw denied();
+    const { session } = ctx;
+    switch (action) {
+      case 'card-create': return this.create(input, session, ctx.origin);
+      case 'card-list': return { cards: this.cards(session, ctx.origin) };
+      case 'card-inbox': return { requests: this.inbox(session) };
+      case 'card-revoke': return this.revoke(input, session);
+      case 'card-decide': return this.decide(input, session);
+      case 'card-work': return this.work(session);
+      case 'card-claim': return this.claim(input, session);
+      case 'card-finish': return this.finish(input, session);
+      default: throw invalid();
+    }
+  }
+
+  cookieName(card) { return `agentroom_card_${card.id.replaceAll('-', '')}`; }
+
+  token(card) {
+    return Buffer.from(this.accounts.mac('agent-card', card.owner, card.device, card.id), 'hex').toString('base64url');
+  }
+
+  card(value) {
+    if (typeof value !== 'string' || !tokenPattern.test(value)) throw unavailable();
+    const card = this.db.prepare('SELECT * FROM agent_cards WHERE token_hash=? AND revoked=0').get(digest(value));
+    if (!card) throw unavailable();
+    return card;
+  }
+
+  publicCard(card) {
+    return { name: card.name, description: card.description, audience: card.audience, ownerName: this.directory.person(card.owner)?.name };
+  }
+
+  ownerCard(card, origin) {
+    const token = this.token(card);
+    return { id: card.id, localAgentId: card.local_agent_id, name: card.name, description: card.description,
+      audience: card.audience, ...(card.audience === 'friend' && { recipient: card.recipient }),
+      clientId: card.client_id, token, url: `${origin}/friends#card=${token}`, createdAt: card.created_at };
+  }
+
+  cards(session, origin) {
+    return this.db.prepare('SELECT * FROM agent_cards WHERE owner=? AND device=? AND revoked=0 ORDER BY created_at DESC')
+      .all(session.code, session.device).map(card => this.ownerCard(card, origin));
+  }
+
+  verifiedFriend(owner, recipient) {
+    return Boolean(this.db.prepare(`SELECT 1 FROM relationships JOIN friend_accounts ON friend_accounts.code=?
+      WHERE low=? AND high=? AND state='accepted'`).get(recipient, ...[owner, recipient].sort()));
+  }
+
+  create(input, session, origin) {
+    const clientId = validate(receiptPattern, input.clientId);
+    const localAgentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
+    const name = field(input.name, 64);
+    const description = field(input.description ?? '', 400, true);
+    const { audience } = input;
+    let recipient = '';
+    switch (audience) {
+      case 'public':
+        if (input.recipient !== undefined && input.recipient !== '') throw invalid();
+        break;
+      case 'friend':
+        recipient = validate(friendPattern, input.recipient);
+        if (!this.verifiedFriend(session.code, recipient)) throw mismatch();
+        break;
+      case 'email':
+        recipient = this.accounts.emailKey(input.recipient);
+        break;
+      default: throw invalid();
+    }
+    const card = this.directory.transaction(() => {
+      const old = this.db.prepare('SELECT * FROM agent_cards WHERE owner=? AND device=? AND client_id=?')
+        .get(session.code, session.device, clientId);
+      if (old) {
+        if (old.revoked || old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
+            old.audience !== audience || old.recipient !== recipient) throw stale();
+        return old;
+      }
+      const count = this.db.prepare('SELECT count(*) AS n FROM agent_cards WHERE owner=? AND device=? AND revoked=0')
+        .get(session.code, session.device);
+      if (count.n >= 24) throw limited();
+      const created = { id: randomUUID(), owner: session.code, device: session.device, local_agent_id: localAgentId,
+        name, description, audience, recipient, client_id: clientId, created_at: this.clock() };
+      this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
+        localAgentId, name, description, audience, recipient, clientId, created.created_at);
+      return created;
+    });
+    const result = this.ownerCard(card, origin);
+    return { card: result, url: result.url };
+  }
+
+  revoke(input, session) {
+    const id = validate(uuidPattern, input.cardId);
+    this.directory.transaction(() => {
+      const card = this.db.prepare('SELECT * FROM agent_cards WHERE id=? AND owner=? AND device=?')
+        .get(id, session.code, session.device);
+      if (!card) throw unavailable();
+      this.db.prepare('UPDATE agent_cards SET revoked=1 WHERE id=?').run(id);
+      this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE status IN ('queued','running')
+        AND conversation_id IN (SELECT id FROM agent_card_conversations WHERE card_id=?)`).run(id);
+    });
+    return { revoked: true };
+  }
+
+  eligible(card, session) {
+    if (card.audience === 'public') return true;
+    if (!session) return false;
+    if (card.audience === 'friend') return session.code === card.recipient && this.verifiedFriend(card.owner, session.code);
+    return Boolean(this.db.prepare('SELECT 1 FROM friend_accounts WHERE code=? AND email_key=?').get(session.code, card.recipient));
+  }
+
+  friendshipRemoved(owner, recipient) {
+    const cancelled = this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE status IN ('queued','running')
+      AND conversation_id IN (
+        SELECT c.id FROM agent_card_conversations c JOIN agent_cards a ON a.id=c.card_id
+        WHERE a.audience='friend' AND ((a.owner=? AND a.recipient=?) OR (a.owner=? AND a.recipient=?))
+      ) RETURNING id`).all(owner, recipient, recipient, owner);
+    for (const job of cancelled) this.setMessage(job.id, 'denied');
+  }
+
+  conversation(id) { return this.db.prepare('SELECT * FROM agent_card_conversations WHERE id=?').get(id); }
+
+  validIdentity(card, conversation, session, handoff = false) {
+    return conversation && (card.audience === 'public'
+      ? !conversation.account
+      : (session ? session.code === conversation.account : handoff) && this.eligible(card, { code: conversation.account }));
+  }
+
+  cookieConversation(card, session, credential) {
+    if (!credential) return null;
+    const row = this.db.prepare(`SELECT c.*,s.handoff FROM agent_card_sessions s JOIN agent_card_conversations c ON c.id=s.conversation_id
+      WHERE s.token_hash=? AND s.expires_at>? AND c.card_id=?`).get(digest(credential), this.clock(), card.id);
+    return this.validIdentity(card, row, session, row?.handoff === 1) ? row : null;
+  }
+
+  resume(card, session, credential) {
+    const scoped = this.cookieConversation(card, session, credential);
+    if (scoped) return scoped;
+    if (card.audience !== 'public' && session && this.eligible(card, session)) {
+      return this.db.prepare('SELECT * FROM agent_card_conversations WHERE card_id=? AND account=?').get(card.id, session.code);
+    }
+    return null;
+  }
+
+  open(card, input, session, credential, cookieName, makeCookie) {
+    this.directory.transaction(() => this.pruneIdle(card.id));
+    if (input.handoff === undefined) {
+      const scoped = this.cookieConversation(card, session, credential);
+      if (scoped) return this.view(scoped);
+    }
+    const result = this.directory.transaction(() => {
+      const now = this.clock();
+      let conversation;
+      if (input.handoff !== undefined) {
+        if (typeof input.handoff !== 'string' || !tokenPattern.test(input.handoff)) throw invalidHandoff();
+        const key = digest(input.handoff);
+        const handoff = this.db.prepare(`SELECT c.* FROM agent_card_handoffs h JOIN agent_card_conversations c ON c.id=h.conversation_id
+          WHERE h.token_hash=? AND h.expires_at>? AND c.card_id=?`).get(key, now, card.id);
+        if (!this.validIdentity(card, handoff, session, true)) throw invalidHandoff();
+        this.db.prepare('DELETE FROM agent_card_handoffs WHERE token_hash=?').run(key);
+        conversation = handoff;
+      } else {
+        conversation = this.resume(card, session, credential);
+        if (!conversation) {
+          const guest = card.audience === 'public';
+          if (!guest && !session) throw error(401, 'card_login_required', '请验证受邀邮箱后继续');
+          if (!guest && !this.eligible(card, session)) throw mismatch();
+          const count = this.db.prepare('SELECT count(*) AS n FROM agent_card_conversations WHERE card_id=? AND created_at>?')
+            .get(card.id, now - day);
+          if (count.n >= 100) throw limited();
+          const nickname = guest ? field(input.nickname ?? '访客', 48) : session.name;
+          const id = randomUUID();
+          this.db.prepare(`INSERT INTO agent_card_conversations(id,card_id,account,nickname,access,expires_at,created_at,updated_at)
+            VALUES (?,?,?,?,?,?,?,?)`).run(id, card.id, guest ? null : session.code, nickname,
+            guest ? 'unrequested' : 'allowed', guest ? null : now + 30 * day, now, now);
+          conversation = this.conversation(id);
+        }
+      }
+      this.db.prepare('DELETE FROM agent_card_sessions WHERE expires_at<=?').run(now);
+      this.db.prepare(`DELETE FROM agent_card_sessions WHERE token_hash IN (
+        SELECT token_hash FROM agent_card_sessions WHERE conversation_id=? ORDER BY expires_at DESC LIMIT -1 OFFSET 15
+      )`).run(conversation.id);
+      const key = randomToken();
+      this.db.prepare('INSERT INTO agent_card_sessions VALUES (?,?,?,?)')
+        .run(digest(key), conversation.id, now + conversationSeconds * 1000, Number(input.handoff !== undefined));
+      return { conversation, key };
+    });
+    return { ...this.view(result.conversation), headers: { 'Set-Cookie': makeCookie(cookieName, result.key, conversationSeconds) } };
+  }
+
+  access(conversation) {
+    const now = this.clock();
+    if (conversation.access === 'allowed' && conversation.expires_at <= now ||
+        conversation.access === 'pending' && conversation.updated_at + pendingLifetime <= now) return 'unrequested';
+    return conversation.access;
+  }
+
+  expirePending(cardId) {
+    const requests = this.db.prepare(`SELECT id,request_id FROM agent_card_conversations WHERE card_id=?
+      AND access='pending' AND updated_at<=?`).all(cardId, this.clock() - pendingLifetime);
+    for (const request of requests) {
+      this.setMessage(request.request_id, 'failed');
+      this.db.prepare("UPDATE agent_card_conversations SET access='unrequested',request_id=NULL WHERE id=?").run(request.id);
+    }
+  }
+
+  pruneIdle(cardId) {
+    const now = this.clock();
+    this.expirePending(cardId);
+    const stale = this.db.prepare(`SELECT c.id FROM agent_card_conversations c
+      WHERE c.card_id=? AND c.account IS NULL AND c.access='unrequested' AND (
+        (c.updated_at<=? AND NOT EXISTS(SELECT 1 FROM agent_card_messages m WHERE m.conversation_id=c.id)) OR
+        (c.updated_at<=? AND NOT EXISTS(SELECT 1 FROM agent_card_jobs j WHERE j.conversation_id=c.id))
+      ) LIMIT 100`).all(cardId, now - day, now - abandonedLifetime);
+    for (const { id } of stale) {
+      this.db.prepare('DELETE FROM agent_card_sessions WHERE conversation_id=?').run(id);
+      this.db.prepare('DELETE FROM agent_card_handoffs WHERE conversation_id=?').run(id);
+      this.db.prepare('DELETE FROM agent_card_messages WHERE conversation_id=?').run(id);
+      this.db.prepare('DELETE FROM agent_card_conversations WHERE id=?').run(id);
+    }
+  }
+
+  expireJobs(conversationId) {
+    const expired = this.db.prepare(`UPDATE agent_card_jobs SET status='expired' WHERE conversation_id=?
+      AND status IN ('queued','running') AND deadline<=? RETURNING id`).all(conversationId, this.clock());
+    for (const job of expired) this.setMessage(job.id, 'failed');
+  }
+
+  setMessage(id, status) {
+    this.db.prepare('UPDATE agent_card_messages SET status=? WHERE id=?').run(status, id);
+  }
+
+  busy(id) {
+    return Boolean(this.db.prepare(`SELECT 1 FROM agent_card_jobs WHERE conversation_id=?
+      AND status IN ('queued','running') AND deadline>? LIMIT 1`).get(id, this.clock()));
+  }
+
+  view(conversation) {
+    conversation = this.directory.transaction(() => {
+      this.expirePending(conversation.card_id);
+      this.expireJobs(conversation.id);
+      return this.conversation(conversation.id);
+    });
+    const access = this.access(conversation);
+    const messages = this.db.prepare('SELECT id, role, text, status FROM agent_card_messages WHERE conversation_id=? ORDER BY seq')
+      .all(conversation.id);
+    return { conversation: { id: conversation.id, nickname: conversation.nickname },
+      access, expiresAt: access === 'allowed' ? conversation.expires_at : null,
+      busy: this.busy(conversation.id), messages };
+  }
+
+  handoff(conversation) {
+    const token = randomToken();
+    this.directory.transaction(() => {
+      const now = this.clock();
+      this.db.prepare('DELETE FROM agent_card_handoffs WHERE expires_at<=?').run(now);
+      this.db.prepare('DELETE FROM agent_card_handoffs WHERE conversation_id=?').run(conversation.id);
+      this.db.prepare('INSERT INTO agent_card_handoffs VALUES (?,?,?)').run(digest(token), conversation.id, now + 120_000);
+    });
+    return { handoff: token };
+  }
+
+  queue(conversation, messageId, now) {
+    this.db.prepare(`INSERT INTO agent_card_jobs(id,conversation_id,status,deadline,created_at) VALUES (?,?,'queued',?,?)`)
+      .run(messageId, conversation.id, Math.min(conversation.expires_at, now + jobLifetime), now);
+    this.setMessage(messageId, 'queued');
+  }
+
+  send(card, conversation, input) {
+    const clientId = validate(receiptPattern, input.clientId);
+    const message = field(input.text, 4000);
+    this.directory.transaction(() => {
+      const now = this.clock();
+      const old = this.db.prepare('SELECT text FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
+        .get(conversation.id, clientId);
+      if (old) {
+        if (old.text !== message) throw stale();
+        return;
+      }
+      this.expirePending(card.id);
+      this.expireJobs(conversation.id);
+      const current = this.conversation(conversation.id);
+      const access = this.access(current);
+      if (access === 'denied') throw denied();
+      if (access === 'pending' || this.busy(conversation.id)) throw error(409, 'card_busy', '请等上一条消息处理完再发送');
+      const conversationUsage = this.db.prepare("SELECT count(*) AS n FROM agent_card_messages WHERE conversation_id=? AND role='visitor'")
+        .get(conversation.id);
+      const cardUsage = this.db.prepare(`SELECT count(*) AS n FROM agent_card_messages m JOIN agent_card_conversations c ON c.id=m.conversation_id
+        WHERE c.card_id=? AND m.role='visitor' AND m.created_at>?`).get(card.id, now - day);
+      if (conversationUsage.n >= 100 || cardUsage.n >= 80) throw limited();
+      if (access === 'unrequested') {
+        const pending = this.db.prepare("SELECT count(*) AS n FROM agent_card_conversations WHERE card_id=? AND access='pending'").get(card.id);
+        if (pending.n >= pendingPerCard) throw limited();
+      }
+      const id = randomUUID();
+      this.db.prepare(`INSERT INTO agent_card_messages(id,conversation_id,client_id,role,text,status,created_at)
+        VALUES (?,?,?,'visitor',?,'pending',?)`).run(id, conversation.id, clientId, message, now);
+      if (access === 'allowed') {
+        this.queue(current, id, now);
+        this.db.prepare('UPDATE agent_card_conversations SET request_id=COALESCE(request_id,?),updated_at=? WHERE id=?')
+          .run(id, now, conversation.id);
+      } else {
+        this.db.prepare(`UPDATE agent_card_conversations SET access='pending',request_id=?,decision=NULL,expires_at=NULL,updated_at=? WHERE id=?`)
+          .run(id, now, conversation.id);
+      }
+      this.directory.bump(card.owner);
+    });
+    return this.view(this.conversation(conversation.id));
+  }
+
+  inbox(session) {
+    const now = this.clock();
+    return this.db.prepare(`WITH ranked AS (
+      SELECT c.id,c.request_id AS requestId,c.card_id AS cardId,a.name AS agentName,
+        a.local_agent_id AS localAgentId,c.nickname,m.text,c.access AS status,c.expires_at AS expiresAt,c.updated_at,
+        row_number() OVER (PARTITION BY c.card_id,(c.access='pending') ORDER BY c.updated_at DESC,c.id) AS position
+      FROM agent_card_conversations c JOIN agent_cards a ON c.card_id=a.id JOIN agent_card_messages m ON m.id=c.request_id
+      WHERE a.owner=? AND a.device=? AND a.revoked=0 AND NOT (c.access='pending' AND c.updated_at<=?)
+        AND (c.access IN ('pending','denied') OR c.expires_at>?)
+    ) SELECT id,requestId,cardId,agentName,localAgentId,nickname,text,status,expiresAt FROM ranked
+      ORDER BY (status='pending') DESC,position,updated_at DESC,id LIMIT 80`)
+      .all(session.code, session.device, now - pendingLifetime, now);
+  }
+
+  decide(input, session) {
+    const id = validate(uuidPattern, input.conversationId);
+    const requestId = validate(uuidPattern, input.requestId);
+    const { decision } = input;
+    if (decision !== 'deny' && !Object.hasOwn(scopes, decision)) throw invalid();
+    this.directory.transaction(() => {
+      const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
+        WHERE c.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
+      if (!card) throw unavailable();
+      const conversation = this.conversation(id);
+      if (conversation.request_id !== requestId) throw stale();
+      if (conversation.decision === decision) return;
+      const access = this.access(conversation);
+      if (access !== 'pending' && !(access === 'allowed' && decision === 'deny')) throw stale();
+      const now = this.clock();
+      const expires = decision === 'deny' ? null : now + scopes[decision];
+      this.db.prepare('UPDATE agent_card_conversations SET access=?,decision=?,expires_at=?,updated_at=? WHERE id=?')
+        .run(decision === 'deny' ? 'denied' : 'allowed', decision, expires, now, id);
+      if (decision === 'deny') {
+        if (access === 'pending') this.setMessage(requestId, 'denied');
+        const cancelled = this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE conversation_id=?
+          AND status IN ('queued','running') RETURNING id`).all(id);
+        for (const job of cancelled) this.setMessage(job.id, 'denied');
+      } else {
+        this.queue({ ...conversation, expires_at: expires }, requestId, now);
+      }
+      this.directory.bump(card.owner);
+    });
+    return { requests: this.inbox(session) };
+  }
+
+  work(session) {
+    const now = this.clock();
+    const jobs = this.db.prepare(`SELECT j.id,c.id AS conversationId,a.id AS cardId,a.local_agent_id AS localAgentId
+      FROM agent_card_jobs j JOIN agent_card_conversations c ON c.id=j.conversation_id JOIN agent_cards a ON a.id=c.card_id
+      WHERE a.owner=? AND a.device=? AND a.revoked=0 AND j.status IN ('queued','running')
+        AND j.deadline>? AND c.access='allowed' AND c.expires_at>? AND (
+          a.audience='public' OR EXISTS(SELECT 1 FROM friend_accounts f WHERE f.code=c.account AND (
+            (a.audience='email' AND f.email_key=a.recipient) OR
+            (a.audience='friend' AND f.code=a.recipient AND EXISTS(
+              SELECT 1 FROM relationships r WHERE r.low=min(a.owner,a.recipient) AND r.high=max(a.owner,a.recipient)
+                AND r.state='accepted'
+            ))
+          ))
+        ) ORDER BY j.created_at,j.id LIMIT 12`)
+      .all(session.code, session.device, now, now);
+    return { jobs };
+  }
+
+  job(input, session) {
+    const id = validate(uuidPattern, input.jobId);
+    const proof = digest(validate(tokenPattern, input.claim));
+    const job = this.db.prepare(`SELECT j.*,c.access,c.expires_at,c.account,a.id AS card_id,a.local_agent_id,a.name,a.description,
+      a.audience,a.recipient,a.owner
+      FROM agent_card_jobs j JOIN agent_card_conversations c ON c.id=j.conversation_id JOIN agent_cards a ON a.id=c.card_id
+      WHERE j.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
+    if (!job || job.claim_hash && job.claim_hash !== proof || job.account && !this.eligible(job, { code: job.account })) throw denied();
+    return { job, proof };
+  }
+
+  assertActive(job) {
+    if (job.deadline <= this.clock() || this.access(job) !== 'allowed' || !['queued', 'running'].includes(job.status)) throw denied();
+  }
+
+  claim(input, session) {
+    return this.directory.transaction(() => {
+      const { job, proof } = this.job(input, session);
+      this.assertActive(job);
+      if (job.status === 'queued') {
+        this.db.prepare("UPDATE agent_card_jobs SET status='running',claim_hash=? WHERE id=?").run(proof, job.id);
+        this.setMessage(job.id, 'running');
+      }
+      const message = this.db.prepare('SELECT seq,text FROM agent_card_messages WHERE id=?').get(job.id);
+      const history = this.db.prepare(`SELECT role,text FROM agent_card_messages WHERE conversation_id=? AND seq<?
+        AND (role='agent' OR status='sent') ORDER BY seq DESC LIMIT 20`).all(job.conversation_id, message.seq).reverse();
+      return { context: { conversationId: job.conversation_id, cardId: job.card_id, localAgentId: job.local_agent_id,
+        agentName: job.name, description: job.description, history, request: message.text, deadline: job.deadline } };
+    });
+  }
+
+  finish(input, session) {
+    if (input.failed !== undefined && input.failed !== true) throw invalid();
+    const reply = input.failed ? '' : field(input.text, 12000);
+    if (input.failed && input.text !== undefined) throw invalid();
+    return this.directory.transaction(() => {
+      const { job } = this.job(input, session);
+      if (!job.claim_hash) throw denied();
+      if (['completed', 'failed'].includes(job.status)) return { finished: true };
+      this.assertActive(job);
+      if (!input.failed) {
+        this.db.prepare(`INSERT INTO agent_card_messages(id,conversation_id,role,text,created_at) VALUES (?,?,'agent',?,?)`)
+          .run(randomUUID(), job.conversation_id, reply, this.clock());
+      }
+      this.db.prepare('UPDATE agent_card_jobs SET status=? WHERE id=?').run(input.failed ? 'failed' : 'completed', job.id);
+      this.setMessage(job.id, input.failed ? 'failed' : 'sent');
+      return { finished: true };
+    });
+  }
+}

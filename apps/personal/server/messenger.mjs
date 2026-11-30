@@ -90,7 +90,8 @@ export class Messenger {
     const threads = this.store.list('thread');
     const runs = threads.flatMap(thread => thread.runs).filter(run => run.contactId === contact.id);
     let presence = contact.kind !== 'agent' ? null : node ? { ...nodePresence(node), ...(observed?.activity || {}), deviceAccess: observed?.deviceAccess }
-      : chatBinding?.type === 'local' ? { state: (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac',
+      : chatBinding?.type === 'local' ? { state: !configurationError && (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac',
+        ...(configurationError ? { reason: configurationError } : {}),
         running: runs.filter(run => ['running', 'verifying'].includes(run.status)).length, waiting: runs.filter(run => run.status === 'needs_input').length, lastSeenAt: null }
       : native ? { state: native.status === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac', reason: native.status === 'ready' ? '' : '原服务连接未恢复', lastSeenAt: null }
       : { state: connection ? 'unknown' : 'offline', deviceName: '', lastSeenAt: null };

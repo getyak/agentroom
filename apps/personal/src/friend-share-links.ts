@@ -1,14 +1,22 @@
+export type AgentCardShareTarget = { kind: "card"; token: string; handoff?: string };
 export type FriendShareTarget =
   | { kind: "friend"; token: string }
-  | { kind: "agent"; groupId: string; agentId: string };
+  | { kind: "agent"; groupId: string; agentId: string }
+  | AgentCardShareTarget;
 
 export const friendShareScheme = "agentroom";
 const opaque = /^[0-9a-f-]{36}$/;
+const shareToken = /^[A-Za-z0-9_-]{43}$/;
 
 export function readFriendShareHash(hash: string): FriendShareTarget | null {
   const fields = new URLSearchParams(hash.replace(/^#/, ""));
   const token = fields.get("invite");
-  if (fields.size === 1 && token && /^[A-Za-z0-9_-]{43}$/.test(token)) return { kind: "friend", token };
+  if (fields.size === 1 && token && shareToken.test(token)) return { kind: "friend", token };
+  const card = fields.get("card"), handoff = fields.get("handoff");
+  if (card && shareToken.test(card)) {
+    if (fields.size === 1) return { kind: "card", token: card };
+    if (fields.size === 2 && handoff && shareToken.test(handoff)) return { kind: "card", token: card, handoff };
+  }
   const groupId = fields.get("group"), agentId = fields.get("agent");
   if (fields.size === 2 && groupId?.startsWith("fg_") && opaque.test(groupId.slice(3)) && agentId && opaque.test(agentId)) {
     return { kind: "agent", groupId, agentId };
@@ -18,6 +26,7 @@ export function readFriendShareHash(hash: string): FriendShareTarget | null {
 
 function shareFragment(target: FriendShareTarget): string {
   if (target.kind === "friend") return new URLSearchParams({ invite: target.token }).toString();
+  if (target.kind === "card") return new URLSearchParams({ card: target.token, ...(target.handoff && { handoff: target.handoff }) }).toString();
   return new URLSearchParams({ group: target.groupId, agent: target.agentId }).toString();
 }
 

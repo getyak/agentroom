@@ -8,8 +8,12 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
+
+import { PairedRunnerService } from './paired-runner-service.mjs';
 
 const API = '/api/friends';
+const runnerAPI = '/api/agent-runner';
 const DAY = 86_400_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const clientPattern = /^[A-Za-z0-9_-]{22,80}$/;
@@ -20,8 +24,10 @@ const actionFields = {
   respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code'], send: ['code', 'text', 'clientId'],
   watch: ['revision'],
+  'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
   ...friendGroupActions,
+  ...agentCardActions,
 };
 const failure = (status, code, message) => new APIError(status, code, message);
 const invalid = () => failure(400, 'invalid_input', '请检查填写的内容');
@@ -80,7 +86,7 @@ function readAccountToken(request, cookieName) {
   return { token: tokenPattern.test(token || '') ? token : null, browser: true };
 }
 
-async function readAction(request) {
+async function readJSON(request) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw invalid();
   const bytes = [];
   let size = 0;
@@ -91,7 +97,7 @@ async function readAction(request) {
   }
   let value;
   try { value = JSON.parse(Buffer.concat(bytes).toString('utf8')); } catch { throw invalid(); }
-  return readFriendAction(value);
+  return value;
 }
 
 class FriendDirectory {
@@ -120,6 +126,10 @@ class FriendDirectory {
         version INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(low, high)
       );
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
+      CREATE TABLE IF NOT EXISTS profile_agent_cards (
+        owner TEXT NOT NULL REFERENCES people(code), agent_id TEXT NOT NULL, name TEXT NOT NULL,
+        PRIMARY KEY(owner, agent_id)
+      );
       CREATE TABLE IF NOT EXISTS invites (
         owner TEXT PRIMARY KEY REFERENCES people(code), token_hash TEXT NOT NULL UNIQUE,
         client_id TEXT NOT NULL, expires_at INTEGER NOT NULL, claims INTEGER NOT NULL DEFAULT 0,
@@ -252,6 +262,38 @@ class FriendDirectory {
     return { person, self: code === peer, relationship: row ? this.relationship(row, code, person) : null };
   }
 
+  profileAgents(owner) {
+    return this.db.prepare('SELECT agent_id AS id, name FROM profile_agent_cards WHERE owner=? ORDER BY name, agent_id').all(owner);
+  }
+
+  friendProfileAgents(viewer, owner) {
+    return this.transaction(() => {
+      if (viewer !== owner && this.row(viewer, owner)?.state !== 'accepted') throw forbidden();
+      return { agents: this.profileAgents(owner).map(({ name }) => ({ name })) };
+    }, false);
+  }
+
+  setProfileAgent(owner, { agentId, name, visible }) {
+    if (typeof agentId !== 'string' || !/^[0-9a-f]{64}$/.test(agentId) || typeof visible !== 'boolean') throw invalid();
+    const label = visible ? validString(name, 80) : null;
+    return this.transaction(() => {
+      const cards = this.profileAgents(owner);
+      if (visible && cards.length >= 128 && !cards.some(card => card.id === agentId)) {
+        throw failure(409, 'profile_agent_limit', '名片最多展示 128 位 Agent');
+      }
+      const change = visible
+        ? this.db.prepare(`INSERT INTO profile_agent_cards VALUES (?, ?, ?) ON CONFLICT(owner, agent_id)
+          DO UPDATE SET name=excluded.name WHERE name<>excluded.name`).run(owner, agentId, label)
+        : this.db.prepare('DELETE FROM profile_agent_cards WHERE owner=? AND agent_id=?').run(owner, agentId);
+      if (change.changes) {
+        const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
+          FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
+        this.bump(owner, ...peers.map(peer => peer.code));
+      }
+      return { profileAgents: this.profileAgents(owner) };
+    });
+  }
+
   request(code, peer, version, source, invite) {
     if (!Number.isSafeInteger(version) || version < 0) throw invalid();
     return this.transaction(() => {
@@ -301,6 +343,7 @@ class FriendDirectory {
       const stamped = { ...row, state, version: row.version + 1, updated_at: this.clock() };
       this.db.prepare('UPDATE relationships SET state=?, version=?, updated_at=? WHERE low=? AND high=?')
         .run(state, stamped.version, stamped.updated_at, row.low, row.high);
+      if (state === 'removed') this.agentCards?.friendshipRemoved(code, peer);
       this.bump(code, peer);
       return { relationship: this.relationship(stamped, code) };
     });
@@ -421,6 +464,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   }
   const directory = new FriendDirectory(dataDir, clock);
   const accounts = new FriendsAccounts(directory, sendCode);
+  const pairedRunners = new PairedRunnerService(directory.db, clock);
+  const agentCards = new AgentCardSharing(directory, accounts);
+  directory.agentCards = agentCards;
   const buckets = new Map();
   const shutdown = new AbortController();
   let origin = publicOrigin && friendsOrigin(publicOrigin);
@@ -429,26 +475,38 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const url = new URL(request.url, origin);
       if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
-      if (url.pathname !== API || url.search || !['GET', 'POST'].includes(request.method)) throw failure(404, 'not_found', '未找到这个页面');
+      const runner = url.pathname === runnerAPI && request.method === 'POST';
+      if (url.search || !runner && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
       let input;
       let ip;
       if (request.method === 'POST') {
-        if (!request.headers.authorization && request.headers.origin !== origin) throw forbidden();
+        if ((runner || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         const realIp = proxyIpHeader && request.headers[proxyIpHeader];
         ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
-        checkRate(buckets, `ip:${ip}`, 240);
-        input = await readAction(request);
+        checkRate(buckets, `ingress:${ip}`, 1200);
+        const body = await readJSON(request);
+        if (runner) {
+          checkRate(buckets, `ip:${ip}`, 240);
+          const authorization = request.headers.authorization;
+          const verified = !authorization && accounts.session(readAccountToken(request, cookieKey(accountCookieName)));
+          return json(response, 200, await pairedRunners.act(body, { session: verified || null, origin, authorization }));
+        }
+        input = readFriendAction(body);
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input && !publicAgentCardActions.has(input.action)) {
+        checkRate(buckets, session && !accountIdentity.browser ? `device:${session.device}` : `ip:${ip}`, 240);
+      }
       const identity = session || !accountIdentity.browser ? accountIdentity : readAccountToken(request, cookieKey(cookieName));
       const profile = accounts.required ? session && { code: session.code, name: session.name } : directory.account(identity.token);
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
+        ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
       });
       if (!input) return json(response, 200, {
         ...state(profile, session), ...(download && { macDownloadUrl: download.href }),
@@ -488,6 +546,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (invitation.claims >= 20) throw unavailable();
         return json(response, 200, { person: directory.person(invitation.owner) });
       }
+      if (Object.hasOwn(agentCardActions, input.action)) {
+        const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
+        const actor = !accountIdentity.browser && session ? session.device : ip;
+        if (!publicAgentCardActions.has(input.action)) checkRate(buckets, `${input.action}:${actor}`, limit);
+        const { headers, ...result } = agentCards.act(input, {
+          request, session, browser: accountIdentity.browser, origin, cookie, cookieKey, macDownloadUrl: download?.href,
+          checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
+        });
+        return json(response, 200, result, headers);
+      }
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
       const device = session?.device || digest(identity.token);
@@ -505,6 +573,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'lookup': result = directory.lookup(code, input.code); break;
+        case 'profile-agents':
+          if (!session) throw mustLogin();
+          result = directory.friendProfileAgents(code, peerCode(input.code));
+          break;
+        case 'profile-agent-visibility':
+          if (!session) throw mustLogin();
+          result = directory.setProfileAgent(code, input);
+          break;
         case 'request': result = directory.request(code, peerCode(input.code), input.version, 'code'); break;
         case 'respond': result = directory.respond(code, input); break;
         case 'invite': result = directory.invite(code, identity.token, input.clientId, origin, Boolean(session)); break;

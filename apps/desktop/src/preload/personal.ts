@@ -33,7 +33,9 @@ const api: AgentStudioPersonal = {
   restart: () => ipcRenderer.invoke(PERSONAL_IPC.restart),
   nativeIntegration: (request) => ipcRenderer.invoke(PERSONAL_IPC.integration, request),
   onChanged: (callback) => {
-    const listener = () => callback();
+    const listener = (_event: unknown, change?: { agentCardInbox?: boolean; openAgentCardApprovals?: boolean }) => callback(change && {
+      agentCardInbox: change.agentCardInbox === true, openAgentCardApprovals: change.openAgentCardApprovals === true,
+    });
     ipcRenderer.on(PERSONAL_IPC.changed, listener);
     return () => ipcRenderer.removeListener(PERSONAL_IPC.changed, listener);
   },

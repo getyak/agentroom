@@ -43,7 +43,7 @@ export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
     method: DesktopMethod;
     body?: unknown;
   }): Promise<{ status: number; body: unknown }>;
-  onChanged(listener: () => void): () => void;
+  onChanged(listener: (event?: { agentCardInbox?: boolean; openAgentCardApprovals?: boolean }) => void): () => void;
   onFriendShare?(listener: (target: FriendShareTarget) => void): () => void;
   onCommand(listener: (command: DesktopCommand) => void): () => void;
   saveArtifact(id: string): Promise<{

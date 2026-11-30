@@ -538,3 +538,11 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 - 连接页的「添加 Agent」支持 `POST /api/integrations/connect`，请求字段为 `expectedType: "a2a"`、`name`、`url`、可选 `token` 和 `clientId`。标准 Agent Card 选择同源 JSON-RPC 或 HTTP+JSON 接口，兼容 A2A 1.0 和 0.3。旧直接地址可沿用旧接口。一个已保存连接的协议、版本和租户固定，同一地址和账号重新发现的路由不一致时返回 409。稳定发送 ID、原任务 ID 读回和未知结果保护延续。
 - MCP 握手、目录发现和经过决定的工具执行使用官方 TypeScript 客户端。继续协商现有三个 2025 修订版。只有工具发现可以在会话过期后重新握手。传输中断的工具调用继续保留原回执，等待核查，无自动重发。
 - 本机 ACP 私聊的审批卡使用 `kind: "acp_permission"`。只接受当前卡片提供的键和版本，可通过现有决定接口提交。持续授权不可用。已保存的决定、助手回执和外部副作用证据分别记录。
+
+### Agent 名片和运行器
+
+好友服务的同源 `POST /api/friends` 接受 `card-preview`、`card-open`、`card-view`、`card-send` 和 `card-handoff`。每次访问通过 `token` 定位名片。发送附带稳定的 `clientId` 和正文，Mac 交接通过 `card-open` 的 `handoff` 兑换。独立 HttpOnly Cookie 保存访客会话。验证过的指定好友或邮箱能在原网页恢复对话，匿名访客只能访问自己浏览器中建立的会话。
+
+来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
+
+同源 `POST /api/agent-runner` 接受配对、查看、发送与撤销请求。网页通过验证账号的 Cookie 访问。后台进程使用单独的运行器凭据与短期任务租约访问心跳、领取与结果提交。见[网页配对本机 Agent](personal/paired-runner.md)。

@@ -37,7 +37,8 @@ const MESSAGES = Object.freeze({
   authentication_unknown: '尚不能确认这个本机助手的登录配置，请在本机检查后重试。',
   execution_unsupported: '已识别这个助手，但本版本尚未支持可靠的受控执行；没有调用模型。',
   unsupported_cli_version: '当前 CLI 缺少受控执行所需选项，请更新官方 CLI 后重新检查；没有调用模型。',
-  mcp_isolation_failed: '未能安全隔离已有 MCP 配置，聊天工具尚未启用；请检查配置后重试。本次未调用模型。',
+  mcp_isolation_failed: '读取或隔离 MCP 配置失败。请在运行 Codex 的设备上检查 MCP 配置。本次未调用模型。',
+  mcp_inventory_timeout: '读取 Codex 的 MCP 清单超时。请稍后再试；若反复发生，请在运行 Codex 的设备上检查 MCP 配置。本次未调用模型。',
   guest_configuration_unsupported: '访客模式暂不支持这个 Codex 提供商配置；没有切换提供商。可选择兼容的本机 Agent。',
   cancelled: '本次本机助手执行已取消。',
   timeout: '本机助手超过运行时限，结果未确认；没有切换模型或提供商。',
@@ -45,10 +46,12 @@ const MESSAGES = Object.freeze({
   spawn_failed: '本机助手无法启动，请检查本机安装与执行权限。',
   stop_unconfirmed: '本机助手停止尚未确认，请核查本次本机进程；未保存成功结果。',
   provider_limit: '当前助手的提供商额度或速率限制阻止了执行；没有切换提供商。',
-  provider_authentication_failed: '当前模型的提供商拒绝了认证，请在 Pi 中修复登录或 API Key，再重新读取配置；没有切换提供商。',
+  provider_authentication_failed: '模型服务拒绝了认证，请在运行助手的设备上检查登录或 API Key。',
+  provider_unreachable: 'Codex 与模型服务的连接中断。请在运行 Codex 的设备上检查网络。',
   model_unavailable: '当前模型不可用，请重新读取本机配置或在联系人中选择模型；没有切换提供商。',
   model_mismatch: '助手返回的模型与这次指定的模型不一致，未将结果标记为完成。',
-  execution_failed: '本机助手没有返回成功的结构化文档结果，请核查 CLI 登录与配置。',
+  reply_missing: 'Codex 已结束本轮，但没有返回文字回复。',
+  execution_failed: '助手没有返回可确认的回复。',
 });
 export class LocalAgentError extends Error {
   constructor(code) {
@@ -72,6 +75,7 @@ function options(deps) {
   return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || process.env, home: deps.home ?? homedir(),
     now: deps.now || Date.now,
     probeTimeoutMs: limit(deps.probeTimeoutMs, 5000, 10_000),
+    mcpInventoryTimeoutMs: limit(deps.mcpInventoryTimeoutMs, 10_000, 10_000),
     executionTimeoutMs: limit(deps.executionTimeoutMs, 300_000, 600_000),
     maxProbeBytes: limit(deps.maxProbeBytes, 16_384, 65_536),
     maxOutputBytes: limit(deps.maxOutputBytes, 2_000_000, 4_000_000),
@@ -328,7 +332,42 @@ export async function discoverLocalAgents({ force = false, deps: injected = {} }
   }
 }
 
+function codexMarkdown({ code, stdout, stderr }) {
+  let markdown = '', completed = false, failed = false, streamError = '', terminalError = '';
+  for (const line of stdout.split('\n')) {
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (!completed && event?.type === 'item.completed' && event.item?.type === 'agent_message' && typeof event.item.text === 'string') {
+      markdown = event.item.text;
+    }
+    if (event?.type === 'turn.completed') completed = true;
+    if (event?.type === 'error' || event?.type === 'turn.failed') {
+      const diagnostic = [event.error?.code, event.error?.message, event.message].filter(value => typeof value === 'string').join(' ');
+      // Errors while streaming can precede a successful retry. A failed turn
+      // or an error after turn completion invalidates the response.
+      if (completed || event.type === 'turn.failed') { failed = true; terminalError = diagnostic; }
+      else streamError = diagnostic;
+    }
+  }
+  if (code === 0 && completed && !failed) {
+    if (markdown.trim()) return markdown;
+    throw new LocalAgentError('reply_missing');
+  }
+  // Never inspect assistant messages or tool output for diagnostic keywords.
+  const reason = codexFailure(terminalError) || codexFailure(stderr) || codexFailure(streamError);
+  throw new LocalAgentError(reason || 'execution_failed');
+}
+
+function codexFailure(diagnostic) {
+  if (/model_not_found|model.{0,100}(?:not supported|not available|not found)/i.test(diagnostic)) return 'model_unavailable';
+  if (/insufficient[_ -](?:quota|credits)|\b(?:quota|billing|credits)\b|usage[ _-]limit|rate[ _-]limit|\b429\b/i.test(diagnostic)) return 'provider_limit';
+  if (/invalid[ _-]api[ _-]key|authentication[ _-]failed|unauthori[sz]ed|\b(?:status|http)\s*[:=]?\s*(?:401|403)\b/i.test(diagnostic)) return 'provider_authentication_failed';
+  if (/stream disconnected|error sending request|connection (?:reset|refused|timed out)|failed to (?:connect|resolve host)|network is unreachable|operation timed out/i.test(diagnostic)) return 'provider_unreachable';
+  return null;
+}
+
 function finalMarkdown(id, result, selection) {
+  if (id === 'codex') return codexMarkdown(result);
   if (result.code !== 0) {
     const diagnostics = result.stderr + result.stdout;
     if (/quota|usage.limit|insufficient|billing|credits|rate.limit|429/i.test(diagnostics)) throw new LocalAgentError('provider_limit');
@@ -349,23 +388,10 @@ function finalMarkdown(id, result, selection) {
     if (text?.trim()) return text;
     throw new LocalAgentError('execution_failed');
   }
-  if (id === 'claude') {
-    try {
-      let event; try { event = JSON.parse(result.stdout); } catch { event = result.stdout.split('\n').flatMap(line => { try { const item = JSON.parse(line); return item.type === 'result' ? [item] : []; } catch { return []; } }).at(-1); }
-      if (event?.type === 'result' && event.subtype === 'success' && event.is_error === false && typeof event.result === 'string' && event.result.trim()) return event.result;
-    } catch { /* Only the successful result event is a document. */ }
-  } else {
-    let markdown = '', completed = false, failed = false;
-    for (const line of result.stdout.split('\n')) {
-      let event; try { event = JSON.parse(line); } catch { continue; }
-      if (!completed && event.type === 'item.completed' && event.item?.type === 'agent_message' && typeof event.item.text === 'string') markdown = event.item.text;
-      // Codex can emit stream errors while retrying. The terminal turn event,
-      // process exit and completed agent message jointly determine success.
-      if (event.type === 'turn.failed' || (completed && event.type === 'error')) failed = true;
-      if (event.type === 'turn.completed') completed = true;
-    }
-    if (completed && !failed && markdown.trim()) return markdown;
-  }
+  try {
+    let event; try { event = JSON.parse(result.stdout); } catch { event = result.stdout.split('\n').flatMap(line => { try { const item = JSON.parse(line); return item.type === 'result' ? [item] : []; } catch { return []; } }).at(-1); }
+    if (event?.type === 'result' && event.subtype === 'success' && event.is_error === false && typeof event.result === 'string' && event.result.trim()) return event.result;
+  } catch { /* Only the successful result event is a document. */ }
   throw new LocalAgentError('execution_failed');
 }
 
@@ -404,8 +430,12 @@ export async function conversationCodexCapability({ deps: injected = {}, executi
 async function restrictedCodexMcp(command, deps, disabled, signal, cwd) {
   const invArgs = ['mcp', 'list', '--json', ...disabled.flatMap(feature => ['--disable', feature])];
   let inventory;
-  try { inventory = await run(command,invArgs,{...deps,maxProbeBytes:65_536},{probe:true,signal,cwd}); }
-  catch (error) { if (error.code === 'cancelled') throw error; throw new LocalAgentError('mcp_isolation_failed'); }
+  try {
+    inventory = await run(command, invArgs, { ...deps, probeTimeoutMs: deps.mcpInventoryTimeoutMs, maxProbeBytes: 65_536 }, { probe: true, signal, cwd });
+  } catch (error) {
+    if (error.code === 'cancelled') throw error;
+    throw new LocalAgentError(error.code === 'timeout' ? 'mcp_inventory_timeout' : 'mcp_isolation_failed');
+  }
   let servers;
   try { servers = JSON.parse(inventory.stdout); } catch { throw new LocalAgentError('mcp_isolation_failed'); }
   if (inventory.code !== 0 || !Array.isArray(servers) || servers.some(server => typeof server?.name !== 'string' || !server.name.length || server.name.length > 1024 || /[\u0000-\u001f\u007f]/.test(server.name))) throw new LocalAgentError('mcp_isolation_failed');
