@@ -61,6 +61,71 @@ async function login(client, outbox, email, name = '新账号') {
   return state;
 }
 
+test('mutual follows open private messages without granting friendship permissions', async t => {
+  const f = await fixture(t);
+  const alice = f.desktop().client(), bob = f.desktop().client();
+  const a = (await login(alice, f.outbox, 'follow-a@example.test', 'Alice')).profile.code;
+  const b = (await login(bob, f.outbox, 'follow-b@example.test', 'Bob')).profile.code;
+  const follow = (client, actorCode, code, following = true) => client.act({ action: 'follow', actorCode, code, following });
+  const send = { action: 'send', code: b, text: '你好', clientId: randomUUID() };
+  await assert.rejects(follow(alice, b, a), { code: 'friend_state_changed' });
+  await follow(alice, a, b);
+  await follow(alice, a, b);
+  assert.deepEqual((await alice.state()).socialProfile.counts, { following: 1, followers: 0 });
+  assert.deepEqual((await bob.state()).socialProfile.counts, { following: 0, followers: 1 });
+  assert.equal((await bob.state()).socialContacts[0].followsYou, true);
+  await assert.rejects(alice.act(send), { code: 'friend_access_denied' });
+  await follow(bob, b, a);
+  assert.equal((await alice.state()).socialContacts[0].canMessage, true);
+  const receipt = await alice.act(send);
+  assert.ok(Number.isSafeInteger((await bob.state()).socialContacts[0].lastMessageAt));
+  assert.deepEqual(await alice.act(send), receipt);
+  assert.deepEqual((await bob.act({ action: 'messages', code: a })).messages, [receipt.message]);
+  assert.deepEqual((await alice.state()).relationships, []);
+  await assert.rejects(alice.act({ action: 'profile-agents', code: b }), { code: 'friend_access_denied' });
+  await assert.rejects(alice.act({ action: 'group-create', title: '群', people: [b], clientId: randomUUID() }));
+  await follow(bob, b, a, false);
+  assert.equal((await bob.state()).socialContacts[0].lastMessageAt, undefined);
+  await assert.rejects(bob.act({ action: 'messages', code: a }), { code: 'friend_access_denied' });
+  await assert.rejects(alice.act(send), { code: 'friend_access_denied' });
+  const pending = await alice.act({ action: 'request', code: b, version: 0 });
+  await bob.act({ action: 'respond', code: a, version: pending.relationship.version, decision: 'accept' });
+  assert.deepEqual((await bob.act({ action: 'messages', code: a })).messages, [receipt.message]);
+});
+
+test('an invitation shows explicitly featured Agent work and counts, with live presence reserved for friends', async t => {
+  const f = await fixture(t);
+  const owner = f.desktop().client(), friend = f.desktop().client();
+  const a = (await login(owner, f.outbox, 'showcase-a@example.test', 'Alice')).profile.code;
+  const b = (await login(friend, f.outbox, 'showcase-b@example.test', 'Bob')).profile.code;
+  const featured = 'a'.repeat(64), privateId = 'b'.repeat(64);
+  for (const [agentId, name] of [[featured, '路线搭子'], [privateId, '私人助理']]) {
+    await owner.act({ action: 'profile-agent-visibility', agentId, name, visible: true });
+  }
+  const edited = { action: 'profile-update', actorCode: a, bio: '周末去徒步', presence: 'online',
+    agents: [{ id: featured, description: '规划周末路线', sample: '从猫猫山徒步到观景台' }] };
+  await owner.act(edited);
+  const { link } = await owner.act({ action: 'invite', clientId: randomUUID() });
+  const token = new URLSearchParams(new URL(link.url).hash.slice(1)).get('invite');
+  const preview = () => f.raw('preview', { token });
+  const card = (await preview()).body.socialProfile;
+  assert.deepEqual(card.agents, [{ name: '路线搭子', description: edited.agents[0].description, sample: edited.agents[0].sample }]);
+  assert.equal(card.bio, edited.bio);
+  assert.equal(card.presence, undefined);
+  assert.ok(!JSON.stringify(card).includes('私人助理'));
+  assert.equal((await friend.act({ action: 'profile-view', code: a, actorCode: b })).socialProfile.presence, undefined);
+  const { relationship } = await friend.act({ action: 'request', code: a, version: 0 });
+  await owner.act({ action: 'respond', code: b, version: relationship.version, decision: 'accept' });
+  await owner.state();
+  assert.equal((await friend.act({ action: 'profile-view', code: a, actorCode: b })).socialProfile.presence, 'online');
+  f.advance(50_000);
+  assert.equal((await friend.act({ action: 'profile-view', code: a, actorCode: b })).socialProfile.presence, undefined);
+  await owner.act({ action: 'profile-agent-visibility', agentId: featured, visible: false });
+  assert.deepEqual((await preview()).body.socialProfile.agents, []);
+  await owner.act({ action: 'revoke', inviteId: link.id });
+  assert.equal((await preview()).status, 404);
+});
+
 test('profile Agent cards are visible only to the owner and accepted verified friends', async t => {
   const f = await fixture(t);
   const owner = f.desktop().client(), friend = f.desktop().client(), stranger = f.desktop().client();

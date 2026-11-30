@@ -189,6 +189,17 @@ export class AgentCardSharing {
     return this.db.prepare('SELECT snapshot FROM agent_card_profiles WHERE card_id=?').get(cardId)?.snapshot ?? null;
   }
 
+  profileShowcase(owner, token) {
+    if (typeof token !== 'string' || !tokenPattern.test(token)) return null;
+    const card = this.db.prepare("SELECT id FROM agent_cards WHERE owner=? AND token_hash=? AND audience='public' AND revoked=0")
+      .get(owner, digest(token));
+    if (!card) return null;
+    const snapshot = this.profile(card.id);
+    if (!snapshot) return {};
+    const { harness, color, icon, avatar } = JSON.parse(snapshot);
+    return { portrait: { harness, color, icon, ...(avatar && { avatar }) } };
+  }
+
   publicCard(card, eligible) {
     const snapshot = eligible ? this.profile(card.id) : null;
     return { name: card.name, description: card.description, audience: card.audience, ownerName: this.directory.person(card.owner)?.name,

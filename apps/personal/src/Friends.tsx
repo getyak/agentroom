@@ -8,9 +8,9 @@ import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
+import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
 import "./friends.css";
 
-type Person = { code: string; name: string };
 type Relationship = {
   person: Person;
   direction: "incoming" | "outgoing";
@@ -20,36 +20,71 @@ type Relationship = {
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
 type ProfileAgent = { id: string; name: string };
-export type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean }; profileAgents?: ProfileAgent[]; localProfileAgents?: ProfileAgent[]; otherProfileAgents?: ProfileAgent[]; managedMatrix?: boolean };
+export type FriendsState = {
+  enabled: boolean;
+  profile: Person | null;
+  relationships: Relationship[];
+  invitation: Invitation | null;
+  origin?: string;
+  macDownloadUrl?: string;
+  revision?: number;
+  rooms?: FriendRoomSummary[];
+  auth?: { required: boolean; available: boolean; signedIn: boolean };
+  profileAgents?: ProfileAgent[];
+  localProfileAgents?: ProfileAgent[];
+  otherProfileAgents?: ProfileAgent[];
+  managedMatrix?: boolean;
+  socialProfile?: SocialProfile;
+  socialContacts?: SocialContact[];
+};
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
-type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string };
+type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
 const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
-function FriendProfile({ person, revision, back }: { person: Person; revision?: number; back: () => void }) {
+function FriendProfile({ person, viewer, social, origin, revision, busy, back, onFollow, onMessage }: {
+  person: Person; viewer: Person; social: boolean; origin: string; revision?: number; busy: boolean; back: () => void;
+  onFollow: (following: boolean) => void; onMessage: () => void;
+}) {
   const [agents, setAgents] = useState<{ name: string }[] | null>(null);
+  const [card, setCard] = useState<SocialProfile>();
   const [error, setError] = useState("");
   useEffect(() => {
     let current = true;
-    void act<{ agents: { name: string }[] }>("profile-agents", { code: person.code }).then(result => {
-      if (current) { setAgents(result.agents); setError(""); }
-    }, failure => {
-      if (current) { setAgents(null); setError(errorText(failure)); }
-    });
-    return () => { current = false; };
-  }, [person.code, revision]);
+    let refreshing = false;
+    const load = async () => {
+      if (refreshing) return;
+      refreshing = true;
+      try {
+        if (social) {
+          const { socialProfile } = await act<{ socialProfile: SocialProfile }>("profile-view", { code: person.code, actorCode: viewer.code });
+          if (current) setCard(socialProfile);
+        } else {
+          const result = await act<{ agents: { name: string }[] }>("profile-agents", { code: person.code });
+          if (current) setAgents(result.agents);
+        }
+        if (current) setError("");
+      } catch (failure) {
+        if (current) { setCard(undefined); setAgents(null); setError(errorText(failure)); }
+      } finally { refreshing = false; }
+    };
+    void load();
+    const timer = social ? window.setInterval(() => void load(), 15000) : undefined;
+    return () => { current = false; window.clearInterval(timer); };
+  }, [person.code, viewer.code, revision, social]);
+  const names = social ? card?.friendAgents?.filter(name => !card.agents.some(agent => agent.name === name)) : agents?.map(agent => agent.name);
   return <section className="friends-card" data-testid="friends-peer-profile">
-    <header className="friends-row"><h3>{person.name}</h3><button type="button" className="friends-button"
-      data-testid="friends-peer-profile-back" onClick={back}><ArrowLeft size={16} />返回</button></header>
-    <small>{person.code}</small>
-    <h3>展示的 Agent</h3>
-    {error ? <p role="alert" className="friends-error">{error}</p> : agents ? (
-      agents.length ? <ul className="friends-profile-agents">{agents.map((agent, index) =>
-        <li key={index} data-testid="friends-peer-profile-agent">{agent.name}</li>)}</ul> :
-        <p className="friends-muted">这位好友还没有展示 Agent。</p>
-    ) : <p className="friends-muted" role="status">正在读取名片…</p>}
+    <button type="button" className="friends-button social-profile-back"
+      data-testid="friends-peer-profile-back" onClick={back}><ArrowLeft size={16} />返回</button>
+    {!social && <><h3>{person.name}</h3><small>{person.code}</small></>}
+    {card && <SocialProfileCard profile={card} origin={origin} actions={viewer.code !== person.code &&
+      <ProfileActions profile={card} busy={busy} onFollow={onFollow} onMessage={onMessage} />} />}
+    {!!names?.length && <><h3>好友可见的 Agent</h3><ul className="friends-profile-agents">{names.map((name, index) =>
+      <li key={index} data-testid="friends-peer-profile-agent">{name}</li>)}</ul></>}
+    {error ? <p role="alert" className="friends-error">{error}</p> : !card && !agents &&
+      <p className="friends-muted" role="status">正在读取名片…</p>}
   </section>;
 }
 
@@ -66,7 +101,7 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profile: Person; friend: Person; revision?: number; refreshCount: number; onBack: () => void }) {
+function FriendChat({ profile, friend, social, revision, refreshCount, onBack }: { profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number; onBack: () => void }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -78,15 +113,15 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code });
-      if (version === generation.current) setMessages(result.messages);
+      const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code, ...(social && { actorCode: profile.code }) });
+      if (version === generation.current) { setMessages(result.messages); setError(""); }
     } catch (error) {
       if (version === generation.current) {
-        if (error instanceof RequestError && (error.status === 401 || error.status === 403)) setMessages([]);
+        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) setMessages([]);
         setError(errorText(error));
       }
     }
-  }, [friend.code]);
+  }, [friend.code, profile.code, social]);
 
   useEffect(() => {
     void refresh();
@@ -104,7 +139,7 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
     setBusy(true);
     setError("");
     try {
-      const { message } = await act<{ message: FriendMessage }>("send", { code: friend.code, ...pending.current });
+      const { message } = await act<{ message: FriendMessage }>("send", { code: friend.code, ...pending.current, ...(social && { actorCode: profile.code }) });
       generation.current++;
       setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
       setDraft(current => current.trim() === text ? "" : current);
@@ -130,9 +165,10 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix }: {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat }: {
   browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
+  initialChat?: { actorCode: string; person: Person };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
   matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
@@ -145,7 +181,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [cardLink, setCardLink] = useState("");
   const [link, setLink] = useState<Invite | null>(null);
   const [selected, setSelected] = useState<Person | null>(null);
-  const [viewedProfile, setViewedProfile] = useState<string | null>(null);
+  const [viewedProfile, setViewedProfile] = useState<Person | null>(null);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [openedRoom, setOpenedRoom] = useState<{ groupId: string; agentId?: string } | null>();
   const [continueInBrowser, setContinueInBrowser] = useState(false);
   const room = openedRoom === undefined && shareTarget?.kind === "agent" ? shareTarget : openedRoom;
@@ -159,6 +196,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const inviteKey = useRef<string>(null);
   const generation = useRef(0);
   const currentProfile = useRef<string | undefined>(undefined);
+  const initialSelection = useRef(initialChat);
   const latestState = useRef(state);
   latestState.current = state;
 
@@ -166,14 +204,17 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     const code = next.profile?.code;
     if (code !== currentProfile.current) {
       currentProfile.current = code;
-      setSelected(null);
+      const target = initialSelection.current;
+      initialSelection.current = undefined;
+      setSelected(target?.actorCode === code ? target?.person ?? null : null);
       setViewedProfile(null);
+      setEditingProfile(false);
       setOpenedRoom(current => current?.agentId ? current : undefined);
       setLink(null);
       setQuery("");
       setConfirmRemove(null);
       inviteKey.current = null;
-      setCandidate(current => current?.token ? { person: current.person, token: current.token } : null);
+      setCandidate(current => current?.token ? { person: current.person, token: current.token, socialProfile: current.socialProfile } : null);
       setCardLink("");
     }
     setState(current => ({ ...next, origin: next.origin || current?.origin }));
@@ -185,6 +226,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     if (next) applyState({
       ...next, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
+      socialProfile: undefined, socialContacts: undefined,
       auth: { required: true, available: next.auth?.available ?? false, signedIn: false },
     });
   }, [applyState]);
@@ -208,7 +250,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const profileCode = state?.profile?.code;
   const supportsWatch = state?.revision !== undefined;
   useEffect(() => {
-    if (accountOnly || showShareEntry || !profileCode) return;
+    if ((accountOnly && !shareProfile) || showShareEntry || !profileCode) return;
     if (!supportsWatch) {
       const timer = window.setInterval(() => void refresh(), 5000);
       return () => window.clearInterval(timer);
@@ -250,18 +292,33 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     };
     void watch();
     return () => { disposed = true; window.clearTimeout(timer); releaseDelay?.(); };
-  }, [accountOnly, browser, lockAccount, profileCode, refresh, showShareEntry, supportsWatch]);
+  }, [accountOnly, browser, lockAccount, profileCode, refresh, shareProfile, showShareEntry, supportsWatch]);
 
   useEffect(() => {
     if (!inviteToken) return;
     let active = true;
-    void act<{ person: Person }>("preview", { token: inviteToken }).then(result => {
+    void act<Pick<Candidate, "person" | "socialProfile">>("preview", { token: inviteToken }).then(result => {
       if (active) setCandidate({ ...result, token: inviteToken });
     }, error => {
       if (active) setError(errorText(error));
     });
     return () => { active = false; };
   }, [inviteToken]);
+
+  const candidatePreviewToken = candidate?.socialProfile ? candidate.token : undefined;
+  useEffect(() => {
+    if (!candidatePreviewToken || !profileCode || showShareEntry) return;
+    let current = true;
+    void act<Pick<Candidate, "person" | "socialProfile">>("preview", { token: candidatePreviewToken }).then(result => {
+      if (current) setCandidate(previous => previous?.token === candidatePreviewToken ? { ...previous, ...result } : previous);
+    }, failure => {
+      if (current && failure instanceof RequestError && failure.status === 404) {
+        setCandidate(previous => previous?.token === candidatePreviewToken ? { person: previous.person } : previous);
+        setError(errorText(failure));
+      }
+    });
+    return () => { current = false; };
+  }, [candidatePreviewToken, profileCode, showShareEntry, state?.revision]);
 
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -285,11 +342,26 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   };
 
   const signOut = () => run(async () => updateAccount(await act<FriendsState>("auth-logout")));
+  const followPerson = (person: Person, following: boolean) => void run(async () => {
+    const actorCode = state?.profile?.code;
+    if (!actorCode) return;
+    await act("follow", { code: person.code, actorCode, following });
+    await refresh();
+  });
+  const saveProfile = (input: SocialProfileInput) => void run(async () => {
+    const actorCode = state?.profile?.code;
+    if (!actorCode) return;
+    const { socialProfile } = await act<{ socialProfile: SocialProfile }>("profile-update", { actorCode, ...input });
+    setState(current => current?.profile?.code === actorCode ? { ...current, socialProfile } : current);
+    setEditingProfile(false);
+    await refresh();
+  });
   const changeProfileAgent = (action: string, input: Record<string, string | boolean>) => void run(async () => {
     const profileCode = state?.profile?.code;
     if (!profileCode || !state?.localProfileAgents) return;
     const next = await act<Pick<FriendsState, "localProfileAgents" | "otherProfileAgents">>(action, { ...input, profileCode });
     setState(current => current?.profile?.code === profileCode ? { ...current, ...next } : current);
+    if (state.socialProfile) await refresh();
   });
 
   const sendMatrixRequest = async (mxid: string) => {
@@ -315,7 +387,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         if (!target) throw new Error("请粘贴同一 AgentRoom 好友服务生成的分享链接");
         if (target.kind === "agent") { setOpenedRoom(target); return; }
         if (target.kind === "card") { setCardLink(friendShareUrl(origin, target)); return; }
-        const result = await act<{ person: Person }>("preview", { token: target.token });
+        const result = await act<Pick<Candidate, "person" | "socialProfile">>("preview", { token: target.token });
         setCandidate({ ...result, token: target.token });
       } else {
         setCandidate(await act<Candidate>("lookup", { code: value }));
@@ -385,8 +457,17 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const outgoing = state?.relationships.filter(item => item.state === "pending" && item.direction === "outgoing") || [];
   const candidateState = candidate && (state?.relationships.find(item => item.person.code === candidate.person.code) || candidate.relationship);
   const activeLink = link && state?.invitation?.id === link.id ? link : null;
-  const selectedFriend = selected && accepted.find(item => item.person.code === selected.code);
-  const profileFriend = viewedProfile && accepted.find(item => item.person.code === viewedProfile);
+  const socialContacts = state?.socialContacts ?? [];
+  const socialEnabled = Boolean(state?.socialProfile);
+  const selectedFriend = selected && (accepted.some(item => item.person.code === selected.code) ||
+    socialContacts.some(item => item.person.code === selected.code && item.canMessage)) ? selected : null;
+  useEffect(() => { if (selected && !selectedFriend) setSelected(null); }, [selected, selectedFriend]);
+  const profileFriend = viewedProfile && (socialEnabled || accepted.some(item => item.person.code === viewedProfile.code)) ? viewedProfile : null;
+  const origin = state?.origin || location.origin;
+  const openMessage = (person: Person) => { setViewedProfile(null); setSelected(person); };
+  const candidateSocial = candidate && (socialContacts.find(item => item.person.code === candidate.person.code) ?? {
+    person: candidate.person, following: false, followsYou: false, canMessage: false,
+  });
   const supportsAgentProfiles = state?.profileAgents !== undefined || state?.localProfileAgents !== undefined;
   const signedInAccount = accountOnly && state?.auth?.signedIn;
   const agentToShare = shareAgentId ? sourceAgents.find(agent => agent.id === shareAgentId) : undefined;
@@ -405,7 +486,19 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
 
   const profileCard = state?.profile && (
     <section className="friends-card" aria-label="我的好友名片" data-testid={signedInAccount ? "friends-account-signed-in" : undefined}>
-      {signedInAccount ? <header className="friends-row">
+      {state.socialProfile ? <>
+        <SocialProfileCard profile={state.socialProfile} origin={origin} />
+        <div className="friends-actions">
+          {state.auth?.signedIn && (!accountOnly || shareProfile) && !editingProfile &&
+            <button type="button" className="friends-button" data-testid="friends-profile-edit" onClick={() => setEditingProfile(true)}>编辑名片</button>}
+          {state.auth?.signedIn && (accountOnly || browser) && <button type="button" className="friends-text" disabled={busy}
+            onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
+          {!accountOnly && <button type="button" className="friends-button" aria-label="刷新好友列表"
+            data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button>}
+        </div>
+        {editingProfile && <SocialProfileEditor profile={state.socialProfile} origin={origin} busy={busy} onSave={saveProfile}
+          onCancel={() => setEditingProfile(false)} />}
+      </> : signedInAccount ? <header className="friends-row">
         <div><small>AgentRoom 账号</small><strong>{state.profile.name}</strong></div>
         <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>
       </header> : <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>}
@@ -415,7 +508,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
         {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
         <div className="friends-actions">
-          {!accountOnly && browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
+          {!state.socialProfile && !accountOnly && browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
           {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
           <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : shareProfile ? "分享我的名片" : "生成邀请链接"}</button>
           {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
@@ -424,7 +517,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     </section>
   );
   if (showShareEntry && shareTarget) return <div className="friends-panel">
-    <FriendShareEntry target={shareTarget} inviter={candidate?.person.name} macDownloadUrl={state?.macDownloadUrl} onContinue={() => setContinueInBrowser(true)} />
+    <FriendShareEntry target={shareTarget} inviter={candidate?.person.name} macDownloadUrl={state?.macDownloadUrl} onContinue={() => setContinueInBrowser(true)}
+      profile={candidate?.socialProfile && <SocialProfileCard profile={candidate.socialProfile} origin={origin} />} />
     {error && <p role="alert" className="friends-error" data-testid="friends-error">{error}</p>}
   </div>;
 
@@ -442,7 +536,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     {!state && !error && <p role="status" className="friends-muted">正在连接好友服务…</p>}
     {state?.enabled === false && !matrix?.mxid && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
     {state?.enabled && !state.profile && <>
-      {candidate && <p className="friends-invite-preview" data-testid="friends-invite-preview"><strong>{candidate.person.name}</strong> 邀请你在 AgentRoom 加好友。</p>}
+      {candidate && <div className="friends-invite-preview" data-testid="friends-invite-preview">
+        {candidate.socialProfile ? <SocialProfileCard profile={candidate.socialProfile} origin={origin} /> :
+          <p><strong>{candidate.person.name}</strong> 邀请你在 AgentRoom 加好友。</p>}
+      </div>}
       {state.auth?.required ? <FriendsSignIn<FriendsState> available={state.auth.available} ownerName={ownerName} onSignedIn={updateAccount} /> :
         accountOnly ? <p className="friends-muted">当前好友服务尚未开通账号登录。</p> :
         <form className="friends-card" onSubmit={register}>
@@ -458,27 +555,37 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={() => setOpenedRoom(null)} refreshState={refresh} />
-      : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.person.code}`} person={profileFriend.person}
-        revision={state.revision} back={() => setViewedProfile(null)} />
-      : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
+      : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.code}`} person={profileFriend} viewer={state.profile}
+        revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
+        onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
+      : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
+        revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
       </SharedAgentIdentity> : matrix ? <details className="friends-card">
         <summary>旧版好友码与邀请</summary>
         {profileCard}
-      </details> : profileCard}
+      </details> : !candidate?.token && profileCard}
       {!matrix && addFriend}
       {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
-      {candidate && <div className="friends-row friends-result" data-testid="friends-result">
-        <span><strong>{candidate.person.name}</strong><small>{candidate.token ? "邀请你加好友" : candidate.person.code}</small></span>
+      {candidate && <div className="friends-card friends-result" data-testid="friends-result">
+        {candidate.socialProfile && <SocialProfileCard profile={candidate.socialProfile} origin={origin} />}
+        <div className="friends-row social-result-row">
+        {!candidate.socialProfile && <span><strong>{candidate.person.name}</strong><small>{candidate.token ? "邀请你加好友" : candidate.person.code}</small></span>}
         {candidate.self || candidate.person.code === state.profile.code ? <small>你的名片</small> :
-          candidateState?.state === "accepted" ? <div className="friends-actions">
-            {supportsAgentProfiles && <button type="button" className="friends-text" data-testid="friends-result-profile" onClick={() => setViewedProfile(candidate.person.code)}>查看名片</button>}
-            <button type="button" className="friends-button" onClick={() => setSelected(candidate.person)}><Check size={16} />打开私聊</button>
-          </div> :
-          candidateState?.state === "pending" ? <small>{candidateState.direction === "incoming" ? "在收到的申请里接受" : "等待对方接受"}</small> :
-          <button type="button" className="friends-button primary" disabled={busy} onClick={() => void request(candidate)} data-testid="friends-request">发送好友申请</button>}
+          <div className="friends-actions">
+            {socialEnabled && candidateSocial && <ProfileActions profile={{ ...candidateSocial, canMessage: candidateSocial.canMessage || candidateState?.state === "accepted" }}
+              busy={busy} onFollow={following => followPerson(candidate.person, following)} onMessage={() => openMessage(candidate.person)} />}
+            {(socialEnabled || supportsAgentProfiles && candidateState?.state === "accepted") &&
+              <button type="button" className="friends-text" data-testid="friends-result-profile" onClick={() => setViewedProfile(candidate.person)}>查看名片</button>}
+            {candidateState?.state === "accepted" ? !socialEnabled && <button type="button" className="friends-button"
+              onClick={() => openMessage(candidate.person)}><Check size={16} />打开私聊</button> :
+              candidateState?.state === "pending" ? <small>{candidateState.direction === "incoming" ? "在收到的申请里接受" : "等待对方接受"}</small> :
+              <button type="button" className={`friends-button${socialEnabled ? "" : " primary"}`} disabled={busy} onClick={() => void request(candidate)} data-testid="friends-request">发送好友申请</button>}
+          </div>}
+        </div>
       </div>}
+      {!matrix && candidate?.token && !agentToShare && profileCard}
       {!!incoming.length && <section className="friends-list" aria-label="收到的申请"><h3>收到的申请</h3>{incoming.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-incoming-${item.person.code}`}>
         <span><strong>{item.person.name}</strong><small>{item.source === "invite" ? "通过你的邀请链接" : item.person.code}</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} onClick={() => void respond(item, "accept")} data-testid={`friends-accept-${item.person.code}`}>接受</button>
@@ -489,12 +596,20 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
       {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={groupId => setOpenedRoom({ groupId })} refresh={refresh} legacy={Boolean(matrix)} />}
+      {!!socialContacts.length && <section className="friends-list" aria-label="关注与关注者"><h3>关注与关注者</h3>
+        {socialContacts.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-social-${item.person.code}`}>
+          <button type="button" className="friends-person" onClick={() => setViewedProfile(item.person)}>
+            <strong>{item.person.name}</strong><small>{item.following && item.followsYou ? "互相关注" : item.following ? "已关注" : "关注了你"}</small>
+          </button>
+          <ProfileActions profile={item} busy={busy} onFollow={following => followPerson(item.person, following)} onMessage={() => openMessage(item.person)} />
+        </div>)}
+      </section>}
       <section className="friends-list" aria-label="好友列表"><h3>{matrix ? "旧版好友" : "好友"}</h3>
         {accepted.length ? accepted.map(item => <div key={item.person.code} className="friends-row">
-          <button type="button" className="friends-person" onClick={() => setSelected(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{item.person.name}</strong><small>{item.person.code}</small></button>
+          <button type="button" className="friends-person" onClick={() => openMessage(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{item.person.name}</strong><small>{item.person.code}</small></button>
           {confirmRemove === item.person.code ? <div className="friends-actions"><button type="button" className="friends-text" onClick={() => setConfirmRemove(null)}>取消</button><button type="button" className="friends-button" disabled={busy} onClick={() => void respond(item, "remove")}>确认移除</button></div> :
             <div className="friends-actions">
-              {supportsAgentProfiles && <button type="button" className="friends-text" data-testid={`friends-profile-open-${item.person.code}`} onClick={() => setViewedProfile(item.person.code)}>名片</button>}
+              {(socialEnabled || supportsAgentProfiles) && <button type="button" className="friends-text" data-testid={`friends-profile-open-${item.person.code}`} onClick={() => setViewedProfile(item.person)}>名片</button>}
               <button type="button" className="friends-text" onClick={() => setConfirmRemove(item.person.code)}>移除</button>
             </div>}
         </div>) : <p className="friends-muted">{matrix ? "还没有旧版好友。" : "还没有好友。"}</p>}

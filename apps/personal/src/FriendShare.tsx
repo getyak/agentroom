@@ -51,21 +51,21 @@ export function SharedAgentIdentity({ name, owner, children }: { name: string; o
   </div>;
 }
 
-export function FriendShareEntry({ target, inviter, macDownloadUrl, onContinue }: {
-  target: FriendShareTarget; inviter?: string; macDownloadUrl?: string; onContinue: () => void;
+export function FriendShareEntry({ target, inviter, macDownloadUrl, onContinue, profile }: {
+  target: FriendShareTarget; inviter?: string; macDownloadUrl?: string; onContinue: () => void; profile?: ReactNode;
 }) {
   const [notice, setNotice] = useState("");
   const mac = /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
   const agent = target.kind === "agent";
   const continueWeb = <button type="button" className={`friends-button${mac ? "" : " primary"}`} data-testid="friends-share-continue" onClick={onContinue}>在网页继续</button>;
-  return <section className="friends-card friends-share-entry" data-testid="friends-share-entry">
-    <header className="friends-share-hero">
+  return <section className={`friends-card friends-share-entry${profile ? " friends-share-profile" : ""}`} data-testid="friends-share-entry">
+    {profile ?? <header className="friends-share-hero">
       <span className="friends-share-mark" aria-hidden="true">{agent ? <Bot size={30} strokeWidth={1.6} /> : <UserPlus size={27} strokeWidth={1.6} />}</span>
       <div>
         <h2>{agent ? "打开共享 Agent" : inviter ? `${inviter} 邀请你加好友` : "打开好友邀请"}</h2>
         {agent && <p><ShieldCheck size={15} aria-hidden="true" />请使用获授权的 AgentRoom 账号打开。</p>}
       </div>
-    </header>
+    </header>}
     <div className="friends-actions">
       {mac && <a className="friends-button primary" data-testid="friends-share-desktop" href={desktopFriendShareUrl(location.origin, target)}><ArrowUpRight size={16} />打开 AgentRoom</a>}
       {continueWeb}
