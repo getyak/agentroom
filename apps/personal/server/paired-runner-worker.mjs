@@ -75,18 +75,30 @@ async function runTurn(client, jobId, execute, signal, pollMs, retryMs) {
   const heartbeatSignal = AbortSignal.any([signal, controller.signal, stopHeartbeat.signal]);
   const heartbeat = watchLease(client, lease, controller, heartbeatSignal, pollMs);
   let result;
+  let unconfirmed;
   try {
     executionSignal.throwIfAborted();
     const reply = await execute(job, executionSignal);
     executionSignal.throwIfAborted();
     result = typeof reply === 'string' && reply.trim() ? { text: reply.trim().slice(0, 12_000) } : { failed: true };
-  } catch {
+  } catch (error) {
     result = { failed: true };
+    if (error?.code === 'stop_unconfirmed') unconfirmed = error;
   } finally {
     stopHeartbeat.abort();
     await heartbeat;
   }
-  if (!signal.aborted && !controller.signal.aborted) await retry(client, 'finish', { ...lease, ...result }, signal, retryMs);
+  const outcome = { ...lease, ...result };
+  if (unconfirmed) {
+    if (!controller.signal.aborted) {
+      try {
+        if (signal.aborted) await client.act('finish', outcome, AbortSignal.timeout(2500));
+        else await retry(client, 'finish', outcome, signal, retryMs);
+      } catch { /* The service lease expires if a failure receipt cannot be delivered. */ }
+    }
+    throw unconfirmed;
+  }
+  if (!signal.aborted && !controller.signal.aborted) await retry(client, 'finish', outcome, signal, retryMs);
 }
 
 export async function runPairedRunner({ client, execute, signal, pollMs = 5000, retryMs = 800, onConnectionState }) {
@@ -104,7 +116,7 @@ export async function runPairedRunner({ client, execute, signal, pollMs = 5000, 
           continue;
         }
       } catch (error) {
-        if (error?.status === 401 || error?.status === 403) throw error;
+        if (error?.code === 'stop_unconfirmed' || error?.status === 401 || error?.status === 403) throw error;
         if (signal.aborted) return;
         if (connected !== false) {
           connected = false;
@@ -114,6 +126,6 @@ export async function runPairedRunner({ client, execute, signal, pollMs = 5000, 
       await wait(pollMs, undefined, { signal });
     }
   } catch (error) {
-    if (!signal.aborted) throw error;
+    if (!signal.aborted || error?.code === 'stop_unconfirmed') throw error;
   }
 }

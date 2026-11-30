@@ -22,6 +22,17 @@ const uuidPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const versions = { codex: '0.163.0', pi: '0.85.1' };
 const harnessNames = { codex: 'Codex', pi: 'Pi' };
 class RunnerSetupError extends Error {}
+const executions = 'paired_runner_execution';
+const executionKey = 'current';
+const stopUnconfirmed = () => Object.assign(new RunnerSetupError('原助手进程的停止状态尚未确认。请在本机检查后，再用同一目录启动运行器。'), { code: 'stop_unconfirmed' });
+
+function processAbsent(pid) {
+  if (!Number.isInteger(pid) || pid < 2) return false;
+  return [pid, -pid].every(target => {
+    try { process.kill(target, 0); return false; }
+    catch (error) { return error.code === 'ESRCH'; }
+  });
+}
 
 async function ownerPath(path, directory) {
   const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
@@ -133,36 +144,67 @@ async function run(path, configPath) {
     throw new RunnerSetupError('运行器配对信息无效，请重新配对');
   }
   const client = createPairedRunnerClient(config.origin, config.token);
-  const { deps, execution, piBinding, binding, fingerprint } = await prepareHarness(config.harness);
-  if (fingerprint !== config.fingerprint) throw new RunnerSetupError('本机助手的认证或配置已变化，请重新配对');
-  const [{ PersonalStore }, { createPlayExecutor }] = await Promise.all([import('./store.mjs'), import('./play-executor.mjs')]);
+  const [{ PersonalStore }, { createPlayExecutor }, { executeLocalAgent }] = await Promise.all([
+    import('./store.mjs'), import('./play-executor.mjs'), import('./local-agents.mjs'),
+  ]);
   const store = new PersonalStore(join(path, 'worker-private'));
-  const executor = createPlayExecutor(store, { deps, folder: 'paired-chat', directoryPattern: /^runner_[0-9a-f-]{36}$/ });
   const stop = new AbortController();
   const shutdown = () => stop.abort();
+  let executor;
   let bindingChanged = false;
-  process.once('SIGINT', shutdown);
-  process.once('SIGTERM', shutdown);
   try {
+    const previous = store.get(executions, executionKey);
+    if (previous && !processAbsent(previous.pid)) throw stopUnconfirmed();
+    if (previous) store.delete(executions, executionKey);
+    const { deps, execution, piBinding, binding, fingerprint } = await prepareHarness(config.harness);
+    if (fingerprint !== config.fingerprint) throw new RunnerSetupError('本机助手的认证或配置已变化，请重新配对');
+    const assertBinding = async () => {
+      const current = await binding().catch(() => null);
+      if (current?.fingerprint === fingerprint) return;
+      bindingChanged = true;
+      stop.abort();
+      throw new Error('当前本机配置已变化');
+    };
+    executor = createPlayExecutor(store, { deps, folder: 'paired-chat', directoryPattern: /^runner_[0-9a-f-]{36}$/,
+      execute: params => executeLocalAgent({ ...params,
+        beforeDispatch: async () => {
+          await assertBinding();
+          params.signal.throwIfAborted();
+          if (store.get(executions, executionKey)) throw stopUnconfirmed();
+          store.put(executions, { id: executionKey });
+        },
+        onProcess: ({ pid }) => store.put(executions, { id: executionKey, pid }),
+      }),
+    });
+    process.once('SIGINT', shutdown);
+    process.once('SIGTERM', shutdown);
     await runPairedRunner({
       client, signal: stop.signal,
       onConnectionState: online => process.stdout.write(online ? 'AgentRoom 运行器已连接。\n' : '连接中断，等待重连。\n'),
       execute: async ({ id, messages }, signal) => {
-        const current = await binding().catch(() => null);
-        if (current?.fingerprint !== fingerprint) {
-          bindingChanged = true;
-          stop.abort();
-          throw new Error('当前本机配置已变化');
-        }
+        await assertBinding();
         if (!messages.length || messages.length > 17 || messages.some(message =>
           !message || !['user', 'assistant'].includes(message.role) || typeof message.text !== 'string' ||
           !message.text.trim() || message.text.length > (message.role === 'user' ? 4000 : 12000))) {
           throw new Error('对话内容无效');
         }
-        const result = await executor.execute({ agentName: harnessNames[config.harness], messages }, signal, {
-          roomId: 'runner_' + config.id, id, backend: config.harness, executionSnapshot: execution, bindingFingerprint: piBinding,
-        });
-        return result.markdown;
+        let failure;
+        try {
+          const result = await executor.execute({ agentName: harnessNames[config.harness], messages }, signal, {
+            roomId: 'runner_' + config.id, id, backend: config.harness, executionSnapshot: execution, bindingFingerprint: piBinding,
+          });
+          return result.markdown;
+        } catch (error) {
+          failure = error;
+          throw error;
+        } finally {
+          const dispatched = store.get(executions, executionKey);
+          if (dispatched) {
+            const noChild = dispatched.pid === undefined && ['cancelled', 'spawn_failed'].includes(failure?.code);
+            if (failure?.code === 'stop_unconfirmed' || !noChild && !processAbsent(dispatched.pid)) throw stopUnconfirmed();
+            store.delete(executions, executionKey);
+          }
+        }
       },
     });
     if (bindingChanged) throw new RunnerSetupError('本机助手的认证或配置已变化，请重新配对');
@@ -170,7 +212,7 @@ async function run(path, configPath) {
   } finally {
     process.removeListener('SIGINT', shutdown);
     process.removeListener('SIGTERM', shutdown);
-    try { await executor.close(); } finally { store.close(); }
+    try { await executor?.close(); } finally { store.close(); }
   }
 }
 

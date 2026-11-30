@@ -21,6 +21,7 @@ node apps/personal/server/paired-runner-cli.mjs run
 - 好友服务保存设备显示名、助手类型、所在平台、在线状态和这段网页对话。模型凭据、工具配置、原会话和工作目录保存在本机。好友服务可以读取它收到的网页对话正文。
 - 运行器使用隔离的工作目录和本机适配。模型只能读取配对对话的受限上下文。链接打开的外部访客对话由 Agent 分享的来源设备处理。
 - 浏览器用同一个请求 ID 重试，运行器领取后使用固定的短租约。连接不确定时可重试传输，已领取任务到期后显示未完成。重启后保留历史与运行状态，网页展示最近 200 轮对话。
+- 上次助手进程的停止状态未确认时，运行器报告该任务失败并停止领取任务。再次启动同一配置前，请先在本机核查原进程是否已经退出。
 - 在网页的运行器对话里选「撤销配对」，即可取消待处理任务与阻止旧凭据继续领取和提交。已保存的这段对话仍可由拥有者打开。
 
 主要网页测试标识为 `runner-panel`、`runner-pair-start`、`runner-pair-code`、`runner-open-<id>`、`runner-chat`、`runner-message`、`runner-send` 和 `runner-revoke`。运行器协议的重点回归位于 `apps/personal/server/paired-runner.test.mjs`。

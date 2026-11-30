@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { PairedRunnerService } from './paired-runner-service.mjs';
 import { createPairedRunnerClient, runPairedRunner } from './paired-runner-worker.mjs';
 import { openFriendsService } from './friends-service.mjs';
+import { PersonalStore } from './store.mjs';
 
 const owner = { code: 'AR-0000-0000-0001' };
 const other = { code: 'AR-0000-0000-0002' };
@@ -140,6 +141,27 @@ test('revoking a runner stops an active local execution and prevents publication
   assert.equal(web('chat', { runnerId: runner.id }).turns[0].reply, null);
 });
 
+for (const shutdownRequested of [false, true]) test(`an unconfirmed stop acknowledges failure without claiming more work (shutdown=${shutdownRequested})`, async t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  web('send', { runnerId: runner.id, clientId: clientId(), text: 'First task' });
+  const shutdown = new AbortController();
+  t.after(() => shutdown.abort());
+  let polls = 0;
+  const client = { async act(action, fields = {}) {
+    if (action === 'poll' && ++polls > 1) shutdown.abort();
+    return cli(action, fields, token);
+  } };
+  await assert.rejects(runPairedRunner({ client, signal: shutdown.signal, pollMs: 1, retryMs: 1,
+    execute: async () => {
+      if (shutdownRequested) shutdown.abort();
+      throw Object.assign(new Error('CLI still alive'), { code: 'stop_unconfirmed' });
+    },
+  }), { code: 'stop_unconfirmed' });
+  assert.equal(polls, 1);
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].status, 'failed');
+});
+
 test('worker sends credentials only to a validated origin with redirects disabled', async () => {
   assert.throws(() => createPairedRunnerClient('http://example.com', 'token'));
   assert.throws(() => createPairedRunnerClient('https://example.com/#hidden', 'token'));
@@ -243,6 +265,20 @@ test('verified browser pairs an actual local CLI process, chats, and revokes it'
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   assert.equal(config.harness, 'codex');
   assert.equal(config.token.length, 43);
+  const executionKind = 'paired_runner_execution';
+  const privateDir = join(stateDir, 'worker-private');
+  const writeExecution = pid => {
+    const store = new PersonalStore(privateDir);
+    try { store.put(executionKind, { id: 'current', pid }); }
+    finally { store.close(); }
+  };
+  writeExecution(process.pid);
+  const blocked = cli('run');
+  let blockedOutput = '';
+  blocked.stderr.on('data', chunk => blockedOutput += chunk);
+  assert.deepEqual(await once(blocked, 'close'), [1, null]);
+  assert.match(blockedOutput, /停止状态尚未确认/);
+  writeExecution(pairing.pid);
   const running = cli('run');
   let output = '';
   running.stdout.on('data', chunk => output += chunk);
@@ -265,4 +301,7 @@ test('verified browser pairs an actual local CLI process, chats, and revokes it'
   assert.equal((await post(api, 'revoke', { runnerId: config.id }, browser)).status, 200);
   assert.deepEqual(await once(running, 'close'), [1, null], output);
   assert.match(output, /访问权已经失效/);
+  const store = new PersonalStore(privateDir);
+  try { assert.equal(store.get(executionKind, 'current'), null); }
+  finally { store.close(); }
 });
