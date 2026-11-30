@@ -561,18 +561,20 @@ function MatrixMessageReactions({ message, mxid, busy, onReact }: {
   </div>;
 }
 
-function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, reactions, onOpenContact }: {
+function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reactions, onOpenContact }: {
   message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string; reactions: ReactNode; onOpenContact?(): void;
 }) {
   const mine = message.sender === mxid;
+  const isGroup = room?.kind === "group";
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
   const { agent } = message;
+  const sentAt = isGroup ? new Date(message.sentAt) : null;
   const portrait = agent ? {
     id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
     avatarAgent: agent.runtime, avatar: null,
   } : { id: message.sender, kind: "human" as const, name: senderName, color: "teal" };
-  return <article className={`matrix-chat-message ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
+  return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : ""} ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
     {!mine && !agent && room?.peerMxid === message.sender && onOpenContact ?
       <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
         aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={onOpenContact}><Avatar contact={portrait} size="small" /></button> :
@@ -581,8 +583,13 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, react
       {agent && <div className="matrix-chat-agent-byline">
         <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
       </div>}
-      <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : <GroupInvitationMessage text={message.text} />}</p>
-      {reactions}
+      {isGroup && !agent && !mine && <strong className="matrix-chat-sender" title={message.sender}>{senderName}</strong>}
+      <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
+      {isGroup ? <div className="matrix-group-message-meta">
+        {sentAt && Number.isFinite(sentAt.getTime()) &&
+          <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+        {reactions}
+      </div> : reactions}
       {mine && !agent && failedAgent && <small className="matrix-chat-agent-failure" data-testid="matrix-own-agent-failure">{failedAgent} 未回复</small>}
     </div>
   </article>;
@@ -653,7 +660,8 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
           data-testid="matrix-chat-details" onClick={() => setContactDetailsOpen("chat")}><Ellipsis size={21} /></button>
       </div>}
       {canSend && isGroup && <div className="im-header-actions">
-        <button className="im-text-button" type="button" aria-haspopup="dialog" data-testid="matrix-group-agent-open" onClick={() => setGroupAgentsOpen(true)}>群 Agent</button>
+        <button className="im-text-button matrix-chat-agents-trigger" type="button" aria-haspopup="dialog" data-testid="matrix-group-agent-open"
+          onClick={() => setGroupAgentsOpen(true)}><Sparkles size={15} aria-hidden="true" />群 Agent</button>
       </div>}
     </header>
     {contact && <MatrixPreviewNames names={contact.agentPreview ?? []} open={() => setContactDetailsOpen("agents")} />}
@@ -661,20 +669,13 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
       onOpenAgent={onOpenAgent} onImported={onImported} localAgents={ownAgents} showAgents={contactDetailsOpen === "agents"} identityReady={identityReady} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
-    <div className={`im-timeline ${isGroup ? "friends-messages" : "matrix-chat-timeline"}`} ref={timeline} data-testid="matrix-timeline" aria-live="polite">
+    <div className="im-timeline matrix-chat-timeline" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => {
         const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
         const reactions = <MatrixMessageReactions message={message} mxid={mxid} busy={reacting.has(message.id)}
           onReact={canReact ? emoji => void react(message.id, emoji) : undefined} />;
-        if (!isGroup) return <MatrixContactMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
+        return <MatrixChatMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
           reactions={reactions} failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
-        const sentAt = new Date(message.sentAt);
-        return <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
-          <small>{message.sender}</small>
-          <span>{message.text ?? "正在等待解密密钥"}</span>
-          {Number.isFinite(sentAt.getTime()) && <time dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
-          {reactions}
-        </article>;
       })}
     </div>
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}

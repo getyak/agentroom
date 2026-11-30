@@ -26,8 +26,6 @@
 .im-group-triangle > :nth-child(1) { left: 23.5%; top: 1%; z-index: 1; }
 .im-group-triangle > :nth-child(2) { left: 1%; top: 46%; z-index: 2; }
 .im-group-triangle > :nth-child(3) { right: 1%; top: 46%; z-index: 3; }
-.im-chat-portrait:has(> .im-avatar-group) { flex-basis: 46px; width: 46px; height: 46px; }
-.im-chat-portrait > .im-avatar.im-avatar-group { width: 46px; height: 46px; }
 @media (prefers-color-scheme: dark) { .im-group-triangle .im-avatar.im-group-member { border-color: #35383b; } }
 
 

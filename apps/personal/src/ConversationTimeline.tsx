@@ -58,7 +58,8 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
       : run.status === "queued" ? queuedRunLabel(run, thread.runs)
       : run.status === "running" && run.mode === "connection" && run.deliveryState === "sending" ? "正在发送到远端"
       : run.status === "running" && run.mode === "connection" && run.deliveryState === "delivered" ? "远端已接收，等待回复"
-      : running ? run.progress?.phase === "thinking" ? "正在思考" : run.progress?.text ? "正在回复" : run.status === "verifying" ? "正在保存回复" : "正在准备回复"
+      : run.status === "verifying" ? "正在保存回复"
+      : running ? run.progress?.phase === "thinking" ? "正在思考" : run.progress?.text || run.progress?.phase === "writing" ? "正在回复" : "正在准备回复"
       : run.status === "completed" ? "已完成" : runLabel(run);
     const label = [thread.kind === "group" && (contact?.name || (run.groupTask && "助手")), run.groupTask && run.groupTask.total > 1 && `第 ${run.groupTask.step} 步`, text].filter(Boolean).join(" · ");
     const active = pendingStatuses.includes(run.status) || run.status === "needs_input";

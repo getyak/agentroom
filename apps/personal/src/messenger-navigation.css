@@ -1,24 +1,24 @@
 /* WeChat's compact navigation, with circular Feishu-style conversation shortcuts. */
-.im-app { grid-template-columns: 72px clamp(270px, 24vw, 316px) minmax(0, 1fr); background: color-mix(in srgb, var(--im-sidebar) 86%, var(--im-line)); }
+.im-app { grid-template-columns: 66px clamp(252px, 22vw, 288px) minmax(0, 1fr); background: color-mix(in srgb, var(--im-sidebar) 86%, var(--im-line)); }
 .im-native { grid-template-rows: 42px minmax(0, 1fr); }
 .im-window-drag { grid-column: 1 / -1; grid-row: 1; -webkit-app-region: drag; }
 .im-native > .im-rail, .im-native > .im-list-panel, .im-native > .im-main { grid-row: 2; }
 .im-native .im-header, .im-native .im-conversation-header { min-height: 70px; }
 .im-rail { flex-direction: column; gap: 0; min-height: 0; padding: 0 10px 16px; }
-.im-rail-drag { width: 100%; height: 26px; flex-shrink: 0; -webkit-app-region: drag; }
-.im-native .im-rail-drag { height: 22px; }
-.im-owner { position: relative; padding: 4px; margin-bottom: 25px; border-radius: 50%; }
+.im-rail-drag { width: 100%; height: 24px; flex-shrink: 0; -webkit-app-region: drag; }
+.im-native .im-rail-drag { height: 18px; }
+.im-owner { position: relative; padding: 4px; margin-bottom: 20px; border-radius: 50%; }
 .im-owner .im-avatar { width: 36px; height: 36px; font-size: 15px; }
 .im-owner-dot { position: absolute; width: 8px; height: 8px; border-radius: 50%; background: #438877; border: 2px solid var(--im-sidebar); right: 4px; bottom: 5px; }
 .im-owner:hover { background: var(--im-hover); }
-.im-rail-pages { display: flex; flex-direction: column; gap: 13px; }
-.im-nav-item { position: relative; width: 44px; height: 44px; border-radius: 14px; }
+.im-rail-pages { display: flex; flex-direction: column; gap: 9px; }
+.im-nav-item { position: relative; width: 40px; height: 40px; border-radius: 12px; }
 .im-nav-item.selected { background: var(--im-paper); box-shadow: 0 2px 5px rgb(25 45 60 / 4%); }
 .im-rail-bottom { flex-direction: column; gap: 14px; margin: auto 0 0; padding-top: 24px; }
 .im-rail-bottom .im-icon { width: 40px; height: 40px; border-radius: 12px; }
 .im-list-panel { margin-block: 8px; border: 1px solid var(--im-line); border-radius: 16px; }
 .im-main { margin: 8px 8px 8px 6px; border: 1px solid var(--im-line); border-radius: 16px; }
-.im-list-toolbar { position: relative; display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 17px 14px 15px; min-height: 70px; -webkit-app-region: drag; z-index: 5; }
+.im-list-toolbar { position: relative; display: flex; align-items: center; gap: 8px; flex-shrink: 0; padding: 12px 12px 11px; min-height: 60px; -webkit-app-region: drag; z-index: 5; }
 .im-search-group { display: flex; align-items: center; flex: 1; min-width: 0; border: 1px solid transparent; border-radius: 10px; background: var(--im-well); }
 .im-search-group:has(input:focus) { background: var(--im-paper); border-color: var(--im-blue); box-shadow: 0 0 0 2px color-mix(in srgb, var(--im-blue) 12%, transparent); }
 .im-search { flex: 1; min-width: 0; margin: 0; padding: 8px 0 8px 10px; gap: 7px; background: none; border-radius: 9px 0 0 9px; }
@@ -41,8 +41,8 @@
 .im-list-scroll { padding: 0 8px 12px; }
 .im-pinned:has(+ .im-chat-item) { padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid var(--im-line); }
 .im-chat-item { position: relative; }
-.im-chat-item .im-chat-row { padding-right: 30px; gap: 10px; }
-.im-row-pin { position: absolute; right: 5px; bottom: 13px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; opacity: 0; color: var(--im-muted); }
+.im-chat-item .im-chat-row { min-height: 60px; padding: 8px 30px 8px 10px; gap: 9px; }
+.im-row-pin { position: absolute; right: 5px; bottom: 9px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; opacity: 0; color: var(--im-muted); }
 .im-row-pin.is-pinned { opacity: .8; }
 .im-row-pin.is-pinned svg { fill: currentColor; }
 .im-chat-item:hover .im-row-pin, .im-chat-item:focus-within .im-row-pin { opacity: 1; }
@@ -52,11 +52,11 @@
 .im-conversation-menu button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 7px; text-align: left; font-size: 12px; }
 .im-conversation-menu button:hover:not(:disabled) { background: var(--im-hover); }
 @media (min-width: 761px) {
-  .im-app.im-focused { grid-template-columns: 72px minmax(0, 1fr); }
+  .im-app.im-focused { grid-template-columns: 66px minmax(0, 1fr); }
 }
 @media (max-width: 1000px) and (min-width: 761px) {
-  .im-app { grid-template-columns: 64px 260px minmax(0, 1fr); }
-  .im-app.im-focused { grid-template-columns: 64px minmax(0, 1fr); }
+  .im-app { grid-template-columns: 60px 242px minmax(0, 1fr); }
+  .im-app.im-focused { grid-template-columns: 60px minmax(0, 1fr); }
   .im-rail { padding-inline: 6px; }
   .im-list-toolbar { padding-inline: 10px; }
 }
@@ -64,10 +64,10 @@
   .im-app { grid-template-columns: 60px minmax(0, 1fr); }
   .im-rail { padding: 0 5px 12px; }
   .im-rail-drag { height: 18px; }
-  .im-native .im-rail-drag { height: 22px; }
+  .im-native .im-rail-drag { height: 18px; }
   .im-owner { margin-bottom: 20px; }
   .im-list-panel { margin: 6px 6px 6px 0; border: 1px solid var(--im-line); border-radius: 14px; }
-  .im-list-toolbar { padding: 14px 10px; min-height: 66px; }
+  .im-list-toolbar { padding: 11px 10px; min-height: 58px; }
   .im-app.im-show-detail { grid-template-columns: minmax(0, 1fr); }
   .im-show-detail > .im-rail { display: none; }
   .im-main { margin: 0; border: 0; border-radius: 0; }
@@ -77,8 +77,8 @@
 @media (hover: none) { .im-row-pin { opacity: 1; width: 30px; height: 30px; } }
 
 /* Incoming messages use red badges; approval indicators keep their own color. */
-.im-chat-portrait { position: relative; display: inline-flex; flex: 0 0 40px; width: 40px; height: 40px; }
-.im-chat-portrait > .im-avatar { width: 40px; height: 40px; border-radius: 12px; font-size: 17px; }
+.im-chat-portrait { position: relative; display: inline-flex; flex: 0 0 36px; width: 36px; height: 36px; }
+.im-chat-portrait > .im-avatar { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
 .im-unread-badge { position: absolute; z-index: 1; top: -5px; right: -7px; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--im-paper); border-radius: 20px; background: #ef4444; color: #fff; font: 600 10px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; pointer-events: none; }
 .im-nav-item .im-unread-badge { top: -8px; right: -12px; border-color: var(--im-sidebar); }
 

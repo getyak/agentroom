@@ -5,6 +5,13 @@
   margin-block: 0 14px;
 }
 .matrix-chat-message.mine { flex-direction: row-reverse; }
+.matrix-group-message { align-items: flex-start; }
+.matrix-group-message .im-avatar { flex-shrink: 0; }
+.matrix-chat-sender, .matrix-chat-time { color: var(--im-muted); line-height: 1.35; }
+.matrix-chat-sender { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
+.matrix-chat-time { font-size: 11px; font-variant-numeric: tabular-nums; }
+.matrix-group-message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.matrix-group-message.mine .matrix-group-message-meta { justify-content: flex-end; }
 .matrix-message-contact { display: inline-flex; flex-shrink: 0; padding: 0; border-radius: 50%; }
 .matrix-contact-card { width: 100%; max-width: 720px; }
 .matrix-contact-card .im-contact-summary { align-items: center; }
