@@ -78,7 +78,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const run = thread.runs.find(item => item.id === decision.runId);
     const approval = { ...decision, contact: (decision as Approval).contact || run?.contactSnapshot || null } as Approval;
     const person = approvalContact(approval, contacts), sender = approvalSender(approval, person);
-    return <div className="im-inline-decision" key={decision.id} data-testid="im-inline-decision"><div className="im-inline-decision-source"><Avatar contact={person} size="small" /><span>{sender.name === "发送者待核对" ? decision.identity?.label || sender.name : sender.name}</span></div><DecisionView decision={decision} busy={busy === decision.id || !onDecide} onDecide={choice => onDecide?.(decision, choice)} onOpenOriginal={originalAction?.(decision)} onOpenChat={onOpenChat} /></div>;
+    return <div className="im-inline-decision" key={decision.id} data-testid="im-inline-decision" data-decision-id={decision.id}><div className="im-inline-decision-source"><Avatar contact={person} size="small" /><span>{sender.name === "发送者待核对" ? decision.identity?.label || sender.name : sender.name}</span></div><DecisionView decision={decision} busy={busy === decision.id || !onDecide} onDecide={choice => onDecide?.(decision, choice)} onOpenOriginal={originalAction?.(decision)} onOpenChat={onOpenChat} /></div>;
   };
   const bubble = (message: Message, run?: Run, preview = false) => {
     if (message.groupCard) return <button className="group-chat-card" data-testid={`group-card-${message.groupCard.threadId}`} onClick={() => onOpenGroup?.(message.groupCard!.threadId)}><strong>{message.groupCard.title}</strong><span>{message.groupCard.state === "draft" ? "邀请等你确认" : message.groupCard.state === "published" ? "公开范围已确认" : "伙伴已在群里"}</span><small>打开群聊</small></button>;
@@ -112,7 +112,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     {rows.map((row, i) => {
       const at = row.type === "message" ? row.message.createdAt : row.run.createdAt;
       const previous = rows[i - 1]; const previousAt = previous?.type === "message" ? previous.message.createdAt : previous?.run.createdAt;
-      return <div key={row.id} className="im-message-group" data-testid={row.type === "reply" ? `im-response-${row.id}` : undefined}>
+      return <div key={row.id} className="im-message-group" data-testid={row.type === "reply" ? `im-response-${row.id}` : undefined} data-notification-run-id={row.type === "reply" ? row.run.id : undefined}>
         {(!previousAt || date(at) !== date(previousAt)) && <div className="im-date"><span>{date(at)}</span></div>}
         {row.type === "message" ? bubble(row.message) : <>
           {row.messages.map(message => <div key={message.id}>{bubble(message, row.run)}</div>)}

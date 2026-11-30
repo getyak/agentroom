@@ -487,6 +487,8 @@ The local route uses the loopback Host/Origin boundary and fixed native IPC. Nat
 
 `Contact.presence` projects `{state,deviceName,lastSeenAt,checkedAt,reason,running,waiting,deviceAccess?}` independently of configuration availability. `GET /api/integrations` includes node presence and the last directory. Node checks coalesce, run every 15 seconds, retain success timestamps on failure, expire after 60 seconds, and cannot resurrect removed credentials. New contacts can be discovered; deliberately removed contacts remain suppressed. See [device setup and boundaries](personal/peer-devices.md).
 
+For compatibility, a local CLI contact's `state=online` still indicates that its local configuration passed checks. The client shows this as configuration readiness and uses recorded task activity for working and waiting states. Remote device presence uses successful node checks, while native services use their connector's reported state.
+
 With the `AgentRoom-Appearance: 1` request header, desktop manifests may include a compact `appearance` descriptor for the avatar style, bundled logo identifiers, or a SHA-256 photo revision. The invitation protects `GET /agents/{id}/avatar`, which serves currently shared PNG photos up to 512,000 bytes and 256 px per side. Receivers fetch changed revisions from the enrolled origin and retain the last observation when offline. After a transient transport failure, desktop chats query the persisted task ID for up to 45 seconds without replaying `message/send`.
 
 
@@ -494,6 +496,10 @@ With the `AgentRoom-Appearance: 1` request header, desktop manifests may include
 
 The desktop owner privately projects native instance readiness and durable receipt metadata to its utility. Contacts may retain `avatarService` and a bounded `avatarDataUrl` while disconnected; readiness is observed independently of a saved connection. Catalog instances include `hasCredentials: false` when the original login record is missing. This adds no HTTP or preload mutation route. Prior-generation dispatch failures can become `failed/not_sent` only with matching owner/frozen identity evidence and an intact ledger without the stable message ID; current-process timeouts remain unknown and are never replayed. See [native service recovery](personal/native-service-recovery.md).
 
+
+## Personal desktop notification state
+
+The Electron main process reads `GET /api/workspace/notification-snapshot` on owned-utility invalidation. It projects conversation IDs/titles, current action targets and recent unread result IDs. Messages, tool arguments, approval payloads and errors stay in their original records. This path is excluded from the renderer's fixed IPC request routes. Bootstrap summaries expose `attentionKind` and thread detail adds current `attentionTargets` for click readback. The macOS preload offers fixed preference commands and a queued notification click from main. Preferences are local to the selected personal workspace.
 
 ## Personal conversation unread state
 

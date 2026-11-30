@@ -1969,10 +1969,13 @@ summary {
 
 /* Device provenance and presence remain legible without motion or color alone. */
 .im-avatar { position: relative; overflow: visible; }
-.im-presence-dot { position: absolute; right: -1px; bottom: -1px; width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--im-surface, #fff); background: #92989e; box-sizing: content-box; }
-.im-presence-dot.online, .device-state.online::before { background: #24966a; }
-.im-presence-dot.attention, .im-presence-dot.reconnecting { background: #c48b2d; }
-.im-presence-dot.unknown { background: #92989e; }
+.im-presence-dot { position: absolute; z-index: 3; right: -1px; bottom: -1px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--im-paper, #fff); background: #92989e; box-sizing: content-box; }
+.im-presence-dot[data-status="online"], .device-state.online::before { background: #24966a; }
+.im-presence-dot[data-status="working"] { background: #4277cf; }
+.im-presence-dot:is([data-status="waiting"], [data-status="attention"]) { background: #b47a21; }
+.im-presence-dot:is([data-status="configured"], [data-status="unknown"], [data-status="reconnecting"]) { background: var(--im-paper, #fff); box-shadow: inset 0 0 0 1.5px var(--im-presence-ring, #92989e); }
+.im-presence-dot[data-status="configured"] { --im-presence-ring: #6c88ad; }
+.im-presence-dot[data-status="reconnecting"] { --im-presence-ring: #b47a21; }
 .device-sharing .integration-section-heading h3 { display: flex; align-items: center; gap: 8px; }
 .device-state { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--im-muted, #68737d); }
 .device-state::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #92989e; }
@@ -1986,6 +1989,5 @@ summary {
 .device-sharing-invite { margin-top: 15px; font-size: 13px; line-height: 1.6; }
 .device-sharing-requests { margin-top: 16px; font-size: 13px; }
 .im-contact-status { flex-wrap: wrap; }
-.im-contact-status small { flex-basis: 100%; font-size: 12px; }
+.im-contact-status small { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .device-sharing-fields { grid-template-columns: 1fr; } }
-@media (prefers-color-scheme: dark) { .im-presence-dot { border-color: #202830; } }

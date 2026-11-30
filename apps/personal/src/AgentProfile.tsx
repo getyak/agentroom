@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ChevronRight, Clock3, Link2, Loader2, Pause, Play, Settings2 } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Modal } from "./ConversationPanels";
-import { Avatar, availabilityText } from "./MessengerDialogs";
+import { Avatar } from "./ContactAvatar";
+import { ContactStatusDetails } from "./ContactStatusDetails";
 import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-types";
 import type { Contact } from "./types";
 import "./agent-profile.css";
@@ -127,7 +128,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <div className="im-agent-profile" data-testid="im-agent-profile" data-contact-id={contact.id}>
-      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><small><i className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} />{availabilityText[contact.availability]}</small></div></div>
+      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><ContactStatusDetails contact={contact} /></div></div>
       {description && <p className="im-agent-description">{description}</p>}
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>

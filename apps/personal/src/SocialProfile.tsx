@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, MessageCircle, UserPlus } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
@@ -21,6 +21,7 @@ export type SocialProfile = SocialContact & {
   counts: { following: number; followers: number };
   agents: ShowcaseAgent[];
   presence?: Exclude<Presence, "hidden">;
+  presenceExpiresInMs?: number;
   presencePreference?: Presence;
   friendAgents?: string[];
   options?: { id: string; name: string }[];
@@ -57,6 +58,17 @@ export function SocialProfileCard({ profile, origin, actions }: {
   profile: SocialProfile; origin: string; actions?: ReactNode;
 }) {
   const { person, counts, bio, presence, agents } = profile;
+  const [expiredProfile, setExpiredProfile] = useState<SocialProfile>();
+  useEffect(() => {
+    if (!profile.presence) return;
+    const remaining = Math.min(45_000, profile.presenceExpiresInMs ?? 45_000);
+    const expiresAt = performance.now() + remaining;
+    const expire = () => setExpiredProfile(profile);
+    const recheck = () => { if (performance.now() >= expiresAt) expire(); };
+    const timer = window.setTimeout(expire, remaining);
+    document.addEventListener("visibilitychange", recheck);
+    return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", recheck); };
+  }, [profile]);
   const initials = Array.from(person.name.trim()).slice(0, 2).join("");
   return <article className="social-profile" data-testid="friends-social-profile">
     <header className="social-profile-header">
@@ -65,7 +77,7 @@ export function SocialProfileCard({ profile, origin, actions }: {
         <h2>{person.name}</h2>
         {bio && <p>{bio}</p>}
         <ProfileStats counts={counts} />
-        {presence && <small className="social-presence" data-presence={presence} data-testid="friends-profile-presence">
+        {presence && profile !== expiredProfile && <small className="social-presence" data-presence={presence} data-testid="friends-profile-presence">
           {presence === "busy" ? "忙碌" : "在线"}
         </small>}
       </div>
@@ -125,7 +137,7 @@ export function SocialProfileEditor({ profile, origin, busy, onSave, onCancel }:
       onChange={event => setBio(event.target.value)} data-testid="friends-profile-bio" /></label>
     <label className="friends-field">在线状态 · 仅好友可见<select value={presence}
       onChange={event => setPresence(event.target.value as Presence)} data-testid="friends-profile-presence-choice">
-      <option value="hidden">隐藏</option><option value="online">在线时显示</option><option value="busy">在线时显示忙碌</option>
+      <option value="hidden">隐藏</option><option value="online">客户端在线时显示「在线」</option><option value="busy">客户端在线时显示「忙碌」</option>
     </select></label>
     <small>简介和代表 Agent 可由持名片链接或好友码的人查看。</small>
     {featured.map((agent, index) => <fieldset key={agent.id} className="social-editor-agent">

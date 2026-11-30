@@ -32,6 +32,7 @@ import { buildCsp, isExternalUrlAllowed, normalizeServerUrl, resolveServerUrl } 
 import { IPC, type DesktopInfo } from "../shared/desktop-api";
 import { isAgentNotifyMode } from "../shared/notifications";
 import { DesktopNotifier } from "./notifications";
+import { PersonalNotifications } from "./personal-notifications";
 import { DesktopStorage } from "./storage";
 import { ConnectorManager, connectorsEnvFromProcess } from "./connectors/manager";
 import { buildDiagnostics, writeDiagnostics } from "./diagnostics";
@@ -87,6 +88,7 @@ const rendererDocumentUrl = devServerUrl ? new URL(personalMode ? "personal/inde
 let storage: DesktopStorage;
 let connectors: ConnectorManager;
 let notifier: DesktopNotifier;
+let personalNotifications: PersonalNotifications | undefined;
 let mainWindow: BrowserWindow | null = null;
 let agentCardWindow: BrowserWindow | null = null;
 let waitingAgentCard: AgentCardShareTarget | null = null;
@@ -433,6 +435,16 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
+  ipcMain.handle(PERSONAL_IPC.notifications, (event, command: unknown) => {
+    if (!fromPersonal(event) || !personalNotifications || switchingWorkspace || quitting) throw new Error("forbidden");
+    return personalNotifications.command(command);
+  });
+  ipcMain.handle(PERSONAL_IPC.notificationPeekClick, event =>
+    fromPersonal(event) && !switchingWorkspace && !quitting ? personalNotifications?.peekClick() ?? null : null);
+  ipcMain.on(PERSONAL_IPC.notificationAckClick, (event, token: unknown) => {
+    if (fromPersonal(event) && !switchingWorkspace && !quitting) personalNotifications?.ackClick(token);
+  });
+
   ipcMain.handle(PERSONAL_IPC.update, async (event, input: unknown) => {
     if (!fromPersonal(event) || !updater || !input || typeof input !== "object") throw new Error("forbidden");
     const { kind, version } = input as { kind?: unknown; version?: unknown };
@@ -678,6 +690,7 @@ async function switchTestWorkspace(action: unknown) {
 
 function closeOwnedResources() {
   return shutdownPromise ??= (async () => {
+    personalNotifications?.stop();
     matrixHost?.stop();
     artifactPreviewChecker?.close();
     localLogin?.stop();
@@ -826,6 +839,15 @@ if (!gotLock) {
       });
       connectors = new ConnectorManager(connectorsEnvFromProcess(), dir);
     } else {
+      if (process.platform === "darwin") {
+        personalNotifications = new PersonalNotifications(join(workspaceProfile.personalData, "desktop-notifications.json"),
+          () => personalHost!.notificationSnapshot(),
+          () => {
+            if (quitting || switchingWorkspace) return;
+            focusWindow();
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.notificationClicked);
+          });
+      }
       matrixHost = new MatrixHost(dir, devServerUrl, () => {
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
       }, snapshot => {
@@ -878,7 +900,8 @@ if (!gotLock) {
           if (event.friendsAccountChanged) void matrixHost?.friendsAccountChanged().catch(() => {});
           if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, event);
           if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck);
-          if (event.agentCardPending && !automation.enabled && !mainWindow?.isFocused() && Notification.isSupported()) {
+          if (!event.progressOnly && !quitting && !switchingWorkspace) personalNotifications?.invalidate();
+          if (event.agentCardPending && personalNotifications?.enabled && !automation.enabled && !BrowserWindow.getFocusedWindow() && Notification.isSupported()) {
             const request = new Notification({ title: "AgentRoom", body: "有访客请求与 Agent 对话。打开审批即可处理。" });
             request.on("click", () => {
               focusWindow();

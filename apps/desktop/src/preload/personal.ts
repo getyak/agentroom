@@ -1,4 +1,4 @@
-import type { DesktopUpdate } from "@agentstudio/personal/desktop-contract";
+import type { DesktopUpdate, PersonalNotificationTarget } from "@agentstudio/personal/desktop-contract";
 import { contextBridge, ipcRenderer } from "electron";
 import type { FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, type AgentStudioPersonal, type PersonalCommand } from "../shared/personal-api";
@@ -13,6 +13,20 @@ ipcRenderer.on(PERSONAL_IPC.friendShare, (_event, target: FriendShareTarget) => 
   if (receiveFriendShare) receiveFriendShare(target);
   else queuedFriendShare = target;
 });
+
+let receiveNotification: ((target: PersonalNotificationTarget) => void) | undefined;
+let lastNotificationToken: string | undefined;
+const deliverNotification = () => {
+  if (!receiveNotification) return;
+  void (ipcRenderer.invoke(PERSONAL_IPC.notificationPeekClick) as Promise<{ token: string; target: PersonalNotificationTarget } | null>)
+    .then(envelope => {
+      if (!envelope || !receiveNotification || envelope.token === lastNotificationToken) return;
+      receiveNotification(envelope.target);
+      lastNotificationToken = envelope.token;
+      ipcRenderer.send(PERSONAL_IPC.notificationAckClick, envelope.token);
+    }).catch(() => {});
+};
+ipcRenderer.on(PERSONAL_IPC.notificationClicked, deliverNotification);
 
 const api: AgentStudioPersonal = {
   platform: info.platform,
@@ -45,6 +59,12 @@ const api: AgentStudioPersonal = {
     });
     ipcRenderer.on(PERSONAL_IPC.changed, listener);
     return () => ipcRenderer.removeListener(PERSONAL_IPC.changed, listener);
+  },
+  notifications: command => ipcRenderer.invoke(PERSONAL_IPC.notifications, command),
+  onNotificationOpen: callback => {
+    receiveNotification = callback;
+    deliverNotification();
+    return () => { if (receiveNotification === callback) receiveNotification = undefined; };
   },
   onFriendShare: (callback) => {
     receiveFriendShare = callback;

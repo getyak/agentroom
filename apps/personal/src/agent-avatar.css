@@ -16,7 +16,6 @@
 .im-avatar-state-mark { position: absolute; right: -2px; bottom: -2px; z-index: 4; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; border: 2px solid var(--im-surface, #fff); background: #b17a28; color: #fff; font-size: 10px; font-weight: 700; line-height: 1; }
 .im-avatar[data-activity="completed"] .im-avatar-state-mark { background: #26996e; animation: agent-avatar-complete 1.7s ease-out both; }
 .im-avatar[data-activity="queued"] .im-avatar-state-mark { background: #8a919a; }
-.im-avatar:is([data-activity="waiting"], [data-activity="attention"], [data-activity="queued"]) .im-presence-dot { display: none; }
 .im-avatar[data-motion="off"] .im-avatar-orbit, .im-avatar[data-motion="off"] .im-avatar-orbit::before, .im-avatar[data-motion="off"] .im-avatar-state-mark { animation: none; }
 .im-avatar[data-motion="off"][data-activity="completed"] .im-avatar-orbit { opacity: 0; }
 .im-avatar[data-motion="off"][data-activity="completed"] .im-avatar-state-mark { display: none; }

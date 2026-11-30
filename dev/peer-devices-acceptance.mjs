@@ -61,6 +61,7 @@ try {
   const sourceAvatar = await row.getByTestId('im-avatar-image').getAttribute('src');
   expect(imported.avatar).toEqual(contact.avatar);
   await expect(row.getByTestId('im-presence-dot')).toHaveAttribute('data-state', 'online');
+  await expect(row.getByTestId('im-presence-dot')).toHaveAttribute('data-status', 'online');
   await row.click();
   await expect(target.getByTestId('im-agent-card-access')).toHaveText('可聊天和使用工具');
   await target.getByTestId('im-start-chat').click();
@@ -89,6 +90,11 @@ try {
   const saved = peer.store.require('remote_node', node.id);
   peer.store.put('remote_node', { ...saved, lastSeenAt: new Date(Date.now() - 65_000).toISOString() });
   await target.getByTestId('im-refresh').click(); await expect(target.getByTestId('im-header-status')).toContainText('离线');
+  await target.getByTestId('im-chat-info').click();
+  const offlinePresence = target.getByTestId('im-agent-profile').getByTestId('im-contact-presence');
+  await expect(offlinePresence).toHaveAttribute('data-status', 'offline');
+  await expect(offlinePresence).toContainText('来源设备上次在线');
+  await target.getByTestId('personal-modal-close').click();
   await target.setViewportSize({ width: 390, height: 844 }); await target.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   expect(await target.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await target.screenshot({ path: join(output, 'peer-offline-narrow-dark.png') });

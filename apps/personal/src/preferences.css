@@ -74,3 +74,5 @@
 }
 
 .nango-receipt-warning { padding: 10px 12px; border-radius: 8px; background: var(--attention-soft); color: var(--attention); font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+
+.im-notification-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-top: 12px; }
