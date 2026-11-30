@@ -26,7 +26,7 @@ import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import "./artifacts.css";
 import { ChatSendButton } from "./ChatMessage";
 import { ConversationTimeline } from "./ConversationTimeline";
-import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
+import { ConversationIdentity } from "./MessengerIdentity";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
@@ -98,14 +98,15 @@ function Messenger() {
   const matrixViewIsCurrent = matrixAccount && matrixViewOwner === matrixAccount.mxid;
   const matrixRoomId = matrixViewIsCurrent ? chosenMatrixRoom : null;
   const matrixAgent = matrixViewIsCurrent ? chosenMatrixAgent : undefined;
-  const [matrixProfilePeer, setMatrixProfilePeer] = useState<string | null>(null);
+  const matrixComposer = useRef<HTMLTextAreaElement>(null);
+  const [matrixProfileTrigger, setMatrixProfileTrigger] = useState<{ peer: string; anchor: HTMLButtonElement } | null>(null);
   const [matrixContactDetails, setMatrixContactDetails] = useState<"chat" | "agents" | null>(null);
   useEffect(() => {
     if (!matrixViewOwner || matrixViewIsCurrent) return;
     setMatrixViewOwner(undefined);
     setMatrixRoomId(null);
     setMatrixAgent(undefined);
-    setMatrixProfilePeer(null);
+    setMatrixProfileTrigger(null);
   }, [matrixViewIsCurrent, matrixViewOwner]);
   const [screen, setScreen] = useState<Screen>(() => new URL(location.href).searchParams.has("artifact") ? "library" : "chats");
   const [data, setData] = useState<Bootstrap | null>(read("bootstrap", null));
@@ -302,11 +303,13 @@ function Messenger() {
     if (!matrixAccount) return;
     setMatrixViewOwner(matrixAccount.mxid);
     setMatrixAgent(undefined);
-    setMatrixProfilePeer(null);
+    setMatrixProfileTrigger(null);
     setMatrixContactDetails(details);
     setMatrixRoomId(id); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false); setFriendsChat(undefined);
     setSearch(""); if (screen !== "chats" || filter === "agent") setFilter("all");
   };
+
+  const focusMatrixComposer = () => requestAnimationFrame(() => matrixComposer.current?.focus({ preventScroll: true }));
 
   const openApprovalChat = (selectedApproval: Approval) => {
     const matrixRoom = selectedApproval.source?.matrix?.roomId;
@@ -508,7 +511,7 @@ function Messenger() {
       persistDraft(id, { ...current, attachments: [...current.attachments, ...added], revision: current.revision + 1 });
     } catch (e) { setError(errorText(e)); }
   };
-  const switchScreen = useCallback((value: Screen) => { setVisitorRequestId(undefined); setApprovalId(null); setApprovalNotice(""); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfilePeer(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, []);
+  const switchScreen = useCallback((value: Screen) => { setVisitorRequestId(undefined); setApprovalId(null); setApprovalNotice(""); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfileTrigger(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, []);
   useEffect(() => desktop?.onChanged(event => {
     if (event?.openAgentCardApprovals) switchScreen("approvals");
   }), [desktop, switchScreen]);
@@ -612,8 +615,8 @@ function Messenger() {
   const activeMatrixRoom = allMatrixRooms.find(room => room.id === matrixRoomId);
   const activeMatrixPeer = activeMatrixRoom?.kind === "contact" ?
     matrixContacts.find(room => room.peerMxid === activeMatrixRoom.peerMxid)?.peerMxid : undefined;
-  const matrixProfile = screen === "chats" && matrixProfilePeer && matrixProfilePeer === activeMatrixPeer ?
-    matrixContacts.find(room => room.peerMxid === matrixProfilePeer) : undefined;
+  const matrixProfile = screen === "chats" && matrixProfileTrigger && matrixProfileTrigger.peer === activeMatrixPeer ?
+    matrixContacts.find(room => room.peerMxid === matrixProfileTrigger.peer) : undefined;
   const friendInvitationCount = (matrix.snapshot?.rooms.filter(isMatrixInvitation).length ?? 0) +
     (friendsState?.relationships.filter(item => item.state === "pending" && item.direction === "incoming").length ?? 0);
   const shownRelationships = scopedRelationships.filter(item => matches(`${item.title} ${item.description}`) &&
@@ -680,12 +683,15 @@ function Messenger() {
           onOpen={openThread} onNew={() => setNewChat(true)} />}
         {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => setFriendsOpen(true)}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
-          <span className="im-row-copy"><strong>好友</strong><small>{friendInvitationCount ? `${friendInvitationCount} 份待处理邀请` : "关注、添加好友和邀请朋友"}</small></span>
+          <span className="im-row-copy"><strong>好友管理</strong>{friendInvitationCount > 0 && <small>{friendInvitationCount} 份待处理邀请</small>}</span>
           <ChevronRight size={16} className="im-muted" />
         </button>}
-        {screen === "contacts" && shownMatrixContacts.map(room =>
-          <MatrixRoomRow key={room.id} room={room} contactRow selected={selectedMatrixContact?.id === room.id}
-            onOpen={() => { setContactSelection({ kind: "matrix", id: room.peerMxid }); setMobileDetail(true); }} />)}
+        {screen === "contacts" && shownMatrixContacts.length > 0 && <section className="matrix-directory-contacts" aria-label="好友">
+          <h2>好友</h2>
+          {shownMatrixContacts.map(room =>
+            <MatrixRoomRow key={room.id} room={room} contactRow selected={selectedMatrixContact?.id === room.id}
+              onOpen={() => { setContactSelection({ kind: "matrix", id: room.peerMxid }); setMobileDetail(true); }} />)}
+        </section>}
         {screen === "contacts" && people.map(person => <ContactDirectoryRow key={person.id} contact={person}
           selected={contactId === person.id} onOpen={() => { setContactId(person.id); setMobileDetail(true); }} onChat={() => void startChat(person)} />)}
         {screen === "approvals" && shownVisitorApprovals.map(request => <button key={request.id} type="button"
@@ -712,10 +718,10 @@ function Messenger() {
         <IconButton label="关闭结果" onClick={() => setApprovalNotice("")}><X size={16} /></IconButton>
       </div>}
       {screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
-        <header className="im-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
-        <div className="im-contact-detail" data-testid="im-contact-detail">
-          <MatrixContactCard room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act}
-            onChat={() => openMatrixRoom(selectedMatrixContact.id)} onAgents={() => openMatrixRoom(selectedMatrixContact.id, "agents")} />
+        <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人</strong></header>
+        <div className="im-contact-detail matrix-contact-pane" data-testid="im-contact-detail">
+          <MatrixContactCard key={selectedMatrixContact.id} room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act}
+            onChat={() => { openMatrixRoom(selectedMatrixContact.id); focusMatrixComposer(); }} onAgents={() => openMatrixRoom(selectedMatrixContact.id, "agents")} />
         </div>
       </> : screen === "contacts" && contact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
@@ -771,11 +777,11 @@ function Messenger() {
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={matrixRoomId} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} identityReady={matrix.snapshot?.account?.identityReady}
-        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails}
+        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer}
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
-        onOpenContact={activeMatrixPeer ? () => setMatrixProfilePeer(activeMatrixPeer) : undefined} />
+        onOpenContact={activeMatrixPeer ? anchor => setMatrixProfileTrigger({ peer: activeMatrixPeer, anchor }) : undefined} />
       : screen === "chats" && selected ? <>
         <header className="im-header im-conversation-header">
           <IconButton label="返回聊天列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
@@ -863,10 +869,12 @@ function Messenger() {
             </div>,
         } : undefined} />
     </Modal>}
-    {matrixProfile && <Modal title="联系人信息" className="im-dialog im-friends-dialog" onClose={() => setMatrixProfilePeer(null)}>
+    {matrixProfile && matrixProfileTrigger && <Modal title="联系人信息" className="im-dialog matrix-contact-popover"
+      anchor={matrixProfileTrigger.anchor} onClose={() => setMatrixProfileTrigger(null)}>
       <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} onAgents={() => openMatrixRoom(matrixProfile.id, "agents")} onChat={() => {
-        setMatrixProfilePeer(null);
+        setMatrixProfileTrigger(null);
         if (activeMatrixRoom?.membership !== "join" || !activeMatrixRoom.encrypted || !activeMatrixRoom.accepted) openMatrixRoom(matrixProfile.id);
+        focusMatrixComposer();
       }} />
     </Modal>}
     {discoveryOpen && <Modal title="发现本机助手" className="im-dialog" onClose={() => setDiscoveryOpen(false)}><HostDiscovery onOpenContact={async id => { const peer = contacts.find(item => item.id === id); if (peer) { await startChat(peer); setDiscoveryOpen(false); } }} onPrepareRoles={() => { setDiscoveryOpen(false); setOnboardingOpen(true); }} onConnect={() => { setDiscoveryOpen(false); setPreferences(true); }} /></Modal>}

@@ -166,7 +166,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
             {timestamp && <time dateTime={timestamp} title={date.toLocaleString("zh-CN")}>{conversationTime(timestamp)}</time>}
           </span>
           <span className="im-row-preview">{chat.status === "needs_input" ? <span className="im-attention">等待你审批</span>
-            : chat.status === "running" ? <span className="im-blue">正在回复…</span>
+            : chat.status === "running" ? <span className="im-blue">正在处理…</span>
             : chat.preview ? <MarkdownPreview text={chat.preview} /> : chat.fallback}
             {Boolean(chat.pendingApprovals) && <b className="im-count">{chat.pendingApprovals}</b>}
           </span>

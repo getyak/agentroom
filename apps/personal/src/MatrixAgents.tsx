@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Bot } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
+import { ChatSendButton } from "./ChatMessage";
 import { Modal } from "./ConversationPanels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
@@ -266,18 +267,25 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
     } finally { setPending(false); }
   }
 
-  return <Modal title="群 Agent" onClose={onClose}>
+  return <Modal title="群 Agent" className="im-dialog im-friends-center matrix-group-agent-dialog" onClose={onClose}>
     <div className="friends-panel matrix-group-agents" data-testid="matrix-group-agent-panel">
-      {!view?.ready ? <p role="status">正在核对群成员和设备。</p> : <>
-        {view.offers.map(({ ownerMxid, agentId, channelRoomId, card }) => <div className="friends-row" key={JSON.stringify([ownerMxid, agentId])} data-testid="matrix-group-agent-offer">
-          {card && <Avatar contact={{ id: card.targetKey, name: card.name, kind: "agent", color: card.avatar?.palette ?? "teal", avatar: card.avatar }} size="small" />}
-          <span><strong>{card?.name ?? "群 Agent"}</strong><small>{ownerMxid}</small></span>
-          {card && channelRoomId && card.availability === "ready" ? <button type="button" className="friends-button" data-testid="matrix-group-agent-call"
-            onClick={() => onOpenAgent({ roomId: channelRoomId, groupRoomId: roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })}>私密调用</button>
-            : !channelRoomId ? <button type="button" className="friends-button" disabled={pending} data-testid="matrix-group-agent-friend"
-              onClick={() => void perform({ action: "friend-request", mxid: ownerMxid })}>建立好友通道</button>
-            : !card ? <small>等对方分享名片并完成核验</small> : <small>暂不可用</small>}
-        </div>)}
+      {!view?.ready ? <p className="matrix-group-agent-hint" role="status">正在核对群成员和设备…</p> : <>
+        {view.offers.length > 0 && <ul className="matrix-group-agent-offers">
+          {view.offers.map(({ ownerMxid, agentId, channelRoomId, card }) => <li className="matrix-group-agent-offer" key={JSON.stringify([ownerMxid, agentId])} data-testid="matrix-group-agent-offer">
+            {card
+              ? <Avatar contact={{ id: card.targetKey, name: card.name, kind: "agent", color: card.avatar?.palette ?? "teal", avatar: card.avatar }} size="small" />
+              : <span className="matrix-group-agent-placeholder" aria-hidden="true"><Bot size={17} /></span>}
+            <div className="matrix-group-agent-identity">
+              <strong>{card?.name ?? (channelRoomId ? "等待分享并核验名片" : "尚未建立好友通道")}</strong>
+              <small title={ownerMxid}>{ownerMxid}</small>
+              {card && channelRoomId && card.availability !== "ready" && <small>暂不可用</small>}
+            </div>
+            {card && channelRoomId && card.availability === "ready" ? <button type="button" className="friends-button" data-testid="matrix-group-agent-call"
+              onClick={() => onOpenAgent({ roomId: channelRoomId, groupRoomId: roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })}>私密调用</button>
+              : !channelRoomId && <button type="button" className="friends-button" disabled={pending} data-testid="matrix-group-agent-friend"
+                onClick={() => void perform({ action: "friend-request", mxid: ownerMxid })}>建立好友通道</button>}
+          </li>)}
+        </ul>}
         {view.reviews.length > 0 && <section className="matrix-group-agent-section" aria-label="待审批">
           <h3>待审批</h3>
           {view.reviews.map(({ channelRoomId, agentName, request }) => <MatrixApprovalCard key={request.id} request={request} agentName={agentName} pending={pending}
@@ -302,7 +310,7 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
           </div>)}
         </section>}
         {!view.canManage && view.own.some(agent => agent.enabled) && <p>群管理员可以调整展示。</p>}
-        {!view.offers.length && !view.reviews.length && !view.grants.length && !view.artifacts.length && !view.workspaceEdits?.length && !(view.canManage && view.own.length) && <p>群里还没有可用的 Agent。</p>}
+        {!view.offers.length && !view.reviews.length && !view.grants.length && !view.artifacts.length && !view.workspaceEdits?.length && !(view.canManage && view.own.length) && <p className="matrix-group-agent-hint">群里还没有可用的 Agent。</p>}
       </>}
       {error && <p className="friends-error" role="alert">{error}</p>}
     </div>
@@ -357,11 +365,13 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
       </article>)}
     </div>
     {error && <p className="friends-error" role="alert">{error}</p>}
-    {card?.availability === "ready" ? <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => void submit(event)}>
-      <textarea aria-label={`给 ${card.name} 的消息`} data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={2}
-        onChange={event => setPurpose(event.target.value)} />
-      <button className="im-primary" data-testid="matrix-agent-call-submit" disabled={pending || !purpose.trim()}>发送</button>
-    </form> : <p className="im-composer-hint">{view?.ready ? "这个 Agent 当前不可用。" : "正在核对好友设备与 Agent 权限。"}</p>}
+    {card?.availability === "ready" ? <div className="im-composer-area">
+      <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => void submit(event)}>
+        <textarea aria-label={`给 ${card.name} 的消息`} placeholder="问 Agent…" data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={1}
+          onChange={event => setPurpose(event.target.value)} />
+        <ChatSendButton testId="matrix-agent-call-submit" disabled={pending || !purpose.trim()} sending={pending} />
+      </form>
+    </div> : <p className="im-composer-hint">{view?.ready ? "这个 Agent 当前不可用。" : "正在核对好友设备与 Agent 权限。"}</p>}
   </>;
 }
 

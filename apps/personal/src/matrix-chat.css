@@ -5,12 +5,29 @@
   margin-block: 0 14px;
 }
 .matrix-chat-message.mine { flex-direction: row-reverse; }
+.matrix-group-message { align-items: flex-start; }
+.matrix-group-message .im-avatar { flex-shrink: 0; }
+.matrix-chat-sender, .matrix-chat-time { color: var(--im-muted); line-height: 1.35; }
+.matrix-chat-sender { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
+.matrix-group-sender { min-width: 0; }
+.matrix-group-sender > summary {
+  display: flex; align-items: center; gap: 4px; width: fit-content; max-width: 100%;
+  padding: 2px; border-radius: 4px; cursor: pointer; color: var(--im-muted); list-style: none;
+}
+.matrix-group-sender > summary::-webkit-details-marker { display: none; }
+.matrix-group-sender > summary > svg { flex: none; }
+.matrix-group-sender[open] > summary > svg { transform: rotate(90deg); }
+.matrix-group-sender > p {
+  margin: 2px 0; padding: 4px 7px; border-radius: 5px;
+  color: var(--im-muted); background: var(--im-well); font-size: 11px;
+  overflow-wrap: anywhere; user-select: text;
+}
+.matrix-group-message.mine .matrix-group-sender > summary { margin-inline-start: auto; }
+
+.matrix-chat-time { font-size: 11px; font-variant-numeric: tabular-nums; }
+.matrix-group-message-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; }
+.matrix-group-message.mine .matrix-group-message-meta { justify-content: flex-end; }
 .matrix-message-contact { display: inline-flex; flex-shrink: 0; padding: 0; border-radius: 50%; }
-.matrix-contact-card { width: 100%; max-width: 720px; }
-.matrix-contact-card .im-contact-summary { align-items: center; }
-.im-friends-dialog .matrix-contact-card { padding: 18px 24px 20px; }
-.matrix-contact-card .im-contact-summary > .im-avatar { width: 64px; height: 64px; flex: 0 0 64px; }
-.matrix-contact-card .im-profile-actions { margin-top: 16px; }
 .matrix-chat-message-body {
   display: grid;
   gap: 4px;
@@ -82,7 +99,6 @@
 .matrix-chat-details summary { cursor: pointer; }
 .matrix-chat-details .friends-error { margin-top: 8px; }
 .matrix-chat-verify-request { white-space: nowrap; color: var(--im-blue); }
-.matrix-contact-mxid { color: var(--im-muted); overflow-wrap: anywhere; }
 .matrix-edit-name { align-self: flex-start; }
 .matrix-name-editor { max-width: 27rem; padding-block: 10px; }
 .matrix-name-editor small { color: var(--im-muted); }

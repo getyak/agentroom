@@ -8,7 +8,7 @@ The native window places its system traffic lights in a shallow, uninterrupted t
 
 All conversations use the same row layout with a portrait, name, time, and latest-message preview when available. Pinned rows stay at the top in the saved order. Other rows follow most recent activity. The contact header sits in the chat toolbar.
 
-Agent replies use rounded gray chat bubbles, with Grok as the reference for the neutral incoming surface. Direct chats, group chats and streaming replies share the same bubble treatment. They have no repeated identity, timestamp, model label or document link. The owner's messages use a deep slate-blue bubble with white text and the same even radius. Group portraits align with the beginning of their reply. Failure, incomplete delivery and approvals remain explicit.
+Agent replies use rounded gray chat bubbles, with Grok as the reference for the neutral incoming surface. Direct chats, group chats and streaming replies share the same bubble treatment. They have no repeated identity, timestamp, model label or document link. The owner's messages use a deep slate-blue bubble with white text and the same even radius. Group portraits align with the beginning of their reply. Failure, incomplete delivery and approvals remain explicit. Preparing, thinking, replying and saving use a single compact status row. Streaming replies keep the status and any stop action close to the text.
 
 | Token | Light | Role |
 | --- | --- | --- |
@@ -19,6 +19,8 @@ Agent replies use rounded gray chat bubbles, with Grok as the reference for the 
 | Secondary ink | `#5d6b77` | Supporting text |
 | Action | `#35627b` | Links, selection and focus |
 | Owner message | `#294f68` | Separates the owner's input from Agent text |
+
+Matrix groups share the Matrix chat bubble and composer styles. Incoming group messages put the sender above the bubble and the timestamp below it. Expanding a group sender byline reveals the full Matrix ID, including on replies attributed to an Agent. The group Agent dialog uses a compact, scrollable list with a separate identity and action for each offer.
 
 Use the system SF/PingFang stack. Body text is 15 px with 1.85 line height; restrained headings and paragraph space support longer Markdown replies. Portrait shape scales with size. Avoid gradients, ornamental dividers and repeated labels. Empty states use one plain symbol and useful next actions.
 

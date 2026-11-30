@@ -73,11 +73,39 @@
 .matrix-workspace-patch { display: grid; gap: 6px; min-width: 0; }
 .matrix-workspace-patch > div { border-inline-start: 2px solid var(--friends-border); padding: 5px 9px; min-width: 0; }
 .matrix-workspace-patch pre { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
-.matrix-group-agents { padding-block: 4px; }
-.matrix-group-agents .friends-row > span { min-width: 0; overflow-wrap: anywhere; }
-.matrix-group-agents .friends-row > .friends-button { flex-shrink: 0; }
+.im-app .im-dialog.im-friends-center.matrix-group-agent-dialog { width: min(440px, calc(100vw - 24px)); border-radius: 14px; }
+.im-app .im-dialog.matrix-group-agent-dialog::backdrop { background: rgb(22 25 36 / 16%); backdrop-filter: blur(1.5px); }
+.im-app .im-dialog.im-friends-center.matrix-group-agent-dialog .modal-header { padding: 8px 18px; gap: 12px; }
+.im-app .matrix-group-agent-dialog .modal-header h2 { font-size: 15px; }
+.matrix-group-agent-dialog .modal-header .icon-button { width: 32px; height: 32px; }
+.matrix-group-agent-dialog .modal-header .icon-button svg { width: 17px; height: 17px; }
+.matrix-group-agent-dialog .modal-inner > .matrix-group-agents { padding: 12px 18px 16px; gap: 12px; }
+.matrix-group-agent-offers { display: grid; min-width: 0; list-style: none; margin: 0; padding: 0; }
+.matrix-group-agent-offer {
+  display: grid; grid-template-columns: 31px minmax(0, 1fr) auto;
+  align-items: center; gap: 10px; min-width: 0; padding-block: 6px;
+}
+.matrix-group-agent-offer + .matrix-group-agent-offer { border-top: 1px solid var(--friends-border); }
+.matrix-group-agent-placeholder {
+  display: grid; place-items: center; width: 31px; height: 31px;
+  border-radius: 9px; color: var(--im-muted); background: var(--im-well);
+}
+.matrix-group-agent-identity { min-width: 0; overflow-wrap: anywhere; }
+.matrix-group-agent-identity strong { display: block; font-size: 13px; line-height: 1.4; font-weight: 600; }
+.matrix-group-agents .matrix-group-agent-identity small {
+  color: var(--im-muted); opacity: 1; font-size: 11px; line-height: 1.45; user-select: text;
+}
+.matrix-group-agents .friends-button { padding: 5px 9px; min-height: 30px; font-size: 12px; }
+.matrix-group-agent-hint { color: var(--im-muted); font-size: 13px; padding-block: 4px; }
 .matrix-group-agent-section { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--friends-border); }
 .matrix-group-agent-section > h3 { font-size: 0.9em; margin: 0; }
+@media (max-width: 380px) {
+  .matrix-group-agent-offer { grid-template-columns: 31px minmax(0, 1fr); row-gap: 6px; }
+  .matrix-group-agent-offer > .friends-button { grid-column: 2; justify-self: start; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .im-app .im-dialog.matrix-group-agent-dialog::backdrop { backdrop-filter: none; }
+}
 .friends-share-entry { gap: 14px; }
 .friends-share-entry h2 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
 .friends-share-entry a.friends-button { text-decoration: none; }

@@ -272,7 +272,9 @@ async function exercise(stage, { a, b, evaluationId }) {
     await card.getByTestId('matrix-contact-alias-save').click();
     await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
     await assertContactCard(page, remark.toLowerCase());
-    assert((await card.innerText()).includes(b.mxid), 'Keep the original Matrix ID visible');
+    await card.getByTestId('matrix-contact-account-toggle').click();
+    assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), b.mxid);
+    await card.getByTestId('matrix-contact-account-toggle').click();
     if (!remoteClient) await page.screenshot({ path: join(artifact, 'contact-remark-profile.png') });
     await page.getByTestId('personal-modal-close').click();
     await heading.filter({ hasText: remark }).waitFor();
