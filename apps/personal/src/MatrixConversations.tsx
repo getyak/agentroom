@@ -535,6 +535,7 @@ function MatrixMessageReactions({ message, mxid, busy, onReact }: {
 }) {
   const reactions = message.reactions ?? [];
   const mine = new Set(reactions.filter(reaction => reaction.sender === mxid).map(reaction => reaction.emoji));
+  const nextReaction = (emoji: MatrixReactionEmoji) => mine.size === 1 && mine.has(emoji) ? null : emoji;
   if (!onReact && !reactions.length) return null;
   return <div className="matrix-message-reactions">
     {reactions.length > 0 && <div className="im-reactions" data-testid={`matrix-reactions-${message.id}`} aria-label="消息回应">
@@ -542,7 +543,7 @@ function MatrixMessageReactions({ message, mxid, busy, onReact }: {
         const actors = reactions.filter(reaction => reaction.emoji === emoji);
         const names = actors.map(reaction => reaction.sender === mxid ? "你" : reaction.senderName).join("、");
         return <button type="button" key={emoji} aria-pressed={mine.has(emoji)} aria-label={`${names} 回应 ${emoji}`} title={names}
-          data-testid={`matrix-reaction-${message.id}-${emoji}`} disabled={busy || !onReact} onClick={() => onReact?.(mine.has(emoji) ? null : emoji)}>
+          data-testid={`matrix-reaction-${message.id}-${emoji}`} disabled={busy || !onReact} onClick={() => onReact?.(nextReaction(emoji))}>
           <span>{emoji}</span>{actors.length > 1 && <small>{actors.length}</small>}
         </button>;
       })}
@@ -554,7 +555,7 @@ function MatrixMessageReactions({ message, mxid, busy, onReact }: {
           const picker = event.currentTarget.closest("details");
           picker?.removeAttribute("open");
           picker?.querySelector("summary")?.focus();
-          onReact(mine.has(emoji) ? null : emoji);
+          onReact(nextReaction(emoji));
         }}>{emoji}</button>)}</div>
     </details>}
   </div>;
