@@ -159,6 +159,7 @@ function Messenger() {
   const [contactEditorKind, setContactEditorKind] = useState<"agent" | "human">("agent");
   const [contactEditor, setContactEditor] = useState<Contact | "new" | null>(null);
   const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsChat, setFriendsChat] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
   const [shareAgentId, setShareAgentId] = useState<string>();
   const [shareCardId, setShareCardId] = useState<string>();
@@ -303,7 +304,7 @@ function Messenger() {
     setMatrixAgent(undefined);
     setMatrixProfilePeer(null);
     setMatrixContactDetails(details);
-    setMatrixRoomId(id); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false);
+    setMatrixRoomId(id); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false); setFriendsChat(undefined);
     setSearch(""); if (screen !== "chats" || filter === "agent") setFilter("all");
   };
 
@@ -316,7 +317,7 @@ function Messenger() {
   const openMatrixAgent = (target: MatrixAgentTarget) => {
     if (!matrixAccount) return;
     setMatrixViewOwner(matrixAccount.mxid);
-    setMatrixAgent(target); setMatrixRoomId(null); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false);
+    setMatrixAgent(target); setMatrixRoomId(null); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false); setFriendsChat(undefined);
     if (filter !== "all" && filter !== "agent") setFilter("all");
   };
 
@@ -570,6 +571,15 @@ function Messenger() {
       };
     }),
   ] : [];
+  const friendsActorCode = friendsState?.profile?.code;
+  const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats"
+    ? (friendsState.socialContacts ?? []).flatMap(({ person, canMessage, lastMessageAt }) => canMessage && lastMessageAt ? [{
+      id: JSON.stringify(["friends-social", friendsActorCode, person.code]), testId: `friends-social-chat-${person.code}`,
+      title: person.name, searchTerms: person.code, kind: "human", updatedAt: lastMessageAt,
+      fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === person.code,
+      onOpen: () => { setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
+    }] : [])
+    : [];
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
   const inviteFriends: GroupInviteFriend[] = [];
   if (groupEditor && groupEditor !== "new") {
@@ -665,12 +675,12 @@ function Messenger() {
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
-        {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} otherConversations={matrixConversations}
+        {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
           onOpen={openThread} onNew={() => setNewChat(true)} />}
         {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => setFriendsOpen(true)}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
-          <span className="im-row-copy"><strong>好友</strong><small>{friendInvitationCount ? `${friendInvitationCount} 份待处理邀请` : "添加好友、处理申请和邀请朋友"}</small></span>
+          <span className="im-row-copy"><strong>好友</strong><small>{friendInvitationCount ? `${friendInvitationCount} 份待处理邀请` : "关注、添加好友和邀请朋友"}</small></span>
           <ChevronRight size={16} className="im-muted" />
         </button>}
         {screen === "contacts" && shownMatrixContacts.map(room =>
@@ -835,10 +845,10 @@ function Messenger() {
         onConnect={() => { setLocalPicker(null); setPreferences(true); }}
       />
     </Modal>}
-    {friendsOpen && <Modal key={friendShare?.sequence ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
-      onClose={() => { setFriendsOpen(false); setFriendShare(null); setShareAgentId(undefined); void refreshFriends(); }}>
+    {friendsOpen && <Modal key={friendShare?.sequence ?? friendsChat?.person.code ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
+      onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendShare(null); setShareAgentId(undefined); void refreshFriends(); }}>
       <Friends key={shareAgentId ?? "friends-panel"} ownerName={data?.workspace?.displayName || ""}
-        sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId}
+        sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId} initialChat={friendShare || shareAgentId ? undefined : friendsChat}
         matrix={!friendShare && !shareAgentId && (matrixAccount || managedMatrixProfile) ? {
           mxid: matrixAccount?.mxid,
           preferManagedLookup: matrixAccount ? matrixAccount.managed : Boolean(managedMatrixProfile),

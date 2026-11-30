@@ -192,6 +192,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
 | Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
+| Social profile and following | `friends-social-profile`, `friends-following-count`, `friends-follower-count`, `friends-follow`, `friends-social-<code>`, `friends-social-message`, `friends-social-chat-<code>` |
+| Profile editing and Agent showcase | `friends-profile-edit`, `friends-profile-editor`, `friends-profile-save`, `friends-featured-add`, `friends-profile-featured-agent`, `friends-profile-agent-link`, `friends-profile-presence` |
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
 | Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-agent-share-link-<id>`, `friends-agent-share-url`, `friends-shared-agent-status`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
 

@@ -56,6 +56,29 @@ async function fixture(t) {
   } };
 }
 
+test('a person can feature only an active public Agent conversation link they own', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('showcase-owner@example.test');
+  const other = await f.login('showcase-other@example.test');
+  const id = 'a'.repeat(64);
+  const { code } = owner.profile;
+  await f.ok('profile-agent-visibility', { agentId: id, name: '书友', visible: true }, owner.auth);
+  const { card: foreign } = await f.create(other.auth);
+  const { card: restricted } = await f.create(owner.auth, { audience: 'email', recipient: 'showcase-other@example.test' });
+  const { card: published } = await f.create(owner.auth);
+  const update = card => ({ actorCode: code, bio: '', presence: 'hidden',
+    agents: [{ id, description: '聊聊书', sample: '阅读笔记', cardToken: card.token }] });
+  assert.equal((await f.raw('profile-update', update(foreign), owner.auth)).status, 400);
+  assert.equal((await f.raw('profile-update', update(restricted), owner.auth)).status, 400);
+  await f.ok('profile-update', update(published), owner.auth);
+  const { link } = await f.ok('invite', { clientId: randomUUID() }, owner.auth);
+  const invite = { token: new URLSearchParams(new URL(link.url).hash.slice(1)).get('invite') };
+  const preview = async () => (await f.ok('preview', invite)).socialProfile.agents[0];
+  assert.equal((await preview()).cardToken, published.token);
+  await f.ok('card-revoke', { cardId: published.id }, owner.auth);
+  assert.deepEqual(await preview(), { name: '书友', description: '聊聊书', sample: '阅读笔记' });
+});
+
 test('shared profile is scoped to the intended recipient and pinned at creation', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner@example.test');

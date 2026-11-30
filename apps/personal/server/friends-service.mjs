@@ -16,6 +16,7 @@ import { PairedRunnerService } from './paired-runner-service.mjs';
 const API = '/api/friends';
 const runnerAPI = '/api/agent-runner';
 const DAY = 86_400_000;
+const profilePresenceTTL = 45_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const clientPattern = /^[A-Za-z0-9_-]{22,80}$/;
 const cookieName = 'agentroom_friends';
@@ -23,8 +24,11 @@ const accountCookieName = 'agentroom_account';
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version'],
   respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version'], messages: ['code'], send: ['code', 'text', 'clientId'],
+  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
   watch: ['revision'],
+  follow: ['code', 'actorCode', 'following'],
+  'profile-view': ['code', 'actorCode'],
+  'profile-update': ['actorCode', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
   ...friendGroupActions,
@@ -59,6 +63,10 @@ export function readFriendAction(value) {
 
 function validString(value, limit) {
   if (typeof value !== 'string' || !value.trim() || value.length > limit) throw invalid();
+  return value.trim();
+}
+function profileText(value, limit) {
+  if (typeof value !== 'string' || value.length > limit) throw invalid();
   return value.trim();
 }
 function peerCode(value) {
@@ -127,6 +135,15 @@ class FriendDirectory {
         version INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(low, high)
       );
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
+      CREATE TABLE IF NOT EXISTS friend_follows (
+        follower TEXT NOT NULL REFERENCES people(code), followed TEXT NOT NULL REFERENCES people(code),
+        PRIMARY KEY(follower, followed), CHECK(follower<>followed)
+      );
+      CREATE INDEX IF NOT EXISTS friend_follows_followed ON friend_follows(followed, follower);
+      CREATE TABLE IF NOT EXISTS social_profiles (
+        owner TEXT PRIMARY KEY REFERENCES people(code), bio TEXT NOT NULL, presence TEXT NOT NULL,
+        seen_at INTEGER NOT NULL, agents TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS profile_agent_cards (
         owner TEXT NOT NULL REFERENCES people(code), agent_id TEXT NOT NULL, name TEXT NOT NULL,
         PRIMARY KEY(owner, agent_id)
@@ -233,7 +250,7 @@ class FriendDirectory {
   }
 
   row(code, peer) {
-    return this.db.prepare('SELECT * FROM relationships WHERE low=? AND high=?').get(...this.pair(code, peer));
+    return this.db.prepare("SELECT * FROM relationships WHERE low=? AND high=? AND state<>'social'").get(...this.pair(code, peer));
   }
 
   relationship(row, code, person = this.person(row.low === code ? row.high : row.low)) {
@@ -245,7 +262,7 @@ class FriendDirectory {
     const rows = profile ? this.db.prepare(`
       SELECT r.*, p.code AS peer_code, p.name AS peer_name FROM relationships r
       JOIN people p ON p.code=CASE WHEN r.low=? THEN r.high ELSE r.low END
-      WHERE (r.low=? OR r.high=?) ORDER BY r.updated_at DESC
+      WHERE (r.low=? OR r.high=?) AND r.state<>'social' ORDER BY r.updated_at DESC
     `).all(profile.code, profile.code, profile.code) : [];
     const invitation = profile && this.db.prepare('SELECT client_id, expires_at, claims, token_hash FROM invites WHERE owner=? AND revoked=0 AND expires_at>?').get(profile.code, this.clock());
     return { enabled: true, profile: profile || null,
@@ -261,6 +278,97 @@ class FriendDirectory {
     if (!person) throw missing();
     const row = code === peer ? null : this.row(code, peer);
     return { person, self: code === peer, relationship: row ? this.relationship(row, code, person) : null };
+  }
+
+  followState(code, peer) {
+    const edge = this.db.prepare('SELECT 1 FROM friend_follows WHERE follower=? AND followed=?');
+    return { following: Boolean(edge.get(code, peer)), followsYou: Boolean(edge.get(peer, code)) };
+  }
+
+  socialContacts(code) {
+    return this.db.prepare(`
+      WITH edges AS (
+        SELECT followed AS peer, 1 AS following, 0 AS follows_you FROM friend_follows WHERE follower=?
+        UNION ALL SELECT follower, 0, 1 FROM friend_follows WHERE followed=?
+      )
+      SELECT p.code, p.name, max(e.following) AS following, max(e.follows_you) AS follows_you,
+        r.state='accepted' AS accepted,
+        (SELECT created_at FROM messages WHERE low=r.low AND high=r.high ORDER BY seq DESC LIMIT 1) AS last_message_at
+      FROM edges e JOIN people p ON p.code=e.peer LEFT JOIN relationships r
+        ON r.low=min(?,e.peer) AND r.high=max(?,e.peer)
+      GROUP BY p.code ORDER BY p.name, p.code
+    `).all(code, code, code, code).map(({ code, name, following, follows_you: followsYou, accepted, last_message_at: lastMessageAt }) => {
+      const canMessage = Boolean(accepted || (following && followsYou));
+      return { person: { code, name }, following: Boolean(following), followsYou: Boolean(followsYou), canMessage,
+        ...(canMessage && lastMessageAt !== null && { lastMessageAt }) };
+    });
+  }
+
+  setFollow(code, peer, following) {
+    if (code === peer || typeof following !== 'boolean') throw invalid();
+    return this.transaction(() => {
+      if (!this.person(peer)) throw missing();
+      const result = following
+        ? this.db.prepare('INSERT OR IGNORE INTO friend_follows VALUES (?,?)').run(code, peer)
+        : this.db.prepare('DELETE FROM friend_follows WHERE follower=? AND followed=?').run(code, peer);
+      if (result.changes) this.bump(code, peer);
+      return { socialProfile: this.socialProfile(peer, code) };
+    });
+  }
+
+  touchProfile(code) {
+    const stamp = this.clock();
+    this.db.prepare("UPDATE social_profiles SET seen_at=? WHERE owner=? AND presence<>'hidden' AND seen_at<=?")
+      .run(stamp, code, stamp - 10_000);
+  }
+
+  socialProfile(owner, viewer, verified = false) {
+    const profile = this.db.prepare('SELECT * FROM social_profiles WHERE owner=?').get(owner);
+    const own = viewer === owner;
+    const friends = Boolean(viewer && !own && this.row(viewer, owner)?.state === 'accepted');
+    const follow = viewer && !own ? this.followState(viewer, owner) : { following: false, followsYou: false };
+    const published = profile || own || (friends && verified) ? this.profileAgents(owner) : [];
+    const names = new Map(published.map(({ id, name }) => [id, name]));
+    const agents = (profile ? JSON.parse(profile.agents) : []).flatMap(({ id, description, sample, cardToken }) => {
+      const name = names.get(id);
+      if (!name) return [];
+      const card = cardToken && this.agentCards?.profileShowcase(owner, cardToken);
+      return [{ ...(own && { id }), name, description, sample, ...(card && { cardToken, ...card }) }];
+    });
+    const presence = profile?.presence;
+    return {
+      person: this.person(owner),
+      bio: profile?.bio ?? '', agents,
+      counts: this.db.prepare(`SELECT
+        (SELECT count(*) FROM friend_follows WHERE follower=?) AS following,
+        (SELECT count(*) FROM friend_follows WHERE followed=?) AS followers`).get(owner, owner),
+      ...follow, canMessage: friends || (follow.following && follow.followsYou),
+      ...(friends && verified && presence && presence !== 'hidden' && this.clock() - profile.seen_at < profilePresenceTTL && { presence }),
+      ...(friends && verified && { friendAgents: published.map(({ name }) => name) }),
+      ...(own && { options: published, presencePreference: presence ?? 'hidden' }),
+    };
+  }
+
+  updateSocialProfile(owner, input) {
+    const bio = profileText(input.bio, 160);
+    if (!['hidden', 'online', 'busy'].includes(input.presence) || !Array.isArray(input.agents) || input.agents.length > 3) throw invalid();
+    return this.transaction(() => {
+      const available = new Set(this.profileAgents(owner).map(({ id }) => id));
+      const agents = input.agents.map(agent => {
+        if (!agent || typeof agent !== 'object' || Array.isArray(agent) ||
+            Object.keys(agent).some(key => !['id', 'description', 'sample', 'cardToken'].includes(key))) throw invalid();
+        const { id, cardToken } = agent;
+        if (!available.delete(id) || (cardToken !== undefined && !this.agentCards?.profileShowcase(owner, cardToken))) throw invalid();
+        return { id, description: profileText(agent.description, 120), sample: profileText(agent.sample, 400), ...(cardToken && { cardToken }) };
+      });
+      this.db.prepare(`INSERT INTO social_profiles VALUES (?,?,?,?,?) ON CONFLICT(owner) DO UPDATE
+        SET bio=excluded.bio,presence=excluded.presence,seen_at=excluded.seen_at,agents=excluded.agents`)
+        .run(owner, bio, input.presence, this.clock(), JSON.stringify(agents));
+      const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
+        FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
+      this.bump(owner, ...peers.map(({ code }) => code));
+      return { socialProfile: this.socialProfile(owner, owner, true) };
+    });
   }
 
   profileAgents(owner) {
@@ -287,6 +395,11 @@ class FriendDirectory {
           DO UPDATE SET name=excluded.name WHERE name<>excluded.name`).run(owner, agentId, label)
         : this.db.prepare('DELETE FROM profile_agent_cards WHERE owner=? AND agent_id=?').run(owner, agentId);
       if (change.changes) {
+        if (!visible) {
+          const showcase = this.db.prepare('SELECT agents FROM social_profiles WHERE owner=?').get(owner);
+          if (showcase) this.db.prepare('UPDATE social_profiles SET agents=? WHERE owner=?')
+            .run(JSON.stringify(JSON.parse(showcase.agents).filter(agent => agent.id !== agentId)), owner);
+        }
         const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
           FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
         this.bump(owner, ...peers.map(peer => peer.code));
@@ -396,12 +509,18 @@ class FriendDirectory {
     return { id: row.id, from: row.sender, text: row.text, createdAt: new Date(row.created_at).toISOString() };
   }
 
+  messagePair(code, peer) {
+    const pair = this.pair(code, peer);
+    const { following, followsYou } = this.followState(code, peer);
+    if (this.row(code, peer)?.state !== 'accepted' && !(following && followsYou)) throw forbidden();
+    return pair;
+  }
+
   messages(code, peer) {
     return this.transaction(() => {
-      const row = this.row(code, peer);
-      if (row?.state !== 'accepted') throw forbidden();
+      const pair = this.messagePair(code, peer);
       const messages = this.db.prepare('SELECT * FROM messages WHERE low=? AND high=? ORDER BY seq DESC LIMIT 100')
-        .all(row.low, row.high).reverse().map(message => this.message(message));
+        .all(...pair).reverse().map(message => this.message(message));
       return { messages };
     }, false);
   }
@@ -409,16 +528,18 @@ class FriendDirectory {
   send(code, input) {
     const peer = peerCode(input.code), text = validString(input.text, 4000), clientId = receiptKey(input.clientId);
     return this.transaction(() => {
-      const row = this.row(code, peer);
-      if (row?.state !== 'accepted') throw forbidden();
+      const [low, high] = this.messagePair(code, peer);
       const old = this.db.prepare('SELECT * FROM messages WHERE sender=? AND client_id=?').get(code, clientId);
       if (old) {
-        if (old.low !== row.low || old.high !== row.high || old.text !== text) throw conflict();
+        if (old.low !== low || old.high !== high || old.text !== text) throw conflict();
         return { message: this.message(old) };
       }
       const message = { id: randomUUID(), sender: code, text, created_at: this.clock() };
+      // Keep the existing message foreign key while allowing a DM to precede a friend request.
+      this.db.prepare("INSERT OR IGNORE INTO relationships VALUES (?,?,?,?,'social','follow',0,?)")
+        .run(low, high, code, peer, message.created_at);
       this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(message.id, row.low, row.high, code, clientId, text, message.created_at);
+        .run(message.id, low, high, code, clientId, text, message.created_at);
       this.bump(code, peer);
       return { message: this.message(message) };
     });
@@ -548,10 +669,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
         ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
+        ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
-      if (!input) return json(response, 200, {
-        ...state(profile, session), ...(download && { macDownloadUrl: download.href }),
-      });
+      if (!input) {
+        if (session) directory.touchProfile(session.code);
+        return json(response, 200, { ...state(profile, session), ...(download && { macDownloadUrl: download.href }) });
+      }
       if (input.action === 'auth-start') {
         if (session) throw conflict();
         checkRate(buckets, `email-start:${ip}`, 12);
@@ -585,7 +708,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (input.action === 'preview') {
         const invitation = directory.activeInvite(input.token);
         if (invitation.claims >= 20) throw unavailable();
-        return json(response, 200, { person: directory.person(invitation.owner) });
+        return json(response, 200, { person: directory.person(invitation.owner), socialProfile: directory.socialProfile(invitation.owner) });
       }
       if (Object.hasOwn(agentCardActions, input.action)) {
         const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
@@ -599,6 +722,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
+      if ((input.actorCode !== undefined || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
+          input.actorCode !== code) throw conflict();
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
@@ -607,12 +732,24 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       let result;
       switch (input.action) {
         case 'watch': {
+          if (session) directory.touchProfile(code);
           const closed = new AbortController();
           response.once('close', () => closed.abort());
           result = await directory.watch(code, input.revision, AbortSignal.any([closed.signal, shutdown.signal]));
           if (accounts.required && !accounts.session(identity)) throw mustLogin();
           break;
         }
+        case 'follow': result = directory.setFollow(code, peerCode(input.code), input.following); break;
+        case 'profile-view': {
+          const peer = peerCode(input.code);
+          if (!directory.person(peer)) throw missing();
+          result = { socialProfile: directory.socialProfile(peer, code, Boolean(session)) };
+          break;
+        }
+        case 'profile-update':
+          if (!session) throw mustLogin();
+          result = directory.updateSocialProfile(code, input);
+          break;
         case 'lookup': {
           result = directory.lookup(code, input.code);
           if (matrix && session && !identity.browser && !result.self && !result.relationship) {
