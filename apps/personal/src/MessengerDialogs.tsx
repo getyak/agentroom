@@ -2,13 +2,14 @@ import "./group-editor.css";
 import { AgentAvatarEditor } from "./AgentAvatarEditor";
 import { defaultAgentAvatar } from "./agent-avatar";
 import { useEffect, useId, useRef, useState } from "react";
-import { Check, ChevronDown, Plus, Search, Settings2, Users, X } from "lucide-react";
+import { Check, ChevronDown, Plus, Search, Settings2, UserPlus, Users, X } from "lucide-react";
 import { api, key } from "./api";
 import { Modal } from "./ConversationPanels";
 import { GroupAvatarEditor } from "./GroupAvatarEditor";
 import { Avatar, groupAvatarMembers, avatarIcons, avatarLabels } from "./ContactAvatar";
 import { AgentOptions } from "./AgentOptions";
 import { suggestContactName } from "../server/contact-names.mjs";
+import type { GroupInviteFriend } from "./GroupInvitationMessage";
 export { Avatar } from "./ContactAvatar";
 import type { AgentAvatar, AgentConfiguration, Contact, ResponsePolicy, Thread } from "./types";
 
@@ -120,9 +121,11 @@ const contactSource = (contact: Contact) => {
   return contact.avatarService ? { grokbot: "Grok Bot", muse: "Muse", dots: "ChatGPT Dots", cue: "Cue" }[contact.avatarService] : contact.connectionType === "mcp" ? "工具助手" : "已连接的助手";
 };
 
-export function GroupEditor({ thread, contacts, initialMembers = [], onClose, onSaved, onOpenProfile }: {
+export function GroupEditor({ thread, latestThread, contacts, initialMembers = [], inviteFriends = [], onInviteFriend, onClose, onSaved, onOpenProfile }: {
   thread?: Thread; contacts: Contact[]; initialMembers?: string[]; onClose: () => void; onSaved: (thread: Thread) => Promise<void>; onOpenProfile?: (contact: Contact) => void;
+  latestThread?: Thread; inviteFriends?: GroupInviteFriend[]; onInviteFriend?: (friend: GroupInviteFriend) => void;
 }) {
+  const [baseThread, setBaseThread] = useState(thread);
   const [title, setTitle] = useState(thread?.title || "");
   const [members, setMembers] = useState(() => [...new Set((thread?.memberIds || initialMembers).filter(id => id !== "self"))]);
   const [search, setSearch] = useState("");
@@ -135,10 +138,27 @@ export function GroupEditor({ thread, contacts, initialMembers = [], onClose, on
   const request = useRef<{ signature: string; clientId: string } | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   useEffect(() => { searchInput.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    if (!baseThread || latestThread?.id !== baseThread.id ||
+        latestThread.version === undefined || latestThread.version <= (baseThread.version ?? 0)) return;
+    const guestIds = new Set(contacts.filter(contact => contact.externalGuest).map(contact => contact.id));
+    const localSettings = (value: Thread) => JSON.stringify([
+      value.title, value.allowSilence, value.groupAvatar, value.responsePolicies, value.memberIds?.filter(id => !guestIds.has(id)),
+    ]);
+    if (localSettings(baseThread) !== localSettings(latestThread)) return;
+    const oldMembers = new Set(baseThread.memberIds);
+    const newMembers = new Set(latestThread.memberIds);
+    setMembers(current => [
+      ...current.filter(id => !guestIds.has(id) || newMembers.has(id)),
+      ...[...newMembers].filter(id => guestIds.has(id) && !oldMembers.has(id)),
+    ]);
+    setBaseThread(latestThread);
+  }, [baseThread, contacts, latestThread]);
   const pair = !thread && members.length < 2;
-  const directory = contacts.filter(contact => contact.id !== "self").sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.handle.localeCompare(b.handle) || a.id.localeCompare(b.id));
+  const directory = contacts.filter(contact => contact.id !== "self" && !contact.externalGuest).sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.handle.localeCompare(b.handle) || a.id.localeCompare(b.id));
   const query = search.trim().toLocaleLowerCase();
   const matching = directory.filter(contact => (category === "all" || contact.kind === category) && `${contact.name} @${contact.handle} ${contact.providerName || ""} ${contact.sourceName || ""} ${contactSource(contact)}`.toLocaleLowerCase().includes(query));
+  const matchingFriends = category === "agent" ? [] : inviteFriends.filter(friend => `${friend.name} ${friend.id} ${friend.kind === "matrix" ? "Matrix" : "AgentRoom"}`.toLocaleLowerCase().includes(query));
   const ready = matching.filter(contact => contact.kind === "agent" && contact.availability === "ready");
   const people = matching.filter(contact => contact.kind === "human");
   const unavailable = matching.filter(contact => contact.kind === "agent" && contact.availability !== "ready");
@@ -155,7 +175,7 @@ export function GroupEditor({ thread, contacts, initialMembers = [], onClose, on
       event.preventDefault(); if (busy || !members.length || (!pair && !title.trim())) return;
       setBusy(true); setError("");
       try {
-        const fields = pair ? { kind: "direct", memberIds: members } : { kind: "group", title, memberIds: members, allowSilence: silence === "inherit" ? null : silence === "allow", ...(thread ? { version: thread.version, responsePolicies: Object.fromEntries(Object.entries(responsePolicies).filter(([id]) => members.includes(id))) } : {}) };
+        const fields = pair ? { kind: "direct", memberIds: members } : { kind: "group", title, memberIds: members, allowSilence: silence === "inherit" ? null : silence === "allow", ...(baseThread ? { version: baseThread.version, responsePolicies: Object.fromEntries(Object.entries(responsePolicies).filter(([id]) => members.includes(id))) } : {}) };
         const signature = JSON.stringify(fields);
         if (request.current?.signature !== signature) request.current = { signature, clientId: key() };
         const saved = await api<Thread>(thread ? `/chats/${thread.id}` : "/chats", { ...fields, clientId: request.current.clientId });
@@ -167,13 +187,21 @@ export function GroupEditor({ thread, contacts, initialMembers = [], onClose, on
         <section className="im-picker-directory" aria-label="选择联系人">
           <div className="im-picker-toolbar">
             <label className="im-picker-search"><Search size={18} aria-hidden="true" /><input ref={searchInput} autoFocus type="search" aria-label="搜索联系人" placeholder="搜索姓名、用户名或来源" value={search} onChange={event => { setSearch(event.target.value); if (event.target.value.trim()) setShowUnavailable(true); }} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }} data-testid="im-group-search" />{search && <button type="button" aria-label="清空搜索" data-testid="im-group-search-clear" onClick={() => { setSearch(""); searchInput.current?.focus(); }}><X size={15} /></button>}</label>
-            <div className="im-picker-filters" role="group" aria-label="联系人类型">{([["all", "全部"], ["agent", "AI 助手"], ["human", "联系人"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={category === value} data-testid={`im-group-filter-${value}`} onClick={() => setCategory(value)}>{label}<span>{directory.filter(contact => value === "all" || contact.kind === value).length}</span></button>)}</div>
+            <div className="im-picker-filters" role="group" aria-label="联系人类型">{([["all", "全部"], ["agent", "AI 助手"], ["human", "联系人"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={category === value} data-testid={`im-group-filter-${value}`} onClick={() => setCategory(value)}>{label}<span>{directory.filter(contact => value === "all" || contact.kind === value).length + (value === "agent" ? 0 : inviteFriends.length)}</span></button>)}</div>
           </div>
           <div className="im-picker-results" data-testid="im-group-results">
             {ready.length > 0 && <section><h3>可用助手<span>{ready.length}</span></h3>{ready.map(renderChoice)}</section>}
+            {matchingFriends.length > 0 && <section><h3>好友<span>{matchingFriends.length}</span></h3>{matchingFriends.map(friend =>
+              <button type="button" key={`${friend.kind}:${friend.id}`} className="im-picker-contact im-picker-friend"
+                data-testid="im-group-invite-friend" onClick={() => onInviteFriend?.(friend)}>
+                <Avatar contact={{ id: friend.id, name: friend.name, kind: "human", color: "teal" }} size="small" />
+                <span className="im-picker-contact-copy"><strong>{friend.name}</strong><small>{friend.kind === "matrix" ? "Matrix 好友" : "AgentRoom 好友"} · {friend.id}</small></span>
+                <span className="im-picker-invite-label"><UserPlus size={15} />邀请入群</span>
+              </button>
+            )}</section>}
             {people.length > 0 && <section><h3>联系人<span>{people.length}</span></h3>{people.map(renderChoice)}</section>}
             {unavailable.length > 0 && <section className="im-picker-unavailable"><button type="button" aria-expanded={showUnavailable} aria-controls={unavailableId} data-testid="im-group-unavailable-toggle" onClick={() => setShowUnavailable(current => !current)}><span>暂不可用<span>{unavailable.length}</span></span><ChevronDown size={15} /></button><div id={unavailableId} hidden={!showUnavailable}><p>仍可加入，恢复连接后才能回复。</p>{unavailable.map(renderChoice)}</div></section>}
-            {matching.length === 0 && <div className="im-picker-empty" data-testid="im-group-empty"><Search size={25} strokeWidth={1.4} aria-hidden="true" /><strong>{query ? "没有找到匹配的联系人" : "这里还没有联系人"}</strong><p>{query ? "试试姓名、@用户名，或助手来源。" : category === "human" ? "已添加的人类联系人会显示在这里。" : "添加联系人后，就能在这里选择。"}</p>{(query || category !== "all") && <button type="button" data-testid="im-group-reset-filters" onClick={() => { setSearch(""); setCategory("all"); searchInput.current?.focus(); }}>查看全部联系人</button>}</div>}
+            {matching.length === 0 && matchingFriends.length === 0 && <div className="im-picker-empty" data-testid="im-group-empty"><Search size={25} strokeWidth={1.4} aria-hidden="true" /><strong>{query ? "没有找到匹配的联系人" : "这里还没有联系人"}</strong><p>{query ? "试试姓名、用户名、好友码或助手来源。" : "添加联系人后，就能在这里选择。"}</p>{(query || category !== "all") && <button type="button" data-testid="im-group-reset-filters" onClick={() => { setSearch(""); setCategory("all"); searchInput.current?.focus(); }}>查看全部联系人</button>}</div>}
           </div>
         </section>
         <section className="im-picker-review" aria-label="已选成员">
@@ -184,7 +212,7 @@ export function GroupEditor({ thread, contacts, initialMembers = [], onClose, on
             {members.map(id => { const contact = contacts.find(person => person.id === id); return <div className="im-picker-selected-row" key={id} data-testid={`im-selected-${id}`}>
               {contact ? <Avatar contact={contact} size="small" /> : <span className="im-picker-owner-icon"><Users size={17} /></span>}
               <span className="im-picker-contact-copy"><strong>{contact?.name || "未找到的联系人"}</strong><small title={contact ? `${contactSource(contact)} · @${contact.handle}` : id}>{contact ? `${contactSource(contact)} · @${contact.handle}` : id}</small>{contact && contact.availability !== "ready" && <small className="im-picker-status">{availabilityText[contact.availability]}</small>}</span>
-              {thread && contact && onOpenProfile && <button type="button" className="im-picker-small-button" aria-label={`查看${contact.name} @${contact.handle}的设置`} title="联系人设置" data-testid={`im-member-profile-${id}`} onClick={() => onOpenProfile(contact)}><Settings2 size={15} /></button>}
+              {thread && contact && !contact.externalGuest && onOpenProfile && <button type="button" className="im-picker-small-button" aria-label={`查看${contact.name} @${contact.handle}的设置`} title="联系人设置" data-testid={`im-member-profile-${id}`} onClick={() => onOpenProfile(contact)}><Settings2 size={15} /></button>}
               <button type="button" className="im-picker-small-button" aria-label={`移除${contact ? `${contact.name} @${contact.handle}` : id}`} title="移除成员" data-testid={`im-member-remove-${id}`} onClick={() => toggleMember(id, false)}><X size={15} /></button>
             </div>; })}
             {count === 0 && <div className="im-picker-start" data-testid="im-pair-hint"><Users size={29} strokeWidth={1.3} aria-hidden="true" /><strong>想和谁一起聊？</strong><p>从联系人列表选一位开始。<br />你的选择会显示在这里。</p></div>}

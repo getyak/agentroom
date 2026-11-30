@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
+import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
@@ -118,7 +119,7 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
       <div><strong>{friend.name}</strong><small>{friend.code}</small></div></header>
     <div className="friends-messages" role="log" aria-label="好友消息" ref={list}>
       {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} key={message.id} data-testid="friends-message">
-        <span>{message.text}</span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
+        <span><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
       </div>) : <p className="friends-muted">还没有消息。</p>}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}

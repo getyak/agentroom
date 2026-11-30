@@ -24,6 +24,8 @@
 .im-picker-contact[data-selected="true"] { background: var(--im-blue-soft); }
 .im-picker-contact:active { background: var(--im-hover); }
 .im-picker-contact input { width: 18px; height: 18px; margin: 0 2px 0 0; flex-shrink: 0; accent-color: var(--im-blue); cursor: pointer; }
+.im-picker-friend { width: 100%; text-align: start; }
+.im-picker-invite-label { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; color: var(--im-blue); font-size: 12px; }
 .im-picker-contact-copy { display: flex; flex: 1; flex-direction: column; min-width: 0; gap: 3px; }
 .im-picker-contact-copy strong { font-size: 13px; font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .im-picker-contact-copy small { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--im-muted); font-size: 11px; line-height: 1.5; }
