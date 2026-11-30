@@ -15,6 +15,7 @@ function materials(context) {
     for (const reaction of message.reactions || []) entries.push({key:`reaction:${message.id}:${reaction.contactId}:${reaction.emoji}`,hash:hash(reaction)});
   }
   for (const memory of context.explicitMemories || []) entries.push({key:`memory:${memory.id}`,hash:hash(memory)});
+  if (context.agentWorkspace) entries.push({key:'agent-workspace',hash:hash(context.agentWorkspace)});
   return entries;
 }
 

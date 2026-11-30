@@ -13,6 +13,7 @@ const buildInfo = (() => {
   catch { return { revision: "unknown-source", automation: 0, browserWorkspace: 0 }; }
 })();
 const sourceRevision = buildInfo.revision;
+const federatedRuntimeFiles = ["agent-call-permissions.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs"];
 
 // Main and preload are emitted as CommonJS (the package is not "type": "module"),
 // which the sandboxed preload requires. The renderer is bundled locally and
@@ -28,8 +29,11 @@ export default defineConfig({
     plugins: [{
       name: "agentstudio-personal-runtime",
       buildStart() {
+        this.addWatchFile(resolve(__dirname, "resources/icon.png"));
+        for (const file of federatedRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
+        this.addWatchFile(resolve(__dirname, "../personal/server/agent-workspaces.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/cc-switch.mjs"));
         for (const file of ["index.mjs", "acp-client.mjs", "acp-runtime.mjs", "acp-launch.mjs", "a2a-transport.mjs", "mcp-sdk.mjs", "assistant-inventory.mjs", "assistant-manager.mjs", "assistant-install.mjs", "roomie.mjs", "roomie-executor.mjs", "roomie-context.mjs", "agent-binding-identity.mjs", "project-resources.mjs", "playrooms.mjs", "group-sharing.mjs", "group-tools.mjs", "group-artifacts.mjs", "play-executor.mjs", "play-network.mjs", "runtime.mjs", "im-participation.mjs", "store.mjs", "vault.mjs", "local-agents.mjs", "integrations.mjs", "messenger.mjs", "contact-names.mjs", "agent-avatar.mjs", "unread.mjs", "group-avatar.mjs", "agent-profiles.mjs", "agent-info.mjs", "agent-onboarding.mjs", "agent-scheduler.mjs", "host-discovery.mjs", "tool-sessions.mjs", "agentroom-tool-proxy.mjs", "agentroom-pi-tools.mjs", "conversation-sessions.mjs", "conversation-pi.mjs", "conversation-codex.mjs", "codex-isolation.mjs", "group-routing.mjs", "agentroom-pi-receipt.mjs", "artifact-store.mjs", "artifact-tools.mjs", "creation-service.mjs", "collaboration-runtime.mjs", "artifact-api.mjs", "provider-approvals.mjs", "native-services.mjs", "remote-nodes.mjs", "desktop-sharing.mjs", "peer-avatars.mjs", "device-network.mjs", "mcp-access.mjs", "chat-tools.mjs", "nango.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/integration-sdks.mjs"));
@@ -38,10 +42,13 @@ export default defineConfig({
       async writeBundle({ dir }) {
         const mainOutput = dir || resolve(__dirname, "out/main");
         writeFileSync(resolve(mainOutput, "build-info.json"), JSON.stringify(buildInfo, null, 2));
+        copyFileSync(resolve(__dirname, "resources/icon.png"), resolve(mainOutput, "app-icon.png"));
         const output = resolve(mainOutput, "personal");
         mkdirSync(output, { recursive: true });
+        for (const file of federatedRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs"]) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "../personal/server/workspace-guide.mjs"), resolve(output, "workspace-guide.mjs"));
+        copyFileSync(resolve(__dirname, "../personal/server/agent-workspaces.mjs"), resolve(output, "agent-workspaces.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/cc-switch.mjs"), resolve(output, "cc-switch.mjs"));
         for (const file of ["index.mjs", "acp-client.mjs", "acp-runtime.mjs", "acp-launch.mjs", "a2a-transport.mjs", "mcp-sdk.mjs", "assistant-inventory.mjs", "assistant-manager.mjs", "assistant-install.mjs", "roomie.mjs", "roomie-executor.mjs", "roomie-context.mjs", "agent-binding-identity.mjs", "project-resources.mjs", "playrooms.mjs", "group-sharing.mjs", "group-tools.mjs", "group-artifacts.mjs", "play-executor.mjs", "play-network.mjs", "runtime.mjs", "im-participation.mjs", "store.mjs", "vault.mjs", "local-agents.mjs", "integrations.mjs", "messenger.mjs", "contact-names.mjs", "agent-avatar.mjs", "unread.mjs", "group-avatar.mjs", "agent-profiles.mjs", "agent-info.mjs", "agent-onboarding.mjs", "agent-scheduler.mjs", "host-discovery.mjs", "tool-sessions.mjs", "agentroom-tool-proxy.mjs", "agentroom-pi-tools.mjs", "conversation-sessions.mjs", "conversation-pi.mjs", "conversation-codex.mjs", "codex-isolation.mjs", "group-routing.mjs", "agentroom-pi-receipt.mjs", "artifact-store.mjs", "artifact-tools.mjs", "creation-service.mjs", "collaboration-runtime.mjs", "artifact-api.mjs", "provider-approvals.mjs", "native-services.mjs", "remote-nodes.mjs", "desktop-sharing.mjs", "peer-avatars.mjs", "device-network.mjs", "mcp-access.mjs", "chat-tools.mjs", "nango.mjs"]) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "src/main/worker.mjs"), resolve(output, "worker.mjs"));
@@ -68,9 +75,10 @@ export default defineConfig({
     build: { externalizeDeps: { exclude: ["@agentstudio/brand", "@agentstudio/personal"] } },
   },
   preload: {
-    build: { rollupOptions: { input: {
+    build: { isolatedEntries: true, rollupOptions: { input: {
       index: resolve(__dirname, "src/preload/index.ts"),
       personal: resolve(__dirname, "src/preload/personal.ts"),
+      matrix: resolve(__dirname, "src/preload/matrix.ts"),
     } } },
   },
   renderer: {
@@ -82,6 +90,7 @@ export default defineConfig({
       rollupOptions: { input: {
         legacy: resolve(__dirname, "src/renderer/index.html"),
         personal: resolve(__dirname, "src/renderer/personal/index.html"),
+        matrix: resolve(__dirname, "src/renderer/matrix/index.html"),
         guest: resolve(__dirname, "src/renderer/guest/index.html"),
       } },
     },

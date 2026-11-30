@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import { test } from "vitest";
+import {
+  canSendMatrixText, contactAccepted, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
+} from "../src/shared/federated-matrix";
+import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
+import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
+import type { MatrixRoomSummary } from "../../personal/src/matrix-contract";
+
+const alice = "@alice:a.example";
+const bob = "@bob:b.example";
+const carol = "@carol:b.example";
+const roomId = "!contact";
+
+test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {
+  const base = { title: "Friend", kind: "contact", membership: "join", encrypted: true, accepted: true, peerMxid: bob } as const;
+  const first: MatrixRoomSummary = { ...base, id: "!a:alpha", updatedAt: 2 };
+  const other: MatrixRoomSummary = { ...base, id: "!z:beta", updatedAt: 4 };
+  const group: MatrixRoomSummary = { ...base, kind: "group", id: "!group:beta", updatedAt: 3 };
+  for (const peers of [[other, first, group], [first, other, group].map(room => ({ ...room, peerMxid: alice, updatedAt: 10 - room.updatedAt }))]) {
+    const rooms = organizeMatrixContactRooms(peers);
+    assert.deepEqual(rooms.map(room => room.id), peers.map(room => room.id));
+    assert.equal(rooms.find(room => room.id === other.id)?.primaryContactRoomId, first.id);
+    assert.equal(rooms.find(room => room.id === first.id)?.primaryContactRoomId, undefined);
+    assert.equal(rooms.find(room => room.id === group.id)?.primaryContactRoomId, undefined);
+  }
+  const pending = { ...first, membership: "invite", accepted: false } as const;
+  assert.deepEqual(organizeMatrixContactRooms([pending]), [pending]);
+  assert.equal(organizeMatrixContactRooms([pending, other])[0]?.primaryContactRoomId, other.id);
+});
+
+test("the Matrix bridge accepts only configured homeserver origins and fixed commands", () => {
+  assert.equal(readMatrixHome(" https://a.example/ "), "https://a.example");
+  assert.equal(readMatrixHome("http://127.0.0.1:18008"), "http://127.0.0.1:18008");
+  for (const url of ["http://a.example", "https://a.example@b.example", "https://a.example/?x=1", "file:///tmp"]) {
+    assert.throws(() => readMatrixHome(url));
+  }
+  assert.deepEqual(readMatrixCommand({ action: "friend-request", mxid: bob }), { action: "friend-request", mxid: bob });
+  assert.throws(() => readMatrixCommand({ action: "friend-request", mxid: bob, url: "https://example.org" }));
+  assert.throws(() => readMatrixCommand({ action: "send", roomId: "../../account", text: "hi", transactionId: "once" }));
+  assert.throws(() => readMatrixCommand({ action: "send", roomId, text: "hi", transactionId: "bad/path" }));
+  assert.throws(() => readMatrixCommand({ action: "group-create", title: "Test", members: [bob, bob] }));
+  assert.throws(() => readMatrixCommand({ action: "agent-authority" }));
+  assert.throws(() => readMatrixCommand({ action: "agent-device-send", roomId }));
+  assert.throws(() => readMatrixCommand({ action: "agent-decide", roomId, requestKey: "request", version: 1, decision: "once", owner: alice }));
+  assert.deepEqual(readMatrixCommand({ action: "register", homeserver: "https://b.example/", username: "bob", password: "fixture" }),
+    { action: "register", homeserver: "https://b.example", username: "bob", password: "fixture" });
+  assert.throws(() => readMatrixCommand({ action: "register", homeserver: "https://b.example", username: bob, password: "fixture" }));
+});
+
+test("Agent device packets bind the room and request and forbid bodies on control receipts", () => {
+  const now = 1_800_000_200_000;
+  const base = { version: 1, kind: "call", transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
+  const call = { ...base, requestId: "request-ID-0123456789", publicationId: "published-agent", purpose: "First line\nsecond line" };
+  assert.deepEqual(readAgentDeviceEnvelope(call, now), call);
+  const group = { roomId: "!group:beta.test", ownerJoinEventId: "$owner-join", requesterJoinEventId: "$requester-join", enableEventId: "$enabled" };
+  const groupCall = { ...call, kind: "group-call", group };
+  assert.deepEqual(readAgentDeviceEnvelope(groupCall, now), groupCall);
+  assert.equal(readAgentDeviceEnvelope({ ...call, group }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...groupCall, group: { ...group, roomId } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...groupCall, group: { ...group, requesterJoinEventId: "profile" } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...call, channelGeneration: "no-membership-proof" }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...call, createdAt: now - 90_000_000 }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
+    requestVersion: 2, state: "denied", result: "Sensitive output" } }, now), undefined);
+  const receipt = { ...base, kind: "receipt", event: { version: 1, requestId: call.requestId, publicationId: call.publicationId,
+    requestVersion: 4, state: "revoked", reason: "scope-changed" } };
+  assert.deepEqual(readAgentDeviceEnvelope(receipt, now), receipt);
+  assert.equal(readAgentDeviceEnvelope({ ...receipt, event: { ...receipt.event, state: "pending" } }, now), undefined);
+});
+
+test("local approval accepts exact workspace references and rejects payload overrides", () => {
+  const approval = { action: "agent-decide", roomId, requestKey: "request", version: 1, decision: "week" };
+  const file = { path: "docs/brief.md", revision: 1 };
+  const command = { ...approval, workspaceFiles: [file] };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({ ...command, decision: "deny" }));
+  assert.throws(() => readMatrixCommand({ ...command, workspaceFiles: [file, { ...file, revision: 2 }] }));
+  assert.throws(() => readMatrixCommand({ ...command, workspaceFiles: [{ ...file, text: "injected-in-approval" }] }));
+});
+
+test("ordinary Matrix join and wrong-origin events never activate an AgentRoom contact", () => {
+  const membership = { initiatorJoin: "$alice", recipientJoin: "$bob", invitation: "$invite" };
+  const room = { roomId, initiator: alice, recipient: bob, joined: [alice, bob], membership };
+  const ack = { roomId, sender: bob, initiator: alice, recipient: bob, encrypted: true, membership };
+  assert.equal(contactAccepted(room, undefined), false);
+  assert.equal(contactAccepted(room, { ...ack, encrypted: false }), false);
+  assert.equal(contactAccepted(room, { ...ack, sender: alice }), false);
+  assert.equal(contactAccepted(room, { ...ack, roomId: "!another" }), false);
+  assert.equal(contactAccepted({ ...room, joined: [alice, bob, carol] }, ack), false);
+  assert.equal(contactAccepted({ ...room, joined: [alice] }, ack), false);
+  assert.equal(contactAccepted({ ...room, membership: { ...membership, recipientJoin: "$bob-rejoined" } }, ack), false);
+  assert.equal(contactAccepted({ ...room, membership: { ...membership, invitation: "$another-invite" } }, ack), false);
+  assert.equal(contactAccepted(room, ack), true);
+});
+
+test("a group Agent enable event binds the host account, source device and state key", () => {
+  const content = { version: 1, enabled: true, agentId: "agent_codex", sourceDeviceId: "BOB-DEVICE" };
+  const event = { id: "$enabled", sender: bob, stateKey: JSON.stringify([bob, content.agentId]), content };
+  assert.deepEqual(readEnabledGroupAgent(event), { ownerMxid: bob, eventId: "$enabled", agentId: content.agentId, sourceDeviceId: "BOB-DEVICE" });
+  assert.equal(readEnabledGroupAgent({ ...event, sender: carol }), undefined);
+  assert.equal(readEnabledGroupAgent({ ...event, content: { ...content, enabled: false } }), undefined);
+  assert.equal(readEnabledGroupAgent({ ...event, content: { ...content, purpose: "private" } }), undefined);
+});
+
+test("identity messages bind the proposed version and carry body-free decision receipts", () => {
+  const now = 1_800_000_200_000;
+  const base = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
+  const proposal = { id: "request-ID-0123456789", publicationId: "published-agent", path: "IDENTITY.md", shareId: "identity-share-1234", expectedRevision: 2, text: " First line\n" };
+  assert.deepEqual(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal }, now), { ...base, kind: "identity-proposal", proposal });
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal: { ...proposal, path: "MEMORY.md" } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-proposal", proposal: { ...proposal, text: "你".repeat(700) } }, now), undefined);
+  const event = { kind: "identity", version: 1, requestId: proposal.id, publicationId: proposal.publicationId, requestVersion: 2, state: "approved" };
+  assert.deepEqual(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event }, now), { ...base, kind: "identity-receipt", event });
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, text: "private" } }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, requestVersion: 1 } }, now), undefined);
+});
+
+test("identity snapshots leave the version-one card directory readable to older devices", () => {
+  const now = 1_800_000_200_000;
+  const card = { agentId: "agent", name: "Agent", avatar: null, capability: "conversation" as const, availability: "ready" as const,
+    publicationId: "published-agent", publicationVersion: 1, skills: [] };
+  const file = { path: "IDENTITY.md" as const, revision: 1, shareId: "identity-share-1234", text: "Shared name" };
+  const directory = { version: 1 as const, revision: 9, cards: [{ ...card, identityFiles: [file] }] };
+  const wire = wireAgentDirectory(directory);
+  assert.deepEqual(wire.directory, { ...directory, cards: [card] });
+  assert.deepEqual(wire.identityFiles, [[file]]);
+  const frame = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64), kind: "directory", ...wire };
+  assert.deepEqual(readAgentDeviceEnvelope(frame, now), frame);
+  assert.equal(readAgentDeviceEnvelope({ ...frame, identityFiles: { path: file.path } }, now), undefined);
+  const withTemplate = wireAgentDirectory({ ...directory, cards: [{ ...directory.cards[0]!, allowTemplateImport: true }] });
+  assert.deepEqual(withTemplate.directory, wire.directory);
+  assert.deepEqual(withTemplate.templateImports, [true]);
+  assert.deepEqual(readAgentDeviceEnvelope({ ...frame, ...withTemplate }, now), { ...frame, ...withTemplate });
+  assert.equal(readAgentDeviceEnvelope({ ...frame, templateImports: ["true"] }, now), undefined);
+});
+
+test("template import accepts local runtime and version references without caller-supplied file contents", () => {
+  const input = { requestId: "request-ID-0123456789", publicationId: "publication", targetKey: "a".repeat(64), templateKey: "b".repeat(64), name: "My Agent",
+    localAgentId: "codex", files: [{ path: "SOUL.md", revision: 2, shareId: "identity-share-1234" }] };
+  assert.deepEqual(readMatrixCommand({ action: "agent-template-import", roomId, input }), { action: "agent-template-import", roomId, input });
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, localAgentId: "remote" } }));
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, files: [{ ...input.files[0], text: "Injected" }] } }));
+  assert.throws(() => readMatrixCommand({ action: "agent-template-import", roomId, input: { ...input, files: [...input.files, ...input.files] } }));
+});
+
+test("friend acceptance carries local selections without accepting a claimed inviter or sharing receipt", () => {
+  const agentSelections = [{ agentId: "agent_codex", skillIds: [], visibilityVersion: 2 }];
+  assert.deepEqual(readMatrixCommand({ action: "accept", roomId, agentSelections }), { action: "accept", roomId, agentSelections });
+  assert.deepEqual(readMatrixCommand({ action: "accept", roomId, agentSelections: [] }), { action: "accept", roomId, agentSelections: [] });
+  assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections: [{ agentId: "agent_codex", skillIds: [] }] }));
+  assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections, peerMxid: bob }));
+  assert.throws(() => readMatrixCommand({ action: "accept", roomId, agentSelections, receiptId: "$stolen" }));
+});
+
+test("the normal message action requires encryption and the existing join or contact state", () => {
+  const group = { kind: "group" as const, encrypted: true, membership: "join" as const };
+  assert.equal(canSendMatrixText(group), true);
+  assert.equal(canSendMatrixText({ ...group, encrypted: false }), false);
+  assert.equal(canSendMatrixText({ ...group, membership: "invite" }), false);
+  assert.equal(canSendMatrixText({ ...group, kind: "contact", accepted: false }), false);
+  assert.equal(canSendMatrixText({ ...group, kind: "contact", accepted: true }), true);
+});
+
+test("verification IPC binds the action to one room and accepts only a comparison choice", () => {
+  assert.deepEqual(readMatrixCommand({ action: "verify-reply", roomId, flowId: "flow-1", comparisonId: "sas-1", matches: false }), {
+    action: "verify-reply", roomId, flowId: "flow-1", comparisonId: "sas-1", matches: false,
+  });
+  assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, flowId: "flow-1", matches: true }));
+  assert.throws(() => readMatrixCommand({ action: "verify-cancel", roomId }));
+  assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, matches: "true" }));
+  assert.throws(() => readMatrixCommand({ action: "verify-start", roomId, peer: bob }));
+  assert.throws(() => readMatrixCommand({ action: "verify-start", roomId: "https://a.example" }));
+});

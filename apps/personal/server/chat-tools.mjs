@@ -308,8 +308,11 @@ export class ChatTools {
     await this.broker.listen(); this.context({ threadId, runId });
     this.store.updateThread(threadId, thread => { thread.runs.find(r => r.id === runId).chatToolsEnabled = true; });
     const mcpNames = new Set(mcp?.tools?.map(tool => tool.name) || []);
-    const session = this.broker.open({ threadId, runId }, [...CHAT_TOOLS, ...(mcp?.tools || [])], (context, name, args, callId) => mcpNames.has(name) ? mcp.call(context, name, args, callId) : this.call(context, name, args, callId),
-      { validate: context => this.context(context), retainResult: name => !reads.has(name) && !mcpNames.has(name) });
+    const workspace = this.messenger.workspaces;
+    const session = this.broker.open({ threadId, runId }, [...CHAT_TOOLS, ...(mcp?.tools || []), ...workspace.runTools(threadId, runId)], (context, name, args, callId) => {
+      if (name === 'workspace_read') return workspace.readRunFile(threadId, runId, args);
+      return mcpNames.has(name) ? mcp.call(context, name, args, callId) : this.call(context, name, args, callId);
+    }, { validate: context => this.context(context), retainResult: name => name !== 'workspace_read' && !reads.has(name) && !mcpNames.has(name) });
     const abort = () => session.close(); signal?.addEventListener('abort', abort, { once: true });
     return { ...session, close: () => { signal?.removeEventListener('abort', abort); session.close(); } };
   }

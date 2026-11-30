@@ -1,0 +1,96 @@
+import type { AgentAvatar } from "../server/agent-avatar.mjs";
+import type { WorkspaceReference } from "./conversation-state";
+
+export type FederatedAgentCapability = "conversation" | "read-only";
+export type FederatedAgentAvailability = "ready" | "unavailable" | "unknown";
+export type AgentIdentityPath = "IDENTITY.md" | "SOUL.md" | "AGENTS.md";
+export type SharedAgentIdentityVersion = { path: AgentIdentityPath; revision: number };
+export type SharedAgentIdentityFile = SharedAgentIdentityVersion & { text: string; shareId: string };
+export type AgentIdentityProposalInput = { id: string; publicationId: string; path: AgentIdentityPath; shareId: string; expectedRevision: number; text: string };
+export type AgentIdentityState = "pending" | "approved" | "rejected" | "conflict";
+export type AgentIdentityRequest = Omit<AgentIdentityProposalInput, "publicationId" | "shareId"> & { agentId: string; baseText: string; version: number; state: AgentIdentityState };
+export type AgentIdentityOutbox = AgentIdentityProposalInput & { targetKey: string; sentAt: number | null; state: AgentIdentityState | "expired" | null };
+
+type FederatedAgentSummary = {
+  agentId: string;
+  name: string;
+  avatar: AgentAvatar | null;
+  capability: FederatedAgentCapability;
+  availability: FederatedAgentAvailability;
+};
+
+export type FederatedAgentCard = FederatedAgentSummary & {
+  publicationId: string;
+  publicationVersion: number;
+  skills: string[];
+  identityFiles?: SharedAgentIdentityFile[];
+  allowTemplateImport?: true;
+};
+export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string; templateKey?: string };
+
+export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[]; identityFiles?: SharedAgentIdentityVersion[] };
+export type FederatedAgentSelection = { agentId: string; skillIds: string[]; identityFiles?: SharedAgentIdentityVersion[]; allowTemplateImport?: boolean };
+export type FederatedInvitationSelection = FederatedAgentSelection & { visibilityVersion: number };
+export type FederatedAgentDirectorySnapshot = { version: 1; revision: number; cards: FederatedAgentCard[] };
+export type FederatedAgentConversation = {
+  roomId: string; groupRoomId?: string; publicationId: string; targetKey: string; name: string; avatar: AgentAvatar | null; updatedAt: number;
+};
+export type FederatedFriendScope = { ownerMxid: string; peerMxid: string; roomId: string };
+export type AgentTemplateRuntime = { id: "codex" | "claude" | "pi"; name: string };
+export type AgentTemplateImport = {
+  requestId: string; publicationId: string; targetKey: string; templateKey: string; name: string; localAgentId: AgentTemplateRuntime["id"];
+  files: Omit<SharedAgentIdentityFile, "text">[];
+};
+export type ImportedAgent = { contactId: string; name: string };
+export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
+export type AgentCallReason = "scope-changed";
+export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
+export type FederatedOwnerRequest = {
+  id: string; version: number; state: AgentCallState; reason?: AgentCallReason; requestId: string; requesterMxid: string;
+  roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
+  workspaceChoices?: (WorkspaceReference & { size: number })[];
+};
+export type FederatedOwnerGrant = {
+  id: string; version: number; status: "active" | "expired" | "exhausted" | "revoked"; duration: AgentCallDuration;
+  expiresAt: string | null; usesRemaining: number; costUnitsRemaining: number; activeCount: number;
+  workspaceFiles?: WorkspaceReference[];
+};
+export type FederatedOutgoingCall = {
+  id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean;
+};
+export type FederatedArtifactDraft = {
+  id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;
+  files: { path: string; text?: string }[]; artifactId?: string;
+};
+export type FederatedWorkspaceEdit = {
+  id: string; agentId: string; agentName: string; requesterMxid: string; path: string; baseRevision: number; version: number;
+  state: "proposed" | "applied" | "conflict" | "dismissed";
+  beforeText?: string; text?: string; appliedRevision?: number; currentRevision?: number;
+};
+export type FederatedRoomAgents = {
+  ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
+  shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
+  requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];
+  artifacts: FederatedArtifactDraft[];
+  workspaceEdits?: FederatedWorkspaceEdit[];
+  identityRequests: AgentIdentityRequest[]; identityOutbox: AgentIdentityOutbox[];
+  sharedSelections?: FederatedAgentSelection[];
+  proposedShare?: FederatedAgentSelection[];
+  templateRuntimes?: AgentTemplateRuntime[];
+};
+
+export type FederatedGroupAgents = {
+  ready: boolean;
+  canManage: boolean;
+  own: { agentId: string; name: string; enabled: boolean }[];
+  offers: { ownerMxid: string; agentId: string; channelRoomId?: string; card?: FederatedRemoteAgentCard }[];
+  reviews: { channelRoomId: string; agentName: string; request: FederatedOwnerRequest }[];
+  grants: { channelRoomId: string; agentName: string; requesterMxid: string; grant: FederatedOwnerGrant }[];
+  artifacts: { channelRoomId: string; draft: FederatedArtifactDraft }[];
+  workspaceEdits?: { channelRoomId: string; draft: FederatedWorkspaceEdit }[];
+};
+
+export function defaultFederatedAgentSelections(candidates: readonly FederatedAgentCandidate[]): FederatedAgentSelection[] {
+  return candidates.map(agent => ({ agentId: agent.agentId, skillIds: [] }));
+}

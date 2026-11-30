@@ -284,6 +284,20 @@ export class PersonalStore {
       for (const run of thread.runs) {
         if (!['running', 'verifying'].includes(run.status) && !run.cancelPending) continue;
         delete run.remoteReconnecting;
+        if (thread.purpose === 'federated_tool' && this.get('mcp_request', run.id)?.federatedCallId && !this.get('decision_attempt', run.id)
+          && !run.cancelPending && !run.stopUnconfirmed && !run.requiresReconciliation && run.deliveryState === 'not_sent') {
+          run.status = 'queued'; run.phase = 'prepare'; delete run.finishedAt; delete run.error;
+          this.event(thread, 'recovery', '恢复未派发的联邦工具操作，等待核对原授权', { runId: run.id }); changed = true; continue;
+        }
+        if (thread.federatedAgentScope && run.federatedCallId) {
+          const attempted = this.get('federated_call_attempt', run.federatedCallId);
+          if (!attempted && !run.cancelPending && !run.stopUnconfirmed) {
+            run.status = 'queued'; run.phase = 'prepare'; delete run.finishedAt; delete run.error;
+            this.event(thread, 'recovery', '恢复联邦调用的原排队记录，尚未派发', { runId: run.id }); changed = true; continue;
+          }
+          run.stopUnconfirmed = true;
+          run.requiresReconciliation = true;
+        }
         const input=this.get('conversation_input',run.id);
         if(input && !run.cancelPending && !run.stopUnconfirmed){run.status='queued';run.phase=input.state==='prepared'?'prepare':'conversation_reconcile';delete run.finishedAt;delete run.error;this.event(thread,'recovery','核对原会话回执；已发送的输入不会重发',{runId:run.id});changed=true;continue;}
         const unclaimed = thread.decisions.find(item => item.runId === run.id && !['provider_approval', 'chat_action', 'acp_permission'].includes(item.kind) && item.state === 'decided' && item.decision?.choice === 'approve');

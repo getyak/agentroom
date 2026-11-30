@@ -10,6 +10,7 @@ export type Access = {
   threadContactIds?: Record<string, string[]>;
   threadIds: string[];
   toolNames: string[];
+  federatedContactIds?: string[];
 };
 export type AccessConnection = { id: string; name: string; access: Access };
 export type Catalog = {
@@ -70,6 +71,7 @@ function AccessEditor({ connection, catalog, threadId, onSaved }: {
       version: draft.version, enabled: draft.enabled,
       contactIds: draft.contactIds, threadContactIds: draft.threadContactIds, threadIds: draft.threadIds,
       toolNames: [...new Set(draft.tools.split(/[\n,，]/).map(value => value.trim()).filter(Boolean))],
+      ...(!threadId ? { federatedContactIds: draft.federatedContactIds ?? [] } : {}),
     };
     const signature = JSON.stringify(input);
     if (pending.current?.signature !== signature) pending.current = { signature, clientId: key() };
@@ -123,6 +125,15 @@ function AccessEditor({ connection, catalog, threadId, onSaved }: {
           <span>{thread.title || "未命名聊天"}<small>{thread.kind === "group" ? "群聊" : thread.kind === "direct" ? "私聊" : "任务"}</small></span>
         </label>)}
         {!catalog.threads.length && <p className="field-help">开始聊天后可在这里选择。</p>}
+      </fieldset>}
+      {!threadId && <fieldset disabled={saving}>
+        <legend>允许在 Matrix 调用中申请工具</legend>
+        {contacts.filter(contact => ["codex", "pi"].includes(contact.localAgentId)).map(contact => <label className="mcp-access-check" key={contact.id}>
+          <input type="checkbox" data-testid={`${prefix}-matrix-${contact.id}`} checked={draft.federatedContactIds?.includes(contact.id) ?? false}
+            onChange={() => update({ federatedContactIds: toggle(draft.federatedContactIds ?? [], contact.id) })} />
+          <span>{contact.name}<small>{contact.localAgentId}</small></span>
+        </label>)}
+        <p className="field-help">Matrix 调用只能申请下方具名工具。每次操作需要所有者确认。</p>
       </fieldset>}
       <p className="field-help">只有同时选中的 Agent 和聊天可以发现工具。{!threadId && "聊天详情中单独设置的伙伴范围优先于这里的默认选择；修改默认伙伴会保留这些设置。"}</p>
       <details className="credential-details">

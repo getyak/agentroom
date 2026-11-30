@@ -48,6 +48,22 @@ test('MCP discovery is disabled by default and filters both agent/chat/tool scop
   assert.throws(() => f.enable({ version: 0 }), error => error.code === 'version_conflict');
 });
 
+test('a federation-only tool policy requires explicit Agent and tool names and stays separate from private chats', async t => {
+  const f = await fixture(t);
+  const actor = 'planner';
+  f.enable();
+  assert.equal(f.access.federatedPolicy('trip', actor), null);
+  assert.throws(() => f.enable({ federatedContactIds: [actor], toolNames: [] }), { code: 'invalid_mcp_access' });
+  assert.throws(() => f.enable({ federatedContactIds: ['nonexistent'] }), { code: 'invalid_mcp_access' });
+  const saved = f.enable({ contactIds: [], threadIds: [], federatedContactIds: [actor], toolNames: ['read_trip'] });
+  assert.equal(f.access.allowed('trip', 'chat', actor), null);
+  assert.equal(f.access.federatedPolicy('trip', 'writer'), null);
+  assert.deepEqual(f.access.federatedPolicy('trip', actor).toolNames, ['read_trip']);
+  assert.deepEqual(f.access.read().connections[0].access.federatedContactIds, [actor]);
+  f.access.saveAgent('trip', actor, { version: saved.version, action: 'revoke' });
+  assert.equal(f.access.federatedPolicy('trip', actor), null);
+});
+
 test('public group runs cannot discover or request private MCP tools', async t => {
   const f = await fixture(t); f.enable();
   f.store.updateThread('chat', thread => { thread.runs[0].sharedGroup = { id: 'public' }; });

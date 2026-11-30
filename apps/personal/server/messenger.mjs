@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
@@ -7,6 +8,7 @@ import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
 import { discoveredContactName } from './contact-names.mjs';
 import { localAgentInfo, publicAgentInfo } from './agent-info.mjs';
+import { AgentWorkspaces } from './agent-workspaces.mjs';
 import { contactIcons, peerAvatarId } from './peer-avatars.mjs';
 import { directGroupRecipient, explicitGroupPlan, followupGroupReply, mentionedHandles } from './group-routing.mjs';
 
@@ -26,6 +28,7 @@ const identity = contact => ({ id: contact.id, kind: contact.kind, name: contact
 export class Messenger {
   constructor(store, options = {}) {
     this.store = store; this.options = options;
+    this.workspaces = new AgentWorkspaces(store, options.workspaceOptions);
     if (!store.get('contact', SELF)) store.put('contact', { id: SELF, kind: 'human', name: '你', handle: 'you',
       description: '这台 Mac 的使用者', instructions: '', color: 'blue', version: 1, availability: 'self', createdAt: now() });
   }
@@ -159,8 +162,11 @@ export class Messenger {
     } else if (binding) fail('人类联系人不能绑定 Agent 后端');
     const color = body.color ?? previous?.color ?? 'blue';
     if (!avatarChoices.palette.includes(color)) fail('请选择提供的头像颜色');
-    let configuration;
+    let configuration, previousConfiguration;
     try { configuration = validateConfiguration(body.configuration ?? previous?.configuration ?? {}); } catch (error) { fail(error.message); }
+    try { previousConfiguration = validateConfiguration(previous?.configuration ?? {}); } catch { previousConfiguration = previous.configuration; }
+    const bindingChanged = previous?.kind === 'agent' && (!isDeepStrictEqual(previous.binding, binding) ||
+      !isDeepStrictEqual(previousConfiguration, configuration));
     const toolConnection = binding?.type === 'connection' && this.store.require('connection', binding.connectionId).type === 'mcp';
     let chatBackend = body.chatBackend === undefined ? previous?.chatBackend || null : body.chatBackend;
     if (chatBackend) {
@@ -168,6 +174,13 @@ export class Messenger {
       chatBackend = { type: 'local', localAgentId: chatBackend.localAgentId };
     }
     if (kind === 'agent' && binding?.type === 'connection' && !chatBackend && (configuration.modelMode !== 'follow' || configuration.thinking !== 'follow')) fail('这个连接由服务管理模型，不能使用本机 CLI 模型选项');
+    let federatedVisibility;
+    if (body.federatedVisibility !== undefined) {
+      if (kind !== 'agent' || binding?.type !== 'local' || !['codex', 'pi'].includes(binding.localAgentId) || previous?.systemRole ||
+          previous?.externalGuest || previous?.groupLegacy || !['shareable', 'private'].includes(body.federatedVisibility)) fail('只能为自有本机 Agent 设置好友可见性');
+      const changed = body.federatedVisibility !== (previous?.federatedVisibility ?? 'shareable');
+      federatedVisibility = { federatedVisibility: body.federatedVisibility, federatedVisibilityVersion: (previous?.federatedVisibilityVersion ?? 1) + Number(changed) };
+    }
     const icon = body.icon ?? previous?.icon ?? 'auto';
     if (!contactIcons.includes(icon)) fail('请选择支持的联系人图标');
     const savedId = contactId || id('contact');
@@ -178,9 +191,19 @@ export class Messenger {
     } else if (!previous && kind === 'agent') avatar = defaultAgentAvatar({ id: savedId, name, color });
     const contact = this.store.put('contact', { ...previous, id: savedId, kind, name, handle, nameSource: body.name !== undefined || !previous ? 'custom' : previous.nameSource,
       description: text(body.description ?? previous?.description, 300), instructions: kind === 'agent' ? text(body.instructions ?? previous?.instructions, 3000) : '',
+      ...(federatedVisibility || {}), ...(bindingChanged ? { federatedBindingRevision: (previous.federatedBindingRevision ?? 0) + 1 } : {}),
       binding, color, icon, avatar, ...(kind === 'agent' ? { configuration, chatBackend: toolConnection ? chatBackend : null } : {}), version: (previous?.version || 0) + 1, createdAt: previous?.createdAt || now(), updatedAt: now() });
     if (previous && JSON.stringify(previous.binding) !== JSON.stringify(contact.binding)) for (const thread of this.store.list('thread').filter(item => item.memberIds?.includes(contact.id))) this.options.onGroupChanged?.(thread.id);
     return this.publicContact(contact);
+  }
+
+  createAgentFromTemplate({ name, localAgentId, files }) {
+    return this.store.transaction(() => {
+      const contact = this.saveContact({ kind: 'agent', name, handle: id('fork').slice(0, 29), binding: { type: 'local', localAgentId },
+        ...(['codex', 'pi'].includes(localAgentId) ? { federatedVisibility: 'private' } : {}) });
+      for (const { path, text } of files) this.workspaces.save(contact.id, { path, text, expectedRevision: 0 });
+      return { contactId: contact.id, name: contact.name };
+    });
   }
 
   members(values, threadId) {
@@ -244,7 +267,22 @@ export class Messenger {
     return saved;
   }
 
-  appendMessage(thread, body, validateInput, actorId = SELF) {
+  appendMessage(thread, body, validateInput, actorId = SELF, acceptedOptions = {}) {
+    return this.store.transaction(() => this.appendAcceptedMessage(thread, body, validateInput, actorId, acceptedOptions));
+  }
+
+  appendWorkspaceRun(agentId, trigger, validateInput) {
+    const contact = this.publicContact(this.workspaces.ownerAgent(agentId));
+    if (!['codex', 'claude', 'pi'].includes(contact.binding.localAgentId) || contact.execution?.runtime?.protocol === 'acp') {
+      fail('这个 Agent 尚未支持安全的工作区调度', 409, 'workspace_lifecycle_unsupported');
+    }
+    const thread = this.createChat({ kind: 'direct', memberIds: [agentId] });
+    const text = trigger.kind === 'bootstrap' ? '执行这位 Agent 的首次初始化清单，并在私聊报告结果。' : '执行这位 Agent 的心跳清单，并在私聊报告结果。';
+    const accepted = this.appendMessage(thread, { text }, validateInput, SELF, { workspaceTrigger: trigger });
+    return { threadId: accepted.id, runId: accepted.runs.at(-1).id };
+  }
+
+  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule }) {
     if (thread.purpose === 'roomie') fail('请使用小伴的配置对话入口', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
@@ -287,7 +325,7 @@ export class Messenger {
       const deviceRequest = thread.purpose === 'device_request';
       const goal = !deviceRequest && this.store.get('agent_control', contact.id)?.goal;
       const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot: { ...identity(contact), ...(goal?.text ? { goal: structuredClone(goal) } : {}) },
-        ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
+        ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total }, preservePending: true } : {}),
         participantMemberships: structuredClone(thread.members),
@@ -309,6 +347,8 @@ export class Messenger {
     for (const { groupStage, ...input } of inputs) {
       if (input.groupTask) input.groupTask.prerequisiteRunIds = Array.from({ length: groupStage }, (_, stage) => stageRuns.get(stage)).flat();
       const run = this.store.appendRun(thread, { ...input, ...(messageId ? { reuseMessageId: messageId } : {}) });
+      if (workspaceTrigger) run.workspaceTrigger = { kind: workspaceTrigger.kind, version: workspaceTrigger.version };
+      if (!goalSchedule) this.workspaces.capture(thread, run, actorId, body.workspaceFiles, publication, workspaceTrigger?.identity);
       messageId = run.messageId;
       if (input.groupTask) stageRuns.set(groupStage, [...(stageRuns.get(groupStage) || []), run.id]);
     }
@@ -318,6 +358,7 @@ export class Messenger {
     }
     const message = thread.messages.find(m => m.id === messageId);
     Object.assign(message, { contactId: actorId, recipientIds: [...thread.memberIds], replyTo: reply?.id || null, ...(publication ? { groupShareId: publication.id } : {}), ...(skippedContacts.length ? { skippedContacts } : {}), deliveryState: publication ? 'saved' : thread.memberIds.some(x => x !== SELF && this.store.require('contact', x).kind === 'human') ? 'local_only' : 'saved' });
+    if (workspaceTrigger) Object.assign(message, { role: 'system', contactId: null, trigger: `agent_workspace_${workspaceTrigger.kind}` });
     this.options.groupSharing?.acceptedMessage(publication, inputs.length);
     if (!inputs.length) thread.summary = basic.text.slice(0, 120);
     thread.updatedAt = now();
@@ -348,6 +389,9 @@ export class Messenger {
       const connection = connectionId ? this.store.get('connection', connectionId) : null;
       const native = connectionId ? this.store.get('native_approval_source', connectionId) : null;
       const linkedContact = decision.providerConnectionId ? this.store.get('contact', `connection_${decision.providerConnectionId}`) : null;
+      const federatedCallId = run && this.store.get('mcp_request', run.id)?.federatedCallId;
+      const federatedJob = federatedCallId && this.store.get('federated_call_job', federatedCallId);
+      const matrixOrigin = federatedJob && this.store.get('agent_call_request', federatedJob.requestKey)?.scope;
       const localName = run?.localAgentId ? ({ codex: 'Codex', claude: 'Claude Code', pi: 'Pi', gemini: 'Gemini CLI', opencode: 'OpenCode' }[run.localAgentId] || run.localAgentId) : null;
       const source = {
         label: native ? 'Grok Bot' : connection ? connection.type === 'mcp' ? 'MCP 工具' : '远端 Agent' : run?.mode === 'connection' || decision.providerConnectionId ? '来源待核对' : localName || '来源待核对',
@@ -355,7 +399,8 @@ export class Messenger {
         connectionId: connectionId || null,
         botId: native?.instanceId || null,
         requestText: thread.messages.find(message => message.id === run?.messageId && message.role === 'user')?.text || null,
-        threadKind: thread.kind || 'task',
+        threadKind: matrixOrigin ? matrixOrigin.group ? 'group' : 'direct' : thread.kind || 'task',
+        ...(matrixOrigin ? { matrix: { roomId: matrixOrigin.roomId, requesterMxid: matrixOrigin.callerMxid } } : {}),
       };
       return { ...decision, threadId: thread.id, threadTitle: thread.title, contact: run?.contactSnapshot || (linkedContact ? this.publicContact(linkedContact) : null), source };
     })).sort((a, b) => (a.state === 'pending' ? 0 : 1) - (b.state === 'pending' ? 0 : 1) || String(b.createdAt).localeCompare(String(a.createdAt)));

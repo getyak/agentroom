@@ -8,6 +8,7 @@ import type { Contact } from "./types";
 import "./agent-profile.css";
 import { AgentCard } from "./AgentCard";
 import { AgentToolAccess } from "./AgentToolAccess";
+import { AgentWorkspaceEditor } from "./AgentWorkspaceEditor";
 
 type Settings = { goal: AgentGoal; scheduler: AgentSchedule };
 const stateLabels: Record<AgentControl["state"], string> = {
@@ -26,6 +27,8 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
   contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void;
 }) {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [changingVisibility, setChangingVisibility] = useState(false);
   const [control, setControl] = useState<AgentControl | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [version, setVersion] = useState<number | null>(null);
@@ -107,6 +110,17 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
     } catch (error) { if (mounted.current) { setConflict(isVersionConflict(error)); setError(describeError(error)); } }
     finally { actionRef.current = false; if (mounted.current) setBusy(""); }
   };
+  const changeVisibility = async () => {
+    if (changingVisibility) return;
+    setChangingVisibility(true); setError(""); setNotice("");
+    const federatedVisibility = contact.federatedVisibility === "private" ? "shareable" : "private";
+    try {
+      await api(`/contacts/${contact.id}`, { clientId: key(), version: contact.version, federatedVisibility });
+      await onChanged();
+      if (mounted.current) setNotice(federatedVisibility === "private" ? "已停止向 Matrix 好友展示和接受新调用。" : "可以在好友会话中重新选择展示。");
+    } catch (error) { if (mounted.current) setError(describeError(error)); }
+    finally { if (mounted.current) setChangingVisibility(false); }
+  };
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <div className="im-agent-profile" data-testid="im-agent-profile" data-contact-id={contact.id}>
@@ -114,6 +128,17 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
       {contact.description && <p className="im-agent-description">{contact.description}</p>}
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
+      {contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false && <>
+        <button type="button" className="im-agent-basic" data-testid="im-agent-workspace-open" aria-expanded={workspaceOpen}
+          aria-controls="im-agent-workspace" onClick={() => setWorkspaceOpen(open => !open)}><Settings2 size={17} /><span>Agent 工作区<small>身份、记忆与私有资料</small></span><ChevronRight size={16} /></button>
+        {workspaceOpen && <AgentWorkspaceEditor contactId={contact.id} />}
+      </>}
+      {contact.kind === "agent" && contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) &&
+        !contact.systemRole && !contact.externalGuest && !contact.groupLegacy && contact.added !== false && <section className="im-agent-section">
+        <label className="im-agent-switch"><input type="checkbox" checked={contact.federatedVisibility !== "private"} disabled={changingVisibility}
+          data-testid="im-agent-federated-visibility" onChange={() => void changeVisibility()} /><span>允许向 Matrix 好友分享</span></label>
+        <p className="im-field-hint">展示范围可在每位好友的会话中选择。</p>
+      </section>}
       {contact.kind === "agent" && <section className="im-agent-section">
         <div className="im-agent-actions">
           {onShare && <button className="im-secondary" type="button" data-testid="im-agent-share" onClick={onShare}>分享 Agent</button>}

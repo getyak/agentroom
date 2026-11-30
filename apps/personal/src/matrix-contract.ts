@@ -1,0 +1,86 @@
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
+import type { WorkspaceReference } from "./conversation-state";
+
+export type MatrixAgentCommand =
+  | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
+  | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
+  | { action: "agent-template-import"; roomId: string; input: AgentTemplateImport }
+  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
+  | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
+  | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
+  | { action: "agent-decide"; roomId: string; groupRoomId?: string; requestKey: string; version: number; decision: "deny" | AgentCallDuration; workspaceFiles?: WorkspaceReference[] }
+  | { action: "agent-revoke"; roomId: string; groupRoomId?: string; grantId: string; version: number }
+  | { action: "agent-artifact-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "save" | "dismiss" }
+  | { action: "agent-workspace-edit-preview"; roomId: string; groupRoomId?: string; draftId: string }
+  | { action: "agent-workspace-edit-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" };
+
+export type MatrixCommand = MatrixAgentCommand
+  | { action: "status" | "logout" }
+  | { action: "login"; homeserver: string; username: string; password: string }
+  | { action: "register"; homeserver: string; username: string; password: string }
+  | { action: "keys-export"; passphrase: string }
+  | { action: "keys-import"; passphrase: string }
+  | { action: "friend-request"; mxid: string; note?: string }
+  | { action: "group-create"; title: string; members: string[] }
+  | { action: "group-invite"; roomId: string; mxid: string }
+  | { action: "group-agent-view"; roomId: string }
+  | { action: "group-agent-set"; roomId: string; agentId: string; enabled: boolean }
+  | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
+  | { action: "reject" | "leave" | "friend-remove" | "timeline"; roomId: string }
+  | { action: "verify-start" | "verify-setup"; roomId: string }
+  | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
+  | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
+  | { action: "send"; roomId: string; text: string; transactionId: string };
+
+export type MatrixMembership = "invite" | "join" | "leave";
+export type MatrixRoomKind = "contact" | "group" | "direct";
+export type MatrixVerificationView =
+  | { phase: "verified" | "cancelled" }
+  | { phase: "offer" | "waiting"; flowId: string }
+  | { phase: "compare"; flowId: string; comparisonId: string; emoji?: [string, string][]; decimal?: [number, number, number] };
+
+export interface MatrixRoomSummary {
+  id: string;
+  title: string;
+  kind: MatrixRoomKind;
+  membership: MatrixMembership;
+  encrypted: boolean;
+  accepted?: boolean;
+  acceptancePending?: boolean;
+  primaryContactRoomId?: string;
+  contactRemovalPending?: boolean;
+  contactHistoryAvailable?: boolean;
+  peerMxid?: string;
+  peerMembership?: MatrixMembership;
+  inviterMxid?: string;
+  invitationNote?: string;
+  invitationAgentSelections?: FederatedAgentSelection[];
+  verification?: MatrixVerificationView;
+  updatedAt: number;
+}
+
+export interface MatrixMessage {
+  id: string;
+  sender: string;
+  text: string | null;
+  sentAt: number;
+}
+
+export interface MatrixSnapshot {
+  state: "signed-out" | "connecting" | "ready" | "offline";
+  account?: { mxid: string; homeserver: string };
+  rooms: MatrixRoomSummary[];
+  activeRoomId?: string;
+  messages?: MatrixMessage[];
+  agents?: FederatedRoomAgents;
+  groupAgents?: FederatedGroupAgents;
+  workspaceEdit?: FederatedWorkspaceEdit;
+  importedAgent?: ImportedAgent;
+  agentConversations?: FederatedAgentConversation[];
+  notice?: string;
+}
+
+export interface MatrixBridge {
+  matrix(command: MatrixCommand): Promise<MatrixSnapshot>;
+  onMatrixChanged(callback: () => void): () => void;
+}

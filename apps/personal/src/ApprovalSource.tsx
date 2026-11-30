@@ -53,6 +53,7 @@ export function ApprovalSource({ approval, contact, canOpenContact, onContact, o
     </div>
     <dl>
       <div><dt>Bot / 助手</dt><dd>{approval.source?.label || "来源待核对"}{approval.source?.name && approval.source.name !== approval.source.label && <span> · {approval.source.name}</span>}{approval.source?.botId && <small>Bot ID：<code>{approval.source.botId}</code></small>}</dd></div>
+      {approval.source?.matrix && <div><dt>Matrix 发起人</dt><dd data-testid="im-approval-matrix-requester">{approval.source.matrix.requesterMxid}</dd></div>}
       <div><dt>原聊天</dt><dd><button className="im-text-button" data-testid="im-approval-source-chat" onClick={onChat}>{kind} · {approval.threadTitle}<ChevronRight size={15} /></button></dd></div>
       <div><dt>相关请求</dt><dd>{approval.source?.requestText ? <ApprovalRequest key={approval.id} text={approval.source.requestText} /> : <span className="im-muted">{approval.source?.botId ? "这张卡来自原服务，未关联本机发送的消息。" : "未保留关联的请求消息，可回到原聊天核对。"}</span>}</dd></div>
     </dl>

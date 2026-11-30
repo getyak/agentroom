@@ -20,9 +20,9 @@ export class DesktopStorage {
   private readonly settingsPath: string;
   private readonly sessionPath: string;
 
-  constructor(dir: string) {
+  constructor(dir: string, sessionFile = "session.bin") {
     this.settingsPath = join(dir, "settings.json");
-    this.sessionPath = join(dir, "session.bin");
+    this.sessionPath = join(dir, sessionFile);
   }
 
   readSettings(): Settings {

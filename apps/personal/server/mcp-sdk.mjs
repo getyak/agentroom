@@ -82,7 +82,7 @@ function boundedResponse(response, sse, fail) {
   return new Response(response.body.pipeThrough(limit), { status: response.status, headers: response.headers });
 }
 
-async function exchange(store, connection, method, params, requestId, signal, assertCurrent) {
+async function exchange(store, connection, method, params, requestId, signal, assertCurrent, claimExact) {
   const endpoint = new URL(integrationURL(connection.url));
   const initialization = method === 'initialize';
   const permitted = initialization ? [method, 'notifications/initialized'] : [method];
@@ -102,14 +102,26 @@ async function exchange(store, connection, method, params, requestId, signal, as
     fetch: async (url, options) => {
       // This worker consumes only the stream belonging to its approved POST.
       if (options.method === 'GET') return new Response(null, { status: 405 });
-      const postedMethod = options.method === 'POST' && JSON.parse(options.body).method;
+      const posted = options.method === 'POST' && JSON.parse(options.body);
+      const postedMethod = posted?.method;
       if (new URL(url).href !== endpoint.href || !postedMethod || postedMethod !== permitted[sent++]) {
         throw new APIError(502, 'unsupported_mcp_exchange', 'MCP 请求超出本次传输范围');
       }
       combined.throwIfAborted();
-      assertCurrent?.();
       const headers = new Headers(options.headers);
-      for (const [key, value] of Object.entries(store.vault.authorization(connection))) headers.set(key, value);
+      try {
+        assertCurrent?.();
+        for (const [key, value] of Object.entries(store.vault.authorization(connection))) headers.set(key, value);
+        if (claimExact) {
+          if (canonical(posted.params) !== canonical(params) || canonical(store.vault.redact(params)) !== canonical(params)) {
+            throw new APIError(409, 'effect_changed', '本次传输的参数与批准内容不一致，未发送');
+          }
+          claimExact();
+        }
+      } catch (error) {
+        failed.abort(error);
+        throw error;
+      }
       let response;
       try {
         response = await fetch(endpoint, { ...options, headers, redirect: 'error',
@@ -147,7 +159,7 @@ async function exchange(store, connection, method, params, requestId, signal, as
     if (initialization) return { protocolVersion: requireVersion(transport.negotiatedVersion), sessionId: transport.sessionId || null };
     // AgentRoom owns pagination, schema fingerprints, result checks, and
     // explicit readback. The SDK handles the wire exchange without extra calls.
-    const result = await client.request({ method, params: store.vault.redact(params) }, rawToolResult, { signal: combined });
+    const result = await client.request({ method, params: claimExact ? params : store.vault.redact(params) }, rawToolResult, { signal: combined });
     return store.vault.redact(result);
   } catch (error) {
     if (signal?.aborted) throw signal.reason;
@@ -206,12 +218,12 @@ export async function discoverMCP(store, connection, signal, onDiscovered) {
   return catalog;
 }
 
-export function callMCPTool(store, connection, params, signal, requestId, assertAccess) {
+export function callMCPTool(store, connection, params, signal, requestId, assertAccess, claimExact) {
   return exchange(store, connection, 'tools/call', params, requestId, signal, () => {
     const current = store.get('connection', connection.id);
     if (!current || canonical(connectionBinding(current)) !== canonical(connectionBinding(connection))) {
       throw new APIError(403, 'mcp_access_changed', '工具连接已改变');
     }
     assertAccess();
-  });
+  }, claimExact);
 }

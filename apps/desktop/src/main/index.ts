@@ -32,24 +32,28 @@ import { DesktopNotifier } from "./notifications";
 import { DesktopStorage } from "./storage";
 import { ConnectorManager, connectorsEnvFromProcess } from "./connectors/manager";
 import { buildDiagnostics, writeDiagnostics } from "./diagnostics";
-import appIcon from "../../resources/icon.png?asset";
-import { PersonalHost } from "./personal-host";
+import { FederatedAgentBridgeError, PersonalHost } from "./personal-host";
 import { PersonalServices } from "./personal-services";
 import { LocalLoginHost, localExecutionEnv } from "./local-login";
 import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } from "./workspace-profile";
 import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import { readDesktopFriendShareUrl, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
-import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, type PersonalCommand } from "../shared/personal-api";
+import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, type PersonalCommand } from "../shared/personal-api";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
+import { MatrixHost } from "./matrix-host";
+import { MATRIX_IPC } from "../shared/federated-matrix";
 
 declare const __APP_VERSION__: string;
 declare const __APP_REVISION__: string;
 declare const __AGENTROOM_FRIENDS_URL__: string;
 
-protocol.registerSchemesAsPrivileged([{ scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } }]);
+protocol.registerSchemesAsPrivileged([
+  { scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } },
+  { scheme: "agentroom-matrix", privileges: { standard: true, secure: true, supportFetchAPI: true } },
+]);
 
 // ---- profile isolation (must happen before "ready") ----------------------------
 
@@ -67,6 +71,7 @@ if (process.env.AGENTSTUDIO_MOCK_KEYCHAIN === "1") app.commandLine.appendSwitch(
 app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
+const appIcon = join(__dirname, "app-icon.png");
 const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL || __AGENTROOM_FRIENDS_URL__;
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
@@ -82,6 +87,7 @@ let rendererReady = false;
 let queuedFriendShare: FriendShareTarget | null = null;
 let quitting = false;
 let personalHost: PersonalHost | undefined;
+let matrixHost: MatrixHost | undefined;
 let personalServices: PersonalServices | undefined;
 let localLogin: LocalLoginHost | undefined;
 let artifactPreviewChecker: ArtifactPreviewChecker | undefined;
@@ -373,6 +379,15 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
+  ipcMain.handle(MATRIX_IPC.action, async (event, input: unknown) => {
+    if (!fromPersonal(event) || !matrixHost || switchingWorkspace) throw new Error("forbidden");
+    const action = (input as { action?: unknown } | null)?.action;
+    if (action !== "keys-import" && action !== "keys-export") return matrixHost.request(input);
+    if (quitting) throw new Error("forbidden");
+    nativeOperations++;
+    try { return await matrixHost.request(input, BrowserWindow.fromWebContents(event.sender) ?? undefined); }
+    finally { nativeOperations--; }
+  });
   ipcMain.handle(PERSONAL_IPC.chooseProject, async event => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");
     nativeOperations++;
@@ -391,7 +406,14 @@ function registerPersonalIpc() {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace) throw new Error("forbidden");
     await personalStartup;
     if (personalStartupFailed) return { status: 503, body: { error: { code: "native_restore_failed", message: "已保存的个人服务尚未恢复，任务已保留且没有再次发送。请重新启动后台重试。" } } };
-    return personalHost.request(input as Parameters<PersonalHost["request"]>[0]);
+    const request = readPersonalRequest(input);
+    const host = personalHost;
+    const body = request.body;
+    if (matrixHost && request.method === "POST" && /^\/api\/contacts\/[A-Za-z0-9_-]+$/.test(request.path) &&
+        body && ["federatedVisibility", "binding", "configuration"].some(field => Object.hasOwn(body, field))) {
+      return matrixHost.changeAgentVisibility(() => host.request(request));
+    }
+    return host.request(request);
   });
   ipcMain.handle(PERSONAL_IPC.saveArtifact, (event, id: unknown) => {
     if (!fromPersonal(event) || !personalHost || typeof id !== "string") throw new Error("forbidden");
@@ -626,7 +648,7 @@ if (!gotLock) {
   app.whenReady().then(() => {
     app.setAboutPanelOptions({ applicationName: "AgentRoom", applicationVersion: __APP_VERSION__, version: __APP_REVISION__ });
     // Run from source, the app is Electron's own bundle: give it AgentRoom's icon in the Dock.
-    if (process.platform === "darwin" && !app.isPackaged) app.dock?.setIcon(appIcon);
+    if (process.platform === "darwin" && !app.isPackaged && existsSync(appIcon)) app.dock?.setIcon(appIcon);
     const dir = app.getPath("userData");
     if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
     if (!personalMode) {
@@ -636,6 +658,19 @@ if (!gotLock) {
       });
       connectors = new ConnectorManager(connectorsEnvFromProcess(), dir);
     } else {
+      matrixHost = new MatrixHost(dir, devServerUrl, () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
+      }, snapshot => {
+        if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
+        return personalHost.federated({ action: "replace-authority", snapshot });
+      }, async packet => {
+        if (!personalHost || switchingWorkspace) return false;
+        try { await personalHost.federated({ action: "receive-device", packet }); return true; }
+        catch (error) { return error instanceof FederatedAgentBridgeError && [400, 403, 409].includes(error.status); }
+      }, command => {
+        if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
+        return personalHost.federated(command);
+      });
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
       });
@@ -653,6 +688,11 @@ if (!gotLock) {
         },
         buildRef: process.env.PERSONAL_BUILD_REF || __APP_REVISION__, codexCommand: process.env.AGENTSTUDIO_CODEX_BIN,
         testExportDir: process.env.AGENTSTUDIO_PERSONAL_EXPORT_DIR,
+        onFederatedReady: () => matrixHost?.recheckAgentAuthority(),
+        publishFederatedAgentReceipt: (receipt, signal) => {
+          if (!matrixHost || switchingWorkspace) throw new Error("Matrix Agent 回执来源不可用");
+          return matrixHost.publishAgentReceipt(receipt, signal);
+        },
         onChanged: (event) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, event); if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck); },
         chooseSavePath: async (name) => {
           const options = { defaultPath: join(app.getPath("downloads"), name), filters: [{ name: "Markdown", extensions: ["md"] }] };
@@ -677,6 +717,7 @@ if (!gotLock) {
     })().catch(() => { /* request() exposes runtime errors without exposing provider diagnostics */ });
     else void connectors.start().catch(() => console.error("[agentstudio] connectors failed to start"));
     createWindow();
+    void matrixHost?.startSaved().catch(() => { /* The Matrix view exposes restoration errors. */ });
     app.on("activate", () => {
       if (!automation.visible) return;
       // Connector windows are hidden but count as windows; check ours. It may
@@ -692,7 +733,7 @@ if (!gotLock) {
     quitting = true;
     if (shutdownComplete) return;
     event.preventDefault();
-    if (!shutdownPromise) shutdownPromise = (async () => { artifactPreviewChecker?.close(); localLogin?.stop(); await personalHost?.stop(); await personalServices?.stop(); await connectors?.stop(); })()
+    if (!shutdownPromise) shutdownPromise = (async () => { matrixHost?.stop(); artifactPreviewChecker?.close(); localLogin?.stop(); await personalHost?.stop(); await personalServices?.stop(); await connectors?.stop(); })()
       .finally(() => { shutdownComplete = true; app.quit(); });
   });
 }

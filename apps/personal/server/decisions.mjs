@@ -40,12 +40,13 @@ export class Decisions {
       if (spec.preparedBinding && canonical(spec.preparedBinding) !== canonical(identity)) fail('approval_identity_changed', '准备操作时的工具目录不属于当前连接身份');
       const scopeFingerprint = digest(canonical({ threadId, contactId: run.contactId || null, audience: audience(run),
         operationType: spec.operationType, payload: spec.payload, identity, schemaFingerprint: spec.schemaFingerprint || null }));
-      const grant = spec.operationType === 'mcp' && spec.schemaFingerprint ? this.store.list('decision_grant').find(item =>
+      const exactOnly = thread.purpose === 'federated_tool';
+      const grant = !exactOnly && spec.operationType === 'mcp' && spec.schemaFingerprint ? this.store.list('decision_grant').find(item =>
         item.scopeFingerprint === scopeFingerprint && item.state === 'active' && item.expiresAt > this.clock() && item.used < item.maxUses) : null;
       const decision = { id: id('dec'), runId, version: 1, requestType: 'authorization', authority: 'agentroom', operationType: spec.operationType,
         title: spec.title, summary: spec.summary, preview: spec.preview, payload: structuredClone(spec.payload), endpoint: connection.url,
         identity: { label: connection.name, authentication: connection.credentialRef ? 'bearer' : 'none', identityVerified: false },
-        ...(spec.schemaFingerprint ? { schemaFingerprint: spec.schemaFingerprint } : {}),
+        ...(spec.schemaFingerprint ? { schemaFingerprint: spec.schemaFingerprint } : {}), ...(exactOnly ? { exactOnly: true } : {}),
         choices: [{ key: 'approve', label: spec.operationType === 'mcp' ? '允许这次调用' : '发送这次内容' }, { key: 'reject', label: '不执行' }],
         state: grant ? 'decided' : 'pending', decision: grant ? { choice: 'approve', decidedAt: now(), basis: 'grant' } : null,
         ...(grant ? { grantId: grant.id } : {}), deliveryState: 'not_sent', actionState: 'not_started', verificationState: 'not_started', createdAt: now() };
@@ -155,7 +156,7 @@ export class Decisions {
       if (command.choice === 'approve') this.assertIdentity(decision, run, thread);
       if (command.grantDuration === 'conversation_exact') {
         const identity = this.store.require('decision_identity', decision.id);
-        if (command.choice !== 'approve' || decision.operationType !== 'mcp' || !identity.schemaFingerprint) fail('invalid_grant', '这项操作不支持持续授权', 400);
+        if (thread.purpose === 'federated_tool' || command.choice !== 'approve' || decision.operationType !== 'mcp' || !identity.schemaFingerprint) fail('invalid_grant', '这项操作不支持持续授权', 400);
         const grant = { id: id('grant'), threadId: thread.id, scopeFingerprint: identity.scopeFingerprint,
           state: 'active', authorityEpoch: 1, expiresAt: this.clock() + 3_600_000, maxUses: 10, used: 0, createdAt: now() };
         this.store.put('decision_grant', grant); decision.grantId = grant.id;
@@ -218,6 +219,10 @@ export class Decisions {
       if (stored?.payloadHash && stored.payloadHash !== payloadHash(decision.payload)) fail('effect_changed', '已批准的操作内容发生变化');
       if (stored?.schemaFingerprint && stored.schemaFingerprint !== schemaFingerprint) fail('tool_contract_changed', '工具声明已改变，旧批准不再适用');
       this.store.vault.authorization(connection);
+      if (decision.exactOnly) {
+        const wire = { name: decision.payload.toolName, arguments: decision.payload.arguments };
+        if (canonical(this.store.vault.redact(wire)) !== canonical(wire)) fail('effect_changed', '凭据过滤将改变已批准的参数，本次未发送');
+      }
       if (grant) this.store.put('decision_grant', { ...grant, used: grant.used + 1 });
       this.store.put('decision_attempt', { id: runId, threadId, runId, decisionId: decision.id, state: 'claimed',
         payloadHash: payloadHash(decision.payload), ...(grant ? { grantId: grant.id, authorityEpoch: grant.authorityEpoch } : {}), createdAt: now() });

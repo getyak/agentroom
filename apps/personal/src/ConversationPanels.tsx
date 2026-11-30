@@ -557,8 +557,8 @@ export function DecisionView({
         </dl>
       )}
       <details open={localPermission || undefined}>
-        <summary>{localPermission ? '本次操作的参数与目标' : '查看完整发送内容与技术信息'}</summary>
-        <pre className="decision-preview" tabIndex={0}>
+        <summary data-testid="personal-decision-preview-open">{localPermission ? '本次操作的参数与目标' : '查看完整发送内容与技术信息'}</summary>
+        <pre className="decision-preview" data-testid="personal-decision-preview" tabIndex={0}>
           {preview}
         </pre>
       </details>

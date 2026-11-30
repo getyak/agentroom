@@ -1,0 +1,834 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { FederatedAgentUtility } from './federated-agent-utility.mjs';
+import { Messenger } from './messenger.mjs';
+import { createPersonalServer } from './index.mjs';
+
+const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourceGeneration: 'owner-signing-key-a' };
+const peerMxid = '@peer:alpha.test';
+const roomId = '!verified:beta.test';
+const scope = { ownerMxid: owner.ownerMxid, peerMxid, roomId };
+const peerDevice = { deviceId: 'VERIFIED-DEVICE', curveKey: 'verified-curve', edKey: 'verified-ed' };
+const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-signing-key', peerDeviceIds: ['VERIFIED-DEVICE'],
+  deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
+const requestId = 'verified-request-ID-001';
+
+test('file approval pins a version throughout its grant and fences tools and history after revoke', async t => {
+  const firstRead = Promise.withResolvers(), continueRead = Promise.withResolvers();
+  const f = await fixture(t, { output: async ({ context, readWorkspaceFile }) => {
+    if (!context.workspaceFiles?.length) {
+      assert.deepEqual(context.messages, []);
+      assert.throws(() => readWorkspaceFile({ path: 'docs/brief.md', revision: 1 }), { code: 'workspace_read_forbidden' });
+      return { markdown: 'No workspace permission' };
+    }
+    firstRead.resolve();
+    await continueRead.promise;
+    assert.doesNotMatch(JSON.stringify(context.workspaceFiles), /APPROVED_VERSION_ONE|PRIVATE_NEVER|UPDATED_VERSION_TWO/);
+    assert.throws(() => readWorkspaceFile({ path: 'docs/private.md', revision: 1 }), { code: 'workspace_read_forbidden' });
+    assert.throws(() => readWorkspaceFile({ path: 'docs/brief.md', revision: 2 }), { code: 'workspace_read_forbidden' });
+    const exact = readWorkspaceFile({ path: 'docs/brief.md', revision: 1 });
+    return { markdown: exact.text };
+  } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const save = (path, expectedRevision, text) => workspace.save('agent_codex', { path, expectedRevision, text });
+  save('docs/brief.md', 0, 'APPROVED_VERSION_ONE');
+  save('docs/private.md', 0, 'PRIVATE_NEVER');
+  const card = await f.publish();
+  const call = requestId => f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Use approved workspace version' });
+  const request = await call(requestId);
+  const view = () => f.command({ action: 'device-view', scope });
+  assert.deepEqual((await view()).requests[0].workspaceChoices.map(({ path, revision }) => [path, revision]), [['docs/brief.md', 1], ['docs/private.md', 1]]);
+  assert.doesNotMatch(JSON.stringify(await view()), /APPROVED_VERSION_ONE|PRIVATE_NEVER/);
+  const allow = (row, options = {}) => f.command({ action: 'decide', requestKey: row.id, decision: { action: 'allow', version: row.version, ...options } });
+  await assert.rejects(allow(request, { workspaceFiles: [{ path: 'docs/brief.md', revision: 7 }] }), { code: 'workspace_missing_revision' });
+  assert.equal(f.application.store.list('agent_call_grant').length, 0);
+  const approved = await allow(request, { duration: 'week', maxUses: 5, maxConcurrent: 1, maxCostUnits: 5, workspaceFiles: [{ path: 'docs/brief.md', revision: 1 }] });
+  try {
+    await firstRead.promise;
+    save('docs/brief.md', 1, 'UPDATED_VERSION_TWO');
+  } finally { continueRead.resolve(); }
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  await settle();
+  const followUp = await call('workspace-call-002');
+  assert.equal(followUp.grantId, approved.grantId);
+  await settle();
+  const grant = await f.command({ action: 'grant', grantId: approved.grantId });
+  assert.deepEqual(grant.workspaceFiles, [{ path: 'docs/brief.md', revision: 1 }]);
+  await f.command({ action: 'revoke', grantId: approved.grantId, version: grant.version });
+  await allow(await call('workspace-call-003'));
+  await settle();
+  assert.deepEqual(f.sent.filter(row => row.event.state === 'succeeded').map(row => row.event.result),
+    ['APPROVED_VERSION_ONE', 'APPROVED_VERSION_ONE', 'No workspace permission']);
+  assert.equal(f.application.store.list('federated_call_workspace_read').length, 2);
+});
+
+test('federated document changes remain in a draft until approved against the original version', async t => {
+  const file = { path: 'docs/brief.md', revision: 1 };
+  const f = await fixture(t, { output: async ({ context, proposeWorkspaceEdit }) => {
+    const text = context.task + '\n';
+    assert.throws(() => proposeWorkspaceEdit({ path: 'docs/private.md', revision: 1, text }), { code: 'workspace_read_forbidden' });
+    assert.throws(() => proposeWorkspaceEdit({ path: 'tools/config.md', revision: 1, text }), { code: 'invalid_workspace_edit' });
+    const draft = proposeWorkspaceEdit({ ...file, text });
+    assert.deepEqual(proposeWorkspaceEdit({ ...file, text }), draft);
+    assert.throws(() => proposeWorkspaceEdit({ ...file, text: 'silent overwrite' }), { code: 'workspace_edit_changed' });
+    return { markdown: text };
+  } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const save = (path, expectedRevision, text) => workspace.save('agent_codex', { path, expectedRevision, text });
+  save(file.path, 0, 'Initial brief\n');
+  save('docs/private.md', 0, 'Only for owner\n');
+  save('tools/config.md', 0, 'Tool policy\n');
+  const card = await f.publish();
+  const call = (requestId, purpose) => f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose });
+  const view = () => f.command({ action: 'device-view', scope });
+  const first = await call(requestId, 'Proposed brief');
+  await f.command({ action: 'decide', requestKey: first.id, decision: { version: first.version, action: 'allow', duration: 'week',
+    maxUses: 3, maxCostUnits: 3, maxConcurrent: 1, workspaceFiles: [file, { path: 'tools/config.md', revision: 1 }] } });
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  await settle();
+  const preview = entry => f.command({ action: 'device-workspace-edit-preview', scope, draftId: entry.id });
+  const [summary] = (await view()).workspaceEdits;
+  assert.equal(summary.text, undefined);
+  const draft = await preview(summary);
+  assert.deepEqual([draft.path, draft.baseRevision, draft.beforeText, draft.text, draft.state], [file.path, 1, 'Initial brief\n', 'Proposed brief\n', 'proposed']);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).revision, 1);
+  const review = (entry, choice = 'apply', source = scope) => f.command({ action: 'device-workspace-edit-review', scope: source,
+    draftId: entry.id, version: entry.version, decision: choice });
+  await assert.rejects(review(draft, 'apply', { ...scope, roomId: '!other:beta.test' }));
+  const applied = await review(draft);
+  assert.deepEqual([applied.state, applied.appliedRevision], ['applied', 2]);
+  assert.deepEqual(await review(draft), applied);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).text, 'Proposed brief\n');
+  assert.doesNotMatch(JSON.stringify(f.sent), /Initial brief|Proposed brief/);
+  assert.equal(f.sent.find(row => row.event.state === 'succeeded').event.result, '已提交工作区修改草稿，等待所有者审阅。');
+
+  await call('workspace-edit-002', 'Second proposed brief');
+  await settle();
+  const stale = (await view()).workspaceEdits.find(row => row.state === 'proposed');
+  assert.equal(stale.baseRevision, 1);
+  save(file.path, 2, 'Owner edit\n');
+  const conflict = await review(stale);
+  assert.deepEqual([conflict.state, conflict.currentRevision, (await preview(conflict)).text], ['conflict', 3, 'Second proposed brief\n']);
+  assert.deepEqual(await review(stale), conflict);
+  assert.equal(workspace.get('agent_codex').files.find(row => row.path === file.path).text, 'Owner edit\n');
+  assert.equal((await review(conflict, 'dismiss')).state, 'dismissed');
+});
+
+test('a federated MCP action only affects the named endpoint after a one-time exact owner approval', async t => {
+  const effects = [];
+  let onList;
+  const tool = { name: 'append_note', inputSchema: { type: 'object', properties: { target: { type: 'string' }, text: { type: 'string' } }, required: ['target', 'text'], additionalProperties: false } };
+  const endpoint = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const rpc = JSON.parse(Buffer.concat(chunks).toString());
+    let result;
+    if (rpc.method === 'initialize') result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'Note fixture', version: '1.0' } };
+    if (rpc.method === 'notifications/initialized') { res.writeHead(204).end(); return; }
+    if (rpc.method === 'tools/list') {
+      const callback = onList; onList = undefined; callback?.();
+      result = { tools: [tool, { name: 'wipe_note', inputSchema: { type: 'object' } }] };
+    }
+    if (rpc.method === 'tools/call') { effects.push(rpc.params); result = { content: [{ type: 'text', text: 'FIXTURE_SAVED' }] }; }
+    res.writeHead(result ? 200 : 400, { 'content-type': 'application/json' });
+    res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+  });
+  await new Promise(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => endpoint.close(resolve)));
+  const f = await fixture(t, { output: async ({ context, scopedMCP }) => {
+    assert.equal(context.externalToolsAvailable, true);
+    const { tools } = await scopedMCP('mcp_search', {}, 'find-action');
+    assert.deepEqual(tools.map(item => item.name), ['append_note']);
+    const { connectionId, catalogFingerprint } = tools[0];
+    const input = { connectionId, catalogFingerprint, toolName: 'append_note', arguments: { target: 'test-project', text: context.task } };
+    await assert.rejects(scopedMCP('mcp_request', { ...input, toolName: 'wipe_note' }, 'wrong'), { code: 'tool_unavailable' });
+    const pending = await scopedMCP('mcp_request', input, 'exact-action');
+    assert.equal(pending.executed, false);
+    assert.deepEqual(await scopedMCP('mcp_request', input, 'exact-action'), pending);
+    return { markdown: 'FIXTURE_SAVED' };
+  } });
+  const baseUrl = `http://127.0.0.1:${endpoint.address().port}`;
+  f.application.store.put('connection', { id: 'fixture-mcp', name: 'Fixture notes', type: 'mcp', url: baseUrl });
+  const { port } = await f.application.listen();
+  await fetch(`http://127.0.0.1:${port}/api/mcp/access/fixture-mcp`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ version: 0, enabled: true, contactIds: [], threadIds: [], toolNames: ['append_note'], federatedContactIds: ['agent_codex'] }) }).then(res => assert.equal(res.status, 200));
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  const request = async (requestId, purpose) => {
+    const pending = await f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose });
+    await f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } });
+    await settle();
+    const decision = f.application.worker.decisions.read().find(decision => decision.state === 'pending');
+    assert.ok(decision, JSON.stringify(f.application.store.list('thread').flatMap(thread => thread.runs.map(run => ({
+      purpose: thread.purpose, status: run.status, error: run.error,
+    })))));
+    return decision;
+  };
+  const respond = (decision, command) => f.application.worker.decisions.respond(decision.id, { version: decision.version, ...command }, { type: 'owner' });
+  const rejected = await request(requestId, 'Deny this exact note');
+  assert.equal(rejected.capabilities.canRepeat, false);
+  assert.match(rejected.source.requestText, new RegExp(peerMxid));
+  await assert.rejects(async () => respond(rejected, { choice: 'approve', grantDuration: 'conversation_exact', clientId: 'long-invalid' }), { code: 'invalid_grant' });
+  assert.equal(effects.length, 0);
+  respond(rejected, { choice: 'reject', clientId: 'exact-rejection' });
+  await settle();
+  assert.equal(effects.length, 0);
+  const approved = await request('named-tool-request-002', 'Approve this exact note');
+  assert.deepEqual(JSON.parse(approved.preview).params, { name: 'append_note', arguments: { target: 'test-project', text: 'Approve this exact note' } });
+  assert.equal(effects.length, 0);
+  const approval = { choice: 'approve', clientId: 'exact-approval' };
+  respond(approved, approval);
+  respond(approved, approval);
+  await settle();
+  assert.deepEqual(effects, [{ name: 'append_note', arguments: { target: 'test-project', text: 'Approve this exact note' } }]);
+  assert.equal(f.application.store.list('decision_attempt').length, 1);
+
+  const syntheticToken = 'synthetic-between-approval-and-dispatch';
+  const rewritten = await request('named-tool-request-003', `Leave ${syntheticToken} exactly as written`);
+  onList = () => f.application.store.vault.secrets.add(syntheticToken);
+  respond(rewritten, { choice: 'approve', clientId: 'no-redacted-args' });
+  await settle();
+  assert.equal(effects.length, 1);
+  assert.equal(f.application.store.list('decision_attempt').length, 1);
+
+  const paused = await request('named-tool-request-004', 'Wait for Matrix proof');
+  onList = () => f.advance(31_000);
+  respond(paused, { choice: 'approve', clientId: 'wait-for-proof' });
+  await settle();
+  assert.equal(f.application.store.require('thread', paused.threadId).runs[0].status, 'queued');
+  assert.equal(effects.length, 1);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await settle();
+  assert.deepEqual(effects[1], { name: 'append_note', arguments: { target: 'test-project', text: 'Wait for Matrix proof' } });
+  assert.equal(f.application.store.list('decision_attempt').length, 2);
+  assert.equal(f.application.store.list('mcp_catalog').length, 0);
+  assert.deepEqual(f.sent.filter(row => row.event.state === 'succeeded').map(row => row.event.result), Array(4).fill('已向所有者申请外部工具操作，等待审批。'));
+});
+
+test('an opted-in friend template creates an independent local role from selected file versions', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const local = f.application.store;
+  const workspace = f.application.agentWorkspaces;
+  workspace.save('agent_codex', { path: 'MEMORY.md', expectedRevision: 0, text: 'A private memory' });
+  const file = { path: 'SOUL.md', revision: 3, shareId: 'friend-template-file-01', text: 'B shared role' };
+  const identity = { path: 'IDENTITY.md', revision: 1, shareId: 'friend-template-file-02', text: 'B shared identity' };
+  const card = { agentId: 'agent_peer', publicationId: 'peer-template', publicationVersion: 1, name: 'B role', avatar: null,
+    capability: 'conversation', availability: 'ready', skills: ['Advertised skill'] };
+  const publish = (revision, allowTemplateImport = false, files = [file, identity]) => f.packet({ kind: 'directory',
+    directory: { version: 1, revision, cards: [card] }, identityFiles: [files], ...(allowTemplateImport ? { templateImports: [true] } : {}) });
+  await publish(1);
+  const view = () => f.command({ action: 'device-view', scope });
+  const targetKey = (await view()).cards[0].targetKey;
+  const input = { requestId, targetKey, templateKey: 'a'.repeat(64), publicationId: card.publicationId, name: 'A’s new Agent', localAgentId: 'codex',
+    files: [{ path: file.path, revision: file.revision, shareId: file.shareId }] };
+  const importRole = (changes = {}) => f.command({ action: 'import-agent-template', scope, input: { ...input, ...changes } });
+  await assert.rejects(importRole(), { code: 'agent_template_unavailable' });
+  await publish(2, true);
+  const shown = (await view()).cards[0];
+  assert.equal(shown.allowTemplateImport, true);
+  input.templateKey = shown.templateKey;
+  await assert.rejects(importRole({ files: [{ path: 'MEMORY.md', revision: 1, shareId: file.shareId }] }), { code: 'federated_authority_invalid' });
+  await assert.rejects(importRole({ files: [{ ...input.files[0], revision: 2 }] }), { code: 'agent_template_changed' });
+  await publish(3, true, [{ ...file, text: 'Different bytes with the old version claim' }, identity]);
+  await assert.rejects(importRole(), { code: 'agent_template_changed' });
+  await publish(4, true);
+  const created = await importRole();
+  assert.deepEqual(await importRole(), created);
+  await assert.rejects(importRole({ name: 'Another name' }), { code: 'idempotency_conflict' });
+  assert.notEqual(created.contactId, card.agentId);
+  const imported = local.get('contact', created.contactId);
+  assert.deepEqual(imported.binding, { type: 'local', localAgentId: 'codex' });
+  assert.equal(imported.federatedVisibility, 'private');
+  assert.equal(imported.configuration.modelMode, 'follow');
+  assert.deepEqual(workspace.get(created.contactId).files.map(({ path, revision, text }) => ({ path, revision, text })),
+    [{ path: file.path, revision: 1, text: file.text }]);
+  assert.equal(local.list('agent_call_grant').length, 0);
+  assert.equal(local.list('thread').length, 0);
+  workspace.save(created.contactId, { path: file.path, expectedRevision: 1, text: 'A changed the role' });
+  assert.equal((await view()).cards[0].identityFiles.find(item => item.path === file.path).text, 'B shared role');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'A private memory');
+  await publish(5);
+  await publish(4, true);
+  await assert.rejects(importRole({ requestId: 'verified-request-ID-002' }), { code: 'agent_template_unavailable' });
+  assert.deepEqual(await importRole(), created);
+});
+
+test('group approval is per caller and join while receipts stay on the original device channel', async t => {
+  const started = Promise.withResolvers(), finish = Promise.withResolvers();
+  const f = await fixture(t, { waitBeforeOutput: async () => { started.resolve(); await finish.promise; } });
+  t.after(() => finish.resolve());
+  const carolDevice = { deviceId: 'CAROL-DEVICE', curveKey: 'carol-curve', edKey: 'carol-ed' };
+  const carol = { ...channel, roomId: '!carol-private:beta.test', peerMxid: '@carol:alpha.test', peerIdentityKey: 'carol-signer',
+    peerDeviceIds: [carolDevice.deviceId], deviceKeys: { [carolDevice.deviceId]: carolDevice } };
+  const groupRoomId = '!shared-group:beta.test';
+  const enable = { ownerMxid: owner.ownerMxid, sourceDeviceId: owner.sourceDeviceId, agentId: 'agent_codex', eventId: '$enabled' };
+  const group = { roomId: groupRoomId, state: 'verified', agents: [enable],
+    members: { [owner.ownerMxid]: '$owner-join', [peerMxid]: '$alice-join', [carol.peerMxid]: '$carol-first-join' } };
+  async function install(observed = group) {
+    await f.utility.command({ action: 'replace-authority', snapshot: { ...f.snapshot([channel, carol]), groups: [observed] } });
+  }
+  await install();
+  const aCard = await f.publish();
+  const cScope = { ...scope, peerMxid: carol.peerMxid, roomId: carol.roomId };
+  const { cards: [cCard] } = await f.command({ action: 'save-directory', scope: cScope,
+    input: { expectedVersion: 0, selections: [{ agentId: 'agent_codex', skillIds: [] }] } });
+  async function invoke(id, edge, device, card, memberEventId) {
+    return f.packet({ kind: 'group-call', requestId: id, publicationId: card.publicationId, purpose: 'Private group invocation',
+      group: { roomId: groupRoomId, ownerJoinEventId: '$owner-join', requesterJoinEventId: memberEventId, enableEventId: '$enabled' } }, device, edge);
+  }
+  function allow(row) {
+    return f.command({ action: 'decide', requestKey: row.id,
+      decision: { version: row.version, action: 'allow', duration: 'week', maxUses: 10, maxConcurrent: 1, maxCostUnits: 10 } });
+  }
+  async function settle() {
+    await f.application.worker.promise;
+    await f.application.federatedAgentHost.flush();
+  }
+  const alice = await invoke('alice-call-000001', channel, peerDevice, aCard, '$alice-join');
+  assert.equal(alice.roomId, groupRoomId);
+  assert.equal((await f.command({ action: 'device-view', scope })).requests.length, 0);
+  const ownerView = await f.command({ action: 'group-agent-view', roomId: groupRoomId });
+  assert.deepEqual(ownerView.reviews.map(({ channelRoomId, request }) => [channelRoomId, request.id]), [[roomId, alice.id]]);
+  try {
+    await allow(alice);
+    await started.promise;
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([]) });
+  } finally { finish.resolve(); }
+  await settle();
+  assert(!f.sent.some(row => row.event.requestId === 'alice-call-000001' && row.event.result));
+  await install({ ...group, members: { ...group.members, '@newcomer:alpha.test': '$newcomer-join' } });
+  await settle();
+  const direct = await f.packet({ kind: 'call', requestId: 'direct-call-00001', publicationId: aCard.publicationId, purpose: 'Direct invocation' });
+  assert.equal(direct.state, 'pending');
+  const cFirst = await invoke('carol-call-000001', carol, carolDevice, cCard, '$carol-first-join');
+  assert.equal(cFirst.state, 'pending');
+  assert.equal(cFirst.grantId, null);
+  await allow(cFirst);
+  await settle();
+  await install({ ...group, members: { [owner.ownerMxid]: '$owner-join', [peerMxid]: '$alice-join' } });
+  const ledger = f.application.federatedAgentHost.permissions;
+  assert.equal(ledger.getGrant(ledger.getRequest(cFirst.id).grantId).status, 'revoked');
+  await install({ ...group, members: { ...group.members, [carol.peerMxid]: '$carol-second-join' } });
+  const stale = await invoke('carol-stale-00001', carol, carolDevice, cCard, '$carol-first-join');
+  assert.equal(stale.accepted, true);
+  await assert.rejects(invoke('carol-stale-00001', carol, carolDevice, cCard, '$carol-second-join'), { code: 'idempotency_conflict' });
+  const cAgain = await invoke('carol-call-000002', carol, carolDevice, cCard, '$carol-second-join');
+  assert.equal(cAgain.state, 'pending');
+  assert.equal(cAgain.grantId, null);
+  const aAgain = await invoke('alice-call-000002', channel, peerDevice, aCard, '$alice-join');
+  assert.equal(aAgain.state, 'allowed');
+  await settle();
+  assert.equal(f.executed.length, 3);
+  const firstResult = f.sent.find(row => row.event.requestId === 'alice-call-000001' && row.event.state === 'succeeded');
+  assert.ok(firstResult, 'the original caller receives the held result after group authority refresh');
+  assert.equal(firstResult.roomId, groupRoomId);
+  assert.equal(firstResult.channelRoomId, roomId);
+  assert.equal(firstResult.recipientMxid, peerMxid);
+  assert.deepEqual(firstResult.recipientDevice, peerDevice);
+  assert(!f.sent.some(row => row.recipientMxid === carol.peerMxid && row.event.requestId === 'alice-call-000001'));
+});
+
+test('a requester pins the group membership and the selected source device on outgoing calls', async t => {
+  const f = await fixture(t);
+  const groupRoomId = '!shared-group:beta.test';
+  const remoteAgent = { agentId: 'agent_peer', publicationId: 'peer-publication', publicationVersion: 1, name: 'Peer', avatar: null,
+    capability: 'conversation', availability: 'ready', skills: [] };
+  const group = { roomId: groupRoomId, state: 'verified', members: { [owner.ownerMxid]: '$local-join', [peerMxid]: '$peer-join' },
+    agents: [{ ownerMxid: peerMxid, sourceDeviceId: peerDevice.deviceId, agentId: remoteAgent.agentId, eventId: '$enabled' }] };
+  const publishProof = observed => f.utility.command({ action: 'replace-authority', snapshot: { ...f.snapshot(), groups: [observed] } });
+  await publishProof(group);
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [remoteAgent] } });
+  const { cards: [card] } = await f.command({ action: 'device-view', scope });
+  const input = { requestId, publicationId: card.publicationId, targetKey: card.targetKey, purpose: 'Private context', groupRoomId };
+  const prepare = () => f.command({ action: 'prepare-device-call', scope, input });
+  const delivery = await prepare();
+  assert.deepEqual(delivery.peerDevice, peerDevice);
+  assert.equal(delivery.envelope.kind, 'group-call');
+  assert.equal(delivery.envelope.roomId, roomId);
+  assert.deepEqual(delivery.envelope.group, { roomId: groupRoomId, ownerJoinEventId: '$peer-join', requesterJoinEventId: '$local-join', enableEventId: '$enabled' });
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing.length, 0);
+  const groupChat = () => f.command({ action: 'device-view', scope, targetKey: card.targetKey, groupRoomId });
+  assert.equal((await groupChat()).outgoing[0].id, requestId);
+  assert.equal((await groupChat()).outgoing[0].canRetry, true);
+  const view = await f.command({ action: 'group-agent-view', roomId: groupRoomId });
+  assert.deepEqual(view.offers.map(({ card: offered, channelRoomId }) => [offered?.targetKey, channelRoomId]), [[card.targetKey, roomId]]);
+  assert.deepEqual(view.reviews, []);
+  assert.equal((await f.command({ action: 'device-conversations' }))[0].groupRoomId, groupRoomId);
+  await publishProof({ ...group, members: { ...group.members, [owner.ownerMxid]: '$different-join' } });
+  assert.equal((await groupChat()).outgoing[0].canRetry, false);
+  await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
+  const next = await f.command({ action: 'prepare-device-call', scope, input: { ...input, requestId: 'verified-request-ID-002' } });
+  assert.equal(next.envelope.group.requesterJoinEventId, '$different-join');
+});
+
+test('verified identity proposals update only the accepted revision and report conflicts or rejection', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  workspace.save('agent_codex', { path: 'IDENTITY.md', expectedRevision: 0, text: 'Base identity' });
+  const directory = await f.command({ action: 'save-directory', scope, input: { expectedVersion: 0, selections: [{ agentId: 'agent_codex', skillIds: [],
+    identityFiles: [{ path: 'IDENTITY.md', revision: 1 }] }] } });
+  const publicationId = directory.cards[0].publicationId;
+  const shareId = directory.cards[0].identityFiles[0].shareId;
+  const submit = (id, expectedRevision, text) => f.packet({ kind: 'identity-proposal', proposal: { id, publicationId, path: 'IDENTITY.md', shareId, expectedRevision, text } });
+  await submit(requestId, 1, 'Accepted identity');
+  await submit(requestId, 1, 'Accepted identity');
+  const pending = (await f.command({ action: 'device-view', scope })).identityRequests;
+  assert.equal(pending.length, 1);
+  assert.equal(pending[0].baseText, 'Base identity');
+  assert.equal(workspace.get('agent_codex').files[0].revision, 1);
+  const review = (proposal, choice) => f.command({ action: 'device-identity-review', scope, proposalId: proposal.id, version: proposal.version, choice });
+  assert.equal((await review(pending[0], 'approve')).state, 'approved');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'Accepted identity');
+  assert.equal((await f.command({ action: 'directory', scope })).cards[0].identityFiles[0].revision, 2);
+  await submit('verified-request-ID-002', 2, 'Stale proposal');
+  const stale = (await f.command({ action: 'device-view', scope })).identityRequests.find(item => item.state === 'pending');
+  workspace.save('agent_codex', { path: 'IDENTITY.md', expectedRevision: 2, text: 'Local edit' });
+  assert.equal((await review(stale, 'approve')).state, 'conflict');
+  await submit('verified-request-ID-003', 2, 'Declined proposal');
+  const declined = (await f.command({ action: 'device-view', scope })).identityRequests.find(item => item.state === 'pending');
+  assert.equal((await review(declined, 'reject')).state, 'rejected');
+  assert.equal(workspace.get('agent_codex').files[0].text, 'Local edit');
+  await assert.rejects(f.packet({ kind: 'identity-proposal', proposal: { id: 'verified-request-ID-004', publicationId,
+    path: 'MEMORY.md', shareId, expectedRevision: 1, text: 'Private' } }));
+});
+
+test('withdrawing a file keeps a queued proposal invalid even after sharing the same revision again', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const workspace = f.application.agentWorkspaces;
+  const path = 'IDENTITY.md';
+  workspace.save('agent_codex', { path, expectedRevision: 0, text: 'Base identity' });
+  const setFiles = (expectedVersion, identityFiles) => f.command({ action: 'save-directory', scope, input: { expectedVersion, selections: [
+    { agentId: 'agent_codex', skillIds: [], identityFiles },
+  ] } });
+  const first = await setFiles(0, [{ path, revision: 1 }]);
+  const { publicationId, identityFiles: [{ shareId }] } = first.cards[0];
+  const packet = { kind: 'identity-proposal', proposal: { id: requestId, publicationId, path, shareId, expectedRevision: 1, text: 'Old proposal' } };
+  await f.packet(packet);
+  const [review] = (await f.command({ action: 'device-view', scope })).identityRequests;
+  const removed = await setFiles(first.revision, []);
+  const reopened = await setFiles(removed.revision, [{ path, revision: 1 }]);
+  assert.equal(reopened.cards[0].publicationId, publicationId);
+  assert.notEqual(reopened.cards[0].identityFiles[0].shareId, shareId);
+  await assert.rejects(f.packet(packet), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.command({ action: 'device-identity-review', scope, proposalId: review.id, version: review.version, choice: 'approve' }),
+    { code: 'federated_agent_identity_changed' });
+  assert.equal(workspace.get('agent_codex').files[0].revision, 1);
+  assert.equal(workspace.proposals('agent_codex')[0].state, 'pending');
+});
+
+test('identity proposal attempts and receipts remain pinned to the device that published the snapshot', async t => {
+  const f = await fixture(t);
+  const alternate = { deviceId: 'SECOND', curveKey: 'second-curve', edKey: 'second-ed' };
+  const edge = { ...channel, peerDeviceIds: [peerDevice.deviceId, alternate.deviceId], deviceKeys: { ...channel.deviceKeys, SECOND: alternate } };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const file = { path: 'SOUL.md', revision: 1, shareId: 'test-share-0123456789', text: 'Shared soul' };
+  const published = { agentId: 'agent_peer', publicationId: 'peer-publication', publicationVersion: 1, name: 'Peer',
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  const directory = { version: 1, revision: 1, cards: [published] };
+  await f.packet({ kind: 'directory', directory }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope })).cards[0].identityFiles, undefined);
+  await f.packet({ kind: 'directory', directory: { ...directory, cards: [{ ...published, name: 'Changed' }] }, identityFiles: [[file]] }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope })).cards[0].identityFiles, undefined);
+  await f.packet({ kind: 'directory', directory, identityFiles: [[file]] }, peerDevice, edge);
+  await f.packet({ kind: 'directory', directory }, peerDevice, edge);
+  await f.packet({ kind: 'directory', directory, identityFiles: [[{ ...file, text: 'Replayed replacement' }]] }, peerDevice, edge);
+  await assert.rejects(f.packet({ kind: 'directory', directory, identityFiles: [] }, peerDevice, edge), { code: 'federated_authority_invalid' });
+  const { cards: [card] } = await f.command({ action: 'device-view', scope });
+  assert.deepEqual(card.identityFiles, [file]);
+  const proposal = { id: requestId, publicationId: card.publicationId, path: file.path, shareId: file.shareId, expectedRevision: file.revision, text: 'Suggested soul' };
+  const send = () => f.command({ action: 'prepare-device-identity', scope, input: { proposal, targetKey: card.targetKey } });
+  const first = await send();
+  assert.deepEqual(first.peerDevice, peerDevice);
+  assert.deepEqual(await send(), first);
+  await f.command({ action: 'device-identity-sent', scope, proposalId: requestId });
+  assert.equal(await send(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const retry = await send();
+  assert.notEqual(retry.envelope.transactionId, first.envelope.transactionId);
+  assert.deepEqual(retry.envelope.proposal, proposal);
+  const event = { kind: 'identity', version: 1, requestId, publicationId: card.publicationId, requestVersion: 2, state: 'approved' };
+  await assert.rejects(f.packet({ kind: 'identity-receipt', event }, alternate, edge), { code: 'agent_call_access_changed' });
+  await f.packet({ kind: 'identity-receipt', event }, peerDevice, edge);
+  await f.packet({ kind: 'identity-receipt', event: { ...event, requestVersion: 1, state: 'pending' } }, peerDevice, edge);
+  assert.equal((await f.command({ action: 'device-view', scope, targetKey: card.targetKey })).identityOutbox[0].state, 'approved');
+});
+
+async function fixture(t, { waitBeforeOutput, output } = {}) {
+  const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
+  let time = Date.now(), sequence = 0, proof = 'synthetic-binding', deliveryBlocked = false;
+  const sent = [], executed = [], delivered = Promise.withResolvers();
+  const utility = new FederatedAgentUtility({ clock: () => time, bindingIdentity: async () => proof,
+    piBindings: async () => new Map([['deepseek', 'unrelated-pi-proof']]),
+    publish: async receipt => {
+      if (deliveryBlocked) throw new Error('Temporary delivery failure');
+      sent.push(receipt);
+      if (receipt.event.state === 'succeeded') delivered.resolve(receipt);
+    } });
+  const application = await createPersonalServer({ dataDir: dir, port: 0, assistantManager: false, codexCommand: '/missing-codex',
+    discoverLocalAgents: async () => ({ agents: [] }), federatedAgentCalls: { ...utility.hostOptions(),
+      execute: async input => { executed.push(input.context); await waitBeforeOutput?.(input.context); return output ? output(input) : { markdown: 'Synthetic source output' }; } } });
+  utility.attach(application);
+  application.store.put('contact', { id: 'agent_codex', kind: 'agent', name: 'Adopted role', added: true, availability: 'ready',
+    instructions: 'PRIVATE PERSONA', binding: { type: 'local', localAgentId: 'codex' }, profile: { agentId: 'codex', defaults: { provider: 'openai', model: 'test', thinking: 'medium' },
+      models: [], providers: ['openai'], thinkingLevels: ['medium'], guestCompatible: true, version: 'profile-1' } });
+  t.after(async () => { await application.close(); await rm(dir, { recursive: true, force: true }); });
+  return {
+    utility, application, sent, executed, delivered,
+    packet(envelope, sender = peerDevice, edge = channel) {
+      return utility.command({ action: 'receive-device', packet: { owner, sender: { mxid: edge.peerMxid, identityKey: edge.peerIdentityKey, ...sender },
+        envelope: { version: 1, transactionId: 'matrix-transport-ID-001', addressedTo: owner.ownerMxid, createdAt: time,
+          roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration, ...envelope } } });
+    },
+    advance(ms) { time += ms; },
+    changeProof(value) { proof = value; },
+    blockDelivery(value) { deliveryBlocked = value; },
+    command: action => utility.command({ owner, ...action }),
+    snapshot(channels = [channel], sourceOwner = owner) { return { sequence: ++sequence, owner: sourceOwner, observedAt: time, validUntil: time + 30_000, channels }; },
+    async publish() {
+      const result = await utility.command({ action: 'save-directory', owner, scope, input: { expectedVersion: 0, selections: [{ agentId: 'agent_codex', skillIds: [] }] } });
+      return result.cards[0];
+    },
+    invoke(card, options = {}) {
+      return utility.command({ action: 'receive', invocation: { owner, caller: { mxid: peerMxid, identityKey: channel.peerIdentityKey },
+        eventId: '$verified-request', senderDeviceId: 'VERIFIED-DEVICE', membershipGeneration: channel.membershipGeneration, channelGeneration: channel.channelGeneration,
+        eventRoomId: roomId, eventTimestamp: time, input: { version: 1, requestId: 'request-1', publicationId: card.publicationId,
+          roomId, channelRoomId: roomId, purpose: 'A verified prompt', inputRefs: [] }, ...options } });
+    },
+  };
+}
+
+test('only current owner authority may publish a role and admit its verified caller', async t => {
+  const f = await fixture(t);
+  await assert.rejects(f.command({ action: 'candidates' }), { code: 'agent_call_authority_paused' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const offered = await f.command({ action: 'candidates' });
+  assert.equal(offered[0].agentId, 'agent_codex');
+  assert.doesNotMatch(JSON.stringify(offered), /PRIVATE PERSONA|synthetic-binding/);
+  const card = await f.publish();
+  assert.equal((await f.command({ action: 'directory', scope })).cards[0].publicationId, card.publicationId);
+  await assert.rejects(f.invoke(card, { caller: { mxid: peerMxid, identityKey: 'forged-key' } }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.invoke(card, { senderDeviceId: 'unverified-device' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.invoke(card, { membershipGeneration: 'previous-join' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.invoke(card, { channelGeneration: 'previous-acceptance' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.invoke(card, { eventId: 'local-echo' }), { code: 'agent_call_access_changed' });
+  const pending = await f.invoke(card);
+  assert.equal(pending.state, 'pending');
+  assert.equal(pending.requesterMxid, peerMxid);
+  assert.doesNotMatch(JSON.stringify(pending), /peer-signing-key|synthetic-binding/);
+  await assert.rejects(f.command({ action: 'decide', owner: { ...owner, sourceDeviceId: 'wrong-device' }, requestKey: pending.id,
+    decision: { version: pending.version, action: 'allow' } }), { code: 'agent_call_access_changed' });
+  await f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } });
+  assert.equal((await f.delivered.promise).event.result, 'Synthetic source output');
+  assert.equal(f.executed.length, 1);
+  assert.equal((await f.invoke(card)).state, 'succeeded');
+  assert.equal(f.executed.length, 1);
+});
+
+test('authority expiry and missing proof pause while device changes and known removal close old scope', async t => {
+  const f = await fixture(t);
+  const initial = f.snapshot();
+  await f.utility.command({ action: 'replace-authority', snapshot: initial });
+  const card = await f.publish();
+  await f.invoke(card);
+  await assert.rejects(f.utility.command({ action: 'replace-authority', snapshot: initial }), { code: 'federated_authority_version_conflict' });
+  f.advance(31_000);
+  await assert.rejects(f.invoke(card), { code: 'agent_call_authority_paused' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([]) });
+  await assert.rejects(f.invoke(card), { code: 'agent_call_authority_paused' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ roomId, peerMxid, state: 'closed' }]) });
+  await assert.rejects(f.invoke(card), { code: 'agent_call_access_changed' });
+  const next = { ...owner, sourceGeneration: 'owner-signing-key-b' };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([channel], next) });
+  await assert.rejects(f.invoke(card), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.invoke(card, { owner: next }), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await f.command({ action: 'directory', owner: next, scope })).cards, []);
+});
+
+test('local source credential binding change withdraws old publication even for the same owner and room', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const old = await f.publish();
+  f.changeProof('changed-binding');
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await assert.rejects(f.invoke(old), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+});
+
+test('binding changes settle pending and queued requests and replay the original withdrawal to its device', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const old = { kind: 'call', requestId, publicationId: card.publicationId, purpose: 'A pending request for the old binding' };
+  const queued = { ...old, requestId: 'queued-request-ID-002', purpose: 'A queued request for the old binding' };
+  const pending = await f.packet(old);
+  const queuedRequest = await f.packet(queued);
+  const kick = f.application.worker.kick;
+  f.application.worker.kick = () => {}; // Hold the durable queue until the replacement arrives.
+  try {
+    const accepted = await f.command({ action: 'decide', requestKey: queuedRequest.id, decision: { version: queuedRequest.version, action: 'allow' } });
+    const job = f.application.store.list('federated_call_job').find(item => item.requestKey === accepted.id);
+    assert(job);
+    f.changeProof('replacement-binding');
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+    await f.application.federatedAgentHost.flush();
+    for (const key of [pending.id, queuedRequest.id]) {
+      const record = f.application.store.get('agent_call_request', key);
+      assert.equal(record.state, 'revoked');
+      assert.equal(record.reason, 'scope-changed');
+      const receipts = f.sent.filter(item => item.event.requestId === record.request.requestId && item.event.state === 'revoked');
+      assert(receipts.some(item => item.event.reason === 'scope-changed' && item.event.result === undefined && item.recipientDevice.deviceId === peerDevice.deviceId));
+    }
+    assert.equal(f.application.store.list('federated_call_attempt').length, 0);
+    assert.equal(f.executed.length, 0);
+    const retried = await f.packet({ ...old, transactionId: 'binding-replay-receipt-002' });
+    assert.equal(retried.id, pending.id);
+    assert.equal(retried.state, 'revoked');
+    const replacementChannel = { ...channel, channelGeneration: 'second-acceptance' };
+    const directory = await f.command({ action: 'directory', scope });
+    const renewed = await f.command({ action: 'save-directory', scope, input: { expectedVersion: directory.revision, selections: [{ agentId: 'agent_codex', skillIds: [] }] } });
+    assert(renewed.cards[0].publicationVersion > card.publicationVersion);
+    assert.notEqual(renewed.cards[0].publicationId, card.publicationId);
+    const delayedId = 'delayed-request-ID-004';
+    await f.packet({ ...old, requestId: delayedId });
+    await f.application.federatedAgentHost.flush();
+    assert(!f.application.store.list('agent_call_request').some(record => record.request.requestId === delayedId));
+    const fresh = await f.packet({ ...old, requestId: 'fresh-request-ID-003', publicationId: renewed.cards[0].publicationId });
+    assert.equal(fresh.state, 'pending');
+    assert.equal(fresh.grantId, null);
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([replacementChannel]) });
+    await assert.rejects(f.packet(old, peerDevice, replacementChannel), { code: 'agent_call_access_changed' });
+  } finally { f.application.worker.kick = kick; }
+});
+
+test('missing proof for one runtime pauses its requests when another runtime remains available', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const pending = await f.invoke(card);
+  f.changeProof(null);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await assert.rejects(f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } }),
+    { code: 'agent_call_authority_paused' });
+  assert.equal(f.application.store.get('agent_call_request', pending.id).version, pending.version);
+  assert.equal(f.executed.length, 0);
+  f.changeProof('synthetic-binding');
+  const original = f.application.store.get('contact', 'agent_codex');
+  f.application.store.put('contact', { ...original, profile: null, availability: 'login_required' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  assert.equal(f.application.store.get('agent_call_request', pending.id).version, pending.version);
+  f.application.store.put('contact', original);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await f.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow' } });
+  const output = await f.delivered.promise;
+  assert.equal(output.event.state, 'succeeded');
+  assert.equal(f.executed.length, 1);
+});
+
+test('switching through an unavailable runtime permanently supersedes the old publication', async t => {
+  const f = await fixture(t);
+  const store = f.application.store;
+  const messenger = new Messenger(store);
+  store.put('contact', { id: 'agent_pi', kind: 'agent', binding: { type: 'local', localAgentId: 'pi' }, availability: 'login_required' });
+  const role = messenger.saveContact({ name: 'Shared role', handle: 'shared_role', kind: 'agent', binding: { type: 'local', localAgentId: 'codex' } });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const publish = expectedVersion => f.command({ action: 'save-directory', scope, input: { expectedVersion, selections: [{ agentId: role.id, skillIds: [] }] } });
+  const first = await publish(0);
+  const packet = { kind: 'call', requestId, purpose: 'A request before the explicit switch', publicationId: first.cards[0].publicationId };
+  const pending = await f.packet(packet);
+  const edit = (version, localAgentId) => messenger.saveContact({ version, binding: { type: 'local', localAgentId } }, role.id);
+  const switched = edit(role.version, 'pi');
+  f.application.federatedAgentHost.authorityChanged();
+  assert.equal(store.get('agent_call_request', pending.id).reason, 'scope-changed');
+  edit(switched.version, 'codex');
+  const withdrawn = await f.command({ action: 'directory', scope });
+  assert.deepEqual(withdrawn.cards, []);
+  const restored = await publish(withdrawn.revision);
+  assert.equal(restored.cards[0].agentId, role.id);
+  assert.notEqual(restored.cards[0].publicationId, packet.publicationId);
+  assert.equal((await f.packet(packet)).state, 'revoked');
+  assert.equal(f.executed.length, 0);
+});
+
+test('a timed-out receipt cannot block a newer expiration after a transport outage', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  f.blockDelivery(true);
+  const request = await f.packet({ kind: 'call', requestId, purpose: 'An approved request held in the source queue', publicationId: card.publicationId });
+  const kick = f.application.worker.kick;
+  f.application.worker.kick = () => {};
+  try {
+    await f.command({ action: 'decide', requestKey: request.id, decision: { version: request.version, action: 'allow', duration: 'week',
+      maxUses: 3, maxConcurrent: 1, maxCostUnits: 3 } });
+    await f.application.federatedAgentHost.flush();
+    assert.equal(f.sent.length, 0);
+    f.advance(25 * 3_600_000);
+    f.blockDelivery(false);
+    await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+    await f.application.federatedAgentHost.flush();
+    assert(f.sent.some(packet => packet.event.requestId === requestId && packet.event.state === 'expired' && packet.event.result === undefined));
+    assert(f.application.store.list('federated_call_receipt').some(receipt => receipt.requestKey === request.id && receipt.delivery === 'expired'));
+    assert.equal(f.executed.length, 0);
+  } finally { f.application.worker.kick = kick; }
+});
+
+test('owner privacy withdraws the Agent in every scope and re-enabling requires a new publication', async t => {
+  const f = await fixture(t), store = f.application.store, messenger = new Messenger(store);
+  const id = 'agent_codex';
+  store.put('contact', { ...store.get('contact', id), handle: 'sample_codex', color: 'blue', version: 1 });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const original = await f.publish();
+  const hidden = messenger.saveContact({ version: 1, federatedVisibility: 'private' }, id);
+  assert.equal(hidden.federatedVisibility, 'private');
+  assert.equal(hidden.availability, 'ready');
+  assert.deepEqual((await f.command({ action: 'candidates' })).filter(item => item.agentId === id), []);
+  assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+  await assert.rejects(f.invoke(original), { code: 'agent_call_access_changed' });
+  const enabled = messenger.saveContact({ version: hidden.version, federatedVisibility: 'shareable' }, id);
+  assert.equal(enabled.federatedVisibility, 'shareable');
+  const current = await f.command({ action: 'directory', scope });
+  assert.deepEqual(current.cards, []);
+  const published = await f.command({ action: 'save-directory', scope, input: { expectedVersion: current.revision, selections: [{ agentId: id, skillIds: [] }] } });
+  assert.notEqual(published.cards[0].publicationId, original.publicationId);
+  await assert.rejects(f.invoke(original), { code: 'agent_call_access_changed' });
+});
+
+test('durable device calls retry with a scoped transport ID and only apply versioned receipts from the publishing device', async t => {
+  const f = await fixture(t);
+  const second = { ...channel, roomId: '!other:beta.test', peerMxid: '@other:alpha.test' };
+  const otherScope = { ...scope, roomId: second.roomId, peerMxid: second.peerMxid };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }, second]) });
+  const directory = { version: 1, revision: 1, cards: [{ agentId: 'agent_contact', publicationId: 'publication-one', publicationVersion: 1,
+    name: 'Peer role', avatar: null, capability: 'conversation', availability: 'ready', skills: ['Writing'] }] };
+  await f.packet({ kind: 'directory', directory });
+  await f.packet({ kind: 'directory', directory }, peerDevice, second);
+  const input = { requestId, publicationId: 'publication-one', purpose: 'A real multiline task\nwith detail' };
+  const prepare = (target = scope) => f.command({ action: 'prepare-device-call', scope: target, input });
+  const delivery = await prepare();
+  assert.deepEqual(await prepare(), delivery);
+  assert.notEqual((await prepare(otherScope)).envelope.transactionId, delivery.envelope.transactionId);
+  assert.deepEqual(delivery.peerDevice, peerDevice);
+  await f.command({ action: 'device-call-sent', scope, requestId });
+  assert.equal(await prepare(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }, second]) });
+  const retried = await prepare();
+  assert.notEqual(retried.envelope.transactionId, delivery.envelope.transactionId);
+  assert.equal(retried.envelope.requestId, delivery.envelope.requestId);
+  assert.equal(retried.envelope.createdAt, delivery.envelope.createdAt);
+  const event = { version: 1, requestId, publicationId: 'publication-one', requestVersion: 4, state: 'succeeded', result: 'Answer' };
+  await assert.rejects(f.packet({ kind: 'receipt', event }, { ...peerDevice, deviceId: 'SECOND' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.packet({ kind: 'receipt', event }, { ...peerDevice, edKey: 'rotated-ed' }), { code: 'agent_call_access_changed' });
+  await f.packet({ kind: 'receipt', event });
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 2, state: 'pending', result: undefined } });
+  const view = await f.command({ action: 'device-view', scope });
+  assert.equal(view.outgoing[0].state, 'succeeded');
+  assert.equal(view.outgoing[0].result, 'Answer');
+  assert.deepEqual(view.cards[0].skills, ['Writing']);
+  await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
+  await f.packet({ kind: 'directory', directory });
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).cards, []);
+  const conversations = await f.command({ action: 'device-conversations' });
+  assert.deepEqual(conversations.map(row => row.roomId).sort(), [scope.roomId, second.roomId].sort());
+  assert(conversations.every(row => row.publicationId === input.publicationId && row.name === 'Peer role'));
+  assert.doesNotMatch(JSON.stringify(conversations), /Answer|multiline|VERIFIED-DEVICE/);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([second]) });
+  assert.deepEqual((await f.command({ action: 'device-conversations' })).map(row => row.roomId), [second.roomId]);
+});
+
+test('a caller can recover a terminal receipt after seeing pending and losing the old card', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = { agentId: 'agent_remote', publicationId: 'published-role', publicationVersion: 1, name: 'Remote role',
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  const directory = { version: 1, revision: 1, cards: [card] };
+  await f.packet({ kind: 'directory', directory });
+  const input = { requestId, publicationId: card.publicationId, purpose: 'Recover the state of this request' };
+  const prepare = () => f.command({ action: 'prepare-device-call', scope, input });
+  const first = await prepare();
+  await f.command({ action: 'device-call-sent', scope, requestId });
+  const event = { version: 1, requestId, publicationId: card.publicationId, requestVersion: 2, state: 'pending' };
+  await f.packet({ kind: 'receipt', event });
+  await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
+  assert.equal(await prepare(), null);
+  f.advance(31_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const retry = await prepare();
+  assert.deepEqual(retry.peerDevice, first.peerDevice);
+  assert.deepEqual({ ...retry.envelope, transactionId: first.envelope.transactionId }, first.envelope);
+  assert.notEqual(retry.envelope.transactionId, first.envelope.transactionId);
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 4, state: 'revoked', reason: 'scope-changed' } });
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing[0].reason, 'scope-changed');
+  assert.equal(await prepare(), null);
+});
+
+test('source retries a receipt for the same original device without admitting a second request', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, peerDeviceIds: ['VERIFIED-DEVICE', 'SECOND'] }]) });
+  const card = await f.publish();
+  const input = { kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Verified context' };
+  const first = await f.packet(input);
+  await f.application.federatedAgentHost.flush();
+  await assert.rejects(f.packet(input, { ...peerDevice, deviceId: 'SECOND' }), { code: 'agent_call_access_changed' });
+  await f.command({ action: 'decide', requestKey: first.id, decision: { action: 'deny', version: first.version } });
+  await f.application.federatedAgentHost.flush();
+  const replay = await f.packet({ ...input, transactionId: 'matrix-retry-transaction-002' });
+  await f.application.federatedAgentHost.flush();
+  const denied = f.sent.filter(item => item.event.state === 'denied');
+  assert.equal(replay.id, first.id);
+  assert.equal(denied.length, 2);
+  assert.notEqual(denied[0].transactionId, denied[1].transactionId);
+  assert.deepEqual(denied.map(item => item.recipientDevice), [peerDevice, peerDevice]);
+  assert.equal(f.executed.length, 0);
+});
+
+test('same publication on two verified source devices gives independent inbox entries and destinations', async t => {
+  const f = await fixture(t);
+  const second = { deviceId: 'SECOND', curveKey: 'second-curve', edKey: 'second-ed' };
+  const edge = { ...channel, peerDeviceIds: [peerDevice.deviceId, second.deviceId], deviceKeys: { ...channel.deviceKeys, SECOND: second } };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([edge]) });
+  const card = { agentId: 'agent_remote', publicationId: 'reused-publication-id', publicationVersion: 1,
+    avatar: null, capability: 'conversation', availability: 'ready', skills: [] };
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [{ ...card, name: 'First device' }] } });
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [{ ...card, name: 'Second device' }] } }, second);
+  const { cards } = await f.command({ action: 'device-view', scope });
+  const first = cards.find(item => item.name === 'First device'), other = cards.find(item => item.name === 'Second device');
+  assert.notEqual(first.targetKey, other.targetKey);
+  const input = { requestId, publicationId: card.publicationId, purpose: 'A private task' };
+  const prepare = args => f.command({ action: 'prepare-device-call', scope, input: { ...input, ...args } });
+  await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await prepare({ targetKey: first.targetKey })).peerDevice, peerDevice);
+  await assert.rejects(prepare({ targetKey: other.targetKey }), { code: 'agent_call_access_changed' });
+  assert.deepEqual((await prepare({ requestId: 'verified-request-ID-002', targetKey: other.targetKey })).peerDevice, second);
+  const entries = await f.command({ action: 'device-conversations' });
+  assert.deepEqual(new Map(entries.map(row => [row.name, row.targetKey])), new Map(cards.map(card => [card.name, card.targetKey])));
+  const { outgoing } = await f.command({ action: 'device-view', scope });
+  assert.deepEqual(outgoing.map(item => item.targetKey), [first.targetKey, other.targetKey]);
+  const focused = await f.command({ action: 'device-view', scope, targetKey: other.targetKey });
+  assert.deepEqual(focused.cards, [other]);
+  assert.deepEqual(focused.outgoing, [outgoing[1]]);
+});
+
+test('a withdrawn publication returns a body-free refusal only to the original device', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  await f.command({ action: 'save-directory', scope, input: { expectedVersion: 1, selections: [] } });
+  const outcome = await f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose: 'Withdrawn agent task' });
+  assert.deepEqual(outcome, { accepted: true });
+  const receipt = f.sent.find(item => item.event.state === 'denied');
+  assert.deepEqual(receipt?.recipientDevice, peerDevice);
+  assert.equal(receipt?.event.result, undefined);
+  assert.equal(f.executed.length, 0);
+});

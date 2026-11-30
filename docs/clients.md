@@ -111,6 +111,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Approvals / return | `im-pending-bar`, `im-approval-open-chat` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
+| Matrix requester on a local tool decision | `im-approval-matrix-requester` |
 | Related request / expand and collapse | `im-approval-request-text`, `im-approval-request-toggle` |
 | History / scratch / mode / recovery | `im-new-notes`, `im-send-options-toggle`, `im-task-mode`, `im-task-connection`, `im-send-recovery` |
 | Results / records / artifacts | `im-results`, `im-conversation-details`, `im-artifact`, `im-execution-record` |
@@ -143,6 +144,7 @@ The shared reader, connection preferences and decision cards retain these IDs:
 | Element | `data-testid` |
 |---|---|
 | Decision / approve / reject | `personal-decision`, `personal-decision-approve`, `personal-decision-reject` |
+| Exact tool or message preview | `personal-decision-preview-open`, `personal-decision-preview` |
 | Inline decision (same `data-decision-id` as inbox) | `im-inline-decision` |
 | Exact conversation authorization / status / revoke | `personal-decision-approve-conversation`, `personal-decision-grant`, `personal-decision-revoke` |
 | Original application instruction / real native opener when available | `personal-decision-original`, `personal-decision-open-original` |
@@ -170,6 +172,26 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
 | Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-agent-share-link-<id>`, `friends-agent-share-url`, `friends-shared-agent-status`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
+
+### 个人 Messenger 的 Matrix 会话
+
+| UI | Test hook |
+| --- | --- |
+| 账号入口、注册与连接 | `matrix-open`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-account` |
+| 加密历史密钥导出与导入 | `matrix-keys-open`, `matrix-keys-mode`, `matrix-keys-password`, `matrix-keys-confirm`, `matrix-keys-submit`, `matrix-keys-result`, `matrix-keys-error` |
+| 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
+| 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
+| 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
+| 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
+| 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+| 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |
+| Agent 名片与分享 | `matrix-agent-panel`, `matrix-agent-panel-open`, `matrix-agents-waiting`, `federated-agent-cards`, `federated-agent-card`, `federated-agent-call-open`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select`, `matrix-agent-share-edit`, `matrix-agent-share-save` |
+| Agent 调用与授权 | `matrix-agent-call-form`, `matrix-agent-call-purpose`, `matrix-agent-call-submit`, `matrix-agent-approval`, `matrix-agent-duration`, `matrix-agent-workspace-open`, `matrix-agent-workspace-file`, `matrix-agent-allow`, `matrix-agent-deny`, `matrix-agent-grant`, `matrix-agent-revoke`, `matrix-agent-call-result`, `matrix-agent-result-text`, `matrix-agent-retry` |
+| Agent 文件改动审阅 | `matrix-agent-workspace-edit`, `matrix-agent-workspace-edit-preview`, `matrix-agent-workspace-edit-patch`, `matrix-agent-workspace-edit-apply`, `matrix-agent-workspace-edit-conflict`, `matrix-agent-workspace-edit-dismiss` |
+| Agent 身份分享与提案 | `matrix-agent-identity-share-open`, `matrix-agent-identity-share`, `matrix-agent-identity-share-update`, `matrix-agent-identity-open`, `matrix-agent-identity-editor`, `matrix-agent-identity-file`, `matrix-agent-identity-edit`, `matrix-agent-identity-text`, `matrix-agent-identity-send`, `matrix-agent-identity-status`, `matrix-agent-identity-retry`, `matrix-agent-identity-review`, `matrix-agent-identity-approve`, `matrix-agent-identity-reject` |
+| Agent 模板 | `matrix-agent-template-share`, `matrix-agent-template-open`, `matrix-agent-template-form`, `matrix-agent-template-name`, `matrix-agent-template-runtime`, `matrix-agent-template-file`, `matrix-agent-template-create` |
+| 好友 Agent 会话 | `matrix-agent-chat-row`, `matrix-agent-chat`, `matrix-agent-chat-back` |
+| Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
 
 ## Retained Matrix clients
 
@@ -412,6 +434,12 @@ The quiet `im-chat-info` header displays the peer/group and status (`im-header-s
 | Surface | `data-testid` |
 | --- | --- |
 | Profile entry / root / basic editor | `im-agent-profile-open`, `im-agent-profile`, `im-agent-basic` |
+| Owner Agent workspace and editor | `im-agent-workspace-open`, `im-agent-workspace`, `im-agent-workspace-file`, `im-agent-workspace-text`, `im-agent-workspace-save`, `im-agent-workspace-reset`, `im-agent-workspace-reload` |
+| Owner Agent Matrix visibility | `im-agent-federated-visibility` |
+| Owner workspace custom files and triggers | `im-agent-workspace-path`, `im-agent-workspace-add`, `im-agent-workspace-lifecycle`, `im-agent-workspace-bootstrap`, `im-agent-workspace-heartbeat-minutes`, `im-agent-workspace-heartbeat` |
+| Owner workspace proposals | `im-agent-workspace-proposal`, `im-agent-workspace-proposal-approve`, `im-agent-workspace-proposal-reject` |
+| Owner direct chat workspace file picker | `im-workspace-pick`, `im-workspace-versions`, `im-workspace-version` |
+| Federated friend Agent cards and sharing selections | `federated-agent-cards`, `federated-agent-card`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select` |
 | Per-member profile | `im-member-profile-<contactId>` |
 | Goal / status / control state | `im-agent-goal`, `im-agent-goal-status`, `im-agent-control`, `im-agent-state` |
 | Schedule fields | `im-agent-schedule-enabled`, `im-agent-schedule-mode`, `im-agent-schedule-time`, `im-agent-schedule-timezone`, `im-agent-schedule-interval`, `im-agent-schedule-limit` |

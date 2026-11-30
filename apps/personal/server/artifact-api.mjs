@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { extname } from 'node:path';
 import { APIError, digest } from './store.mjs';
+import { libraryVisibleAfterFederatedReview } from './federated-agent-artifacts.mjs';
 
 const types = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.svg': 'image/svg+xml', '.json': 'application/json', '.md': 'text/plain', '.txt': 'text/plain' };
 const fail = (status, code, message) => { throw new APIError(status, code, message); };
@@ -73,7 +74,7 @@ export class ArtifactAPI {
     if (method === 'GET' && (match = path.match(/^\/api\/collaborations\/([A-Za-z0-9_-]+)$/))) { const work = this.store.require('collaboration', match[1]); const thread = this.store.require('thread', work.threadId); return { ...work, runs: thread.runs.filter(run => run.collaboration?.workId === work.id) }; }
     if (method === 'GET' && (match = path.match(/^\/api\/capability-requests\/([A-Za-z0-9_-]+)$/))) return this.store.require('capability_request', match[1]);
     if (method === 'POST' && (match = path.match(/^\/api\/capability-requests\/([A-Za-z0-9_-]+)\/revoke$/))) { const body = await readBody(); fields(body, ['version', 'clientId']); return this.service.revokePermission(match[1], body); }
-    if (method === 'GET' && path === '/api/library/artifacts') return { artifacts: this.store.list('workspace_artifact') };
+    if (method === 'GET' && path === '/api/library/artifacts') return { artifacts: libraryVisibleAfterFederatedReview(this.store, this.store.list('workspace_artifact')) };
     if (method === 'GET' && (match = path.match(/^\/api\/threads\/([A-Za-z0-9_-]+)\/creation$/))) { this.store.require('thread', match[1]); return this.service.forThread(match[1]); }
     if (method === 'POST' && (match = path.match(/^\/api\/creation-proposals\/([A-Za-z0-9_-]+)\/change$/))) {
       const body = await readBody(); fields(body, ['version', 'goal', 'tasks', 'paths', 'dependencies', 'clientId']); return this.service.ownerUpdate(match[1], body);

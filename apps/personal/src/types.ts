@@ -169,6 +169,8 @@ export type ThreadSummary = {
   unreadCount?: number;
 };
 export type Thread = ThreadSummary & {
+  purpose?: string;
+  sharedAgent?: unknown;
   creation?: CreationState;
   createdAt: string;
   messages: Message[];
@@ -219,13 +221,16 @@ export type Contact = {
   description: string; instructions: string; color: string; version: number;
   icon?: string; avatarAgent?: LocalAgentId | "agentroom"; avatarService?: import("./desktop-contract").PersonalServiceId; avatarDataUrl?: string; configuration?: AgentConfiguration; profile?: AgentProfile | null; execution?: ExecutionSnapshot | null; configurationError?: string;
   discovered?: boolean; added?: boolean; providerName?: string;
+  federatedVisibility?: "shareable" | "private";
+  federatedVisibilityVersion?: number;
   binding: { type: "local"; localAgentId: LocalAgentId } | { type: "connection"; connectionId: string } | null;
   availability: "self" | "ready" | "unsupported" | "not_installed" | "login_required" | "disconnected" | "local_only" | "configuration_required";
   availabilityReason?: string;
 };
 export type Approval = Decision & {
   threadId: string; threadTitle: string; contact: Contact | null;
-  source?: { label: string; name: string | null; connectionId: string | null; botId: string | null; requestText: string | null; threadKind: "direct" | "group" | "task" };
+  source?: { label: string; name: string | null; connectionId: string | null; botId: string | null; requestText: string | null; threadKind: "direct" | "group" | "task";
+    matrix?: { roomId: string; requesterMxid: string } };
 };
 export type Bootstrap = {
   workspace?: { onboardingCompleted: boolean; displayName: string; guide?: { contactId: string; threadId: string; agentId: LocalAgentId | null; providerName: string | null; reason: string; executionVerified: false } | null };

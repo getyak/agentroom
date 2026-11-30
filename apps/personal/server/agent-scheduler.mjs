@@ -124,7 +124,7 @@ export class AgentScheduler {
     const previous = this.store.get('schedule_slot', receiptId);
     if (previous) return { ...previous, control: this.get(contactId) };
     const thread = this.messenger.createChat({ kind: 'direct', memberIds: [contactId] });
-    const result = this.messenger.appendMessage(thread, { text: `按自己的目标继续本次工作：\n${record.goal.text}`, attachments: [], memoryIds: [] }, this.options.validateInput);
+    const result = this.messenger.appendMessage(thread, { text: `按自己的目标继续本次工作：\n${record.goal.text}`, attachments: [], memoryIds: [] }, this.options.validateInput, 'self', { goalSchedule: true });
     const run = result.runs.at(-1), message = result.messages.find(item => item.id === run.messageId);
     run.agentSchedule = { contactId, version: record.version, trigger, slot, acceptedAt, goal: structuredClone(record.goal), mode: record.scheduler.mode, timeZone: record.scheduler.timeZone, maxRunsPerDay: record.scheduler.maxRunsPerDay };
     Object.assign(message, { role: 'system', contactId: null, trigger: 'agent_schedule', text: `${trigger === 'timer' ? '调度器' : '手动运行目标'} · ${contact.name}\n${record.goal.text}` });
@@ -204,8 +204,12 @@ export class AgentScheduler {
     this.ticking = true;
     try {
       const due = this.store.list('agent_control').filter(record => record.scheduler.enabled && record.goal.status === 'active' && record.nextRunAt && +new Date(record.nextRunAt) <= +this.clock());
-      if (!due.length) return;
+      const dates = this.clock(), workspace = this.messenger.workspaces;
+      const heartbeatDue = Boolean(workspace?.dueHeartbeats(dates).length);
+      if (!due.length && !heartbeatDue) return;
       await this.options.refresh?.();
+      if (this.closed) return;
+      if (heartbeatDue) await workspace.tickHeartbeats(dates, (agentId, trigger) => this.messenger.appendWorkspaceRun(agentId, trigger, this.options.validateInput), () => !this.closed);
       for (const candidate of due) {
         if (this.closed) return;
         const record = this.record(candidate.id);

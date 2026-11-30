@@ -48,10 +48,11 @@ export async function launchDesktopTest(electron, options, { lockPath = join(hom
   try { info = JSON.parse(readFileSync(join(appRoot, 'out/main/build-info.json'), 'utf8')); }
   catch { throw new Error('Rebuild this App before native acceptance: build metadata is missing'); }
   if (info.automation !== 1) throw new Error('Rebuild this App with background automation support');
-  const source = desktopSource();
-  if (env.AGENTROOM_EXPECTED_BUILD_REF && !/^[a-f0-9]{40}$/.test(env.AGENTROOM_EXPECTED_BUILD_REF)) throw new Error('An explicit expected build ref must be a full clean Git SHA; dirty builds require the current source fingerprint');
-  const expected = env.AGENTROOM_EXPECTED_BUILD_REF || source.revision;
-  if (info.revision !== expected || (!env.AGENTROOM_EXPECTED_BUILD_REF && info.fingerprint !== source.fingerprint)) throw new Error(`Native automation build mismatch: expected ${expected}, actual ${info.revision}; rebuild the target`);
+  const pinnedRevision = env.AGENTROOM_EXPECTED_BUILD_REF;
+  if (pinnedRevision && !/^[a-f0-9]{40}$/.test(pinnedRevision)) throw new Error('An explicit expected build ref must be a full clean Git SHA; dirty builds require the current source fingerprint');
+  const source = pinnedRevision ? undefined : desktopSource();
+  const expected = pinnedRevision || source.revision;
+  if (info.revision !== expected || (source && info.fingerprint !== source.fingerprint)) throw new Error(`Native automation build mismatch: expected ${expected}, actual ${info.revision}; rebuild the target`);
   env.AGENTSTUDIO_TEST_NOTIFICATIONS = '1';
   env.AGENTROOM_EXPECTED_BUILD_REF = expected;
   env.AGENTROOM_AUTOMATION_MODE = env.AGENTROOM_AUTOMATION_VISIBLE === '1' ? 'visible' : 'background';
