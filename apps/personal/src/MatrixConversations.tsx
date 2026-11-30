@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
-import { MatrixAgents, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
+import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
 import { Modal } from "./ConversationPanels";
 import { MatrixChatComposer } from "./MatrixChatComposer";
@@ -18,6 +18,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
   const [snapshot, setSnapshot] = useState<MatrixSnapshot>();
   const [agentInbox, setAgentInbox] = useState<{ mxid: string; rows: FederatedAgentConversation[] }>();
   const [agentApprovals, setAgentApprovals] = useState<{ mxid: string; rows: FederatedApproval[] }>();
+  const [agentProfile, setAgentProfile] = useState<{ mxid: string; rows: NonNullable<MatrixSnapshot["profileAgents"]> }>();
   const act = useCallback(async (command: MatrixCommand) => {
     if (!bridge?.matrix) throw new Error("此设备没有 Matrix 连接");
     const result = await bridge.matrix(command);
@@ -26,6 +27,9 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     else if (result.agentApprovals) setAgentApprovals({ mxid: result.account.mxid, rows: result.agentApprovals });
     if (!result.account) setAgentInbox(undefined);
     else if (result.agentConversations) setAgentInbox({ mxid: result.account.mxid, rows: result.agentConversations });
+    if (!result.account) setAgentProfile(undefined);
+    else if (result.profileAgents) setAgentProfile({ mxid: result.account.mxid, rows: result.profileAgents });
+    else if (command.action === "status" && result.state === "ready") setAgentProfile(undefined);
     return result;
   }, [bridge]);
   const signedIn = Boolean(snapshot?.account);
@@ -36,7 +40,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
       if (inFlight) return;
       inFlight = true;
       try { await act({ action: "status" }); }
-      catch { setSnapshot({ state: "offline", rooms: [], notice: "无法恢复 Matrix 连接" }); }
+      catch { setSnapshot(current => ({ ...current, state: "offline", rooms: current?.rooms ?? [], notice: "正在重连 Matrix" })); }
       finally { inFlight = false; }
     };
     const update = () => void refresh();
@@ -46,6 +50,7 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     return () => { unsubscribe?.(); window.clearInterval(timer); };
   }, [act, bridge, signedIn]);
   return { enabled: Boolean(bridge?.matrix), snapshot, act,
+    profileAgents: agentProfile && agentProfile.mxid === snapshot?.account?.mxid ? agentProfile.rows : undefined,
     agentApprovals: agentApprovals && agentApprovals.mxid === snapshot?.account?.mxid ? agentApprovals.rows : [],
     agentConversations: agentInbox && agentInbox.mxid === snapshot?.account?.mxid ? agentInbox.rows : [] };
 }
@@ -177,8 +182,8 @@ export function MatrixInvitationCard({ room, contacts, pending, respond, showIde
   </div>;
 }
 
-export function MatrixAccount({ snapshot, act, open, localContacts }: {
-  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[];
+export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
+  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[]; bridge?: PersonalDesktopBridge;
 }) {
   const [homeserver, setHomeserver] = useState("");
   const [username, setUsername] = useState("");
@@ -261,6 +266,7 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
             <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
               onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
           </div>
+          {room.verification?.phase === "verified" && <MatrixFriendAgentProfile roomId={room.id} act={act} bridge={bridge} />}
           {otherChats.length > 0 && <details className="friends-card">
             <summary data-testid="matrix-contact-history-open">其他会话</summary>
             {otherChats.map(item => <button type="button" className="friends-text" key={item.id} data-testid="matrix-contact-history"

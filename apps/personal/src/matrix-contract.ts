@@ -16,6 +16,7 @@ export type MatrixAgentCommand =
 
 export type MatrixCommand = (MatrixAgentCommand
   | { action: "status" | "logout" }
+  | { action: "profile-agent-set"; agentId: string; visible: boolean }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
   | { action: "keys-export"; passphrase: string }
@@ -90,6 +91,7 @@ export interface MatrixMessage {
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
   account?: { mxid: string; homeserver: string };
+  profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;
   messages?: MatrixMessage[];

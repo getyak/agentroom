@@ -76,6 +76,7 @@ export type FederatedApproval = { channelRoomId: string; groupRoomId?: string; r
   | { kind: "workspace"; draft: FederatedWorkspaceEdit }
 );
 export type FederatedRoomAgents = {
+  profileNames?: string[];
   ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];
   requests: FederatedOwnerRequest[]; grants: FederatedOwnerGrant[];

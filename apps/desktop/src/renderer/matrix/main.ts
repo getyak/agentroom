@@ -1065,7 +1065,7 @@ port.onCancel(id => activeCommands.get(id)?.abort());
 port.listen((id, command) => {
   const controller = new AbortController();
   activeCommands.set(id, controller);
-  if (command.action === "agent-device-send" && command.delivery.envelope.kind === "directory") directoryCommands.add(controller);
+  if (command.action === "agent-device-send" && ["directory", "profile-card"].includes(command.delivery.envelope.kind)) directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"

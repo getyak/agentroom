@@ -32,7 +32,8 @@ export type FederatedAgentCommand =
   | { action: "matrix-dm-dispatch" | "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
   | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
+    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" | "profile-list" }
+    | { action: "profile-visibility"; contactId: string; visible: boolean }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
@@ -54,6 +55,8 @@ export type FederatedAgentCommand =
   ));
 
 export type FederatedReply = {
+  "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
+  "profile-visibility": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;

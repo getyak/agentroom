@@ -1,4 +1,5 @@
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
+import { randomUUID } from 'node:crypto';
 import { readCallGroup } from './agent-call-permissions.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
@@ -8,6 +9,9 @@ import { APIError, digest } from './store.mjs';
 
 const runtimeBindings = 'federated_agent_runtime_binding';
 const peerDirectories = 'federated_agent_peer_cards';
+const ownProfiles = 'matrix_agent_profile';
+const peerProfiles = 'matrix_agent_peer_profile';
+const peerProfileLifetime = 30 * 60_000;
 const outgoingCalls = 'federated_agent_outgoing_call';
 const rejectedCalls = 'federated_agent_rejected_call';
 const outgoingIdentity = 'federated_agent_outgoing_identity';
@@ -306,6 +310,21 @@ export class FederatedAgentUtility {
         channel.membershipGeneration !== envelope.membershipGeneration || channel.channelGeneration !== envelope.channelGeneration) throw changed();
     const device = { deviceId: sender.deviceId, curveKey: sender.curveKey, edKey: sender.edKey };
     const scopeKey = peerScopeKey(owner, channel);
+    if (envelope.kind === 'profile-card') {
+      const { names, profileEpoch: epoch, profileRevision: revision, createdAt } = envelope;
+      if (!Number.isSafeInteger(revision) || revision < 1 || !Array.isArray(names) || names.length > 128 ||
+          !localRequestId(epoch) || names.some(name => !purposeText(name) || name.length > 80) ||
+          Buffer.byteLength(JSON.stringify(names)) > 24_000 || this.clock() - createdAt >= peerProfileLifetime) throw invalid();
+      const id = digest(canonical([scopeKey, device]));
+      const stored = this.store.get(peerProfiles, id);
+      if (!stored || (stored.epoch !== epoch ? createdAt > stored.createdAt :
+        createdAt >= stored.createdAt && (revision > stored.revision ||
+          revision === stored.revision && canonical(names) === canonical(stored.names) && createdAt > stored.createdAt))) {
+        this.store.put(peerProfiles, { id, scopeKey, device, epoch, revision, names, createdAt });
+        this.host.options.onChange?.({});
+      }
+      return { accepted: true };
+    }
     if (envelope.kind === 'identity-proposal') {
       const proposal = envelope.proposal;
       if (!validProposal(proposal)) throw invalid();
@@ -631,6 +650,9 @@ export class FederatedAgentUtility {
     const identityRequests = groupRoomId ? [] : this.#deviceIdentityRequests(channel, scopeKey);
     return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope) }),
+      ...(groupRoomId ? {} : { profileNames: [...new Set(this.store.list(peerProfiles)
+        .filter(item => item.scopeKey === scopeKey && sameDevice(channel, item.device) &&
+          this.clock() - item.createdAt < peerProfileLifetime).flatMap(item => item.names))] }),
       requests, grants, artifacts, workspaceEdits, outgoing, identityOutbox, identityRequests };
   }
 
@@ -764,6 +786,23 @@ export class FederatedAgentUtility {
     }
     const owner = this.#owner(command.owner);
     const { ownerMxid } = owner;
+    if (action === 'profile-list' || action === 'profile-visibility') {
+      const id = digest(ownerMxid);
+      const current = this.store.get(ownProfiles, id) || { id, revision: 0, cards: [] };
+      if (action === 'profile-list') return { epoch: current.epoch, revision: current.revision, cards: current.cards };
+      if (!token(command.contactId) || typeof command.visible !== 'boolean') throw invalid();
+      const cards = current.cards.filter(card => card.id !== command.contactId);
+      if (command.visible) {
+        const contact = this.store.require('contact', command.contactId);
+        if (contact.kind !== 'agent' || contact.systemRole || contact.externalGuest || contact.groupLegacy ||
+            !purposeText(contact.name) || contact.name.length > 80) throw invalid();
+        cards.push({ id: contact.id, name: contact.name });
+      }
+      if (cards.length > 128 || Buffer.byteLength(JSON.stringify(cards.map(card => card.name))) > 24_000) throw invalid();
+      if (canonical(cards) === canonical(current.cards)) return { epoch: current.epoch, revision: current.revision, cards };
+      const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards });
+      return { epoch: saved.epoch, revision: saved.revision, cards: saved.cards };
+    }
     if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey, command.groupRoomId);

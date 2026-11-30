@@ -516,6 +516,31 @@ async function fixture(t, { waitBeforeOutput, output } = {}) {
   };
 }
 
+test('Matrix profile names are passive, device scoped and revocable', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  assert.deepEqual((await f.command({ action: 'profile-list' })).cards, []);
+  const enabled = await f.command({ action: 'profile-visibility', contactId: 'agent_codex', visible: true });
+  assert.equal(enabled.revision, 1);
+  assert.deepEqual(enabled.cards, [{ id: 'agent_codex', name: 'Adopted role' }]);
+  assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
+  const packet = { kind: 'profile-card', profileEpoch: 'matrix-profile-epoch-first', profileRevision: 1, names: ['Friend role'] };
+  await assert.rejects(f.packet(packet, { ...peerDevice, deviceId: 'unknown' }), { code: 'agent_call_access_changed' });
+  await f.packet(packet);
+  const received = await f.command({ action: 'device-view', scope });
+  assert.deepEqual(received.profileNames, ['Friend role']);
+  assert.deepEqual(received.cards, []);
+  await f.packet({ ...packet, profileRevision: 2, names: [] });
+  await f.packet(packet);
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).profileNames, []);
+  f.advance(1000);
+  await f.packet({ ...packet, profileEpoch: 'matrix-profile-epoch-second' });
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).profileNames, ['Friend role']);
+  f.advance(31 * 60_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).profileNames, []);
+});
+
 test('only current owner authority may publish a role and admit its verified caller', async t => {
   const f = await fixture(t);
   await assert.rejects(f.command({ action: 'candidates' }), { code: 'agent_call_authority_paused' });

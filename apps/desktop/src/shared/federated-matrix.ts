@@ -33,7 +33,7 @@ export interface MatrixSessionRecord {
 }
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" | "own-agent-ask" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
@@ -185,6 +185,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "logout":
       checkKeys();
       return { action };
+    case "profile-agent-set":
+      checkKeys("agentId", "visible");
+      if (typeof raw.visible !== "boolean") throw new Error("请选择名片可见性");
+      return { action, agentId: agentIdentifier(raw.agentId), visible: raw.visible };
     case "login":
     case "register": {
       checkKeys("homeserver", "username", "password");

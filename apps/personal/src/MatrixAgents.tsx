@@ -67,8 +67,12 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
   }
 
   return <details className="friends-panel matrix-agent-panel" data-testid="matrix-agent-panel" onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary data-testid="matrix-agent-panel-open">Agent 与授权</summary>
+    <summary data-testid="matrix-agent-panel-open">Agent 名片与授权</summary>
     {open && (!view?.ready ? <p className="friends-notice" data-testid="matrix-agents-waiting">等待两位好友的加密身份和设备同步。</p> : <>
+      {!!view.profileNames?.length && <section className="friends-card" data-testid="matrix-friend-agent-profile">
+        <h3>好友名片上的 Agent</h3>
+        <ul className="friends-profile-agents">{view.profileNames.map(name => <li key={name}>{name}</li>)}</ul>
+      </section>}
       <FederatedAgentCards cards={view.cards} onCall={onOpenAgent} onIdentity={card => setIdentity(card.targetKey)} />
       {identity && <IdentityEditor key={identity} roomId={roomId} card={view.cards.find(card => card.targetKey === identity)}
         outbox={view.identityOutbox.filter(item => item.targetKey === identity)} perform={perform} pending={pending} error={error}
@@ -105,6 +109,18 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
         review={decision => void perform({ action: "agent-workspace-edit-review", roomId, draftId: draft.id, version: draft.version, decision })} />)}
       {error && <p className="friends-error" role="alert">{error}</p>}
     </>)}
+  </details>;
+}
+
+export function MatrixFriendAgentProfile({ roomId, act, bridge }: AgentRoom) {
+  const [open, setOpen] = useState(false);
+  const { view } = useRoomAgents({ roomId, act, bridge }, open);
+  return <details className="friends-card" onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary data-testid="matrix-friend-profile-open">名片</summary>
+    {open && (view?.ready ? view.profileNames?.length ?
+      <ul className="friends-profile-agents" data-testid="matrix-friend-profile-names">{view.profileNames.map(name => <li key={name}>{name}</li>)}</ul> :
+      <p className="friends-muted">这位好友还没有展示 Agent。</p> :
+      <p className="friends-muted">正在等待好友身份和设备同步。</p>)}
   </details>;
 }
 

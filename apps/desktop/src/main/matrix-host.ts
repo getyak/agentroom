@@ -386,9 +386,30 @@ export class MatrixHost {
     const owner = proof.owner;
     const directoryEpoch = this.directoryEpoch;
     try {
+      const profile = await this.agentAction({ action: "profile-list", owner }).catch(() => undefined);
       for (const edge of proof.channels) {
         if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
         if (edge.state !== "verified") continue;
+        if (profile?.epoch && profile.revision) {
+          const interval = Math.floor(Date.now() / 300_000);
+          const key = `profile:${edge.roomId}`;
+          const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
+            edge.channelGeneration, edge.peerDeviceIds, interval, profile])).digest("hex");
+          if (this.sharedTransactions.get(key) !== transactionId) {
+            const controller = new AbortController();
+            this.directorySends.add(controller);
+            try {
+              await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
+                envelope: { version: 1, kind: "profile-card", transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
+                  roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration,
+                  profileEpoch: profile.epoch, profileRevision: profile.revision, names: profile.cards.map(card => card.name) } },
+              AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
+              if (!controller.signal.aborted) this.sharedTransactions.set(key, transactionId);
+            } catch { /* Retry during the next verified sync. */ }
+            finally { this.directorySends.delete(controller); }
+          }
+        }
+        if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
         try {
           const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
           let directory = await this.agentAction({ action: "directory", owner, scope });
@@ -674,6 +695,18 @@ export class MatrixHost {
       }
       await this.ensure();
       if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
+      if (command.action === "profile-agent-set") {
+        const proof = this.agentAuthority;
+        const { snapshot } = await this.send({ action: "status" });
+        if (!expectedAccount || snapshot.account?.mxid !== expectedAccount || !proof?.owner ||
+            proof.owner.ownerMxid !== expectedAccount || proof.validUntil <= Date.now() || !this.agentAction) {
+          this.recheckAgentAuthority();
+          throw new Error("正在核对 Matrix 账号和设备，请稍后再试");
+        }
+        const result = await this.changeAgentVisibility(() => this.agentAction!({ action: "profile-visibility", owner: proof.owner!,
+          contactId: command.agentId, visible: command.visible }));
+        return { ...snapshot, profileAgents: result.cards };
+      }
       if (command.action === "own-agent-ask") return this.askOwnAgent(command);
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
       if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
@@ -712,12 +745,14 @@ export class MatrixHost {
       if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
         return { ...snapshot, agentConversations: [], agentApprovals: [] };
       }
-      const [agentConversations, agentApprovals] = await Promise.all([
+      const [agentConversations, agentApprovals, profile] = await Promise.all([
         this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []),
         this.agentAction({ action: "approval-inbox", owner: proof.owner }).catch(() => []),
+        this.agentAction({ action: "profile-list", owner: proof.owner }).catch(() => undefined),
       ]);
       const current = epoch === this.authorityEpoch && proof.validUntil > Date.now();
-      return { ...snapshot, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [] };
+      return { ...snapshot, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [],
+        ...(current && profile && { profileAgents: profile.cards }) };
     });
     this.operations = result.then(() => {}, () => {});
     return result;
