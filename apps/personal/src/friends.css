@@ -26,6 +26,7 @@
 .friends-panel small { display: block; color: inherit; opacity: .76; font-size: .79rem; overflow-wrap: anywhere; }
 .friends-list > .friends-row { border-top: 1px solid var(--friends-border); padding-top: 8px; }
 .friends-muted { opacity: .72; }
+.friends-profile-agents { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .friends-error, .friends-notice { padding: 8px 10px; border-radius: 8px; }
 .friends-error { color: #a3392d; background: #fff2ee; }
 .friends-notice { color: #165b3d; background: #e9f5ed; }
