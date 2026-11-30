@@ -49,10 +49,11 @@ describe("personal IPC capabilities", () => {
   });
 
   it("exposes only bounded contact control and host discovery capabilities", () => {
-    for (const path of ["/api/host/discovery", "/api/contacts/contact_owned/control"]) expect(readPersonalRequest({ path, method: "GET" }).path).toBe(path);
+    for (const path of ["/api/host/discovery", "/api/contacts/contact_owned/control", "/api/contacts/contact_owned/usage"]) expect(readPersonalRequest({ path, method: "GET" }).path).toBe(path);
     for (const path of ["/api/contacts/contact_owned/control", "/api/contacts/contact_owned/run", "/api/contacts/contact_owned/info"]) expect(readPersonalRequest({ path, method: "POST", body: {} }).path).toBe(path);
     for (const path of ["/api/contacts/contact_owned/run/command", "/api/contacts/contact_owned/control?host=other", "/api/host/discovery/processes", "/api/host/execute"]) expect(() => readPersonalRequest({ path, method: "POST", body: {} })).toThrow();
     expect(() => readPersonalRequest({ path: "/api/host/discovery", method: "POST", body: {} })).toThrow();
+    for (const path of ["/api/contacts/contact_owned/usage?account=other", "/api/contacts/contact_owned/usage/raw"]) expect(() => readPersonalRequest({ path, method: "GET" })).toThrow();
   });
 
   it("only accepts opaque artifact identifiers for the native save dialog", () => {

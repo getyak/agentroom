@@ -1,6 +1,6 @@
 import { groupAvatarMembers } from "./ContactAvatar";
 import { useConversationRead } from "./use-conversation-read";
-import { presenceText } from "./contact-presence";
+import { contactDescription, presenceText } from "./contact-presence";
 import { directoryContacts, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, History, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
@@ -13,6 +13,7 @@ import { WorkspaceGuide } from "./WorkspaceGuide";
 import { RoomieChat } from "./RoomieChat";
 import { LocalAgentPicker, type AgentPickerTab } from "./LocalAgentPicker";
 import { AgentCard } from "./AgentCard";
+import { AgentOriginTag } from "./AgentOriginTag";
 import { ContactDirectoryRow } from "./ContactDirectoryRow";
 import { AgentOnboarding } from "./AgentOnboarding";
 import { AgentProfile } from "./AgentProfile";
@@ -175,6 +176,7 @@ function Messenger() {
   const contactId = contactSelection?.kind === "local" ? contactSelection.id : null;
   const setContactId = (id: string) => setContactSelection({ kind: "local", id });
   const contact = contacts.find(c => c.id === contactId);
+  const description = contact ? contactDescription(contact) : "";
   const profileContact = contacts.find(c => c.id === profileId);
   const ownerContact = contacts.find(c => c.id === "self");
   const directContact = thread?.kind === "direct" ? contacts.find(c => thread.memberIds?.includes(c.id) && c.id !== "self") : undefined;
@@ -653,9 +655,10 @@ function Messenger() {
               <div>
                 <div className="im-contact-name">
                   <h2>{contact.name}</h2>
+                  <AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />
                   {!(contact.kind === "agent" && contact.binding?.type === "connection" && contact.handle.startsWith("remote-")) && <span className="im-handle">@{contact.handle}</span>}
                 </div>
-                {contact.description && <p>{contact.description}</p>}
+                {description && <p>{description}</p>}
                 <div className="im-contact-status">
                   {contact.kind === "agent" && !contact.presence && <span className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} aria-hidden="true" />}
                   <span>{contact.kind === "human" ? "本地联系人" : contact.configurationError || presenceText(contact, false) || availabilityText[contact.availability]}</span>

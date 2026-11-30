@@ -11,7 +11,8 @@ import { ChatTools } from './chat-tools.mjs';
 import { MCPAccess } from './mcp-access.mjs';
 import { NangoConnections } from './nango.mjs';
 import { validateBearerToken } from './vault.mjs';
-import { discoverLocalAgents } from './local-agents.mjs';
+import { discoverLocalAgents, readLocalCodexUsage } from './local-agents.mjs';
+import { publicAgentInfo } from './agent-info.mjs';
 import { readCcSwitch, ccSwitchNotFound } from './cc-switch.mjs';
 import { AssistantManager, AssistantManagerError } from './assistant-manager.mjs';
 import { assistantInventory } from './assistant-inventory.mjs';
@@ -295,6 +296,7 @@ export async function createPersonalServer(options = {}) {
   const presets = options.toolPresets || TOOL_PRESETS;
   const integrationRequests = new Map();
   const agentInfoRequests = new Map();
+  const usageRequests = new Map();
   let shuttingDown = false;
   const json = (response, status, body) => {
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
@@ -578,13 +580,31 @@ export async function createPersonalServer(options = {}) {
         const result = store.idempotent(`contacts:${contactId}:workspace:proposals:${proposalId}`, body.clientId, body, () => messenger.workspaces.decide(contactId, proposalId, body));
         notify({ contactId }); return json(response, 200, result);
       }
+      if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/usage$/))) {
+        const contact = messenger.publicContact(store.require('contact', match[1]));
+        const expectedBinding = store.get('contact', 'agent_codex')?.quota?.binding;
+        if (!contact.localCodexAccount?.historyAvailable || !expectedBinding || contact.availability !== 'ready') {
+          throw new APIError(404, 'agent_usage_unavailable', '这位联系人没有可读取的本机 Codex 用量');
+        }
+        if (!usageRequests.has(expectedBinding)) {
+          const pending = readLocalCodexUsage({ deps: localAgentDeps, runtime: contact.profile?.runtime, expectedBinding })
+            .finally(() => usageRequests.delete(expectedBinding));
+          usageRequests.set(expectedBinding, pending);
+        }
+        const usage = await usageRequests.get(expectedBinding);
+        const current = messenger.publicContact(store.require('contact', match[1]));
+        if (!usage || !current.localCodexAccount?.historyAvailable || store.get('contact', 'agent_codex')?.quota?.binding !== expectedBinding) {
+          throw new APIError(409, 'agent_usage_unavailable', '请先刷新账户额度，再读取 Codex 用量');
+        }
+        return json(response, 200, usage);
+      }
       if (method === 'POST' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/info$/))) {
         const body = await readJSON(request), contactId = match[1];
         if (Object.keys(body).length) invalid('重新读取不接受模型、地址或凭据参数');
         if (!agentInfoRequests.has(contactId)) agentInfoRequests.set(contactId, (async () => {
           const contact = store.require('contact', contactId);
           const connection = contact.binding?.type === 'connection' ? store.get('connection', contact.binding.connectionId) : null;
-          if (contact.binding?.type === 'local' || connection?.type === 'mcp' && contact.chatBackend?.type === 'local') messenger.sync(await localAgents(true));
+          if (contact.binding?.type === 'local' || connection?.type === 'mcp' && contact.chatBackend?.type === 'local') messenger.sync(await localAgents(true, true));
           else if (connection?.node) await remoteNodes.check(connection.node.id);
           else if (connection?.type === 'a2a' && !nativeSource(store, connection)) {
             const card = await inspectAgentCard(connection.agentCardURL || connection.url, { token: store.vault.authorization(connection).Authorization?.slice(7), ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
@@ -701,7 +721,9 @@ export async function createPersonalServer(options = {}) {
       if ((method === 'GET' && path === '/api/integrations') || (method === 'POST' && path === '/api/integrations/refresh')) {
         if (method === 'POST') await readJSON(request);
         const detected = await localAgents(method === 'POST');
-        return json(response, 200, { ...detected, ccSwitch: await ccSwitch(), nodes: remoteNodes.list(), selectedLocalAgentId: store.get('setting', 'local-agent')?.agentId || 'codex',
+        const agents = detected.agents.map(({ quota, ...agent }) => ({ ...agent,
+          ...(quota ? { quota: publicAgentInfo({ quota }).quota } : {}) }));
+        return json(response, 200, { ...detected, agents, ccSwitch: await ccSwitch(), nodes: remoteNodes.list(), selectedLocalAgentId: store.get('setting', 'local-agent')?.agentId || 'codex',
           presets: presets.map(({ id: presetId, name, description, account, url: endpoint }) => ({ id: presetId, name, description, account,
             connectionId: store.list('connection').find(item => item.type === 'mcp' && item.url === endpoint)?.id || null })) });
       }

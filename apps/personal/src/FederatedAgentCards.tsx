@@ -1,17 +1,18 @@
 import { MessageCircle, ShieldCheck } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
+import { AgentOriginTag } from "./AgentOriginTag";
 import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedRemoteAgentCard } from "./federated-agent-contract";
 import "./friend-share.css";
 
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
 
-function CardIdentity({ agent, onIdentity }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void }) {
+function CardIdentity({ agent, onIdentity, friend }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void; friend?: boolean }) {
   const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />;
   const Capability = agent.capability === "conversation" ? MessageCircle : ShieldCheck;
   return <span className="friends-directory-identity">
     {onIdentity ? <button className="im-icon" type="button" aria-label={`查看 ${agent.name} 的身份`} data-testid="matrix-agent-identity-open" onClick={onIdentity}>{avatar}</button> : avatar}
-    <span><strong>{agent.name}</strong><small className="friends-directory-facts">
+    <span><span className="agent-title-with-origin"><strong>{agent.name}</strong>{friend && <AgentOriginTag origin="friend" />}</span><small className="friends-directory-facts">
       <span><Capability size={12} aria-hidden="true" />{capabilityLabel[agent.capability]}</span>
       <span><i data-availability={agent.availability} aria-hidden="true" />{availabilityLabel[agent.availability]}</span>
     </small></span>
@@ -24,7 +25,7 @@ export function FederatedAgentCards({ cards, onCall, onIdentity }: {
   return <section className="friends-list" aria-label="好友展示的 Agent" data-testid="federated-agent-cards">
     {cards.length ? cards.map(card => <article className="friends-card friends-directory-card" key={card.targetKey} data-testid="federated-agent-card">
       <header>
-        <CardIdentity agent={card} onIdentity={onIdentity ? () => onIdentity(card) : undefined} />
+        <CardIdentity agent={card} friend onIdentity={onIdentity ? () => onIdentity(card) : undefined} />
         {onCall && <button className="friends-button" type="button" data-testid="federated-agent-call-open" disabled={card.availability !== "ready"}
           onClick={() => onCall(card)}><MessageCircle size={14} aria-hidden="true" />打开对话</button>}
       </header>

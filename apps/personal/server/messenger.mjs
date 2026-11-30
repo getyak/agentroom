@@ -84,8 +84,11 @@ export class Messenger {
     const displayConfiguration = execution || { ...profile?.defaults,
       ...(contact.configuration?.modelMode === 'fixed' ? { provider: contact.configuration.provider, model: contact.configuration.model } : {}),
       ...(contact.configuration?.thinking && contact.configuration.thinking !== 'follow' ? { thinking: contact.configuration.thinking } : {}) };
+    const localQuota = base?.quota || contact.quota;
+    const agentOrigin = contact.kind !== 'agent' ? null : contact.externalGuest ? 'friend'
+      : node ? 'remote-device' : chatBinding?.type === 'local' || native ? 'local' : connection ? 'service' : null;
     const agentInfo = chatBinding?.type === 'local'
-      ? localAgentInfo(profile, displayConfiguration, base?.quota || contact.quota, base?.profileCheckedAt || contact.profileCheckedAt)
+      ? localAgentInfo(profile, displayConfiguration, localQuota, base?.profileCheckedAt || contact.profileCheckedAt)
       : publicAgentInfo(node ? observed?.agentInfo : connection?.agentInfo, { source: node ? `${node.name} 的助手` : '接入服务', checkedAt: node?.lastSeenAt || connection?.checkedAt });
     const threads = this.store.list('thread').filter(thread => thread.purpose !== 'matrix_dm_agent');
     const runs = threads.flatMap(thread => thread.runs).filter(run => run.contactId === contact.id);
@@ -116,8 +119,11 @@ export class Messenger {
       appearance = { ...(localStyle ? {} : visual), followsDeviceAvatar: !localStyle,
         ...(cached ? { avatarDataUrl: cached.avatarDataUrl } : {}) };
     }
+    const { quota: _storedQuota, ...publicContact } = contact;
+    const localCodexAccount = agentOrigin === 'local' && chatBinding?.localAgentId === 'codex' && agentInfo.provider === 'openai'
+      && localQuota?.source === 'Codex 账户用量' ? { plan: localQuota.plan || null, historyAvailable: Boolean(localQuota.binding) } : null;
     const a2aCard = connection?.type === 'a2a' && connection.a2aCard;
-    return { ...contact, ...appearance, agentInfo, avatarActivity, presence,
+    return { ...publicContact, ...appearance, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
       ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }

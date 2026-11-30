@@ -2,6 +2,7 @@ import type { Contact } from "./types";
 import { useEffect, useRef, useState } from "react";
 import { Activity, BrainCircuit, ChevronRight, CircleHelp, Clock3, Cpu, Globe, Laptop, Link2, LockKeyhole, MessageCircle, MessagesSquare, Monitor, OctagonPause, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { api } from "./api";
+import { AgentUsageDetails } from "./AgentUsageHistory";
 import "./agent-card.css";
 
 const date = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -12,7 +13,7 @@ const windowLabel = (minutes: number | null, index: number) => minutes ? minutes
 export function AgentCard({ contact }: { contact: Contact }) {
   const [fresh, setFresh] = useState<Contact | null>(null), [reading, setReading] = useState(false), [error, setError] = useState("");
   const sequence = useRef(0);
-  const signature = JSON.stringify([contact.id, contact.version, contact.binding, contact.chatBackend, contact.configuration, contact.configurationError, contact.presence?.state, contact.presence?.deviceAccess, contact.agentInfo, contact.a2aCard]);
+  const signature = JSON.stringify([contact.id, contact.version, contact.binding, contact.chatBackend, contact.configuration, contact.configurationError, contact.presence?.state, contact.presence?.deviceAccess, contact.agentInfo, contact.a2aCard, contact.localCodexAccount]);
   const currentSignature = useRef(signature); currentSignature.current = signature;
   useEffect(() => { sequence.current++; setFresh(null); setReading(false); setError(""); return () => { sequence.current++; }; }, [signature]);
   const binding = contact.connectionType === "mcp" ? contact.chatBackend : contact.binding;
@@ -26,6 +27,9 @@ export function AgentCard({ contact }: { contact: Contact }) {
   const model = info?.model || configuration?.model;
   const provider = info?.provider || configuration?.provider;
   const thinking = info?.thinking || configuration?.thinking;
+  const account = (fresh || contact).localCodexAccount;
+  const planLabel: Record<string, string> = { free: "Free", go: "Go", plus: "Plus", pro: "Pro", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" };
+  const plan = account?.plan && planLabel[account.plan];
   const location = (fresh || contact).presence?.deviceName || (local ? "这台 Mac" : binding ? "服务接入" : "接入待配置");
   const LocationIcon = local ? Laptop : (fresh || contact).presence?.deviceName ? Monitor : Globe;
   const deviceAccess = (fresh || contact).presence?.deviceAccess;
@@ -57,7 +61,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
       </>}
     </div>}
     <div className="im-agent-card-context">
-      <span><LocationIcon size={14} aria-hidden="true" />{location}</span>
+      {!contact.agentOrigin && <span><LocationIcon size={14} aria-hidden="true" />{location}</span>}
       {contact.connectionType && <span><Link2 size={14} aria-hidden="true" />{contact.connectionType.toUpperCase()}</span>}
       {(deviceCapability || local) && <span data-testid="im-agent-card-access"><LockKeyhole size={13} aria-hidden="true" />{deviceCapability || "本机访问"}</span>}
     </div>
@@ -78,7 +82,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
         <div className="im-agent-card-thinking"><span className="im-agent-card-label"><BrainCircuit size={14} aria-hidden="true" />思考深度</span><strong data-testid="im-agent-card-thinking">{thinking === "off" ? "关闭" : thinking || "尚未提供"}</strong></div>
       </div>
       <div className="im-agent-card-usage" data-testid="im-agent-card-quota" data-available={quota?.status === "available"}>
-        <div className="im-agent-card-usage-heading"><span><Wallet size={14} aria-hidden="true" />账户额度</span>{quota?.checkedAt && <time dateTime={quota.checkedAt}>更新于 {date(quota.checkedAt)}</time>}</div>
+        <div className="im-agent-card-usage-heading"><span><Wallet size={14} aria-hidden="true" />账户额度{plan && <strong className="im-agent-card-plan">ChatGPT {plan}</strong>}</span>{quota?.checkedAt && <time dateTime={quota.checkedAt}>{quota.stale ? "上次读取" : "更新于"} {date(quota.checkedAt)}</time>}</div>
         {quota?.status === "available" ? <>
           {quota.windows.length > 0 && <div className="im-agent-card-windows">{quota.windows.map((window, index) => {
             const label = windowLabel(window.windowMinutes, index);
@@ -93,6 +97,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
         </> : <p className="im-agent-card-no-quota"><CircleHelp size={17} strokeWidth={1.5} aria-hidden="true" />{quotaReasons[quota?.reason || "not_provided"] || quotaReasons.not_provided}</p>}
       </div>
     </div>
+    {account?.historyAvailable && <AgentUsageDetails contactId={contact.id} quotaReadAt={quota?.checkedAt} />}
     <div className="im-agent-card-footer">
       <details className="im-agent-card-details" data-testid="im-agent-card-details">
         <summary data-testid="im-agent-card-details-toggle"><ChevronRight size={13} aria-hidden="true" />接入详情</summary>
@@ -107,7 +112,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
         <p>同一账号下的多个 Agent 可能共用额度。</p>
       </details>
       {info?.checkedAt && <p className="im-agent-card-source" data-testid="im-agent-card-source">
-        {stale && <span>上次读取 · </span>}{info.source} · <time dateTime={info.checkedAt}>{date(info.checkedAt)}</time>
+        {(stale || quota?.stale) && <span>上次读取 · </span>}{info.source} · <time dateTime={info.checkedAt}>{date(info.checkedAt)}</time>
       </p>}
     </div>
     {contact.configurationError && <p className="im-agent-card-warning"><TriangleAlert size={14} aria-hidden="true" />{contact.configurationError}</p>}
