@@ -209,6 +209,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 好友备注名 | `matrix-contact-card`, `matrix-contact-alias`, `matrix-contact-alias-input`, `matrix-contact-alias-save`, `matrix-contact-alias-cancel` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`（`data-message-id` 为 Matrix 事件 ID）, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+| 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |
 | 好友名片 | `matrix-contact-row`, `matrix-chat-contact`, `matrix-message-contact`, `matrix-contact-card`, `matrix-contact-send`, `matrix-contact-agent-directory`, `matrix-contact-account`, `matrix-contact-account-toggle`, `matrix-contact-mxid`, `matrix-contact-alias`, `matrix-display-name` |
 | 好友 Agent 预览 | `matrix-contact-agents-open`, `matrix-contact-agent-preview`, `matrix-preview-share-edit`, `matrix-preview-share-save`, `matrix-agent-verify-and-open` |

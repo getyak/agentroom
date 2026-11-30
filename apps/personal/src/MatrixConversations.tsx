@@ -599,16 +599,19 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reaction
     id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
     avatarAgent: agent.runtime, avatar: null,
   } : { id: message.sender, kind: "human" as const, name: senderName, color: "teal" };
+  const byline = agent ? <span className="matrix-chat-agent-byline">
+    <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
+  </span> : <strong className="matrix-chat-sender">{senderName}</strong>;
   return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : ""} ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
     {!mine && !agent && room?.peerMxid === message.sender && onOpenContact ?
       <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
         aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={event => onOpenContact(event.currentTarget)}><Avatar contact={portrait} size="small" /></button> :
       <Avatar contact={portrait} size="small" />}
     <div className="matrix-chat-message-body" data-testid={agent ? "matrix-agent-message" : undefined}>
-      {agent && <div className="matrix-chat-agent-byline">
-        <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
-      </div>}
-      {isGroup && !agent && !mine && <strong className="matrix-chat-sender" title={message.sender}>{senderName}</strong>}
+      {isGroup && (agent || !mine) ? <details className="matrix-group-sender">
+        <summary data-testid="matrix-group-message-sender-toggle">{byline}<ChevronRight size={12} aria-hidden="true" /></summary>
+        <p dir="ltr" data-testid="matrix-group-message-sender-id">{message.sender}</p>
+      </details> : agent && byline}
       <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
       {isGroup ? <div className="matrix-group-message-meta">
         {sentAt && Number.isFinite(sentAt.getTime()) &&
