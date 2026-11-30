@@ -37,7 +37,7 @@ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
 try {
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
-  const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+  const context = await browser.newContext({ viewport: { width: 1180, height: 820 }, permissions: ['clipboard-read', 'clipboard-write'] });
   await context.addInitScript(() => { window.EventSource = class { addEventListener() {} close() {} }; });
   const page = await context.newPage();
   page.on('pageerror', error => errors.push(error.message));
@@ -240,12 +240,23 @@ try {
   await expect(page.getByTestId('im-group-editor')).toHaveCount(0);
   check('narrow, dark and reduced-motion views fit and Escape returns through the dialog stack');
   contacts.push(person('discovered_only', { name: '未添加助手', discovered: true, added: false }));
+  contacts.push(person('missing_model', { name: 'Codex', providerName: 'Codex', availability: 'configuration_required',
+    execution: null, configurationError: '无法确认本机默认模型，请为联系人单独选择模型后再发送',
+    presence: { state: 'attention', deviceName: '这台 Mac' } }));
   await page.reload();
   await page.getByTestId('im-back').click();
   await page.getByTestId('im-profile').click();
   await expect(page.getByTestId('im-me')).toBeVisible();
   assert.ok(await page.getByTestId('im-me').evaluate(node => node.scrollWidth <= node.clientWidth));
   await expect(page.getByTestId('friends-account-signed-in')).toContainText('测试账号');
+  const friendCode = page.getByTestId('friends-my-code');
+  await expect(friendCode).toHaveValue('AR-1111-2222-3333');
+  await friendCode.click();
+  await expect(page.getByTestId('friends-notice')).toContainText('已复制');
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'AR-1111-2222-3333');
+  const missingModel = page.getByTestId('im-me-agent-missing_model');
+  await expect(missingModel).toContainText('无法确认本机默认模型');
+  await expect(missingModel.getByTestId('im-presence-dot')).toHaveAttribute('data-state', 'attention');
   await expect(page.getByTestId('im-me-agent-discovered_only')).toHaveCount(0);
   await page.getByTestId('im-me-agent-researcher').click();
   await expect(page.getByTestId('im-agent-profile')).toHaveAttribute('data-contact-id', 'researcher');

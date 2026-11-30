@@ -14,6 +14,7 @@
 .friends-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .friends-panel input, .friends-panel textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; color: inherit; font: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-panel textarea { resize: vertical; }
+.friends-panel .friends-copy-value { cursor: copy; }
 .friends-panel .friends-button, .friends-panel .friends-text, .friends-panel .friends-person { font: inherit; cursor: pointer; }
 .friends-panel .friends-button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; color: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-card > .friends-button { justify-self: start; }

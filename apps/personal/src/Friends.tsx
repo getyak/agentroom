@@ -324,19 +324,26 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const candidateState = candidate && (state?.relationships.find(item => item.person.code === candidate.person.code) || candidate.relationship);
   const activeLink = link && state?.invitation?.id === link.id ? link : null;
   const selectedFriend = selected && accepted.find(item => item.person.code === selected.code);
+  const signedInAccount = accountOnly && state?.auth?.signedIn;
 
   const profileCard = state?.profile && (
-    <section className="friends-card" aria-label="我的好友名片">
-      {!accountOnly && <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>}
-      <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} />
-      {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
-      {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
-      <div className="friends-actions">
-        {browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
-        {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
-        <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : shareProfile ? "分享我的名片" : "生成邀请链接"}</button>
-        {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
-      </div>
+    <section className="friends-card" aria-label="我的好友名片" data-testid={signedInAccount ? "friends-account-signed-in" : undefined}>
+      {signedInAccount ? <header className="friends-row">
+        <div><small>AgentRoom 账号</small><strong>{state.profile.name}</strong></div>
+        <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>
+      </header> : <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>}
+      <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} copyOnClick />
+      {signedInAccount && <small>对方可以在「加好友」里粘贴好友码查找你。</small>}
+      {(!accountOnly || shareProfile) && <>
+        {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
+        {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
+        <div className="friends-actions">
+          {!accountOnly && browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
+          {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
+          <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : shareProfile ? "分享我的名片" : "生成邀请链接"}</button>
+          {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
+        </div>
+      </>}
     </section>
   );
   if (showShareEntry && shareTarget) return <div className="friends-panel">
@@ -358,11 +365,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
           <button type="submit" className="friends-button primary" disabled={busy || !name.trim()} data-testid="friends-register"><UserPlus size={16} />创建好友名片</button>
         </form>}
     </>}
-    {accountOnly && state?.profile && (state.auth?.signedIn ?
-      <section className="friends-card" data-testid="friends-account-signed-in"><strong>{state.profile.name}</strong><small>已登录 · {state.profile.code}</small>
-        <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button></section> :
+    {accountOnly && state?.profile && (signedInAccount ? profileCard :
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
-    {accountOnly && shareProfile && state?.auth?.signedIn && profileCard}
     {!accountOnly && state?.profile && (room ?
       <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}

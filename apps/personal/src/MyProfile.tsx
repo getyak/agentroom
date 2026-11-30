@@ -32,7 +32,10 @@ export function MyProfile({ owner, agents, pending, onClose, onOpenAgent, onAddA
         {agents.length ? agents.map(agent => <button className="im-my-row" type="button" key={agent.id}
           data-testid={`im-me-agent-${agent.id}`} onClick={() => onOpenAgent(agent.id)}>
           <Avatar size="small" contact={agent} />
-          <span><strong>{agent.name}</strong><small>{[agent.providerName, availabilityText[agent.availability]].filter(Boolean).join(" · ")}</small></span>
+          <span><strong>{agent.name}</strong><small>{agent.configurationError || [
+            agent.providerName === agent.name ? "" : agent.providerName,
+            availabilityText[agent.availability],
+          ].filter(Boolean).join(" · ")}</small></span>
           <ChevronRight size={16} aria-hidden="true" />
         </button>) : <p className="im-field-hint">添加 Agent 后，可以分别管理身份、工具权限和运行安排。</p>}
       </section>

@@ -529,7 +529,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 好友账号
 
-桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。已登录账号在设置页显示 `friends-account-signed-in`，退出按钮使用 `friends-account-logout`。
+桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
 
 ## 我与 Agent 管理
 
