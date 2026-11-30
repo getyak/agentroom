@@ -4,7 +4,7 @@ import { syncNativeServices, nativeSource } from './native-services.mjs';
 import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, extname, join, resolve, sep } from 'node:path';
-import { APIError, PersonalStore, digest, id, now } from './store.mjs';
+import { APIError, PersonalStore, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
 import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
 import { discoverMCP, initializeMCP, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
@@ -30,6 +30,7 @@ import { GroupSharing } from './group-sharing.mjs';
 import { FriendsClient } from './friends-client.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
+import { MatrixOwnAgentRuns } from './matrix-own-agent.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
 import { createPlayExecutor, sweepGuestHomes } from './play-executor.mjs';
@@ -142,7 +143,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
-  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
+  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
@@ -326,8 +327,16 @@ export async function createPersonalServer(options = {}) {
   }
 
   let switchPrepared = false, activeMutations = 0;
-  const blockingRuns = () => (assistants?.hasPendingOperations?.() ? 1 : 0) + store.list('thread').flatMap(thread => thread.runs || []).filter(run =>
-    ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + store.list('thread').flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
+  const matrixOwnAgent = federatedAgentHost && new MatrixOwnAgentRuns(store, worker, {
+    isSuspended: () => switchPrepared || shuttingDown, deps: localAgentDeps, execute: options.executeLocalAgent,
+  });
+  worker.options.matrixOwnAgent = matrixOwnAgent;
+  const blockingRuns = () => {
+    const threads = store.list('thread');
+    store.reconcileMatrixOwnAgentStops(threads);
+    return (assistants?.hasPendingOperations?.() ? 1 : 0) + threads.flatMap(thread => thread.runs || []).filter(run =>
+      ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + threads.flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
+  };
   const cancelWorkspaceSwitch = () => {
     if (!switchPrepared || shuttingDown) return;
     sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false;
@@ -353,6 +362,8 @@ export async function createPersonalServer(options = {}) {
       if (request.headers['sec-fetch-site'] === 'cross-site') throw new APIError(403, 'forbidden_origin', '不允许跨站访问');
       const url = new URL(request.url, `http://${request.headers.host}`);
       const path = url.pathname;
+      const threadRoute = path.match(/^\/api\/(?:threads|chats)\/([^/]+)(?:\/|$)/);
+      if (threadRoute && store.get('thread', threadRoute[1])?.purpose === matrixOwnAgentPurpose) throw new APIError(404, 'not_found', '找不到这条记录');
       const method = request.method;
       let match;
       if (path === '/api/friends') {
@@ -705,7 +716,7 @@ export async function createPersonalServer(options = {}) {
         messenger.sync(await localAgents());
         return json(response, 200, {
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
-          threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request'].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
+          threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request', matrixOwnAgentPurpose].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
             pendingApprovals: decisions.filter(d => d.state === 'pending').length, ...unread.state({ id: threadId, messages }) })),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),
@@ -925,7 +936,7 @@ export async function createPersonalServer(options = {}) {
   friendsAgentHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
-    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, agentWorkspaces: messenger.workspaces,
+    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, agentWorkspaces: messenger.workspaces,
     createAgentFromTemplate: input => messenger.createAgentFromTemplate(input),
     registerNativeSource: (source) => providerApprovals.register(source),
     syncNativeServices: (snapshot) => { const catalog = syncNativeServices(store, snapshot, notify); worker.kick(); return catalog; },

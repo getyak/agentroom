@@ -24,7 +24,7 @@ import { ConversationTimeline } from "./ConversationTimeline";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import { Friends } from "./Friends";
-import { MatrixAccount, MatrixAgentRow, MatrixChat, MatrixRoomRow, useMatrix } from "./MatrixConversations";
+import { MatrixAccount, MatrixAgentRow, MatrixChat, MatrixRoomRow, matrixRoomName, useMatrix } from "./MatrixConversations";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
 import { ApprovalRow, ApprovalSource } from "./ApprovalSource";
@@ -430,6 +430,13 @@ function Messenger() {
   const chatTitle = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
   const addressBook = savedContacts(contacts);
+  const ownMatrixAgents = addressBook.filter(contact => {
+    const runtime = contact.binding?.type === "local" ? contact.binding.localAgentId : undefined;
+    return contact.kind === "agent" && !contact.systemRole && contact.availability === "ready" &&
+      runtime && ["codex", "claude", "pi"].includes(runtime) &&
+      contact.profile?.agentId === runtime && (contact.profile.runtime?.protocol ?? "cli") === "cli" &&
+      contact.execution?.agentId === runtime && (contact.execution.runtime?.protocol ?? "cli") === "cli";
+  });
   const shareableFriendAgents = addressBook.filter(contact => {
     if (contact.kind !== "agent" || contact.systemRole || contact.availability !== "ready") return false;
     const binding = contact.binding;
@@ -442,7 +449,7 @@ function Messenger() {
   const people = directoryContacts(contacts).filter(c => c.id !== "self" && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description}`) && (filter === "all" || (filter === "agent" ? c.kind === "agent" : c.kind === "human")));
   const matrixRooms = (matrix.snapshot?.rooms ?? []).filter(room => (["all", "human", "group"].includes(filter)) &&
     (filter !== "group" || room.kind === "group") && (filter !== "human" || room.kind === "contact") && room.encrypted &&
-    room.membership === "join" && (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId)) && matches(`${room.title} ${room.peerMxid || ""}`));
+    room.membership === "join" && (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId)) && matches(`${matrixRoomName(room)} ${room.peerMxid || ""}`));
   const matrixAgentRows = filter === "all" || filter === "agent" ? matrix.agentConversations.filter(row => matches(row.name)) : [];
   const matrixInvitationCount = matrix.snapshot?.rooms.filter(room => room.membership === "invite" && !room.primaryContactRoomId && !room.contactRemovalPending).length ?? 0;
   const shownApprovals = scopedApprovals.filter(a => {
@@ -489,9 +496,12 @@ function Messenger() {
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
         {screen === "chats" && matrixRooms.map(room => <MatrixRoomRow key={room.id} room={room} selected={matrixRoomId === room.id} onOpen={() => openMatrixRoom(room.id)} />)}
-        {screen === "chats" && matrixAgentRows.map(row => <MatrixAgentRow key={JSON.stringify([row.roomId, row.targetKey, row.groupRoomId])} conversation={row}
-          peer={row.groupRoomId ? matrix.snapshot?.rooms.find(room => room.id === row.groupRoomId)?.title ?? "群 Agent" : matrix.snapshot?.rooms.find(room => room.id === row.roomId)?.peerMxid}
-          selected={matrixAgent?.roomId === row.roomId && matrixAgent.targetKey === row.targetKey && matrixAgent.groupRoomId === row.groupRoomId} onOpen={() => openMatrixAgent(row)} />)}
+        {screen === "chats" && matrixAgentRows.map(row => {
+          const room = matrix.snapshot?.rooms.find(item => item.id === (row.groupRoomId ?? row.roomId));
+          return <MatrixAgentRow key={JSON.stringify([row.roomId, row.targetKey, row.groupRoomId])} conversation={row}
+            peer={room ? matrixRoomName(room) : row.groupRoomId ? "群 Agent" : undefined}
+            selected={matrixAgent?.roomId === row.roomId && matrixAgent.targetKey === row.targetKey && matrixAgent.groupRoomId === row.groupRoomId} onOpen={() => openMatrixAgent(row)} />;
+        })}
         {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading} hasOtherConversations={matrixRooms.length > 0 || matrixAgentRows.length > 0} onOpen={openThread} onNew={() => setNewChat(true)} />}
         {screen === "contacts" && !search && filter !== "agent" && matrix.enabled &&
           <button className="im-chat-row" data-testid="matrix-open" onClick={() => setMatrixOpen(true)}>
@@ -536,6 +546,7 @@ function Messenger() {
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={matrixRoomId} roomId={matrixRoomId}
         room={matrix.snapshot?.rooms.find(room => room.id === matrixRoomId)} mxid={matrix.snapshot?.account?.mxid}
+        ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent} />
       : screen === "chats" && selected ? <>

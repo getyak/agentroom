@@ -42,8 +42,6 @@
 .friends-options input[type="checkbox"] { width: auto; }
 .friends-panel details[open] > summary { margin-bottom: 8px; }
 .friends-panel summary > svg, .friends-row > span > svg { vertical-align: middle; }
-.matrix-verification { padding: 6px 16px; border-bottom: 1px solid var(--im-line); }
-.matrix-verification details[open] { display: grid; gap: 8px; }
 .matrix-agent-panel { padding: 8px 16px; border-bottom: 1px solid var(--im-line); max-height: min(48vh, 520px); overflow: auto; }
 .matrix-agent-panel > summary { cursor: pointer; font-weight: 600; }
 .matrix-agent-panel[open] > summary { margin-bottom: 10px; }

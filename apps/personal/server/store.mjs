@@ -7,11 +7,20 @@ import { CredentialVault } from './vault.mjs';
 export const now = () => new Date().toISOString();
 export const id = (prefix) => `${prefix}_${randomUUID()}`;
 export const digest = (text) => createHash('sha256').update(text).digest('hex');
+export const matrixOwnAgentPurpose = 'matrix_dm_agent';
 export const connectionIdentity = connection => ({ connectionId: connection.id, url: connection.url,
   credentialRef: connection.credentialRef || null, credentialVersion: connection.credentialVersion || 0 });
 
 export class APIError extends Error {
   constructor(status, code, message) { super(message); this.status = status; this.code = code; }
+}
+
+function matrixAgentProcessAbsent(pid) {
+  if (!Number.isSafeInteger(pid) || pid < 2) return false;
+  return (process.platform === 'win32' ? [pid] : [pid, -pid]).every(target => {
+    try { process.kill(target, 0); return false; }
+    catch (error) { return error.code === 'ESRCH'; }
+  });
 }
 
 // SQLite owns the durable queue, transcripts, decisions, and immutable deliverables.
@@ -81,7 +90,23 @@ export class PersonalStore {
     return this.db.prepare('SELECT body FROM documents WHERE kind=? AND thread_id=? ORDER BY rowid DESC LIMIT ?').all(kind, threadId, Math.min(Math.max(limit, 1), 200)).map(row => JSON.parse(row.body));
   }
   assertExecutorReady(agentId) {
-    if (this.list('thread').some(thread => thread.runs.some(run => run.stopUnconfirmed && (run.localAgentId || 'codex') === agentId)) || this.list('play_job').some(job => job.backend === agentId && ['unknown', 'stopping'].includes(job.status))) throw new APIError(409, 'local_agent_stop_unconfirmed', '这个本机助手的停止状态尚未确认，请先核查原任务或邀请房间；没有再次启动执行');
+    const threads = this.list('thread');
+    this.reconcileMatrixOwnAgentStops(threads);
+    if (threads.some(thread => thread.runs.some(run => run.stopUnconfirmed && (run.localAgentId || 'codex') === agentId)) || this.list('play_job').some(job => job.backend === agentId && ['unknown', 'stopping'].includes(job.status))) throw new APIError(409, 'local_agent_stop_unconfirmed', '这个本机助手的停止状态尚未确认，请先核查原任务或邀请房间；没有再次启动执行');
+  }
+
+  reconcileMatrixOwnAgentStops(threads = this.list('thread')) {
+    for (const thread of threads) {
+      if (thread.purpose !== matrixOwnAgentPurpose) continue;
+      let changed = false;
+      for (const run of thread.runs) {
+        if (!run.stopUnconfirmed || !matrixAgentProcessAbsent(run.matrixOwnAgentPid)) continue;
+        run.stopUnconfirmed = false; run.requiresReconciliation = false; run.status = 'blocked';
+        run.error = '原私聊 Agent 进程已退出，本次回复没有完成';
+        thread.summary = run.error; this.event(thread, 'recovery', run.error, { runId: run.id }); changed = true;
+      }
+      if (changed) { this.refreshThread(thread); thread.updatedAt = now(); this.put('thread', thread); }
+    }
   }
 
   put(kind, value) {
@@ -282,8 +307,16 @@ export class PersonalStore {
         decision.state = 'cancelled'; decision.version++; changed = true;
       }
       for (const run of thread.runs) {
-        if (!['running', 'verifying'].includes(run.status) && !run.cancelPending) continue;
+        const stoppedBeforePrompt = thread.purpose === matrixOwnAgentPurpose && run.stopUnconfirmed && !Number.isSafeInteger(run.matrixOwnAgentPid);
+        if (!['running', 'verifying'].includes(run.status) && !run.cancelPending && !stoppedBeforePrompt) continue;
         delete run.remoteReconnecting;
+        if (thread.purpose === matrixOwnAgentPurpose) {
+          const uncertain = Number.isSafeInteger(run.matrixOwnAgentPid) && !matrixAgentProcessAbsent(run.matrixOwnAgentPid);
+          run.status = uncertain ? 'unknown' : 'blocked';
+          run.stopUnconfirmed = uncertain; run.requiresReconciliation = uncertain;
+          run.finishedAt = now(); run.error = '服务重启中断了本次私聊 Agent 回复'; thread.summary = run.error;
+          this.event(thread, 'recovery', run.error, { runId: run.id }); changed = true; continue;
+        }
         if (thread.purpose === 'federated_tool' && this.get('mcp_request', run.id)?.federatedCallId && !this.get('decision_attempt', run.id)
           && !run.cancelPending && !run.stopUnconfirmed && !run.requiresReconciliation && run.deliveryState === 'not_sent') {
           run.status = 'queued'; run.phase = 'prepare'; delete run.finishedAt; delete run.error;
@@ -332,6 +365,7 @@ export class PersonalStore {
       }
       if (changed) { this.refreshThread(thread); thread.updatedAt = now(); this.put('thread', thread); }
     }
+    this.reconcileMatrixOwnAgentStops();
   }
 
   close() {

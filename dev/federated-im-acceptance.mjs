@@ -19,6 +19,9 @@ const python = process.env.AGENTROOM_SYNAPSE_PYTHON;
 assert(artifact, 'Set AGENTROOM_EVIDENCE_DIR');
 const appRoot = resolve(process.env.AGENTROOM_MATRIX_APP_ROOT || join(root, 'apps/desktop'));
 const runtimePath = process.env.AGENTROOM_ELECTRON_EXECUTABLE;
+const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
+const ownAgentQuestion = 'Reply to this single private-chat test question';
+const ownAgentAnswer = 'One scoped reply from Codex';
 const children = [];
 
 async function port() {
@@ -178,17 +181,46 @@ async function exercise(stage, { a, b, evaluationId }) {
   }, evaluationId);
   else if (stage === 'alice-restart') await desktop(label, async page => {
     await matrixAccount(page, a.mxid);
-    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: b.mxid }).click({ timeout: 30_000 });
+    if (testOwnAgent) await page.evaluate(async () => {
+      const bridge = window.agentStudioPersonal;
+      await bridge.request({ method: 'GET', path: '/api/contacts' });
+      const saved = await bridge.request({ method: 'POST', path: '/api/contacts/local', body: { agentIds: ['codex'], clientId: crypto.randomUUID() } });
+      if (saved.status >= 300) throw new Error('Unable to enroll the synthetic Codex contact');
+    });
+    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'bob' }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply from Bob');
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply after Alice restart');
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
+    assert(!((await page.getByTestId('matrix-timeline').innerText()).includes(b.mxid)));
+    assert.equal(await page.getByTestId('matrix-verification').isVisible(), false);
+    await page.getByTestId('matrix-chat-details').click();
+    await page.getByTestId('matrix-chat-details-panel').getByTestId('matrix-verify-open').waitFor();
+    await page.getByTestId('personal-modal-close').click();
+    if (testOwnAgent) {
+      const composer = page.getByTestId('matrix-composer');
+      await composer.fill('@Co');
+      await page.getByTestId('matrix-mention-list').waitFor();
+      await page.getByTestId('matrix-mention-option').filter({ hasText: 'Codex' }).click();
+      await page.getByTestId('matrix-mention-selected').waitFor();
+      await composer.fill(ownAgentQuestion);
+      await page.getByTestId('matrix-send').click();
+      await assertMessage(page, '@Codex ' + ownAgentQuestion);
+      await page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer }).waitFor({ timeout: 65_000 });
+    }
   }, evaluationId);
   else if (stage === 'bob-restart') await desktop(label, async page => {
     await matrixAccount(page, b.mxid);
-    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: a.mxid }).click({ timeout: 30_000 });
+    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'alice' }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
-    const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: a.mxid });
+    if (testOwnAgent) {
+      await assertMessage(page, '@Codex ' + ownAgentQuestion);
+      const reply = page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer });
+      await reply.waitFor({ timeout: 65_000 });
+      assert.equal(await reply.count(), 1, 'A private Agent reply should appear once');
+      await page.getByTestId('im-main').screenshot({ path: join(artifact, 'private-chat-agent-reply.png') });
+    }
+    const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: 'alice' });
     await page.getByTestId('im-filter-toggle').click();
     await page.getByTestId('im-filter-agent').click();
     await friendRow.waitFor({ state: 'hidden' });

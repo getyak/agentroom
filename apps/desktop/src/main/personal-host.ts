@@ -19,6 +19,8 @@ export type FederatedInvocation = {
 };
 export type FederatedReceipt = AgentDeviceReceipt;
 export type FederatedReceiptAck = AgentDeviceAck;
+export type MatrixOwnAgentScope = { roomId: string; ownerMxid: string; peerMxid: string; deviceId: string; membership: string };
+export type MatrixOwnAgentReply = { scope: MatrixOwnAgentScope; requestId: string; name: string; runtime: "codex" | "claude" | "pi"; text: string };
 type FederatedDecision = { version: number; action: "deny" }
   | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number; workspaceFiles?: WorkspaceReference[] };
 
@@ -26,6 +28,9 @@ export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
+  | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string }
+  | { action: "matrix-dm-dispatch" | "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
+  | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
   | ({ owner: FederatedSourceOwner } & (
     { action: "candidates" | "requests" | "device-conversations" }
     | { action: "directory"; scope: FederatedFriendScope }
@@ -62,6 +67,12 @@ export type FederatedReply = {
   "device-artifact-review": FederatedArtifactDraft;
   "device-workspace-edit-preview": FederatedWorkspaceEdit; "device-workspace-edit-review": FederatedWorkspaceEdit;
   "device-conversations": FederatedAgentConversation[];
+  "matrix-dm-prepare": { humanText: string };
+  "matrix-dm-dispatch": { accepted: true };
+  "matrix-dm-replies": { pending: boolean; replies: MatrixOwnAgentReply[];
+    prepared: { scope: MatrixOwnAgentScope; requestId: string; humanTextHash: string }[];
+    failures: { scope: MatrixOwnAgentScope; requestId: string; name: string }[] };
+  "matrix-dm-finish": { accepted: true };
 };
 
 export class FederatedAgentBridgeError extends Error {

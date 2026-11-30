@@ -175,3 +175,12 @@ test("verification IPC binds the action to one room and accepts only a compariso
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId, peer: bob }));
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId: "https://a.example" }));
 });
+
+
+test("explicit own Agent asks accept only the selected local id and message fields", () => {
+  const command = {action: "own-agent-ask", roomId: "!room:test", agentId: "agent_codex", text: "question", transactionId: "selected-agent-request-1"};
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({...command, ownerMxid: "@other:test"}));
+  assert.throws(() => readMatrixCommand({...command, text: "问".repeat(3000)}));
+  assert.throws(() => readMatrixCommand({...command, transactionId: "short"}));
+});

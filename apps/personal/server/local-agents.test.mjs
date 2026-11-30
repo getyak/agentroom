@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 import { discoverLocalAgents, executeLocalAgent, LocalAgentError, LOCAL_AGENT_IDS } from './local-agents.mjs';
+import { guestCodexSession } from './codex-isolation.mjs';
 
 const SECRET = 'SYNTHETIC_PRIVATE_VALUE_NEVER_RETURN_479';
 const FAKE = String.raw`
@@ -194,6 +195,26 @@ test('guest mode discards user customization and private environment while retai
   assert.equal(call.options.env.PRIVATE_OWNER_CONTEXT, undefined);
   assert.ok(call.args.includes('model-a'));
 });
+
+test('isolated Codex chat can run read-only without a tool session or its owning global instructions', async t => {
+  const f = await fixture(t, { version: '0.163.0' });
+  const ownerHome = join(f.directory, '.codex');
+  await mkdir(ownerHome);
+  await writeFile(join(ownerHome, 'auth.json'), JSON.stringify({ auth_mode: 'apikey', OPENAI_API_KEY: SECRET }), { mode: 0o600 });
+  await writeFile(join(ownerHome, 'AGENTS.md'), 'PRIVATE GLOBAL INSTRUCTIONS');
+  const isolated = await guestCodexSession(f.workspace, f.deps);
+  t.after(isolated.close);
+  const executionSnapshot = { model: 'model-a', provider: 'openai', thinking: 'medium' };
+  await f.execute('codex', { deviceAccess: 'chat', isolateUserContext: true, executionSnapshot, deps: isolated.deps });
+  const call = f.calls.find(item => item.args[0] === 'exec' && !item.args.includes('--help'));
+  assert.equal(call.args[call.args.indexOf('-s') + 1], 'read-only');
+  assert.ok(call.args.includes('--ephemeral'));
+  assert.ok(!call.args.some(arg => arg.startsWith('mcp_servers.agentroom.')));
+  assert.equal(call.options.env.AGENTROOM_TOOL_TOKEN, undefined);
+  assert.notEqual(call.options.env.CODEX_HOME, ownerHome);
+  await assert.rejects(readFile(join(call.options.env.CODEX_HOME, 'AGENTS.md')), { code: 'ENOENT' });
+});
+
 async function until(predicate, timeout = 3000) {
   const deadline = Date.now() + timeout;
   while (!(await predicate())) {

@@ -412,6 +412,12 @@ Accepted local contact and scratch runs freeze `executionSnapshot:{agentId,provi
 
 Preparation performs an actual random-challenge model probe before analysis, with no provider fallback. States: queued, probing, analyzing, completed, failed, cancelled, interrupted. Installation/auth detection is not probe evidence. Source text is untrusted; habit inferences require supplied message/memory sources. Roles cite supplied sources and optional existing groups. Analysis never writes contacts; explicit adoption is transactional and idempotent. Sources are capped at 48,000 characters plus bounded handles and metadata, with at most 30 role cards, 20 groups, 5 owner-message snippets of 600 characters per group and 20 memories of 600 characters. DMs/attachments are excluded. Hidden `purpose:agent_onboarding` threads reuse the existing queue and do not appear in the ordinary chat list; interrupted preparation is preserved without automatically retrying the provider.
 
+### One-off Agent replies in Matrix private chats
+
+`own-agent-ask` carries `roomId`, a selected local `agentId`, `text`, and a stable `transactionId`. The native host verifies the accepted encrypted DM and dispatches only after Matrix acknowledges the matching human send. The native utility gives a supported local Codex, Claude, or Pi CLI the explicit question and the selected persona. It excludes other conversation messages and workspace resources. Files and tools are disabled for this run. Codex uses the isolation adapter's compatible file authentication and built-in provider.
+
+The native host rechecks account, device, and membership before publishing the reply as encrypted `m.text` with `com.agentstudio.own_agent.v1` attribution. Plain text and incoming events cannot start an Agent. The local send ledger recovers an acknowledged original transaction and deduplicates the reply. Separate permanent Agent grants still use the existing directory and approval flows.
+
 ### Federated Agent directory
 
 The source workspace owns a versioned selection for each verified friend room and membership epoch. The owner action sends `{expectedVersion,selections:[{agentId,skillIds}]}` to the directory service. Empty selections clear the directory. Candidates come from adopted Agents with an approved shareable binding. The acceptance UI defaults to those candidates and leaves their skill approvals empty.

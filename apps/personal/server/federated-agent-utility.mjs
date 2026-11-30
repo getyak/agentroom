@@ -680,6 +680,10 @@ export class FederatedAgentUtility {
   async command(command) {
     if (!this.application || !command || typeof command.action !== 'string') throw invalid();
     const { action } = command;
+    if (action.startsWith('matrix-dm-')) {
+      if (!this.application.matrixOwnAgent) throw paused();
+      return this.application.matrixOwnAgent.command(command);
+    }
     if (action === 'replace-authority') return this.#replace(command.snapshot);
     if (action === 'receive-device') return this.#receiveDevice(command.packet);
     if (action === 'receive') {

@@ -87,7 +87,7 @@ export class Messenger {
     const agentInfo = chatBinding?.type === 'local'
       ? localAgentInfo(profile, displayConfiguration, base?.quota || contact.quota, base?.profileCheckedAt || contact.profileCheckedAt)
       : publicAgentInfo(node ? observed?.agentInfo : connection?.agentInfo, { source: node ? `${node.name} 的助手` : '接入服务', checkedAt: node?.lastSeenAt || connection?.checkedAt });
-    const threads = this.store.list('thread');
+    const threads = this.store.list('thread').filter(thread => thread.purpose !== 'matrix_dm_agent');
     const runs = threads.flatMap(thread => thread.runs).filter(run => run.contactId === contact.id);
     let presence = contact.kind !== 'agent' ? null : node ? { ...nodePresence(node), ...(observed?.activity || {}), deviceAccess: observed?.deviceAccess }
       : chatBinding?.type === 'local' ? { state: !configurationError && (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac',
