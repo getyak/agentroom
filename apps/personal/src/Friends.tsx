@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
-import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
+import { FriendMessageReactions, FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
@@ -34,11 +34,12 @@ export type FriendsState = {
   localProfileAgents?: ProfileAgent[];
   otherProfileAgents?: ProfileAgent[];
   managedMatrix?: boolean;
+  messageReactions?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
-type FriendMessage = { id: string; from: string; text: string; createdAt: string };
+type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[] };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
@@ -101,7 +102,7 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-function FriendChat({ profile, friend, social, revision, refreshCount, onBack }: { profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number; onBack: () => void }) {
+function FriendChat({ profile, friend, social, revision, refreshCount, messageReactions, onBack }: { profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number; messageReactions?: boolean; onBack: () => void }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
@@ -155,6 +156,11 @@ function FriendChat({ profile, friend, social, revision, refreshCount, onBack }:
     <div className="friends-messages" role="log" aria-label="好友消息" ref={list}>
       {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} key={message.id} data-testid="friends-message">
         <span><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
+        {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
+          submit={async (emoji, clientId) => {
+            await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
+            await refresh();
+          }} />}
       </div>) : <p className="friends-muted">还没有消息。</p>}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
@@ -226,7 +232,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     if (next) applyState({
       ...next, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
-      socialProfile: undefined, socialContacts: undefined,
+      socialProfile: undefined, socialContacts: undefined, messageReactions: undefined,
       auth: { required: true, available: next.auth?.available ?? false, signedIn: false },
     });
   }, [applyState]);
@@ -551,7 +557,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
     {!accountOnly && state?.profile && (room ?
       <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
-        revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
+        revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents} messageReactions={state.messageReactions}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={() => setOpenedRoom(null)} refreshState={refresh} />
@@ -559,7 +565,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
-        revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
+        revision={state.revision} refreshCount={refreshCount} messageReactions={state.messageReactions} onBack={() => setSelected(null)} /> : <>
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
       </SharedAgentIdentity> : matrix ? <details className="friends-card">

@@ -37,6 +37,15 @@
   background: var(--im-outgoing);
   color: #fff;
 }
+.matrix-message-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.mine .matrix-message-reactions { justify-content: flex-end; }
+.matrix-message-reactions > .im-reactions { margin-top: 0; }
+.matrix-reaction-picker > summary { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 4px; }
+.matrix-reaction-picker button[aria-pressed="true"] { background: var(--im-blue-soft); }
+.matrix-message-reactions .matrix-reaction-picker > div { inset-inline: 0 auto; }
+.mine .matrix-message-reactions .matrix-reaction-picker > div { inset-inline: auto 0; }
+.matrix-chat-message:first-child .matrix-reaction-picker > div,
+.friends-message:first-child .matrix-reaction-picker > div { inset-block: 100% auto; }
 .matrix-chat-agent-byline {
   display: flex;
   flex-wrap: wrap;

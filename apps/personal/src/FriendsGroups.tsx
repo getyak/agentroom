@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
+import { ArrowLeft, Bot, Link2, Plus, Send, SmilePlus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl } from "./friend-share-links";
@@ -7,12 +7,63 @@ import { friendShareUrl } from "./friend-share-links";
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
-type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed" };
+export type FriendReaction = { from: string; emoji: string };
+type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[] };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
 export type SourceAgent = { id: string; name: string };
 
 export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
 export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
+
+const reactionChoices = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"];
+
+export function FriendMessageReactions({ message, profile, name, submit }: {
+  message: { id: string; reactions?: FriendReaction[] }; profile: FriendPerson; name: (code: string) => string;
+  submit: (emoji: string | null, clientId: string) => Promise<void>;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const pending = useRef<{ emoji: string | null; clientId: string } | null>(null);
+  const picker = useRef<HTMLDetailsElement>(null);
+  const reactions = message.reactions ?? [];
+  const own = reactions.find(reaction => reaction.from === profile.code)?.emoji;
+  const choose = async (emoji: string) => {
+    if (busy) return;
+    const desired = own === emoji ? null : emoji;
+    if (!pending.current || pending.current.emoji !== desired) pending.current = { emoji: desired, clientId: key() };
+    setBusy(true); setError("");
+    try {
+      await submit(desired, pending.current.clientId);
+      pending.current = null;
+      if (picker.current?.open) {
+        picker.current.open = false;
+        picker.current.querySelector("summary")?.focus();
+      }
+    } catch (error) { setError(friendError(error)); }
+    finally { setBusy(false); }
+  };
+  return <>
+    <div className="friends-reactions" role="group" aria-label="消息回应">
+      <details ref={picker} className="friends-reaction-picker">
+        <summary aria-label="回应这条消息" title="回应这条消息" data-testid={`friends-react-${message.id}`}><SmilePlus size={15} /></summary>
+        <div className="friends-reaction-choices" role="group" aria-label="选择回应表情">
+          {reactionChoices.map(emoji => <button type="button" key={emoji} aria-label={`回应 ${emoji}`}
+            aria-pressed={own === emoji} data-testid={`friends-react-choice-${message.id}-${emoji}`} disabled={busy}
+            onClick={() => void choose(emoji)}>{emoji}</button>)}
+        </div>
+      </details>
+      {[...new Set(reactions.map(reaction => reaction.emoji))].map(emoji => {
+        const actors = reactions.filter(reaction => reaction.emoji === emoji);
+        const names = actors.map(reaction => reaction.from === profile.code ? "你" : name(reaction.from)).join("、");
+        return <button type="button" key={emoji} aria-pressed={own === emoji} aria-label={`${names} 回应 ${emoji}`} title={names}
+          data-testid={`friends-reaction-${message.id}-${emoji}`} disabled={busy} onClick={() => void choose(emoji)}>
+          {emoji}{actors.length > 1 && <span>{actors.length}</span>}
+        </button>;
+      })}
+    </div>
+    {error && <small role="alert" className="friends-error">{error}</small>}
+  </>;
+}
 
 export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
   rooms: FriendRoomSummary[]; friends: FriendPerson[]; open: (id: string) => void; refresh: () => Promise<unknown>;
@@ -66,8 +117,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, onSwitchAccount, back, refreshState }: {
-  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, onSwitchAccount, back, refreshState }: {
+  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState(shareAgentId || "");
@@ -94,15 +145,15 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
-      const room = await friendAction<RoomDetail>("group-view", { groupId });
+      const room = await friendAction<RoomDetail>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }) });
       if (turn === epoch.current) setView(room);
     } catch (error) {
       if (turn === epoch.current) {
-        if (error instanceof RequestError && (error.status === 401 || error.status === 403)) setView(null);
+        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) setView(null);
         setError(friendError(error));
       }
     }
-  }, [groupId]);
+  }, [groupId, messageReactions, profile.code]);
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);
   }, [browser, groupId]);
@@ -205,6 +256,11 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}>
           <small>{message.name}{message.agentId && " · Agent"}</small><span>{message.text}</span>
           {message.jobState && message.jobState !== "finished" && <small>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
+          {messageReactions && <FriendMessageReactions message={message} profile={profile} name={code => agentOwners.get(code) || "群成员"}
+            submit={async (emoji, clientId) => {
+              await friendAction("group-react", { groupId, actorCode: profile.code, messageId: message.id, emoji, clientId });
+              await refresh();
+            }} />}
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
       <form className="friends-field" onSubmit={send}>

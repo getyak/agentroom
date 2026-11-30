@@ -1,6 +1,13 @@
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
 
+export const MATRIX_REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"] as const;
+export type MatrixReactionEmoji = typeof MATRIX_REACTION_EMOJI[number];
+
+export function matrixReactionEmoji(value: unknown): MatrixReactionEmoji | undefined {
+  return MATRIX_REACTION_EMOJI.find(emoji => emoji === (value === "❤" ? "❤️" : value));
+}
+
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
@@ -38,6 +45,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string }
+  | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
   | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
@@ -94,6 +102,7 @@ export interface MatrixMessage {
   agent?: MatrixOwnAgentPresentation;
   text: string | null;
   sentAt: number;
+  reactions?: { sender: string; senderName: string; emoji: MatrixReactionEmoji }[];
 }
 
 export interface MatrixSnapshot {

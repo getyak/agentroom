@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, MessageCircle, Sparkles, Users } from "lucide-react";
-import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, MessageCircle, SmilePlus, Sparkles, Users } from "lucide-react";
+import { isMatrixInvitation, isMatrixOutgoingRequest, MATRIX_REACTION_EMOJI, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
@@ -530,8 +530,38 @@ function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent
   </Modal>;
 }
 
-function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpenContact }: {
-  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string; onOpenContact?(): void;
+function MatrixMessageReactions({ message, mxid, busy, onReact }: {
+  message: MatrixMessage; mxid?: string; busy: boolean; onReact?: (emoji: MatrixReactionEmoji | null) => void;
+}) {
+  const reactions = message.reactions ?? [];
+  const mine = new Set(reactions.filter(reaction => reaction.sender === mxid).map(reaction => reaction.emoji));
+  if (!onReact && !reactions.length) return null;
+  return <div className="matrix-message-reactions">
+    {reactions.length > 0 && <div className="im-reactions" data-testid={`matrix-reactions-${message.id}`} aria-label="消息回应">
+      {[...new Set(reactions.map(reaction => reaction.emoji))].map(emoji => {
+        const actors = reactions.filter(reaction => reaction.emoji === emoji);
+        const names = actors.map(reaction => reaction.sender === mxid ? "你" : reaction.senderName).join("、");
+        return <button type="button" key={emoji} aria-pressed={mine.has(emoji)} aria-label={`${names} 回应 ${emoji}`} title={names}
+          data-testid={`matrix-reaction-${message.id}-${emoji}`} disabled={busy || !onReact} onClick={() => onReact?.(mine.has(emoji) ? null : emoji)}>
+          <span>{emoji}</span>{actors.length > 1 && <small>{actors.length}</small>}
+        </button>;
+      })}
+    </div>}
+    {onReact && <details className="im-reaction-picker matrix-reaction-picker">
+      <summary className="im-icon" aria-label="回应这条消息" data-testid={`matrix-react-${message.id}`}><SmilePlus size={15} aria-hidden="true" /></summary>
+      <div aria-label="选择回应表情">{MATRIX_REACTION_EMOJI.map(emoji => <button type="button" key={emoji} aria-label={`回应 ${emoji}`}
+        aria-pressed={mine.has(emoji)} data-testid={`matrix-react-choice-${message.id}-${emoji}`} disabled={busy} onClick={event => {
+          const picker = event.currentTarget.closest("details");
+          picker?.removeAttribute("open");
+          picker?.querySelector("summary")?.focus();
+          onReact(mine.has(emoji) ? null : emoji);
+        }}>{emoji}</button>)}</div>
+    </details>}
+  </div>;
+}
+
+function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, reactions, onOpenContact }: {
+  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string; reactions: ReactNode; onOpenContact?(): void;
 }) {
   const mine = message.sender === mxid;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
@@ -541,7 +571,7 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpe
     id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
     avatarAgent: agent.runtime, avatar: null,
   } : { id: message.sender, kind: "human" as const, name: senderName, color: "teal" };
-  return <article className={`matrix-chat-message ${mine ? "mine" : ""}`} data-testid="matrix-message">
+  return <article className={`matrix-chat-message ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
     {!mine && !agent && room?.peerMxid === message.sender && onOpenContact ?
       <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
         aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={onOpenContact}><Avatar contact={portrait} size="small" /></button> :
@@ -551,6 +581,7 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpe
         <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
       </div>}
       <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : <GroupInvitationMessage text={message.text} />}</p>
+      {reactions}
       {mine && !agent && failedAgent && <small className="matrix-chat-agent-failure" data-testid="matrix-own-agent-failure">{failedAgent} 未回复</small>}
     </div>
   </article>;
@@ -565,19 +596,39 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
   const messages = chatTimeline.messages ?? [];
   const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
+  const reactionRequests = useRef(new Set<string>());
+  const [reacting, setReacting] = useState(new Set<string>());
+  const [reactionError, setReactionError] = useState("");
   const timeline = useRef<HTMLDivElement>(null);
+  const timelineRequest = useRef(0);
+  const loadTimeline = useCallback(async () => {
+    const request = ++timelineRequest.current;
+    try {
+      const result = await act({ action: "timeline", roomId });
+      if (request === timelineRequest.current) setChatTimeline({ messages: result.messages, ownAgentFailures: result.ownAgentFailures });
+    } catch { /* Wait for the next Matrix change after reconnecting. */ }
+  }, [act, roomId]);
   useEffect(() => {
-    let active = true;
-    const load = () => void act({ action: "timeline", roomId }).then(result => {
-      if (active) setChatTimeline({ messages: result.messages, ownAgentFailures: result.ownAgentFailures });
-    }, () => {});
-    load();
-    const unsubscribe = bridge?.onMatrixChanged?.(load);
-    return () => { active = false; unsubscribe?.(); };
-  }, [act, bridge, roomId]);
+    void loadTimeline();
+    const unsubscribe = bridge?.onMatrixChanged?.(loadTimeline);
+    return () => { timelineRequest.current++; unsubscribe?.(); };
+  }, [bridge, loadTimeline]);
   useEffect(() => { if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id]);
 
   const canSend = room?.membership === "join" && room.encrypted && (room.kind !== "contact" || room.accepted);
+  const react = async (eventId: string, emoji: MatrixReactionEmoji | null) => {
+    if (!canSend || !mxid || reactionRequests.current.has(eventId)) return;
+    reactionRequests.current.add(eventId);
+    setReacting(new Set(reactionRequests.current));
+    setReactionError("");
+    try { await act({ action: "react", roomId, eventId, emoji, expectedAccount: mxid }); }
+    catch (error) { setReactionError(error instanceof Error ? error.message : "回应失败，请重试"); }
+    finally {
+      await loadTimeline();
+      reactionRequests.current.delete(eventId);
+      setReacting(new Set(reactionRequests.current));
+    }
+  };
   const isGroup = room?.kind === "group";
   const verificationRequest = room?.verification?.phase === "offer" ? "收到核验请求" :
     room?.verification?.phase === "compare" ? "核对验证码" : undefined;
@@ -611,19 +662,25 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
     <div className={`im-timeline ${isGroup ? "friends-messages" : "matrix-chat-timeline"}`} ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => {
+        const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
+        const reactions = <MatrixMessageReactions message={message} mxid={mxid} busy={reacting.has(message.id)}
+          onReact={canReact ? emoji => void react(message.id, emoji) : undefined} />;
         if (!isGroup) return <MatrixContactMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
-          failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
+          reactions={reactions} failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
         const sentAt = new Date(message.sentAt);
-        return <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
+        return <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id}>
           <small>{message.sender}</small>
           <span>{message.text ?? "正在等待解密密钥"}</span>
           {Number.isFinite(sentAt.getTime()) && <time dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+          {reactions}
         </article>;
       })}
     </div>
+    {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
     {canSend ? <MatrixChatComposer roomId={roomId} isGroup={isGroup} agents={contact ? ownAgents : undefined} act={act}
       onSent={result => {
         if (result.messages) setChatTimeline(current => ({ messages: result.messages, ownAgentFailures: result.ownAgentFailures ?? current.ownAgentFailures }));
+        void loadTimeline();
       }} />
       : <p className="im-composer-hint">{room?.kind === "contact" ? room.peerMembership === "leave" ? "好友会话已结束" : "等待好友确认" : "等待加密会话就绪"}</p>}
   </>;

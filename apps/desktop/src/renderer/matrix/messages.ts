@@ -1,5 +1,5 @@
 import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, RelationType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
-import type { MatrixMessage, MatrixOwnAgentPresentation } from "../../../../personal/src/matrix-contract";
+import { matrixReactionEmoji, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
 import { MATRIX_CONTACT_AGENT_PREVIEW, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 const agentReply = "com.agentstudio.own_agent.v1";
@@ -174,20 +174,85 @@ export function sendScopedMatrixText(client: TextClient, room: Room, text: strin
   return withScopedMatrixRecipients(room, stillAllowed, () => sendMatrixText(client, room, text, transactionId, agent));
 }
 
+function acknowledgedEvent(event: MatrixEvent) {
+  return event.getId()?.startsWith("$") && (event.status === null || event.status === EventStatus.SENT);
+}
+
+function matrixRedactedIds(events: readonly MatrixEvent[]) {
+  const redacted = new Set<string>();
+  for (const event of events) {
+    const id = event.getId();
+    if (id && (event.isRedacted() || event.localRedactionEvent()?.status === EventStatus.SENT)) redacted.add(id);
+    if (event.isRedaction() && acknowledgedEvent(event)) {
+      const target = event.getAssociatedId() ?? event.getOriginalContent().redacts;
+      if (typeof target === "string") redacted.add(target);
+    }
+  }
+  return redacted;
+}
+
+function matrixAnnotations(events: readonly MatrixEvent[], redacted = matrixRedactedIds(events)) {
+  const annotations = new Map<string, { id: string; target: string; sender: string; emoji: MatrixReactionEmoji }>();
+  for (const event of events) {
+    const id = event.getId(), sender = event.getSender();
+    if (!id || !sender || redacted.has(id) || event.getType() !== EventType.Reaction || !acknowledgedEvent(event)) continue;
+    const relation = event.getRelation();
+    const emoji = matrixReactionEmoji(relation?.key);
+    if (relation?.rel_type === RelationType.Annotation && typeof relation.event_id === "string" && relation.event_id.startsWith("$") && emoji) {
+      annotations.set(id, { id, target: relation.event_id, sender, emoji });
+    }
+  }
+  return annotations.values();
+}
+
+const reactionWrites = new WeakMap<Room, Map<string, Promise<void>>>();
+
+export async function setMatrixReaction(client: MatrixClient, room: Room, eventId: string, emoji: MatrixReactionEmoji | null, assertAllowed: () => void) {
+  let writes = reactionWrites.get(room);
+  if (!writes) reactionWrites.set(room, writes = new Map());
+  const previous = writes.get(eventId);
+  const write = (previous?.catch(() => {}) ?? Promise.resolve()).then(async () => {
+    assertAllowed();
+    const events = room.getLiveTimeline().getEvents();
+    const sentMessage = events.some(event => event.getId() === eventId && acknowledgedEvent(event));
+    if (!sentMessage || !readEncryptedMatrixMessages(events).some(message => message.id === eventId && message.text !== null)) {
+      throw new Error("当前没有可回应的原消息");
+    }
+    const own = [...matrixAnnotations(events)].filter(event => event.target === eventId && event.sender === client.getUserId());
+    const retained = own.find(event => event.emoji === emoji);
+    const publish = async (send: (transactionId: string) => Promise<unknown>) => {
+      assertAllowed();
+      const transactionId = client.makeTxnId();
+      try {
+        await send(transactionId);
+      } catch (error) {
+        const pending = room.getEventForTxnId(transactionId);
+        if (pending?.status === EventStatus.NOT_SENT) client.cancelPendingEvent(pending);
+        throw error;
+      }
+    };
+    if (emoji && !retained) {
+      await publish(transactionId => client.sendEvent(room.roomId, EventType.Reaction,
+        { "m.relates_to": { rel_type: RelationType.Annotation, event_id: eventId, key: emoji } }, transactionId));
+    }
+    for (const old of own) {
+      if (old !== retained) await publish(transactionId => client.redactEvent(room.roomId, old.id, transactionId));
+    }
+  });
+  writes.set(eventId, write);
+  try { await write; }
+  finally { if (writes.get(eventId) === write) writes.delete(eventId); }
+}
+
 export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], profile?: (sender: string) => string | undefined, ownMxid?: string,
   replacements?: ReadonlyMap<string, MatrixEvent>): MatrixMessage[] {
   const messages = new Map<string, MatrixMessage>();
-  const redacted = new Set<string>();
+  const redacted = matrixRedactedIds(events);
   for (const event of events) {
     const id = event.getId(), sender = event.getSender();
     const relationType = event.getRelation()?.rel_type;
     if (!id || !sender || redacted.has(id) || event.getWireType() !== EventType.RoomMessageEncrypted ||
-        relationType === RelationType.Replace || relationType === MATRIX_CONTACT_AGENT_PREVIEW) continue;
-    if (event.isRedacted()) {
-      redacted.add(id);
-      messages.delete(id);
-      continue;
-    }
+        relationType === RelationType.Annotation || relationType === RelationType.Replace || relationType === MATRIX_CONTACT_AGENT_PREVIEW) continue;
     const senderName = matrixDisplayName(sender, profile?.(sender) ?? event.sender?.rawDisplayName);
     if (event.isDecryptionFailure()) {
       if (!messages.has(id)) messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: null });
@@ -204,5 +269,17 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
       messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: content.body.slice(0, 32768), ...(agent ? { agent } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }
-  return [...messages.values()].slice(-100);
+  const visible = [...messages.values()].slice(-100);
+  if (!ownMxid) return visible;
+  const targets = new Map(visible.filter(message => message.text !== null).map(message => [message.id, message]));
+  const counted = new Set<string>();
+  for (const { target, sender, emoji } of matrixAnnotations(events, redacted)) {
+    const message = targets.get(target);
+    const key = JSON.stringify([target, sender, emoji]);
+    if (message && !counted.has(key)) {
+      counted.add(key);
+      (message.reactions ??= []).push({ sender, senderName: matrixDisplayName(sender, profile?.(sender)), emoji });
+    }
+  }
+  return visible;
 }
