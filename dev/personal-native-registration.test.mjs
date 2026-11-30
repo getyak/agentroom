@@ -16,10 +16,12 @@ function sourceBetween(source, start, end) {
 
 const main = await readFile(new URL('../apps/desktop/src/main/index.ts', import.meta.url), 'utf8');
 const contract = await readFile(new URL('../apps/desktop/src/shared/personal-api.ts', import.meta.url), 'utf8');
+const matrixContract = await readFile(new URL('../apps/desktop/src/shared/federated-matrix.ts', import.meta.url), 'utf8');
 // Preserve the production function bodies and their private registration state.
 // Explicit anchors fail visibly if a refactor moves the handlers elsewhere.
 const compiled = stripTypeScriptTypes([
   sourceBetween(contract, 'export const PERSONAL_IPC', '\nconst opaqueId').replace('export const', 'const'),
+  sourceBetween(matrixContract, 'export const MATRIX_IPC', '\nexport interface MatrixSessionRecord').replace('export const', 'const'),
   sourceBetween(contract, 'export function readNativeIntegration(', '\n/** Fixed local API').replace('export function', 'function'),
   sourceBetween(main, 'const nativeConnections', '\nlet shutdownPromise'),
   sourceBetween(main, 'function registerPersonalIpc()', '\nfunction sendPersonalCommand('),
