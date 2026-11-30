@@ -297,10 +297,13 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (raw.agentSelectionsEdited !== undefined && (raw.agentSelectionsEdited !== true || raw.agentSelections === undefined)) throw new Error("无效的 Agent 展示选项");
       return { action, roomId: readRoomId(raw.roomId), ...(raw.agentSelections === undefined ? {} : { agentSelections: readInvitationSelections(raw.agentSelections) }),
         ...(raw.agentSelectionsEdited === true ? { agentSelectionsEdited: true } : {}) };
-    case "verify-start":
-    case "verify-setup":
     case "reject":
     case "leave":
+      checkKeys("roomId", "approvalMembership");
+      if (raw.approvalMembership !== undefined && raw.approvalMembership !== "invite" && raw.approvalMembership !== "join") throw new Error("无效的邀请状态");
+      return { action, roomId: readRoomId(raw.roomId), ...(raw.approvalMembership && { approvalMembership: raw.approvalMembership }) };
+    case "verify-start":
+    case "verify-setup":
     case "friend-remove":
     case "timeline":
       checkKeys("roomId");
@@ -308,6 +311,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     default:
       throw new Error("未知的 Matrix 操作");
   }
+}
+
+export function matchesPriorContactInvite(unsigned: Record<string, unknown>, invitationId: string, initiator: string): boolean {
+  if (!invitationId.startsWith("$") || unsigned.replaces_state !== invitationId || unsigned.prev_sender !== initiator) return false;
+  const previous = unsigned.prev_content;
+  return Boolean(previous && typeof previous === "object" && "membership" in previous && previous.membership === "invite");
 }
 
 export function contactAccepted(

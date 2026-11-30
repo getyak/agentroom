@@ -1,4 +1,4 @@
-import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
 
 export type MatrixAgentCommand =
@@ -14,7 +14,7 @@ export type MatrixAgentCommand =
   | { action: "agent-workspace-edit-preview"; roomId: string; groupRoomId?: string; draftId: string }
   | { action: "agent-workspace-edit-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" };
 
-export type MatrixCommand = MatrixAgentCommand
+export type MatrixCommand = (MatrixAgentCommand
   | { action: "status" | "logout" }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
@@ -26,12 +26,13 @@ export type MatrixCommand = MatrixAgentCommand
   | { action: "group-agent-view"; roomId: string }
   | { action: "group-agent-set"; roomId: string; agentId: string; enabled: boolean }
   | { action: "accept"; roomId: string; agentSelections?: FederatedInvitationSelection[]; agentSelectionsEdited?: boolean }
-  | { action: "reject" | "leave" | "friend-remove" | "timeline"; roomId: string }
+  | { action: "reject" | "leave"; roomId: string; approvalMembership?: "invite" | "join" }
+  | { action: "friend-remove" | "timeline"; roomId: string }
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string }
-  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string };
+  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string }) & { expectedAccount?: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
 export type MatrixRoomKind = "contact" | "group" | "direct";
@@ -66,6 +67,16 @@ export interface MatrixOwnAgentPresentation {
   runtime?: "codex" | "claude" | "pi";
 }
 
+export const isMatrixInvitation = (room: MatrixRoomSummary) => !room.primaryContactRoomId && !room.contactRemovalPending &&
+  (room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave"));
+export const isMatrixOutgoingRequest = (room: MatrixRoomSummary) => room.membership === "join" && room.kind === "contact" &&
+  !room.primaryContactRoomId && !room.contactRemovalPending && !room.accepted && !room.acceptancePending && room.peerMembership === "invite";
+
+export function mayCancelMatrixApproval(room: MatrixRoomSummary | undefined, action: "reject" | "leave", membership: "invite" | "join") {
+  if (!room || room.membership !== membership) return false;
+  return action === "reject" ? isMatrixInvitation(room) : isMatrixOutgoingRequest(room);
+}
+
 export interface MatrixMessage {
   id: string;
   sender: string;
@@ -88,6 +99,7 @@ export interface MatrixSnapshot {
   workspaceEdit?: FederatedWorkspaceEdit;
   importedAgent?: ImportedAgent;
   agentConversations?: FederatedAgentConversation[];
+  agentApprovals?: FederatedApproval[];
   notice?: string;
 }
 

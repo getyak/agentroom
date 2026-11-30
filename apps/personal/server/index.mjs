@@ -369,10 +369,13 @@ export async function createPersonalServer(options = {}) {
       if (path === '/api/friends') {
         if (method === 'GET') return json(response, 200, await friends.state());
         if (method === 'POST') {
-          const body = await readJSON(request);
+          const { expectedProfileCode, ...body } = await readJSON(request);
+          if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
+              !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
+                (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision))))) invalid('无效的好友审批请求');
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
-          const result = await friends.act(body);
+          const result = expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
           if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
           return json(response, 200, result);
         }
@@ -624,7 +627,7 @@ export async function createPersonalServer(options = {}) {
         if (action === 'cancel') { const job = onboarding.get(jobId), thread = store.require('thread', job.threadId); worker.cancel(thread.id, thread.runs[0].id); }
         notify({ onboardingId: jobId }); worker.kick(); return json(response, 200, result);
       }
-      if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read() });
+      if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read(), collaboration: creation.approvalInbox() });
       if (method === 'POST' && (path === '/api/chats' || (match = path.match(/^\/api\/chats\/([A-Za-z0-9_-]+)$/)))) {
         const threadId = match?.[1], body = await readJSON(request);
         const result = store.idempotent(`chats:${threadId || 'create'}`, body.clientId, body, () => threadId ? messenger.updateChat(threadId, body) : messenger.createChat(body));

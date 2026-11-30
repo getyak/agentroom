@@ -4,11 +4,11 @@ import {
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
-import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "../../../../personal/src/matrix-contract";
 import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority, type FederatedRoomAuthority, type MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
-  canSendMatrixText, contactAccepted, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE, organizeMatrixContactRooms, sameMatrixOwnAgentScope,
+  canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE, organizeMatrixContactRooms, sameMatrixOwnAgentScope,
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
@@ -256,7 +256,8 @@ async function resolveMembership(active: MatrixClient, room: Room, member: Matri
     const previousId = unsigned.replaces_state;
     const previous = joined.getPrevContent().membership;
     if (previous !== KnownMembership.Join) {
-      return { joinId: joined.getId()!, inviteId: previous === KnownMembership.Invite && typeof previousId === "string" ? previousId : undefined };
+      return { joinId: joined.getId()!, joinUnsigned: unsigned,
+        inviteId: previous === KnownMembership.Invite && typeof previousId === "string" ? previousId : undefined };
     }
     if (typeof previousId !== "string") return;
     joined = await priorMember(active, room, previousId, mxid);
@@ -312,8 +313,15 @@ function membershipLookup(room: Room, participants: { initiator: string; recipie
     const initiatorJoin = await resolveMembership(active, room, initiator, participants.initiator);
     const recipientJoin = await resolveMembership(active, room, recipient, participants.recipient);
     if (!initiatorJoin || !recipientJoin?.inviteId) return;
-    const invitation = await priorMember(active, room, recipientJoin.inviteId, participants.recipient);
-    if (invitation.getSender() !== participants.initiator || invitation.getContent().membership !== KnownMembership.Invite) return;
+    try {
+      const invitation = await priorMember(active, room, recipientJoin.inviteId, participants.recipient);
+      if (invitation.getSender() !== participants.initiator || invitation.getContent().membership !== KnownMembership.Invite) return;
+    } catch (error) {
+      // Joined-only history can hide the invite itself from its recipient.
+      // The synced join still binds the exact prior membership and its sender.
+      if (!(error instanceof MatrixError) || error.httpStatus !== 404 ||
+          !matchesPriorContactInvite(recipientJoin.joinUnsigned, recipientJoin.inviteId, participants.initiator)) return;
+    }
     if (client !== active || membershipLookups.get(room.roomId) !== entry) return;
     entry.result = { initiatorJoin: initiatorJoin.joinId, recipientJoin: recipientJoin.joinId, invitation: recipientJoin.inviteId };
     return entry.result;
@@ -956,6 +964,9 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     case "reject":
     case "leave":
       requireRoom(command.roomId);
+      if (command.approvalMembership && !mayCancelMatrixApproval(snapshot().rooms.find(room => room.id === command.roomId), command.action, command.approvalMembership)) {
+        throw new MatrixActionError("邀请状态已变化，请刷新审批");
+      }
       localStorage.removeItem(acceptanceKey(command.roomId));
       localStorage.removeItem(shareDraftKey(command.roomId));
       await client.leave(command.roomId);

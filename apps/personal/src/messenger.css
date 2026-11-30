@@ -627,3 +627,24 @@
 .decision-grant-option p, .decision-grant p { margin: 8px 0; }
 .decision-grant-option button, .decision-grant button { margin-top: 6px; }
 @media (max-width: 560px) { .im-inline-decision .decision { padding: 14px; } }
+
+.im-relationship-controls.friends-panel {
+  --friends-accent: var(--im-blue);
+  max-width: 660px;
+}
+.im-relationship-controls > .friends-card {
+  padding: 18px;
+  background: var(--im-paper);
+}
+.im-relationship-controls > .friends-button {
+  justify-self: start;
+}
+.im-approval-receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 16px;
+  border-bottom: 1px solid var(--im-line);
+  color: var(--im-muted);
+  font-size: 13px;
+}

@@ -78,5 +78,14 @@ export class FriendsClient {
     return { ...await this.call(), origin: this.origin };
   }
 
+  async actForProfile(input, expectedProfileCode) {
+    const sessionRef = this.session?.credentialRef;
+    const { profile } = await this.state();
+    if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) {
+      throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新审批');
+    }
+    return this.act(input);
+  }
+
   act(input, signal) { return this.call(readFriendAction(input), signal); }
 }

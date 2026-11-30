@@ -68,6 +68,13 @@ export type FederatedWorkspaceEdit = {
   state: "proposed" | "applied" | "conflict" | "dismissed";
   beforeText?: string; text?: string; appliedRevision?: number; currentRevision?: number;
 };
+export type FederatedApproval = { channelRoomId: string; groupRoomId?: string; requesterMxid: string } & (
+  | { kind: "outgoing-call"; call: FederatedOutgoingCall }
+  | { kind: "call"; agentName: string; request: FederatedOwnerRequest }
+  | { kind: "identity"; agentName: string; proposal: AgentIdentityRequest }
+  | { kind: "artifact"; draft: FederatedArtifactDraft; agentId?: string }
+  | { kind: "workspace"; draft: FederatedWorkspaceEdit }
+);
 export type FederatedRoomAgents = {
   ready: boolean; cards: FederatedRemoteAgentCard[]; candidates: FederatedAgentCandidate[];
   shared: FederatedAgentDirectorySnapshot | null; outgoing: FederatedOutgoingCall[];

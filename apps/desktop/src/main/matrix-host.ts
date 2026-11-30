@@ -642,6 +642,12 @@ export class MatrixHost {
   }
 
   request(input: unknown, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+    let expectedAccount: string | undefined;
+    if (input && typeof input === "object" && !Array.isArray(input) && "expectedAccount" in input) {
+      const { expectedAccount: account, ...command } = input;
+      expectedAccount = readMxid(account);
+      input = command;
+    }
     const command = readMatrixCommand(input);
     const result = this.operations.then(async () => {
       if (!this.online) throw new Error("Matrix 后台正在关闭");
@@ -667,6 +673,7 @@ export class MatrixHost {
         return outcome;
       }
       await this.ensure();
+      if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
       if (command.action === "own-agent-ask") return this.askOwnAgent(command);
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
       if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
@@ -703,10 +710,14 @@ export class MatrixHost {
       if (command.action !== "status") return snapshot;
       const proof = this.agentAuthority, epoch = this.authorityEpoch;
       if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
-        return { ...snapshot, agentConversations: [] };
+        return { ...snapshot, agentConversations: [], agentApprovals: [] };
       }
-      const rows = await this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []);
-      return { ...snapshot, agentConversations: epoch === this.authorityEpoch ? rows : [] };
+      const [agentConversations, agentApprovals] = await Promise.all([
+        this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []),
+        this.agentAction({ action: "approval-inbox", owner: proof.owner }).catch(() => []),
+      ]);
+      const current = epoch === this.authorityEpoch && proof.validUntil > Date.now();
+      return { ...snapshot, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [] };
     });
     this.operations = result.then(() => {}, () => {});
     return result;

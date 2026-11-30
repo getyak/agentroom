@@ -510,10 +510,76 @@ export class FederatedAgentUtility {
       access.channelGeneration === channelEpoch(owner, channel);
   }
 
-  #deviceRequests(owner, scope, channel, contextRoomId) {
-    return this.store.list('agent_call_request').filter(record => record.scope.roomId === contextRoomId && this.#matchesDeviceRequest(owner, scope, channel, record))
-      .slice(0, 100).map(record => {
-        const current = this.host.permissions.getRequest(record.id);
+  #approvalInbox(owner) {
+    const lease = this.#lease();
+    const candidates = new Map(this.directory.candidates().map(agent => [agent.agentId, agent.name]));
+    const groupsByChannel = new Map();
+    for (const { scope } of this.store.list('agent_call_request')) {
+      if (scope.ownerMxid !== owner.ownerMxid || !scope.group) continue;
+      const groups = groupsByChannel.get(scope.channelRoomId) ?? new Set();
+      groups.add(scope.roomId);
+      groupsByChannel.set(scope.channelRoomId, groups);
+    }
+    const outgoingByScope = new Map();
+    for (const call of this.store.list(outgoingCalls)) {
+      if (!call.sentAt || ![null, 'pending'].includes(outgoingView(call, this.clock()).state)) continue;
+      const calls = outgoingByScope.get(call.scopeKey) ?? [];
+      calls.push(call);
+      outgoingByScope.set(call.scopeKey, calls);
+    }
+    const result = [];
+    for (const channel of lease.channels.values()) {
+      if (channel.state !== 'verified') continue;
+      const scope = { ownerMxid: owner.ownerMxid, roomId: channel.roomId, peerMxid: channel.peerMxid };
+      const origin = { channelRoomId: channel.roomId, requesterMxid: channel.peerMxid };
+      const scopeKey = peerScopeKey(owner, channel);
+      for (const call of outgoingByScope.get(scopeKey) ?? []) {
+        if (!sameDevice(channel, call.device)) continue;
+        const groupRoomId = call.group?.roomId;
+        if (groupRoomId && canonical(this.#groupScope(groupRoomId, channel.peerMxid, call.device.deviceId, owner.ownerMxid, call.groupAgentId)) !== canonical(call.group)) continue;
+        result.push({ ...origin, ...(groupRoomId && { groupRoomId }), kind: 'outgoing-call', call: outgoingView(call, this.clock()) });
+      }
+      for (const proposal of this.#deviceIdentityRequests(channel, scopeKey, 'pending')) {
+        result.push({ ...origin, kind: 'identity', agentName: candidates.get(proposal.agentId) ?? 'Agent', proposal });
+      }
+      for (const contextRoomId of [channel.roomId, ...(groupsByChannel.get(channel.roomId) ?? [])]) {
+        const groupRoomId = contextRoomId === channel.roomId ? undefined : contextRoomId;
+        if (groupRoomId) {
+          const group = lease.groups.get(groupRoomId);
+          if (group?.state !== 'verified' || !group.members.has(owner.ownerMxid) || !group.members.has(channel.peerMxid)) continue;
+        }
+        const context = { ...origin, ...(groupRoomId && { groupRoomId }) };
+        for (const request of this.#deviceRequests(owner, scope, channel, contextRoomId, 'pending')) {
+          result.push({ ...context, kind: 'call', agentName: candidates.get(request.agentId) ?? 'Agent', request });
+        }
+        const matchesRequest = this.#reviewScope(owner, scope, channel, groupRoomId);
+        for (const draft of this.host.artifactDrafts?.list(matchesRequest) ?? []) {
+          if (draft.state === 'proposed') {
+            const agentId = this.store.get('agent_call_request', draft.requestKey)?.scope.agentId;
+            result.push({ ...context, kind: 'artifact', draft, agentId });
+          }
+        }
+        for (const draft of this.host.workspaceEdits?.list(matchesRequest) ?? []) {
+          if (['proposed', 'conflict'].includes(draft.state)) result.push({ ...context, kind: 'workspace', draft });
+        }
+      }
+    }
+    return result;
+  }
+
+  #deviceIdentityRequests(channel, scopeKey, state) {
+    return this.store.list(workspaceProposals).filter(entry => entry.federated?.scopeKey === scopeKey &&
+      sameDevice(channel, entry.federated.device) && (!state || entry.state === state)).slice(0, 30)
+      .map(({ id, agentId, path, expectedRevision, baseText, text, version, state }) => ({ id, agentId, path, expectedRevision, baseText, text, version, state }));
+  }
+
+  #deviceRequests(owner, scope, channel, contextRoomId, state) {
+    const scoped = this.store.list('agent_call_request').filter(record => record.scope.roomId === contextRoomId &&
+      this.#matchesDeviceRequest(owner, scope, channel, record));
+    const pending = scoped.filter(record => record.state === 'pending');
+    const ordered = state === 'pending' ? pending : [...pending, ...scoped.filter(record => record.state !== 'pending')];
+    return ordered.slice(0, 100).map(record => this.host.permissions.getRequest(record.id))
+      .filter(record => !state || record.state === state).map(current => {
         if (current.state !== 'pending') return requestView(current);
         try {
           return { ...requestView(current), workspaceChoices: this.workspaces.index(current.scope.agentId) };
@@ -562,8 +628,7 @@ export class FederatedAgentUtility {
     const matchesRequest = this.#reviewScope(owner, scope, channel, groupRoomId);
     const artifacts = this.host.artifactDrafts?.list(matchesRequest) ?? [];
     const workspaceEdits = this.host.workspaceEdits?.list(matchesRequest) ?? [];
-    const identityRequests = groupRoomId ? [] : this.store.list(workspaceProposals).filter(entry => entry.federated?.scopeKey === scopeKey && sameDevice(channel, entry.federated.device))
-      .slice(0, 30).map(({ id, agentId, path, expectedRevision, baseText, text, version, state }) => ({ id, agentId, path, expectedRevision, baseText, text, version, state }));
+    const identityRequests = groupRoomId ? [] : this.#deviceIdentityRequests(channel, scopeKey);
     return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope) }),
       requests, grants, artifacts, workspaceEdits, outgoing, identityOutbox, identityRequests };
@@ -699,6 +764,7 @@ export class FederatedAgentUtility {
     }
     const owner = this.#owner(command.owner);
     const { ownerMxid } = owner;
+    if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey, command.groupRoomId);
     if (action === 'group-agent-view') return this.#groupView(owner, command.roomId);
