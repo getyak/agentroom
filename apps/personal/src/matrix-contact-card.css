@@ -252,3 +252,10 @@
 .matrix-account-copy { display: flex; align-items: center; gap: 4px; padding-inline-end: 6px; }
 .matrix-account-copy > p { flex: 1; min-width: 0; }
 .matrix-account-copy > button { flex: none; }
+
+.matrix-contact-card .im-contact-summary .matrix-contact-server { font-size: 13px; }
+.matrix-contact-agent-link small { font-size: 12px; color: var(--im-ink); white-space: normal; }
+.matrix-agent-profile-access { display: grid; gap: 6px; font-size: 13px; }
+.matrix-agent-profile-access p { margin: 0; line-height: 1.5; }
+.matrix-agent-owner-id { overflow-wrap: anywhere; color: var(--im-muted); }
+.matrix-agent-result-author { font-size: 12px; margin-bottom: 3px; display: block; }
