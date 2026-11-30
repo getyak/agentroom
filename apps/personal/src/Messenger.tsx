@@ -415,6 +415,7 @@ function Messenger() {
     if (!matrixAccount) return;
     cancelNotificationRouting();
     setMatrixViewOwner(matrixAccount.mxid);
+    setMatrixProfileTrigger(null); setMatrixContactDetails(null);
     setMatrixAgent(target); setMatrixRoomId(null); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false); setFriendsChat(undefined);
     if (filter !== "all" && filter !== "agent") setFilter("all");
   };
@@ -820,7 +821,7 @@ function Messenger() {
       {screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人</strong></header>
         <div className="im-contact-detail matrix-contact-pane" data-testid="im-contact-detail">
-          <MatrixContactCard key={selectedMatrixContact.id} room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act}
+          <MatrixContactCard key={selectedMatrixContact.id} room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act} bridge={desktop} onOpenAgent={openMatrixAgent} onImported={openImportedAgent}
             onChat={() => { openMatrixRoom(selectedMatrixContact.id); focusMatrixComposer(); }} onAgents={() => openMatrixRoom(selectedMatrixContact.id, "agents")} />
         </div>
       </> : screen === "contacts" && contact ? <>
@@ -973,7 +974,8 @@ function Messenger() {
     </Modal>}
     {matrixProfile && matrixProfileTrigger && <Modal title="联系人信息" className="im-dialog matrix-contact-popover"
       anchor={matrixProfileTrigger.anchor} onClose={() => setMatrixProfileTrigger(null)}>
-      <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} onAgents={() => openMatrixRoom(matrixProfile.id, "agents")} onChat={() => {
+      <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} bridge={desktop}
+        onOpenAgent={openMatrixAgent} onImported={openImportedAgent} onAgents={() => openMatrixRoom(matrixProfile.id, "agents")} onChat={() => {
         setMatrixProfileTrigger(null);
         if (activeMatrixRoom?.membership !== "join" || !activeMatrixRoom.encrypted || !activeMatrixRoom.accepted) openMatrixRoom(matrixProfile.id);
         focusMatrixComposer();

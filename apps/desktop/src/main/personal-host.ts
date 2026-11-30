@@ -37,7 +37,8 @@ export type FederatedAgentCommand =
   | { action: "profile-visibility"; ownerMxid: string; contactId: string; visible: boolean }
   | ({ owner: FederatedSourceOwner } & (
     { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
-    | { action: "directory"; scope: FederatedFriendScope }
+    | { action: "directory"; scope: FederatedFriendScope; includeDefaults?: boolean }
+    | { action: "profile-shared"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
     | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string; groupRoomId?: string }
@@ -60,6 +61,7 @@ export type FederatedAgentCommand =
 export type FederatedReply = {
   "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
   "profile-visibility": FederatedReply["profile-list"];
+  "profile-shared": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;

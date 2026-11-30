@@ -1,12 +1,12 @@
 .im-app .im-my-dialog.modal { width: min(510px, calc(100vw - 24px)); }
 .im-my-content { display: grid; gap: 14px; padding: 8px 22px 22px; }
-.im-my-owner { display: flex; align-items: center; gap: 13px; margin-top: 3px; }
-.im-my-owner h3 { font-size: 16px; overflow-wrap: anywhere; }
+.im-my-owner { display: flex; align-items: center; gap: 13px; padding: 15px; border-radius: 16px; background: color-mix(in srgb, var(--im-blue-soft) 58%, var(--im-paper)); }
+.im-my-owner h3 { margin: 0 0 3px; font-size: 21px; line-height: 1.2; overflow-wrap: anywhere; }
 .im-my-content small { display: block; color: var(--im-muted); font-size: 11px; overflow-wrap: anywhere; }
 .im-my-agents { padding: 12px 0 2px; border-top: 1px solid var(--im-line); }
 .im-my-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .im-my-section-heading h3 { font-size: 13px; }
-.im-my-visibility-label { margin: 0 0 4px; text-align: end; color: var(--im-muted); font-size: 11px; }
+.im-my-visibility-label { margin: 3px 0 9px; color: var(--im-muted); font-size: 12px; line-height: 1.45; }
 .im-my-agent-row { display: flex; align-items: center; gap: 8px; }
 .im-my-agent-row .im-my-row { flex: 1; min-width: 0; }
 .im-my-visibility { position: relative; flex: 0 0 32px; height: 18px; margin-inline-end: 6px; border: 1px solid var(--im-line); border-radius: 999px; background: var(--im-hover); }
@@ -25,3 +25,6 @@
 .im-agent-tool-access .integration-section-heading { margin-top: 0; }
 .im-agent-tool-access .mcp-access-form ul { margin: 0; padding-inline-start: 16px; color: var(--im-muted); }
 @media (max-width: 420px) { .im-my-content { padding-inline: 14px; } }
+
+.im-my-agent-row + .im-my-agent-row { border-top: 1px solid var(--im-line); }
+.im-my-agent-row .im-my-row { padding-block: 9px; }

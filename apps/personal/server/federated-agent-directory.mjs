@@ -72,9 +72,9 @@ function agentSummary(agent) {
     availability: availability.includes(agent.availability) ? agent.availability : 'unknown' };
 }
 
-function publicationBinding(agent) {
+function publicationBinding(agent, profileVersion) {
   return { bindingId: agent.bindingId, bindingVersion: agent.bindingVersion, visibilityVersion: agent.visibilityVersion, capability: agent.capability,
-    ...(agent.bindingRevision ? { bindingRevision: agent.bindingRevision } : {}) };
+    ...(agent.bindingRevision ? { bindingRevision: agent.bindingRevision } : {}), ...(profileVersion ? { profileVersion } : {}) };
 }
 
 function normalizedSelections(input) {
@@ -117,11 +117,12 @@ export function readFederatedAgentDirectory(value) {
 
 /** A source-local directory. The coordinator supplies verified rooms and current adoption/binding facts. */
 export class FederatedAgentDirectory {
-  constructor(store, { resolveFriend, listAgents, resolveAgent }) {
+  constructor(store, { resolveFriend, listAgents, resolveAgent, profileVisibility = () => undefined }) {
     this.store = store;
     this.resolveFriend = resolveFriend;
     this.listAgents = listAgents;
     this.resolveAgent = resolveAgent;
+    this.profileVisibility = profileVisibility;
   }
 
   friend(scope) {
@@ -131,8 +132,13 @@ export class FederatedAgentDirectory {
     return Object.fromEntries(epochFields.map(key => [key, access[key]]));
   }
 
-  candidates() {
-    const eligibleAgents = new Map(this.listAgents().filter(eligible).map(agent => [agent.id, agent]));
+  candidates(ownerMxid, { automatic = false } = {}) {
+    const available = this.listAgents().filter(agent => {
+      if (!eligible(agent)) return false;
+      const visibility = this.profileVisibility(ownerMxid, agent.id);
+      return visibility?.visible !== false || (!automatic && visibility.legacy === true);
+    });
+    const eligibleAgents = new Map(available.map(agent => [agent.id, agent]));
     return [...eligibleAgents.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, maxAgents).map(agent => ({
       ...agentSummary(agent), visibilityVersion: agent.visibilityVersion, skills: [...skillCatalog(agent)].map(([id, name]) => ({ id, name })),
       identityFiles: listedIdentityFiles(agent).map(({ path, revision }) => ({ path, revision })),
@@ -146,11 +152,12 @@ export class FederatedAgentDirectory {
     // then keep a single head so a new epoch can supersede the previous revision.
     const previous = this.store.get(kind, directoryId) ?? this.store.get(kind, epochId);
     const active = previous?.epochId === epochId || previous?.id === epochId;
-    return { directoryId, epochId, previous, publications: active ? previous.publications : [] };
+    return { directoryId, epochId, ownerMxid: friend.ownerMxid, previous,
+      manual: previous?.manual ?? Boolean(previous?.selectionEpoch || previous?.publications.length), publications: active ? previous.publications : [] };
   }
 
-  publishProjection({ directoryId, epochId, previous }, publications, { selected = previous?.selectionEpoch === epochId, enforceSize = false } = {}) {
-    let cards = this.project(publications);
+  publishProjection({ directoryId, epochId, ownerMxid, previous, manual }, publications, { selected = previous?.selectionEpoch === epochId, enforceSize = false } = {}) {
+    let cards = this.project(publications, ownerMxid);
     const selectionEpoch = selected ? epochId : null;
     const revision = (previous?.revision ?? 0) + 1;
     const fits = value => Buffer.byteLength(JSON.stringify({ version: 1, revision, cards: value })) <= maxDirectoryBytes;
@@ -170,11 +177,11 @@ export class FederatedAgentDirectory {
       canonical(previous.publications) === canonical(publications) && canonical(previous.cards) === canonical(cards)) {
       return { version: 1, revision: previous.revision, cards };
     }
-    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch });
+    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch, manual: manual || selected });
     return { version: 1, revision, cards };
   }
 
-  save(scope, input) {
+  save(scope, input, { automatic = false } = {}) {
     const selections = normalizedSelections(input);
     return this.store.transaction(() => {
       const friend = this.friend(scope);
@@ -183,11 +190,13 @@ export class FederatedAgentDirectory {
       if ((state.previous?.revision ?? 0) !== input.expectedVersion) throw revisionConflict();
       const publications = selections.map(({ agentId, skillIds, identityFiles, allowTemplateImport }) => {
         const agent = this.resolveAgent(agentId);
-        if (!eligible(agent) || agent.id !== agentId) throw agentUnavailable();
+        const visibility = this.profileVisibility(friend.ownerMxid, agentId);
+        if (!eligible(agent) || agent.id !== agentId || (visibility?.visible === false && !visibility.legacy)) throw agentUnavailable();
         const catalog = skillCatalog(agent);
         if (skillIds.some(skillId => !catalog.has(skillId))) throw invalidSkill();
         const approvedSkills = skillIds.map(skillId => ({ id: skillId, name: catalog.get(skillId) }));
-        const previous = state.publications.find(record => record.agentId === agentId && record.policy.visibilityVersion === agent.visibilityVersion);
+        const previous = state.publications.find(record => record.agentId === agentId && record.policy.visibilityVersion === agent.visibilityVersion &&
+          record.policy.profileVersion === visibility?.version);
         const files = listedIdentityFiles(agent);
         const approvedIdentityFiles = identityFiles.map(({ path, revision }) => {
           const matches = file => file.path === path && file.revision === revision;
@@ -196,7 +205,7 @@ export class FederatedAgentDirectory {
           if (!file) throw invalidIdentity();
           return { ...file, shareId: prior?.shareId ?? id('is') };
         });
-        const policy = { ...publicationBinding(agent), approvedSkills, ...(approvedIdentityFiles.length ? { approvedIdentityFiles } : {}),
+        const policy = { ...publicationBinding(agent, visibility?.version), approvedSkills, ...(approvedIdentityFiles.length ? { approvedIdentityFiles } : {}),
           ...(allowTemplateImport ? { allowTemplateImport: true } : {}) };
         const { approvedIdentityFiles: _oldFiles, allowTemplateImport: _oldTemplate, ...previousBinding } = previous?.policy ?? {};
         const { approvedIdentityFiles: _newFiles, allowTemplateImport: _newTemplate, ...newBinding } = policy;
@@ -211,7 +220,9 @@ export class FederatedAgentDirectory {
           item.policy.approvedIdentityFiles?.some(file =>
           !prior.policy.approvedIdentityFiles?.some(existing => existing.shareId === file.shareId && existing.revision === file.revision));
       });
-      return this.publishProjection(state, publications, { selected: true, enforceSize: expands });
+      // A temporary loss of runtime proof makes a card unavailable without ending its conversation.
+      const dormant = automatic ? state.publications.filter(item => !publications.some(current => current.agentId === item.agentId)) : [];
+      return this.publishProjection(state, [...publications, ...dormant].slice(0, maxAgents), { selected: !automatic, enforceSize: !automatic && expands });
     });
   }
 
@@ -219,25 +230,29 @@ export class FederatedAgentDirectory {
     const friend = this.friend(scope);
     if (!friend) throw friendUnverified();
     const state = this.state(friend);
-    if (state.previous?.selectionEpoch === state.epochId || state.publications.length) return this.view(scope);
+    if (state.previous?.selectionEpoch === state.epochId || (state.manual && state.publications.length)) return this.view(scope);
     const selected = selections.flatMap(({ agentId, visibilityVersion, skillIds }) => {
       const agent = this.resolveAgent(agentId);
-      if (!eligible(agent) || agent.id !== agentId || agent.visibilityVersion !== visibilityVersion) return [];
+      const visibility = this.profileVisibility(friend.ownerMxid, agentId);
+      if (!eligible(agent) || agent.id !== agentId || agent.visibilityVersion !== visibilityVersion ||
+          (visibility?.visible === false && !visibility.legacy)) return [];
       const skills = skillCatalog(agent);
       return [{ agentId, skillIds: skillIds.filter(id => skills.has(id)) }];
     });
     return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections: selected });
   }
 
-  currentAgent(publication, resolveAgent = this.resolveAgent) {
+  currentAgent(publication, ownerMxid, resolveAgent = this.resolveAgent) {
+    const visibility = this.profileVisibility(ownerMxid, publication.agentId);
+    if ((visibility?.visible === false && !visibility.legacy) || publication.policy.profileVersion !== visibility?.version) return null;
     const agent = resolveAgent(publication.agentId, publication.policy.bindingRevision);
-    if (!eligible(agent) || agent.id !== publication.agentId || !Object.entries(publicationBinding(agent)).every(([key, value]) => publication.policy[key] === value)) return null;
+    if (!eligible(agent) || agent.id !== publication.agentId || !Object.entries(publicationBinding(agent, visibility?.version)).every(([key, value]) => publication.policy[key] === value)) return null;
     return agent;
   }
 
-  project(publications) {
+  project(publications, ownerMxid) {
     return publications.flatMap(publication => {
-      const agent = this.currentAgent(publication);
+      const agent = this.currentAgent(publication, ownerMxid);
       if (!agent) return [];
       const catalog = skillCatalog(agent);
       const skills = [...new Set(publication.policy.approvedSkills.filter(skill => catalog.get(skill.id) === skill.name).map(skill => skill.name))];
@@ -252,7 +267,7 @@ export class FederatedAgentDirectory {
     if (!friend || friend.peerIdentityKey !== identityKey) return null;
     const publication = this.state(friend).publications.find(item => item.publicationId === publicationId);
     const file = publication?.policy.approvedIdentityFiles?.find(item => item.path === path);
-    return file && this.currentAgent(publication) ? { agentId: publication.agentId, file } : null;
+    return file && this.currentAgent(publication, friend.ownerMxid) ? { agentId: publication.agentId, file } : null;
   }
 
   advanceIdentity(scope, publicationId, shareId, expectedRevision, file) {
@@ -262,19 +277,41 @@ export class FederatedAgentDirectory {
       const state = this.state(friend);
       const publication = state.publications.find(item => item.publicationId === publicationId);
       const files = publication?.policy.approvedIdentityFiles;
-      if (!files?.some(item => item.path === file.path && item.shareId === shareId && item.revision === expectedRevision) || !this.currentAgent(publication) ||
+      if (!files?.some(item => item.path === file.path && item.shareId === shareId && item.revision === expectedRevision) || !this.currentAgent(publication, friend.ownerMxid) ||
           !validIdentityText(file.text) || file.revision !== expectedRevision + 1) throw invalidIdentity();
       const policy = { ...publication.policy, approvedIdentityFiles: files.map(item => item.path === file.path ? { ...item, revision: file.revision, text: file.text } : item) };
       return this.publishProjection(state, state.publications.map(item => item === publication ? { ...item, policy } : item), { enforceSize: true });
     });
   }
 
-  view(scope) {
+  hasManualSelection(scope) {
+    const friend = this.friend(scope);
+    return friend ? this.state(friend).manual : true;
+  }
+
+  view(scope, { includeDefaults = false } = {}) {
     return this.store.transaction(() => {
       const friend = this.friend(scope);
       if (!friend) return null;
       const state = this.state(friend);
-      return state.previous ? this.publishProjection(state, state.publications) : { version: 1, revision: 0, cards: [] };
+      // An explicit selection, including an empty list, owns this room's directory.
+      if (includeDefaults && !state.manual) {
+        const selections = this.candidates(friend.ownerMxid, { automatic: true }).map(({ agentId }) => ({ agentId, skillIds: [] }));
+        if (selections.length || state.publications.length) {
+          return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections }, { automatic: true });
+        }
+      }
+      const publications = includeDefaults && state.manual ? state.publications.map(publication => {
+        const visibility = this.profileVisibility(friend.ownerMxid, publication.agentId);
+        if (!visibility?.visible || publication.policy.profileVersion === visibility.version) return publication;
+        const agent = this.resolveAgent(publication.agentId);
+        const original = publication.policy;
+        if (!eligible(agent) || !Object.entries(publicationBinding(agent)).every(([key, value]) => original[key] === value)) return publication;
+        // Restore discoverability previously selected for this friend with a fresh approval boundary.
+        return { ...publication, publicationId: id('pub'), publicationVersion: 1,
+          policy: { ...publicationBinding(agent, visibility.version), approvedSkills: [] } };
+      }) : state.publications;
+      return state.previous ? this.publishProjection(state, publications) : { version: 1, revision: 0, cards: [] };
     });
   }
 
@@ -282,7 +319,7 @@ export class FederatedAgentDirectory {
     const friend = this.friend(scope);
     if (!friend) return [];
     return this.state(friend).publications.flatMap(publication => {
-      const agent = this.currentAgent(publication);
+      const agent = this.currentAgent(publication, friend.ownerMxid);
       if (!agent) return [];
       const { approvedSkills, approvedIdentityFiles } = publication.policy;
       const skills = skillCatalog(agent);
@@ -296,7 +333,7 @@ export class FederatedAgentDirectory {
     const friend = this.friend(scope);
     if (!friend || friend.peerIdentityKey !== identityKey || !identifier(publicationId)) return null;
     const publication = this.state(friend).publications.find(item => item.publicationId === publicationId);
-    const agent = publication && this.currentAgent(publication, resolveAgent);
+    const agent = publication && this.currentAgent(publication, friend.ownerMxid, resolveAgent);
     if (!agent) return null;
     return { ownerMxid: friend.ownerMxid, agentId: publication.agentId, publicationVersion: publication.publicationVersion,
       bindingId: agent.bindingId, bindingVersion: agent.bindingVersion, membershipGeneration: friend.membershipGeneration, channelGeneration: friend.channelGeneration,

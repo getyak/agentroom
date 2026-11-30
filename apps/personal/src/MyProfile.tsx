@@ -45,21 +45,22 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
             <button className="im-text-button" type="button" data-testid="im-me-add-agent" onClick={onAddAgent}><Plus size={16} />添加 Agent</button>
           </div>
           {agents.length || otherAgents?.length ? <>
-            <p className="im-my-visibility-label">{matrixProfile ? "展示给已互加且完成身份核验的 Matrix 好友" :
+            <p className="im-my-visibility-label">{matrixProfile ? "已核验的好友可以看到开启展示的 Agent。好友提出对话申请后，由你审批。" :
               matrixPending ? "正在读取 Matrix 账号" : publishedAgents ? "展示给已互加的好友" : "登录 AgentRoom 后可设置好友可见性"}</p>
             {agents.map(agent => {
               const published = publishedAgents?.find(item => item.id === agent.id);
+              const canShow = !matrixProfile || (agent.added !== false && agent.federatedVisibility !== "private" && !agent.externalGuest && !agent.groupLegacy);
               return <div className="im-my-agent-row" key={agent.id}>
                 <button className="im-my-row" type="button" data-testid={`im-me-agent-${agent.id}`} onClick={() => onOpenAgent(agent.id)}>
                   <Avatar size="small" contact={agent} />
-                  <span><strong>{agent.name}</strong><small>{agent.configurationError || [
+                  <span><strong>{agent.name}</strong><small>{matrixProfile && !canShow ? (agent.federatedVisibility === "private" ? "私密 Agent" : "添加后可展示") : agent.configurationError || [
                     agent.providerName === agent.name ? "" : agent.providerName,
                     availabilityText[agent.availability],
                   ].filter(Boolean).join(" · ")}</small>
                   {published && published.name !== agent.name && <small>名片显示为 {published.name}</small>}</span>
                 </button>
                 <button className="im-my-visibility" type="button" role="switch" aria-checked={Boolean(published)}
-                  aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${agent.name}`} disabled={!publishedAgents || busy}
+                  aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${agent.name}`} disabled={!publishedAgents || busy || !canShow}
                   data-testid={`im-me-agent-visibility-${agent.id}`} onClick={() => onToggle(agent.id, !published)} />
               </div>;
             })}
@@ -80,7 +81,7 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
       <section aria-label="个人资料">
         <div className="im-my-owner">
           <Avatar contact={owner} size="large" />
-          <div><h3>{owner.name}</h3><small>本机个人资料</small></div>
+          <div><h3>{owner.name}</h3><small>个人主页</small></div>
         </div>
       </section>
       {matrix ? <>

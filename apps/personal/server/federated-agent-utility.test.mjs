@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { FederatedAgentUtility } from './federated-agent-utility.mjs';
 import { Messenger } from './messenger.mjs';
+import { digest } from './store.mjs';
 import { createPersonalServer } from './index.mjs';
 
 const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourceGeneration: 'owner-signing-key-a' };
@@ -519,11 +520,12 @@ async function fixture(t, { waitBeforeOutput, output } = {}) {
 test('Matrix profile names are passive, device scoped and revocable', async t => {
   const f = await fixture(t);
   const ownerMxid = owner.ownerMxid;
-  assert.deepEqual((await f.command({ action: 'profile-list', ownerMxid })).cards, []);
+  const initial = await f.command({ action: 'profile-list', ownerMxid });
+  assert.deepEqual(initial.cards, [{ id: 'agent_codex', name: 'Adopted role' }]);
   const enabled = await f.command({ action: 'profile-visibility', ownerMxid, contactId: 'agent_codex', visible: true });
   assert.equal(enabled.revision, 1);
   assert.deepEqual(enabled.cards, [{ id: 'agent_codex', name: 'Adopted role' }]);
-  assert.deepEqual((await f.command({ action: 'profile-list', ownerMxid: peerMxid })).cards, []);
+  assert.deepEqual((await f.command({ action: 'profile-list', ownerMxid: peerMxid })).cards, initial.cards);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   assert.deepEqual((await f.command({ action: 'directory', scope })).cards, []);
   const packet = { kind: 'profile-card', profileEpoch: 'matrix-profile-epoch-first', profileRevision: 1, names: ['Friend role'] };
@@ -541,6 +543,106 @@ test('Matrix profile names are passive, device scoped and revocable', async t =>
   f.advance(31 * 60_000);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
   assert.deepEqual((await f.command({ action: 'device-view', scope })).profileNames, []);
+});
+
+test('default discovery never grants calls, and hiding an Agent withdraws its publication', async t => {
+  const f = await fixture(t);
+  const profile = () => f.command({ action: 'profile-list', ownerMxid: owner.ownerMxid });
+  const visible = value => f.command({ action: 'profile-visibility', ownerMxid: owner.ownerMxid, contactId: 'agent_codex', visible: value });
+  const defaults = () => f.command({ action: 'directory', scope, includeDefaults: true });
+  await assert.rejects(defaults(), { code: 'agent_call_authority_paused' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const initial = await defaults();
+  assert.deepEqual(initial.cards.map(card => [card.agentId, card.skills, card.identityFiles]), [['agent_codex', [], undefined]]);
+  const [card] = initial.cards;
+  assert.deepEqual(await defaults(), initial);
+  const call = id => f.packet({ kind: 'call', requestId: id, publicationId: card.publicationId, purpose: 'My first question' });
+  const request = await call(requestId);
+  assert.equal(request.state, 'pending');
+  assert.equal(f.executed.length, 0);
+  const approved = await f.command({ action: 'decide', requestKey: request.id, decision: { action: 'allow', version: request.version, duration: 'day', maxUses: 2, maxConcurrent: 1, maxCostUnits: 2 } });
+  await f.application.worker.promise;
+  await visible(false);
+  assert.equal((await f.command({ action: 'grant', grantId: approved.grantId })).status, 'revoked');
+  assert.deepEqual((await profile()).cards, []);
+  assert.deepEqual((await defaults()).cards, []);
+  await assert.rejects(f.invoke(card), { code: 'agent_call_access_changed' });
+  await visible(true);
+  const republished = await defaults();
+  assert.notEqual(republished.cards[0].publicationId, card.publicationId);
+  await assert.rejects(f.invoke(card), { code: 'agent_call_access_changed' });
+
+  const current = await f.command({ action: 'save-directory', scope, input: { expectedVersion: republished.revision, selections: [] } });
+  assert.deepEqual(await defaults(), current);
+});
+
+test('default directory keeps its publication across a temporary loss of proof', async t => {
+  const f = await fixture(t);
+  const refresh = () => f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const defaults = () => f.command({ action: 'directory', scope, includeDefaults: true });
+  await refresh();
+  const [original] = (await defaults()).cards;
+  f.changeProof(null);
+  await refresh();
+  assert.deepEqual((await defaults()).cards, []);
+  f.changeProof('synthetic-binding');
+  await refresh();
+  assert.equal((await defaults()).cards[0].publicationId, original.publicationId);
+});
+
+test('profile migration and explicit per-friend visibility survive a channel change', async t => {
+  const f = await fixture(t);
+  const ownerMxid = owner.ownerMxid;
+  f.application.store.put('matrix_agent_profile', { id: digest(ownerMxid), revision: 3, epoch: 'legacy-profile-epoch', cards: [] });
+  const profile = () => f.command({ action: 'profile-list', ownerMxid });
+  assert.deepEqual((await profile()).cards, []);
+  const visibility = visible => f.command({ action: 'profile-visibility', ownerMxid, contactId: 'agent_codex', visible });
+  await visibility(true);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const names = () => f.command({ action: 'profile-shared', scope });
+  const discoverable = await names();
+  assert.deepEqual(discoverable.cards.map(card => card.name), ['Adopted role']);
+  const original = await f.publish();
+  await visibility(false);
+  assert.deepEqual((await f.command({ action: 'directory', scope, includeDefaults: true })).cards, []);
+  await visibility(true);
+  const restored = await f.command({ action: 'directory', scope, includeDefaults: true });
+  assert.equal(restored.cards[0].agentId, original.agentId);
+  assert.notEqual(restored.cards[0].publicationId, original.publicationId);
+  await f.command({ action: 'save-directory', scope, input: { expectedVersion: restored.revision, selections: [] } });
+  const hidden = await names();
+  assert.deepEqual(hidden.cards, []);
+  assert.ok(hidden.revision > discoverable.revision);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, channelGeneration: 'accepted-2' }]) });
+  await f.command({ action: 'directory', scope });
+  assert.deepEqual((await f.command({ action: 'directory', scope, includeDefaults: true })).cards, []);
+  assert.deepEqual((await names()).cards, []);
+});
+
+test('upgrading a legacy name preference preserves individually approved conversations', async t => {
+  const f = await fixture(t);
+  const ownerMxid = owner.ownerMxid;
+  const profile = () => f.command({ action: 'profile-list', ownerMxid });
+  const visible = visible => f.command({ action: 'profile-visibility', ownerMxid, contactId: 'agent_codex', visible });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const call = await f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose: 'A conversation already approved' });
+  const grant = await f.command({ action: 'decide', requestKey: call.id, decision: {
+    action: 'allow', version: call.version, duration: 'day', maxUses: 2, maxConcurrent: 1, maxCostUnits: 2,
+  } });
+  await f.application.worker.promise;
+  f.application.store.put('matrix_agent_profile', { id: digest(ownerMxid), revision: 3, epoch: 'legacy-profile-epoch', cards: [] });
+  assert.deepEqual((await profile()).cards, []);
+  const directory = () => f.command({ action: 'directory', scope, includeDefaults: true });
+  const grantStatus = async () => (await f.command({ action: 'grant', grantId: grant.grantId })).status;
+  assert.equal((await directory()).cards[0].publicationId, card.publicationId);
+  assert.equal(await grantStatus(), 'active');
+  await visible(true);
+  assert.equal((await directory()).cards[0].publicationId, card.publicationId);
+  assert.equal(await grantStatus(), 'active');
+  await visible(false);
+  assert.deepEqual((await directory()).cards, []);
+  assert.equal(await grantStatus(), 'revoked');
 });
 
 test('only current owner authority may publish a role and admit its verified caller', async t => {

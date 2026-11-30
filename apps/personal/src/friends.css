@@ -66,9 +66,6 @@
 .friends-options input[type="checkbox"] { width: auto; }
 .friends-panel details[open] > summary { margin-bottom: 8px; }
 .friends-panel summary > svg, .friends-row > span > svg { vertical-align: middle; }
-.matrix-agent-panel { padding: 8px 16px; border-bottom: 1px solid var(--im-line); max-height: min(48vh, 520px); overflow: auto; }
-.matrix-agent-panel > summary { cursor: pointer; font-weight: 600; }
-.matrix-agent-panel[open] > summary { margin-bottom: 10px; }
 .matrix-agent-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .matrix-workspace-patch { display: grid; gap: 6px; min-width: 0; }
 .matrix-workspace-patch > div { border-inline-start: 2px solid var(--friends-border); padding: 5px 9px; min-width: 0; }

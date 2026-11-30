@@ -572,36 +572,17 @@ export class MatrixHost {
     this.syncingShares = true;
     const owner = proof.owner;
     const directoryEpoch = this.directoryEpoch;
+    const current = () => !this.signingOut && this.authorityEpoch === epoch && this.directoryEpoch === directoryEpoch && proof.validUntil > Date.now();
     try {
-      const profile = await this.agentAction({ action: "profile-list", ownerMxid: owner.ownerMxid }).catch(() => undefined);
+      await this.agentAction({ action: "profile-list", ownerMxid: owner.ownerMxid });
       for (const edge of proof.channels) {
-        if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
+        if (!current()) return;
         if (edge.state !== "verified") continue;
-        if (profile?.epoch && profile.revision) {
-          const interval = Math.floor(Date.now() / 300_000);
-          const key = `profile:${edge.roomId}`;
-          const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
-            edge.channelGeneration, edge.peerDeviceIds, interval, profile])).digest("hex");
-          if (this.sharedTransactions.get(key) !== transactionId) {
-            const controller = new AbortController();
-            this.directorySends.add(controller);
-            try {
-              await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
-                envelope: { version: 1, kind: "profile-card", transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
-                  roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration,
-                  profileEpoch: profile.epoch, profileRevision: profile.revision, names: profile.cards.map(card => card.name) } },
-              AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
-              if (!controller.signal.aborted) this.sharedTransactions.set(key, transactionId);
-            } catch { /* Retry during the next verified sync. */ }
-            finally { this.directorySends.delete(controller); }
-          }
-        }
-        if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
         try {
           const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
-          let directory = await this.agentAction({ action: "directory", owner, scope });
           const draft = drafts.find(item => item.roomId === edge.roomId && item.peerMxid === edge.peerMxid && item.receiptId === edge.channelGeneration);
-          if (draft && (!draft.preview || !directory?.revision)) {
+          let directory = await this.agentAction({ action: "directory", owner, scope, includeDefaults: !draft });
+          if (draft) {
             if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch) return;
             this.promotingShares.add(edge.roomId);
             try {
@@ -612,6 +593,27 @@ export class MatrixHost {
             if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch) return;
             await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration,
               ...(draft.draftId ? { draftId: draft.draftId } : {}) });
+          }
+          const profile = await this.agentAction({ action: "profile-shared", owner, scope }).catch(() => undefined);
+          if (!current()) return;
+          if (profile?.epoch && profile.revision) {
+            const interval = Math.floor(Date.now() / 300_000);
+            const key = `profile:${edge.roomId}`;
+            const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
+              edge.channelGeneration, edge.peerDeviceIds, interval, profile])).digest("hex");
+            if (this.sharedTransactions.get(key) !== transactionId) {
+              const controller = new AbortController();
+              this.directorySends.add(controller);
+              try {
+                await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
+                  envelope: { version: 1, kind: "profile-card", transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
+                    roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration,
+                    profileEpoch: profile.epoch, profileRevision: profile.revision, names: profile.cards.map(card => card.name) } },
+                AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
+                if (!controller.signal.aborted) this.sharedTransactions.set(key, transactionId);
+              } catch { /* Retry during the next verified sync. */ }
+              finally { this.directorySends.delete(controller); }
+            }
           }
           if (directory) await this.sendAgentDirectory(owner, edge, directory, epoch, directoryEpoch);
         } catch { /* The source directory is durable and may be retried on the next sync. */ }
