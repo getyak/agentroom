@@ -576,7 +576,11 @@ function Messenger() {
     const id = thread.id; setBusy(run.id); setError("");
     const signature = `${id}:${run.id}:${action}:${run.status}`;
     const clientId = actionRequests.current.get(signature) || key(); actionRequests.current.set(signature, clientId);
-    try { await api<Thread>(`/threads/${id}/${action}`, { clientId, runId: run.id }); await refresh(); }
+    try {
+      await api<Thread>(`/threads/${id}/${action}`, { clientId, runId: run.id });
+      if (actionRequests.current.get(signature) === clientId) actionRequests.current.delete(signature);
+      await refresh();
+    }
     catch (e) { setError(errorText(e)); } finally { setBusy(""); }
   };
   const decide = async (decision: Approval | Thread["decisions"][number], choice: string) => {
