@@ -123,12 +123,12 @@ export class ConversationSessions {
     this.publishSummary({...manifest,state:unknown?'unknown':'not_sent'});
   }
 
-  confirmCodexStop(threadId, runId) {
+  confirmLocalStop(threadId, runId) {
     const input = this.store.get('conversation_input',runId);
     if (input?.state !== 'sending') return false;
     const session = this.store.require('conversation_session',input.sessionId);
     const run = this.store.require('thread',threadId).runs.find(item => item.id === runId);
-    if (session.adapter.id !== 'codex' || session.pendingRunId !== runId || !run?.cancelPending) return false;
+    if (!['acp','codex'].includes(session.adapter.id) || session.pendingRunId !== runId || !run?.cancelPending) return false;
     this.store.transaction(() => {
       const finishedAt = now();
       const stopped = { ...input, state:'cancelled', finishedAt };
@@ -141,7 +141,7 @@ export class ConversationSessions {
         selected.finishedAt = finishedAt;
         selected.contextDispatch = this.summary(stopped);
         delete selected.progress;
-        thread.summary = '本机 Codex 已停止，下一次消息将开启新会话';
+        thread.summary = `本机 ${session.adapter.id === 'acp' ? 'ACP 助手' : 'Codex'} 已停止，下一次消息将开启新会话`;
         this.store.event(thread,'cancelled',thread.summary,{runId});
       });
     });

@@ -105,6 +105,216 @@ test('A2A card metadata reaches the contact without raw provider fields', async 
   assert.deepEqual(retained.agentInfo, fresh.body.agentInfo);
 });
 
+test('standard v1 A2A discovery pins the binding and reconciles only the original task', async t => {
+  const events = [];
+  let complete = false, advertisedBinding = 'JSONRPC';
+  const base = await provider(t, async (req, res) => {
+    const event = { path: req.url, version: req.headers['a2a-version'], method: req.method };
+    events.push(event);
+    if (req.method === 'GET' && req.url === '/.well-known/agent-card.json') {
+      return sendJSON(res, { name: 'Synthetic v1 agent', description: 'Local protocol fixture', version: '1.0.0',
+        defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [],
+        agentInfo: { model: advertisedBinding === 'JSONRPC' ? 'rpc-model' : 'rest-model' },
+        capabilities: { streaming: true, pushNotifications: true, extendedAgentCard: true },
+        supportedInterfaces: [{ url: `http://${req.headers.host}/rpc`, protocolBinding: advertisedBinding, protocolVersion: '1.0' }] });
+    }
+    if (req.method !== 'POST') return sendJSON(res, {}, 404);
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const rpc = JSON.parse(raw); event.rpc = rpc;
+    if (rpc.method === 'SendMessage') {
+      return sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result: {
+        task: { id: 'provider-owned-task', contextId: 'provider-context', status: { state: 'TASK_STATE_WORKING' } },
+      } });
+    }
+    if (rpc.method !== 'GetTask') return sendJSON(res, {}, 400);
+    return sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result: complete
+      ? { id: 'provider-owned-task', contextId: 'provider-context', status: { state: 'TASK_STATE_COMPLETED' },
+        artifacts: [{ artifactId: 'result', parts: [{ text: 'Checked with the original task.' }] }] }
+      : { id: 'mismatched-task', contextId: 'provider-context', status: { state: 'TASK_STATE_COMPLETED' },
+        artifacts: [{ artifactId: 'wrong', parts: [{ text: 'Wrong task, do not use.' }] }] } });
+  });
+  const { request, app } = await fixture(t);
+  const added = await request('/integrations/connect', { url: base, expectedType: 'a2a', name: 'Configured v1 agent' });
+  assert.equal(added.status, 201);
+  assert.equal(added.body.type, 'a2a');
+  assert.equal(added.body.name, 'Configured v1 agent');
+  assert.deepEqual(events.map(({ method, path }) => [method, path]), [['GET', '/.well-known/agent-card.json']]);
+  const created = await request('/threads', { text: 'Use the checked task', mode: 'connection', connectionId: added.body.id, clientId: 'v1-create' });
+  assert.equal(created.status, 201);
+  const current = () => app.store.require('thread', created.body.id);
+  const decision = await until(() => current().decisions[0]);
+  assert.equal(JSON.parse(decision.preview).method, 'SendMessage');
+  advertisedBinding = 'HTTP+JSON';
+  const readded = await request('/integrations/connect', { url: base });
+  assert.equal(readded.status, 409);
+  assert.equal(readded.body.error.code, 'a2a_binding_conflict');
+  const contact = (await request('/contacts')).body.contacts.find(item => item.binding?.connectionId === added.body.id);
+  assert.equal((await request(`/contacts/${contact.id}/info`, {})).status, 502);
+  assert.equal(app.store.require('connection', added.body.id).agentInfo.model, 'rpc-model');
+  assert.equal((await request(`/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: 'v1-approve' })).status, 200);
+  const unknown = await until(() => current().status === 'unknown' && current());
+  assert.equal(unknown.runs[0].externalTaskId, 'provider-owned-task');
+  assert.equal(unknown.artifacts.length, 0);
+  complete = true;
+  assert.equal((await request(`/threads/${created.body.id}/reconcile`, { clientId: 'v1-reconcile' })).status, 200);
+  const result = await until(() => current().status === 'completed' && current());
+  assert.match(result.messages.at(-1).text, /Checked with the original task/);
+  const calls = events.filter(event => event.rpc);
+  assert.deepEqual(calls.map(event => event.rpc.method), ['SendMessage', 'GetTask', 'GetTask']);
+  assert.ok(events.every(event => event.version === '1.0'));
+  assert.equal(calls[0].rpc.params.message.role, 'ROLE_USER');
+  assert.equal(calls[0].rpc.params.message.messageId, unknown.runs[0].dispatchMessageId);
+  assert.equal(calls[0].rpc.id, unknown.runs[0].dispatchMessageId);
+  assert.ok(calls.slice(1).every(event => typeof event.rpc.id === 'string' && event.rpc.id.startsWith('rpc_')));
+  assert.equal(new Set(calls.map(event => event.rpc.id)).size, calls.length);
+  assert.equal(calls[0].rpc.params.configuration.returnImmediately, true);
+  assert.ok(calls.slice(1).every(event => event.rpc.params.id === 'provider-owned-task'));
+});
+
+test('a card and a direct A2A endpoint cannot reuse the same URL and account across bindings', async t => {
+  let tenant = 'tenant-1';
+  const base = await provider(t, (req, res) => sendJSON(res, {
+    name: 'Synthetic card account',
+    supportedInterfaces: [{ url: `http://${req.headers.host}/rpc`, protocolBinding: 'JSONRPC', protocolVersion: '1.0', tenant }],
+  }));
+  const { request, app } = await fixture(t);
+  const direct = await request('/connections', { name: 'Direct account', type: 'a2a', url: base + '/rpc', token: 'synthetic-direct-account' });
+  assert.equal(direct.status, 201);
+  const card = await request('/integrations/connect', { url: base, token: 'synthetic-card-account' });
+  assert.equal(card.status, 201);
+  assert.notEqual(card.body.id, direct.body.id);
+  const sameCard = await request('/integrations/connect', { url: base, token: 'synthetic-card-account' });
+  assert.equal(sameCard.status, 201);
+  assert.equal(sameCard.body.id, card.body.id);
+  tenant = 'tenant-2';
+  const differentTenant = await request('/integrations/connect', { url: base, token: 'synthetic-card-account' });
+  assert.equal(differentTenant.status, 409);
+  assert.equal(differentTenant.body.error.code, 'a2a_binding_conflict');
+  const cardForDirect = await request('/integrations/connect', { url: base, token: 'synthetic-direct-account' });
+  assert.equal(cardForDirect.status, 409);
+  const directForCard = await request('/connections', { name: 'Other direct account', type: 'a2a', url: base + '/rpc', token: 'synthetic-card-account' });
+  assert.equal(directForCard.status, 409);
+  assert.deepEqual(app.store.list('connection').map(({ id }) => id).sort(), [direct.body.id, card.body.id].sort());
+  assert.equal(app.store.require('connection', direct.body.id).a2aTransport, undefined);
+  assert.equal(app.store.require('connection', card.body.id).a2aTransport.tenant, 'tenant-1');
+});
+
+test('A2A rejects a response with the SDK counter instead of the dispatched JSON-RPC ID', async t => {
+  const calls = [];
+  const base = await provider(t, async (req, res) => {
+    if (req.method === 'GET') return sendJSON(res, {
+      name: 'Synthetic uncorrelated reply',
+      supportedInterfaces: [{ url: `http://${req.headers.host}/rpc`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+    });
+    let body = ''; for await (const chunk of req) body += chunk;
+    calls.push(JSON.parse(body));
+    sendJSON(res, { jsonrpc: '2.0', id: 1, result: {
+      message: { role: 'ROLE_AGENT', messageId: 'not-a-receipt', parts: [{ text: 'This result belongs to a different request.' }] },
+    } });
+  });
+  const { request, app } = await fixture(t);
+  const added = await request('/integrations/connect', { url: base, expectedType: 'a2a', name: 'Checked JSON-RPC agent' });
+  assert.equal(added.status, 201);
+  const thread = await request('/threads', { text: 'Correlate the receipt', mode: 'connection', connectionId: added.body.id, clientId: 'wrong-rpc-id-create' });
+  assert.equal(thread.status, 201);
+  const current = () => app.store.require('thread', thread.body.id);
+  const decision = await until(() => current().decisions[0]);
+  assert.equal((await request(`/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: 'wrong-rpc-id-approve' })).status, 200);
+  const result = await until(() => ['completed', 'unknown'].includes(current().status) && current());
+  assert.equal(result.status, 'unknown');
+  assert.ok(!result.runs[0].externalTaskId);
+  assert.equal(result.artifacts.length, 0);
+  assert.equal((await request(`/threads/${thread.body.id}/retry`, { clientId: 'wrong-rpc-id-retry' })).status, 409);
+  assert.deepEqual(calls.map(rpc => [rpc.method, rpc.id]), [['SendMessage', result.runs[0].dispatchMessageId]]);
+});
+
+test('a v1 HTTP+JSON agent is polled for the original task under its advertised tenant', async t => {
+  const observed = [];
+  const base = await provider(t, (req, res) => {
+    if (req.url === '/.well-known/agent-card.json') return sendJSON(res, {
+      name: 'Synthetic tenant', supportedInterfaces: [{ url: `http://${req.headers.host}/agent`, protocolBinding: 'HTTP+JSON',
+        protocolVersion: '1.0', tenant: 'workspace-1' }],
+    });
+    observed.push([req.method, req.url]);
+    if (req.method === 'POST' && req.url === '/agent/workspace-1/message:send') {
+      return sendJSON(res, { task: { id: 'job-1', contextId: 'original-context', status: { state: 'TASK_STATE_WORKING' } } });
+    }
+    if (req.method === 'GET' && req.url === '/agent/workspace-1/tasks/job-1') {
+      return sendJSON(res, { id: 'job-1', contextId: 'original-context', status: { state: 'TASK_STATE_COMPLETED' },
+        artifacts: [{ artifactId: 'result', parts: [{ text: 'Saved from the tenant.' }] }] });
+    }
+    return sendJSON(res, {}, 404);
+  });
+  const { request, app } = await fixture(t);
+  const added = await request('/integrations/connect', { url: base });
+  assert.equal(added.status, 201);
+  const thread = await request('/threads', { text: 'Read the tenant result', mode: 'connection', connectionId: added.body.id, clientId: 'tenant-create' });
+  assert.equal(thread.status, 201);
+  const current = () => app.store.require('thread', thread.body.id);
+  const decision = await until(() => current().decisions[0]);
+  assert.equal(JSON.parse(decision.preview).endpoint, base + '/agent/workspace-1/message:send');
+  assert.equal((await request(`/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: 'tenant-approve' })).status, 200);
+  const result = await until(() => current().status === 'completed' && current());
+  assert.match(result.messages.at(-1).text, /Saved from the tenant/);
+  assert.deepEqual(observed, [['POST', '/agent/workspace-1/message:send'], ['GET', '/agent/workspace-1/tasks/job-1']]);
+});
+
+test('a v1 HTTP+JSON binding uses its own account and never follows a send redirect', async t => {
+  let redirectTargetReads = 0, sent = 0, observedAuthorization;
+  const redirectTarget = await provider(t, (_req, res) => { redirectTargetReads++; res.writeHead(500).end(); });
+  const base = await provider(t, (req, res) => {
+    if (req.url === '/explicit-card.json') return sendJSON(res, {
+      name: 'Synthetic HTTP agent synthetic-http-agent-token', agentInfo: { model: 'synthetic-http-agent-token' },
+      supportedInterfaces: [{ url: `http://${req.headers.host}/agent`, protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' }],
+    });
+    if (req.url === '/agent/message:send' && req.method === 'POST') {
+      sent++; observedAuthorization = req.headers.authorization;
+      res.writeHead(307, { Location: redirectTarget + '/capture' }).end();
+    } else res.writeHead(404).end();
+  });
+  const { request, app } = await fixture(t);
+  const added = await request('/integrations/connect', { url: base + '/explicit-card.json', token: 'synthetic-http-agent-token' });
+  assert.equal(added.status, 201);
+  assert.ok(!JSON.stringify(added.body).includes('synthetic-http-agent-token'));
+  assert.ok(!JSON.stringify(app.store.require('connection', added.body.id)).includes('synthetic-http-agent-token'));
+  const thread = await request('/threads', { text: 'Send only once', mode: 'connection', connectionId: added.body.id, clientId: 'http-create' });
+  assert.equal(thread.status, 201);
+  const current = () => app.store.require('thread', thread.body.id);
+  const decision = await until(() => current().decisions[0]);
+  assert.equal((await request(`/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: 'http-approve' })).status, 200);
+  const unknown = await until(() => current().status === 'unknown' && current());
+  assert.ok(!unknown.runs[0].externalTaskId);
+  assert.equal((await request(`/threads/${thread.body.id}/retry`, { clientId: 'http-retry' })).status, 409);
+  assert.deepEqual([sent, redirectTargetReads, observedAuthorization], [1, 0, 'Bearer synthetic-http-agent-token']);
+});
+
+test('an advertised v0.3 card sends once through its legacy SDK binding', async t => {
+  const requests = [];
+  const base = await provider(t, async (req, res) => {
+    if (req.method === 'GET') return req.url === '/.well-known/agent.json'
+      ? sendJSON(res, { name: 'Legacy standard agent', protocolVersion: '0.3.0', preferredTransport: 'JSONRPC',
+        url: `http://${req.headers.host}/legacy-rpc`, capabilities: {}, defaultInputModes: ['text'], defaultOutputModes: ['text'], skills: [] })
+      : sendJSON(res, {}, 404);
+    let raw = ''; for await (const chunk of req) raw += chunk;
+    const rpc = JSON.parse(raw); requests.push({ path: req.url, rpc, version: req.headers['a2a-version'] });
+    sendJSON(res, { jsonrpc: '2.0', id: rpc.id, result: {
+      kind: 'message', role: 'agent', messageId: 'legacy-reply', parts: [{ kind: 'text', text: 'Legacy reply ready.' }],
+    } });
+  });
+  const { request, app } = await fixture(t);
+  const added = await request('/integrations/connect', { url: base });
+  assert.equal(added.status, 201);
+  const thread = await request('/threads', { text: 'Legacy request', mode: 'connection', connectionId: added.body.id, clientId: 'legacy-create' });
+  assert.equal(thread.status, 201);
+  const current = () => app.store.require('thread', thread.body.id);
+  const decision = await until(() => current().decisions[0]);
+  assert.equal((await request(`/decisions/${decision.id}`, { choice: 'approve', version: decision.version, clientId: 'legacy-approve' })).status, 200);
+  const result = await until(() => current().status === 'completed' && current());
+  assert.match(result.messages.at(-1).text, /Legacy reply ready/);
+  assert.deepEqual(requests.map(({ path, rpc, version }) => [path, rpc.method, version]), [['/legacy-rpc', 'message/send', '0.3']]);
+  assert.equal(requests[0].rpc.id, result.runs[0].dispatchMessageId);
+});
+
 test('concurrent identical quick connects share discovery and never execute an MCP tool', async t => {
   let initializes = 0, tools = 0, calls = 0;
   const endpoint = await provider(t, async (request, response) => {
@@ -132,6 +342,24 @@ test('an agent card cannot transfer a credential to a different origin or accept
   assert.equal(hostileReads, 0); assert.equal(app.store.list('connection').length, 0);
   assert.equal((await request('/integrations/connect', { url: 'https://name:secret@example.com/' })).status, 400);
   assert.equal((await request('/integrations/connect', { url: 'http://192.0.2.8/rpc' })).status, 400);
+});
+
+test('a card cannot turn the connection credential into an endpoint path or tenant', async t => {
+  const token = 'synthetic-card-routing-secret';
+  const base = await provider(t, (req, res) => sendJSON(res, {
+    name: 'Synthetic routing echo', supportedInterfaces: [{
+      protocolBinding: 'HTTP+JSON', protocolVersion: '1.0',
+      url: `http://${req.headers.host}/agent${req.url === '/path.json' ? '/' + token : ''}`,
+      ...(req.url === '/tenant.json' ? { tenant: token } : {}),
+    }],
+  }));
+  const { request, app } = await fixture(t);
+  for (const path of ['/path.json', '/tenant.json']) {
+    const added = await request('/integrations/connect', { url: base + path, token });
+    assert.equal(added.status, 400);
+    assert.ok(!JSON.stringify(added.body).includes(token));
+  }
+  assert.equal(app.store.list('connection').length, 0);
 });
 
 test('unconfirmed local stop stays unknown after cancel and cannot replay or overlap queued work', async t => {

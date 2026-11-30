@@ -6,7 +6,9 @@
 
 ## Nango and MCP access (GET-538)
 
-Settings → Connections offers Nango setup and a collapsed editor for each MCP connection. Credentials are password inputs held in memory only. Connection defaults choose agents and conversations; chat details (`im-results`) can override agents in just that chat without changing defaults or other chat overrides. Connection-wide enable/tool filters are labeled explicitly. Saving uses a version and replayable client ID; clean editors follow refreshed versions, unsaved editors keep drafts and require an explicit reload after conflicts.
+Settings → Connections offers separate Agent and tool entries. Add Agent opens the existing local picker or its registry tab, accepts a typed A2A address, and links to the device invitation flow. Personal-service sign-in and the default local assistant settings remain available. Add Tool accepts a typed MCP address or uses the existing Nango OAuth setup. The advanced panel still offers address auto-detection and manual protocol selection. Settings labels installation, detected login, and adapter support separately. When the selected conversation contains a matching run record, its latest recorded status and time appear alongside that Agent or connection.
+
+Tools have a collapsed editor for each MCP connection. Credentials are password inputs held in memory only. Connection defaults choose agents and conversations; chat details (`im-results`) can override agents in just that chat without changing defaults or other chat overrides. Connection-wide enable/tool filters are labeled explicitly. Saving uses a version and replayable client ID; clean editors follow refreshed versions, unsaved editors keep drafts and require an explicit reload after conflicts.
 
 | Surface | `data-testid` |
 | --- | --- |
@@ -149,8 +151,10 @@ The shared reader, connection preferences and decision cards retain these IDs:
 | Reader / save / font / save receipt | `personal-reader`, `personal-reader-download`, `personal-reader-font`, `personal-save-receipt` |
 | Modal / close / tabs | `personal-modal`, `personal-modal-close`, `personal-tab-connections`, `personal-tab-memory`, `personal-tab-about` |
 | Preferences content / connection jumps | `personal-preference-panel`, `personal-jump-mac`, `personal-jump-agents`, `personal-jump-servers`, `personal-jump-tools`, `personal-connections-heading-tools` |
+| Agent sources / jump targets | `personal-add-agent-local`, `personal-add-agent-directory`, `personal-jump-services`, `personal-connections-heading-add-agent`, `personal-connections-heading-remote` |
+| Typed and automatic connection entry / recorded run fact | `personal-add-a2a`, `personal-add-mcp`, `personal-own-service`, `personal-connection-run-fact` |
 | Native service groups / management | `personal-service-instances-<service>`, `personal-service-instances-toggle-<service>` (more than two instances), `personal-service-remove-<instanceId>` |
-| Connection / fields / save | `personal-add-connection`, `personal-connection-name`, `personal-connection-type`, `personal-connection-url`, `personal-connection-save` |
+| Advanced entry / address fields and actions | `personal-add-connection`, `personal-connection-name`, `personal-connection-type` (advanced only), `personal-connection-url`, `personal-connection-save`, `personal-connection-cancel` |
 | Optional Bearer disclosure / password field | `personal-connection-auth-toggle`, `personal-connection-token` |
 | Memory / save | `personal-memory-input`, `personal-memory-save` |
 
@@ -158,15 +162,16 @@ The shared reader, connection preferences and decision cards retain these IDs:
 
 ### Friends
 
-The personal Contacts screen opens Friends through `im-friends-open` or the add-contact picker's `im-local-add-friend`. A configured service hosts the same friends panel at `/friends`. The public invitation uses a URL fragment and is submitted only after the recipient chooses to send a request.
+The personal Contacts screen opens Friends through `im-friends-open` or the add-contact picker's `im-local-add-friend`. A configured service hosts the same friends panel at `/friends`. Profile invitations and shared Agents use URL fragments. The landing offers browser continuation, the Mac client, a Mac download and copying the link. Friend requests require an explicit send, and linked Agents open with the target preselected after verifying access through the existing group view.
 
 | UI | Test hook |
 | --- | --- |
 | Public card, registration and search | `friends-panel`, `friends-name`, `friends-register`, `friends-my-code`, `friends-search`, `friends-find`, `friends-result` |
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
+| Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
-| Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
+| Group Agent sharing and messages | `friends-group-roster-toggle`, `friends-group-codex-picker`, `friends-group-share-recipients`, `friends-group-codex-share`, `friends-group-agent-<id>`, `friends-agent-share-link-<id>`, `friends-agent-share-url`, `friends-shared-agent-status`, `friends-group-target`, `friends-group-input`, `friends-group-send`, `friends-group-message` (`data-agent-id` on Agent replies) |
 
 ### 个人 Messenger 的 Matrix 会话
 
@@ -526,4 +531,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 我与 Agent 管理
 
-侧栏头像使用 `im-profile`。个人页使用 `im-me`，添加 Agent 使用 `im-me-add-agent`，Agent 行使用 `im-me-agent-<id>`，审批入口使用 `im-me-approvals`。Agent 设置使用 `im-agent-tools-open`、`im-agent-tool-access` 和 `im-agent-approvals`。按连接的按钮使用 `im-agent-tool-<connectionId>-toggle`、`-default` 与 `-revoke`。审批筛选使用 `im-approval-agent-scope` 和 `im-approval-clear-agent`。
+侧栏头像使用 `im-profile`。个人页使用 `im-me`，添加 Agent 使用 `im-me-add-agent`，Agent 行使用 `im-me-agent-<id>`，审批入口使用 `im-me-approvals`。Agent 设置使用 `im-agent-share`、`im-agent-tools-open`、`im-agent-tool-access` 和 `im-agent-approvals`。按连接的按钮使用 `im-agent-tool-<connectionId>-toggle`、`-default` 与 `-revoke`。审批筛选使用 `im-approval-agent-scope` 和 `im-approval-clear-agent`。
+
+
+本机 ACP 私聊执行中，`im-acp-stop` 停止当前轮。逐次权限卡沿用 `im-inline-decision`，可用选项通过 `personal-decision-once-0` 等顺序键投影，拒绝使用 `personal-decision-reject`。

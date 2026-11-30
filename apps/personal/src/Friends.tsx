@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Check, Copy, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
+import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendsSignIn } from "./FriendsSignIn";
+import { FriendShareEntry, ShareField } from "./FriendShare";
+import { readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import "./friends.css";
 
 type Person = { code: string; name: string };
@@ -14,15 +16,13 @@ type Relationship = {
   version: number;
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
-type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean } };
+type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean } };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
 type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
 const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
-const inviteFromHash = () => new URLSearchParams(location.hash.slice(1)).get("invite") || null;
-const isToken = (value: string) => /^[A-Za-z0-9_-]{43}$/.test(value);
 
 function registrationKey(browser: boolean) {
   if (browser) {
@@ -35,23 +35,6 @@ function registrationKey(browser: boolean) {
     } catch { /* The current screen can still create a profile. */ }
   }
   return key();
-}
-
-function ShareField({ label, value, testId, onCopied }: { label: string; value: string; testId: string; onCopied: (message: string) => void }) {
-  const input = useRef<HTMLInputElement>(null);
-  const copy = () => {
-    input.current?.focus();
-    input.current?.select();
-    try {
-      if (document.execCommand("copy")) { onCopied("已复制"); return; }
-    } catch { /* Some browsers require the Clipboard API. */ }
-    if (navigator.clipboard) void navigator.clipboard.writeText(value).then(() => onCopied("已复制"), () => onCopied("已选中文本，可手动复制"));
-    else onCopied("已选中文本，可手动复制");
-  };
-  return <div className="friends-field"><label htmlFor={testId}>{label}</label><div className="friends-row">
-    <input ref={input} id={testId} readOnly value={value} data-testid={testId} onFocus={event => event.currentTarget.select()} />
-    <button type="button" className="friends-button" onClick={copy} aria-label={`复制${label}`} data-testid={`${testId}-copy`}><Copy size={15} />复制</button>
-  </div></div>;
 }
 
 function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profile: Person; friend: Person; revision?: number; refreshCount: number; onBack: () => void }) {
@@ -118,7 +101,10 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, ownerName = "", sourceAgents = [] }: { browser?: boolean; accountOnly?: boolean; ownerName?: string; sourceAgents?: SourceAgent[] }) {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId }: {
+  browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
+  shareTarget?: FriendShareTarget; shareAgentId?: string;
+}) {
   const [state, setState] = useState<FriendsState | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
   const [name, setName] = useState(ownerName);
@@ -126,7 +112,11 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [link, setLink] = useState<Invite | null>(null);
   const [selected, setSelected] = useState<Person | null>(null);
-  const [groupId, setGroupId] = useState<string | null>(null);
+  const [openedRoom, setOpenedRoom] = useState<{ groupId: string; agentId?: string } | null>();
+  const [continueInBrowser, setContinueInBrowser] = useState(false);
+  const room = openedRoom === undefined && shareTarget?.kind === "agent" ? shareTarget : openedRoom;
+  const inviteToken = shareTarget?.kind === "friend" ? shareTarget.token : undefined;
+  const showShareEntry = browser && Boolean(shareTarget) && !continueInBrowser;
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -143,7 +133,7 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
     if (code !== currentProfile.current) {
       currentProfile.current = code;
       setSelected(null);
-      setGroupId(null);
+      setOpenedRoom(current => current?.agentId ? current : undefined);
       setLink(null);
       setQuery("");
       setConfirmRemove(null);
@@ -181,7 +171,7 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
   const profileCode = state?.profile?.code;
   const supportsWatch = state?.revision !== undefined;
   useEffect(() => {
-    if (accountOnly || !profileCode) return;
+    if (accountOnly || showShareEntry || !profileCode) return;
     if (!supportsWatch) {
       const timer = window.setInterval(() => void refresh(), 5000);
       return () => window.clearInterval(timer);
@@ -223,27 +213,18 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
     };
     void watch();
     return () => { disposed = true; window.clearTimeout(timer); releaseDelay?.(); };
-  }, [accountOnly, browser, lockAccount, profileCode, refresh, supportsWatch]);
+  }, [accountOnly, browser, lockAccount, profileCode, refresh, showShareEntry, supportsWatch]);
 
   useEffect(() => {
-    if (!browser) return;
+    if (!inviteToken) return;
     let active = true;
-    const preview = async () => {
-      const token = inviteFromHash();
-      if (!token) return;
-      setError("");
-      setCandidate(null);
-      try {
-        const result = await act<{ person: Person }>("preview", { token });
-        if (active && inviteFromHash() === token) setCandidate({ ...result, token });
-      } catch (error) {
-        if (active && inviteFromHash() === token) setError(errorText(error));
-      }
-    };
-    void preview();
-    window.addEventListener("hashchange", preview);
-    return () => { active = false; window.removeEventListener("hashchange", preview); };
-  }, [browser]);
+    void act<{ person: Person }>("preview", { token: inviteToken }).then(result => {
+      if (active) setCandidate({ ...result, token: inviteToken });
+    }, error => {
+      if (active) setError(errorText(error));
+    });
+    return () => { active = false; };
+  }, [inviteToken]);
 
   const run = async (work: () => Promise<void>) => {
     if (busy) return;
@@ -274,13 +255,11 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
       const value = query.trim();
       setCandidate(null);
       if (/^https?:\/\//i.test(value)) {
-        const url = new URL(value);
-        const token = new URLSearchParams(url.hash.slice(1)).get("invite");
-        if (url.origin !== (state?.origin || location.origin) || url.pathname !== "/friends" || !token || !isToken(token)) {
-          throw new Error("请粘贴同一 AgentRoom 好友服务生成的邀请链接");
-        }
-        const result = await act<{ person: Person }>("preview", { token });
-        setCandidate({ ...result, token });
+        const target = readFriendShareUrl(value, state?.origin || location.origin);
+        if (!target) throw new Error("请粘贴同一 AgentRoom 好友服务生成的分享链接");
+        if (target.kind === "agent") { setOpenedRoom(target); return; }
+        const result = await act<{ person: Person }>("preview", { token: target.token });
+        setCandidate({ ...result, token: target.token });
       } else {
         setCandidate(await act<Candidate>("lookup", { code: value }));
       }
@@ -302,7 +281,8 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
     const version = state?.relationships.find(item => item.person.code === person.person.code)?.version || person.relationship?.version || 0;
     const response = person.token ? await act<{ relationship: Relationship }>("join", { token: person.token, version })
       : await act<{ relationship: Relationship }>("request", { code: person.person.code, version });
-    if (browser && person.token && inviteFromHash() === person.token) history.replaceState(history.state, "", location.pathname + location.search);
+    const current = browser && readFriendShareHash(location.hash);
+    if (current && current.kind === "friend" && current.token === person.token) history.replaceState(history.state, "", location.pathname + location.search);
     setCandidate({ person: person.person, relationship: response.relationship });
     setQuery("");
     setNotice(response.relationship.state === "accepted" ? "你们已经是好友" :
@@ -345,6 +325,25 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
   const activeLink = link && state?.invitation?.id === link.id ? link : null;
   const selectedFriend = selected && accepted.find(item => item.person.code === selected.code);
 
+  const profileCard = state?.profile && (
+    <section className="friends-card" aria-label="我的好友名片">
+      {!accountOnly && <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>}
+      <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} />
+      {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
+      {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
+      <div className="friends-actions">
+        {browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
+        {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
+        <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : shareProfile ? "分享我的名片" : "生成邀请链接"}</button>
+        {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
+      </div>
+    </section>
+  );
+  if (showShareEntry && shareTarget) return <div className="friends-panel">
+    <FriendShareEntry target={shareTarget} inviter={candidate?.person.name} macDownloadUrl={state?.macDownloadUrl} onContinue={() => setContinueInBrowser(true)} />
+    {error && <p role="alert" className="friends-error" data-testid="friends-error">{error}</p>}
+  </div>;
+
   return <div className="friends-panel" data-testid="friends-panel">
     {error && <p role="alert" className="friends-error" data-testid="friends-error">{error} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh(); }}>刷新</button></p>}
     {notice && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
@@ -363,25 +362,19 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
       <section className="friends-card" data-testid="friends-account-signed-in"><strong>{state.profile.name}</strong><small>已登录 · {state.profile.code}</small>
         <button type="button" className="friends-button" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button></section> :
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
-    {!accountOnly && state?.profile && (groupId ?
-      <FriendRoom key={`${state.profile.code}:${groupId}`} groupId={groupId} revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
-        back={() => setGroupId(null)} refreshState={refresh} />
+    {accountOnly && shareProfile && state?.auth?.signedIn && profileCard}
+    {!accountOnly && state?.profile && (room ?
+      <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
+        revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
+        origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
+        onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
+        back={() => setOpenedRoom(null)} refreshState={refresh} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
-      <section className="friends-card" aria-label="我的好友名片">
-        <header className="friends-row"><strong>{state.profile.name}</strong><button type="button" className="friends-button" aria-label="刷新好友列表" data-testid="friends-refresh" onClick={() => void refresh()}><RefreshCw size={16} /></button></header>
-        <ShareField label="我的好友码" value={state.profile.code} testId="friends-my-code" onCopied={setNotice} />
-        {activeLink && <ShareField label="邀请链接" value={activeLink.url} testId="friends-invite-url" onCopied={setNotice} />}
-        {state.invitation && <small>邀请有效至 {timestamp(state.invitation.expiresAt)} · 已提交 {state.invitation.claims}/20 份申请</small>}
-        <div className="friends-actions">
-          {browser && state.auth?.signedIn && <button type="button" className="friends-text" disabled={busy} onClick={() => void signOut()} data-testid="friends-account-logout">退出登录</button>}
-          {state.invitation && state.invitation.revealable !== false && !activeLink && <button type="button" className="friends-button" disabled={busy} onClick={() => void createLink(state.invitation!.id)} data-testid="friends-show-invite"><Link2 size={16} />显示邀请链接</button>}
-          <button type="button" className={state.invitation ? "friends-text" : "friends-button"} disabled={busy} onClick={() => void createLink()} data-testid="friends-create-invite">{state.invitation ? "更换链接" : "生成邀请链接"}</button>
-          {state.invitation && <button type="button" className="friends-text" disabled={busy} onClick={() => void revoke(state.invitation!)} data-testid="friends-revoke-invite">撤销链接</button>}
-        </div>
-      </section>
+      {profileCard}
+      {shareAgentId && <p className="friends-muted">选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>}
       <form className="friends-field" onSubmit={search}>
         <label htmlFor="friend-search">加好友</label>
-        <div className="friends-row"><input id="friend-search" value={query} maxLength={500} placeholder="输入好友码或粘贴邀请链接" onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
+        <div className="friends-row"><input id="friend-search" value={query} maxLength={500} placeholder="输入好友码或粘贴分享链接" onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
           <button type="submit" className="friends-button primary" disabled={busy || !query.trim()} data-testid="friends-find">查找</button></div>
       </form>
       {candidate && <div className="friends-row friends-result" data-testid="friends-result">
@@ -400,7 +393,7 @@ export function Friends({ browser = false, accountOnly = false, ownerName = "", 
         <span><strong>{item.person.name}</strong><small>{item.person.code}</small></span>
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
-      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={setGroupId} refresh={refresh} />}
+      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={groupId => setOpenedRoom({ groupId })} refresh={refresh} />}
       <section className="friends-list" aria-label="好友列表"><h3>好友</h3>
         {accepted.length ? accepted.map(item => <div key={item.person.code} className="friends-row">
           <button type="button" className="friends-person" onClick={() => setSelected(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{item.person.name}</strong><small>{item.person.code}</small></button>

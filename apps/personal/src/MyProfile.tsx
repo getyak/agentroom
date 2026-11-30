@@ -22,7 +22,7 @@ export function MyProfile({ owner, agents, pending, onClose, onOpenAgent, onAddA
           <Avatar contact={owner} size="large" />
           <div><h3>{owner.name}</h3><small>本机个人资料</small></div>
         </div>
-        <Friends accountOnly ownerName={owner.name === "你" ? "" : owner.name} />
+        <Friends accountOnly shareProfile ownerName={owner.name === "你" ? "" : owner.name} />
       </section>
       <section className="im-my-agents" aria-labelledby="im-my-agent-heading">
         <div className="im-my-section-heading">

@@ -55,3 +55,6 @@
 .matrix-group-agents .friends-row > .friends-button { flex-shrink: 0; }
 .matrix-group-agent-section { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--friends-border); }
 .matrix-group-agent-section > h3 { font-size: 0.9em; margin: 0; }
+.friends-share-entry { gap: 14px; }
+.friends-share-entry h2 { font-size: 1.15rem; margin: 0; overflow-wrap: anywhere; }
+.friends-share-entry a.friends-button { text-decoration: none; }

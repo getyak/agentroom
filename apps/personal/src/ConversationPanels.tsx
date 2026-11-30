@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Download, FileText, Loader2, ShieldCheck, Trash2, X } from "lucide-react";
 import { api, key } from "./api";
 import { desktopBridge } from "./native";
@@ -6,7 +6,8 @@ import { RichText } from "./Markdown";
 import { Connections } from "./Connections";
 import { WorkspaceTools } from "./WorkspaceTools";
 import { Friends } from "./Friends";
-import type { Artifact, Attachment, Bootstrap, Decision } from "./types";
+import type { AgentPickerTab } from "./LocalAgentPicker";
+import type { Artifact, Attachment, Bootstrap, Decision, Run } from "./types";
 import "./preferences.css";
 
 const errorText = (error: unknown) => error instanceof Error ? error.message : "暂时无法连接，内容已保留。";
@@ -33,11 +34,12 @@ export function Modal({
   const ref = useRef<HTMLDialogElement>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const dialog = ref.current;
     const previous = document.activeElement as HTMLElement | null;
-    ref.current?.showModal();
+    dialog?.showModal();
     return () => {
-      ref.current?.close();
+      dialog?.close();
       previous?.focus({ preventScroll: true });
     };
   }, []);
@@ -241,12 +243,16 @@ export function Preferences({
   onClose,
   initialTab = "connections",
   onWelcome,
+  onOpenAgentPicker,
+  runs,
 }: {
   data: Bootstrap;
   onRefresh: () => Promise<void>;
   onClose: () => void;
   initialTab?: "connections" | "account" | "im" | "memory" | "about" | "testing";
   onWelcome?: () => void;
+  onOpenAgentPicker: (tab: AgentPickerTab) => void;
+  runs?: readonly Run[];
 }) {
   const [tab, setTab] = useState<"connections" | "account" | "im" | "memory" | "about" | "testing">(
     initialTab,
@@ -319,7 +325,7 @@ export function Preferences({
         {tab === "account" && <Friends accountOnly ownerName={data.workspace?.displayName || ""} />}
         {tab === "testing" && <WorkspaceTools onRefresh={onRefresh} onWelcome={onWelcome} />}
         {tab === "connections" && (
-          <Connections data={data} onRefresh={onRefresh} />
+          <Connections data={data} runs={runs} onRefresh={onRefresh} onOpenAgentPicker={onOpenAgentPicker} />
         )}
         {tab === "memory" && (
           <>
@@ -434,6 +440,7 @@ export function DecisionView({
 }) {
   const pending = decision.state === "pending";
   const provider = decision.kind === "provider_approval";
+  const localPermission = decision.kind === "acp_permission";
   const originalOnly = decision.authority === "original_app_only" || decision.capabilities?.response === "original_app";
   const responseState = decision.facts?.response || decision.deliveryState || "not_sent";
   const heading = pending ? originalOnly ? "需要在原应用处理" : provider ? "需要你选择" : "需要你授权这项操作"
@@ -449,7 +456,7 @@ export function DecisionView({
     content?: { request?: string; sources?: { name: string }[] };
   } | null = null;
   try {
-    readable = JSON.parse(preview);
+    if (!localPermission) readable = JSON.parse(preview);
   } catch {
     /* Protocol-specific previews remain available below. */
   }
@@ -549,8 +556,8 @@ export function DecisionView({
           )}
         </dl>
       )}
-      <details>
-        <summary data-testid="personal-decision-preview-open">查看完整发送内容与技术信息</summary>
+      <details open={localPermission || undefined}>
+        <summary data-testid="personal-decision-preview-open">{localPermission ? '本次操作的参数与目标' : '查看完整发送内容与技术信息'}</summary>
         <pre className="decision-preview" data-testid="personal-decision-preview" tabIndex={0}>
           {preview}
         </pre>
@@ -562,7 +569,7 @@ export function DecisionView({
             <button
               key={choice.key}
               className={
-                choice.key === "approve" ? "primary-button" : "secondary-button"
+                (choice.key === "approve" || localPermission && choice.key !== "reject") ? "primary-button" : "secondary-button"
               }
               disabled={busy}
               data-testid={`personal-decision-${choice.key}`}
@@ -578,22 +585,22 @@ export function DecisionView({
         <div className="decision-receipt">
           <span>
             选择：
-            {provider ? decision.choiceLabel || "请在原应用核查" : decision.decision?.choice === "approve"
+            {provider ? decision.choiceLabel || "请在原应用核查" : localPermission && decision.decision?.choice ? decision.choices.find(option => option.key === decision.decision?.choice)?.label : decision.decision?.choice === "approve"
               ? "同意"
               : decision.state === "cancelled"
                 ? "预览已失效"
                 : "未同意"}
           </span>
-          <span>
+          {!localPermission && <span>
             送达：
             {receipt[responseState] ?? responseState}
-          </span>
-          {!provider && <span>
+          </span>}
+          {!provider && !localPermission && <span>
             执行：
             {receipt[decision.facts?.execution || decision.actionState || "not_started"] ??
               decision.actionState}
           </span>}
-          {!provider && <span>
+          {!provider && !localPermission && <span>
             核验：
             {(decision.facts?.verification || decision.verificationState) === "failed" ? decision.facts?.verificationScope === "mcp_explicit_readback" ? "读回核验未通过" : "核验未通过" : decision.facts?.verificationScope === "local_artifact_readback" ? "本机保存的结果已校验" : decision.facts?.verificationScope === "mcp_explicit_readback" && decision.verificationState === "verified" ? "指定读回符合预期" : receipt[decision.facts?.verification || decision.verificationState || "not_provided"] ??
               decision.verificationState}

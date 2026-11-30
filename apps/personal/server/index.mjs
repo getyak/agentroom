@@ -5,7 +5,8 @@ import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { APIError, PersonalStore, digest, id, now } from './store.mjs';
-import { PersonalWorker, codexAvailable, discoverMCP, initializeMCP, rpc, validatedPlannedAction } from './runtime.mjs';
+import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
+import { discoverMCP, initializeMCP, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
 import { MCPAccess } from './mcp-access.mjs';
 import { NangoConnections } from './nango.mjs';
@@ -114,6 +115,11 @@ async function readJSON(request) {
   } catch (error) { if (error instanceof APIError) throw error; invalid('请求正文不是有效 JSON'); }
 }
 
+function sameA2ABinding(left, right) {
+  if (!left || !right) return !left && !right;
+  return left.protocolBinding === right.protocolBinding && left.protocolVersion === right.protocolVersion && left.tenant === right.tenant;
+}
+
 function connectionView(connection) {
   return { id: connection.id, name: connection.name, type: connection.type, url: connection.url, createdAt: connection.createdAt,
     ...(connection.nango ? { nango: { integrationId: connection.nango.integrationId, expiresAt: connection.nango.expiresAt } } : {}),
@@ -125,7 +131,7 @@ function connectionView(connection) {
 
 export async function createPersonalServer(options = {}) {
   const build = { ref: String(options.buildRef || process.env.PERSONAL_BUILD_REF || 'development').slice(0, 200), serverFiles: {} };
-  for (const filename of ['index.mjs', 'acp-client.mjs', 'assistant-inventory.mjs', 'assistant-manager.mjs', 'assistant-install.mjs', 'roomie.mjs', 'roomie-executor.mjs', 'roomie-context.mjs', 'agent-binding-identity.mjs', 'project-resources.mjs', 'playrooms.mjs', 'group-sharing.mjs', 'group-tools.mjs', 'group-artifacts.mjs', 'play-executor.mjs', 'play-network.mjs', 'runtime.mjs', 'im-participation.mjs', 'store.mjs', 'vault.mjs', 'local-agents.mjs', 'integrations.mjs', 'messenger.mjs', 'contact-names.mjs', 'unread.mjs', 'group-avatar.mjs', 'agent-profiles.mjs', 'agent-info.mjs', 'agent-onboarding.mjs', 'agent-scheduler.mjs', 'host-discovery.mjs', 'tool-sessions.mjs', 'agentroom-tool-proxy.mjs', 'agentroom-pi-tools.mjs', 'artifact-store.mjs', 'artifact-tools.mjs', 'creation-service.mjs', 'collaboration-runtime.mjs', 'artifact-api.mjs', 'provider-approvals.mjs', 'native-services.mjs', 'remote-nodes.mjs', 'desktop-sharing.mjs', 'peer-avatars.mjs', 'device-network.mjs', 'mcp-access.mjs', 'nango.mjs']) {
+  for (const filename of ['index.mjs', 'acp-client.mjs', 'acp-runtime.mjs', 'acp-launch.mjs', 'integration-sdks.mjs', 'a2a-transport.mjs', 'mcp-sdk.mjs', 'assistant-inventory.mjs', 'assistant-manager.mjs', 'assistant-install.mjs', 'roomie.mjs', 'roomie-executor.mjs', 'roomie-context.mjs', 'agent-binding-identity.mjs', 'project-resources.mjs', 'playrooms.mjs', 'group-sharing.mjs', 'group-tools.mjs', 'group-artifacts.mjs', 'play-executor.mjs', 'play-network.mjs', 'runtime.mjs', 'im-participation.mjs', 'store.mjs', 'vault.mjs', 'local-agents.mjs', 'integrations.mjs', 'messenger.mjs', 'contact-names.mjs', 'unread.mjs', 'group-avatar.mjs', 'agent-profiles.mjs', 'agent-info.mjs', 'agent-onboarding.mjs', 'agent-scheduler.mjs', 'host-discovery.mjs', 'tool-sessions.mjs', 'agentroom-tool-proxy.mjs', 'agentroom-pi-tools.mjs', 'artifact-store.mjs', 'artifact-tools.mjs', 'creation-service.mjs', 'collaboration-runtime.mjs', 'artifact-api.mjs', 'provider-approvals.mjs', 'native-services.mjs', 'remote-nodes.mjs', 'desktop-sharing.mjs', 'peer-avatars.mjs', 'device-network.mjs', 'mcp-access.mjs', 'nango.mjs']) {
     build.serverFiles[filename] = digest(await readFile(new URL(filename, import.meta.url), 'utf8'));
   }
   try { build.uiEntrySha256 = digest(await readFile(join(options.staticDir || join(appDir, 'dist'), 'index.html'), 'utf8')); }
@@ -278,7 +284,7 @@ export async function createPersonalServer(options = {}) {
     response.end(JSON.stringify(store.vault.redact(body)));
   };
 
-  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL } = {}) {
+  async function saveConnection(body, { verifyTools = false, checkedAt, presetId, agentInfo, agentCardURL, a2aTransport } = {}) {
     const name = textValue(body.name, '连接名称', 100), urlValue = endpointURL(body.url);
     if (!['a2a', 'mcp'].includes(body.type)) invalid('连接类型必须是 a2a 或 mcp');
     if (body.headers !== undefined || body.authorization !== undefined || body.authHeader !== undefined) invalid('连接仅支持可选 Bearer token，不支持自定义认证头');
@@ -291,24 +297,23 @@ export async function createPersonalServer(options = {}) {
     try {
       if (!existing && token) candidate = { ...candidate, credentialRef: store.vault.create(token, candidate), credentialFingerprint: fingerprint };
       if (candidate.type === 'mcp') {
-        candidate = await initializeMCP(store, candidate, undefined, false);
         if (verifyTools) {
-          let tools;
-          try { tools = await rpc(candidate, 'tools/list', {}, undefined, id('list'), undefined, store.vault); }
-          catch (error) {
-            if (error.upstreamStatus !== 404 || !candidate.sessionId) throw error;
-            candidate = await initializeMCP(store, { ...candidate, initializedAt: null, sessionId: null }, undefined, false);
-            tools = await rpc(candidate, 'tools/list', {}, undefined, id('list'), undefined, store.vault);
-          }
-          if (!Array.isArray(tools?.tools)) throw new APIError(502, 'invalid_tool_catalog', '服务没有返回有效的能力列表，尚未连接');
+          const checked = await readMCPCatalog(store, candidate, undefined, false);
+          candidate = checked.connection;
           checkedAt = now();
-        }
+        } else candidate = await initializeMCP(store, candidate, undefined, false);
       }
       const make = () => {
         const current = matching();
+        // Accepted messages and approvals bind to this connection ID.
+        if (current?.type === 'a2a' && !sameA2ABinding(current.a2aTransport, a2aTransport)) {
+          throw new APIError(409, 'a2a_binding_conflict', '此地址和账号已连接到另一 A2A 接口。请核对原连接和服务提供的地址。');
+        }
         return store.put('connection', { ...candidate, ...(current || {}),
           ...(candidate.type === 'mcp' ? { protocolVersion: candidate.protocolVersion, sessionId: candidate.sessionId, initializedAt: candidate.initializedAt } : {}),
-          ...(agentInfo ? { agentInfo, agentCardURL } : {}), ...(checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
+          ...(agentInfo ? { agentInfo } : {}), ...(agentCardURL ? { agentCardURL } : {}),
+          ...(!current && a2aTransport ? { a2aTransport } : {}),
+          ...(checkedAt ? { checkedAt } : {}), ...(presetId ? { presetId } : {}) });
       };
       const safeInput = token ? { ...body, token: undefined, authFingerprint: fingerprint } : body;
       const connection = body.clientId ? store.idempotent('connections:create', body.clientId, safeInput, make) : store.transaction(make);
@@ -518,7 +523,9 @@ export async function createPersonalServer(options = {}) {
           else if (connection?.node) await remoteNodes.check(connection.node.id);
           else if (connection?.type === 'a2a' && !nativeSource(store, connection)) {
             const card = await inspectAgentCard(connection.agentCardURL || connection.url, { token: store.vault.authorization(connection).Authorization?.slice(7), ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
-            if (!card || card.url !== connection.url) throw new APIError(502, 'agent_info_unavailable', '服务没有返回此连接的最新信息，保留上次读取结果');
+            if (!card || card.url !== connection.url || (connection.a2aTransport && !sameA2ABinding(connection.a2aTransport, card.a2aTransport))) {
+              throw new APIError(502, 'agent_info_unavailable', '服务没有返回此连接的最新信息，保留上次读取结果');
+            }
             // Never revive a removed/replaced connection after network I/O.
             const latest = store.get('connection', connection.id);
             if (!latest || latest.credentialRef !== connection.credentialRef) throw new APIError(409, 'connection_changed', '连接已经变化，请重新打开联系人');
@@ -652,7 +659,10 @@ export async function createPersonalServer(options = {}) {
       }
       if (method === 'POST' && path === '/api/integrations/connect') {
         const body = await readJSON(request);
-        if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
+        if (Object.keys(body).some(key => !['presetId', 'url', 'token', 'clientId', 'expectedType', 'name'].includes(key))) invalid('连接入口不接受自定义命令或协议参数');
+        const typedA2A = body.expectedType === 'a2a';
+        if (body.expectedType !== undefined && !typedA2A || body.name !== undefined && !typedA2A || typedA2A && body.presetId) invalid('连接类型不受支持');
+        const name = typedA2A ? textValue(body.name, '名称', 100) : undefined;
         const token = validateBearerToken(body.token);
         const original = { ...body, token: undefined, ...(token ? { authFingerprint: store.vault.fingerprint(token, 'auto', String(body.url)) } : {}) };
         if (body.clientId) {
@@ -674,9 +684,16 @@ export async function createPersonalServer(options = {}) {
             const urlValue = integrationURL(body.url);
             const card = await inspectAgentCard(urlValue, { token, ...(options.integrationFetch ? { fetch: options.integrationFetch } : {}) });
             const credentials = token ? { token } : {};
-            connection = card
-              ? await saveConnection({ name: card.name, type: 'a2a', url: card.url, ...credentials }, { checkedAt: card.discovery.checkedAt, agentInfo: card.agentInfo, agentCardURL: urlValue })
-              : await saveConnection({ name: new URL(urlValue).hostname === 'localhost' ? '本机工具' : `${new URL(urlValue).hostname} 的工具`, type: 'mcp', url: urlValue, ...credentials }, { verifyTools: true });
+            if (card) {
+              connection = await saveConnection({ name: name || card.name, type: 'a2a', url: card.url, ...credentials }, { checkedAt: card.discovery.checkedAt,
+                agentInfo: card.agentInfo, agentCardURL: urlValue, a2aTransport: card.a2aTransport });
+            } else if (typedA2A) {
+              if (new URL(urlValue).pathname.endsWith('.json')) throw new APIError(400, 'agent_card_unavailable', '无法读取这个 Agent Card，请核对地址或访问令牌');
+              connection = await saveConnection({ name, type: 'a2a', url: urlValue, ...credentials });
+            } else {
+              const host = new URL(urlValue).hostname;
+              connection = await saveConnection({ name: host === 'localhost' ? '本机工具' : `${host} 的工具`, type: 'mcp', url: urlValue, ...credentials }, { verifyTools: true });
+            }
           }
           return body.clientId ? store.idempotent('integrations:create', body.clientId, original, () => connection) : connection;
         })();
@@ -777,7 +794,7 @@ export async function createPersonalServer(options = {}) {
             if (run.agentSchedule && action === 'retry' && !run.externalTaskId) throw new APIError(409, 'goal_retry_policy', '目标运行请从 Agent 设置中点击立即运行，按当前目标和每日次数重新安排');
             if (run.workspaceTrigger && action === 'retry') throw new APIError(409, 'workspace_trigger_retry', '工作区触发使用原执行记录，不能从聊天重复发起');
             const conversation=store.get('conversation_input',run.id);
-            if (conversation?.state==='cancelled') throw new APIError(409,'conversation_cancelled','原 Codex 会话已停止，请发送一条新消息。');
+            if (conversation?.state==='cancelled') throw new APIError(409,'conversation_cancelled','原本机会话已停止，请发送一条新消息。');
             if(conversation && !['prepared','not_sent'].includes(conversation.state)) {
               if(action!=='reconcile' || run.stopUnconfirmed || run.cancelPending)throw new APIError(409,'conversation_reconcile_required','请核查原会话，不能重复提交或绕过未确认的进程');
               run.status='queued';run.phase='conversation_reconcile';delete run.error;delete run.finishedAt;thread.summary='已排队核查原会话，不会重新发送';

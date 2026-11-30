@@ -1,9 +1,17 @@
 import { contextBridge, ipcRenderer } from "electron";
+import type { FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, type AgentStudioPersonal, type PersonalCommand } from "../shared/personal-api";
 import { MATRIX_IPC } from "../shared/federated-matrix";
 
 const info = ipcRenderer.sendSync(PERSONAL_IPC.info) as { platform: string; version: string; testMode: boolean } | null;
 if (!info) throw new Error("Personal preload was loaded outside its trusted document");
+
+let queuedFriendShare: FriendShareTarget | null = null;
+let receiveFriendShare: ((target: FriendShareTarget) => void) | undefined;
+ipcRenderer.on(PERSONAL_IPC.friendShare, (_event, target: FriendShareTarget) => {
+  if (receiveFriendShare) receiveFriendShare(target);
+  else queuedFriendShare = target;
+});
 
 const api: AgentStudioPersonal = {
   platform: info.platform,
@@ -28,6 +36,15 @@ const api: AgentStudioPersonal = {
     const listener = () => callback();
     ipcRenderer.on(PERSONAL_IPC.changed, listener);
     return () => ipcRenderer.removeListener(PERSONAL_IPC.changed, listener);
+  },
+  onFriendShare: (callback) => {
+    receiveFriendShare = callback;
+    if (queuedFriendShare) {
+      const target = queuedFriendShare;
+      queuedFriendShare = null;
+      callback(target);
+    }
+    return () => { if (receiveFriendShare === callback) receiveFriendShare = undefined; };
   },
   onCommand: (callback) => {
     const listener = (_event: Electron.IpcRendererEvent, command: PersonalCommand) => callback(command);

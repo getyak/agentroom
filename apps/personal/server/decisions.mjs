@@ -8,6 +8,7 @@ export const canonical = value => JSON.stringify(value, function (_key, item) {
 export const connectionBinding = connection => ({ ...connectionIdentity(connection), sessionId: connection.sessionId || null, protocolVersion: connection.protocolVersion || null });
 const fail = (code, message, status = 409) => { throw new APIError(status, code, message); };
 const payloadHash = payload => digest(canonical(payload));
+const localOnlyDecision = item => ['provider_approval', 'chat_action', 'acp_permission'].includes(item.kind);
 const audience = run => (run.participantMemberships || []).map(member => ({ contactId: member.contactId, membershipId: member.membershipId })).sort((a,b) => a.contactId.localeCompare(b.contactId));
 
 // This module owns decision mutation and dispatch admission. The executor seam
@@ -15,6 +16,7 @@ const audience = run => (run.participantMemberships || []).map(member => ({ cont
 export class Decisions {
   constructor(store, options = {}) {
     this.store = store; this.options = options; this.clock = options.clock || Date.now;
+    this.acpPending = new Map();
     this.executor = Object.freeze({
       claim: (threadId, runId, schemaFingerprint, catalogBinding) => this.claim(threadId, runId, schemaFingerprint, catalogBinding),
       observe: (thread, run) => this.observe(thread, run),
@@ -26,7 +28,7 @@ export class Decisions {
     const result = this.store.transaction(() => {
       const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId);
       const fingerprint = payloadHash(spec.payload);
-      const prior = thread.decisions.find(item => item.runId === runId && !['provider_approval', 'chat_action'].includes(item.kind));
+      const prior = thread.decisions.find(item => item.runId === runId && !localOnlyDecision(item));
       if (prior) {
         if (payloadHash(prior.payload) !== fingerprint || prior.schemaFingerprint !== spec.schemaFingerprint || prior.operationType !== spec.operationType) fail('effect_changed', '原操作内容已经固定，不能替换为另一项操作');
         return prior;
@@ -59,6 +61,51 @@ export class Decisions {
     this.options.notify?.({ threadId }); return decisionView(this.store, result, this.clock);
   }
 
+  async requestACP(threadId, runId, request, signal, assertActive) {
+    const allow = request.options.filter(option => option?.kind === 'allow_once' && typeof option.optionId === 'string' && option.optionId.length <= 200);
+    const title = typeof request.toolCall?.title === 'string' ? request.toolCall.title.trim() : '';
+    if (signal.aborted || !title || !allow.length || allow.length > 8 || new Set(allow.map(option => option.optionId)).size !== allow.length || !assertActive()) return undefined;
+    const summarize = (value, limit) => this.store.vault.redactString(value.slice(0, limit)).replace(/[\u0000-\u001f\u007f]/g, ' ');
+    const { rawInput, locations, kind } = request.toolCall;
+    const hasInput = rawInput != null && (typeof rawInput !== 'object' || Object.keys(rawInput).length > 0);
+    if (!hasInput && !locations?.length) return undefined;
+    const preview = JSON.stringify(this.store.vault.redact({ kind, rawInput, locations }), null, 2);
+    if (Buffer.byteLength(preview) > 6000) return undefined;
+    const choices = allow.map((option, index) => ({ key: `once-${index}`, label: typeof option.name === 'string' && option.name ? `允许一次 · ${summarize(option.name, 150)}` : '允许一次' }));
+    choices.push({ key: 'reject', label: '拒绝' });
+    const decisionId = id('dec');
+    const decision = { id: decisionId, runId, version: 1, kind: 'acp_permission', requestType: 'authorization', authority: 'agentroom',
+      title: summarize(title, 200), summary: '本机助手请求本轮权限。选择只适用于这一次。',
+      preview, choices,
+      state: 'pending', decision: null, deliveryState: 'not_sent', actionState: 'not_observed', verificationState: 'not_provided', createdAt: now() };
+    this.store.updateThread(threadId, thread => {
+      thread.decisions.push(decision);
+      this.store.event(thread, 'needs_input', decision.summary, { runId, decisionId });
+    });
+    return new Promise(resolve => {
+      const finish = (choice) => {
+        clearTimeout(timer);
+        signal.removeEventListener('abort', abort);
+        this.acpPending.delete(decisionId);
+        if (!choice) {
+          this.store.updateThread(threadId, thread => {
+            const current = thread.decisions.find(item => item.id === decisionId);
+            if (current?.state === 'pending') { current.state = 'cancelled'; current.version++; }
+          });
+          this.options.notify?.({ threadId });
+        }
+        const index = choices.findIndex(item => item.key === choice);
+        resolve(!signal.aborted && index >= 0 ? allow[index]?.optionId : undefined);
+      };
+      const abort = () => finish();
+      const timer = setTimeout(abort, 120_000);
+      timer.unref();
+      this.acpPending.set(decisionId, { threadId, runId, signal, assertActive, finish });
+      signal.addEventListener('abort', abort, { once: true });
+      this.options.notify?.({ threadId });
+    });
+  }
+
   respond(decisionId, command, actor) {
     if (actor?.type !== 'owner') fail('not_approver', '只有本工作区的本人入口可以处理这项决定', 403);
     const result = this.store.idempotent(`decisions:${decisionId}`, command.clientId, command, () => {
@@ -81,6 +128,18 @@ export class Decisions {
       }
       if (command.action !== undefined) fail('bad_request', '不支持这个决定操作', 400);
       if (decision.state !== 'pending') fail('already_decided', '这条确认已经处理');
+      if (decision.kind === 'acp_permission') {
+        if (command.grantDuration && command.grantDuration !== 'once') fail('invalid_grant', '助手权限只适用于当前一轮', 400);
+        const live = this.acpPending.get(decisionId);
+        if (!live || live.signal.aborted || live.threadId !== thread.id || live.runId !== decision.runId || !live.assertActive()) {
+          fail('inactive_decision', '原助手请求已经结束');
+        }
+        if (!decision.choices.some(option => option.key === command.choice)) fail('bad_request', '请选择本次请求提供的选项', 400);
+        decision.state = 'decided'; decision.version++;
+        decision.decision = { choice: command.choice, decidedAt: now(), basis: 'owner' };
+        this.store.event(thread, 'decision', '已记录当前 ACP 请求的选择', { runId: decision.runId, decisionId });
+        return this.store.put('thread', thread);
+      }
       if (decision.kind === 'provider_approval') {
         if (command.grantDuration && command.grantDuration !== 'once') fail('invalid_grant', '原服务选项不能授予本机持续权限', 400);
         if (!this.options.provider) fail('provider_unavailable', '原服务审批暂不可用');
@@ -109,6 +168,11 @@ export class Decisions {
       this.store.event(thread, 'decision', thread.summary, { runId: run.id, decisionId });
       this.store.refreshThread(thread); thread.updatedAt = now(); return this.store.put('thread', thread);
     });
+    const liveChoice = this.acpPending.get(decisionId);
+    if (liveChoice) {
+      const accepted = result.decisions.find(item => item.id === decisionId);
+      if (accepted?.state === 'decided') liveChoice.finish(accepted.decision.choice);
+    }
     this.options.notify?.({ threadId: result.id }); this.options.kick?.();
     return decisionThread(this.store, result, this.clock);
   }
@@ -142,7 +206,7 @@ export class Decisions {
     return this.store.transaction(() => {
       const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId);
       if (this.store.get('decision_attempt', runId) || ['sending','delivered','unknown'].includes(run?.deliveryState)) fail('unknown_execution', '已经派发或结果不明的操作不能再次提交');
-      const decision = thread.decisions.find(item => item.runId === runId && !['provider_approval', 'chat_action'].includes(item.kind));
+      const decision = thread.decisions.find(item => item.runId === runId && !localOnlyDecision(item));
       if (!decision || decision.state !== 'decided' || decision.decision?.choice !== 'approve') fail('not_approved', '没有这次操作的有效授权');
       const grant = decision.grantId ? this.store.require('decision_grant', decision.grantId) : null;
       if (grant?.state === 'revoked') fail('grant_revoked', '这项持续授权已经撤销');
@@ -169,7 +233,7 @@ export class Decisions {
   }
 
   observe(thread, run) {
-    const decision = thread.decisions.find(item => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind) && item.state === 'decided');
+    const decision = thread.decisions.find(item => item.runId === run.id && !localOnlyDecision(item) && item.state === 'decided');
     if (!decision) return;
     for (const field of ['deliveryState','actionState','verificationState']) if (run[field] !== undefined) decision[field] = run[field];
     decision.verificationScope = run.externalVerification?.scope || run.verification?.scope || null;

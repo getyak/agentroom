@@ -61,9 +61,17 @@ async (page, until) => {
   await testId("personal-connection-name").fill("合成远端助手");
   await testId("personal-connection-url").fill("http://127.0.0.1:18746");
   await testId("personal-connection-save").click();
-  await page.waitForFunction(
-    () => !document.querySelector("[data-testid=personal-connection-save]"),
+  await testId("personal-integrations-error").waitFor();
+  verify(
+    await testId("personal-connection-url").inputValue() === "http://127.0.0.1:18746",
+    "a raw connection cannot replace an existing Agent Card binding",
   );
+  await testId("personal-connection-cancel").click();
+  await testId("personal-add-a2a").click();
+  await testId("personal-connection-name").fill("合成远端助手");
+  await testId("personal-connection-url").fill("http://127.0.0.1:18746");
+  await testId("personal-connection-save").click();
+  await testId("personal-connection-save").waitFor({ state: "hidden" });
   await testId("personal-modal-close").click();
   const bootstrap = await (
     await page.request.get(`${base}/api/bootstrap`)
@@ -72,8 +80,8 @@ async (page, until) => {
     (item) => item.url === "http://127.0.0.1:18746/",
   );
   verify(
-    Boolean(connection),
-    "connection address is saved through the interface",
+    Boolean(connection) && bootstrap.connections.filter(item => item.url === connection.url).length === 1,
+    "the typed A2A entry reuses the existing Agent Card connection",
   );
   const before = await (
     await page.request.get("http://127.0.0.1:18746/state")

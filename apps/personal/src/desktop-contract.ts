@@ -1,6 +1,7 @@
 // Pure types shared by the bundled renderer and its narrow Electron preload.
 // Credentials, filesystem APIs and arbitrary network destinations are not exposed.
 import type { MatrixBridge } from "./matrix-contract";
+import type { FriendShareTarget } from "./friend-share-links";
 
 export type DesktopCommand = "new" | "search" | "settings";
 export type DesktopMethod = "GET" | "POST" | "DELETE";
@@ -43,6 +44,7 @@ export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
     body?: unknown;
   }): Promise<{ status: number; body: unknown }>;
   onChanged(listener: () => void): () => void;
+  onFriendShare?(listener: (target: FriendShareTarget) => void): () => void;
   onCommand(listener: (command: DesktopCommand) => void): () => void;
   saveArtifact(id: string): Promise<{
     cancelled: boolean;

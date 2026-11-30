@@ -1,3 +1,5 @@
+import { ownedACPProcessGroupAlive } from './acp-client.mjs';
+import { ownedACPChildrenAlive } from './acp-runtime.mjs';
 import { ConversationSessions } from './conversation-sessions.mjs';
 import { createPiSession, validatePiSession, inspectPiTurn } from './conversation-pi.mjs';
 import { CODEX_CONVERSATION_INPUT_LIMIT, inspectCodexReceipt, validCodexHistory } from './conversation-codex.mjs';
@@ -6,12 +8,14 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
+import { APIError, digest, id, now } from './store.mjs';
+import { a2aSendTarget, callStandardA2A } from './a2a-transport.mjs';
 import { Decisions, canonical, connectionBinding } from './decisions.mjs';
 import { executeLocalAgent, conversationCodexCapability, conversationPiCapability } from './local-agents.mjs';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { guestCodexSession } from './play-executor.mjs';
 import { MCP_AGENT_TOOLS } from './mcp-access.mjs';
+import { callMCPTool, discoverMCP } from './mcp-sdk.mjs';
 import { nativeSource } from './native-services.mjs';
 import { parseGoalDecision } from './agent-scheduler.mjs';
 import { agentWorkspaceContext } from './agent-workspaces.mjs';
@@ -159,7 +163,13 @@ async function executeCodex(store, thread, run, options, signal, customPrompt, o
       ...(run.sharedGroup || run.projectSnapshot ? { isolateUserContext: true } : {}),
       deps: isolated?.deps || deps,
     }).then(result => {
-      if (signal.aborted) throw signal.reason || new Error('Cancelled');
+      if (signal.aborted) {
+        if (conversationSession?.session.adapter.id === 'acp' && result.conversationReceipt) {
+          conversationSession.onResult(result.conversationReceipt);
+          throw new APIError(409, 'acp_result_needs_review', '助手在取消前返回结果，已保留原回执供核查。');
+        }
+        throw signal.reason || new Error('Cancelled');
+      }
       store.updateThread(thread.id, item => {
         const selected = item.runs.find(entry => entry.id === run.id);
         if (selected) {
@@ -220,13 +230,12 @@ async function executeCodex(store, thread, run, options, signal, customPrompt, o
   });
 }
 
-export async function rpc(connection, method, params, signal, requestId = id('rpc'), captureHeaders, vault, exactParams = false) {
+export async function rpc(connection, method, params, signal, requestId = id('rpc'), captureHeaders, vault) {
   if (connection.credentialRef && !vault) throw new APIError(503, 'credential_transport_unavailable', '连接需要本机凭据库，未发送匿名替代请求');
   const timeout = AbortSignal.timeout(15_000);
   const combined = signal ? AbortSignal.any([signal, timeout]) : timeout;
   const authorization = vault ? vault.authorization(connection) : {};
   const wireParams = vault ? vault.redact(params) : params;
-  if (exactParams && !isDeepStrictEqual(wireParams, params)) throw new APIError(409, 'effect_changed', '凭据过滤将改变已批准的参数，本次未发送');
   const response = await fetch(connection.url, { method: 'POST', redirect: 'error', signal: combined,
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream',
       ...authorization,
@@ -275,61 +284,7 @@ export async function rpc(connection, method, params, signal, requestId = id('rp
   return vault ? vault.redact(envelope.result) : envelope.result;
 }
 
-export async function initializeMCP(store, connection, signal, persist = true) {
-  if (connection.protocolVersion && connection.initializedAt) return connection;
-  let sessionId = null;
-  const initialized = await rpc(connection, 'initialize', {
-    protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'agentstudio-personal', version: '0.1.0' },
-  }, signal, id('mcp_init'), (headers) => {
-    sessionId = headers.get('mcp-session-id');
-    if (sessionId && store.vault.redactString(sessionId) !== sessionId) throw new APIError(502, 'credential_echo_in_session', '服务会话标识回显了凭据，已拒绝保存');
-  }, store.vault);
-  if (!['2025-03-26', '2025-06-18', '2025-11-25'].includes(initialized?.protocolVersion)) {
-    throw new APIError(502, 'unsupported_mcp_version', '此版本的 MCP 工具发现仅支持 2025-03-26 至 2025-11-25 握手协议');
-  }
-  const configured = { ...connection, protocolVersion: initialized.protocolVersion, sessionId, initializedAt: now() };
-  const acknowledgment = await fetch(connection.url, {
-    method: 'POST', redirect: 'error', signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15_000)]) : AbortSignal.timeout(15_000),
-    headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', 'MCP-Protocol-Version': initialized.protocolVersion,
-      ...store.vault.authorization(connection),
-      ...(sessionId ? { 'Mcp-Session-Id': sessionId } : {}) },
-    body: JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }),
-  });
-  if (acknowledgment.status !== 202 && acknowledgment.status !== 204) throw new APIError(502, 'mcp_initialize_failed', 'MCP 初始化通知未被接受');
-  if (persist) {
-    const current = store.get('connection', connection.id);
-    if (!current || canonical(connectionIdentity(current)) !== canonical(connectionIdentity(connection))) throw new APIError(409, 'approval_identity_changed', '握手期间连接已移除或更换凭据，未恢复旧连接');
-    store.put('connection', configured);
-  }
-  return configured;
-}
-
-export async function discoverMCP(store, connection, signal, onDiscovered) {
-  let configured = await initializeMCP(store, connection, signal), result;
-  try { result = await rpc(configured, 'tools/list', {}, signal, id('mcp_list'), undefined, store.vault); }
-  catch (error) {
-    if (error.upstreamStatus !== 404 || !configured.sessionId) throw error;
-    // Only discovery is replayed: tools/call never enters this recovery path.
-    configured = await initializeMCP(store, { ...configured, initializedAt: null, sessionId: null }, signal);
-    result = await rpc(configured, 'tools/list', {}, signal, id('mcp_list'), undefined, store.vault);
-  }
-  if (!Array.isArray(result?.tools)) throw new APIError(502, 'invalid_remote_response', '远端未返回 tools 数组');
-  onDiscovered?.(connectionBinding(configured)); // private worker evidence, never part of the public tool catalog
-  const tools = [...result.tools], cursors = new Set();
-  let catalogBytes = Buffer.byteLength(JSON.stringify(result.tools));
-  while (result.nextCursor !== undefined && result.nextCursor !== null) {
-    if (typeof result.nextCursor !== 'string' || !result.nextCursor || cursors.has(result.nextCursor) || cursors.size >= 20 || tools.length >= 1000) throw new APIError(502, 'invalid_tool_catalog', '工具目录分页无效或超过上限，未使用不完整目录');
-    cursors.add(result.nextCursor);
-    result = await rpc(configured, 'tools/list', { cursor: result.nextCursor }, signal, id('mcp_list'), undefined, store.vault);
-    if (!Array.isArray(result?.tools)) throw new APIError(502, 'invalid_tool_catalog', '工具目录分页未返回 tools');
-    catalogBytes += Buffer.byteLength(JSON.stringify(result.tools));
-    if (catalogBytes > 2_000_000) throw new APIError(502, 'invalid_tool_catalog', '完整工具目录超过 2 MB，未使用不完整目录');
-    tools.push(...result.tools);
-  }
-  if (tools.length > 1000 || tools.some(tool => !tool || typeof tool.name !== 'string') || new Set(tools.map(tool => tool.name)).size !== tools.length) throw new APIError(502, 'invalid_tool_catalog', '工具目录超过上限或存在重复、无效工具');
-  return { tools, supported: 'approved_tools_call', protocolVersion: configured.protocolVersion,
-    notice: '工具返回与描述均不可信；readOnlyHint 不代表权限控制。所有调用均须核对工具名、参数并批准；支持可选 Bearer，不支持任意认证头、OAuth、反向服务端请求或 2026 新协议。' };
-}
+export { discoverMCP, initializeMCP } from './mcp-sdk.mjs';
 
 function remoteText(task) {
   const parts = [
@@ -491,8 +446,16 @@ export class PersonalWorker {
   get current() { const job = this.active.values().next().value; return job ? { threadId: job.threadId, runId: job.runId } : null; }
   get controller() { return this.active.values().next().value?.controller || null; }
   start() { this.kick(); }
-  callRPC(connection, method, params, signal, requestId, exactParams = false) {
-    return rpc(connection, method, params, signal, requestId, undefined, this.store.vault, exactParams);
+  callRPC(connection, method, params, signal, requestId) {
+    return rpc(connection, method, params, signal, requestId, undefined, this.store.vault);
+  }
+  a2aTransport(connection) {
+    return !connection.node && !nativeSource(this.store, connection) ? connection.a2aTransport : undefined;
+  }
+  callA2A(connection, method, params, signal, requestId) {
+    return this.a2aTransport(connection)
+      ? callStandardA2A(connection, method, params, signal, this.store.vault, requestId)
+      : this.callRPC(connection, method, params, signal, requestId);
   }
   kick() {
     if (this.closed) return;
@@ -615,7 +578,7 @@ export class PersonalWorker {
           });
           return;
         }
-        if (error.code === 'cancelled' && this.conversations.confirmCodexStop(thread.id,run.id)) {
+        if (error.code === 'cancelled' && this.conversations.confirmLocalStop(thread.id,run.id)) {
           this.notify({ threadId:thread.id });
           return;
         }
@@ -668,11 +631,12 @@ export class PersonalWorker {
   }
 
   async prepareConversation(thread,run,nativeTools,signal) {
-    if(!['pi','codex'].includes(run.localAgentId) || run.mode!=='codex' || !run.contactSnapshot || thread.purpose || run.agentSchedule || run.workspaceTrigger || run.sharedGroup || run.projectSnapshot || run.collaboration || this.options.codexArgs)return null;
+    const isACP = thread.kind === 'direct' && run.executionSnapshot?.runtime?.protocol === 'acp';
+    if((!isACP && !['pi','codex'].includes(run.localAgentId)) || run.mode!=='codex' || !run.contactSnapshot || thread.purpose || run.agentSchedule || run.workspaceTrigger || run.sharedGroup || run.projectSnapshot || run.collaboration || this.options.codexArgs)return null;
     const isCodex=run.localAgentId==='codex';
     const override=isCodex ? this.options.conversationCodexCapability : this.options.conversationPiCapability;
     if(this.options.executeLocalAgent && !override){if(this.store.get('conversation_input',run.id))throw new APIError(409,'conversation_capability_changed','原会话适配器已改变，本次输入没有派发');return null;}
-    const adapter=await (override || (isCodex ? conversationCodexCapability : conversationPiCapability))({deps:this.options.localAgentDeps || {},executionSnapshot:run.executionSnapshot,signal});
+    const adapter=isACP ? {id:'acp',version:1} : await (override || (isCodex ? conversationCodexCapability : conversationPiCapability))({deps:this.options.localAgentDeps || {},executionSnapshot:run.executionSnapshot,signal});
     if(!adapter){if(this.store.get('conversation_input',run.id))throw new APIError(409,'conversation_capability_changed','原会话适配器能力已改变，本次输入没有派发');return null;}
     const context=threadContext(this.store,thread,run,this.options.creationService);
     const binding=this.store.get('conversation_binding',digest(`${thread.id}\n${run.contactId}`));
@@ -680,10 +644,18 @@ export class PersonalWorker {
     let fileValid=true;
     if(previous?.receipt && previous.state==='ready') {
       if(previous.adapter.id==='codex')fileValid=await validCodexHistory(previous);
+      else if (previous.adapter.id==='acp') fileValid = previous.receipt.resumable === true;
       else try{const checked=await validatePiSession(previous,previous.receipt);fileValid=checked.receipt.bytes===previous.receipt.bytes;}catch{fileValid=false;}
     }
     let prepared, prompt;
     const alreadyPrepared = this.store.get('conversation_input',run.id);
+    const preparedSession = isACP && alreadyPrepared ? this.store.require('conversation_session', alreadyPrepared.sessionId) : null;
+    if (preparedSession && (await ownedACPChildrenAlive(preparedSession.directory)
+      || (await Promise.all((alreadyPrepared.acpProcessIds || []).map(ownedACPProcessGroupAlive))).some(Boolean))) {
+      const error = new APIError(409, 'stop_unconfirmed', '原 ACP 进程尚未确认停止');
+      error.stopUnconfirmed = true;
+      throw error;
+    }
     try {
       prepared=this.store.transaction(()=>{
         const candidate=this.conversations.prepare({thread,run,context,adapter,canRead:session=>fileValid && this.canReadConversation(thread,run,session)});
@@ -696,25 +668,51 @@ export class PersonalWorker {
       throw error;
     }
     let {session,manifest}=prepared;
-    if(!isCodex && !session.receipt){session={...session,receipt:await createPiSession(session)};this.store.put('conversation_session',session);}
+    if(!isCodex && !isACP && !session.receipt){session={...session,receipt:await createPiSession(session)};this.store.put('conversation_session',session);}
     // Retained tool results remain source dependencies even when there was no visible reply.
     this.store.updateThread(thread.id,item=>{const selected=item.runs.find(r=>r.id===run.id);for(const key of ['artifactReads','chatToolReads'])selected[key]=[...new Map([...(selected[key] || []),...(session[key] || [])].map(read=>[canonical(read),read])).values()];});
     manifest=this.conversations.bindPrompt(run.id,prompt);
+    const activeACP = () => {
+      const contact = this.store.get('contact', run.contactId);
+      return Boolean(contact?.binding?.type === 'local' && contact.binding.localAgentId === run.localAgentId
+        && contact.version === run.contactSnapshot.version && this.assertPublishable(thread.id, run.id));
+    };
     return {prompt,session,manifest,
+      ...(isACP ? {
+        redact: value => this.store.vault.redactString(value),
+        redactRecord: value => this.store.vault.redact(value),
+        assertActive: () => { if (!activeACP()) throw new APIError(409, 'acp_scope_changed', '原助手身份或对话范围已改变'); },
+        requestPermission: (request, permissionSignal) => this.decisions.requestACP(thread.id, run.id, request, permissionSignal, activeACP),
+      } : {}),
       beforeDispatch:selection=>{if(!this.assertPublishable(thread.id,run.id))throw new APIError(409,'conversation_inactive','原会话已停止，本次输入没有派发');this.store.transaction(()=>{const current=this.store.require('conversation_input',run.id);this.store.put('conversation_input',{...current,selection});this.conversations.markSending(run.id);});manifest.selection=selection;},
-      onProcess:({pid})=>{const current=this.store.require('conversation_input',run.id);this.store.put('conversation_input',{...current,processId:pid});},
+      onProcess:({pid})=>{
+        const current=this.store.require('conversation_input',run.id);
+        this.store.put('conversation_input', { ...current, processId:pid,
+          ...(isACP ? { acpProcessIds: [...new Set([...(current.acpProcessIds || []), pid])] } : {}) });
+      },
       onResult:receipt=>this.conversations.recordResult(run.id,receipt)};
   }
 
   async recoverConversation(thread,run) {
     const manifest=this.store.require('conversation_input',run.id),session=this.store.require('conversation_session',manifest.sessionId);
     if(run.stopUnconfirmed || run.cancelPending)throw new APIError(409,'conversation_stop_unconfirmed','原会话进程停止尚未确认，不能发布或重新发送');
-    if(manifest.processId){let alive=true;try{process.kill(manifest.processId,0);}catch(error){alive=error.code!=='ESRCH';}if(alive)throw new APIError(409,'conversation_process_active','原会话进程仍在运行或尚不能确认停止，暂未发布');}
+    if (session.adapter.id === 'acp' && (await ownedACPChildrenAlive(session.directory)
+      || (await Promise.all((manifest.acpProcessIds || []).map(ownedACPProcessGroupAlive))).some(Boolean))) {
+      throw new APIError(409, 'conversation_process_active', '原 ACP 进程尚未结束，暂未发布');
+    }
+    if(manifest.processId && session.adapter.id!=='acp'){let alive=true;try{process.kill(manifest.processId,0);}catch(error){alive=error.code!=='ESRCH';}if(alive)throw new APIError(409,'conversation_process_active','原会话进程仍在运行或尚不能确认停止，暂未发布');}
     const result=session.adapter.id==='codex' ? await inspectCodexReceipt(session,manifest)
-      : await inspectPiTurn(session,manifest,session.receipt,{maxOutputBytes:this.options.localAgentDeps?.maxOutputBytes});
+      : session.adapter.id==='acp' ? this.recoverACP(manifest)
+        : await inspectPiTurn(session,manifest,session.receipt,{maxOutputBytes:this.options.localAgentDeps?.maxOutputBytes});
     if(result.state!=='completed')throw new APIError(409,'conversation_reconcile_required','原会话结果尚未确认，已保留原输入，没有重新发送');
     this.conversations.recordResult(run.id,result.receipt);
     return result.markdown;
+  }
+
+  recoverACP(input) {
+    const receipt = input.receipt;
+    if (!receipt?.body || receipt.agentSessionId !== input.selection?.agentSessionId || digest(receipt.body) !== receipt.sha256) return { state:'unknown' };
+    return { state:'completed', receipt, markdown:receipt.body };
   }
 
   async execute(threadId, runId, signal) {
@@ -912,9 +910,10 @@ export class PersonalWorker {
     const decision = thread.decisions.find((item) => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind));
     const chatMessage = Boolean(run.contactSnapshot && this.store.get('message_identity', run.id));
     if (!decision && !chatMessage) {
+      const target = a2aSendTarget(connection, this.a2aTransport(connection));
       this.decisions.request(thread.id, run.id, { operationType: 'a2a', title: `发送给 ${connection.name}`,
           summary: '远端代理可能执行操作。批准只代表同意这次明确提交，执行与验收另行记录。',
-          preview: JSON.stringify({ endpoint: connection.url, identity: publicIdentity(connection), method: 'message/send', content }, null, 2),
+          preview: JSON.stringify({ ...target, identity: publicIdentity(connection), content }, null, 2),
           payload: content });
       return;
     }
@@ -945,7 +944,7 @@ export class PersonalWorker {
       });
       let recoveredReceipt = false;
       try {
-        result = await this.callRPC(connection, 'message/send', { message: { kind: 'message', role: 'user', messageId: dispatchMessageId,
+        result = await this.callA2A(connection, 'message/send', { message: { kind: 'message', role: 'user', messageId: dispatchMessageId,
           parts: [{ kind: 'text', text: JSON.stringify(decision ? decision.payload : content) }] }, configuration: { blocking: false } }, signal, dispatchMessageId);
       } catch (error) {
         if (!desktopPeer || signal.aborted || !transientDeviceTransport(error)) throw error;
@@ -1013,7 +1012,7 @@ export class PersonalWorker {
   }
 
   async readRemoteTask(threadId, runId, connection, taskId, signal, { desktopPeer, lostReceipt, deadline = Infinity }) {
-    const read = async signal => validatedA2ATask(await this.callRPC(connection, 'tasks/get', { id: taskId }, signal), taskId);
+    const read = async signal => validatedA2ATask(await this.callA2A(connection, 'tasks/get', { id: taskId }, signal), taskId);
     if (!desktopPeer) return read(signal);
     const reconnectUntil = Math.min(deadline, Date.now() + (this.options.remoteReconnectMs ?? 45_000));
     const readSignal = AbortSignal.any([signal, AbortSignal.timeout(Math.max(1, reconnectUntil - Date.now()))]);
@@ -1118,8 +1117,15 @@ export class PersonalWorker {
     if (thread.purpose === 'device_request') this.options.assertDeviceRun(thread, run);
     if (thread.sharedAgent) await this.options.revalidateSharedAgentRun?.(thread, run);
     if (signal.aborted) return;
-    const call = this.decisions.executor.claim(thread.id, run.id, schemaFingerprint, catalogBinding).payload;
-    const result = await this.callRPC(connection, 'tools/call', { name: call.toolName, arguments: call.arguments }, signal, run.id, decision.exactOnly === true);
+    const assertAccess = () => {
+      const current = this.store.require('thread', thread.id), selected = current.runs.find(item => item.id === run.id);
+      if (current.sharedAgent || current.purpose === 'device_request') this.options.assertDeviceRun(current, selected);
+      this.options.mcpAccess?.assertRequest(current, selected);
+    };
+    const claim = () => this.decisions.executor.claim(thread.id, run.id, schemaFingerprint, catalogBinding).payload;
+    const call = decision.exactOnly ? decision.payload : claim();
+    const result = await callMCPTool(this.store, connection, { name: call.toolName, arguments: call.arguments }, signal, run.id, assertAccess,
+      decision.exactOnly ? claim : undefined);
     if (signal.aborted) return;
     this.change(thread.id, run.id, (_item, selected) => {
       selected.remoteReceipt = { receivedAt: now(), protocol: 'mcp', requestId: run.id, toolName: call.toolName,
@@ -1136,22 +1142,16 @@ export class PersonalWorker {
     }
     let externalVerified = false;
     if (call.verification) {
-      let fresh = this.store.require('thread', thread.id);
+      const fresh = this.store.require('thread', thread.id);
+      let readback;
       try {
-        if (fresh.sharedAgent) {
-          await this.options.revalidateSharedAgentRun?.(fresh, fresh.runs.find(item => item.id === run.id));
-          fresh = this.store.require('thread', thread.id);
-          this.options.assertDeviceRun(fresh, fresh.runs.find(item => item.id === run.id));
-          const current = this.store.get('connection', connection.id);
-          if (!current || !isDeepStrictEqual(connectionBinding(current), connectionBinding(connection))) {
-            throw new APIError(403, 'mcp_access_changed', '工具连接在读回前已改变');
-          }
-        }
-        this.options.mcpAccess?.assertRequest(fresh, fresh.runs.find(item => item.id === run.id));
-      }
-      catch (error) {
+        if (fresh.sharedAgent) await this.options.revalidateSharedAgentRun?.(fresh, fresh.runs.find(item => item.id === run.id));
+        if (signal.aborted) return;
+        this.change(thread.id, run.id, (_item, selected) => { selected.phase = 'readback'; selected.verificationState = 'running'; });
+        readback = await callMCPTool(this.store, connection, { name: call.verification.toolName, arguments: call.verification.arguments }, signal, `${run.id}_readback`, assertAccess);
+      } catch (error) {
         if (error.code !== 'mcp_access_changed') throw error;
-        const note = '已收到工具回执。Agent 权限或对话范围已改变，未发送后续读回。';
+        const note = '已收到工具回执。连接、Agent 权限或对话范围已改变，未发送后续读回。';
         this.change(thread.id, run.id, (item, selected) => {
           selected.status = 'blocked'; selected.phase = 'readback_blocked'; selected.verificationState = 'not_provided';
           selected.error = note; selected.finishedAt = now();
@@ -1160,9 +1160,6 @@ export class PersonalWorker {
         });
         return;
       }
-      if (signal.aborted) return;
-      this.change(thread.id, run.id, (_item, selected) => { selected.phase = 'readback'; selected.verificationState = 'running'; });
-      const readback = await this.callRPC(connection, 'tools/call', { name: call.verification.toolName, arguments: call.verification.arguments }, signal, `${run.id}_readback`);
       if (signal.aborted) return;
       if (!readback || typeof readback !== 'object' || !Array.isArray(readback.content)) throw new APIError(502, 'invalid_readback_result', 'MCP 读回不是有效 CallToolResult，未完成验收');
       let expectedMatch = null;

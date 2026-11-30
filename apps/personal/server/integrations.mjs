@@ -1,4 +1,5 @@
 import { publicAgentInfo } from './agent-info.mjs';
+import { readA2AJSON, selectA2AInterface } from './a2a-transport.mjs';
 import { APIError } from './store.mjs';
 
 // Fixed first-party documented endpoints; adding one performs discovery only.
@@ -23,52 +24,49 @@ function safeName(value) {
   return typeof value === 'string' ? value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 100) : '';
 }
 
-async function boundedJSON(response, signal) {
-  if (!response.ok || !/\bjson\b/i.test(response.headers.get('content-type') || '')) return null;
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  let size = 0; const chunks = [];
-  try {
-    while (true) {
-      if (signal.aborted) return null;
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > 128_000) return null;
-      chunks.push(value);
+function assertNoRoutingCredential(token, ...values) {
+  if (!token) return;
+  for (const value of values) {
+    let decoded = value;
+    try { decoded = decodeURIComponent(value); } catch { /* Check the raw value below. */ }
+    if (value.includes(token) || decoded.includes(token)) {
+      throw new APIError(400, 'invalid_connection_url', 'A2A 的地址和租户标识不能包含连接令牌');
     }
-    return JSON.parse(Buffer.concat(chunks).toString('utf8'));
-  } catch { return null; }
-  finally { await reader.cancel().catch(() => {}); }
+  }
 }
 
 /** Agent cards are metadata, never identity proof or permission to cross origins. */
 export async function inspectAgentCard(value, { token, fetch: fetcher = fetch, timeoutMs = 1800 } = {}) {
   const input = new URL(integrationURL(value));
+  assertNoRoutingCredential(token, input.href);
   if (/\/(mcp|sse)\/?$/.test(input.pathname)) return null;
   const paths = input.pathname.endsWith('.json') ? [input.href] : [
     new URL('/.well-known/agent-card.json', input).href,
     new URL('/.well-known/agent.json', input).href,
   ];
   for (const path of paths) {
-    const signal = AbortSignal.timeout(timeoutMs);
+    let card;
     try {
-      const response = await fetcher(path, { redirect: 'error', signal,
-        headers: { Accept: 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
-      const card = await boundedJSON(response, signal);
-      if (!card || typeof card !== 'object' || !safeName(card.name)) continue;
-      const interfaces = Array.isArray(card.supportedInterfaces) ? card.supportedInterfaces : [];
-      const advertised = interfaces.find(item => ['JSONRPC', 'JSON-RPC', 'jsonrpc'].includes(item?.transport))?.url || card.url;
-      if (typeof advertised !== 'string') continue;
-      const endpoint = new URL(advertised, input);
-      if (endpoint.origin !== input.origin) throw new APIError(400, 'cross_origin_agent_card', '服务提供了另一个网站的地址。请向服务方核对后，直接粘贴那个连接地址');
-      return { type: 'a2a', name: safeName(card.name), url: integrationURL(endpoint.href),
-        agentInfo: publicAgentInfo(card.agentInfo, { checkedAt: new Date().toISOString() }),
-        discovery: { kind: 'agent_card', checkedAt: new Date().toISOString(), identityVerified: false } };
-    } catch (error) {
-      if (error instanceof APIError) throw error;
-      // Absence or a bounded read failure can still be a valid MCP endpoint.
-    }
+      const response = await fetcher(path, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+        headers: { Accept: 'application/json', 'A2A-Version': '1.0', ...(token ? { Authorization: `Bearer ${token}` } : {}) } });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        continue;
+      }
+      card = await readA2AJSON(response, 128_000);
+    } catch { continue; } // Absence or a bounded read failure can still be a valid MCP endpoint.
+    if (!card || typeof card !== 'object' || !safeName(card.name) ||
+        (typeof card.url !== 'string' && !Array.isArray(card.supportedInterfaces))) continue;
+    const { url, ...a2aTransport } = selectA2AInterface(card);
+    let endpoint;
+    try { endpoint = new URL(url, input); }
+    catch { throw new APIError(400, 'invalid_connection_url', '服务提供了无效的 A2A 接口地址'); }
+    if (endpoint.origin !== input.origin) throw new APIError(400, 'cross_origin_agent_card', '服务提供了另一个网站的地址。请向服务方核对后，直接粘贴那个连接地址');
+    assertNoRoutingCredential(token, endpoint.href, a2aTransport.tenant);
+    const checkedAt = new Date().toISOString();
+    return { type: 'a2a', name: safeName(card.name), url: integrationURL(endpoint.href), a2aTransport,
+      agentInfo: publicAgentInfo(card.agentInfo, { checkedAt }),
+      discovery: { kind: 'agent_card', checkedAt, identityVerified: false } };
   }
   return null;
 }

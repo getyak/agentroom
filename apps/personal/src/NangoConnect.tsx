@@ -100,11 +100,11 @@ export function NangoConnect({ onConnected, refreshToken }: { onConnected: () =>
       {recoveryNotice && <p role="status" data-testid="personal-nango-recovery-notice">{recoveryNotice}</p>}
       {recoveryCleanupPending && <p role="status" data-testid="personal-nango-recovery-cleanup-pending">恢复记录已清理，但本机凭据清理尚未完成，请稍后重新核对。</p>}
     </div>}
-    <button type="button" className="text-button integration-own-toggle" data-testid="personal-nango-toggle" aria-expanded={open} disabled={busy} onClick={() => { setOpen(!open); setError(""); }}><Plus size={15} />连接 Nango</button>
+    <button type="button" className="text-button integration-own-toggle" data-testid="personal-nango-toggle" aria-expanded={open} disabled={busy} onClick={() => { setOpen(!open); setError(""); }}><Plus size={15} aria-hidden="true" />连接 OAuth 工具（Nango）</button>
     {open && <form className="integration-url-form nango-form" data-testid="personal-nango-form" onSubmit={event => { event.preventDefault(); void connect(); }}>
       <p className="field-help">只允许明确指定的一个 Nango 连接。会话有效期 1 小时，过期后需要手动续期。</p>
       <label>Nango API 地址
-        <input type="url" required maxLength={2000} data-testid="personal-nango-base-url" disabled={busy} value={baseUrl} onChange={event => setBaseUrl(event.target.value)} />
+        <input type="url" autoFocus required maxLength={2000} data-testid="personal-nango-base-url" disabled={busy} value={baseUrl} onChange={event => setBaseUrl(event.target.value)} />
       </label>
       <label>API key
         <input type="password" autoComplete="new-password" spellCheck={false} required maxLength={8000} data-testid="personal-nango-api-key" disabled={busy} value={apiKey} onChange={event => setApiKey(event.target.value)} />
@@ -122,7 +122,7 @@ export function NangoConnect({ onConnected, refreshToken }: { onConnected: () =>
           <textarea rows={3} maxLength={16000} data-testid="personal-nango-tools" disabled={busy} value={tools} onChange={event => setTools(event.target.value)} />
         </label>
       </details>
-      <p className="field-help">已有 Nango 会话 URL 和令牌也可通过“连接自己的服务”接入。</p>
+      <p className="field-help">已有 Nango 会话 URL 和令牌也可通过“添加 MCP 地址”接入。</p>
       <div className="form-actions">
         <button type="button" className="text-button" data-testid="personal-nango-cancel" disabled={busy} onClick={() => { setApiKey(""); pending.current = null; setOpen(false); setError(""); }}>取消</button>
         <button className="integration-button" data-testid="personal-nango-save" disabled={busy}>{busy ? "正在连接…" : "连接 Nango"}</button>

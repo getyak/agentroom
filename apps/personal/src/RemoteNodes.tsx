@@ -1,10 +1,10 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Plus, RefreshCw, Server, Trash2 } from "lucide-react";
 import { presenceText } from "./contact-presence";
 import { api, key } from "./api";
 import type { RemoteNode } from "./types";
 
-export function RemoteNodes({ nodes, onRefresh }: { nodes: RemoteNode[]; onRefresh: () => Promise<void> }) {
+export function RemoteNodes({ nodes, onRefresh, runFact }: { nodes: RemoteNode[]; onRefresh: () => Promise<void>; runFact: (connectionId: string) => ReactNode }) {
   const [open, setOpen] = useState(false), [url, setUrl] = useState(""), [token, setToken] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [notice, setNotice] = useState("");
   const [pasting, setPasting] = useState(false);
@@ -18,19 +18,19 @@ export function RemoteNodes({ nodes, onRefresh }: { nodes: RemoteNode[]; onRefre
   };
   const reset = () => { setOpen(false); setPasting(false); setToken(""); setUrl(""); requestId.current = key(); };
   return <section className="integration-section" aria-labelledby="connections-nodes-title" data-testid="personal-remote-nodes">
-    <div className="integration-section-heading"><h3 id="connections-nodes-title">其他设备</h3><button className="text-button" disabled={Boolean(busy)} data-testid="personal-node-add" onClick={() => setOpen(true)}><Plus size={14} />添加设备</button></div>
+    <div className="integration-section-heading"><h3 id="connections-nodes-title">其他设备</h3><button type="button" className="text-button" disabled={Boolean(busy)} aria-expanded={open} data-testid="personal-node-add" onClick={() => open ? reset() : setOpen(true)}><Plus size={14} aria-hidden="true" />使用设备邀请</button></div>
     <p className="integration-intro">把 Tailscale 中另一台 Mac 或服务器上的助手加入联系人，继续在这里私聊或邀请进群。</p>
     {nodes.map(node => <div key={node.id} data-testid="personal-node-row">
       <div className="integration-row"><div className="integration-symbol" aria-hidden="true"><Server size={19} /></div><div className="integration-copy"><strong>{node.name}</strong><p>{new URL(node.origin).host}</p>
         <p>{node.presence ? presenceText({ presence: node.presence }) : node.status === "reachable" ? "上次检查可连接" : "上次检查未连接"}{node.checkedAt && ` · ${new Date(node.checkedAt).toLocaleString("zh-CN")}`}</p></div>
         <div className="integration-actions"><button className="integration-button" data-testid="personal-node-check" disabled={Boolean(busy)} onClick={() => void perform(node.id, async () => { await api(`/nodes/${node.id}/check`, {}); setNotice("节点已响应。账号和额度以实际任务执行为准。"); })}><RefreshCw size={14} />{busy === node.id ? "检查中…" : "检查连接"}</button></div></div>
-      {node.agents.map(agent => <div className="integration-instance" key={agent.id}><div><strong>{agent.name}</strong><p>{agent.availability === "configured" ? "远端登录已配置" : agent.availability === "not_installed" ? "远端尚未安装" : agent.availability === "login_required" ? "需要在服务器登录" : agent.availability === "withdrawn" ? "节点已停用此助手，可移除原连接" : agent.availability === "unsupported" ? "暂时只能在来源设备聊天" : "远端状态待检查"}</p></div>
+      {node.agents.map(agent => <div className="integration-instance" key={agent.id}><div><strong>{agent.name}</strong><p>{agent.availability === "configured" ? "远端登录已配置" : agent.availability === "not_installed" ? "远端尚未安装" : agent.availability === "login_required" ? "需要在服务器登录" : agent.availability === "withdrawn" ? "节点已停用此助手，可移除原连接" : agent.availability === "unsupported" ? "暂时只能在来源设备聊天" : "远端状态待检查"}</p>{runFact(agent.connectionId)}</div>
         <button className="icon-button" aria-label={`移除 ${agent.name} · ${node.name}`} disabled={Boolean(busy)} data-testid="personal-node-agent-remove" onClick={() => void perform(agent.connectionId, async () => { await api(`/connections/${agent.connectionId}`, undefined, "DELETE"); })}><Trash2 size={16} /></button></div>)}
     </div>)}
     {open && <form className="connection-form" data-testid="personal-node-form" onSubmit={event => { event.preventDefault(); void perform("connect", async () => {
       await api("/nodes/connect", { url, token, clientId: requestId.current }); reset(); setNotice("设备已加入，助手已出现在联系人中。");
     }); }}>
-      <button type="button" className="text-button" disabled={Boolean(busy)} data-testid="personal-node-paste" onClick={() => setPasting(value => !value)}>粘贴连接信息</button>
+      <button type="button" autoFocus className="text-button" disabled={Boolean(busy)} data-testid="personal-node-paste" onClick={() => setPasting(value => !value)}>粘贴连接信息</button>
       {pasting && <label>粘贴从另一台 Mac 复制的连接信息<textarea autoFocus rows={3} data-testid="personal-node-invitation" autoComplete="off" spellCheck={false} maxLength={1200} onChange={event => {
         try { const value = JSON.parse(event.target.value); if (typeof value?.url !== "string" || typeof value?.token !== "string" || value.url.length > 300 || value.token.length > 512) throw new Error(); setUrl(value.url); setToken(value.token); requestId.current = key(); setPasting(false); setError(""); }
         catch { setError("请完整粘贴另一台 Mac 复制的连接信息。"); }

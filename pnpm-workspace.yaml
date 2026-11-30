@@ -6,3 +6,4 @@ minimumReleaseAgeExclude:
   - '@vitejs/plugin-react@6.2.1'
 allowBuilds:
   electron: true
+  'esbuild@0.28.2': true
