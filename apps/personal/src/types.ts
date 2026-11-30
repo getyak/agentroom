@@ -234,6 +234,7 @@ export type Approval = Decision & {
     matrix?: { roomId: string; requesterMxid: string } };
 };
 export type Bootstrap = {
+  friendsAccountReady?: boolean;
   workspace?: { onboardingCompleted: boolean; displayName: string; guide?: { contactId: string; threadId: string; agentId: LocalAgentId | null; providerName: string | null; reason: string; executionVerified: false } | null };
   threads: ThreadSummary[];
   connections: Connection[];

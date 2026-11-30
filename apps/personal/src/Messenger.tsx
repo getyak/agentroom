@@ -136,7 +136,7 @@ function Messenger() {
   const [shareAgentId, setShareAgentId] = useState<string>();
   const [shareCardId, setShareCardId] = useState<string>();
   const [visitorRequestId, setVisitorRequestId] = useState<string>();
-  const visitorApprovals = useVisitorApprovals();
+  const visitorApprovals = useVisitorApprovals(data?.friendsAccountReady === true);
   useEffect(() => desktop?.onFriendShare?.(target => {
     if (target.kind === "card") return;
     setFriendShare(current => ({ target, sequence: (current?.sequence ?? 0) + 1 }));

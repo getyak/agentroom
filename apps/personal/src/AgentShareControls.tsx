@@ -129,29 +129,31 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   </div>;
 }
 
-export function useVisitorApprovals() {
+export function useVisitorApprovals(enabled: boolean) {
   const [requests, setRequests] = useState<VisitorRequest[]>([]);
   const generation = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++generation.current;
+    if (!enabled) { setRequests([]); return; }
     try {
       const result = await action<{ requests: VisitorRequest[] }>("card-inbox");
-      if (version === generation.current) setRequests(result.requests);
+      if (version === generation.current) setRequests(Array.isArray(result?.requests) ? result.requests : []);
     } catch {
       if (version === generation.current) setRequests([]);
     }
-  }, []);
+  }, [enabled]);
 
   useEffect(() => {
     void refresh();
+    if (!enabled) return;
     // Keep the badge live in the standalone workspace, which has no desktop invalidation channel.
     const desktop = desktopBridge();
     const unsubscribe = desktop?.onChanged(event => { if (event?.agentCardInbox) void refresh(); });
     const timer = desktop ? undefined : window.setInterval(() => { if (!document.hidden) void refresh(); }, 8000);
     return () => { generation.current++; unsubscribe?.(); window.clearInterval(timer); };
-  }, [refresh]);
+  }, [enabled, refresh]);
 
-  return { requests, refresh };
+  return { requests: enabled ? requests : [], refresh };
 }
 
 export function VisitorApproval({ request, refresh }: { request: VisitorRequest; refresh: () => Promise<void> }) {
