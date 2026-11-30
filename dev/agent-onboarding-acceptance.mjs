@@ -36,7 +36,7 @@ try {
  cleanDesktopTestEnv(env);
  for(const k of ['ELECTRON_RUN_AS_NODE','ELECTRON_RENDERER_URL','AGENTSTUDIO_PERSONAL_DATA_DIR','PERSONAL_DATA_DIR'])delete env[k];
  if(!real)Object.assign(env,{CODEX_HOME:codexHome,AGENTSTUDIO_CODEX_BIN:cli,AGENTSTUDIO_CLAUDE_BIN:'/synthetic-missing-claude',AGENTSTUDIO_PI_BIN:'/synthetic-missing-pi'});
- if(native){app=await launchDesktopTest(_electron, {executablePath:desktop('electron'),args:[resolve('apps/desktop')],env,timeout:30000});page=await app.firstWindow();}
+ if(native){app=await launchDesktopTest(_electron, {executablePath:desktop('electron'),args:[resolve('apps/desktop')],env,timeout:30000});page=await app.firstWindow(); if(real) await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({width:1250,height:940}));}
  else{server=await createPersonalServer({dataDir:join(output,'data'),port:0,...(!real?{codexCommand:cli,localAgentDeps:{env,commands:{claude:'/synthetic-missing-claude',pi:'/synthetic-missing-pi'}}}:{}),staticDir:resolve('apps/personal/dist')});await server.listen();browser=await chromium.launch({headless:true,...(process.platform==='darwin'?{channel:'chrome'}:{})});page=await browser.newPage({viewport:{width:1200,height:850}});await page.goto(`http://127.0.0.1:${server.address().port}`);}
  page.on('pageerror',e=>errors.push(e.message));await expect(page.getByTestId('im-app')).toBeVisible();
  const contacts=await request('/contacts');expect(contacts.contacts.find(c=>c.id==='agent_codex').availability).toBe('ready');
@@ -66,14 +66,30 @@ try {
 
  await page.getByTestId('im-onboarding-goal').fill('这是合成验收，请基于合成发布讨论建议一个审查伙伴。不要推断不存在的历史习惯。');
  await page.getByTestId('im-onboarding-context').click();await expect(page.getByTestId('im-onboarding')).toContainText('合成发布讨论');
- if (real) await page.screenshot({path:join(output,'first-use-review.png')});
+ if (real) {
+   await page.getByTestId('im-model-options-toggle').click();
+   await page.screenshot({path:join(output,'first-use-review.png')});
+ }
  await page.getByTestId('im-onboarding-start').click();
+ if (real) {
+   await expect(page.getByTestId('im-onboarding-status')).toBeVisible();
+   await page.screenshot({path:join(output,'first-use-running.png')});
+ }
  await expect(page.getByTestId('im-role-suggestion').first()).toBeVisible({timeout:real?300000:20000});check('actual configured adapter passes challenge before grounded role suggestions appear');
  const prepared=(await request('/agent-onboarding')).jobs[0];
  expect(prepared.probe.status).toBe('passed');
  if (verifiedModel) expect(prepared.executionSnapshot.model).toBe(verifiedModel);
  await page.screenshot({path:join(output,'suggestions.png')});
  await page.reload();await page.getByTestId('im-nav-contacts').click();await page.getByTestId('im-onboarding-open').click();await expect(page.getByTestId('im-role-suggestion').first()).toBeVisible();check('reload recovers the durable suggestion and its evidence');
+ if (real) {
+   const evidence = page.getByTestId('im-onboarding-evidence').first();
+   await evidence.click();
+   await expect(page.getByTestId('im-role-suggestion').first()).toContainText('合成发布讨论');
+   await evidence.scrollIntoViewIfNeeded();
+   await page.screenshot({path:join(output,'suggestions-restored-evidence.png')});
+   await evidence.click();
+ }
+
  const before=(await request('/contacts')).contacts.length;await page.getByTestId('im-adopt-role').first().click();await expect(page.getByTestId('im-adopt-role').first()).toContainText('已添加');expect((await request('/contacts')).contacts.length).toBe(before+1);check('explicit adoption creates one model-bound contact without joining existing groups');
  const job=(await request('/agent-onboarding')).jobs[0];expect((await request(`/threads/${group.id}`)).memberIds).toEqual(group.memberIds);expect((await request('/bootstrap')).threads.some(t=>t.id===job.threadId)).toBe(false);
  await page.screenshot({path:join(output,'adopted.png')});

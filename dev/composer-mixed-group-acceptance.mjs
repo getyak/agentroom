@@ -157,6 +157,14 @@ try {
       assert(runs.every(run => run.messageId === message.id && run.executionSnapshot?.model === model));
       const replies = chat.messages.filter(item => item.role === 'assistant' && runs.some(run => run.id === item.runId));
       assert.equal(replies.length, expected.length);
+      if (!expected.length) {
+        const outgoing = page.getByTestId('im-message').filter({ hasText: text }).last();
+        await expect(outgoing).toContainText('未派发给 Agent');
+      }
+      if (runs.some(run => run.groupTask)) {
+        const task = runs.at(-1);
+        await expect(page.getByTestId(`im-response-${task.id}`).getByTestId('im-group-task-stage')).toContainText('接续前序结果');
+      }
       const latest = page.getByTestId('im-message').last();
       await latest.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(output, `group-routing-${label}.png`) });

@@ -121,6 +121,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Group motif / color | `im-group-motif-<room\|spark\|code\|compass\|leaf\|coffee>`, `im-group-color-<teal\|blue\|violet\|orange\|rose>` |
 | Conversation / contact information / create group | `im-main`, `im-chat-info`, `im-promote-group`, `im-back` |
 | Messages / content / actions / running state | `im-timeline`, `im-message` (`data-contact-id`), `im-message-content`, `im-message-actions`, `im-reply-message`, `im-run-status` |
+| Group task stage evidence | `im-group-task-stage` beside the attributed completed message |
 | Group task actions | `im-group-task-cancel`, `im-group-task-reconcile`, `im-group-task-details` inside `im-response-<runId>` |
 | Original quoted message / unavailable | `im-reply-quote`, `im-reply-quote-unavailable` |
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
@@ -460,7 +461,7 @@ Approval cards from connectors use the choice keys the connector sends:
 | Contacts / new-chat entry | `im-onboarding-open`, `im-new-onboarding` |
 | Preparation dialog | `im-onboarding`, `im-onboarding-agent`, `im-onboarding-goal` |
 | Source controls | `im-onboarding-context`, `im-onboarding-recent`, `im-onboarding-memories` |
-| Start/progress/cancel | `im-onboarding-start`, `im-onboarding-status`, `im-onboarding-cancel`, `im-onboarding-result` |
+| Start/progress/cancel | `im-onboarding-start`, `im-onboarding-status`, `im-onboarding-cancel`, `im-onboarding-result`, `im-onboarding-evidence` |
 | Suggestions/adoption | `im-role-suggestion`, `im-adopt-role` |
 
 The default member policy is `auto`; each available member reads independently and can answer in its own style with text, a message reaction or silence. Ordinary group queued/running runs have no promised reply bubble; the header reports aggregate activity and execution details retain error records. Completed silent/reaction runs create no chat bubble. Their reasons remain in execution details, and model failure is never displayed as a silence decision. Explicit member policies remain selectable through `im-policy-<contactId>`.

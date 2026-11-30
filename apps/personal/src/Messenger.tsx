@@ -2,7 +2,7 @@ import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { isComposerSendKey } from "./composer-emoji";
 import { groupAvatarMembers } from "./ContactAvatar";
 import { useConversationRead } from "./use-conversation-read";
-import { contactDescription, presenceText } from "./contact-presence";
+import { contactDescription, contactStatus, formatContactStatus } from "./contact-presence";
 import { directoryContacts, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
@@ -387,6 +387,7 @@ function Messenger() {
         anchor.tabIndex = -1;
         anchor.focus({ preventScroll: true });
         anchor.addEventListener("blur", () => delete anchor.dataset.notificationFocus, { once: true });
+        if (kind === "result") setNotificationNotice("已定位到这条回复。");
       } else setNotificationNotice("已打开这项提醒对应的会话。");
       setNotificationFocus(null);
       setNotificationRouting(false);
@@ -622,9 +623,18 @@ function Messenger() {
   const chatTitle = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
   const runningAgents = thread?.runs.filter(run => run.status === "running" || run.status === "verifying").length ?? 0;
   const hasQueuedAgents = thread?.runs.some(run => run.status === "queued");
-  const headerStatus = directContact ? presenceText(directContact) :
+  const directPresence = directContact ? contactStatus(directContact) : undefined;
+  const latestDirectRun = thread?.runs.at(-1);
+  const directReplySaved = latestDirectRun?.status === "completed" &&
+    thread?.messages.some(message => message.role === "assistant" && message.runId === latestDirectRun.id);
+  const continuedContext = latestDirectRun?.contextDispatch?.mode === "delta" && latestDirectRun.contextDispatch.receiptState === "completed";
+  const directStatus = directPresence && !runningAgents && !hasQueuedAgents && directReplySaved &&
+    (directPresence.kind === "working" || directPresence.kind === "configured")
+    ? continuedContext ? "已回复 · 沿用本会话上下文" : "本会话已回复"
+    : directPresence && formatContactStatus(directPresence);
+  const headerStatus = directStatus ?? (
     thread?.kind === "group" ? (runningAgents ? `${runningAgents} 位伙伴正在参与` : hasQueuedAgents ? "消息已保存" : "") :
-    runningAgents ? "正在处理" : hasQueuedAgents ? "等待处理" : "";
+    runningAgents ? "正在处理" : hasQueuedAgents ? "等待处理" : "");
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
   const addressBook = savedContacts(contacts);
   const ownMatrixAgents = addressBook.filter(contact => {

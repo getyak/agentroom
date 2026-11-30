@@ -259,3 +259,5 @@
 .matrix-agent-profile-access p { margin: 0; line-height: 1.5; }
 .matrix-agent-owner-id { overflow-wrap: anywhere; color: var(--im-muted); }
 .matrix-agent-result-author { font-size: 12px; margin-bottom: 3px; display: block; }
+
+.matrix-contact-card .im-contact-summary .matrix-agent-owner-id { font-size: 13px; }

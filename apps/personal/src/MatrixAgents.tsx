@@ -147,7 +147,7 @@ export function MatrixApprovalCard({ request, agentName, pending, decide, showId
   const choices = request.workspaceChoices ?? [];
   const olderSelectedFiles = selectedFiles.filter(selected => !choices.some(file => file.path === selected.path && file.revision === selected.revision));
   return <article className="friends-card contact-agent-approval" data-testid="matrix-agent-approval">
-    {showIdentity ? <><strong>与 {agentName} 对话</strong><small>{request.requesterMxid} 发来聊天申请</small></> : <strong>对方的第一条消息</strong>}
+    {showIdentity ? <><strong>与 {agentName} 对话</strong><small>{request.requesterMxid} 发来聊天申请</small></> : <strong>待审批的消息</strong>}
     <div className="contact-approval-message"><RichText text={request.purpose} /></div>
     {!showIdentity && <small>回复仅发给申请设备。</small>}
     <label className="friends-field contact-approval-duration">允许期限 <select data-testid="matrix-agent-duration" disabled={pending} value={duration} onChange={event => setDuration(event.target.value as AgentCallDuration)}>
@@ -389,7 +389,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
           }}>返回对话</button>
         </div>
         <div className="matrix-agent-profile-access">
-          <strong>{card?.availability === "ready" ? card.capability === "read-only" ? "只读协作" : "可对话" :
+          <strong>{card?.availability === "ready" ? card.capability === "read-only" ? "只读协作" : groupRoomId ? "可在群中调用" : "可申请对话" :
             view?.ready ? "当前不可用" : "正在核对可用状态"}</strong>
           {card?.availability === "ready" && !groupRoomId && <p>是否授权由主人决定，发出的问题可能需要再次审批。</p>}
           {card && card.skills.length > 0 && <ul className="friends-directory-skills" aria-label="已公开技能">
@@ -413,8 +413,8 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
         <ChatBubble incoming={false} label="你的消息" testId="im-message" messageId={call.id}>
           <RichText text={call.purpose} />
         </ChatBubble>
-        {call.state !== "succeeded" && <p className="matrix-agent-delivery" role="status">
-          {call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state === "pending" ? "等待对方审批" :
+        {call.state !== "succeeded" && <p className="matrix-agent-delivery" data-approval-state={call.state ?? undefined} role="status">
+          {call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state === "pending" ? "等待对方审批" : call.state === "denied" ? "对方已拒绝，Agent 未执行" :
             call.state ? statusLabels[call.state] : call.sentAt ? "已发出，等待对方设备接收" : "发送待确认"}
         </p>}
         {call.result && <ChatBubble incoming label={`${call.agentName} 的回复`} testId="im-message" messageId={`${call.id}-reply`} contactId={targetKey}
@@ -434,7 +434,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
       {(error || copyError) && <p className="im-error" role="alert">{error || copyError}</p>}
       {card?.availability === "ready" ? <>
         <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
-          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? "写下第一个问题…" : "发送消息…"}
+          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? calls.length ? "写下要再次申请的问题…" : "写下第一个问题…" : "发送消息…"}
             data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={1} disabled={Boolean(waiting)}
             onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
           <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />

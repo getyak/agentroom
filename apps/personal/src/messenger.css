@@ -143,7 +143,7 @@
 .im-conversation-start h2 { font-size: 19px; font-weight: 550; margin: 22px 0 10px; }
 .im-conversation-start p { font-size: 12px; color: var(--im-muted); max-width: 360px; line-height: 1.9; white-space: pre-wrap; }
 .im-load-more { display: block; margin: 0 auto 20px; font-size: 11px; color: var(--im-blue); }
-.im-new-messages { position: absolute; bottom: 110px; align-self: center; display: flex; gap: 8px; align-items: center; padding: 9px 15px; background: var(--im-paper); border-radius: 30px; box-shadow: 0 2px 12px #243f5820; font-size: 12px; color: var(--im-blue); }
+.im-new-messages { align-self: flex-end; flex: none; margin: 0 16px 8px; display: flex; gap: 8px; align-items: center; padding: 9px 15px; background: var(--im-paper); border-radius: 30px; box-shadow: 0 2px 12px #243f5820; font-size: 12px; color: var(--im-blue); }
 .im-composer-area { position: relative; padding: 9px clamp(18px, 4vw, 64px) 13px; flex-shrink: 0; }
 .im-composer { display: flex; align-items: flex-end; gap: 10px; background: var(--im-paper); border: 1px solid #e8edf1; padding: 10px 12px; border-radius: 13px; }
 .im-composer:focus-within { border-color: var(--im-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--im-blue) 12%, transparent); }
@@ -679,5 +679,10 @@
 .im-note-statistics-meta a { color: var(--im-blue); text-underline-offset: 2px; overflow-wrap: anywhere; }
 .im-note-statistics-provenance { color: var(--im-muted); font-size: 11px; line-height: 1.45; }
 
-.im-notification-notice { margin: 5px 20px; color: var(--im-muted); font-size: 13px; }
+.im-notification-notice { margin: 8px 16px 0; padding: 8px 10px; border-radius: 8px; color: var(--im-ink); background: var(--im-well); font-size: 13px; }
 .im-timeline [data-notification-focus]:focus { outline: 2px solid var(--im-blue); outline-offset: 3px; border-radius: 8px; }
+
+.im-message.outgoing .group-message-sender, .im-message.outgoing .group-message-sender span { color: #fff; opacity: 1; }
+.im-message .group-task-stage { margin: 2px 0 6px; font-size: 12px; }
+
+.im-message[data-reply-focus] .im-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }

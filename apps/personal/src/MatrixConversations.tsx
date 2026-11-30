@@ -697,8 +697,11 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
 
   const jumpTo = (id: string) => {
     const row = timeline.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-    row?.focus({ preventScroll: true });
-    row?.scrollIntoView({ block: "center" });
+    if (!row) return;
+    row.dataset.replyFocus = "";
+    row.addEventListener("blur", () => delete row.dataset.replyFocus, { once: true });
+    row.focus({ preventScroll: true });
+    row.scrollIntoView({ block: "center" });
   };
   const canSend = room?.membership === "join" && room.encrypted && (room.kind !== "contact" || room.accepted);
   const react = async (eventId: string, emoji: MatrixReactionEmoji | null) => {

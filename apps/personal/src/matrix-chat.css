@@ -149,3 +149,10 @@
 .matrix-discard-body { display: grid; gap: 16px; padding: 16px 20px 20px; }
 .matrix-discard-body p { margin: 0; font-size: 13px; line-height: 1.6; }
 .matrix-discard-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+.matrix-agent-turn .matrix-agent-delivery { width: fit-content; margin-inline-start: auto; padding: 4px 8px; border-radius: 6px; }
+.matrix-agent-turn .matrix-agent-delivery[data-approval-state="denied"] { color: var(--im-ink); background: var(--im-well); }
+
+.matrix-chat-message[data-reply-focus] .matrix-chat-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
+.matrix-message-reactions .im-reactions button[aria-pressed="true"] { color: var(--im-ink); background: var(--im-blue-soft); border-color: var(--im-blue); }
+.matrix-message-reactions .im-reactions button:focus-visible { outline: 2px solid var(--im-ink); outline-offset: 2px; }

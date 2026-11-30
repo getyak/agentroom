@@ -194,6 +194,13 @@ async function verifyContactServer(page, mxid, name, screenshot, copy = false) {
   await page.screenshot({ path: join(artifact, `contact-entry-${screenshot}.png`) });
 }
 
+async function expectVisibility(locator, checked) {
+  await locator.waitFor();
+  await locator.page().waitForFunction(({ id, checked }) => Array.from(document.querySelectorAll('[data-testid]'))
+    .some(element => element.getAttribute('data-testid') === id && element.getAttribute('aria-checked') === checked),
+  { id: await locator.getAttribute('data-testid'), checked });
+}
+
 async function assertRestoredFocus(locator) {
   assert.equal(await locator.evaluate(button => button === document.activeElement), true);
 }
@@ -279,7 +286,7 @@ async function openFriendsPanel(page) {
 }
 
 async function reactionMessage(page) {
-  const row = page.getByTestId('matrix-message').filter({ hasText: reactionSeed });
+  const row = page.getByTestId('matrix-message').filter({ has: page.getByTestId('matrix-message-text').filter({ hasText: reactionSeed }) });
   await row.waitFor({ timeout: 30_000 });
   const id = await row.getAttribute('data-message-id');
   assert(id?.startsWith('$'));
@@ -296,6 +303,7 @@ async function setReaction(page, message, emoji, keyboard = false) {
     await message.trigger.focus();
     await message.trigger.press('Enter');
     await message.choice(emoji).focus();
+    await page.screenshot({ path: join(artifact, 'reaction-picker-keyboard.png') });
     await message.choice(emoji).press('Enter');
   } else {
     await message.row.hover();
@@ -351,6 +359,7 @@ async function verifyQuoteReceived(page) {
   });
   assert.equal(selected.id, targetId);
   assert.equal(selected.visible, true);
+  await page.waitForFunction(id => document.activeElement?.getAttribute('data-message-id') === id && document.activeElement.hasAttribute('data-reply-focus'), targetId);
   const original = page.getByTestId('matrix-message').filter({ has: page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText }) });
   assert.equal(await original.filter({ has: page.getByTestId('matrix-message-contact') }).count(), 1);
   assert.notEqual(await original.filter({ has: page.getByTestId('matrix-message-contact') }).getAttribute('data-message-id'), selected.id);
@@ -749,7 +758,7 @@ async function exercise(stage, { a, b, evaluationId }) {
   }, evaluationId);
   else if (stage === 'alice-reactions') await desktop(label, async page => {
     await matrixAccount(page, a.mxid);
-    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: bobDisplayName }).click();
+    await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: testFriendOnboarding ? '小河' : bobDisplayName }).click();
     const message = await reactionMessage(page);
     await message.chip('❤️').waitFor();
     assert.equal(await message.chip('👍').count(), 0);
@@ -801,7 +810,10 @@ async function verifyAgentRequest(a, b) {
       await alice.screenshot({ path: join(artifact, 'verified-contact-agents.png') });
 
       const card = bob.getByTestId('federated-agent-card').filter({ hasText: previewAgentName });
-      await card.getByTestId('federated-agent-call-open').click({ timeout: 40_000 });
+      const openCall = card.getByTestId('federated-agent-call-open');
+      await openCall.waitFor({ timeout: 40_000 });
+      if (testAgentLifecycle) await bob.screenshot({ path: join(artifact, 'same-owner-agent-verified.png') });
+      await openCall.click();
       const field = bob.getByTestId('matrix-agent-call-purpose');
       await field.fill(question);
       if (testAgentComposer) {
@@ -815,13 +827,24 @@ async function verifyAgentRequest(a, b) {
       const approval = alice.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
       if (testAgentComposer) {
         await approval.waitFor({ timeout: 40_000 });
+        let ownerDecision = approval;
+        if (testAgentLifecycle) {
+          await alice.getByTestId('personal-modal-close').click();
+          await alice.getByTestId('im-nav-approvals').click();
+          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: previewAgentName }).click();
+          const detail = alice.getByTestId('im-approval-relationship-detail');
+          ownerDecision = detail.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
+          await ownerDecision.waitFor();
+          const identity = await detail.innerText();
+          assert(identity.includes(b.mxid) && identity.includes(previewAgentName));
+        }
         const pendingTurn = bob.getByTestId('matrix-agent-call-result').filter({ hasText: marker });
         await pendingTurn.filter({ hasText: '等待对方审批' }).waitFor();
         assert.equal(await pendingTurn.getByTestId('matrix-agent-result-text').count(), 0);
         await bob.screenshot({ path: join(artifact, 'friend-agent-awaiting-approval.png') });
         await alice.screenshot({ path: join(artifact, 'friend-agent-composer-approval.png') });
-        await approval.getByTestId('matrix-agent-duration').selectOption('once');
-        await approval.getByTestId('matrix-agent-allow').click();
+        await ownerDecision.getByTestId('matrix-agent-duration').selectOption('once');
+        await ownerDecision.getByTestId('matrix-agent-allow').click();
         const reply = bob.getByTestId('matrix-agent-result-text').filter({ hasText: marker });
         await reply.waitFor({ timeout: 120_000 });
         assert.equal(await reply.count(), 1);
@@ -852,8 +875,6 @@ async function verifyAgentRequest(a, b) {
           await secondTurn.filter({ hasText: '等待对方审批' }).waitFor({ timeout: 45_000 });
           await bob.screenshot({ path: join(artifact, 'friend-agent-repeat-request.png') });
 
-          await alice.getByTestId('personal-modal-close').click();
-          await alice.getByTestId('im-nav-approvals').click();
           await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: previewAgentName }).click();
           const secondApproval = alice.getByTestId('im-approval-relationship-detail').getByTestId('matrix-agent-approval').filter({ hasText: second });
           await secondApproval.waitFor();
@@ -881,7 +902,28 @@ async function verifyAgentRequest(a, b) {
       assert.equal(await visibility.getAttribute('aria-checked'), 'true');
       await visibility.click();
       await defaultCard.waitFor({ state: 'hidden', timeout: 45_000 });
-      if (testAgentLifecycle) await alice.screenshot({ path: join(artifact, 'contact-agent-directory-after-opt-out.png') });
+      if (testAgentLifecycle) {
+        await alice.screenshot({ path: join(artifact, 'contact-agent-directory-after-opt-out.png') });
+        const sourceId = await alice.evaluate(async name => {
+          const response = await window.agentStudioPersonal.request({ method: 'GET', path: '/api/contacts' });
+          return response.body.contacts.find(contact => contact.name === name)?.id;
+        }, previewAgentName);
+        assert(sourceId);
+        await bob.getByTestId('personal-modal-close').click();
+        await alice.getByTestId('personal-modal-close').click();
+        await alice.getByTestId('im-profile').click();
+        const sourceVisibility = alice.getByTestId(`im-me-agent-visibility-${sourceId}`);
+        await expectVisibility(sourceVisibility, 'true');
+        await sourceVisibility.click();
+        await expectVisibility(sourceVisibility, 'false');
+        await alice.screenshot({ path: join(artifact, 'same-owner-agent-toggle-off.png') });
+        await bob.getByTestId('matrix-agent-call-submit').waitFor({ state: 'hidden', timeout: 45_000 });
+        await bob.getByTestId('matrix-agent-profile-open').click();
+        const unavailable = bob.getByTestId('matrix-agent-profile').filter({ hasText: '当前不可用' });
+        await unavailable.waitFor({ timeout: 30_000 });
+        assert.equal(await unavailable.getByTestId('matrix-agent-profile-owner-id').innerText(), a.mxid);
+        await bob.screenshot({ path: join(artifact, 'same-owner-agent-unavailable.png') });
+      }
     // Alice's launch already owns the host-wide lock for this isolated pair.
     }, '', {}, join(artifact, 'paired-desktop.lock'));
   });
