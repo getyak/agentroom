@@ -215,7 +215,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 好友备注名 | `matrix-contact-card`, `matrix-contact-alias`, `matrix-contact-alias-input`, `matrix-contact-alias-save`, `matrix-contact-alias-cancel` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`（`data-message-id` 为 Matrix 事件 ID）, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
-| Matrix 草稿和发送恢复 | `matrix-send-recovery`, `matrix-retry-send`, `matrix-discard-retry`, `matrix-discard-confirm` |
+| Matrix 资料卡身份 | `matrix-contact-server`, `matrix-contact-copy`, `matrix-contact-copy-status` |
+| Matrix 草稿和发送恢复 | `matrix-send-recovery`, `matrix-retry-send`, `matrix-discard-retry`, `matrix-discard-confirm`, `matrix-discard-back`, `matrix-recovery-success` |
 | Matrix 引用与跳转 | `matrix-reply`, `matrix-composer-quote`, `matrix-cancel-reply`, `matrix-message-quote`, `matrix-message-quote-unavailable` |
 | 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |

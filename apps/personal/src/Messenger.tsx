@@ -103,7 +103,7 @@ function Messenger() {
   const matrixRoomId = matrixViewIsCurrent ? chosenMatrixRoom : null;
   const matrixAgent = matrixViewIsCurrent ? chosenMatrixAgent : undefined;
   const matrixComposer = useRef<HTMLTextAreaElement>(null);
-  const [matrixProfileTrigger, setMatrixProfileTrigger] = useState<{ peer: string; anchor: HTMLButtonElement } | null>(null);
+  const [matrixProfileTrigger, setMatrixProfileTrigger] = useState<{ peer: string; roomId: string; anchor: HTMLButtonElement } | null>(null);
   const [matrixContactDetails, setMatrixContactDetails] = useState<"chat" | "agents" | null>(null);
   useEffect(() => {
     if (!matrixViewOwner || matrixViewIsCurrent) return;
@@ -713,9 +713,8 @@ function Messenger() {
   const shownMatrixContacts = filter !== "agent" ? matrixContacts.filter(room => matches(`${matrixRoomName(room)} ${matrixSearch(room)}`)) : [];
   const selectedMatrixContact = contactSelection?.kind === "matrix" ? matrixContacts.find(room => room.peerMxid === contactSelection.id) : undefined;
   const activeMatrixRoom = allMatrixRooms.find(room => room.id === matrixRoomId);
-  const activeMatrixPeer = activeMatrixRoom?.kind === "contact" ?
-    matrixContacts.find(room => room.peerMxid === activeMatrixRoom.peerMxid)?.peerMxid : undefined;
-  const matrixProfile = screen === "chats" && matrixProfileTrigger && matrixProfileTrigger.peer === activeMatrixPeer ?
+  const matrixContactIds = new Set(matrixContacts.map(room => room.peerMxid));
+  const matrixProfile = screen === "chats" && matrixProfileTrigger && matrixProfileTrigger.roomId === activeMatrixRoom?.id ?
     matrixContacts.find(room => room.peerMxid === matrixProfileTrigger.peer) : undefined;
   const friendInvitationCount = (matrix.snapshot?.rooms.filter(isMatrixInvitation).length ?? 0) +
     (friendsState?.relationships.filter(item => item.state === "pending" && item.direction === "incoming").length ?? 0);
@@ -880,7 +879,7 @@ function Messenger() {
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
-        onOpenContact={activeMatrixPeer ? anchor => setMatrixProfileTrigger({ peer: activeMatrixPeer, anchor }) : undefined} />
+        contactMxids={matrixContactIds} onOpenContact={(peer, anchor) => setMatrixProfileTrigger({ peer, roomId: matrixRoomId, anchor })} />
       : screen === "chats" && selected ? <>
         <header className="im-header im-conversation-header">
           <IconButton label="返回聊天列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
@@ -977,10 +976,10 @@ function Messenger() {
     </Modal>}
     {matrixProfile && matrixProfileTrigger && <Modal title="联系人信息" className="im-dialog matrix-contact-popover"
       anchor={matrixProfileTrigger.anchor} onClose={() => setMatrixProfileTrigger(null)}>
-      <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} bridge={desktop}
+      <MatrixContactCard key={matrixProfile.id} room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} bridge={desktop}
         onOpenAgent={openMatrixAgent} onImported={openImportedAgent} onAgents={() => openMatrixRoom(matrixProfile.id, "agents")} onChat={() => {
         setMatrixProfileTrigger(null);
-        if (activeMatrixRoom?.membership !== "join" || !activeMatrixRoom.encrypted || !activeMatrixRoom.accepted) openMatrixRoom(matrixProfile.id);
+        if (matrixProfile.id !== activeMatrixRoom?.id) openMatrixRoom(matrixProfile.id);
         focusMatrixComposer();
       }} />
     </Modal>}

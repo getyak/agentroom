@@ -245,3 +245,10 @@
   .matrix-profile-hero { grid-template-columns: minmax(0, 1fr); }
   .matrix-contact-sheet .matrix-chat-details { padding-inline: 14px; }
 }
+
+.matrix-contact-server { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; color: var(--im-muted); }
+.matrix-contact-server > svg { flex: none; }
+.matrix-contact-server bdi { overflow-wrap: anywhere; font-weight: 600; color: var(--im-ink); }
+.matrix-account-copy { display: flex; align-items: center; gap: 4px; padding-inline-end: 6px; }
+.matrix-account-copy > p { flex: 1; min-width: 0; }
+.matrix-account-copy > button { flex: none; }

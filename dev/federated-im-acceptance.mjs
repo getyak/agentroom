@@ -24,6 +24,7 @@ let testGroupComposer = process.env.AGENTROOM_EVAL_COMPOSER_GROUP === '1';
 const testAgentComposer = process.env.AGENTROOM_EVAL_COMPOSER_AGENT === '1';
 let testQuotes = process.env.AGENTROOM_EVAL_QUOTES === '1';
 const testDrafts = process.env.AGENTROOM_EVAL_DRAFTS === '1';
+const testCards = process.env.AGENTROOM_EVAL_CONTACT_CARDS === '1';
 const draftOriginal = '回执中断后只发送一次 👍🏽\n确认草稿保留';
 const draftNewer = '下一封消息仍在草稿里 🇨🇳';
 let draftEventId;
@@ -173,6 +174,26 @@ async function assertContactCard(page, nickname) {
   await card.getByTestId('matrix-contact-send').waitFor();
   assert.match(await card.innerText(), new RegExp(nickname, 'i'));
   assert.equal((await card.getByTestId('im-avatar').getAttribute('aria-label'))?.toLowerCase(), nickname);
+}
+
+async function verifyContactServer(page, mxid, name, screenshot, copy = false) {
+  await assertContactCard(page, name);
+  const card = page.getByTestId('matrix-contact-card');
+  const server = card.getByTestId('matrix-contact-server');
+  await server.waitFor();
+  assert.equal(await server.innerText(), mxid.slice(mxid.indexOf(':') + 1));
+  await card.getByTestId('matrix-contact-account-toggle').click();
+  assert.equal(await card.getByTestId('matrix-contact-mxid').innerText(), mxid);
+  if (copy) {
+    await card.getByTestId('matrix-contact-copy').click();
+    await card.getByTestId('matrix-contact-copy-status').filter({ hasText: '已复制 Matrix 账号' }).waitFor();
+  }
+  await card.getByTestId('matrix-contact-account-toggle').click();
+  await page.screenshot({ path: join(artifact, `contact-entry-${screenshot}.png`) });
+}
+
+async function assertRestoredFocus(locator) {
+  assert.equal(await locator.evaluate(button => button === document.activeElement), true);
 }
 
 async function checkInvitationSelection(page, invitation) {
@@ -370,7 +391,10 @@ async function verifyDraftRecovery(page, otherChat, peerChat, account) {
   assert.equal(await input.inputValue(), draftOriginal, 'Draft survives switching conversations');
   const quote = page.getByTestId('matrix-composer-quote');
   assert.equal(await quote.getAttribute('data-reply-to'), replyTo);
-  await page.waitForFunction(() => !document.querySelector('[data-testid="matrix-send"]')?.disabled);
+  await page.waitForFunction(() => {
+    const button = document.querySelector('[data-testid="matrix-send"]');
+    return button && !button.disabled && getComputedStyle(button).opacity === '1';
+  });
   await page.screenshot({ path: join(artifact, 'draft-room-restored.png') });
   await page.reload();
   await peerChat.click();
@@ -401,12 +425,14 @@ async function verifyDraftRecovery(page, otherChat, peerChat, account) {
   if (!await confirm.isVisible()) await page.getByTestId('matrix-discard-retry').click();
   await confirm.waitFor();
   await page.screenshot({ path: join(artifact, 'draft-discard-confirmation.png') });
-  await page.getByTestId('personal-modal-close').click();
+  await page.getByTestId('matrix-discard-back').click();
   await page.getByTestId('matrix-send-recovery').waitFor();
 
   await page.screenshot({ path: join(artifact, 'draft-send-recovery.png') });
   await retry.click();
   await page.getByTestId('matrix-send-recovery').waitFor({ state: 'hidden' });
+  await page.getByTestId('matrix-recovery-success').filter({ hasText: '草稿已保留' }).waitFor();
+  await page.screenshot({ path: join(artifact, 'draft-send-confirmed.png') });
   assert.equal(await input.inputValue(), draftNewer, 'A resumed send cannot erase later edits');
   const sent = page.getByTestId('matrix-message-text').filter({ hasText: '回执中断后只发送一次' });
   await sent.waitFor();
@@ -497,8 +523,12 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
     assert(!((await page.getByTestId('matrix-timeline').innerText()).includes(b.mxid)));
-    await page.getByTestId('matrix-chat-contact').click();
+    const headerIdentity = page.getByTestId('matrix-chat-contact');
+    const profileDraft = '打开联系人时保留的草稿';
+    if (testCards) await page.getByTestId('matrix-composer').fill(profileDraft);
+    await headerIdentity.click();
     await assertContactCard(page, bobDisplayName.toLowerCase());
+    if (testCards) await verifyContactServer(page, b.mxid, bobDisplayName.toLowerCase(), 'chat-header', true);
     if (testFriendOnboarding) {
       const card = page.getByTestId('matrix-contact-card');
       await card.getByTestId('matrix-contact-alias').click();
@@ -506,11 +536,24 @@ async function exercise(stage, { a, b, evaluationId }) {
       await card.getByTestId('matrix-contact-alias-save').click();
       await assertContactCard(page, '小河');
     }
-    await page.getByTestId('personal-modal-close').click();
-    await page.getByTestId('matrix-message').filter({ hasText: 'Federated encrypted reply from Bob' })
-      .getByTestId('matrix-message-contact').click();
-    await assertContactCard(page, testFriendOnboarding ? '小河' : 'bob');
-    await page.getByTestId('personal-modal-close').click();
+    if (testCards) {
+      await page.keyboard.press('Escape');
+      await page.getByTestId('matrix-contact-card').waitFor({ state: 'hidden' });
+      await assertRestoredFocus(headerIdentity);
+      assert.equal(await page.getByTestId('matrix-composer').inputValue(), profileDraft);
+    } else await page.getByTestId('personal-modal-close').click();
+    const contactAvatar = page.getByTestId('matrix-message').filter({ hasText: 'Federated encrypted reply from Bob' })
+      .getByTestId('matrix-message-contact');
+    await contactAvatar.click();
+    const contactName = testFriendOnboarding ? '小河' : 'bob';
+    await assertContactCard(page, contactName);
+    if (testCards) {
+      await verifyContactServer(page, b.mxid, contactName, 'message-avatar');
+      await page.getByTestId('matrix-contact-send').click();
+      await page.getByTestId('matrix-contact-card').waitFor({ state: 'hidden' });
+      assert.equal(await page.getByTestId('matrix-composer').inputValue(), profileDraft);
+      await page.getByTestId('matrix-composer').fill('');
+    } else await page.getByTestId('personal-modal-close').click();
     if (testFriendOnboarding) {
       const created = await page.evaluate(async ({ name, model }) => {
         const bridge = window.agentStudioPersonal;
@@ -585,6 +628,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('im-nav-contacts').click();
     await page.getByTestId('matrix-contact-row').filter({ hasText: remark }).click();
     await assertContactCard(page, remark.toLowerCase());
+    if (testCards) await verifyContactServer(page, b.mxid, remark.toLowerCase(), 'directory');
     await card.getByTestId('matrix-contact-alias').click();
     await card.getByTestId('matrix-contact-alias-input').fill('');
     await card.getByTestId('matrix-contact-alias-save').click();
@@ -664,6 +708,15 @@ async function exercise(stage, { a, b, evaluationId }) {
         .filter({ hasText: composerGroupTitle }).click({ timeout: 40_000 });
       await page.getByTestId('matrix-group-agent-open').waitFor({ timeout: 40_000 });
       await readEmojiMessage(page, 'group-composer');
+      if (testCards) {
+        const groupMessage = page.getByTestId('matrix-message').filter({ has: page.getByTestId('matrix-message-text').filter({ hasText: '确认👍🏽表情' }) });
+        const avatar = groupMessage.getByTestId('matrix-message-contact');
+        await avatar.click();
+        await verifyContactServer(page, a.mxid, 'alice', 'group-avatar');
+        await page.keyboard.press('Escape');
+        await page.getByTestId('matrix-contact-card').waitFor({ state: 'hidden' });
+        await assertRestoredFocus(avatar);
+      }
     }
     if (testReactions) {
       const message = await reactionMessage(page);

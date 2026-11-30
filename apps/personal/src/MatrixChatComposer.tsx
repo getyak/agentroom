@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { AtSign, Reply, X } from "lucide-react";
+import { AtSign, Check, Reply, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { ChatSendButton } from "./ChatMessage";
@@ -15,6 +15,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
 }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
+  const [recovered, setRecovered] = useState(false);
   const [storageWarning, setStorageWarning] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [caret, setCaret] = useState<number>();
@@ -82,12 +83,14 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     pending.current = true;
     setSending(true);
     setError("");
+    setRecovered(false);
     try {
       const { text, transactionId, agentId } = request;
       const result = await act(agentId ? { action: "own-agent-ask", roomId, agentId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId, ...(request.includeHistory && { includeHistory: true }) } :
         { action: "send", roomId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId, ...(request.replyTo ? { replyTo: request.replyTo } : {}) });
       setStorageWarning(!finishMatrixSend(draftKey, request));
       onSent(result);
+      if (retry) setRecovered(true);
     } catch (failure) {
       setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "发送失败，请重试");
     } finally {
@@ -134,15 +137,23 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
         onClick={() => void send(true)}>重试原消息</button>}
       <button type="button" className="im-text-button" data-testid="matrix-discard-retry" onClick={() => setConfirmDiscard(true)}>放弃重试</button>
     </div>}
-    {confirmDiscard && <Modal title="放弃重试" onClose={() => setConfirmDiscard(false)}>
-      <p>请先核对对方是否已收到上一条消息。当前草稿会保留。</p>
-      <button type="button" className="im-primary" data-testid="matrix-discard-confirm"
-        onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
-        onClick={() => {
-          const saved = discardMatrixAttempt(draftKey);
-          setStorageWarning(!saved);
-          if (saved) { setError(""); setConfirmDiscard(false); }
-        }}>确认放弃重试</button>
+    {recovered && !attempt && <p className="matrix-recovery-success" role="status" data-testid="matrix-recovery-success">
+      <Check size={15} aria-hidden="true" />已确认原消息{draft.text ? "，草稿已保留" : ""}
+    </p>}
+    {confirmDiscard && <Modal title="放弃重试" className="im-dialog matrix-discard-dialog" onClose={() => setConfirmDiscard(false)}>
+      <div className="matrix-discard-body">
+        <p>请先核对对方是否已收到原消息。当前输入框中的草稿会保留。</p>
+        <div className="matrix-discard-actions">
+          <button type="button" className="im-secondary" data-testid="matrix-discard-back" onClick={() => setConfirmDiscard(false)}>返回</button>
+          <button type="button" className="im-primary" data-testid="matrix-discard-confirm"
+            onKeyDown={event => { if (event.repeat) event.preventDefault(); }}
+            onClick={() => {
+              const saved = discardMatrixAttempt(draftKey);
+              setStorageWarning(!saved);
+              if (saved) { setError(""); setConfirmDiscard(false); }
+            }}>确认放弃重试</button>
+        </div>
+      </div>
     </Modal>}
     {(draft.recoveryError || error || (!attempt && questionError)) && <p className="im-error" role="alert">{draft.recoveryError || error || questionError}</p>}
     {storageWarning && <p className="im-error" role="alert">本机无法保存草稿，请先复制内容。</p>}

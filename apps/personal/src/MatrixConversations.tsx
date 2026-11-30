@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ChevronRight, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, SmilePlus, Sparkles, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, SmilePlus, Sparkles, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, MATRIX_REACTION_EMOJI, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
@@ -209,10 +209,23 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
   const contact = matrixPeer(room);
   const displayName = room.alias ? matrixRoomName(room, false) : undefined;
   const verified = room.verification?.phase === "verified";
+  const server = room.peerMxid?.slice(room.peerMxid.indexOf(":") + 1);
+  const [copyStatus, setCopyStatus] = useState("");
+  async function copyAccount() {
+    if (!room.peerMxid) return;
+    try {
+      if (bridge?.copyMatrixAccount) await bridge.copyMatrixAccount(room.peerMxid);
+      else await navigator.clipboard.writeText(room.peerMxid);
+      setCopyStatus("已复制 Matrix 账号");
+    } catch { setCopyStatus("暂时无法复制，请选中账号文本复制"); }
+  }
   return <div className="matrix-contact-card" data-testid="matrix-contact-card">
     <div className="matrix-profile-hero">
       <ContactSummary contact={contact}>
         {displayName && displayName !== contact.name && <p dir="auto">原名 {displayName}</p>}
+        {server && <p className="matrix-contact-server">
+          <Server size={13} aria-hidden="true" /><span>服务器</span><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi>
+        </p>}
       </ContactSummary>
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发送消息</button>
     </div>
@@ -234,7 +247,12 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
         save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
       {room.peerMxid && <details className="matrix-contact-account" data-testid="matrix-contact-account">
         <summary data-testid="matrix-contact-account-toggle"><Hash size={15} aria-hidden="true" />Matrix 账号<ChevronRight size={15} aria-hidden="true" /></summary>
-        <p dir="ltr" data-testid="matrix-contact-mxid">{room.peerMxid}</p>
+        <div className="matrix-account-copy">
+          <p dir="ltr" data-testid="matrix-contact-mxid">{room.peerMxid}</p>
+          <button type="button" className="im-icon" data-testid="matrix-contact-copy" aria-label="复制完整 Matrix 账号" title="复制完整 Matrix 账号"
+            onClick={() => void copyAccount()}><Copy size={14} aria-hidden="true" /></button>
+        </div>
+        {copyStatus && <p role="status" data-testid="matrix-contact-copy-status">{copyStatus}</p>}
       </details>}
     </div>
   </div>;
@@ -618,7 +636,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reaction
     {reactions}
   </div>;
   return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : ""} ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
-    {!mine && !agent && room?.peerMxid === message.sender && onOpenContact ?
+    {!mine && !agent && onOpenContact ?
       <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
         aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={event => onOpenContact(event.currentTarget)}><Avatar contact={portrait} size="small" /></button> :
       <Avatar contact={portrait} size="small" />}
@@ -642,11 +660,11 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reaction
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef }: {
+export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, contactMxids, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef }: {
   contactDetailsOpen: "chat" | "agents" | null; setContactDetailsOpen(value: "chat" | "agents" | null): void;
   composerRef: RefObject<HTMLTextAreaElement | null>;
   roomId: string; room?: MatrixRoomSummary; mxid?: string; deviceId?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
-  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(trigger: HTMLButtonElement): void; bridge?: PersonalDesktopBridge; identityReady?: boolean;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(peer: string, trigger: HTMLButtonElement): void; contactMxids: ReadonlySet<string>; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? [];
@@ -701,11 +719,12 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
     room?.verification?.phase === "compare" ? "核对验证码" : undefined;
   const contact = canSend && room?.kind === "contact" ? room : undefined;
   const name = room ? matrixRoomName(room) : "正在同步会话";
+  const peer = room?.peerMxid;
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
-      {room && !isGroup && onOpenContact ?
-        <ConversationIdentity name={name} portrait={<Avatar contact={matrixPeer(room)} size="small" />} testId="matrix-chat-contact" className="matrix-contact-trigger" onOpen={onOpenContact} /> :
+      {room && !isGroup && peer && contactMxids.has(peer) && onOpenContact ?
+        <ConversationIdentity name={name} portrait={<Avatar contact={matrixPeer(room)} size="small" />} testId="matrix-chat-contact" className="matrix-contact-trigger" onOpen={trigger => onOpenContact(peer, trigger)} /> :
         <>
           {room && !isGroup && <Avatar contact={matrixPeer(room)} size="small" />}
           <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
@@ -737,7 +756,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
         const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
         const reactions = <MatrixMessageReactions message={message} mxid={mxid} busy={reacting.has(message.id)}
           onReact={canReact ? emoji => void react(message.id, emoji) : undefined} />;
-        return <MatrixChatMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
+        return <MatrixChatMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
           original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
           onReply={canReact && draftKey ? () => { updateMatrixDraft(draftKey, { replyTo: message.id }); composerRef.current?.focus(); } : undefined}
           reactions={reactions} failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;

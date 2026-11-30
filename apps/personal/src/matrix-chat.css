@@ -143,3 +143,9 @@
 
 .matrix-send-recovery strong, .matrix-send-recovery small { font-size: 12px; }
 .matrix-send-recovery .matrix-recovery-hint { white-space: normal; }
+
+.matrix-recovery-success { display: flex; align-items: center; gap: 6px; margin: 0 10px 8px; color: var(--im-blue); font-size: 12px; }
+.im-app .im-dialog.matrix-discard-dialog { width: min(380px, calc(100vw - 24px)); }
+.matrix-discard-body { display: grid; gap: 16px; padding: 16px 20px 20px; }
+.matrix-discard-body p { margin: 0; font-size: 13px; line-height: 1.6; }
+.matrix-discard-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }

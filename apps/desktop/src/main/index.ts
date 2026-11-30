@@ -48,7 +48,7 @@ import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
 import { MatrixHost } from "./matrix-host";
-import { MATRIX_IPC } from "../shared/federated-matrix";
+import { MATRIX_IPC, readMxid } from "../shared/federated-matrix";
 import { DesktopUpdater } from "./desktop-updater";
 import { checkWritableBundle, fetchMacUpdate, stageMacUpdate, supportsMacUpdate } from "./macos-update";
 import { findUpdate } from "./update-release";
@@ -520,6 +520,10 @@ function registerPersonalIpc() {
       if (switchingWorkspace || quitting || !fromPersonal(event) || response.status !== 200 || typeof invitation?.url !== "string" || typeof invitation.token !== "string") throw new Error("连接信息暂时不可用");
       clipboard.writeText(JSON.stringify({ url: invitation.url, token: invitation.token }));
     } finally { nativeOperations--; }
+  });
+  ipcMain.handle(PERSONAL_IPC.copyMatrixAccount, (event, mxid: unknown) => {
+    if (!fromPersonal(event) || switchingWorkspace) throw new Error("forbidden");
+    clipboard.writeText(readMxid(mxid));
   });
   ipcMain.handle(PERSONAL_IPC.copyPlayInvitation, async (event, input: unknown) => {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting || !input || typeof input !== "object" || Array.isArray(input)) throw new Error("forbidden");
