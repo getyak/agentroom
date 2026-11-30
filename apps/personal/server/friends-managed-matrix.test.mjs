@@ -69,7 +69,12 @@ async function fixture(t, configured = true) {
     await rm(root, { recursive: true, force: true });
   });
   service = await start();
-  const makeClient = (fetchRequest = fetch) => {
+  // Secret rotation restarts the fixture on the same port. Keep the next
+  // authentication request off connections belonging to the closed server.
+  const freshConnection = (url, options) => fetch(url, {
+    ...options, headers: { ...options?.headers, Connection: 'close' },
+  });
+  const makeClient = (fetchRequest = freshConnection) => {
     const store = new PersonalStore(join(root, randomUUID()));
     stores.push(store);
     return new FriendsClient(store, { origin: service.origin, fetch: fetchRequest });
