@@ -1,0 +1,278 @@
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowDownToLine, ArrowUpRight, Bot, MessageCircle, Send } from "lucide-react";
+import { api, key, RequestError } from "./api";
+import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
+import { friendError } from "./FriendsGroups";
+import { FriendsSignIn } from "./FriendsSignIn";
+import "./agent-share-card.css";
+
+type CardPreview = {
+  card: { name: string; description: string; ownerName: string; audience: "public" | "friend" | "email" };
+  eligible: boolean;
+  authRequired: boolean;
+  canResume: boolean;
+  signedIn: boolean;
+  authAvailable: boolean;
+  macDownloadUrl?: string;
+};
+type CardMessage = {
+  id: string;
+  role: "visitor" | "agent";
+  text: string;
+  status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied";
+};
+type CardConversation = {
+  conversation: { id: string; nickname: string };
+  messages: CardMessage[];
+  access: "unrequested" | "pending" | "allowed" | "denied";
+  expiresAt: number | null;
+  busy: boolean;
+};
+
+const releaseUrl = "https://github.com/getyak/agentroom/releases";
+const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
+const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
+const cardAction = <T,>(action: string, fields: Record<string, unknown>, signal?: AbortSignal) =>
+  api<T>("/friends", { action, ...fields }, "POST", signal);
+const statusText = (view: CardConversation) => {
+  if (view.access === "pending") return "Agent 主人正在审批你的对话请求。通过后，Agent 会回复你刚发的消息。";
+  if (view.access === "denied") return "Agent 主人未允许这次对话。";
+  if (view.messages.at(-1)?.status === "running") return "Agent 正在回复…";
+  if (view.messages.at(-1)?.status === "queued") return "消息已送出，等待 Agent 回复。";
+  if (view.messages.at(-1)?.status === "failed") return "Agent 暂时没能回复，可以重新发送。";
+  if (view.access === "unrequested") return view.messages.length
+    ? "对话授权已到期，发条消息可以重新申请。"
+    : "发出第一条消息后，Agent 主人会先收到审批。";
+  return "";
+};
+
+export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
+  const { token, handoff } = target;
+  const [preview, setPreview] = useState<CardPreview | null>(null);
+  const [view, setView] = useState<CardConversation | null>(null);
+  const [nickname, setNickname] = useState("");
+  const [draft, setDraft] = useState("");
+  const [problem, setProblem] = useState("");
+  const [syncProblem, setSyncProblem] = useState("");
+  const [unavailable, setUnavailable] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const [desktopLink, setDesktopLink] = useState<string | null>(null);
+  const requestVersion = useRef(0);
+  const action = useRef(false);
+  const pending = useRef<{ text: string; clientId: string }>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const requests = useRef<AbortController | null>(null);
+  const redeeming = useRef<{ handoff: string; result: Promise<CardConversation> } | null>(null);
+  const appWindow = navigator.userAgent.includes("AgentRoomCardWindow/");
+  const mac = !appWindow && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
+
+  const clearHandoff = useCallback(() => {
+    const current = readFriendShareHash(location.hash);
+    if (current?.kind !== "card" || current.token !== token || current.handoff !== handoff) return false;
+    const cleanTarget = { kind: "card", token } as const;
+    history.replaceState(history.state, "", friendShareUrl(location.origin, cleanTarget));
+    return true;
+  }, [token, handoff]);
+
+  const handleFailure = useCallback((error: unknown) => {
+    const code = errorCode(error);
+    if (code === "card_unavailable" || code === "card_conversation_changed") { setUnavailable(true); setView(null); setPreview(null); }
+    if (accessErrors.includes(code)) setView(null);
+    setProblem(friendError(error));
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    requests.current = controller;
+    const { signal } = controller;
+    const open = async () => {
+      try {
+        const next = await cardAction<CardPreview>("card-preview", { token }, signal);
+        const current = readFriendShareHash(location.hash);
+        if (signal.aborted || current?.kind !== "card" || current.token !== token || current.handoff && current.handoff !== handoff) return;
+        if (handoff && current.handoff === handoff) {
+          // StrictMode also re-runs this effect. Redeem the one-time code only once.
+          if (redeeming.current?.handoff !== handoff) {
+            redeeming.current = { handoff, result: cardAction<CardConversation>("card-open", { token, handoff }, signal) };
+          }
+          try {
+            const conversation = await redeeming.current.result;
+            if (!signal.aborted && clearHandoff()) { setPreview(next); setView(conversation); }
+          } catch (error) {
+            if (signal.aborted) return;
+            redeeming.current = null;
+            if (errorCode(error) !== "card_handoff_invalid") throw error;
+            // An existing cookie may belong to a different visitor on this card.
+            setUnavailable(true);
+            setProblem("连接码已失效。请从原网页重新打开 AgentRoom 以继续原对话。");
+          }
+        } else if (next.canResume) {
+          const conversation = await cardAction<CardConversation>("card-open", { token }, signal);
+          if (!signal.aborted) { setPreview(next); setView(conversation); }
+        } else setPreview(next);
+      } catch (error) { if (!signal.aborted) handleFailure(error); }
+    };
+    void open();
+    return () => controller.abort();
+  }, [token, handoff, retry, clearHandoff, handleFailure]);
+
+  const conversationId = view?.conversation.id;
+  useEffect(() => {
+    if (!conversationId) return;
+    let disposed = false;
+    let timer: number;
+    const refresh = async () => {
+      const version = requestVersion.current;
+      try {
+        if (document.visibilityState === "visible" && !action.current) {
+          const next = await cardAction<CardConversation>("card-view", { token, conversationId }, requests.current?.signal);
+          if (!disposed && !action.current && version === requestVersion.current) {
+            setView(next);
+            setSyncProblem("");
+          }
+        }
+      } catch (error) {
+        if (!disposed && version === requestVersion.current) {
+          const code = errorCode(error);
+          if (code === "card_unavailable" || code === "card_conversation_changed") handleFailure(error);
+          else if (accessErrors.includes(code)) {
+            handleFailure(error);
+            setPreview(null);
+            setRetry(count => count + 1);
+          }
+          else setSyncProblem("暂时无法更新对话，正在重试。");
+        }
+      } finally {
+        if (!disposed) timer = window.setTimeout(() => void refresh(), 3000);
+      }
+    };
+    timer = window.setTimeout(() => void refresh(), 3000);
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [token, conversationId, handleFailure]);
+
+  useEffect(() => {
+    const name = preview?.card.name;
+    if (!name) return;
+    const previous = document.title;
+    document.title = `${name} · AgentRoom`;
+    return () => { document.title = previous; };
+  }, [preview?.card.name]);
+
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [view?.messages.at(-1)?.id]);
+
+  const run = async (work: (signal: AbortSignal) => Promise<void>) => {
+    const signal = requests.current?.signal;
+    if (action.current || !signal || signal.aborted) return;
+    action.current = true;
+    requestVersion.current++;
+    setProblem("");
+    setBusy(true);
+    try { await work(signal); }
+    catch (error) { if (!signal.aborted) handleFailure(error); }
+    finally { if (!signal.aborted) setBusy(false); action.current = false; }
+  };
+
+  const open = () => run(async signal => {
+    setView(await cardAction<CardConversation>("card-open", { token, ...(nickname.trim() && { nickname: nickname.trim() }) }, signal));
+  });
+
+  const afterSignIn = () => void run(async signal => {
+    const next = await cardAction<CardPreview>("card-preview", { token }, signal);
+    setPreview(next);
+    if (next.eligible) setView(await cardAction<CardConversation>("card-open", { token }, signal));
+  });
+
+  const switchAccount = () => void run(async signal => {
+    await cardAction("auth-logout", {}, signal);
+    setPreview(await cardAction<CardPreview>("card-preview", { token }, signal));
+  });
+
+  const send = (event: FormEvent) => {
+    event.preventDefault();
+    const text = draft.trim();
+    if (!text || !view || view.busy || view.access === "pending" || view.access === "denied") return;
+    void run(async signal => {
+      if (pending.current?.text !== text) pending.current = { text, clientId: key() };
+      const next = await cardAction<CardConversation>("card-send", { token, conversationId: view.conversation.id, ...pending.current }, signal);
+      setView(next);
+      pending.current = null;
+      setDraft(current => current.trim() === text ? "" : current);
+    });
+  };
+
+  const openDesktop = () => void run(async signal => {
+    setDesktopLink(null);
+    let conversation = view;
+    if (!conversation && preview?.card.audience !== "public" && preview?.eligible) {
+      conversation = await cardAction<CardConversation>("card-open", { token }, signal);
+      setView(conversation);
+    }
+    const continuation = conversation
+      ? await cardAction<{ handoff: string }>("card-handoff", { token, conversationId: conversation.conversation.id }, signal)
+      : null;
+    signal.throwIfAborted();
+    const url = desktopFriendShareUrl(location.origin, { kind: "card", token, ...continuation });
+    setDesktopLink(url);
+    location.href = url;
+  });
+
+  if (!preview) return <section className="friends-panel agent-share-card" data-testid="agent-share-card">
+    <h1>Agent 名片</h1>
+    {problem ? <>
+      <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>
+      {!unavailable && <button type="button" className="friends-button" onClick={() => { setProblem(""); setRetry(count => count + 1); }}>重新载入</button>}
+    </> : <p className="friends-muted" role="status">正在打开名片…</p>}
+  </section>;
+
+  const { card } = preview;
+  const publicCard = card.audience === "public";
+  const locked = view?.access === "pending" || view?.access === "denied";
+  const status = view ? syncProblem || statusText(view) : "";
+  return <section className="friends-panel agent-share-card" data-testid="agent-share-card">
+    <header className="agent-share-identity">
+      <div className="agent-share-avatar"><Bot aria-hidden="true" size={30} strokeWidth={1.6} /></div>
+      <div><h1 data-testid="agent-share-name">{card.name}</h1><p>{card.ownerName} 的 Agent</p></div>
+    </header>
+    {card.description && <p className="agent-share-description" data-testid="agent-share-description">{card.description}</p>}
+    {problem && <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>}
+
+    {view ? <section className="agent-share-conversation" aria-label={`与 ${card.name} 的对话`} data-testid="agent-share-conversation" data-access={view.access}>
+      <div className="friends-messages agent-share-messages" role="log" aria-label="对话消息" ref={list}>
+        {view.messages.map(message => <div className={`friends-message${message.role === "visitor" ? " mine" : ""}`} key={message.id}
+          data-testid={`agent-share-message-${message.role}`}>
+          <span className="agent-share-message-author">{message.role === "visitor" ? view.conversation.nickname : card.name}</span>
+          <span>{message.text}</span>
+        </div>)}
+        {!view.messages.length && <p className="friends-muted">发条消息，开始和 {card.name} 聊天。</p>}
+      </div>
+      {status && <p role="status" className="agent-share-status" data-testid="agent-share-status">{status}</p>}
+      {!locked && <form className="agent-share-compose" onSubmit={send}>
+        <textarea aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={2} maxLength={4000}
+          value={draft} onChange={event => setDraft(event.target.value)} />
+        <button type="submit" className="friends-button primary" disabled={busy || view.busy || !draft.trim()} data-testid="agent-share-send"><Send size={16} aria-hidden="true" />发送</button>
+      </form>}
+    </section> : publicCard || preview.eligible ? <form className="agent-share-start" onSubmit={event => { event.preventDefault(); void open(); }}>
+      {publicCard && <>
+        <p className="friends-muted">无需登录。发出第一条消息后，Agent 主人会先收到审批。</p>
+        <label className="friends-field">昵称（选填）<input maxLength={48} autoComplete="nickname" data-testid="agent-share-nickname"
+          value={nickname} onChange={event => setNickname(event.target.value)} /></label>
+      </>}
+      <button type="submit" className="friends-button primary" disabled={busy} data-testid="agent-share-start"><MessageCircle size={17} aria-hidden="true" />在网页开始对话</button>
+    </form> : preview.signedIn ? <div className="agent-share-start">
+      <p className="friends-muted" role="status">当前账号不在邀请范围内。请使用收到邀请的账号。</p>
+      <button type="button" className="friends-button" disabled={busy} data-testid="agent-share-switch-account" onClick={switchAccount}>切换账号</button>
+    </div> : <>
+      <p className="friends-muted">使用收到邀请的邮箱验证后，即可开始对话。</p>
+      <FriendsSignIn available={preview.authAvailable} ownerName="" onSignedIn={afterSignIn} />
+    </>}
+
+    {!appWindow && <footer className="agent-share-footer">
+      {mac && <button type="button" className="friends-text" disabled={busy} data-testid="agent-share-open-mac" onClick={openDesktop}><ArrowUpRight size={15} aria-hidden="true" />在 AgentRoom 中打开</button>}
+      {mac && desktopLink && <a href={desktopLink} className="friends-text" data-testid="agent-share-retry-mac">重新打开 App</a>}
+      <a href={preview.macDownloadUrl || releaseUrl} target="_blank" rel="noopener noreferrer" className="friends-text" data-testid="agent-share-download"><ArrowDownToLine size={15} aria-hidden="true" />下载 Mac 版</a>
+    </footer>}
+  </section>;
+}

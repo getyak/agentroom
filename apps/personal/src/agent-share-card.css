@@ -1,0 +1,37 @@
+.friends-page main:has(.agent-share-card) {
+  max-width: 680px;
+  margin-block-start: clamp(0px, 7vh, 70px);
+  padding: clamp(20px, 6vw, 40px);
+  border-radius: 24px;
+  box-shadow: 0 16px 68px rgb(27 60 41 / 7%);
+}
+
+.friends-panel.agent-share-card { gap: 20px; }
+.agent-share-identity { display: flex; align-items: center; gap: 14px; }
+.agent-share-identity > div:last-child { min-width: 0; }
+.friends-page .agent-share-card h1 { margin: 0; font-size: clamp(1.65rem, 5vw, 2.05rem); line-height: 1.15; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.agent-share-card .agent-share-identity p { margin-top: 4px; color: #50675b; overflow-wrap: anywhere; }
+.agent-share-avatar { display: grid; place-items: center; flex: 0 0 58px; height: 58px; border-radius: 18px; color: #165b3d; background: #e8f3eb; }
+.agent-share-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-share-start { display: grid; gap: 14px; justify-items: start; }
+.agent-share-start .friends-field { width: min(100%, 260px); }
+.agent-share-card .friends-button { min-height: 40px; }
+.agent-share-card .friends-button.primary { padding-inline: 14px; }
+.agent-share-conversation { display: grid; gap: 10px; }
+.agent-share-messages { box-sizing: border-box; height: clamp(190px, 34vh, 330px); padding: 12px; border-radius: 12px; background: #f9fbf8; }
+.agent-share-messages .friends-message { display: grid; gap: 2px; background: #fff; }
+.agent-share-messages .friends-message.mine { background: #ecf6ee; }
+.agent-share-message-author { color: #436455; font-size: .76rem; font-weight: 600; }
+.agent-share-status { color: #3c6152; font-size: .875rem; }
+.agent-share-compose { display: flex; align-items: end; gap: 8px; }
+.agent-share-footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; border-top: 1px solid var(--friends-border); padding-top: 12px; }
+.agent-share-card .agent-share-footer .friends-text { display: inline-flex; align-items: center; gap: 5px; padding: 3px 0; text-decoration: none; color: #3c6152; font-size: .875rem; }
+.agent-share-card .agent-share-footer .friends-text:hover { text-decoration: underline; }
+.agent-share-card :is(button, a, input, textarea):focus-visible { outline: 2px solid #176948; outline-offset: 2px; }
+
+@media (max-width: 430px) {
+  .friends-page main:has(.agent-share-card) { margin-block-start: 0; border-radius: 16px; }
+  .friends-panel.agent-share-card { gap: 14px; }
+  .agent-share-avatar { flex-basis: 48px; height: 48px; border-radius: 13px; }
+  .agent-share-avatar svg { width: 25px; height: 25px; }
+}

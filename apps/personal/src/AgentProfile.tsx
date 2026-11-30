@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Clock3, Loader2, Pause, Play, Settings2 } from "lucide-react";
+import { Check, ChevronRight, Clock3, Link2, Loader2, Pause, Play, Settings2 } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Modal } from "./ConversationPanels";
 import { Avatar, availabilityText } from "./MessengerDialogs";
@@ -23,8 +23,8 @@ const formatDate = (value: string, timeZone?: string) => {
   catch { return new Date(value).toLocaleString("zh-CN"); }
 };
 
-export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare }: {
-  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void;
+export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare, onGroupShare }: {
+  contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void;
 }) {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
@@ -124,7 +124,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <div className="im-agent-profile" data-testid="im-agent-profile" data-contact-id={contact.id}>
-      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><h3>{contact.name}</h3><span>@{contact.handle}</span><small><i className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} />{availabilityText[contact.availability]}</small></div></div>
+      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3>{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><small><i className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} />{availabilityText[contact.availability]}</small></div></div>
       {contact.description && <p className="im-agent-description">{contact.description}</p>}
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
@@ -141,7 +141,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
       </section>}
       {contact.kind === "agent" && <section className="im-agent-section">
         <div className="im-agent-actions">
-          {onShare && <button className="im-secondary" type="button" data-testid="im-agent-share" onClick={onShare}>分享 Agent</button>}
+          {onGroupShare && <button className="im-secondary" type="button" data-testid="im-agent-group-share" onClick={onGroupShare}>分享到好友群</button>}
           <button className="im-secondary" type="button" data-testid="im-agent-tools-open" aria-expanded={toolsOpen}
             aria-controls="im-agent-tools" onClick={() => setToolsOpen(open => !open)}>工具权限</button>
           <button className="im-text-button" type="button" data-testid="im-agent-approvals" onClick={onApprovals}>

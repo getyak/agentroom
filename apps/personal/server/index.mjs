@@ -29,6 +29,7 @@ import { DesktopSharing } from './desktop-sharing.mjs';
 import { GroupSharing } from './group-sharing.mjs';
 import { FriendsClient } from './friends-client.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
+import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
@@ -139,7 +140,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -177,6 +178,8 @@ export async function createPersonalServer(options = {}) {
   const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
   Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
   const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
+  const agentCardHost = new AgentCardHost(store, friends, messenger, { deps: localAgentDeps, notify,
+    ...(options.agentCardExecutor && { executor: options.agentCardExecutor, resolveBinding: options.agentCardBinding }) });
   const isolatedCatalog = Boolean(options.discoverLocalAgents || options.localAgentDeps?.spawn || process.env.AGENTROOM_AUTOMATION_MODE);
   const assistants = options.assistantManager === false ? null : options.assistantManager || (options.discoverLocalAgents ? null : new AssistantManager({ dataDir, home: localAgentDeps.home, env: localAgentDeps.env, commands: localAgentDeps.commands,
     fetch: options.assistantFetch || (isolatedCatalog ? async () => { throw new Error('Synthetic catalog offline'); } : fetch), notify: () => notify({ kind: 'assistant_management' }) }));
@@ -330,7 +333,7 @@ export async function createPersonalServer(options = {}) {
     ['queued', 'running', 'verifying', 'needs_input', 'unknown'].includes(run.status) || run.cancelPending || run.stopUnconfirmed || run.requiresReconciliation).length + artifactAPI.blockers() + store.list('thread').flatMap(thread => thread.decisions || []).filter(decision => decision.kind === 'provider_approval' && ['pending','sending','unknown'].includes(decision.state)).length + store.list('play_job').filter(j => ['queued', 'running', 'stopping', 'unknown'].includes(j.status)).length;
   const cancelWorkspaceSwitch = () => {
     if (!switchPrepared || shuttingDown) return;
-    sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false;
+    sharing.suspended = false; playrooms.suspended = false; friendsAgentHost.suspended = false; agentCardHost.suspended = false;
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
@@ -361,7 +364,12 @@ export async function createPersonalServer(options = {}) {
           const body = await readJSON(request);
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
-          const result = await friends.act(body);
+          if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
+          const result = body.action === 'card-create' ? await agentCardHost.create(body) : await friends.act(body);
+          if (['auth-verify', 'auth-logout', 'card-decide', 'card-revoke'].includes(body.action)) {
+            agentCardHost.kick();
+            notify({ agentCardInbox: true });
+          }
           if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
           return json(response, 200, result);
         }
@@ -923,6 +931,7 @@ export async function createPersonalServer(options = {}) {
   worker.start();
   providerApprovals.start();
   friendsAgentHost.start();
+  agentCardHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
     server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, agentWorkspaces: messenger.workspaces,
@@ -932,7 +941,7 @@ export async function createPersonalServer(options = {}) {
     cancelWorkspaceSwitch,
     async prepareWorkspaceSwitch() {
       if (switchPrepared || shuttingDown) throw new Error('Workspace is already switching');
-      switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true;
+      switchPrepared = true; sharing.suspended = true; playrooms.suspended = true; friendsAgentHost.suspended = true; agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       try {
         await roomieTask;
@@ -942,7 +951,7 @@ export async function createPersonalServer(options = {}) {
           if (Date.now() > deadline) throw new Error('Workspace still has pending requests');
           await new Promise(resolveWait => setTimeout(resolveWait, 10));
         }
-        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running));
+        const count = blockingRuns() + Number(Boolean(friendsAgentHost.running)) + Number(Boolean(agentCardHost.task));
         if (count) cancelWorkspaceSwitch();
         return { blockingRuns: count };
       } catch (error) { cancelWorkspaceSwitch(); throw error; }
@@ -955,6 +964,7 @@ export async function createPersonalServer(options = {}) {
     async close() {
       if (shuttingDown) return;
       shuttingDown = true;
+      agentCardHost.suspended = true;
       if (federatedAgentHost) federatedAgentHost.suspended = true;
       friendWatch.abort();
       clearInterval(roomieTimer);
@@ -963,7 +973,7 @@ export async function createPersonalServer(options = {}) {
       const stopped = server.listening ? new Promise((resolveClose) => server.close(resolveClose)) : Promise.resolve();
       server.closeIdleConnections();
       await roomieTask;
-      await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close();
+      await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
       await sharing.close(); await remoteNodes.close();
       stopProfileWatch();
       let assistantStopError;

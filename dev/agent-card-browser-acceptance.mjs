@@ -1,0 +1,263 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
+import { createPersonalServer } from '../apps/personal/server/index.mjs';
+
+const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
+const { chromium, expect } = requireDesktop('@playwright/test');
+const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
+const dataDir = await mkdtemp(join(evidence || tmpdir(), 'agent-card-browser-'));
+const staticDir = resolve(process.env.AGENTROOM_AGENT_CARD_STATIC_DIR || 'apps/personal/dist');
+const codes = new Map();
+const pageErrors = [];
+const macUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
+let service;
+let workspace;
+let browser;
+
+try {
+  service = await openFriendsService({
+    dataDir,
+    staticDir,
+    sendCode: async (email, code) => { codes.set(email, code); },
+  });
+
+  const endpoint = `${service.origin}/api/friends`;
+  async function friendAction(action, payload = {}, bearer) {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { Origin: service.origin, 'Content-Type': 'application/json', ...(bearer && { Authorization: `Bearer ${bearer}` }) },
+      body: JSON.stringify({ action, ...payload }),
+    });
+    const result = await response.json();
+    assert.equal(response.status, 200, `${action}: ${result.error?.code || response.status}`);
+    return result;
+  }
+  const ownerEmail = 'owner@example.test';
+  const legacy = randomBytes(32).toString('base64url');
+  const { challengeId } = await friendAction('auth-start', { email: ownerEmail }, legacy);
+  const login = await friendAction('auth-verify', { challengeId, code: codes.get(ownerEmail), name: '名片主人' }, legacy);
+  const { profile: owner, sessionToken } = login;
+  const ownerAction = (action, fields) => friendAction(action, fields, sessionToken);
+  const createCard = (audience, recipient) => ownerAction('card-create', {
+    clientId: randomUUID(), localAgentId: 'agent_codex', name: '旅行规划助手', description: '擅长设计周末路线。',
+    audience, ...(recipient && { recipient }),
+  });
+  const approve = async decision => {
+    const { requests } = await ownerAction('card-inbox');
+    const request = requests.find(item => item.status === 'pending');
+    assert.ok(request, 'the owner can see the pending request');
+    await ownerAction('card-decide', { conversationId: request.id, requestId: request.requestId, decision });
+    return request;
+  };
+  const reply = async (request, response) => {
+    const { jobs } = await ownerAction('card-work');
+    assert.equal(jobs.length, 1);
+    const claim = { jobId: jobs[0].id, claim: randomBytes(32).toString('base64url') };
+    const { context } = await ownerAction('card-claim', claim);
+    assert.equal(context.request, request);
+    await ownerAction('card-finish', { ...claim, text: response });
+  };
+
+  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+  const newPage = async (options = {}) => {
+    const page = await browser.newPage(options);
+    page.on('pageerror', error => pageErrors.push(error.message));
+    return page;
+  };
+  const send = async (page, text) => {
+    await page.getByTestId('agent-share-message-input').fill(text);
+    await page.getByTestId('agent-share-send').click();
+    await expect(page.getByTestId('agent-share-message-visitor').last()).toContainText(text);
+  };
+  const signIn = async (page, email) => {
+    await page.getByTestId('friends-account-email').fill(email);
+    await page.getByTestId('friends-account-start').click();
+    await expect(page.getByTestId('friends-account-code')).toBeVisible();
+    await page.getByTestId('friends-account-code').fill(codes.get(email));
+    await page.getByTestId('friends-account-verify').click();
+  };
+
+  const publicShare = await createCard('public');
+  const guest = await newPage({ viewport: { width: 390, height: 844 }, userAgent: macUserAgent });
+  await guest.goto(publicShare.url);
+  await expect(guest.getByTestId('agent-share-name')).toHaveText('旅行规划助手');
+  await expect(guest.getByTestId('agent-share-description')).toHaveText('擅长设计周末路线。');
+  await expect(guest.getByTestId('friends-account-login')).toHaveCount(0);
+  if (evidence) await guest.screenshot({ path: join(evidence, 'anonymous-card-390.png') });
+  await guest.getByTestId('agent-share-nickname').fill('访客甲');
+  await guest.getByTestId('agent-share-start').click();
+  const firstMessage = '帮我安排两天的海边旅行。';
+  const firstReply = '先安排一条海边步道。';
+  await send(guest, firstMessage);
+  await expect(guest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
+  assert.equal((await ownerAction('card-work')).jobs.length, 0);
+  const firstRequest = await approve('once');
+  assert.equal(firstRequest.nickname, '访客甲');
+  assert.equal(firstRequest.text, firstMessage);
+  await reply(firstMessage, firstReply);
+  await expect(guest.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(guest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+  assert.ok(await guest.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await guest.reload();
+  await expect(guest.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  if (evidence) await guest.screenshot({ path: join(evidence, 'approved-chat-390.png') });
+  console.log('PASS anonymous profile, approval gated execution, reply, browser reload and mobile width');
+
+  await guest.getByTestId('agent-share-open-mac').click();
+  await expect(guest.getByTestId('agent-share-retry-mac')).toBeVisible();
+  const desktopLink = new URL(await guest.getByTestId('agent-share-retry-mac').getAttribute('href'));
+  assert.equal(desktopLink.protocol, 'agentroom:');
+  assert.equal(desktopLink.searchParams.get('origin'), service.origin);
+  assert.match(new URLSearchParams(desktopLink.hash.slice(1)).get('handoff'), /^[A-Za-z0-9_-]{43}$/);
+  const macWindow = await newPage({ userAgent: `${macUserAgent} AgentRoomCardWindow/1` });
+  await macWindow.goto(`${publicShare.url.split('#')[0]}${desktopLink.hash}`);
+  await expect(macWindow.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(macWindow).toHaveURL(publicShare.url);
+  await expect(macWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);
+  await macWindow.reload();
+  await expect(macWindow.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  const macAction = (action, fields = {}) => macWindow.request.post(endpoint, {
+    headers: { Origin: service.origin },
+    data: { action, token: publicShare.card.token, ...fields },
+  });
+  const currentConversation = (await (await macAction('card-view')).json()).conversation;
+  const outsider = await newPage();
+  await outsider.goto(publicShare.url);
+  await outsider.getByTestId('agent-share-start').click();
+  await expect(outsider.getByTestId('agent-share-message-visitor')).toHaveCount(0);
+  await send(outsider, '另一个访客的消息');
+  await approve('deny');
+  await expect(outsider.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'denied');
+  await expect(outsider.getByTestId('agent-share-send')).toHaveCount(0);
+  await expect(guest.getByTestId('agent-share-message-visitor')).toHaveCount(1);
+  const secondHandoff = await outsider.request.post(endpoint, {
+    headers: { Origin: service.origin },
+    data: { action: 'card-handoff', token: publicShare.card.token },
+  });
+  assert.equal(secondHandoff.status(), 200);
+  const { handoff } = await secondHandoff.json();
+  await macWindow.goto(`${publicShare.url}&handoff=${handoff}`);
+  await expect(macWindow.getByTestId('agent-share-message-visitor')).toContainText('另一个访客的消息');
+  await expect(macWindow.getByTestId('agent-share-message-agent')).toHaveCount(0);
+  await expect(macWindow).toHaveURL(publicShare.url);
+  const staleSend = await macAction('card-send', { conversationId: currentConversation.id, clientId: randomUUID(), text: '这是上一段对话的消息' });
+  assert.equal(staleSend.status(), 409);
+  assert.equal((await staleSend.json()).error.code, 'card_conversation_changed');
+  await macWindow.goto(`${publicShare.url}&handoff=${handoff}`);
+  await expect(macWindow.getByTestId('agent-share-error')).toContainText('连接码已失效');
+  await expect(macWindow.getByTestId('agent-share-conversation')).toHaveCount(0);
+  console.log('PASS one-time Mac handoff, independent visitors, denial, same-card visitor switch and stale handoff masking');
+
+  const recipient = 'traveler@example.test';
+  const emailShare = await createCard('email', recipient);
+  const target = await newPage({ viewport: { width: 1200, height: 880 } });
+  await target.goto(emailShare.url);
+  await signIn(target, 'wrong-account@example.test');
+  await expect(target.getByTestId('agent-share-switch-account')).toBeVisible();
+  await target.getByTestId('agent-share-switch-account').click();
+  await signIn(target, recipient);
+  await expect(target.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+  await send(target, '邮箱邀请已收到了。');
+  await reply('邮箱邀请已收到了。', '欢迎继续聊天。');
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('欢迎继续聊天。');
+
+  const registered = await target.request.get(endpoint);
+  assert.equal(registered.status(), 200);
+  const { profile: friend } = await registered.json();
+  const { relationship } = await ownerAction('request', { code: friend.code, version: 0 });
+  const accepted = await target.request.post(endpoint, {
+    headers: { Origin: service.origin },
+    data: { action: 'respond', code: owner.code, version: relationship.version, decision: 'accept' },
+  });
+  assert.equal(accepted.status(), 200);
+  const friendShare = await createCard('friend', friend.code);
+  await target.goto(friendShare.url);
+  await target.getByTestId('agent-share-start').click();
+  await expect(target.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+  await send(target, '好友链接有效。');
+  await reply('好友链接有效。', '已接上好友对话。');
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('已接上好友对话。');
+  console.log('PASS verified email and existing friend invitations, and wrong-account recovery');
+
+  await ownerAction('card-revoke', { cardId: publicShare.card.id });
+  await guest.bringToFront();
+  await expect(guest.getByTestId('agent-share-error')).toBeVisible();
+  await expect(guest.getByTestId('agent-share-conversation')).toHaveCount(0);
+  console.log('PASS revocation clears the open browser conversation');
+
+  const simulatedExecution = { agentId: 'codex', provider: 'openai', model: 'synthetic-model', thinking: 'medium' };
+  workspace = await createPersonalServer({
+    dataDir: join(dataDir, 'workspace'), port: 0, staticDir, friendsOrigin: service.origin,
+    discoverLocalAgents: async () => ({ agents: [{
+      id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
+      profile: { agentId: 'codex', defaults: simulatedExecution, models: [], providers: ['openai'], thinkingLevels: ['medium'],
+        modelThinkingLevels: {}, source: '合成模型', version: 'test', guestCompatible: true },
+    }] }),
+    agentCardBinding: async () => ({ backend: 'codex', execution: simulatedExecution, fingerprint: 'synthetic' }),
+    agentCardExecutor: {
+      async execute(context) {
+        assert.equal(context.task, '这条消息通过你的审批后，帮我查清行程。');
+        return { markdown: '已通过本机工作区回复。' };
+      },
+      async close() {},
+    },
+  });
+  await workspace.listen();
+  const workspaceOrigin = `http://127.0.0.1:${workspace.address().port}`;
+  const workspaceRequest = async (path, fields) => {
+    const response = await fetch(`${workspaceOrigin}/api${path}`, fields ? {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+    } : undefined);
+    const result = await response.json();
+    assert.equal(response.ok, true, `${path}: ${result.error?.code || response.status}`);
+    return result;
+  };
+  await workspaceRequest('/workspace/onboarding', { action: 'complete', name: '分享验收', clientId: randomUUID() });
+  await workspaceRequest('/contacts');
+  const workspaceAgent = await workspaceRequest('/contacts', { clientId: randomUUID(), kind: 'agent', name: '旅行 Codex',
+    handle: 'journey', binding: { type: 'local', localAgentId: 'codex' } });
+  assert.equal(workspaceAgent.availability, 'ready', workspaceAgent.configurationError);
+  const creator = await newPage({ viewport: { width: 1280, height: 900 } });
+  await creator.goto(workspaceOrigin);
+  await creator.getByTestId('im-nav-contacts').click();
+  await creator.getByTestId(`im-contact-${workspaceAgent.id}`).click();
+  await creator.getByTestId('im-agent-profile-open').click();
+  await creator.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
+  await signIn(creator, 'workspace-owner@example.test');
+  await creator.getByTestId('im-agent-sharing-public').check();
+  await creator.getByTestId('im-agent-sharing-description').fill('在这里讨论你的周末路线。');
+  await creator.getByTestId('im-agent-sharing-create').click();
+  const url = await creator.getByTestId(/^im-agent-sharing-link-[a-f0-9-]{36}$/).inputValue();
+  if (evidence) await creator.getByTestId('im-agent-sharing').screenshot({ path: join(evidence, 'owner-share.png') });
+  const freshGuest = await newPage();
+  await freshGuest.goto(url);
+  await expect(freshGuest.getByTestId('agent-share-name')).toHaveText('旅行 Codex');
+  await freshGuest.getByTestId('agent-share-start').click();
+  await send(freshGuest, '这条消息通过你的审批后，帮我查清行程。');
+  await expect(freshGuest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
+  const { requests } = await workspaceRequest('/friends', { action: 'card-inbox' });
+  assert.equal(requests.length, 1);
+  await creator.bringToFront();
+  await creator.getByTestId('personal-modal-close').click();
+  await creator.getByTestId('im-nav-approvals').click();
+  await creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`).click();
+  for (const choice of ['once', '1d', '7d', '30d', 'deny']) {
+    await expect(creator.getByTestId(`im-agent-visitor-${choice}`)).toBeEnabled();
+  }
+  if (evidence) await creator.getByTestId('im-agent-visitor-approval').screenshot({ path: join(evidence, 'owner-approval.png') });
+  await creator.getByTestId('im-agent-visitor-7d').click();
+  await freshGuest.bringToFront();
+  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText('已通过本机工作区回复。', { timeout: 15000 });
+  assert.deepEqual(pageErrors, []);
+  console.log('PASS owner name-side share, all five decision controls, desktop-style approvals and source worker relay');
+} finally {
+  await browser?.close();
+  await workspace?.close();
+  await service?.close();
+  await rm(dataDir, { recursive: true, force: true });
+}

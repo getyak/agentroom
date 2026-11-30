@@ -60,3 +60,13 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
 
 `GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
+
+## Agent 名片和访客对话
+
+本机 Codex 或 Pi 的名字旁提供「分享」。选择已有好友、指定邮箱，或允许持公开链接的访客提交对话申请。名片使用你输入的名称和公开简介。选择好友或邮箱后，把生成的链接发给对方。对方验证匹配的账号即可在网页开始；既有好友的关系被撤销后，该链接也失去对应授权。
+
+公开名片允许访客不登录就发送第一条消息。来源设备在「审批」显示昵称和消息。主人可以允许本次对话（最多 1 小时）、1 天、7 天或 30 天，也可以拒绝或撤销已有许可。审批只作用于当前访客的对话，第一条消息在批准前等待。撤销名片会停止所有通过该链接创建的对话。
+
+在 Mac 上可从名片打开 AgentRoom。已进入对话时，网页向 App 交接一枚短期一次性凭据，由隔离窗口打开同一会话。原链接在网页中依旧可用。交接范围限此对话。分享运行在原设备的隔离工作目录，只提供名片内容与此对话的上下文。凭据、私人聊天和其他工作区数据保留在原设备。来源设备切换助手的模型、账号或配置后，需要重新创建分享链接。
+
+朋友自己的 Codex 或 Pi 可以通过同一个好友网页配对 Mac/Linux 后台进程。参见[网页配对本机 Agent](paired-runner.md)。

@@ -4,7 +4,8 @@ import { api, key, RequestError } from "./api";
 import { FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField } from "./FriendShare";
-import { readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
+import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
+import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import "./friends.css";
 
 type Person = { code: string; name: string };
@@ -110,6 +111,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [name, setName] = useState(ownerName);
   const [query, setQuery] = useState("");
   const [candidate, setCandidate] = useState<Candidate | null>(null);
+  const [cardLink, setCardLink] = useState("");
   const [link, setLink] = useState<Invite | null>(null);
   const [selected, setSelected] = useState<Person | null>(null);
   const [openedRoom, setOpenedRoom] = useState<{ groupId: string; agentId?: string } | null>();
@@ -139,6 +141,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       setConfirmRemove(null);
       inviteKey.current = null;
       setCandidate(current => current?.token ? { person: current.person, token: current.token } : null);
+      setCardLink("");
     }
     setState(current => ({ ...next, origin: next.origin || current?.origin }));
   }, []);
@@ -254,10 +257,13 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     await run(async () => {
       const value = query.trim();
       setCandidate(null);
+      setCardLink("");
       if (/^https?:\/\//i.test(value)) {
-        const target = readFriendShareUrl(value, state?.origin || location.origin);
+        const origin = state?.origin || location.origin;
+        const target = readFriendShareUrl(value, origin);
         if (!target) throw new Error("请粘贴同一 AgentRoom 好友服务生成的分享链接");
         if (target.kind === "agent") { setOpenedRoom(target); return; }
+        if (target.kind === "card") { setCardLink(friendShareUrl(origin, target)); return; }
         const result = await act<{ person: Person }>("preview", { token: target.token });
         setCandidate({ ...result, token: target.token });
       } else {
@@ -377,6 +383,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <div className="friends-row"><input id="friend-search" value={query} maxLength={500} placeholder="输入好友码或粘贴分享链接" onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
           <button type="submit" className="friends-button primary" disabled={busy || !query.trim()} data-testid="friends-find">查找</button></div>
       </form>
+      {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
       {candidate && <div className="friends-row friends-result" data-testid="friends-result">
         <span><strong>{candidate.person.name}</strong><small>{candidate.token ? "邀请你加好友" : candidate.person.code}</small></span>
         {candidate.self || candidate.person.code === state.profile.code ? <small>你的名片</small> :
@@ -401,6 +408,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
             <button type="button" className="friends-text" onClick={() => setConfirmRemove(item.person.code)}>移除</button>}
         </div>) : <p className="friends-muted">还没有好友。</p>}
       </section>
+      {browser && !shareTarget && state.auth?.signedIn && <PairedRunnerPanel key={state.profile.code} />}
     </>)}
   </div>;
 }
