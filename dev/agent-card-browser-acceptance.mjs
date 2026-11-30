@@ -91,6 +91,13 @@ try {
   if (evidence) await guest.screenshot({ path: join(evidence, 'anonymous-card-390.png') });
   await guest.getByTestId('agent-share-nickname').fill('访客甲');
   await guest.getByTestId('agent-share-start').click();
+  const chat = guest.getByTestId('agent-share-conversation');
+  const timeline = guest.getByTestId('agent-share-timeline');
+  await expect(timeline).toBeVisible();
+  await expect(guest.getByTestId('agent-share-description')).toHaveText('擅长设计周末路线。');
+  const mobileChat = await chat.boundingBox();
+  assert.ok(mobileChat.width >= 380 && mobileChat.height >= 820, 'mobile chat fills the viewport');
+  await expect(guest.getByTestId('agent-share-message-input')).toBeInViewport();
   const firstMessage = '帮我安排两天的海边旅行。';
   const firstReply = '先安排一条海边步道。';
   await send(guest, firstMessage);
@@ -117,6 +124,9 @@ try {
   const macWindow = await newPage({ userAgent: `${macUserAgent} AgentRoomCardWindow/1` });
   await macWindow.goto(`${publicShare.url.split('#')[0]}${desktopLink.hash}`);
   await expect(macWindow.getByTestId('agent-share-message-agent')).toContainText(firstReply);
+  await expect(macWindow.getByTestId('agent-share-timeline')).toBeVisible();
+  const desktopChat = await macWindow.getByTestId('agent-share-conversation').boundingBox();
+  assert.ok(desktopChat.width > 800 && desktopChat.height > 680, 'desktop IM uses the main conversation pane');
   await expect(macWindow).toHaveURL(publicShare.url);
   await expect(macWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);
   await macWindow.reload();
