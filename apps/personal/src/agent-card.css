@@ -101,3 +101,27 @@
 .im-a2a-profile > ul { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .im-a2a-profile > ul > li { padding: 9px 12px; border-radius: 8px; background: var(--im-card-soft); }
 .im-a2a-profile li > ul { color: var(--im-muted); padding-inline-start: 17px; margin: 4px 0 0; font-size: 12px; }
+
+.im-agent-card-plan {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--im-ink);
+}
+.im-agent-card-history { margin-top: 6px; }
+.im-agent-card-history-state, .im-agent-card-history-data {
+  padding: 9px 4px 3px 19px;
+  color: var(--im-muted);
+  font-size: 11px;
+}
+.im-agent-card-history-state button { color: var(--im-link, var(--im-blue)); text-decoration: underline; }
+.im-agent-card-history-data ul { display: grid; gap: 5px; list-style: none; padding: 0; margin: 0 0 8px; }
+.im-agent-card-history-data li {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.im-agent-card-history-data li > span:last-child { text-align: right; }
+.im-agent-card-history-track { display: block; height: 5px; border-radius: 999px; background: var(--im-card-soft); }
+.im-agent-card-history-track > span { display: block; height: 100%; border-radius: inherit; background: var(--im-blue); }

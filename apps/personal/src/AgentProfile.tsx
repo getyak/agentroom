@@ -7,6 +7,8 @@ import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-typ
 import type { Contact } from "./types";
 import "./agent-profile.css";
 import { AgentCard } from "./AgentCard";
+import { AgentOriginTag } from "./AgentOriginTag";
+import { contactDescription } from "./contact-presence";
 import { AgentToolAccess } from "./AgentToolAccess";
 import { AgentWorkspaceEditor } from "./AgentWorkspaceEditor";
 
@@ -26,6 +28,7 @@ const formatDate = (value: string, timeZone?: string) => {
 export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread, pendingApprovals, onApprovals, onShare, onGroupShare }: {
   contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void;
 }) {
+  const description = contactDescription(contact);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [changingVisibility, setChangingVisibility] = useState(false);
@@ -124,8 +127,8 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <div className="im-agent-profile" data-testid="im-agent-profile" data-contact-id={contact.id}>
-      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3>{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><small><i className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} />{availabilityText[contact.availability]}</small></div></div>
-      {contact.description && <p className="im-agent-description">{contact.description}</p>}
+      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><small><i className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} />{availabilityText[contact.availability]}</small></div></div>
+      {description && <p className="im-agent-description">{description}</p>}
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
       {contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false && <>

@@ -13,12 +13,17 @@ const state = await mkdtemp(join(output, 'isolated-'));
 const native = process.argv.includes('--native');
 let application, nativePage;
 let model = 'synthetic-remote-model';
+let localWeeklyQuota = false;
+const staticDir = resolve(process.env.AGENTROOM_CARDS_STATIC_DIR || 'apps/personal/dist');
 const profile = () => ({ agentId: 'codex', defaults: { provider: 'openai', model, thinking: 'high' }, models: [], providers: ['openai'], thinkingLevels: ['high'], version: model });
-const host = await createPersonalServer({ dataDir: join(state, 'host'), port: 0, nodePollMs: 0, codexCommand: '/missing-synthetic',
+const host = await createPersonalServer({ dataDir: join(state, 'host'), port: 0, staticDir, nodePollMs: 0, codexCommand: '/missing-synthetic',
   discoverLocalAgents: async () => ({ checkedAt: new Date().toISOString(), agents: [{ id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true }, profile: profile(),
-    quota: { status: 'available', checkedAt: new Date().toISOString(), windows: [{ remainingPercent: 72.5, windowMinutes: 300, resetsAt: '2026-11-15T08:00:00Z' }, { remainingPercent: 0, windowMinutes: 10080 }], credits: { balance: '12.50', unlimited: false } } }] }),
+    quota: localWeeklyQuota ? {
+      status: 'available', provider: 'openai', source: 'Codex 账户用量', checkedAt: new Date().toISOString(),
+      plan: 'pro', binding: 'synthetic-private-binding', windows: [{ remainingPercent: 64, windowMinutes: 10080 }],
+    } : { status: 'available', checkedAt: new Date().toISOString(), windows: [{ remainingPercent: 72.5, windowMinutes: 300, resetsAt: '2026-11-15T08:00:00Z' }, { remainingPercent: 0, windowMinutes: 10080 }], credits: { balance: '12.50', unlimited: false } } }] }),
   sharingAddresses: () => ['127.0.0.1'], sharingPort: 0 });
-const peer = await createPersonalServer({ dataDir: join(state, 'peer'), port: 0, staticDir: resolve('apps/personal/dist'), nodePollMs: 0, remotePollMs: 0, codexCommand: '/missing-synthetic', discoverLocalAgents: async () => ({ agents: [] }) });
+const peer = await createPersonalServer({ dataDir: join(state, 'peer'), port: 0, staticDir, nodePollMs: 0, remotePollMs: 0, codexCommand: '/missing-synthetic', discoverLocalAgents: async () => ({ agents: [] }) });
 const api = async (app, path, body) => {
   if (app === peer && nativePage) {
     const result = await nativePage.evaluate(async ({ path, body }) => window.agentStudioPersonal.request({ path: `/api${path}`, method: body ? 'POST' : 'GET', ...(body ? { body } : {}) }), { path, body });
@@ -50,6 +55,9 @@ try {
   const open = async () => { await page.getByTestId('im-nav-contacts').click(); await page.getByTestId(`im-contact-connection_${added.connections[0].id}`).click(); };
   await open();
   await expect(page.getByTestId('im-agent-card-model')).toHaveText(model);
+  await expect(page.getByTestId('agent-origin-tag')).toContainText('远程设备');
+  await expect(page.getByTestId('agent-origin-tag')).toContainText('MacBook 测试设备');
+  await expect(page.getByTestId('im-agent-card-history-toggle')).toHaveCount(0);
   await expect(page.getByTestId('im-agent-card-thinking')).toHaveText('high');
   await expect(page.getByTestId('im-agent-card-quota')).toContainText('5 小时剩余 72.5%');
   await expect(page.getByTestId('im-agent-card-quota')).toContainText('7 天剩余 0%');
@@ -102,7 +110,54 @@ try {
   await page.reload(); await open();
   await expect(page.getByTestId('im-agent-card-source')).toContainText('上次读取');
   await expect(page.getByTestId('im-agent-card-model')).toHaveText(model);
+  if (browser) {
+    localWeeklyQuota = true;
+    model = 'gpt-6.2-sol';
+    await api(host, '/workspace/onboarding', { action: 'complete', name: '本机名片测试', clientId: 'complete-owner-synthetic' });
+    const ownerPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    let usageRequests = 0;
+    await ownerPage.route('**/api/contacts/agent_codex/usage', async route => {
+      usageRequests++;
+      await route.fulfill({ json: { checkedAt: '2026-11-30T08:00:00Z', days: [
+        { date: '2026-11-26', tokens: 25000 },
+        { date: '2026-11-27', tokens: 43000 },
+        { date: '2026-11-28', tokens: 0 },
+        { date: '2026-11-29', tokens: 68000 },
+        { date: '2026-11-30', tokens: 38000 },
+      ] } });
+    });
+    await ownerPage.goto(`http://127.0.0.1:${host.address().port}`);
+    await ownerPage.getByTestId('im-nav-contacts').click();
+    await ownerPage.getByTestId('im-contact-agent_codex').click();
+    await expect(ownerPage.getByTestId('agent-origin-tag')).toHaveText('本机');
+    await expect(ownerPage.getByTestId('im-agent-card-quota')).toContainText('ChatGPT Pro');
+    await expect(ownerPage.getByTestId('im-agent-card-quota')).toContainText('7 天剩余 64%');
+    await expect(ownerPage.getByTestId('im-agent-card-meter')).toHaveCount(1);
+    expect(usageRequests).toBe(0);
+    await ownerPage.getByTestId('im-agent-card-history-toggle').click();
+    await expect(ownerPage.getByTestId('im-agent-card-history-data')).toContainText('68K');
+    expect(usageRequests).toBe(1);
+    await ownerPage.getByTestId('im-contact-business-card').screenshot({ path: join(output, 'local-card-usage.png') });
+    await ownerPage.setViewportSize({ width: 390, height: 844 });
+    await expect(ownerPage.getByTestId('im-agent-card-history-data')).toBeVisible();
+    expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await ownerPage.close();
+
+    for (const audience of ['friend', 'public']) {
+      const shared = await browser.newPage();
+      await shared.route('**/api/friends', route => route.request().postDataJSON()?.action === 'card-preview'
+        ? route.fulfill({ json: { card: { name: '旅行助手', description: '', ownerName: '小岛', audience }, eligible: true, authRequired: false, canResume: false, signedIn: true, authAvailable: false } })
+        : route.continue());
+      const token = 'a'.repeat(43);
+      await shared.goto('http://127.0.0.1:' + host.address().port + '/friends.html#card=' + token);
+      await expect(shared.getByTestId('agent-share-name')).toHaveText('旅行助手');
+      if (audience === 'friend') await expect(shared.getByTestId('agent-origin-tag')).toHaveText('好友');
+      else await expect(shared.getByTestId('agent-origin-tag')).toHaveCount(0);
+      await expect(shared.getByTestId('im-agent-card-quota')).toHaveCount(0);
+      await shared.close();
+    }
+  }
   expect(errors).toEqual([]);
-  await writeFile(join(output, 'result.json'), JSON.stringify({ passed: true, scope: native ? 'hidden Electron IPC with synthetic source device' : 'synthetic two-instance HTTP/browser metadata', checks: ['model and thinking', 'window percentage including zero', 'credits and reset', '390px layout', 'light/dark/high contrast card', 'keyboard disclosure', 'accessible quota meters including zero', 'source update', ...(!native ? ['late refresh cannot overwrite newer configuration'] : []), 'offline retained timestamp'], errors }, null, 2));
+  await writeFile(join(output, 'result.json'), JSON.stringify({ passed: true, scope: native ? 'hidden Electron IPC with synthetic source device' : 'synthetic two-instance HTTP/browser metadata', checks: ['model and thinking', 'remote-device tag', ...(!native ? ['local and friend source tags', 'single weekly Pro quota', 'lazy daily usage disclosure', 'public link omits friend tag and quota'] : []), 'window percentage including zero', 'credits and reset', '390px layout', 'light/dark/high contrast card', 'keyboard disclosure', 'accessible quota meters including zero', 'source update', ...(!native ? ['late refresh cannot overwrite newer configuration'] : []), 'offline retained timestamp'], errors }, null, 2));
   console.log(JSON.stringify({ passed: true, output }));
 } finally { await browser?.close(); await application?.close(); await peer.close(); await host.close(); await rm(state, { recursive: true, force: true }); }

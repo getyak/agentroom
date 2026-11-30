@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { publicAgentInfo, localAgentInfo, codexQuota } from './agent-info.mjs';
+import { publicAgentInfo, localAgentInfo, codexQuota, codexUsageDays } from './agent-info.mjs';
 
 const checkedAt = '2026-11-14T08:00:00.000Z';
 test('public metadata rejects malformed numbers and projects no credentials or account identity', () => {
@@ -26,4 +26,25 @@ test('Codex usage uses the codex bucket and preserves zero remaining and decimal
   assert.equal(quota.status, 'available'); assert.equal(quota.windows[0].remainingPercent, 0);
   assert.equal(quota.windows[1].remainingPercent, 87.5); assert.equal(quota.credits.balance, '12.50'); assert.equal(quota.checkedAt, checkedAt);
   assert.ok(!JSON.stringify(quota).includes('PRIVATE'));
+});
+
+test('Codex daily usage keeps reported zero, skips unknown days and projects only the last seven UTC dates', () => {
+  const dailyUsageBuckets = [
+    { startDate: '2026-11-14', tokens: 0, threadId: 'PRIVATE' },
+    { startDate: '2026-11-09', tokens: 800 },
+    { startDate: '2026-11-10', tokens: null },
+    { startDate: '2026-11-07', tokens: 100 },
+    { startDate: '2026-11-15', tokens: 200 },
+  ];
+  assert.deepEqual(codexUsageDays({ dailyUsageBuckets }, Date.parse(checkedAt)), [
+    { date: '2026-11-09', tokens: 800 }, { date: '2026-11-14', tokens: 0 },
+  ]);
+});
+
+test('a Pro snapshot uses one weekly window and keeps its plan out of shared agent info', () => {
+  const quota = codexQuota({ rateLimits: { planType: 'pro', primary: { usedPercent: 7, windowDurationMins: 10080 } } }, checkedAt);
+  assert.equal(quota.plan, 'pro');
+  const shared = publicAgentInfo({ quota });
+  assert.deepEqual(shared.quota.windows.map(window => window.windowMinutes), [10080]);
+  assert.equal(shared.quota.plan, undefined);
 });

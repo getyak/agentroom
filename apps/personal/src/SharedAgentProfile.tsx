@@ -1,5 +1,6 @@
 import { Cpu, LockKeyhole, MessageCircle } from "lucide-react";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
+import { AgentOriginTag } from "./AgentOriginTag";
 import type { AgentAvatar } from "./types";
 
 export type SharedAgentCard = {
@@ -34,7 +35,10 @@ export function SharedAgentProfile({ card, landing = false }: { card: SharedAgen
   return <div className="agent-shared-profile" data-testid="agent-shared-profile">
     <header className="agent-share-identity">
       <Avatar contact={sharedAgentPortrait(card)} size="large" />
-      <div>{landing ? <h1 data-testid="agent-share-name">{card.name}</h1> : <h3>{card.name}</h3>}
+      <div><div className="agent-title-with-origin">
+        {landing ? <h1 data-testid="agent-share-name">{card.name}</h1> : <h3>{card.name}</h3>}
+        {card.audience === "friend" && <AgentOriginTag origin="friend" />}
+      </div>
         <p>{card.ownerName} 分享的 Agent</p></div>
     </header>
     {card.description && <p className="agent-share-description" data-testid="agent-share-description">{card.description}</p>}

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { PI_CONVERSATION_VERSION, piBindingFingerprint, validatePiSession, inspectPiTurn } from './conversation-pi.mjs';
 import { CODEX_CONVERSATION_INPUT_LIMIT, CODEX_CONVERSATION_VERSION, codexConversationHome, codexDialogue, codexFileReceipt, validCodexHistory } from './conversation-codex.mjs';
 import { codexAuthSource, codexConversationTransport } from './codex-isolation.mjs';
@@ -7,7 +8,7 @@ import { executeACP } from './acp-client.mjs';
 import { executeManagedACP } from './acp-runtime.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import { piThinkingLevels, readAgentProfile, resolveExecution } from './agent-profiles.mjs';
-import { codexQuota } from './agent-info.mjs';
+import { codexQuota, codexUsageDays } from './agent-info.mjs';
 import { spawn as nativeSpawn } from 'node:child_process';
 import { access, stat, readFile, realpath } from 'node:fs/promises';
 import { constants } from 'node:fs';
@@ -75,6 +76,7 @@ function options(deps) {
   return { ...deps, spawn: deps.spawn || nativeSpawn, env: deps.env || process.env, home: deps.home ?? homedir(),
     now: deps.now || Date.now,
     probeTimeoutMs: limit(deps.probeTimeoutMs, 5000, 10_000),
+    accountProbeTimeoutMs: limit(deps.probeTimeoutMs, 12_000, 15_000),
     mcpInventoryTimeoutMs: limit(deps.mcpInventoryTimeoutMs, 10_000, 10_000),
     executionTimeoutMs: limit(deps.executionTimeoutMs, 300_000, 600_000),
     maxProbeBytes: limit(deps.maxProbeBytes, 16_384, 65_536),
@@ -265,9 +267,64 @@ async function authentication(agent, command, deps, signal) {
   return { status: 'unknown' };
 }
 
+const accountSalt = randomUUID();
+async function codexCredential(deps) {
+  try {
+    await codexAuthSource(deps);
+    return await agentBindingIdentity('codex', deps);
+  } catch { return null; }
+}
+
+async function readCodexAccount(command, deps, method, project, expectedBinding) {
+  const responseId = method === 'account/rateLimits/read' ? 'agentroom-quota' : 'agentroom-usage';
+  const credential = await codexCredential(deps);
+  let value, binding;
+  const result = await run(command, ['app-server'], { ...deps, probeTimeoutMs: deps.accountProbeTimeoutMs }, { probe: true, cwd: deps.home, dialogue: {
+    initial: { id: 'agentroom-init', method: 'initialize', params: { clientInfo: { name: 'agentroom', version: '1' }, capabilities: null } },
+    receive(message, send) {
+      if (message.id === 'agentroom-init') {
+        if (!message.result) return true;
+        send({ method: 'initialized' });
+        send({ id: 'agentroom-account', method: 'account/read', params: { refreshToken: false } });
+      }
+      if (message.id === 'agentroom-account') {
+        const account = message.result?.account;
+        if (credential && account?.type === 'chatgpt') {
+          binding = digest(JSON.stringify([accountSalt, command, credential, typeof account.email === 'string' ? account.email : null]));
+        }
+        if (expectedBinding && binding !== expectedBinding) return true;
+        send({ id: responseId, method });
+      }
+      if (message.id === responseId) {
+        if (message.result) value = project(message.result);
+        return true;
+      }
+      return false;
+    },
+  } });
+  if (result.code !== 0 || value == null || credential !== await codexCredential(deps)) return null;
+  return { value, binding };
+}
+
+export async function readLocalCodexUsage({ deps: injected = {}, runtime, expectedBinding } = {}) {
+  const deps = options({ ...injected, maxProbeBytes: 65_536,
+    ...(runtime?.command ? { commands: { ...injected.commands, codex: runtime.command } } : {}) });
+  try {
+    const agent = definition('codex');
+    const command = await executableFor(agent, deps);
+    if (!command || !expectedBinding) return null;
+    const auth = await authentication(agent, command, deps);
+    if (auth.status !== 'configured') return null;
+    const checkedAt = deps.now();
+    const result = await readCodexAccount(command, deps, 'account/usage/read', value => codexUsageDays(value, checkedAt), expectedBinding);
+    if (!result?.binding || result.binding !== expectedBinding) return null;
+    return { checkedAt: new Date(checkedAt).toISOString(), days: result.value };
+  } catch { return null; }
+}
+
 const caches = new WeakMap();
 const quotaCaches = new WeakMap();
-async function accountQuota(agent, command, profile, auth, deps) {
+async function accountQuota(agent, command, profile, auth, deps, credential, force) {
   if (auth.status !== 'configured') return { status: 'unavailable', reason: 'login_required' };
   if (agent.id !== 'codex') return { status: 'unavailable', reason: 'not_supported' };
   if (profile.defaults.provider !== 'openai') return { status: 'unavailable', reason: 'provider_managed' };
@@ -275,30 +332,37 @@ async function accountQuota(agent, command, profile, auth, deps) {
   if (!cache) { cache = new Map(); quotaCaches.set(deps.spawn, cache); }
   const key = JSON.stringify([command, deps.home, deps.env.CODEX_HOME || '']);
   const previous = cache.get(key);
-  if (previous?.expires > deps.now()) return previous.value;
+  const sameCredential = previous && previous.credential === credential;
+  if (sameCredential && previous.pending) return previous.pending;
+  if (!force && sameCredential && previous.expires > deps.now()) return previous.value;
+  const entry = { credential };
   const pending = (async () => {
     const checkedAt = new Date(deps.now()).toISOString();
     try {
-      let quota;
-      const result = await run(command, ['app-server'], deps, { probe: true, cwd: deps.home, responseId: 'agentroom-quota',
-        input: JSON.stringify({ id: 'agentroom-init', method: 'initialize', params: { clientInfo: { name: 'agentroom', version: '1' }, capabilities: null } }) + '\n',
-        onLine(line, write) {
-          let message; try { message = JSON.parse(line); } catch { return; }
-          if (message.id === 'agentroom-init' && message.result) write(JSON.stringify({ method: 'initialized' }) + '\n' + JSON.stringify({ id: 'agentroom-quota', method: 'account/rateLimits/read' }) + '\n');
-          if (message.id === 'agentroom-quota' && message.result) quota = codexQuota(message.result, checkedAt);
-        } });
-      return result.code === 0 && quota ? quota : { status: 'unavailable', reason: 'read_failed', checkedAt };
-    } catch { return { status: 'unavailable', reason: 'read_failed', checkedAt }; }
+      const result = await readCodexAccount(command, deps, 'account/rateLimits/read', value => codexQuota(value, checkedAt));
+      if (result) return { ...result.value, ...(result.binding ? { binding: result.binding } : {}) };
+    } catch { /* Keep the last reading only when the local account binding still matches. */ }
+    if (credential && sameCredential && previous.value?.status === 'available' && credential === await codexCredential(deps)) {
+      return { ...previous.value, stale: true };
+    }
+    return { status: 'unavailable', reason: 'read_failed', checkedAt };
   })();
-  cache.set(key, { expires: deps.now() + 60_000, value: pending });
-  return pending;
+  cache.set(key, entry);
+  entry.pending = pending;
+  entry.value = await pending;
+  entry.pending = null;
+  entry.expires = deps.now() + 60_000;
+  return entry.value;
 }
-export async function discoverLocalAgents({ force = false, deps: injected = {} } = {}) {
+export async function discoverLocalAgents({ force = false, forceQuota = false, deps: injected = {} } = {}) {
   const deps = options(injected);
   let cache = caches.get(deps.spawn);
   if (!cache) { cache = new Map(); caches.set(deps.spawn, cache); }
-  const profiles = await Promise.all(CATALOG.map(agent => readAgentProfile(agent.id, deps)));
-  const key = JSON.stringify([profiles.map(profile => profile.version), deps.home, deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
+  const [profiles, credential] = await Promise.all([
+    Promise.all(CATALOG.map(agent => readAgentProfile(agent.id, deps))),
+    codexCredential(deps),
+  ]);
+  const key = JSON.stringify([profiles.map(profile => profile.version), credential, deps.home, deps.env.PATH || '', LOCAL_AGENT_IDS.map((id) => deps.commands?.[id] ?? null)]);
   const previous = cache.get(key);
   if (!force && previous?.pending) return structuredClone(await previous.pending);
   if (!force && previous && previous.expires > deps.now()) return structuredClone(previous.value);
@@ -313,7 +377,7 @@ export async function discoverLocalAgents({ force = false, deps: injected = {} }
         const auth = command ? await authentication(agent, command, deps) : { status: 'required' };
         const profile = profiles[index];
         if (agent.id === 'pi' && command) { profile.models = deps.piModels || []; profile.providers = [...new Set(profile.models.map(model => model.provider))]; }
-        const quota = command ? await accountQuota(agent, command, profile, auth, deps) : { status: 'unavailable', reason: 'login_required' };
+        const quota = command ? await accountQuota(agent, command, profile, auth, deps, credential, forceQuota) : { status: 'unavailable', reason: 'login_required' };
         agents[index] = { ...agent, profile, quota, installed: Boolean(command), version: version?.code === 0 ? versionOf(version.stdout + version.stderr) : null,
           auth,
           execution: { supported: supported(agent.id), ...(!supported(agent.id) ? { reason: MESSAGES.execution_unsupported } : {}) } };

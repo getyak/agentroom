@@ -3,8 +3,8 @@ import { digest } from './store.mjs';
 
 /** Join native inventory with installed server-owned catalog coordinates; never auto-add contacts. */
 export function assistantInventory({ manager, deps = {}, discover = discoverLocalAgents }) {
-  return async (force = false) => {
-    if (!manager) return discover({ deps, force });
+  return async (force = false, forceQuota = false) => {
+    if (!manager) return discover({ deps, force, forceQuota });
     const catalog = await manager.snapshot({ background: false });
     const launches = new Map();
     for (const entry of catalog.entries.filter(entry => entry.installed)) {
@@ -12,7 +12,7 @@ export function assistantInventory({ manager, deps = {}, discover = discoverLoca
       if (runtime) launches.set(entry.localAgentId, runtime);
     }
     const overrides = Object.fromEntries([...launches].filter(([id]) => ['codex', 'claude', 'pi', 'gemini', 'opencode'].includes(id)).map(([id, runtime]) => [id, runtime.command]));
-    const found = await discover({ deps: { ...deps, commands: { ...deps.commands, ...overrides } }, force });
+    const found = await discover({ deps: { ...deps, commands: { ...deps.commands, ...overrides } }, force, forceQuota });
     const profile = (id, runtime) => ({ agentId: id, agentManaged: true, defaults: { provider: null, model: null, thinking: null }, models: [], providers: [], thinkingLevels: [], modelThinkingLevels: {}, source: '沿用原助手的账号与模型配置', description: '通过 ACP 连接的本机助手', runtime, version: digest(JSON.stringify(runtime)).slice(0, 24) });
     const agents = found.agents.map(agent => {
       const runtime = launches.get(agent.id);

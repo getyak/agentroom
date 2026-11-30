@@ -208,13 +208,17 @@ export type Memory = { id: string; text: string; createdAt: string };
 export type ResponsePolicy = "auto" | "mention" | "always" | "manual";
 export type AgentInfo = {
   model: string | null; provider: string | null; thinking: string | null; source: string; checkedAt: string | null;
-  quota: { status: "available" | "unavailable"; provider?: string | null; source: string; checkedAt: string | null; reason: string | null;
+  quota: { status: "available" | "unavailable"; provider?: string | null; source: string; checkedAt: string | null; stale?: boolean; reason: string | null;
     windows: { remainingPercent: number; windowMinutes: number | null; resetsAt: string | null }[];
     credits: { unlimited: boolean; balance: string | null } | null };
 };
+export type AgentOrigin = "local" | "remote-device" | "friend" | "service";
+export type AgentUsage = { checkedAt: string; days: { date: string; tokens: number }[] };
 export type Contact = {
   agentInfo?: AgentInfo;
   a2aCard?: { name: string; description: string; skills: { name: string; description: string; examples: string[] }[] };
+  agentOrigin?: AgentOrigin | null;
+  localCodexAccount?: { plan: string | null; historyAvailable: boolean } | null;
   systemRole?: "guide";
   externalGuest?: boolean; groupLegacy?: boolean;
   avatar?: AgentAvatar | null;

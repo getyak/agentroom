@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
-import { discoverLocalAgents, executeLocalAgent, LocalAgentError, LOCAL_AGENT_IDS } from './local-agents.mjs';
+import { discoverLocalAgents, readLocalCodexUsage, executeLocalAgent, LocalAgentError, LOCAL_AGENT_IDS } from './local-agents.mjs';
 import { guestCodexSession } from './codex-isolation.mjs';
 
 const SECRET = 'SYNTHETIC_PRIVATE_VALUE_NEVER_RETURN_479';
@@ -29,9 +29,17 @@ else if (args[0] === 'app-server') {
     while ((at = pending.indexOf('\n')) >= 0) {
       const line = pending.slice(0, at); pending = pending.slice(at + 1);
       const c = JSON.parse(line);
-      if (!['initialize','initialized','account/rateLimits/read'].includes(c.method)) throw new Error('Unexpected metadata method');
+      if (!['initialize','initialized','account/read','account/rateLimits/read','account/usage/read'].includes(c.method)) throw new Error('Unexpected metadata method');
       if (c.method === 'initialize') write(JSON.stringify({id:c.id,result:{serverInfo:'synthetic'}}) + '\n');
       if (c.method === 'initialized') initialized = true;
+      if (c.method === 'account/read') {
+        if (!initialized) throw new Error('Missing initialized notification');
+        write(JSON.stringify({ id: c.id, result: { account: { type: 'chatgpt', email: fixture.email || secret } } }) + '\n');
+      }
+      if (c.method === 'account/usage/read') {
+        if (!initialized) throw new Error('Missing initialized notification');
+        write(JSON.stringify({ id: c.id, result: { dailyUsageBuckets: [{ startDate: '2026-11-14', tokens: 12 }], threadUsage: [secret] } }) + '\n');
+      }
       if (c.method === 'account/rateLimits/read') {
         if (!initialized) throw new Error('Missing initialized notification');
         if (fixture.quotaMode === 'timeout') { setInterval(() => {},1000); return; }
@@ -130,6 +138,37 @@ async function fixture(t, value = {}) {
 function safeError(code) {
   return error => error instanceof LocalAgentError && error.code === code && !JSON.stringify(error).includes(SECRET) && !error.message.includes(SECRET);
 }
+
+test('local account history reads only its bounded metadata command and drops thread details', async (t) => {
+  const f = await fixture(t);
+  const checkedAt = '2026-11-14T08:00:00.000Z';
+  const deps = { ...f.deps, now: () => Date.parse(checkedAt) };
+  const codexHome = join(f.directory, '.codex');
+  await mkdir(codexHome);
+  await writeFile(join(codexHome, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: { account_id: 'synthetic-account', access_token: 'fixture', id_token: 'fixture' } }), { mode: 0o600 });
+  const { agents } = await discoverLocalAgents({ deps });
+  const expectedBinding = agents.find(agent => agent.id === 'codex').quota.binding;
+  assert.ok(expectedBinding);
+  f.calls.length = 0;
+  assert.deepEqual(await readLocalCodexUsage({ deps, expectedBinding }), {
+    checkedAt, days: [{ date: '2026-11-14', tokens: 12 }],
+  });
+  assert.deepEqual(f.calls.map(call => call.args), [['login', 'status'], ['app-server']]);
+  f.deps.env.LOCAL_AGENT_FIXTURE = JSON.stringify({ quotaMode: 'error' });
+  const stale = (await discoverLocalAgents({ deps, force: true, forceQuota: true })).agents.find(agent => agent.id === 'codex').quota;
+  assert.equal(stale.binding, expectedBinding);
+  assert.equal(stale.stale, true);
+  assert.equal(stale.checkedAt, checkedAt);
+  f.deps.env.LOCAL_AGENT_FIXTURE = '{}';
+  await writeFile(join(codexHome, 'auth.json'), JSON.stringify({ auth_mode: 'chatgpt', tokens: { account_id: 'other-synthetic-account', access_token: 'fixture', id_token: 'fixture' } }), { mode: 0o600 });
+  assert.equal(await readLocalCodexUsage({ deps, expectedBinding }), null);
+  const refreshed = await discoverLocalAgents({ deps });
+  assert.notEqual(refreshed.agents.find(agent => agent.id === 'codex').quota.binding, expectedBinding);
+  await writeFile(join(codexHome, 'config.toml'), 'cli_auth_credentials_store = "keyring"');
+  const unbound = await discoverLocalAgents({ deps, force: true, forceQuota: true });
+  assert.equal(unbound.agents.find(agent => agent.id === 'codex').quota.binding, undefined);
+  assert.equal(unbound.agents.find(agent => agent.id === 'codex').quota.status, 'available');
+});
 
 test('native tool mode disables inherited capabilities and passes the scoped credential only through child environment', async t => {
   const f = await fixture(t);
