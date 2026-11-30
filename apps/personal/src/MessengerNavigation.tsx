@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { ArrowLeft, ArrowRight, Check, FolderOpen, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
-import { Avatar, groupAvatarMembers } from "./ContactAvatar";
+import { ArrowDown, ArrowUp, Check, FolderOpen, LockKeyhole, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Avatar, groupAvatarMembers, type AvatarContact } from "./ContactAvatar";
 import { movePin, normalizePins, togglePin } from "./conversation-pins";
 import { conversationTime } from "./conversation-time";
 import { MarkdownPreview } from "./Markdown";
@@ -48,9 +48,17 @@ export function ListToolbar({ screen, search, filter, pending, inputRef, onSearc
 const pinsKey = "agentstudio.messenger.pins";
 const readPins = () => { try { return normalizePins(JSON.parse(localStorage.getItem(pinsKey) || "null")); } catch { return []; } };
 
-export function ConversationList({ threads, contacts, search, filter, selected, loading, hasOtherConversations = false, onOpen, onNew }: {
-  threads: ThreadSummary[]; contacts: Contact[]; search: string; filter: string; selected: string | null; loading: boolean;
-  hasOtherConversations?: boolean;
+export type ConversationEntry = {
+  id: string; testId: string; title: string; searchTerms?: string;
+  kind?: "group" | "agent" | "human"; participantKinds?: Contact["kind"][]; updatedAt: number;
+  contact?: AvatarContact; members?: AvatarContact[]; preview?: string; fallback?: string;
+  status?: ThreadSummary["status"]; unreadCount?: number; pendingApprovals?: number; encrypted?: boolean;
+  selected: boolean; onOpen(): void;
+};
+
+export function ConversationList({ threads, contacts, otherConversations = [], search, filter, selected, loading, onOpen, onNew }: {
+  threads: ThreadSummary[]; contacts: Contact[]; otherConversations?: ConversationEntry[];
+  search: string; filter: string; selected: string | null; loading: boolean;
   onOpen: (id: string) => void; onNew: () => void;
 }) {
   const [pins, setPins] = useState(readPins);
@@ -58,28 +66,57 @@ export function ConversationList({ threads, contacts, search, filter, selected, 
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
-  const title = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
-  const person = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id)) : undefined;
-  const chats = threads.filter(chat => {
-    if (!`${title(chat)} ${person(chat)?.sourceName || ""} ${chat.title} ${chat.lastMessage?.text || chat.summary}`.toLowerCase().includes(search.toLowerCase())) return false;
+  const contactById = new Map(contacts.map(contact => [contact.id, contact]));
+  const pinnedIds = new Set(pins);
+  const local: ConversationEntry[] = threads.map(chat => {
+    const participants = (chat.memberIds ?? []).flatMap(id => {
+      const person = id !== "self" ? contactById.get(id) : undefined;
+      return person ? [person] : [];
+    });
+    const contact = chat.kind === "direct" ? participants[0] : undefined;
+    return {
+      id: chat.id, testId: `im-chat-${chat.id}`, title: contact?.name || chat.title,
+      searchTerms: `${contact?.sourceName || ""} ${chat.title} ${chat.lastMessage?.text || chat.summary}`,
+      kind: chat.kind === "group" ? "group" : contact?.kind, updatedAt: Date.parse(chat.updatedAt),
+      contact, participantKinds: participants.map(person => person.kind),
+      members: chat.kind === "group" ? groupAvatarMembers(chat.memberIds, contacts) : undefined,
+      preview: chat.lastMessage?.text, fallback: "开始这段聊天", status: chat.status,
+      unreadCount: chat.unreadCount, pendingApprovals: chat.pendingApprovals,
+      selected: selected === chat.id, onOpen: () => onOpen(chat.id),
+    };
+  });
+  const query = search.toLowerCase();
+  const chats = [...local, ...otherConversations].filter(chat => {
+    if (!`${chat.title} ${chat.searchTerms || ""}`.toLowerCase().includes(query)) return false;
     switch (filter) {
       case "unread": return (chat.unreadCount || 0) > 0;
-      case "group": return chat.kind === "group";
-      case "pinned": return pins.includes(chat.id);
+      case "pinned": return pinnedIds.has(chat.id);
       case "attention": return Boolean(chat.pendingApprovals) || chat.status === "needs_input";
+      case "group": return chat.kind === filter;
       case "agent":
-      case "human":
-        return contacts.some(contact => contact.id !== "self" && contact.kind === filter && chat.memberIds?.includes(contact.id));
+      case "human": return chat.kind === filter || chat.participantKinds?.includes(filter);
       default: return true;
     }
   });
-  const pinned = pins.flatMap(id => { const chat = chats.find(chat => chat.id === id); return chat ? [chat] : []; });
+  const byId = new Map(chats.map(chat => [chat.id, chat]));
+  const pinned = pins.flatMap(id => { const chat = byId.get(id); return chat ? [chat] : []; });
+  const recent = chats.filter(chat => !pinnedIds.has(chat.id)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const move = (id: string, direction: -1 | 1) => {
+    const visible = pinned.map(chat => chat.id);
+    const reordered = movePin(visible, id, direction);
+    if (reordered === visible) return;
+    const positions = new Map(visible.map((pin, index) => [pin, reordered[index]!]));
+    save(pins.map(pin => positions.get(pin) ?? pin));
+  };
   const save = (next: string[]) => {
     setPins(next);
     try { localStorage.setItem(pinsKey, JSON.stringify(next)); setSaveError(false); } catch { setSaveError(true); }
   };
   const restoreFocus = (id: string, trigger: HTMLElement) => requestAnimationFrame(() => {
-    const target = trigger.isConnected ? trigger : rows.current.get(id) || document.querySelector<HTMLElement>('[data-testid="im-filter-toggle"]');
+    const row = rows.current.get(id);
+    const target = trigger.isConnected ? trigger
+      : (trigger.classList.contains("im-row-pin") ? row?.nextElementSibling as HTMLElement | undefined : row)
+        || document.querySelector<HTMLElement>('[data-testid="im-filter-toggle"]');
     target?.focus();
   });
   const closeMenu = (focus = false) => { if (focus && menu) restoreFocus(menu.id, menu.trigger); setMenu(null); };
@@ -91,28 +128,68 @@ export function ConversationList({ threads, contacts, search, filter, selected, 
     if (!menu) return;
     menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const outside = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(null); };
-    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); menu.trigger.focus(); setMenu(null); } };
+    const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); restoreFocus(menu.id, menu.trigger); setMenu(null); } };
     const dismiss = () => setMenu(null);
     document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
     window.addEventListener("resize", dismiss); window.addEventListener("scroll", dismiss, true);
     return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); window.removeEventListener("resize", dismiss); window.removeEventListener("scroll", dismiss, true); };
   }, [menu]);
   const showMenu = (id: string, trigger: HTMLElement, x: number, y: number) => setMenu({ id, trigger, x: Math.max(8, Math.min(x, innerWidth - 196)), y: Math.max(8, Math.min(y, innerHeight - 148)) });
+  const renderRow = (chat: ConversationEntry, pinnedRow: boolean) => {
+    const date = new Date(chat.updatedAt);
+    const timestamp = chat.updatedAt > 0 && Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
+    return <div className="im-chat-item" key={chat.id} onContextMenu={e => {
+      e.preventDefault();
+      const row = rows.current.get(chat.id);
+      if (row) showMenu(chat.id, row, e.clientX, e.clientY);
+    }}>
+      <button type="button" ref={node => { if (node) rows.current.set(chat.id, node); else rows.current.delete(chat.id); }}
+        className={`im-chat-row ${chat.selected ? "selected" : ""}`} data-testid={chat.testId}
+        aria-label={`${chat.title}${chat.encrypted ? "，端到端加密" : ""}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : ""}`}
+        aria-current={chat.selected || undefined} onClick={chat.onOpen} onKeyDown={e => {
+          if (pinnedRow && e.altKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+            e.preventDefault();
+            move(chat.id, ["ArrowLeft", "ArrowUp"].includes(e.key) ? -1 : 1);
+            restoreFocus(chat.id, e.currentTarget);
+          }
+          if (e.key === "F10" && e.shiftKey) {
+            e.preventDefault();
+            const rect = e.currentTarget.getBoundingClientRect();
+            showMenu(chat.id, e.currentTarget, rect.left, rect.bottom);
+          }
+        }}>
+        <span className="im-chat-portrait"><Avatar group={chat.kind === "group"} members={chat.members} contact={chat.contact} />
+          <UnreadBadge count={chat.unreadCount} testId={`im-unread-${chat.id}`} /></span>
+        <span className="im-row-copy">
+          <span className="im-row-title"><strong>{chat.title}</strong>
+            {chat.encrypted && <span title="端到端加密" className="im-muted"><LockKeyhole size={12} aria-hidden="true" /></span>}
+            {timestamp && <time dateTime={timestamp} title={date.toLocaleString("zh-CN")}>{conversationTime(timestamp)}</time>}
+          </span>
+          <span className="im-row-preview">{chat.status === "needs_input" ? <span className="im-attention">等待你审批</span>
+            : chat.status === "running" ? <span className="im-blue">正在回复…</span>
+            : chat.preview ? <MarkdownPreview text={chat.preview} /> : chat.fallback}
+            {Boolean(chat.pendingApprovals) && <b className="im-count">{chat.pendingApprovals}</b>}
+          </span>
+        </span>
+      </button>
+      <button type="button" className={`im-row-pin ${pinnedRow ? "is-pinned" : ""}`}
+        aria-label={`${pinnedRow ? "取消置顶" : "置顶"}：${chat.title}`} title={pinnedRow ? "取消置顶" : "置顶"}
+        aria-pressed={pinnedRow} data-testid={`im-pin-${chat.id}`} onClick={e => {
+          const trigger = e.currentTarget;
+          save(togglePin(pins, chat.id));
+          restoreFocus(chat.id, trigger);
+        }}><Pin size={14} /></button>
+    </div>;
+  };
   return <>
-    {pinned.length > 0 && <div className="im-pinned" aria-label="置顶会话" data-testid="im-pinned">{pinned.map(chat => <button key={chat.id} className={`im-pinned-chat ${selected === chat.id ? "selected" : ""}`} aria-label={`打开置顶会话：${title(chat)}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : ""}`} title={`${title(chat)} · 右键管理置顶`} aria-current={selected === chat.id ? "true" : undefined} data-testid={`im-pinned-${chat.id}`} onClick={() => onOpen(chat.id)} onContextMenu={e => { e.preventDefault(); showMenu(chat.id, e.currentTarget, e.clientX, e.clientY); }} onKeyDown={e => {
-      if (e.altKey && ["ArrowLeft", "ArrowRight"].includes(e.key)) { e.preventDefault(); save(movePin(pins, chat.id, e.key === "ArrowLeft" ? -1 : 1)); }
-      if (e.key === "F10" && e.shiftKey) { e.preventDefault(); const rect = e.currentTarget.getBoundingClientRect(); showMenu(chat.id, e.currentTarget, rect.left, rect.bottom); }
-    }}><span className="im-pinned-portrait"><Avatar group={chat.kind === "group"} members={groupAvatarMembers(chat.memberIds, contacts)} contact={person(chat)} /><UnreadBadge count={chat.unreadCount} testId={`im-pinned-unread-${chat.id}`} />{Boolean(chat.pendingApprovals) && <span className="im-pinned-attention" />}</span><span className="im-pinned-name">{title(chat)}</span></button>)}</div>}
     {saveError && <p className="im-list-note" role="status">置顶更改暂未保存，关闭窗口后可能丢失。</p>}
-    {chats.map(chat => <div className={`im-chat-item ${selected === chat.id ? "selected" : ""}`} key={chat.id} onContextMenu={e => { e.preventDefault(); const trigger = e.currentTarget.querySelector<HTMLButtonElement>("button")!; showMenu(chat.id, trigger, e.clientX, e.clientY); }}>
-      <button ref={node => { if (node) rows.current.set(chat.id, node); else rows.current.delete(chat.id); }} className={`im-chat-row ${selected === chat.id ? "selected" : ""}`} data-testid={`im-chat-${chat.id}`} aria-label={`${title(chat)}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : ""}`} aria-current={selected === chat.id ? "true" : undefined} onClick={() => onOpen(chat.id)}><span className="im-chat-portrait"><Avatar group={chat.kind === "group"} members={groupAvatarMembers(chat.memberIds, contacts)} contact={person(chat)} /><UnreadBadge count={chat.unreadCount} testId={`im-unread-${chat.id}`} /></span><span className="im-row-copy"><span className="im-row-title"><strong>{title(chat)}</strong><time dateTime={chat.updatedAt} title={new Date(chat.updatedAt).toLocaleString("zh-CN")}>{conversationTime(chat.updatedAt)}</time></span><span className="im-row-preview">{chat.status === "needs_input" ? <span className="im-attention">等待你审批</span> : chat.status === "running" ? <span className="im-blue">正在回复…</span> : chat.lastMessage?.text ? <MarkdownPreview text={chat.lastMessage.text} /> : "开始这段聊天"}{Boolean(chat.pendingApprovals) && <b className="im-count">{chat.pendingApprovals}</b>}</span></span></button>
-      <button className={`im-row-pin ${pins.includes(chat.id) ? "is-pinned" : ""}`} aria-label={`${pins.includes(chat.id) ? "取消置顶" : "置顶"}：${title(chat)}`} title={pins.includes(chat.id) ? "取消置顶" : "置顶"} aria-pressed={pins.includes(chat.id)} data-testid={`im-pin-${chat.id}`} onClick={e => { const trigger = e.currentTarget; save(togglePin(pins, chat.id)); restoreFocus(chat.id, trigger); }}>{pins.includes(chat.id) ? <PinOff size={14} /> : <Pin size={14} />}</button>
-    </div>)}
-    {!loading && !hasOtherConversations && chats.length === 0 && <div className="im-list-empty"><span>{search ? "没有找到匹配的内容" : filter === "unread" ? "没有未读消息" : filter === "pinned" ? "还没有置顶会话" : filter === "attention" ? "暂无待审批的会话" : filter === "group" ? "还没有群聊" : "还没有聊天"}</span>{filter === "pinned" && !search && <small>在会话右侧点置顶，常聊的伙伴就会出现在这里。</small>}{filter === "all" && !search && <button onClick={onNew}>发起第一段聊天</button>}</div>}
+    {pinned.length > 0 && <div className="im-pinned" role="group" aria-label="置顶会话" data-testid="im-pinned">{pinned.map(chat => renderRow(chat, true))}</div>}
+    {recent.map(chat => renderRow(chat, false))}
+    {!loading && chats.length === 0 && <div className="im-list-empty"><span>{search ? "没有找到匹配的内容" : filter === "unread" ? "没有未读消息" : filter === "pinned" ? "还没有置顶会话" : filter === "attention" ? "暂无待审批的会话" : filter === "group" ? "还没有群聊" : "还没有聊天"}</span>{filter === "pinned" && !search && <small>在会话右侧点置顶，常聊的伙伴就会出现在这里。</small>}{filter === "all" && !search && <button onClick={onNew}>发起第一段聊天</button>}</div>}
     {menu && createPortal(<div ref={menuRef} className="im-conversation-menu" role="menu" aria-label="管理置顶会话" data-testid="im-conversation-menu" style={{ left: menu.x, top: menu.y }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={e => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault(); const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]; const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-    }}><button role="menuitem" data-testid="im-menu-pin" onClick={() => { save(togglePin(pins, menu.id)); closeMenu(true); }}>{pins.includes(menu.id) ? <PinOff size={16} /> : <Pin size={16} />}{pins.includes(menu.id) ? "取消置顶" : "置顶会话"}</button>{pins.includes(menu.id) && <><button role="menuitem" data-testid="im-pin-earlier" disabled={pins.indexOf(menu.id) === 0} onClick={() => { save(movePin(pins, menu.id, -1)); closeMenu(true); }}><ArrowLeft size={16} />向前移动</button><button role="menuitem" data-testid="im-pin-later" disabled={pins.indexOf(menu.id) === pins.length - 1} onClick={() => { save(movePin(pins, menu.id, 1)); closeMenu(true); }}><ArrowRight size={16} />向后移动</button></>}</div>, menu.trigger.closest(".im-app") || document.body)}
+    }}><button role="menuitem" data-testid="im-menu-pin" onClick={() => { save(togglePin(pins, menu.id)); closeMenu(true); }}>{pins.includes(menu.id) ? <PinOff size={16} /> : <Pin size={16} />}{pins.includes(menu.id) ? "取消置顶" : "置顶会话"}</button>{pins.includes(menu.id) && <><button role="menuitem" data-testid="im-pin-earlier" disabled={pinned[0]?.id === menu.id} onClick={() => { move(menu.id, -1); closeMenu(true); }}><ArrowUp size={16} />向上移动</button><button role="menuitem" data-testid="im-pin-later" disabled={pinned.at(-1)?.id === menu.id} onClick={() => { move(menu.id, 1); closeMenu(true); }}><ArrowDown size={16} />向下移动</button></>}</div>, menu.trigger.closest(".im-app") || document.body)}
   </>;
 }

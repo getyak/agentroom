@@ -262,6 +262,70 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('matrix-chat-details').click();
     await page.getByTestId('matrix-chat-details-panel').getByTestId('matrix-verify-open').waitFor();
     await page.getByTestId('personal-modal-close').click();
+    const remark = '设计搭档';
+    const card = page.getByTestId('matrix-contact-card');
+    const heading = page.getByTestId('matrix-chat-contact');
+    const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row');
+    await heading.click();
+    await card.getByTestId('matrix-contact-alias').click();
+    await card.getByTestId('matrix-contact-alias-input').fill(`  ${remark}  `);
+    await card.getByTestId('matrix-contact-alias-save').click();
+    await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
+    await assertContactCard(page, remark.toLowerCase());
+    assert((await card.innerText()).includes(b.mxid), 'Keep the original Matrix ID visible');
+    if (!remoteClient) await page.screenshot({ path: join(artifact, 'contact-remark-profile.png') });
+    await page.getByTestId('personal-modal-close').click();
+    await heading.filter({ hasText: remark }).waitFor();
+    await friendRow.filter({ hasText: remark }).waitFor();
+    const localThread = await page.evaluate(async () => {
+      const response = await window.agentStudioPersonal.request({ method: 'POST', path: '/api/threads', body: {
+        mode: 'local', text: 'Local conversation for sidebar ordering', clientId: crypto.randomUUID(),
+      } });
+      if (response.status >= 300) throw new Error('Could not prepare a local conversation');
+      return response.body.id;
+    });
+    await page.getByTestId('im-refresh').click();
+    const localRow = page.getByTestId(`im-chat-${localThread}`);
+    await localRow.waitFor();
+    assert((await localRow.boundingBox()).y < (await friendRow.boundingBox()).y, 'A newer local chat appears before the friend DM');
+    await friendRow.click({ button: 'right' });
+    await page.getByTestId('im-menu-pin').click();
+    await page.getByTestId('im-pinned').getByTestId('matrix-room-row').waitFor();
+    assert.equal(await friendRow.count(), 1, 'The pinned friend DM appears once');
+    assert((await friendRow.boundingBox()).y < (await localRow.boundingBox()).y, 'The pinned friend DM moves before recent chats');
+    const original = await page.evaluate(async mxid => {
+      const status = await window.agentStudioPersonal.matrix({ action: 'status' });
+      return status.rooms.find(room => room.peerMxid === mxid)?.title;
+    }, b.mxid);
+    assert(original.includes(bobDisplayName), 'The local remark preserves the Matrix title');
+    assert(!original.includes(remark));
+    if (!remoteClient) await page.screenshot({ path: join(artifact, 'contact-remark-chat.png') });
+    await page.reload();
+    await page.getByTestId('im-pinned').getByTestId('matrix-room-row').filter({ hasText: remark }).waitFor();
+    const search = page.getByTestId('im-search');
+    for (const term of [remark, bobDisplayName, b.mxid]) {
+      await search.fill(term);
+      await friendRow.filter({ hasText: remark }).waitFor();
+    }
+    await search.fill('');
+    await page.getByTestId('im-nav-contacts').click();
+    await page.getByTestId('matrix-contact-row').filter({ hasText: remark }).click();
+    await assertContactCard(page, remark.toLowerCase());
+    await card.getByTestId('matrix-contact-alias').click();
+    await card.getByTestId('matrix-contact-alias-input').fill('');
+    await card.getByTestId('matrix-contact-alias-save').click();
+    await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
+    await assertContactCard(page, bobDisplayName.toLowerCase());
+    if (testFriendOnboarding) {
+      await card.getByTestId('matrix-contact-alias').click();
+      await card.getByTestId('matrix-contact-alias-input').fill('小河');
+      await card.getByTestId('matrix-contact-alias-save').click();
+      await card.getByTestId('matrix-contact-alias-form').waitFor({ state: 'hidden' });
+      await assertContactCard(page, '小河');
+    }
+    await card.getByTestId('matrix-contact-send').click();
+    await assertMessage(page, 'Federated encrypted reply from Bob');
+    console.log('Friend remark saves locally, survives reload, matches both names and Matrix ID, and clears');
     if (testOwnAgent) {
       const composer = page.getByTestId('matrix-composer');
       await composer.fill('@Co');

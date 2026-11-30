@@ -121,8 +121,10 @@ function matrixNickname(name?: string, mxid?: string) {
   return /^@([^\s:]+):/.exec(mxid ?? cleanName ?? "")?.[1];
 }
 
-export function matrixRoomName(room: MatrixRoomSummary) {
-  return room.kind === "group" ? room.title : room.alias || matrixNickname(room.title, room.peerMxid) || "好友";
+export function matrixRoomName(room: MatrixRoomSummary, useAlias = true) {
+  if (room.kind === "group") return room.title;
+  if (useAlias && room.alias) return room.alias;
+  return matrixNickname(room.title, room.peerMxid) || "好友";
 }
 
 export function isEstablishedMatrixContact(room: MatrixRoomSummary): room is MatrixRoomSummary & { peerMxid: string } {
@@ -130,7 +132,7 @@ export function isEstablishedMatrixContact(room: MatrixRoomSummary): room is Mat
     room.accepted && !room.primaryContactRoomId && room.peerMembership !== "leave");
 }
 
-function matrixPeer(room: MatrixRoomSummary) {
+export function matrixPeer(room: MatrixRoomSummary) {
   return { id: room.peerMxid ?? room.id, name: matrixRoomName(room), kind: "human" as const, color: "teal" };
 }
 
@@ -191,27 +193,18 @@ export function MatrixContactCard({ room, account, act, onChat, onAgents }: {
 }) {
   useEffect(() => { void act({ action: "contact-preview-view", roomId: room.id }).catch(() => {}); }, [act, room.id]);
   return <div className="im-contact-identity matrix-contact-card" data-testid="matrix-contact-card">
-    <ContactSummary contact={matrixPeer(room)} />
-    <small className="matrix-contact-mxid">{room.peerMxid}</small>
+    <ContactSummary contact={matrixPeer(room)}>
+      {room.alias && <p>原名 {matrixRoomName(room, false)}</p>}
+      <p className="im-handle matrix-contact-mxid">{room.peerMxid}</p>
+    </ContactSummary>
     <div className="im-profile-actions">
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={18} />发送消息</button>
       <button className="friends-button" type="button" data-testid="matrix-contact-agent-directory" onClick={onAgents}><Sparkles size={15} aria-hidden="true" />查看 Agent</button>
-      <MatrixNameEditor key={room.peerMxid} name={room.alias ?? ""} label="设置备注" hint="仅此设备可见。清空后恢复对方的显示名。" optional
+      <MatrixNameEditor key={JSON.stringify([account, room.peerMxid])} name={room.alias ?? ""} label="设置备注" hint="仅此设备可见。清空后恢复对方的显示名。" optional
         testId="matrix-contact-alias" save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
     </div>
     <MatrixPreviewNames names={room.agentPreview ?? []} />
   </div>;
-}
-
-export function MatrixAgentRow({ conversation, peer, selected, onOpen }: {
-  conversation: FederatedAgentConversation; peer?: string; selected: boolean; onOpen(): void;
-}) {
-  const { name, publicationId, avatar } = conversation;
-  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} data-testid="matrix-agent-chat-row" onClick={onOpen}>
-    <Avatar contact={{ id: publicationId, kind: "agent", name, color: avatar?.palette ?? "teal", avatar }} size="small" />
-    <span className="im-row-copy"><strong>{name}</strong><small>{peer || "好友的 Agent"}</small></span>
-    <ChevronRight size={16} className="im-muted" aria-hidden="true" />
-  </button>;
 }
 
 function displayError(error: unknown) {
@@ -362,12 +355,12 @@ export function MatrixConnectionSettings({ snapshot, act, managedAvailable, conn
 export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
   snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[]; bridge?: PersonalDesktopBridge;
 }) {
+  const rooms = snapshot?.rooms ?? [];
   const [title, setTitle] = useState("");
   const [members, setMembers] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [openingInvitation, setOpeningInvitation] = useState<string>();
-  const rooms = snapshot?.rooms ?? [];
   useEffect(() => {
     const joined = snapshot?.rooms.find(room => room.id === openingInvitation && room.membership === "join" &&
       (room.kind !== "contact" || room.accepted));

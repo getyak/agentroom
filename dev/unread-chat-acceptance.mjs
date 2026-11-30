@@ -46,14 +46,14 @@ try {
  await expect(page.getByTestId('im-unread-thr_history')).toHaveText('2');
  await expect(page.getByTestId('im-unread-thr_many')).toHaveText('99+'); await expect(page.getByTestId('im-unread-thr_many')).toHaveAttribute('aria-label', '104 条未读消息');
  await expect(page.getByTestId('im-unread-total')).toHaveAttribute('aria-label', '108 条未读消息');
- await page.getByTestId('im-pin-thr_history').click(); await expect(page.getByTestId('im-pinned-unread-thr_history')).toHaveText('2');
- await page.screenshot({ path: join(output, '01-unread-badges.png') }); pass('row, group, pinned and navigation badges; 99+ overflow with exact accessible count');
+ await page.getByTestId('im-pin-thr_history').click(); await expect(page.getByTestId('im-pinned').getByTestId('im-unread-thr_history')).toHaveText('2');
+ await page.screenshot({ path: join(output, '01-unread-badges.png') }); pass('group, pinned row and navigation badges; 99+ overflow with exact accessible count');
  await page.getByTestId('im-filter-toggle').click(); await page.getByTestId('im-filter-unread').click(); await page.getByTestId('im-search').fill('产品讨论群');
  await expect(page.getByTestId('im-chat-thr_group')).toBeVisible(); await expect(page.getByTestId('im-chat-thr_history')).toHaveCount(0); await page.getByTestId('im-search').fill(''); pass('unread filtering composes with search');
  await page.getByTestId('im-chat-thr_history').click(); await expect(page.getByTestId('im-timeline')).toBeVisible();
  expect(await page.evaluate(() => document.hasFocus())).toBe(false); await refresh(); await expect(page.getByTestId('im-unread-thr_history')).toHaveText('2'); expect(await readCount('thr_history')).toBe(2); pass('unfocused native window preserves unread');
  await page.evaluate(() => { document.hasFocus = () => true; window.dispatchEvent(new Event('focus')); });
- await expect.poll(() => readCount('thr_history')).toBe(0); await expect(page.getByTestId('im-unread-thr_history')).toHaveCount(0); await expect(page.getByTestId('im-pinned-unread-thr_history')).toHaveCount(0); pass('visible latest messages clear row and pinned badges');
+ await expect.poll(() => readCount('thr_history')).toBe(0); await expect(page.getByTestId('im-unread-thr_history')).toHaveCount(0); pass('visible latest messages clear the pinned row badge');
  // Restore all chats after the active unread conversation disappears from the filter.
  await page.getByTestId('im-filter-toggle').click(); await page.getByTestId('im-filter-all').click();
  await page.getByTestId('im-timeline').evaluate(node => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll')); }); append('thr_history'); await refresh();

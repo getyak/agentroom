@@ -1,6 +1,6 @@
 # Automatic group portraits — GET-546
 
-Group portraits always compose the current members’ existing avatars, including the owner, without an appearance picker. Three members use the accepted large triangle, four a two-by-two grid, and five to nine centered rows. Historical one/two-member groups show the peer (or owner). List rows, circular pinned shortcuts, headers, empty conversations and the group information preview share the same composition. Membership and contact-avatar changes update the tiles automatically.
+Group portraits always compose the current members’ existing avatars, including the owner, without an appearance picker. Three members use the accepted large triangle, four a two-by-two grid, and five to nine centered rows. Historical one/two-member groups show the peer (or owner). Ordinary and pinned list rows, headers, empty conversations and the group information preview share the same composition. Membership and contact-avatar changes update the tiles automatically.
 
 Legacy custom portrait metadata remains stored for compatibility. It no longer overrides the collage, and ordinary group edits leave it intact. API validation for older clients still applies. No conversation, approval, accepted execution input or membership history is migrated for this presentation change.
 
