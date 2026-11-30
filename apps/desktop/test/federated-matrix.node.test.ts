@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  canSendMatrixText, contactAccepted, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
+  canSendMatrixText, contactAccepted, matchesPriorContactInvite, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
@@ -185,4 +185,14 @@ test("a stale approval cannot leave an accepted friendship or a joined group", (
   assert.equal(mayCancelMatrixApproval(outgoing, "leave", "join"), true);
   assert.equal(mayCancelMatrixApproval({ ...outgoing, peerMembership: "join" }, "leave", "join"), false);
   assert.equal(mayCancelMatrixApproval({ ...outgoing, accepted: true }, "leave", "join"), false);
+});
+
+
+test("a hidden prior invite may be matched using the recipient join's exact preceding state", () => {
+  const unsigned = { replaces_state: "$invite", prev_sender: alice, prev_content: { membership: "invite" } };
+  assert.equal(matchesPriorContactInvite(unsigned, "$invite", alice), true);
+  assert.equal(matchesPriorContactInvite(unsigned, "$other", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_sender: carol }, "$invite", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_sender: undefined }, "$invite", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_content: { membership: "leave" } }, "$invite", alice), false);
 });

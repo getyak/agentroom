@@ -295,6 +295,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
   }
 }
 
+export function matchesPriorContactInvite(unsigned: Record<string, unknown>, invitationId: string, initiator: string): boolean {
+  if (!invitationId.startsWith("$") || unsigned.replaces_state !== invitationId || unsigned.prev_sender !== initiator) return false;
+  const previous = unsigned.prev_content;
+  return Boolean(previous && typeof previous === "object" && "membership" in previous && previous.membership === "invite");
+}
+
 export function contactAccepted(
   room: { roomId: string; initiator: string; recipient: string; joined: readonly string[]; membership: ContactMembership },
   receipt: { roomId: string; sender: string; initiator: string; recipient: string; encrypted: boolean; membership: ContactMembership } | undefined,
