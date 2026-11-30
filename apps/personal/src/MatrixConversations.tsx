@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, MessageCircle, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, MessageCircle, Sparkles, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
@@ -122,7 +122,7 @@ function matrixNickname(name?: string, mxid?: string) {
 }
 
 export function matrixRoomName(room: MatrixRoomSummary) {
-  return room.kind === "group" ? room.title : matrixNickname(room.title, room.peerMxid) ?? "好友";
+  return room.kind === "group" ? room.title : room.alias || matrixNickname(room.title, room.peerMxid) || "好友";
 }
 
 export function isEstablishedMatrixContact(room: MatrixRoomSummary): room is MatrixRoomSummary & { peerMxid: string } {
@@ -149,12 +149,54 @@ export function MatrixRoomRow({ room, selected, onOpen, contactRow = false }: {
   </button>;
 }
 
-export function MatrixContactCard({ room, onChat }: { room: MatrixRoomSummary; onChat(): void }) {
+function MatrixNameEditor({ name, label, hint, testId, optional, save }: {
+  name: string; label: string; hint: string; testId: string; optional?: boolean; save(name: string): Promise<unknown>;
+}) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(name);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  if (!editing) return <button type="button" className="friends-text matrix-edit-name" data-testid={testId} onClick={() => {
+    setDraft(name); setError(""); setEditing(true);
+  }}>{label}</button>;
+  return <form className="friends-field matrix-name-editor" data-testid={`${testId}-form`} onSubmit={async event => {
+    event.preventDefault();
+    setPending(true); setError("");
+    try { await save(draft.trim()); setEditing(false); }
+    catch (failure) { setError(displayError(failure)); }
+    finally { setPending(false); }
+  }}>
+    <label className="friends-field">{label}<input autoFocus aria-label={label} data-testid={`${testId}-input`} maxLength={80}
+      required={!optional} value={draft} onChange={event => setDraft(event.target.value)} disabled={pending} /></label>
+    <small>{hint}</small>
+    {error && <p className="friends-error" role="alert">{error}</p>}
+    <div className="friends-actions">
+      <button className="friends-button primary" data-testid={`${testId}-save`} disabled={pending || (!optional && !draft.trim())}>保存</button>
+      <button type="button" className="friends-text" disabled={pending} onClick={() => setEditing(false)}>取消</button>
+    </div>
+  </form>;
+}
+
+function MatrixPreviewNames({ names, open }: { names: string[]; open?(): void }) {
+  if (!names.length) return null;
+  return <section className="matrix-agent-preview" data-testid="matrix-contact-agent-preview" aria-label="分享给你的 Agent">
+    <div className="matrix-agent-preview-header"><Sparkles size={16} aria-hidden="true" /><strong>分享给你的 Agent</strong>
+      {open && <button type="button" className="friends-text" data-testid="matrix-contact-agent-preview-open" onClick={open}>查看 Agent</button>}</div>
+    <ul>{names.map(name => <li key={name} dir="auto">{name}</li>)}</ul>
+  </section>;
+}
+
+export function MatrixContactCard({ room, account, act, onChat }: { room: MatrixRoomSummary; account?: string; act: MatrixAction; onChat(): void }) {
+  useEffect(() => { void act({ action: "contact-preview-view", roomId: room.id }).catch(() => {}); }, [act, room.id]);
   return <div className="im-contact-identity matrix-contact-card" data-testid="matrix-contact-card">
     <ContactSummary contact={matrixPeer(room)} />
+    <small className="matrix-contact-mxid">{room.peerMxid}</small>
     <div className="im-profile-actions">
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={18} />发送消息</button>
+      <MatrixNameEditor key={room.peerMxid} name={room.alias ?? ""} label="设置备注" hint="仅此设备可见。清空后恢复对方的显示名。" optional
+        testId="matrix-contact-alias" save={name => act({ action: "contact-alias-set", roomId: room.id, name, expectedAccount: account })} />
     </div>
+    <MatrixPreviewNames names={room.agentPreview ?? []} open={onChat} />
   </div>;
 }
 
@@ -343,9 +385,18 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
     finally { setPending(false); }
   }
 
-  if (!snapshot?.account) return null;
+  const account = snapshot?.account;
+  if (!account) return null;
+  const accountName = matrixNickname(undefined, account.mxid);
   return <div className="friends-panel matrix-friends-directory" data-testid="matrix-account">
     {error && <p className="friends-error" role="alert">{error}</p>}
+    <div className="friends-row">
+      <span><strong>{account.displayName || accountName}</strong><small>{account.mxid}</small></span>
+      <MatrixNameEditor key={account.mxid} name={account.displayName || ""}
+        label={account.displayName && account.displayName !== accountName ? "修改显示名" : "设置显示名"}
+        hint="这个名字会显示在好友的联系人和聊天里。" testId="matrix-display-name"
+        save={name => act({ action: "profile-name-set", name, expectedAccount: account.mxid })} />
+    </div>
     {invitations.length > 0 && <section className="friends-list" data-testid="matrix-invitations"><h3>收到的申请</h3>
       {invitations.map(room => <MatrixInvitationCard key={room.id} room={room} contacts={localContacts} pending={pending} respond={command => {
         if (command.action === "accept") setOpeningInvitation(room.id);
@@ -396,25 +447,56 @@ export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
   </div>;
 }
 
-function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImported }: {
+function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImported, localAgents, showAgents, identityReady }: {
   room: MatrixRoomSummary; act: MatrixAction; bridge?: PersonalDesktopBridge; onClose(): void;
   onOpenAgent(target: MatrixAgentTarget): void; onImported(contactId: string): void;
+  localAgents: readonly Contact[]; showAgents: boolean; identityReady?: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [verificationOpen, setVerificationOpen] = useState(false);
+  const [previewSelection, setPreviewSelection] = useState<FederatedAgentSelection[]>();
   const roomId = room.id;
   const verification = room.verification;
   const verify = async (command: MatrixCommand) => {
     if (pending) return;
     setPending(true); setError("");
-    try { await act(command); }
+    try { await act(command); return true; }
     catch (failure) { setError(displayError(failure)); }
     finally { setPending(false); }
   };
   const active = verification?.phase === "offer" || verification?.phase === "compare" || verification?.phase === "waiting";
+  const verified = verification?.phase === "verified";
+  const candidates = invitationCandidates(localAgents);
+  const beginVerification = () => {
+    setVerificationOpen(true);
+    if (verification?.phase === "offer") void verify({ action: "verify-accept", roomId, flowId: verification.flowId });
+    else if (!active) void verify({ action: "verify-start", roomId });
+  };
   return <Modal title={matrixRoomName(room)} className="im-dialog im-friends-dialog" onClose={onClose}>
     <div className="friends-panel matrix-chat-details" data-testid="matrix-chat-details-panel">
-      <details className="friends-card" data-testid="matrix-verification" open={active}>
+      {!verified && <section className="friends-card matrix-agent-start" data-testid="matrix-agent-start">
+        <div className="matrix-agent-preview-header"><Sparkles size={16} aria-hidden="true" /><strong>好友 Agent</strong></div>
+        {room.agentPreview?.length ? <>
+          <MatrixPreviewNames names={room.agentPreview} />
+          <button type="button" className="friends-button primary" data-testid="matrix-agent-verify-and-open" disabled={pending} onClick={beginVerification}>核验后打开对话</button>
+        </> : null}
+        {previewSelection ? <>
+          <FederatedAgentSelector candidates={candidates} selections={previewSelection} onChange={setPreviewSelection} disabled={pending} />
+          <div className="friends-actions">
+            <button type="button" className="friends-button primary" disabled={pending} data-testid="matrix-preview-share-save" onClick={async () => {
+              const entries = candidates.filter(candidate => previewSelection.some(selection => selection.agentId === candidate.agentId))
+                .map(({ agentId, name, visibilityVersion }) => ({ agentId, name, visibilityVersion }));
+              if (await verify({ action: "contact-preview-share", roomId, entries })) setPreviewSelection(undefined);
+            }}>分享预览</button>
+            <button type="button" className="friends-text" disabled={pending} onClick={() => setPreviewSelection(undefined)}>取消</button>
+          </div>
+        </> : <button type="button" className="friends-button" data-testid="matrix-preview-share-edit" disabled={pending}
+          onClick={() => setPreviewSelection(room.previewSelections ?? [])}>{room.previewSelections?.length ? "管理已选 Agent" : "分享我的 Agent"}</button>}
+        <small>好友可以先看名称。首次对话需要核验身份和获得授权。</small>
+      </section>}
+      <details className="friends-card" data-testid="matrix-verification" open={active || verificationOpen}
+        onToggle={event => { if (!active) setVerificationOpen(event.currentTarget.open); }}>
         <summary data-testid="matrix-verify-open">{verification?.phase === "verified" ? "加密身份已验证" :
           verification?.phase === "offer" ? "收到核验请求" : verification?.phase === "compare" ? "核对验证码" : "核验加密身份"}</summary>
         {verification?.phase === "compare" && <div className="friends-field">
@@ -440,13 +522,13 @@ function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImpor
             </button>}
             {(verification?.phase === "offer" || verification?.phase === "waiting") && <button className="friends-text" type="button" disabled={pending}
               data-testid="matrix-verify-cancel" onClick={() => void verify({ action: "verify-cancel", roomId, flowId: verification.flowId })}>取消</button>}
-            <button className="friends-button" type="button" data-testid="matrix-verify-setup" disabled={pending}
-              onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button>
+            {!identityReady && <button className="friends-button" type="button" data-testid="matrix-verify-setup" disabled={pending}
+              onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button>}
           </div>
         </div>}
-        {error && <p className="friends-error" role="alert">{error}</p>}
       </details>
-      {verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported}
+      {error && <p className="friends-error" role="alert">{error}</p>}
+      {verified && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported} initiallyOpen={showAgents}
         onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
     </div>
   </Modal>;
@@ -478,14 +560,14 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpe
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge }: {
+export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge, identityReady }: {
   roomId: string; room?: MatrixRoomSummary; mxid?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
-  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(): void; bridge?: PersonalDesktopBridge;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(): void; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? [];
   const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
-  const [contactDetailsOpen, setContactDetailsOpen] = useState(false);
+  const [contactDetailsOpen, setContactDetailsOpen] = useState<"chat" | "agents" | null>(null);
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
   const timeline = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -515,17 +597,20 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
           <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
         </>}
       {contact && <div className="im-header-actions">
+        <button className="im-text-button matrix-chat-agents-trigger" type="button" data-testid="matrix-contact-agents-open" aria-haspopup="dialog"
+          onClick={() => setContactDetailsOpen("agents")}><Sparkles size={15} aria-hidden="true" />Agent</button>
         {verificationRequest && <button className="im-text-button matrix-chat-verify-request" type="button" aria-haspopup="dialog" data-testid="matrix-verify-request"
-          onClick={() => setContactDetailsOpen(true)}>{verificationRequest}</button>}
+          onClick={() => setContactDetailsOpen("chat")}>{verificationRequest}</button>}
         <button className="im-icon" type="button" aria-label="聊天详情" title="聊天详情" aria-haspopup="dialog"
-          data-testid="matrix-chat-details" onClick={() => setContactDetailsOpen(true)}><Ellipsis size={21} /></button>
+          data-testid="matrix-chat-details" onClick={() => setContactDetailsOpen("chat")}><Ellipsis size={21} /></button>
       </div>}
       {canSend && isGroup && <div className="im-header-actions">
         <button className="im-text-button" type="button" aria-haspopup="dialog" data-testid="matrix-group-agent-open" onClick={() => setGroupAgentsOpen(true)}>群 Agent</button>
       </div>}
     </header>
-    {contact && contactDetailsOpen && <MatrixContactDetails room={contact} act={act} bridge={bridge} onClose={() => setContactDetailsOpen(false)}
-      onOpenAgent={onOpenAgent} onImported={onImported} />}
+    {contact && <MatrixPreviewNames names={contact.agentPreview ?? []} open={() => setContactDetailsOpen("agents")} />}
+    {contact && contactDetailsOpen && <MatrixContactDetails room={contact} act={act} bridge={bridge} onClose={() => setContactDetailsOpen(null)}
+      onOpenAgent={onOpenAgent} onImported={onImported} localAgents={ownAgents} showAgents={contactDetailsOpen === "agents"} identityReady={identityReady} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
     <div className={`im-timeline ${isGroup ? "friends-messages" : "matrix-chat-timeline"}`} ref={timeline} data-testid="matrix-timeline" aria-live="polite">

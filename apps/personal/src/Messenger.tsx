@@ -688,7 +688,7 @@ function Messenger() {
       {screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
         <div className="im-contact-detail" data-testid="im-contact-detail">
-          <MatrixContactCard room={selectedMatrixContact} onChat={() => openMatrixRoom(selectedMatrixContact.id)} />
+          <MatrixContactCard room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act} onChat={() => openMatrixRoom(selectedMatrixContact.id)} />
         </div>
       </> : screen === "contacts" && contact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
@@ -743,7 +743,7 @@ function Messenger() {
         groupTitle={matrix.snapshot?.rooms.find(room => room.id === matrixAgent.groupRoomId)?.title}
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={matrixRoomId} roomId={matrixRoomId}
-        room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid}
+        room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} identityReady={matrix.snapshot?.account?.identityReady}
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
@@ -836,7 +836,7 @@ function Messenger() {
         } : undefined} />
     </Modal>}
     {matrixProfile && <Modal title="联系人信息" className="im-dialog im-friends-dialog" onClose={() => setMatrixProfilePeer(null)}>
-      <MatrixContactCard room={matrixProfile} onChat={() => {
+      <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} onChat={() => {
         setMatrixProfilePeer(null);
         if (activeMatrixRoom?.membership !== "join" || !activeMatrixRoom.encrypted || !activeMatrixRoom.accepted) openMatrixRoom(matrixProfile.id);
       }} />

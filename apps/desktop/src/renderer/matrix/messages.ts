@@ -1,6 +1,6 @@
 import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, RelationType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { MatrixMessage, MatrixOwnAgentPresentation } from "../../../../personal/src/matrix-contract";
-import type { MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
+import { MATRIX_CONTACT_AGENT_PREVIEW, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 const agentReply = "com.agentstudio.own_agent.v1";
 const cleanName = (value: string) => value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "").trim().slice(0, 80);
@@ -143,11 +143,11 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
   finally { active.delete(key); }
 }
 
-const scopedSends = new WeakMap<Room, Promise<void>>();
+const scopedSends = new WeakMap<Room, Promise<unknown>>();
 
 /** Apply the DM fence to the exact recipients requested by SDK room encryption. */
-export async function sendScopedMatrixText(client: TextClient, room: Room, text: string, transactionId: string,
-  stillAllowed: (recipients: readonly { userId: string }[]) => Promise<boolean>, agent?: MatrixOwnAgentPresentation) {
+export async function withScopedMatrixRecipients<T>(room: Room,
+  stillAllowed: (recipients: readonly { userId: string }[]) => boolean | Promise<boolean>, publish: () => Promise<T>) {
   const previous = scopedSends.get(room);
   const send = (previous?.catch(() => {}) ?? Promise.resolve()).then(async () => {
     const readRecipients = room.getEncryptionTargetMembers;
@@ -159,14 +159,19 @@ export async function sendScopedMatrixText(client: TextClient, room: Room, text:
     room.getEncryptionTargetMembers = guardedRecipients;
     try {
       await guardedRecipients();
-      await sendMatrixText(client, room, text, transactionId, agent);
+      return await publish();
     } finally {
       room.getEncryptionTargetMembers = readRecipients;
     }
   });
   scopedSends.set(room, send);
-  try { await send; }
+  try { return await send; }
   finally { if (scopedSends.get(room) === send) scopedSends.delete(room); }
+}
+
+export function sendScopedMatrixText(client: TextClient, room: Room, text: string, transactionId: string,
+  stillAllowed: (recipients: readonly { userId: string }[]) => Promise<boolean>, agent?: MatrixOwnAgentPresentation) {
+  return withScopedMatrixRecipients(room, stillAllowed, () => sendMatrixText(client, room, text, transactionId, agent));
 }
 
 export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], profile?: (sender: string) => string | undefined, ownMxid?: string,
@@ -175,8 +180,9 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
   const redacted = new Set<string>();
   for (const event of events) {
     const id = event.getId(), sender = event.getSender();
+    const relationType = event.getRelation()?.rel_type;
     if (!id || !sender || redacted.has(id) || event.getWireType() !== EventType.RoomMessageEncrypted ||
-        event.getRelation()?.rel_type === RelationType.Replace) continue;
+        relationType === RelationType.Replace || relationType === MATRIX_CONTACT_AGENT_PREVIEW) continue;
     if (event.isRedacted()) {
       redacted.add(id);
       messages.delete(id);

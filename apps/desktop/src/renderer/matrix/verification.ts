@@ -17,6 +17,7 @@ export class MatrixVerification {
   private readonly requests = new Map<string, Comparison>();
   private readonly trust = new Map<string, boolean>();
   private readonly checks = new Map<string, symbol>();
+  private bootstrapInFlight?: Promise<void>;
 
   constructor(
     private readonly client: MatrixClient,
@@ -124,8 +125,17 @@ export class MatrixVerification {
     void verifier.verify().catch(() => {}).finally(this.onChanged);
   }
 
-  async setup(roomId: string) {
+  setup(roomId: string) {
     this.peer(roomId);
+    return this.bootstrap();
+  }
+
+  bootstrap(): Promise<void> {
+    this.bootstrapInFlight ??= this.initializeIdentity().finally(() => { this.bootstrapInFlight = undefined; });
+    return this.bootstrapInFlight;
+  }
+
+  private async initializeIdentity() {
     if (await this.crypto.isCrossSigningReady()) return;
     const user = this.client.getSafeUserId();
     const keys = () => this.client.http.authedRequest<MasterKeys>(
@@ -147,15 +157,16 @@ export class MatrixVerification {
 
   async start(roomId: string) {
     const peer = this.peer(roomId);
-    if (!await this.crypto.isCrossSigningReady()) throw new MatrixVerificationError("请先在本机启用加密身份，或从已有 Matrix 设备恢复");
+    await this.bootstrap();
     if (this.requests.get(roomId)?.request.pending) return;
+    if (!await this.crypto.getUserCrossSigningKeys(peer)) throw new MatrixVerificationError("等待对方的加密身份就绪，请让对方打开 AgentRoom 后再试");
     this.track(roomId, await this.crypto.requestVerificationDM(peer, roomId));
   }
 
   async accept(roomId: string, flowId: string) {
     const { request } = this.request(roomId, flowId);
     if (request.initiatedByMe || request.phase !== VerificationPhase.Requested) throw new MatrixVerificationError("核验申请状态已更新");
-    if (!await this.crypto.isCrossSigningReady()) throw new MatrixVerificationError("请先在本机启用加密身份，或从已有 Matrix 设备恢复");
+    await this.bootstrap();
     await request.accept();
   }
 

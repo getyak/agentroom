@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  canSendMatrixText, contactAccepted, matchesPriorContactInvite, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
+  canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_AGENT_PREVIEW, organizeMatrixContactRooms,
+  readContactAgentPreview, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
@@ -46,6 +47,31 @@ test("the Matrix bridge accepts only configured homeserver origins and fixed com
   assert.deepEqual(readMatrixCommand({ action: "register", homeserver: "https://b.example/", username: "bob", password: "fixture" }),
     { action: "register", homeserver: "https://b.example", username: "bob", password: "fixture" });
   assert.throws(() => readMatrixCommand({ action: "register", homeserver: "https://b.example", username: bob, password: "fixture" }));
+});
+
+test("Matrix profile names and private contact remarks use separate, bounded actions", () => {
+  assert.deepEqual(readMatrixCommand({ action: "profile-name-set", name: " 小林 " }), { action: "profile-name-set", name: "小林" });
+  assert.deepEqual(readMatrixCommand({ action: "profile-name-set", name: "名".repeat(80) }), { action: "profile-name-set", name: "名".repeat(80) });
+  assert.throws(() => readMatrixCommand({ action: "profile-name-set", name: "a".repeat(81) }));
+  assert.deepEqual(readMatrixCommand({ action: "contact-alias-set", roomId, name: "" }), { action: "contact-alias-set", roomId, name: "" });
+  assert.throws(() => readMatrixCommand({ action: "profile-name-set", name: "one\ntwo" }));
+  assert.throws(() => readMatrixCommand({ action: "contact-alias-set", roomId, name: "小林", mxid: bob }));
+});
+
+test("pre-verification Agent sharing can advertise selected names without granting files or tools", () => {
+  const entry = { agentId: "agent_codex", name: "谜题馆长", visibilityVersion: 2 };
+  const command = { action: "contact-preview-share", roomId, entries: [entry] };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({ ...command, entries: [entry, entry] }));
+  assert.throws(() => readMatrixCommand({ ...command, entries: [{ ...entry, identityFiles: [{ path: "IDENTITY.md", revision: 1 }] }] }));
+  assert.throws(() => readMatrixCommand({ ...command, entries: [{ ...entry, name: "bad\nname" }] }));
+  const relation = { rel_type: MATRIX_CONTACT_AGENT_PREVIEW, event_id: "$current-receipt" };
+  const content = { version: 1, names: ["谜题馆长", "谜题馆长"], addressedTo: bob, receiptId: "$current-receipt", "m.relates_to": relation };
+  assert.deepEqual(readContactAgentPreview(content, "$current-receipt", bob), ["谜题馆长"]);
+  assert.deepEqual(readContactAgentPreview({ ...content, names: [] }, "$current-receipt", bob), []);
+  assert.equal(readContactAgentPreview(content, "$current-receipt", alice), undefined);
+  assert.equal(readContactAgentPreview({ ...content, "m.relates_to": { ...relation, event_id: "$new-receipt" } }, "$new-receipt", bob), undefined);
+  assert.equal(readContactAgentPreview({ ...content, names: ["hello\nworld"] }, "$current-receipt", bob), undefined);
 });
 
 test("Agent device packets bind the room and request and forbid bodies on control receipts", () => {

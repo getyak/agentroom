@@ -32,6 +32,38 @@ function request(numbers: [number, number, number]) {
 }
 
 describe("federated contact verification", () => {
+  it("bootstraps a new identity without an existing contact and coalesces concurrent setup", async () => {
+    const master = "first-master";
+    const keys = { master_keys: { [owner]: { keys: { [`ed25519:${master}`]: master } } } };
+    const authedRequest = vi.fn().mockResolvedValueOnce({}).mockResolvedValueOnce(keys);
+    const bootstrapCrossSigning = vi.fn(async () => {});
+    const client = Object.assign(new EventEmitter(), {
+      getSafeUserId: () => owner,
+      getCrypto: () => ({
+        isCrossSigningReady: async () => false,
+        bootstrapCrossSigning,
+        getCrossSigningKeyId: async () => master,
+      }),
+      http: { authedRequest },
+    }) as unknown as MatrixClient;
+    const verification = new MatrixVerification(client, () => undefined, () => {});
+    await Promise.all([verification.bootstrap(), verification.bootstrap()]);
+    expect(bootstrapCrossSigning).toHaveBeenCalledOnce();
+    expect(authedRequest).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves an existing identity untouched when this device needs to recover it", async () => {
+    const bootstrapCrossSigning = vi.fn(async () => {});
+    const client = Object.assign(new EventEmitter(), {
+      getSafeUserId: () => owner,
+      getCrypto: () => ({ isCrossSigningReady: async () => false, bootstrapCrossSigning }),
+      http: { authedRequest: async () => ({ master_keys: { [owner]: {} } }) },
+    }) as unknown as MatrixClient;
+    const verification = new MatrixVerification(client, () => undefined, () => {});
+    await expect(verification.bootstrap()).rejects.toThrow("已有 Matrix 设备");
+    expect(bootstrapCrossSigning).not.toHaveBeenCalled();
+  });
+
   it("never confirms a replacement verifier or a new SAS from an old comparison", async () => {
     const { events, verification } = fixture();
     const original = request([1, 2, 3]);

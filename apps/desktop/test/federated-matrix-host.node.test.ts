@@ -263,6 +263,24 @@ it("drops a proof scanned before a room-policy change", async () => {
   expect(replace).not.toHaveBeenCalled();
 });
 
+it("does not send a preview when a newer privacy change starts while its fence is pending", async () => {
+  const action = vi.fn(async () => null) as unknown as ConstructorParameters<typeof MatrixHost>[5];
+  const { host, win, pending, reply } = await fixture(async () => {}, action);
+  reply(pending.id);
+  await vi.advanceTimersByTimeAsync(0);
+  const preview = host.request({ action: "contact-preview-share", roomId: "!contact", entries: [] });
+  const rejection = expect(preview).rejects.toThrow("可见性正在更新");
+  await vi.advanceTimersByTimeAsync(0);
+  const privacy = host.changeAgentVisibility(async () => {});
+  const fences = win.commands.filter(command => command.action === "agent-directory-fence");
+  expect(fences).toHaveLength(2);
+  win.result(fences[0]!.id, { snapshot: signedIn });
+  await rejection;
+  expect(win.commands.some(command => command.action === "contact-preview-share")).toBe(false);
+  win.result(fences[1]!.id, { snapshot: signedIn });
+  await privacy;
+});
+
 it("waits for the utility's owner fence before Matrix logout", async () => {
   let fence!: () => void;
   const confirmation = new Promise<void>(resolve => { fence = resolve; });

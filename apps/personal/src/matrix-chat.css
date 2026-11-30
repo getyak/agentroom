@@ -70,6 +70,23 @@
 .matrix-chat-details summary { cursor: pointer; }
 .matrix-chat-details .friends-error { margin-top: 8px; }
 .matrix-chat-verify-request { white-space: nowrap; color: var(--im-blue); }
+.matrix-contact-mxid { color: var(--im-muted); overflow-wrap: anywhere; }
+.matrix-edit-name { align-self: flex-start; }
+.matrix-name-editor { max-width: 27rem; padding-block: 10px; }
+.matrix-name-editor small { color: var(--im-muted); }
+.matrix-chat-agents-trigger { display: inline-flex; gap: 5px; align-items: center; color: var(--im-blue); white-space: nowrap; }
+.matrix-agent-start { display: grid; gap: 10px; justify-items: start; }
+.matrix-agent-start > small { color: var(--im-muted); }
+.matrix-agent-preview {
+  display: grid; gap: 7px; padding: 9px 13px;
+  background: var(--im-blue-soft); border-radius: 11px; color: var(--im-ink);
+}
+.im-main > .matrix-agent-preview { margin: 8px clamp(12px, 4vw, 32px) 0; }
+.matrix-agent-preview-header { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; font-size: 13px; }
+.matrix-agent-preview-header > svg { color: var(--im-blue); }
+.matrix-agent-preview-header > button { margin-inline-start: auto; }
+.matrix-agent-preview ul { display: flex; list-style: none; padding: 0; margin: 0; flex-wrap: wrap; gap: 5px; }
+.matrix-agent-preview li { border: 1px solid var(--im-line); border-radius: 16px; padding: 3px 9px; font-size: 12px; overflow-wrap: anywhere; max-width: 100%; }
 
 @media (max-width: 760px) {
   .im-timeline.matrix-chat-timeline { padding-top: 16px; }

@@ -18,6 +18,10 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "connect-managed" }
   | { action: "status" | "logout" }
   | { action: "profile-agent-set"; agentId: string; visible: boolean }
+  | { action: "profile-name-set"; name: string }
+  | { action: "contact-alias-set"; roomId: string; name: string }
+  | { action: "contact-preview-view"; roomId: string }
+  | { action: "contact-preview-share"; roomId: string; entries: { agentId: string; name: string; visibilityVersion: number }[] }
   | { action: "login"; homeserver: string; username: string; password: string }
   | { action: "register"; homeserver: string; username: string; password: string }
   | { action: "keys-export"; passphrase: string }
@@ -46,6 +50,9 @@ export type MatrixVerificationView =
 export interface MatrixRoomSummary {
   id: string;
   title: string;
+  alias?: string;
+  agentPreview?: string[];
+  previewSelections?: FederatedAgentSelection[];
   kind: MatrixRoomKind;
   membership: MatrixMembership;
   encrypted: boolean;
@@ -91,7 +98,7 @@ export interface MatrixMessage {
 
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
-  account?: { mxid: string; homeserver: string; managed?: boolean };
+  account?: { mxid: string; homeserver: string; managed?: boolean; displayName?: string; identityReady?: boolean };
   profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;

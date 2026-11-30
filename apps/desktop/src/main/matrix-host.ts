@@ -98,6 +98,7 @@ export class MatrixHost {
   private directoryWrites = 0;
   private readonly directorySends = new Set<AbortController>();
   private syncingShares = false;
+  private readonly promotingShares = new Set<string>();
   private proofTimer?: ReturnType<typeof setTimeout>;
   private proofInterval?: ReturnType<typeof setInterval>;
   private refreshingProof = false;
@@ -203,8 +204,8 @@ export class MatrixHost {
     }, 150);
   }
 
-  async changeAgentVisibility<T>(write: () => Promise<T>): Promise<T> {
-    this.directoryEpoch++;
+  async changeAgentVisibility<T>(write: (epoch: number) => Promise<T>): Promise<T> {
+    const epoch = ++this.directoryEpoch;
     this.directoryWrites++;
     for (const controller of this.directorySends) controller.abort();
     this.sharedTransactions.clear();
@@ -217,7 +218,7 @@ export class MatrixHost {
           if (this.window === win && !win.isDestroyed()) { win.destroy(); restore = true; }
         }
       }
-      return await write();
+      return await write(epoch);
     }
     finally {
       this.directoryWrites--;
@@ -600,11 +601,17 @@ export class MatrixHost {
           const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
           let directory = await this.agentAction({ action: "directory", owner, scope });
           const draft = drafts.find(item => item.roomId === edge.roomId && item.peerMxid === edge.peerMxid && item.receiptId === edge.channelGeneration);
-          if (draft) {
+          if (draft && (!draft.preview || !directory?.revision)) {
             if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch) return;
-            directory = await this.agentAction({ action: "apply-invitation-directory", owner, scope, receiptId: edge.channelGeneration, selections: draft.selections });
-            if (this.signingOut || this.authorityEpoch !== epoch) return;
-            await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration });
+            this.promotingShares.add(edge.roomId);
+            try {
+              directory = await this.agentAction({ action: "apply-invitation-directory", owner, scope, receiptId: edge.channelGeneration, selections: draft.selections });
+            } finally {
+              this.promotingShares.delete(edge.roomId);
+            }
+            if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch) return;
+            await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration,
+              ...(draft.draftId ? { draftId: draft.draftId } : {}) });
           }
           if (directory) await this.sendAgentDirectory(owner, edge, directory, epoch, directoryEpoch);
         } catch { /* The source directory is durable and may be retried on the next sync. */ }
@@ -633,7 +640,8 @@ export class MatrixHost {
     }
     if (command.action === "agent-view") {
       if (targetKey || groupRoomId) return { ...snapshot, agents: view };
-      const proposedShare = shareDraft?.peerMxid === scope.peerMxid && shareDraft.receiptId !== edge.channelGeneration
+      const proposedShare = shareDraft?.peerMxid === scope.peerMxid &&
+        (shareDraft.preview ? shareDraft.receiptId === edge.channelGeneration : shareDraft.receiptId !== edge.channelGeneration)
         ? shareDraft.selections.flatMap(({ agentId, skillIds, visibilityVersion }) => {
             const candidate = view.candidates.find(item => item.agentId === agentId && item.visibilityVersion === visibilityVersion);
             return candidate ? [{ agentId, skillIds: skillIds.filter(id => candidate.skills.some(skill => skill.id === id)) }] : [];
@@ -650,7 +658,8 @@ export class MatrixHost {
           input: { expectedVersion: command.expectedVersion, selections: command.selections } }));
         const directoryEpoch = this.directoryEpoch;
         if (shareDraft?.peerMxid === scope.peerMxid && epoch === this.authorityEpoch) {
-          await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration });
+          await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration,
+            ...(shareDraft.draftId ? { draftId: shareDraft.draftId } : {}) });
         }
         await this.sendAgentDirectory(owner, edge, directory, epoch, directoryEpoch);
         break;
@@ -928,6 +937,27 @@ export class MatrixHost {
       return { ...snapshot, profileAgents: result.cards };
     }
     if (command.action === "own-agent-ask") return this.askOwnAgent(command);
+    if (command.action === "contact-preview-share") {
+      return this.changeAgentVisibility(async epoch => {
+        const current = () => epoch === this.directoryEpoch && this.directoryWrites === 1;
+        if (!current()) throw new Error("Agent 可见性正在更新，请稍后重试");
+        const proof = this.agentAuthority;
+        if (!proof?.owner || !this.agentAction || proof.validUntil <= Date.now()) {
+          this.recheckAgentAuthority();
+          throw new Error("正在核对你的设备，请稍后重试");
+        }
+        const channel = proof.channels.find(edge => edge.roomId === command.roomId);
+        if (this.promotingShares.has(command.roomId) || channel?.state === "verified" || channel?.state === "closed") {
+          throw new Error("好友核验状态已变化，请刷新后管理 Agent 分享");
+        }
+        const candidates = await this.agentAction({ action: "candidates", owner: proof.owner });
+        if (!current() || proof !== this.agentAuthority || command.entries.some(entry => !candidates.some(candidate =>
+          candidate.agentId === entry.agentId && candidate.name === entry.name && candidate.visibilityVersion === entry.visibilityVersion))) {
+          throw new Error("Agent 状态已变化，请刷新后重试");
+        }
+        return (await this.send(command)).snapshot;
+      });
+    }
     if (isMatrixAgentCommand(command)) return this.requestAgent(command);
     if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
     if (command.action === "group-agent-set" && command.enabled) {
