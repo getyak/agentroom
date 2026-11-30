@@ -101,6 +101,33 @@ try {
     }).toBe(0);
     console.log('Replaced and withdrew the owner reaction to the real Codex reply');
   }
+  if (process.env.AGENTROOM_EVAL_QUOTES === '1') {
+    const originalMessage = state.messages.find(message => message.role === 'assistant' && message.text.trim() === marker);
+    const row = page.getByTestId('im-message').last();
+    assert.equal(await row.getAttribute('data-message-id'), originalMessage.id);
+    await row.hover();
+    await row.getByTestId('im-reply-message').click();
+    const followup = '只复述引用的那条回复中的记号，不需要解释。';
+    await input.fill(followup);
+    await input.press('Enter');
+    let quoted;
+    await expect.poll(async () => {
+      quoted = await api('/threads/' + thread.id);
+      const last = quoted.runs.at(-1);
+      if (last?.id !== state.runs[0].id && ['unknown', 'failed'].includes(last?.status)) throw new Error(`The quoted Codex execution ended as ${last.status}`);
+      return quoted.runs.length === 2 && last?.status === 'completed';
+    }, { timeout: 150_000 }).toBe(true);
+
+    assert.equal(quoted.messages.find(message => message.text === followup).replyTo, originalMessage.id);
+    assert.equal(quoted.runs[1].contactId, agent.id);
+    assert.equal(quoted.messages.at(-1).text.trim(), marker);
+    const quote = page.getByTestId('im-reply-quote');
+    await quote.click();
+    const focused = await page.evaluate(() => document.activeElement?.getAttribute('data-message-id'));
+    assert.equal(focused, originalMessage.id);
+    await page.screenshot({ path: join(output, 'mixed-group-quote.png') });
+    console.log('The real Codex followed the quoted request, and the quote focused exactly the original reply');
+  }
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'mixed-group-receipt.json'), JSON.stringify({
     host: hostname(), model, participants: ['self', 'local-human', 'codex'], runs: 1, replies: 1,

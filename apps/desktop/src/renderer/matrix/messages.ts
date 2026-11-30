@@ -1,6 +1,6 @@
 import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, RelationType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import { matrixReactionEmoji, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
-import { MATRIX_CONTACT_AGENT_PREVIEW, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
+import { MATRIX_CONTACT_AGENT_PREVIEW, isMatrixMessageId, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 const agentReply = "com.agentstudio.own_agent.v1";
 const cleanName = (value: string) => value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "").trim().slice(0, 80);
@@ -39,7 +39,7 @@ function acknowledgedMatrixEvent(room: Room, ownMxid: string, transactionId: str
       event.isDecryptionFailure() || event.getType() === EventType.RoomMessageEncrypted) return;
   const content = event.getOriginalContent();
   if (event.getType() === EventType.RoomMessage && content.msgtype === MsgType.Text &&
-    typeof content.body === "string" && !Object.hasOwn(content, agentReply)) return { id, text: content.body };
+    typeof content.body === "string" && !Object.hasOwn(content, agentReply) && !matrixReplyTarget(event)) return { id, text: content.body };
 }
 
 export function acknowledgedMatrixText(room: Room, ownMxid: string, transactionId: string): string | undefined {
@@ -106,11 +106,24 @@ export function matrixOwnAgentReceipt(room: Room, ownMxid: string, peerMxid: str
     peerName: matrixDisplayName(peerMxid, profile(peerMxid)), history: history.reverse() };
 }
 
-export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation): Promise<void> {
+function matrixReplyTarget(event: MatrixEvent): string | undefined {
+  const target = event.replyEventId;
+  return isMatrixMessageId(target) && target !== event.getId() ? target : undefined;
+}
+
+function removeRichReplyFallback(body: string) {
+  if (!body.startsWith("> ")) return body;
+  const lines = body.split("\n");
+  const first = lines.findIndex(line => !line.startsWith("> "));
+  if (first < 0) return "";
+  return lines.slice(lines[first] === "" ? first + 1 : first).join("\n");
+}
+
+export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation, replyTo?: string): Promise<void> {
   const key = JSON.stringify([room.roomId, transactionId]);
   const stamp = agentPresentation(agent);
   if (agent && !stamp) throw new Error("Agent 身份无效");
-  const fingerprint = JSON.stringify([text, stamp]);
+  const fingerprint = JSON.stringify([text, stamp, replyTo]);
   let active = sends.get(client);
   if (!active) sends.set(client, active = new Map());
   const pending = active.get(key);
@@ -130,14 +143,19 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
     }
     const content = existing.getOriginalContent();
     if (existing.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text ||
-        JSON.stringify([content.body, agentPresentation(content[agentReply])]) !== fingerprint) throw conflict();
+        JSON.stringify([content.body, agentPresentation(content[agentReply]), matrixReplyTarget(existing)]) !== fingerprint) throw conflict();
   }
   if (existing && (existing.status === null || existing.status === EventStatus.SENT)) return;
   if (existing && existing.status !== EventStatus.NOT_SENT) throw new Error("消息正在发送，请稍后重试");
 
-  const result = existing
-    ? client.resendEvent(existing, room)
-    : client.sendMessage(room.roomId, { msgtype: MsgType.Text, body: text, ...(stamp ? { [agentReply]: stamp } : {}) }, transactionId);
+  if (replyTo && !readEncryptedMatrixMessages(room.getLiveTimeline().getEvents()).some(message => message.id === replyTo && message.text !== null)) {
+    throw new Error("无法引用当前加密会话中的这条消息");
+  }
+
+  const result = existing ? client.resendEvent(existing, room) : client.sendMessage(room.roomId, {
+    msgtype: MsgType.Text, body: text, ...(stamp ? { [agentReply]: stamp } : {}),
+    ...(replyTo ? { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } } : {}),
+  }, transactionId);
   active.set(key, { fingerprint, result });
   try { await result; }
   finally { active.delete(key); }
@@ -264,9 +282,10 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
     if (event.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || typeof content.body !== "string") continue;
     const previous = messages.get(id);
     const agent = agentPresentation(original[agentReply]);
+    const replyTo = matrixReplyTarget(event);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
     if (!previous || previous.text === null) {
-      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: content.body.slice(0, 32768), ...(agent ? { agent } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
+      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: (replyTo ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }
   const visible = [...messages.values()].slice(-100);

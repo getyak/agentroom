@@ -122,6 +122,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Conversation / contact information / create group | `im-main`, `im-chat-info`, `im-promote-group`, `im-back` |
 | Messages / content / actions / running state | `im-timeline`, `im-message` (`data-contact-id`), `im-message-content`, `im-message-actions`, `im-reply-message`, `im-run-status` |
 | Group task actions | `im-group-task-cancel`, `im-group-task-reconcile`, `im-group-task-details` inside `im-response-<runId>` |
+| Original quoted message / unavailable | `im-reply-quote`, `im-reply-quote-unavailable` |
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
 | Composer / text / send / file / mentions | `im-composer`, `im-message-input`, `im-send`, `im-attach`, `im-mention-list`, `im-mention-<contactId>` |
 | Emoji insertion / individual choice | `im-composer-emoji`, `im-composer-emoji-<emoji>` |
@@ -214,6 +215,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 好友备注名 | `matrix-contact-card`, `matrix-contact-alias`, `matrix-contact-alias-input`, `matrix-contact-alias-save`, `matrix-contact-alias-cancel` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`（`data-message-id` 为 Matrix 事件 ID）, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+| Matrix 引用与跳转 | `matrix-reply`, `matrix-composer-quote`, `matrix-cancel-reply`, `matrix-message-quote`, `matrix-message-quote-unavailable` |
 | 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |
 | 好友名片 | `matrix-contact-row`, `matrix-chat-contact`, `matrix-message-contact`, `matrix-contact-card`, `matrix-contact-send`, `matrix-contact-agent-directory`, `matrix-contact-account`, `matrix-contact-account-toggle`, `matrix-contact-mxid`, `matrix-contact-alias`, `matrix-display-name` |

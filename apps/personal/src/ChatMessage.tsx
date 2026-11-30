@@ -6,7 +6,7 @@ export function ChatBubble({ incoming, label, testId, contactId, messageId, grou
   avatar?: ReactNode; children: ReactNode; actions?: ReactNode;
 }) {
   return <article className={`im-message ${incoming ? "incoming" : "outgoing"} ${group ? "im-group-message" : ""} ${streaming ? "im-streaming" : ""}`}
-    aria-label={label} data-testid={testId} data-contact-id={contactId} data-message-id={messageId}>
+    aria-label={label} data-testid={testId} data-contact-id={contactId} data-message-id={messageId} tabIndex={-1}>
     {avatar}
     <div className="im-bubble" data-testid="im-message-content">{children}</div>
     {actions}

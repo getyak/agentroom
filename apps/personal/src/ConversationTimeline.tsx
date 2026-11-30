@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Clock3, FileText, Reply, SmilePlus } from "lucide-react";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { Avatar } from "./ContactAvatar";
@@ -34,7 +35,7 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
 
 export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, viewerId = "self", ownerControls = true, onOpenGroup }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
-  thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: () => void; onReply: (message: Message) => void;
+  thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
   onContact: (id: string) => void; onSource: (source: Attachment) => void;
   onRun: (run: Run, action: string) => void; onReaction: (message: Message, emoji: string, active: boolean) => void; onError: (error: string) => void; busy: string;
   onDecide?: (decision: Decision, choice: string) => void;
@@ -42,6 +43,29 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
   originalAction?: (decision: Decision) => (() => void) | undefined;
 }) {
   const allRows = conversationRows(thread).filter(row => !(thread.kind === "group" && row.type === "reply" && !row.run.groupTask && !row.messages.length && !row.run.progress?.text && !row.run.remoteReconnecting && pendingStatuses.includes(row.run.status))), rows = allRows.slice(-limit * 2);
+  const pendingJump = useRef<{ id: string; threadId: string; timeline: HTMLElement } | null>(null);
+  const locate = (timeline: HTMLElement, id: string) => {
+    const node = timeline.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!node) return false;
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "center" });
+    return true;
+  };
+  useLayoutEffect(() => {
+    const jump = pendingJump.current;
+    if (!jump) return;
+    pendingJump.current = null;
+    if (jump.threadId === thread.id && !locate(jump.timeline, jump.id)) onError("无法定位这条原消息。");
+  }, [limit, onError, thread.id]);
+
+  function jumpTo(timeline: HTMLElement | null, id: string) {
+    if (!timeline || locate(timeline, id)) return;
+    const index = allRows.findIndex(row => row.type === "message" ? row.message.id === id : row.messages.some(message => message.id === id));
+    if (index === -1) { onError("无法定位这条原消息。"); return; }
+    pendingJump.current = { id, threadId: thread.id, timeline };
+    onMore(Math.ceil((allRows.length - index) / 2));
+  }
+
   const recovery = (run: Run) => run.mode === "connection" && !run.externalTaskId && contacts.some(contact => contact.binding?.type === "connection" && contact.binding.connectionId === run.connectionId && contact.availability !== "ready")
     ? { action: "connection", label: "检查连接" } : runRecovery(run);
   const originalAvatar = (run: Run | undefined) => {
@@ -92,7 +116,10 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
       testId={preview ? "im-streaming-message" : "im-message"} contactId={message.contactId} messageId={message.id} group={group} streaming={preview}
       avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>} actions={!preview && <div className="im-message-actions" data-testid="im-message-actions"><button className="im-icon" aria-label="回复这条消息" data-testid="im-reply-message" onClick={() => onReply(message)}><Reply size={15} /></button><CopyMessageButton text={message.text} onError={onError} /><details className="im-reaction-picker"><summary className="im-icon" aria-label="回应这条消息" data-testid={`im-react-${message.id}`}><SmilePlus size={15} /></summary><div aria-label="选择回应表情">{["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"].map(emoji => <button type="button" key={emoji} data-testid={`im-react-choice-${message.id}-${emoji}`} aria-label={`回应 ${emoji}`} disabled={busy === message.id} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onReaction(message, emoji, !(message.reactions || []).some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji)); }}>{emoji}</button>)}</div></details></div>}>
         {group && <div className="group-message-sender">{message.contactId === viewerId ? "你" : sender?.name || "朋友"}<span>{sender?.kind === "agent" || message.role === "assistant" ? "AI" : message.contactId === "self" ? "主人" : "朋友"}</span></div>}
-        {reply && <div className="im-reply-quote"><span>{reply.contactId === viewerId ? "你" : reply.contactSnapshot?.name || contacts.find(c => c.id === reply.contactId)?.name || "朋友"}</span>{reply.text.slice(0, 120)}</div>}
+        {message.replyTo && (reply ? <button type="button" className="im-reply-quote im-reply-jump" data-testid="im-reply-quote"
+          data-reply-to={reply.id} onClick={event => jumpTo(event.currentTarget.closest<HTMLElement>(".im-timeline"), reply.id)}>
+          <span>{reply.contactId === viewerId ? "你" : reply.contactSnapshot?.name || contacts.find(c => c.id === reply.contactId)?.name || "朋友"}</span>{reply.text.slice(0, 120)}
+        </button> : <div className="im-reply-quote" data-testid="im-reply-quote-unavailable">原消息当前不可见</div>)}
         {message.noteStatistics
           ? <NoteStatisticsCard stats={message.noteStatistics} />
           : <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />}
@@ -108,7 +135,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     </ChatBubble>;
   };
   return <>
-    {allRows.length > rows.length && <button className="im-load-more" data-testid="im-load-more" onClick={onMore}>查看更早的消息</button>}
+    {allRows.length > rows.length && <button className="im-load-more" data-testid="im-load-more" onClick={() => onMore()}>查看更早的消息</button>}
     {rows.map((row, i) => {
       const at = row.type === "message" ? row.message.createdAt : row.run.createdAt;
       const previous = rows[i - 1]; const previousAt = previous?.type === "message" ? previous.message.createdAt : previous?.run.createdAt;

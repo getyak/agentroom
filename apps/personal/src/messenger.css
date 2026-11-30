@@ -128,6 +128,8 @@
 .im-message:hover .im-message-actions, .im-message:focus-within .im-message-actions { opacity: 1; }
 .im-message-actions .im-icon { width: 27px; height: 27px; padding: 5px; }
 .im-reply-quote { border-left: 2px solid var(--im-blue); border-radius: 2px; padding: 3px 8px; background: #2388d10a; font-size: 11px; color: var(--im-muted); margin: 3px 0 9px; max-height: 80px; overflow: hidden; }
+.im-reply-jump { display: block; text-align: start; border-block: 0; border-right: 0; cursor: pointer; }
+.im-message:focus-visible > .im-bubble { outline: 2px solid var(--im-blue); outline-offset: 2px; }
 .im-reply-quote span { color: var(--im-blue); display: block; font-weight: 600; }
 .im-attachment { display: flex; align-items: center; gap: 8px; padding: 8px 0; color: var(--im-blue); font-size: 12px; }
 .im-run-status { display: flex; align-items: center; gap: 10px; margin: 10px 0 10px 44px; padding: 5px 0; font-size: 11px; color: var(--im-muted); }

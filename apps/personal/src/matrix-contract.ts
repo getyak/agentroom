@@ -44,7 +44,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
-  | { action: "send"; roomId: string; text: string; transactionId: string }
+  | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string }
   | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
   | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string };
 
@@ -99,6 +99,7 @@ export interface MatrixMessage {
   sender: string;
   senderName?: string;
   ownTransactionId?: string;
+  replyTo?: string;
   agent?: MatrixOwnAgentPresentation;
   text: string | null;
   sentAt: number;

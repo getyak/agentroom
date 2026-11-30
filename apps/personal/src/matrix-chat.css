@@ -129,3 +129,12 @@
     pointer-events: none;
   }
 }
+
+
+.matrix-message-controls { display: flex; align-items: center; gap: 4px; }
+.matrix-reply-action { width: 26px; height: 26px; padding: 4px; }
+.matrix-reply-quote { text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
+.matrix-chat-message:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
+@media (hover: hover) and (pointer: fine) {
+  .matrix-chat-message:not(:hover):not(:focus-within) .matrix-reply-action { opacity: 0; pointer-events: none; }
+}

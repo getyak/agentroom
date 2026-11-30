@@ -1,18 +1,19 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { AtSign, X } from "lucide-react";
+import { AtSign, Reply, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { ChatSendButton } from "./ChatMessage";
 import type { MatrixAction } from "./MatrixConversations";
-import type { MatrixSnapshot } from "./matrix-contract";
+import type { MatrixMessage, MatrixSnapshot } from "./matrix-contract";
 import type { Contact } from "./types";
 
 type Draft = { text: string; agent?: Contact; includeHistory?: boolean };
-type Attempt = { text: string; agentId?: string; includeHistory: boolean; transactionId: string };
+type Attempt = { text: string; agentId?: string; includeHistory: boolean; transactionId: string; replyTo?: string };
 const emptyDraft: Draft = { text: "" };
 
-export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSent }: {
-  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; agents?: readonly Contact[]; act: MatrixAction; onSent(snapshot: MatrixSnapshot): void;
+export function MatrixChatComposer({ inputRef: input, roomId, mxid, agents, act, replyTo, original, onCancelReply, onSent }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; mxid?: string; agents?: readonly Contact[]; act: MatrixAction;
+  replyTo?: string; original?: MatrixMessage; onCancelReply(): void; onSent(snapshot: MatrixSnapshot, sentReply?: string): void;
 }) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [sending, setSending] = useState(false);
@@ -34,7 +35,9 @@ export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSen
   const active = Math.min(activeIndex, candidates.length - 1);
   const activeContact = candidates[active];
   const question = text.trim();
-  const questionError = agent && !agents?.some(contact => contact.id === agent.id) ? "所选 Agent 暂时不可用。" :
+  const questionError = agent && replyTo ? "请先取消引用，再单独提问本机 Agent。" :
+    replyTo && typeof original?.text !== "string" ? "当前无法读取原消息，请取消引用后发送。" :
+    agent && !agents?.some(contact => contact.id === agent.id) ? "所选 Agent 暂时不可用。" :
     agent && new TextEncoder().encode(question).length > 8000 ? "请缩短问题，Agent 单次最多接收 8 KB 文本。" : "";
   const canSend = Boolean(question && !sending && !questionError);
 
@@ -67,8 +70,9 @@ export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSen
     if (!canSend || pending.current) return;
     const agentId = agent?.id;
     const content = agentId ? question : text;
-    const request = attempt.current?.text === content && attempt.current.agentId === agentId && attempt.current.includeHistory === includeHistory ? attempt.current :
-      { text: content, agentId, includeHistory, transactionId: crypto.randomUUID() };
+    const request = attempt.current?.text === content && attempt.current.agentId === agentId &&
+      attempt.current.includeHistory === includeHistory && attempt.current.replyTo === replyTo ? attempt.current :
+      { text: content, agentId, includeHistory, replyTo, transactionId: crypto.randomUUID() };
     attempt.current = request;
     pending.current = true;
     setSending(true);
@@ -76,8 +80,8 @@ export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSen
     try {
       const { text, transactionId } = request;
       const result = await act(agentId ? { action: "own-agent-ask", roomId, agentId, text, transactionId, ...(request.includeHistory && { includeHistory: true }) } :
-        { action: "send", roomId, text, transactionId });
-      onSent(result);
+        { action: "send", roomId, text, transactionId, expectedAccount: mxid, ...(request.replyTo ? { replyTo: request.replyTo } : {}) });
+      onSent(result, request.replyTo);
       setDraft(current => current === draft ? emptyDraft : current);
       attempt.current = undefined;
     } catch (failure) {
@@ -109,6 +113,13 @@ export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSen
   }
 
   return <div className="im-composer-area matrix-chat-composer-area">
+    {replyTo && <div className="im-composer-reply" data-testid="matrix-composer-quote" data-reply-to={replyTo}>
+      <Reply size={17} aria-hidden="true" />
+      <span><strong>回复 {original?.agent?.name || original?.senderName || "原消息"}</strong><small>{original?.text?.slice(0, 120) || "原消息当前不可见"}</small></span>
+      <button type="button" className="im-icon" data-testid="matrix-cancel-reply" aria-label="取消回复" onClick={() => {
+        onCancelReply(); input.current?.focus();
+      }}><X size={16} aria-hidden="true" /></button>
+    </div>}
     {(error || questionError) && <p className="im-error" role="alert">{questionError || error}</p>}
     {pickerOpen && <AgentMentionPicker id="matrix-mention-list" className="matrix-chat-mentions" label="选择我的 Agent"
       candidates={candidates} activeIndex={active} onHighlight={setActiveIndex} onChoose={choose} optionTestId={() => "matrix-mention-option"}
