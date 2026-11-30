@@ -95,6 +95,7 @@ export type Run = {
   chosenExecutor?: string;
   routingReason?: string;
   remoteReceipt?: unknown;
+  remoteStatus?: string;
   remoteReconnecting?: boolean;
   externalVerification?: unknown;
   requiresReconciliation?: boolean;
