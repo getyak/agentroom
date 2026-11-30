@@ -79,7 +79,7 @@ try{
  const id=new URL(page.url()).searchParams.get('thread');expect(id).toBeTruthy();
  const row=()=>page.getByTestId('im-chat-'+id);
  await row().hover();await page.getByTestId('im-pin-'+id).click();
- const surfaces=()=>[page.getByTestId('im-chat-info').getByTestId('im-avatar'),row().getByTestId('im-avatar'),page.getByTestId('im-pinned-'+id).getByTestId('im-avatar')];
+ const surfaces=()=>[page.getByTestId('im-chat-info').getByTestId('im-avatar'),page.getByTestId('im-pinned').getByTestId('im-chat-'+id).getByTestId('im-avatar')];
  const assertMembers=async count=>{for(const avatar of surfaces()){await expect(avatar).toHaveAttribute('data-group-avatar-kind',count<3?'peer':'members');await expect(avatar).toHaveAttribute('data-member-count',String(count));}};
  await assertMembers(3);
  for(const avatar of surfaces()){
@@ -87,7 +87,7 @@ try{
   await expect(avatar.getByTestId('im-presence-dot')).toHaveCount(0);
   for(const tile of await avatar.getByTestId('im-group-member-avatar').all()){await expect(tile).toHaveAttribute('data-activity','idle');await expect(tile).toHaveAttribute('data-motion','off');}
  }
- expect(await page.getByTestId('im-pinned-'+id).getByTestId('im-avatar').evaluate(e=>getComputedStyle(e).borderRadius)).toBe('50%');
+ expect(await row().count()).toBe(1);
  check('groups automatically compose member portraits on every conversation surface');
  const cells=await surfaces()[0].getByTestId('im-group-member-avatar').evaluateAll(elements=>elements.map(e=>({id:e.dataset.memberId,html:e.innerHTML})));
  expect(cells.map(x=>x.id)).toContain('self');

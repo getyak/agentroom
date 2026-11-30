@@ -39,19 +39,12 @@
 .im-new-button { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; color: var(--im-muted); background: var(--im-well); }
 .im-new-button:hover { color: var(--im-blue); background: var(--im-blue-soft); }
 .im-list-scroll { padding: 0 8px 12px; }
-.im-pinned { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; padding: 5px 5px 15px; margin-bottom: 8px; border-bottom: 1px solid var(--im-line); scrollbar-width: thin; }
-.im-pinned-chat { display: flex; flex-direction: column; align-items: center; flex: 0 0 60px; gap: 8px; width: 60px; padding: 4px 2px; border-radius: 11px; min-width: 0; }
-.im-pinned-chat:hover { background: var(--im-hover); }
-.im-pinned-portrait { position: relative; display: flex; border-radius: 50%; padding: 3px; border: 1.5px solid transparent; }
-.im-pinned-chat.selected .im-pinned-portrait { border-color: var(--im-blue); }
-.im-pinned-chat .im-avatar { width: 40px; height: 40px; border-radius: 50%; overflow: hidden; }
-.im-pinned-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; font-size: 11px; color: var(--im-muted); }
-.im-pinned-chat.selected .im-pinned-name { color: var(--im-blue); }
-.im-pinned-attention { position: absolute; top: 2px; right: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--porch); border: 2px solid var(--im-sidebar); }
+.im-pinned:has(+ .im-chat-item) { padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid var(--im-line); }
 .im-chat-item { position: relative; }
 .im-chat-item .im-chat-row { padding-right: 30px; gap: 10px; }
 .im-row-pin { position: absolute; right: 5px; bottom: 13px; display: grid; place-items: center; width: 25px; height: 25px; border-radius: 7px; opacity: 0; color: var(--im-muted); }
-.im-row-pin.is-pinned { opacity: .65; }
+.im-row-pin.is-pinned { opacity: .8; }
+.im-row-pin.is-pinned svg { fill: currentColor; }
 .im-chat-item:hover .im-row-pin, .im-chat-item:focus-within .im-row-pin { opacity: 1; }
 .im-row-pin:hover { background: var(--im-blue-soft); color: var(--im-blue); }
 .im-list-empty small { display: block; margin-top: 10px; font-size: 11px; line-height: 1.8; }
@@ -82,14 +75,11 @@
   .im-native .im-header::before { display: none; }
 }
 @media (hover: none) { .im-row-pin { opacity: 1; width: 30px; height: 30px; } }
-@media (prefers-contrast: more) { .im-pinned-chat.selected .im-pinned-portrait { border-width: 2px; } }
 
 /* Incoming messages use red badges; approval indicators keep their own color. */
 .im-chat-portrait { position: relative; display: inline-flex; flex: 0 0 40px; width: 40px; height: 40px; }
 .im-chat-portrait > .im-avatar { width: 40px; height: 40px; border-radius: 12px; font-size: 17px; }
 .im-unread-badge { position: absolute; z-index: 1; top: -5px; right: -7px; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--im-paper); border-radius: 20px; background: #ef4444; color: #fff; font: 600 10px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; pointer-events: none; }
-.im-pinned-portrait > .im-unread-badge { top: -2px; right: -3px; border-color: var(--im-sidebar); }
-.im-pinned-portrait:has(.im-unread-badge) > .im-pinned-attention { top: auto; bottom: 1px; }
 .im-nav-item .im-unread-badge { top: -8px; right: -12px; border-color: var(--im-sidebar); }
 
 .im-update-control { position: relative; }

@@ -8,6 +8,9 @@
 .matrix-message-contact { display: inline-flex; flex-shrink: 0; padding: 0; border-radius: 50%; }
 .matrix-contact-card { width: 100%; max-width: 720px; }
 .matrix-contact-card .im-contact-summary { align-items: center; }
+.im-friends-dialog .matrix-contact-card { padding: 18px 24px 20px; }
+.matrix-contact-card .im-contact-summary > .im-avatar { width: 64px; height: 64px; flex: 0 0 64px; }
+.matrix-contact-card .im-profile-actions { margin-top: 16px; }
 .matrix-chat-message-body {
   display: grid;
   gap: 4px;

@@ -31,7 +31,7 @@ import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { Friends, type FriendsState } from "./Friends";
-import { isEstablishedMatrixContact, MatrixAgentRow, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
+import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
 import { ApprovalRow, ApprovalSource } from "./ApprovalSource";
@@ -39,14 +39,14 @@ import { isWorkspaceApproval, relationshipApprovals, RelationshipApprovalDetail,
 import { DraftAttachments } from "./DraftAttachments";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { approvalContact, approvalSender } from "./approval-identity";
-import { ConversationList, ListToolbar, NavigationRail } from "./MessengerNavigation";
+import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
 import { emptyDraft, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
 import type { PersonalServiceId } from "./desktop-contract";
-import { isMatrixInvitation } from "./matrix-contract";
+import { isMatrixInvitation, type MatrixRoomSummary } from "./matrix-contract";
 import type { FriendShareTarget } from "./friend-share-links";
 import "./messenger.css";
 import "./messenger-navigation.css";
@@ -547,9 +547,29 @@ function Messenger() {
   };
   const people = directoryContacts(contacts).filter(c => c.id !== "self" && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description}`) && (filter === "all" || (filter === "agent" ? c.kind === "agent" : c.kind === "human")));
   const allMatrixRooms = matrix.snapshot?.rooms ?? [];
-  const matrixRooms = allMatrixRooms.filter(room => (["all", "human", "group"].includes(filter)) &&
-    (filter !== "group" || room.kind === "group") && (filter !== "human" || room.kind === "contact") && room.encrypted &&
-    room.membership === "join" && (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId)) && matches(`${matrixRoomName(room)} ${room.peerMxid || ""}`));
+  const matrixSearch = (room: MatrixRoomSummary) => `${room.title} ${room.peerMxid || ""}`;
+  const matrixConversations: ConversationEntry[] = matrixAccount && screen === "chats" ? [
+    ...allMatrixRooms.filter(room => room.encrypted && room.membership === "join" &&
+      (room.kind !== "contact" || (room.accepted && !room.primaryContactRoomId))).map((room): ConversationEntry => ({
+        id: JSON.stringify(["matrix", matrixAccount.mxid, room.id]), testId: "matrix-room-row",
+        title: matrixRoomName(room), searchTerms: `${matrixSearch(room)} ${room.lastMessage || ""}`,
+        kind: room.kind === "group" ? "group" : "human", contact: room.kind === "group" ? undefined : matrixPeer(room),
+        updatedAt: room.updatedAt, preview: room.lastMessage, fallback: room.kind === "group" ? "Matrix 群聊" : "开始这段聊天",
+        encrypted: room.kind === "group",
+        selected: matrixRoomId === room.id, onOpen: () => openMatrixRoom(room.id),
+      })),
+    ...matrix.agentConversations.map((row): ConversationEntry => {
+      const room = allMatrixRooms.find(item => item.id === (row.groupRoomId ?? row.roomId));
+      const peer = room ? matrixRoomName(room) : row.groupRoomId ? "群 Agent" : "好友的 Agent";
+      return {
+        id: JSON.stringify(["matrix-agent", matrixAccount.mxid, row.roomId, row.targetKey, row.groupRoomId]),
+        testId: "matrix-agent-chat-row", title: row.name, searchTerms: peer, kind: "agent", updatedAt: row.updatedAt,
+        contact: { id: row.publicationId, kind: "agent", name: row.name, color: row.avatar?.palette ?? "teal", avatar: row.avatar },
+        fallback: peer, selected: matrixAgent?.roomId === row.roomId && matrixAgent.targetKey === row.targetKey && matrixAgent.groupRoomId === row.groupRoomId,
+        onOpen: () => openMatrixAgent(row),
+      };
+    }),
+  ] : [];
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
   const inviteFriends: GroupInviteFriend[] = [];
   if (groupEditor && groupEditor !== "new") {
@@ -562,7 +582,7 @@ function Messenger() {
     if (matrix.snapshot?.account) {
       const account = matrix.snapshot.account.mxid;
       for (const room of matrixContacts) {
-        inviteFriends.push({ kind: "matrix", id: room.peerMxid, name: matrixRoomName(room), account, roomId: room.id });
+        inviteFriends.push({ kind: "matrix", id: room.peerMxid, name: matrixRoomName(room, false), account, roomId: room.id });
       }
     }
     inviteFriends.sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
@@ -577,14 +597,13 @@ function Messenger() {
       await api("/friends", { action: "send", code: current.id, text, clientId, expectedProfileCode: current.account });
     }
   };
-  const shownMatrixContacts = matrixRooms.filter(isEstablishedMatrixContact);
+  const shownMatrixContacts = filter !== "agent" ? matrixContacts.filter(room => matches(`${matrixRoomName(room)} ${matrixSearch(room)}`)) : [];
   const selectedMatrixContact = contactSelection?.kind === "matrix" ? matrixContacts.find(room => room.peerMxid === contactSelection.id) : undefined;
   const activeMatrixRoom = allMatrixRooms.find(room => room.id === matrixRoomId);
   const activeMatrixPeer = activeMatrixRoom?.kind === "contact" ?
     matrixContacts.find(room => room.peerMxid === activeMatrixRoom.peerMxid)?.peerMxid : undefined;
   const matrixProfile = screen === "chats" && matrixProfilePeer && matrixProfilePeer === activeMatrixPeer ?
     matrixContacts.find(room => room.peerMxid === matrixProfilePeer) : undefined;
-  const matrixAgentRows = filter === "all" || filter === "agent" ? matrix.agentConversations.filter(row => matches(row.name)) : [];
   const friendInvitationCount = (matrix.snapshot?.rooms.filter(isMatrixInvitation).length ?? 0) +
     (friendsState?.relationships.filter(item => item.state === "pending" && item.direction === "incoming").length ?? 0);
   const shownRelationships = scopedRelationships.filter(item => matches(`${item.title} ${item.description}`) &&
@@ -646,14 +665,9 @@ function Messenger() {
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
-        {screen === "chats" && matrixRooms.map(room => <MatrixRoomRow key={room.id} room={room} selected={matrixRoomId === room.id} onOpen={() => openMatrixRoom(room.id)} />)}
-        {screen === "chats" && matrixAgentRows.map(row => {
-          const room = matrix.snapshot?.rooms.find(item => item.id === (row.groupRoomId ?? row.roomId));
-          return <MatrixAgentRow key={JSON.stringify([row.roomId, row.targetKey, row.groupRoomId])} conversation={row}
-            peer={room ? matrixRoomName(room) : row.groupRoomId ? "群 Agent" : undefined}
-            selected={matrixAgent?.roomId === row.roomId && matrixAgent.targetKey === row.targetKey && matrixAgent.groupRoomId === row.groupRoomId} onOpen={() => openMatrixAgent(row)} />;
-        })}
-        {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading} hasOtherConversations={matrixRooms.length > 0 || matrixAgentRows.length > 0} onOpen={openThread} onNew={() => setNewChat(true)} />}
+        {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} otherConversations={matrixConversations}
+          search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
+          onOpen={openThread} onNew={() => setNewChat(true)} />}
         {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => setFriendsOpen(true)}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
           <span className="im-row-copy"><strong>好友</strong><small>{friendInvitationCount ? `${friendInvitationCount} 份待处理邀请` : "添加好友、处理申请和邀请朋友"}</small></span>

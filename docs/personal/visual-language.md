@@ -6,7 +6,7 @@ The sidebar stays quiet, the selected conversation becomes a white inset surface
 
 The native window places its system traffic lights in a shallow, uninterrupted top strip, leaving the rounded panes and owner portrait below. Navigation selection uses a soft surface and accent ink without a leading marker.
 
-Feishu informs pinned conversation shortcuts: round portraits, short names and a subtle selection ring, in a horizontally scrollable row. These shortcuts deliberately use circles for people, agents and groups; ordinary agent portraits retain their rounded square shape. Pinning and order are saved per local profile. The contact header belongs to the toolbar instead of reproducing Messages' centered avatar stack.
+All conversations use the same row layout with a portrait, name, time, and latest-message preview when available. Pinned rows stay at the top in the saved order. Other rows follow most recent activity. The contact header sits in the chat toolbar.
 
 Agent replies use rounded gray chat bubbles, with Grok as the reference for the neutral incoming surface. Direct chats, group chats and streaming replies share the same bubble treatment. They have no repeated identity, timestamp, model label or document link. The owner's messages use a deep slate-blue bubble with white text and the same even radius. Group portraits align with the beginning of their reply. Failure, incomplete delivery and approvals remain explicit.
 

@@ -52,7 +52,7 @@ try {
     page = await application.firstWindow();
     await application.evaluate(({ BrowserWindow, nativeTheme }) => { nativeTheme.themeSource = 'light'; BrowserWindow.getAllWindows()[0].setBounds({ width: 1200, height: 780 }); });
   } else {
-    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: missing, localAgentDeps: { env: { ...process.env, CODEX_HOME: output }, commands: { codex: missing, claude: missing, pi: missing, gemini: missing, opencode: missing } }, staticDir: resolve('apps/personal/dist') });
+    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: missing, localAgentDeps: { env: { ...process.env, CODEX_HOME: output }, commands: { codex: missing, claude: missing, pi: missing, gemini: missing, opencode: missing } }, staticDir: resolve(process.env.AGENTROOM_PERSONAL_STATIC_DIR || 'apps/personal/dist') });
     await server.listen();
     browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
     page = await browser.newPage({ viewport: { width: 1200, height: 780 }, colorScheme: 'light' });
@@ -109,29 +109,25 @@ try {
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
     await expect(page.getByTestId(`im-pin-${chat.id}`)).toBeFocused();
   }
-  const pinnedOrder = () => page.getByTestId('im-pinned').evaluate(node => [...node.querySelectorAll('button')].map(item => item.dataset.testid));
-  await expect.poll(pinnedOrder).toEqual([first, group, direct].map(chat => `im-pinned-${chat.id}`));
-  // Pin clicks restore their trigger on the next frame. Wait for that focus
-  // operation before moving focus to the keyboard shortcut; otherwise it can
-  // steal the key event on a busy CI renderer.
-  await expect.poll(() => page.getByTestId(`im-pin-${direct.id}`).evaluate(node => new Promise(resolve => requestAnimationFrame(() => resolve(document.activeElement === node))))).toBe(true);
-  // A real click settles the preceding pin action's deferred focus restoration.
-  await page.getByTestId(`im-pinned-${direct.id}`).click();
-  await expect(page.getByTestId(`im-pinned-${direct.id}`)).toBeFocused();
-  await page.getByTestId(`im-pinned-${direct.id}`).press('Alt+ArrowLeft');
-  await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-pinned-${chat.id}`));
+  const pinnedOrder = () => page.getByTestId('im-pinned').evaluate(node => [...node.querySelectorAll('.im-chat-row')].map(item => item.dataset.testid));
+  await expect.poll(pinnedOrder).toEqual([first, group, direct].map(chat => `im-chat-${chat.id}`));
+  await expect(page.getByTestId(`im-chat-${direct.id}`)).toHaveCount(1);
+  await page.getByTestId(`im-chat-${direct.id}`).click();
+  await expect(page.getByTestId(`im-chat-${direct.id}`)).toBeFocused();
+  await page.getByTestId(`im-chat-${direct.id}`).press('Alt+ArrowUp');
+  await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-chat-${chat.id}`));
   await page.reload();
-  await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-pinned-${chat.id}`));
-  await page.getByTestId(`im-pinned-${direct.id}`).press('Shift+F10');
+  await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-chat-${chat.id}`));
+  await page.getByTestId(`im-chat-${direct.id}`).press('Shift+F10');
   await expect(page.getByTestId('im-conversation-menu')).toBeVisible();
   const menuBounds = await page.getByTestId('im-conversation-menu').boundingBox();
   expect(menuBounds.x).toBeGreaterThanOrEqual(8);
   expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   await page.getByTestId('im-menu-pin').click();
-  await expect(page.getByTestId(`im-pinned-${direct.id}`)).toHaveCount(0);
+  await expect(page.getByTestId('im-pinned').getByTestId(`im-chat-${direct.id}`)).toHaveCount(0);
   await expect(page.getByTestId(`im-chat-${direct.id}`)).toBeFocused();
   await page.getByTestId(`im-pin-${direct.id}`).click();
-  check('circular pins persist in explicit order; keyboard reordering and unpin focus work');
+  check('pinned rows appear once and persist in explicit order; keyboard reordering and unpin focus work');
 
   await page.getByTestId('im-search').fill('合成设计');
   await expect(page.getByTestId('im-filter-options')).toBeHidden();
@@ -227,7 +223,7 @@ try {
   await expect(page.getByTestId('im-search')).toBeVisible();
   await expect(page.getByTestId('im-new')).toBeVisible();
   await shot('narrow-sidebar');
-  await page.getByTestId(`im-pinned-${group.id}`).click({ button: 'right' });
+  await page.getByTestId(`im-chat-${group.id}`).click({ button: 'right' });
   const narrowMenu = await page.getByTestId('im-conversation-menu').boundingBox();
   expect(narrowMenu.x + narrowMenu.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
   await page.keyboard.press('Escape');
