@@ -47,7 +47,7 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
       const availableFiles = candidate.identityFiles ?? [];
       const savedFiles = selection?.identityFiles ?? [];
       const paths = [...new Set([...availableFiles, ...savedFiles].map(file => file.path))];
-      return <div key={candidate.agentId}>
+      return <div key={candidate.agentId} data-testid="federated-agent-option">
         <label><input type="checkbox" checked={Boolean(selection)} data-testid="federated-agent-select" onChange={event => {
           onChange(event.target.checked ? [...selections, { agentId: candidate.agentId, skillIds: [] }] : selections.filter(item => item.agentId !== candidate.agentId));
         }} /><CardIdentity agent={candidate} /></label>

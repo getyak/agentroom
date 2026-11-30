@@ -52,10 +52,11 @@ function useRoomAgents({ roomId, act, bridge }: AgentRoom, open: boolean, target
   return { view, perform, pending, error };
 }
 
-export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: AgentRoom & {
+export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, initiallyOpen = false }: AgentRoom & {
   onOpenAgent(card: FederatedRemoteAgentCard): void; onImported(contactId: string): void;
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(initiallyOpen);
   const [editingShare, setEditingShare] = useState<{ revision: number; selections: FederatedAgentSelection[] }>();
   const [identity, setIdentity] = useState<string>();
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, open);
@@ -66,7 +67,7 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
     setEditingShare({ revision: shared?.revision ?? 0, selections: view.proposedShare ?? (shared?.revision ? view.sharedSelections ?? [] : defaultFederatedAgentSelections(view.candidates)) });
   }
 
-  return <details className="friends-panel matrix-agent-panel" data-testid="matrix-agent-panel" onToggle={event => setOpen(event.currentTarget.open)}>
+  return <details className="friends-panel matrix-agent-panel" data-testid="matrix-agent-panel" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
     <summary data-testid="matrix-agent-panel-open">Agent 名片与授权</summary>
     {open && (!view?.ready ? <p className="friends-notice" data-testid="matrix-agents-waiting">等待两位好友的加密身份和设备同步。</p> : <>
       {!!view.profileNames?.length && <section className="friends-card" data-testid="matrix-friend-agent-profile">

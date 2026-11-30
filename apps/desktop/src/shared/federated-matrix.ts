@@ -19,6 +19,7 @@ export type MatrixOwnAgentReceipt = {
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
 export const MATRIX_CONTACT_ACCOUNT_DATA = "com.agentstudio.contact.receipt.v1";
+export const MATRIX_CONTACT_AGENT_PREVIEW = "com.agentstudio.contact.agent-preview.v1";
 export const matrixKeyFileLimit = 16 * 1024 * 1024;
 export const MATRIX_IPC = {
   action: "agentstudio:personal:matrix",
@@ -61,9 +62,9 @@ export type MatrixRuntimeCommand =
   | { action: "agent-device-send"; delivery: AgentDeviceSend }
   | { action: "agent-directory-fence" }
   | { action: "agent-device-ack"; inboxIds: string[] }
-  | { action: "agent-share-draft-ack"; roomId: string; receiptId: string };
+  | { action: "agent-share-draft-ack"; roomId: string; receiptId: string; draftId?: string };
 
-export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; selections: FederatedInvitationSelection[] };
+export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; draftId?: string; preview?: true; selections: FederatedInvitationSelection[] };
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
   ownAgentScope?: MatrixOwnAgentScope | null;
@@ -80,6 +81,22 @@ function field(value: unknown, name: string, maxBytes: number, trim = true): str
   const text = typeof value === "string" ? (trim ? value.trim() : value) : "";
   if (!text.trim() || new TextEncoder().encode(text).length > maxBytes || text.includes("\0")) throw new Error(`无效的 ${name}`);
   return text;
+}
+
+export function matrixProfileName(value: unknown): string {
+  if (typeof value !== "string" || /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(value)) throw new Error("名称必须是单行文字");
+  const name = field(value, "名称", 320);
+  if ([...name].length > 80) throw new Error("名称最多 80 个字符");
+  return name;
+}
+
+export function readContactAgentPreview(content: Record<string, unknown>, receiptId: string, recipient: string): string[] | undefined {
+  if (content.version !== 1 || content.receiptId !== receiptId || content.addressedTo !== recipient ||
+      !Array.isArray(content.names) || content.names.length > 30) return;
+  const relation = content["m.relates_to"] as { event_id?: unknown; rel_type?: unknown } | undefined;
+  if (relation?.event_id !== receiptId || relation.rel_type !== MATRIX_CONTACT_AGENT_PREVIEW) return;
+  try { return [...new Set(content.names.map(matrixProfileName))]; }
+  catch { return; }
 }
 
 export function readMatrixHome(value: unknown): string {
@@ -206,6 +223,26 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys("agentId", "visible");
       if (typeof raw.visible !== "boolean") throw new Error("请选择名片可见性");
       return { action, agentId: agentIdentifier(raw.agentId), visible: raw.visible };
+    case "profile-name-set":
+      checkKeys("name");
+      return { action, name: matrixProfileName(raw.name) };
+    case "contact-alias-set":
+      checkKeys("roomId", "name");
+      return { action, roomId: readRoomId(raw.roomId), name: raw.name === "" ? "" : matrixProfileName(raw.name) };
+    case "contact-preview-view":
+      checkKeys("roomId");
+      return { action, roomId: readRoomId(raw.roomId) };
+    case "contact-preview-share": {
+      checkKeys("roomId", "entries");
+      if (!Array.isArray(raw.entries) || raw.entries.length > 30) throw new Error("无效的 Agent 预览");
+      const entries = raw.entries.map((value: unknown) => {
+        if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== 3) throw new Error("无效的 Agent 预览");
+        const entry = value as Record<string, unknown>;
+        return { agentId: agentIdentifier(entry.agentId), name: matrixProfileName(entry.name), visibilityVersion: revision(entry.visibilityVersion, 1) };
+      });
+      if (new Set(entries.map(entry => entry.agentId)).size !== entries.length) throw new Error("Agent 预览选项重复");
+      return { action, roomId: readRoomId(raw.roomId), entries };
+    }
     case "login":
     case "register": {
       checkKeys("homeserver", "username", "password");

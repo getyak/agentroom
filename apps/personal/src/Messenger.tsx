@@ -99,6 +99,7 @@ function Messenger() {
   const matrixRoomId = matrixViewIsCurrent ? chosenMatrixRoom : null;
   const matrixAgent = matrixViewIsCurrent ? chosenMatrixAgent : undefined;
   const [matrixProfilePeer, setMatrixProfilePeer] = useState<string | null>(null);
+  const [matrixContactDetails, setMatrixContactDetails] = useState<"chat" | "agents" | null>(null);
   useEffect(() => {
     if (!matrixViewOwner || matrixViewIsCurrent) return;
     setMatrixViewOwner(undefined);
@@ -296,11 +297,12 @@ function Messenger() {
     if (id !== "new") void loadThread(id).catch(e => { if (currentId.current === id) setError(errorText(e)); });
   }, [loadThread, screen]);
 
-  const openMatrixRoom = (id: string) => {
+  const openMatrixRoom = (id: string, details: "agents" | null = null) => {
     if (!matrixAccount) return;
     setMatrixViewOwner(matrixAccount.mxid);
     setMatrixAgent(undefined);
     setMatrixProfilePeer(null);
+    setMatrixContactDetails(details);
     setMatrixRoomId(id); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false);
     setSearch(""); if (screen !== "chats" || filter === "agent") setFilter("all");
   };
@@ -688,7 +690,8 @@ function Messenger() {
       {screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
         <div className="im-contact-detail" data-testid="im-contact-detail">
-          <MatrixContactCard room={selectedMatrixContact} onChat={() => openMatrixRoom(selectedMatrixContact.id)} />
+          <MatrixContactCard room={selectedMatrixContact} account={matrixAccount?.mxid} act={matrix.act}
+            onChat={() => openMatrixRoom(selectedMatrixContact.id)} onAgents={() => openMatrixRoom(selectedMatrixContact.id, "agents")} />
         </div>
       </> : screen === "contacts" && contact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
@@ -743,7 +746,8 @@ function Messenger() {
         groupTitle={matrix.snapshot?.rooms.find(room => room.id === matrixAgent.groupRoomId)?.title}
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={matrixRoomId} roomId={matrixRoomId}
-        room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid}
+        room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} identityReady={matrix.snapshot?.account?.identityReady}
+        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails}
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
@@ -836,7 +840,7 @@ function Messenger() {
         } : undefined} />
     </Modal>}
     {matrixProfile && <Modal title="联系人信息" className="im-dialog im-friends-dialog" onClose={() => setMatrixProfilePeer(null)}>
-      <MatrixContactCard room={matrixProfile} onChat={() => {
+      <MatrixContactCard room={matrixProfile} account={matrixAccount?.mxid} act={matrix.act} onAgents={() => openMatrixRoom(matrixProfile.id, "agents")} onChat={() => {
         setMatrixProfilePeer(null);
         if (activeMatrixRoom?.membership !== "join" || !activeMatrixRoom.encrypted || !activeMatrixRoom.accepted) openMatrixRoom(matrixProfile.id);
       }} />
