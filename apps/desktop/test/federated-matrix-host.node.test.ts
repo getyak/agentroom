@@ -305,7 +305,7 @@ it("cancels an in-flight directory before writing privacy and skips refreshes du
   await vi.advanceTimersByTimeAsync(0);
   const delivery = win.commands.find(command => command.action === "agent-device-send")!;
   expect(delivery).toBeDefined();
-  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "directory"]);
+  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "profile-shared", "directory"]);
   let finish!: () => void;
   const persist = vi.fn(() => {
     expect(win.cancellations).toContain(delivery.id);
@@ -322,7 +322,7 @@ it("cancels an in-flight directory before writing privacy and skips refreshes du
   await vi.advanceTimersByTimeAsync(150);
   reply(win.commands.filter(command => command.action === "agent-authority").at(-1)!.id);
   await vi.advanceTimersByTimeAsync(0);
-  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "directory"]);
+  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "profile-shared", "directory"]);
   finish();
   await write;
 });

@@ -36,6 +36,8 @@ const purposeText = value => typeof value === 'string' && value.length > 0 && va
   && !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(value);
 const validProposal = proposal => localRequestId(proposal?.id) && token(proposal.publicationId) && localRequestId(proposal.shareId) && shareableIdentityPaths.includes(proposal.path) &&
   Number.isSafeInteger(proposal.expectedRevision) && proposal.expectedRevision > 0 && validIdentityText(proposal.text);
+const profileContact = contact => contact?.kind === 'agent' && contact.added !== false && !contact.systemRole &&
+  !contact.externalGuest && !contact.groupLegacy && purposeText(contact.name) && contact.name.length <= 80;
 const identityStates = ['pending', 'approved', 'rejected', 'conflict'];
 const retryableCallStates = ['pending', 'allowed', 'running', 'unknown'];
 const templateRuntimes = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi' };
@@ -139,6 +141,10 @@ export class FederatedAgentUtility {
       resolveFriend: scope => this.#friend(scope),
       listAgents: () => this.store.list('contact').map(contact => this.#agent(contact.id)),
       resolveAgent: agentId => this.#agent(agentId),
+      profileVisibility: (ownerMxid, agentId) => {
+        const preferences = ownerMxid && this.store.get(ownProfiles, digest(ownerMxid))?.preferences;
+        return preferences && Object.hasOwn(preferences, agentId) ? preferences[agentId] : undefined;
+      },
     });
     this.workspaces = application.agentWorkspaces;
     this.workspaces.options.federatedProposalApproved = (proposal, file) => {
@@ -209,8 +215,6 @@ export class FederatedAgentUtility {
       const file = parts.at(-1).replace(/\.(?:md|txt)$/, '');
       return { id: digest(path), name: file.toLowerCase() === 'skill' && parts.length > 2 ? parts.at(-2) : file };
     });
-    // Candidate eligibility is local and publishes nothing. The directory
-    // stores the owner's explicit per-friend role selection separately.
     return { id: agentId, kind: 'agent', adopted: true, shareable: true, visibility: 'shared', visibilityVersion: contact.federatedVisibilityVersion ?? 1,
       bindingId, bindingVersion, bindingRevision, name: contact.name, avatar: contact.avatar, capability: 'conversation',
       availability: base.availability === 'ready' ? 'ready' : 'unavailable', fingerprint, skillCatalog, costUnits: 1,
@@ -531,7 +535,7 @@ export class FederatedAgentUtility {
 
   #approvalInbox(owner) {
     const lease = this.#lease();
-    const candidates = new Map(this.directory.candidates().map(agent => [agent.agentId, agent.name]));
+    const candidates = new Map(this.directory.candidates(owner.ownerMxid).map(agent => [agent.agentId, agent.name]));
     const groupsByChannel = new Map();
     for (const { scope } of this.store.list('agent_call_request')) {
       if (scope.ownerMxid !== owner.ownerMxid || !scope.group) continue;
@@ -648,7 +652,7 @@ export class FederatedAgentUtility {
     const artifacts = this.host.artifactDrafts?.list(matchesRequest) ?? [];
     const workspaceEdits = this.host.workspaceEdits?.list(matchesRequest) ?? [];
     const identityRequests = groupRoomId ? [] : this.#deviceIdentityRequests(channel, scopeKey);
-    return { ready: true, cards, candidates: this.directory.candidates(), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
+    return { ready: true, cards, candidates: this.directory.candidates(owner.ownerMxid), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope) }),
       ...(groupRoomId ? {} : { profileNames: [...new Set(this.store.list(peerProfiles)
         .filter(item => item.scopeKey === scopeKey && sameDevice(channel, item.device) &&
@@ -662,7 +666,7 @@ export class FederatedAgentUtility {
     const group = lease.groups.get(groupRoomId);
     const empty = { ready: false, canManage: false, own: [], offers: [], reviews: [], grants: [], artifacts: [] };
     if (group?.state !== 'verified' || !group.members.has(owner.ownerMxid)) return empty;
-    const candidates = this.directory.candidates();
+    const candidates = this.directory.candidates(owner.ownerMxid);
     const publications = [...group.publications.values()];
     const ownEnabled = new Set(publications.filter(agent => agent.ownerMxid === owner.ownerMxid).map(agent => agent.agentId));
     const own = candidates.map(candidate => ({ agentId: candidate.agentId, name: candidate.name, enabled: ownEnabled.has(candidate.agentId) }));
@@ -790,22 +794,42 @@ export class FederatedAgentUtility {
       if (!mxid(command.ownerMxid)) throw invalid();
       const id = digest(command.ownerMxid);
       const current = this.store.get(ownProfiles, id) || { id, revision: 0, cards: [] };
-      if (action === 'profile-list') return { epoch: current.epoch, revision: current.revision, cards: current.cards };
-      if (!token(command.contactId) || typeof command.visible !== 'boolean') throw invalid();
-      const cards = current.cards.filter(card => card.id !== command.contactId);
-      if (command.visible) {
-        const contact = this.store.require('contact', command.contactId);
-        if (contact.kind !== 'agent' || contact.systemRole || contact.externalGuest || contact.groupLegacy ||
-            !purposeText(contact.name) || contact.name.length > 80) throw invalid();
-        cards.push({ id: contact.id, name: contact.name });
+      // The old profile only controlled names. Preserve its opt-outs without revoking individually approved conversations.
+      let preferences = current.preferences ?? Object.fromEntries(current.revision ? this.store.list('contact')
+        .filter(contact => profileContact(contact) && !current.cards.some(card => card.id === contact.id))
+        .map(({ id }) => [id, { visible: false, legacy: true }]) : []);
+      const migrated = current.revision > 0 && !current.preferences;
+      let changedVisibility = false;
+      if (action === 'profile-visibility') {
+        if (!token(command.contactId) || typeof command.visible !== 'boolean') throw invalid();
+        const contact = this.store.get('contact', command.contactId);
+        if (command.visible && (!profileContact(contact) || contact.federatedVisibility === 'private')) throw invalid();
+        const prior = Object.hasOwn(preferences, command.contactId) ? preferences[command.contactId] : undefined;
+        if (command.visible !== (prior?.visible ?? true)) {
+          const preference = command.visible && prior?.legacy ? { visible: true } : { visible: command.visible, version: (prior?.version ?? 0) + 1 };
+          preferences = { ...preferences, [command.contactId]: preference };
+          changedVisibility = true;
+        }
       }
-      if (cards.length > 128 || Buffer.byteLength(JSON.stringify(cards.map(card => card.name))) > 24_000) throw invalid();
-      if (canonical(cards) === canonical(current.cards)) return { epoch: current.epoch, revision: current.revision, cards };
-      const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards });
-      return { epoch: saved.epoch, revision: saved.revision, cards: saved.cards };
+      const cards = this.store.list('contact').filter(contact => profileContact(contact) && contact.federatedVisibility !== 'private' &&
+        (!Object.hasOwn(preferences, contact.id) || preferences[contact.id].visible)).slice(0, 128).map(({ id, name }) => ({ id, name }));
+      while (Buffer.byteLength(JSON.stringify(cards.map(card => card.name))) > 24_000) cards.pop();
+      if (!changedVisibility && !migrated && canonical(cards) === canonical(current.cards)) return { epoch: current.epoch, revision: current.revision, cards };
+      const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards, preferences });
+      if (changedVisibility || migrated) this.host.authorityChanged();
+      return { epoch: saved.epoch, revision: saved.revision, cards };
     }
     const owner = this.#owner(command.owner);
     const { ownerMxid } = owner;
+    if (action === 'profile-shared') {
+      if (command.scope?.ownerMxid !== ownerMxid) throw changed();
+      this.#deviceScope(owner, command.scope);
+      const profile = this.store.get(ownProfiles, digest(ownerMxid));
+      if (!profile) return { revision: 0, cards: [] };
+      const directory = this.directory.view(command.scope);
+      const cards = this.directory.hasManualSelection(command.scope) ? [] : profile.cards;
+      return { epoch: profile.epoch, revision: profile.revision + (directory?.revision ?? 0), cards };
+    }
     if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey, command.groupRoomId);
@@ -851,10 +875,10 @@ export class FederatedAgentUtility {
       if (channel.channelGeneration !== command.receiptId) throw changed();
       return this.directory.applyInvitation(command.scope, command.selections);
     }
-    if (action === 'candidates') return this.directory.candidates();
+    if (action === 'candidates') return this.directory.candidates(owner.ownerMxid);
     if (action === 'directory' || action === 'save-directory') {
       if (command.scope?.ownerMxid !== ownerMxid) throw changed();
-      if (action === 'directory') return this.directory.view(command.scope);
+      if (action === 'directory') return this.directory.view(command.scope, { includeDefaults: command.includeDefaults === true });
       const directory = this.directory.save(command.scope, command.input);
       this.host.authorityChanged();
       return directory;

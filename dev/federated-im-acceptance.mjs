@@ -397,6 +397,21 @@ async function verifyAgentRequest(a, b) {
       await alice.getByTestId('personal-modal-close').click();
       await alice.getByTestId('matrix-contact-agents-open').click();
 
+      const defaultAgentName = 'First-light Researcher';
+      const defaultAgentId = await bob.evaluate(async name => {
+        const bridge = window.agentStudioPersonal;
+        await bridge.request({ method: 'GET', path: '/api/contacts' });
+        const created = await bridge.request({ method: 'POST', path: '/api/contacts', body: {
+          clientId: crypto.randomUUID(), kind: 'agent', name, handle: 'eval-first-light', binding: { type: 'local', localAgentId: 'codex' },
+        } });
+        if (created.status !== 201) throw new Error('Could not create synthetic contact');
+        return created.body.id;
+      }, defaultAgentName);
+      const defaultCard = alice.getByTestId('federated-agent-card').filter({ hasText: defaultAgentName });
+      await defaultCard.getByTestId('federated-agent-call-open').waitFor({ timeout: 45_000 });
+      assert.equal(await defaultCard.getByTestId('federated-agent-call-open').innerText(), '申请对话');
+      await alice.screenshot({ path: join(artifact, 'verified-contact-agents.png') });
+
       const card = bob.getByTestId('federated-agent-card').filter({ hasText: previewAgentName });
       await card.getByTestId('federated-agent-call-open').click({ timeout: 40_000 });
       await bob.getByTestId('matrix-agent-call-purpose').fill(purpose);
@@ -404,10 +419,16 @@ async function verifyAgentRequest(a, b) {
       const approval = alice.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
       await approval.getByTestId('matrix-agent-deny').click({ timeout: 40_000 });
       await bob.getByTestId('matrix-agent-call-result').filter({ hasText: '已拒绝' }).waitFor({ timeout: 30_000 });
+      await bob.getByTestId('im-profile').click();
+      const visibility = bob.getByTestId(`im-me-agent-visibility-${defaultAgentId}`);
+      await visibility.waitFor();
+      assert.equal(await visibility.getAttribute('aria-checked'), 'true');
+      await visibility.click();
+      await defaultCard.waitFor({ state: 'hidden', timeout: 45_000 });
     // Alice's launch already owns the host-wide lock for this isolated pair.
     }, '', {}, join(artifact, 'paired-desktop.lock'));
   });
-  console.log('Friend verification, Agent preview promotion and owner approval request passed');
+  console.log('Verified friend directory, default Agent discovery, owner denial and profile opt-out passed');
 }
 
 async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
