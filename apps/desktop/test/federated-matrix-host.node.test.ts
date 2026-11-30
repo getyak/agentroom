@@ -95,14 +95,15 @@ it("waits for the utility's owner fence before Matrix logout", async () => {
 });
 
 it("cancels an in-flight directory before writing privacy and skips refreshes during the write", async () => {
-  const visibility = vi.fn(async () => ({ version: 1, revision: 1, cards: [] }));
+  const visibility = vi.fn(async ({ action }: { action: string }) =>
+    action === "directory" ? { version: 1, revision: 1, cards: [] } : undefined);
   const agentAction = visibility as unknown as ConstructorParameters<typeof MatrixHost>[5];
   const { host, win, pending, reply } = await fixture(async () => {}, agentAction);
   reply(pending.id);
   await vi.advanceTimersByTimeAsync(0);
   const delivery = win.commands.find(command => command.action === "agent-device-send")!;
   expect(delivery).toBeDefined();
-  expect(visibility).toHaveBeenCalledTimes(2);
+  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "directory"]);
   let finish!: () => void;
   const persist = vi.fn(() => {
     expect(win.cancellations).toContain(delivery.id);
@@ -119,7 +120,7 @@ it("cancels an in-flight directory before writing privacy and skips refreshes du
   await vi.advanceTimersByTimeAsync(150);
   reply(win.commands.filter(command => command.action === "agent-authority").at(-1)!.id);
   await vi.advanceTimersByTimeAsync(0);
-  expect(visibility).toHaveBeenCalledTimes(2);
+  expect(visibility.mock.calls.map(([command]) => command.action)).toEqual(["profile-list", "directory", "directory"]);
   finish();
   await write;
 });
