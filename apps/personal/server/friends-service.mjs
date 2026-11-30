@@ -24,6 +24,7 @@ const actionFields = {
   respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code'], send: ['code', 'text', 'clientId'],
   watch: ['revision'],
+  'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
   ...friendGroupActions,
   ...agentCardActions,
@@ -125,6 +126,10 @@ class FriendDirectory {
         version INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(low, high)
       );
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
+      CREATE TABLE IF NOT EXISTS profile_agent_cards (
+        owner TEXT NOT NULL REFERENCES people(code), agent_id TEXT NOT NULL, name TEXT NOT NULL,
+        PRIMARY KEY(owner, agent_id)
+      );
       CREATE TABLE IF NOT EXISTS invites (
         owner TEXT PRIMARY KEY REFERENCES people(code), token_hash TEXT NOT NULL UNIQUE,
         client_id TEXT NOT NULL, expires_at INTEGER NOT NULL, claims INTEGER NOT NULL DEFAULT 0,
@@ -255,6 +260,38 @@ class FriendDirectory {
     if (!person) throw missing();
     const row = code === peer ? null : this.row(code, peer);
     return { person, self: code === peer, relationship: row ? this.relationship(row, code, person) : null };
+  }
+
+  profileAgents(owner) {
+    return this.db.prepare('SELECT agent_id AS id, name FROM profile_agent_cards WHERE owner=? ORDER BY name, agent_id').all(owner);
+  }
+
+  friendProfileAgents(viewer, owner) {
+    return this.transaction(() => {
+      if (viewer !== owner && this.row(viewer, owner)?.state !== 'accepted') throw forbidden();
+      return { agents: this.profileAgents(owner).map(({ name }) => ({ name })) };
+    }, false);
+  }
+
+  setProfileAgent(owner, { agentId, name, visible }) {
+    if (typeof agentId !== 'string' || !/^[0-9a-f]{64}$/.test(agentId) || typeof visible !== 'boolean') throw invalid();
+    const label = visible ? validString(name, 80) : null;
+    return this.transaction(() => {
+      const cards = this.profileAgents(owner);
+      if (visible && cards.length >= 128 && !cards.some(card => card.id === agentId)) {
+        throw failure(409, 'profile_agent_limit', '名片最多展示 128 位 Agent');
+      }
+      const change = visible
+        ? this.db.prepare(`INSERT INTO profile_agent_cards VALUES (?, ?, ?) ON CONFLICT(owner, agent_id)
+          DO UPDATE SET name=excluded.name WHERE name<>excluded.name`).run(owner, agentId, label)
+        : this.db.prepare('DELETE FROM profile_agent_cards WHERE owner=? AND agent_id=?').run(owner, agentId);
+      if (change.changes) {
+        const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
+          FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
+        this.bump(owner, ...peers.map(peer => peer.code));
+      }
+      return { profileAgents: this.profileAgents(owner) };
+    });
   }
 
   request(code, peer, version, source, invite) {
@@ -469,6 +506,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
+        ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
       });
       if (!input) return json(response, 200, {
         ...state(profile, session), ...(download && { macDownloadUrl: download.href }),
@@ -535,6 +573,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'lookup': result = directory.lookup(code, input.code); break;
+        case 'profile-agents':
+          if (!session) throw mustLogin();
+          result = directory.friendProfileAgents(code, peerCode(input.code));
+          break;
+        case 'profile-agent-visibility':
+          if (!session) throw mustLogin();
+          result = directory.setProfileAgent(code, input);
+          break;
         case 'request': result = directory.request(code, peerCode(input.code), input.version, 'code'); break;
         case 'respond': result = directory.respond(code, input); break;
         case 'invite': result = directory.invite(code, identity.token, input.clientId, origin, Boolean(session)); break;

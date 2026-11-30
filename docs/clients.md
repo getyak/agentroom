@@ -476,6 +476,8 @@ The `artifact-workspace` contains `artifact-revision-select`, tabs `artifact-tab
 
 Added agents use the existing contact, direct-message and group test IDs. Connectivity labels are last-check observations rather than continuous presence.
 
+Remote chat distinguishes sending, a confirmed receipt awaiting reply, and a confirmed execution failure. In ordinary conversations, a confirmed failure opens the execution record via `im-run-recovery`. Unknown outcomes with a task ID offer reconciliation of that same task.
+
 Native service recovery keeps the existing `im-run-status` and `im-execution-record` selectors. Group failure labels include the original Bot name, and a known unsent failure reads “未发送”. Unknown runs without a task receipt offer “检查连接”; this opens connection preferences without issuing a task query. `personal-service-instance` includes a safe avatar, while `personal-service-missing` retains an owned legacy connection whose service metadata is unavailable. Missing credential records cannot be removed through a nonexistent native instance.
 
 
@@ -527,7 +529,9 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 好友账号
 
-桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。已登录账号在设置页显示 `friends-account-signed-in`，退出按钮使用 `friends-account-logout`。
+桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
+
+「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
 ## 我与 Agent 管理
 

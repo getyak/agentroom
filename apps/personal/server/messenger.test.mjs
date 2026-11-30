@@ -76,6 +76,34 @@ test('discovery, custom identities, stable direct chats and local-only people su
   assert.equal((await f.api(`/threads/${chat.id}`)).body.id, chat.id);
 });
 
+test('Codex presence requires a usable contact model and thinking configuration', async t => {
+  const codex = detected.agents[0];
+  const profile = {
+    agentId: codex.id, defaults: { provider: 'openai', model: null, thinking: null },
+    models: [], providers: ['openai'], thinkingLevels: ['medium'], version: 'fixture',
+  };
+  const f = await fixture(t, { ...detected, agents: [{ ...codex, profile }] });
+  const modelMissing = (await f.api('/contacts/agent_codex')).body;
+  assert.equal(modelMissing.availability, 'configuration_required');
+  assert.match(modelMissing.configurationError, /默认模型/);
+  assert.equal(modelMissing.presence.state, 'attention');
+  assert.equal(modelMissing.presence.reason, modelMissing.configurationError);
+
+  profile.defaults.model = 'fixture-model';
+  f.store.put('contact', { ...f.store.require('contact', 'agent_codex'), profile });
+  const thinkingMissing = (await f.api('/contacts/agent_codex')).body;
+  assert.equal(thinkingMissing.availability, 'configuration_required');
+  assert.match(thinkingMissing.configurationError, /默认思考深度/);
+  assert.equal(thinkingMissing.presence.state, 'attention');
+
+  profile.defaults.thinking = 'medium';
+  f.store.put('contact', { ...f.store.require('contact', 'agent_codex'), profile });
+  const ready = (await f.api('/contacts/agent_codex')).body;
+  assert.equal(ready.availability, 'ready');
+  assert.equal(ready.presence.state, 'online');
+  assert.equal(ready.configurationError, '');
+});
+
 test('quick add adopts stable contacts once, preserving edits and adoption across restart', async t => {
   const f = await fixture(t);
   const originalThreads = f.store.list('thread').map(thread => thread.id);

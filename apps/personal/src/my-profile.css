@@ -1,11 +1,20 @@
 .im-app .im-my-dialog.modal { width: min(510px, calc(100vw - 24px)); }
 .im-my-content { display: grid; gap: 14px; padding: 8px 22px 22px; }
-.im-my-owner { display: flex; align-items: center; gap: 13px; margin: 3px 0 12px; }
+.im-my-owner { display: flex; align-items: center; gap: 13px; margin-top: 3px; }
 .im-my-owner h3 { font-size: 16px; overflow-wrap: anywhere; }
 .im-my-content small { display: block; color: var(--im-muted); font-size: 11px; overflow-wrap: anywhere; }
 .im-my-agents { padding: 12px 0 2px; border-top: 1px solid var(--im-line); }
 .im-my-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .im-my-section-heading h3 { font-size: 13px; }
+.im-my-visibility-label { margin: 0 0 4px; text-align: end; color: var(--im-muted); font-size: 11px; }
+.im-my-agent-row { display: flex; align-items: center; gap: 8px; }
+.im-my-agent-row .im-my-row { flex: 1; min-width: 0; }
+.im-my-visibility { position: relative; flex: 0 0 32px; height: 18px; margin-inline-end: 6px; border: 1px solid var(--im-line); border-radius: 999px; background: var(--im-hover); }
+.im-my-visibility::before { position: absolute; inset: 2px auto 2px 2px; width: 12px; border-radius: 50%; background: var(--im-muted); content: ""; }
+.im-my-visibility[aria-checked="true"] { background: #16714c; border-color: #16714c; }
+.im-my-visibility[aria-checked="true"]::before { inset-inline-start: 16px; background: #fff; }
+.im-my-visibility:disabled { opacity: .5; cursor: default; }
+.im-my-other-agents h4 { margin: 10px 0 4px; color: var(--im-muted); font-size: 11px; }
 .im-my-row { display: flex; align-items: center; gap: 10px; padding: 8px 6px; width: 100%; text-align: start; border-radius: 8px; color: var(--im-muted); }
 .im-my-row:hover { background: var(--im-hover); }
 .im-my-row > span:not(.im-avatar) { flex: 1; min-width: 0; }

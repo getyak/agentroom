@@ -44,6 +44,8 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const activeStatus = run.groupTask ? run.cancelPending || run.remoteReconnecting || run.requiresReconciliation || run.stopUnconfirmed : running && run.remoteReconnecting;
     const text = activeStatus ? runLabel(run)
       : run.status === "queued" ? queuedRunLabel(run, thread.runs)
+      : run.status === "running" && run.mode === "connection" && run.deliveryState === "sending" ? "正在发送到远端"
+      : run.status === "running" && run.mode === "connection" && run.deliveryState === "delivered" ? "远端已接收，等待回复"
       : running ? run.progress?.phase === "thinking" ? "正在思考" : run.progress?.text ? "正在回复" : run.status === "verifying" ? "正在保存回复" : "正在准备回复"
       : run.status === "completed" ? "已完成" : runLabel(run);
     const label = [thread.kind === "group" && (contact?.name || (run.groupTask && "助手")), run.groupTask && run.groupTask.total > 1 && `第 ${run.groupTask.step} 步`, text].filter(Boolean).join(" · ");
@@ -56,7 +58,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     return <div className={`im-reply-state ${run.status === "queued" ? "queued" : ""} ${attentionStatuses.includes(run.status) ? "attention" : ""}`} data-testid="im-run-status" data-run-id={run.id}>
       {thread.kind === "group" && !hasMessage && !run.progress?.text && <Avatar contact={contact ? { ...contact, avatar: contact.avatar ?? null, ...originalAvatar(run) } : undefined} size="small" />}
       <div role="status" aria-live="polite"><span className="im-reply-label">{running && <span className="im-typing-dots" aria-hidden="true"><i /><i /><i /></span>}{label}</span>{run.error && <p>{run.error}</p>}</div>
-      {action && <button className="im-text-button" disabled={busy === run.id} aria-label={action.action === "cancel" ? `停止${contact?.name || "助手"}的任务` : undefined} data-testid={run.groupTask ? `im-group-task-${action.action}` : managedACP && action.action === "cancel" ? "im-acp-stop" : undefined} onClick={() => onRun(run, action.action)}>{action.label}</button>}
+      {action && <button className="im-text-button" disabled={busy === run.id} aria-label={action.action === "cancel" ? `停止${contact?.name || "助手"}的任务` : undefined} data-testid={run.groupTask ? `im-group-task-${action.action}` : managedACP && action.action === "cancel" ? "im-acp-stop" : "im-run-recovery"} onClick={() => onRun(run, action.action)}>{action.label}</button>}
     </div>;
   };
   const request = (decision: Decision) => {

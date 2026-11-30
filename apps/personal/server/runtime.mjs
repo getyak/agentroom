@@ -180,7 +180,7 @@ async function executeCodex(store, thread, run, options, signal, customPrompt, o
       if(conversationSession){if(!result.conversationReceipt)throw new APIError(409,'conversation_receipt_missing','未取得原会话的完成回执');conversationSession.onResult(result.conversationReceipt);}
       return result.markdown;
     }).catch(error => {
-      const interrupted = ['aborted', 'output_limit', 'timeout', 'stop_unconfirmed'].some(code => String(error.code).includes(code));
+      const interrupted = ['aborted', 'output_limit', 'acp_output_limit', 'timeout', 'stop_unconfirmed'].includes(error.code);
       const failure = new APIError(503, interrupted ? 'codex_interrupted' : (error.code || 'local_agent_failed'), error.message || '本机助手未返回可确认的成果');
       failure.stopUnconfirmed = error.code === 'stop_unconfirmed';
       throw failure;
@@ -788,7 +788,7 @@ export class PersonalWorker {
       } catch (error) {
         // A tool-capability failure must stay visible. Retrying without the
         // session silently removes chat tools and restores unrelated CLI tools.
-        if (session && ['unsupported_cli_version', 'mcp_isolation_failed'].includes(error.code)) {
+        if (session && ['unsupported_cli_version', 'mcp_isolation_failed', 'mcp_inventory_timeout'].includes(error.code)) {
           this.change(threadId, runId, (_item, selected) => { selected.nativeToolsUnavailable = error.message; selected.chatToolsEnabled = false; });
         }
         throw error;

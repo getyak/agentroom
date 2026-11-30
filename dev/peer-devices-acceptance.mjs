@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { createPersonalServer } from '../apps/personal/server/index.mjs';
+import { LocalAgentError } from '../apps/personal/server/local-agents.mjs';
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium } = createRequire(require.resolve('@playwright/test'))('playwright');
 const { expect } = require('@playwright/test');
@@ -10,9 +11,16 @@ const output = process.env.AGENTROOM_EVIDENCE_DIR || resolve('output/playwright/
 await mkdir(output, { recursive: true });
 const state = await mkdtemp(join(output, 'isolated-data-')), checks = [], errors = [];
 const discovered = async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true } }] });
+const sourceFailure = Promise.withResolvers();
 const host = await createPersonalServer({ dataDir: join(state, 'host'), port: 0, staticDir: resolve(process.env.AGENTROOM_PEER_STATIC_DIR || 'apps/personal/dist'),
   codexCommand: '/missing-peer-device-codex', discoverLocalAgents: discovered, sharingAddresses: () => ['127.0.0.1'], sharingPort: 0, nodePollMs: 0,
-  executeLocalAgent: async ({ toolSession }) => ({ markdown: toolSession ? '我在工作室 Mac mini 上，可以使用工具。' : '我在工作室 Mac mini 上，已收到你的消息。' }) });
+  executeLocalAgent: async ({ toolSession, prompt }) => {
+    if (prompt.includes('设备故障验收')) {
+      await sourceFailure.promise;
+      throw new LocalAgentError('mcp_inventory_timeout');
+    }
+    return { markdown: toolSession ? '我在工作室 Mac mini 上，可以使用工具。' : '我在工作室 Mac mini 上，已收到你的消息。' };
+  } });
 const peer = await createPersonalServer({ dataDir: join(state, 'peer'), port: 0, staticDir: resolve(process.env.AGENTROOM_PEER_STATIC_DIR || 'apps/personal/dist'),
   codexCommand: '/missing-peer-device-codex', discoverLocalAgents: async () => ({ agents: [] }), nodePollMs: 0, remotePollMs: 10 });
 let browser;
@@ -60,6 +68,19 @@ try {
   await expect(target.getByTestId('im-message-content').last()).toContainText('可以使用工具', { timeout: 15_000 });
   checks.push('pasted invitation imports the selected contact and preserves device provenance and chat replies');
   await target.screenshot({ path: join(output, 'peer-chat-desktop.png') });
+  await target.getByTestId('im-message-input').fill('设备故障验收'); await target.getByTestId('im-send').click();
+  const runState = target.getByTestId('im-run-status').last();
+  await expect(runState).toContainText('远端已接收，等待回复');
+  sourceFailure.resolve();
+  await expect(runState).toContainText('远端执行失败');
+  await expect(runState).toContainText('读取 Codex 的 MCP 清单超时');
+  await expect(runState).toContainText('本次未调用模型');
+  const action = runState.getByTestId('im-run-recovery');
+  await expect(action).toHaveText('查看执行记录');
+  await action.click();
+  await expect(target.getByTestId('im-conversation-details').getByTestId('im-execution-record').last()).toContainText('远端执行失败');
+  await target.getByTestId('personal-modal-close').click();
+  checks.push('delivered turns show remote wait and confirmed failures open the execution record');
   const node = (await api(peer, '/integrations')).nodes[0];
   await api(host, '/sharing', { enabled: false });
   await api(peer, `/nodes/${node.id}/check`, {}).catch(() => {}); await target.getByTestId('im-refresh').click();
@@ -90,6 +111,7 @@ try {
   checks.push('revoking one device invalidates its original invitation');
   expect(errors).toEqual([]);
 } finally {
+  sourceFailure.resolve();
   await browser?.close(); await peer.close(); await host.close();
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ checks, errors, synthetic: true, browserFallback: 'Browser plugin not available; existing Playwright used' }, null, 2));
   await rm(state, { recursive: true, force: true });
