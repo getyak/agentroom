@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, friendAction as act, friendError as errorText, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
@@ -109,6 +110,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
   const [error, setError] = useState("");
   const pending = useRef<{ clientId: string; text: string } | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -165,7 +167,8 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
     <form className="friends-row" onSubmit={send}>
-      <textarea aria-label="给好友的消息" data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
+      <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
+      <ComposerEmojiButton input={composerInput} onChange={setDraft} />
       <button type="submit" className="friends-button primary" disabled={busy || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
     </form>
   </section>;

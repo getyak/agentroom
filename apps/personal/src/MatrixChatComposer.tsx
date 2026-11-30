@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
 import { AtSign, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
+import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { ChatSendButton } from "./ChatMessage";
 import type { MatrixAction } from "./MatrixConversations";
 import type { MatrixSnapshot } from "./matrix-contract";
@@ -10,8 +11,8 @@ type Draft = { text: string; agent?: Contact; includeHistory?: boolean };
 type Attempt = { text: string; agentId?: string; includeHistory: boolean; transactionId: string };
 const emptyDraft: Draft = { text: "" };
 
-export function MatrixChatComposer({ inputRef: input, roomId, isGroup, agents, act, onSent }: {
-  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; isGroup: boolean; agents?: readonly Contact[]; act: MatrixAction; onSent(snapshot: MatrixSnapshot): void;
+export function MatrixChatComposer({ inputRef: input, roomId, agents, act, onSent }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; agents?: readonly Contact[]; act: MatrixAction; onSent(snapshot: MatrixSnapshot): void;
 }) {
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [sending, setSending] = useState(false);
@@ -88,7 +89,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, isGroup, agents, a
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (isGroup || event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (event.nativeEvent.isComposing || event.keyCode === 229 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
     if (pickerOpen && event.key === "Escape") { event.preventDefault(); closePicker(); return; }
     if (activeContact && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
@@ -97,6 +98,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, isGroup, agents, a
     }
     if (event.key !== "Enter" && !(activeContact && event.key === "Tab")) return;
     event.preventDefault();
+    if (event.repeat) return;
     if (activeContact) choose(activeContact);
     else void send();
   }
@@ -141,6 +143,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, isGroup, agents, a
             locateCaret(event.currentTarget);
           }} onKeyDown={keyDown} />
       </div>
+      <ComposerEmojiButton input={input} onChange={text => { setDraft(current => ({ ...current, text })); closePicker(); }} />
       <ChatSendButton testId="matrix-send" disabled={!canSend} sending={sending} />
     </form>
   </div>;

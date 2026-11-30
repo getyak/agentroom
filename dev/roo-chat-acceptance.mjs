@@ -8,6 +8,8 @@ import { cleanDesktopTestEnv, launchDesktopTest } from './desktop-test-env.mjs';
 const require = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium, _electron, expect } = require('@playwright/test');
 const real=process.argv.includes('--real'),native=process.argv.includes('--native');
+const composerEval=process.env.AGENTROOM_EVAL_COMPOSER === '1';
+const codexModel=process.env.AGENTROOM_EVAL_CODEX_MODEL;
 const parent=resolve(process.env.ROOMIE_EVIDENCE_DIR || 'output/playwright/roomie');await mkdir(parent,{recursive:true});
 const output=await mkdtemp(join(parent,`${native?'native':'browser'}-roo-${real?'real':'fixture'}-`));
 const marker=`ROO_${randomUUID().replaceAll('-','').slice(0,12)}`;
@@ -33,10 +35,47 @@ try {
  await page.getByTestId('roomie-open').click();await expect(page.getByTestId('roomie-chat')).toBeVisible({timeout:30000});
  threadId=(await api('/roomie')).threadId;
  await expect(page.getByTestId('im-message-input')).toHaveCount(1);await expect(page.getByTestId('roomie-input')).toHaveCount(0);
+ if (codexModel) {
+  if (!real) throw Error('AGENTROOM_EVAL_CODEX_MODEL requires a real runtime');
+  await page.getByTestId('roomie-model-options').click();
+  await page.getByTestId('roomie-backend').selectOption('codex');
+  const policy=page.getByTestId('im-model-policy');
+  if (!(await policy.isVisible())) await page.getByTestId('im-model-options-toggle').click();
+  await policy.selectOption('fixed');
+  await page.getByTestId('im-model-name').fill(codexModel);
+  await page.getByTestId('roomie-save-backend').click();
+  await expect.poll(async()=>(await api('/roomie')).settings.configuration?.model).toBe(codexModel);
+  check('the verified Codex model is configured only inside the isolated workspace');
+ }
  const state=await api('/roomie');expect(state.settings.agentId).toBeTruthy();expect((await api('/threads/'+threadId)).runs).toHaveLength(0);check('sidebar and setup use one automatically bound Roo conversation with one composer and no model call on opening');
  // The removed setup composer retains its unsent draft through migration.
  await page.evaluate(()=>localStorage.setItem('agentroom.roomie.draft','旧配置草稿'));await page.getByTestId('roomie-open').click();await expect(page.getByTestId('im-message-input')).toHaveValue('旧配置草稿');check('legacy setup draft transfers into the ordinary chat composer');
- const send=async(text,count)=>{await page.getByTestId('im-message-input').fill(text);await page.getByTestId('im-send').click();let thread;await expect.poll(async()=>{thread=await api('/threads/'+threadId);const last=thread.runs.at(-1);if(last?.status==='failed'||last?.status==='unknown')throw Error(last.error||last.status);return thread.runs.length===count&&last?.status==='completed';},{timeout:real?300000:15000}).toBe(true);return thread;};
+ const send=async(text,count)=>{
+  const input=page.getByTestId('im-message-input');
+  await input.fill(text);
+  if (composerEval && count === 1) {
+   await input.evaluate(field => field.setSelectionRange(0, 0));
+   await page.getByTestId('im-composer-emoji').click();
+   await page.screenshot({path:join(output,'roo-composer-picker.png')});
+   await page.getByTestId('im-composer-emoji-👨‍👩‍👧‍👦').click();
+   await expect(input).toHaveValue('👨‍👩‍👧‍👦' + text);
+   await expect(input).toBeFocused();
+   await input.press('Enter');
+  } else await page.getByTestId('im-send').click();
+  let thread;
+  await expect.poll(async()=>{
+   thread=await api('/threads/'+threadId);
+   const last=thread.runs.at(-1);
+   if(last?.status==='failed'||last?.status==='unknown')throw Error(last.error||last.status);
+   return thread.runs.length===count&&last?.status==='completed';
+  },{timeout:real?300000:15000}).toBe(true);
+  if (composerEval && count === 1) {
+   expect(thread.messages.some(message=>message.text==='👨‍👩‍👧‍👦' + text)).toBe(true);
+   await page.screenshot({path:join(output,'roo-composer-reply.png')});
+   check('the composer inserts a full emoji and delivers the draft into the local Agent run');
+  }
+  return thread;
+ };
  await send(`你好，我是验收访客。本轮记号是 ${marker}。请用一句话打招呼并记住记号，不调用工具。`,1);
  const result=await send('我刚才给你的本轮记号是什么？只回复那个记号，不调用工具。',2);
  expect(result.messages.at(-1).text).toContain(marker);expect((await api('/roomie')).job).toBe(null);check('two CLI turns retain conversational context without starting role recommendation jobs');

@@ -620,7 +620,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reaction
         <summary data-testid="matrix-group-message-sender-toggle">{byline}<ChevronRight size={12} aria-hidden="true" /></summary>
         <p dir="ltr" data-testid="matrix-group-message-sender-id">{message.sender}</p>
       </details> : agent && byline}
-      <p className="matrix-chat-bubble" dir="auto">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
+      <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>
       {isGroup ? <div className="matrix-group-message-meta">
         {sentAt && Number.isFinite(sentAt.getTime()) &&
           <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
@@ -716,7 +716,7 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
       })}
     </div>
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
-    {canSend ? <MatrixChatComposer inputRef={composerRef} roomId={roomId} isGroup={isGroup} agents={contact ? ownAgents : undefined} act={act}
+    {canSend ? <MatrixChatComposer inputRef={composerRef} roomId={roomId} agents={contact ? ownAgents : undefined} act={act}
       onSent={result => {
         if (result.messages) setChatTimeline(current => ({ messages: result.messages, ownAgentFailures: result.ownAgentFailures ?? current.ownAgentFailures }));
         void loadTimeline();

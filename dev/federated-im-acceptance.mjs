@@ -19,6 +19,10 @@ const python = process.env.AGENTROOM_SYNAPSE_PYTHON;
 assert(artifact, 'Set AGENTROOM_EVIDENCE_DIR');
 const appRoot = resolve(process.env.AGENTROOM_MATRIX_APP_ROOT || join(root, 'apps/desktop'));
 const runtimePath = process.env.AGENTROOM_ELECTRON_EXECUTABLE;
+let testComposer = process.env.AGENTROOM_EVAL_COMPOSER === '1';
+let testGroupComposer = process.env.AGENTROOM_EVAL_COMPOSER_GROUP === '1';
+const composerGroupTitle = '跨服表情验收群';
+const composerText = '确认👍🏽表情\n下一行🇨🇳👨‍👩‍👧‍👦';
 const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
 let testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
 const previewAgentName = 'Arrival Storyteller';
@@ -188,6 +192,57 @@ async function checkInvitationSelection(page, invitation) {
   console.log(`Owner invitation defaulted to ${count} selected Agents and allowed deselecting one`);
 }
 
+async function verifyEmojiComposer(page, prefix = 'composer') {
+  const input = page.getByTestId('matrix-composer');
+  const picker = page.getByTestId('im-composer-emoji');
+  await input.fill('确认表情');
+  await input.evaluate(field => field.setSelectionRange(2, 2));
+  await picker.click({ timeout: 5_000 });
+  await page.screenshot({ path: join(artifact, `${prefix}-picker.png`) });
+  await page.getByTestId('im-composer-emoji-👍🏽').click();
+  await page.waitForFunction(() => {
+    const field = document.activeElement;
+    return field?.getAttribute('data-testid') === 'matrix-composer' && field.selectionStart === 6;
+  });
+  assert.equal(await input.inputValue(), '确认👍🏽表情');
+  await input.evaluate(field => field.setSelectionRange(field.value.length, field.value.length));
+  await input.press('Shift+Enter');
+  await page.keyboard.insertText('下一行');
+  for (const emoji of ['🇨🇳', '👨‍👩‍👧‍👦']) {
+    await picker.click();
+    await page.getByTestId(`im-composer-emoji-${emoji}`).click();
+  }
+  assert.equal(await input.inputValue(), composerText);
+  const compositionHandledByInput = await input.evaluate(field => field.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true, cancelable: true }),
+  ));
+  assert.equal(compositionHandledByInput, true, 'The composer must leave the IME Enter event uncancelled');
+  assert.equal(await page.getByTestId('matrix-send').isEnabled(), true, 'IME Enter must not start sending');
+  assert.equal(await page.getByTestId('matrix-message').filter({ hasText: '下一行' }).count(), 0);
+  assert.equal(await input.inputValue(), composerText);
+  await input.evaluate(field => field.dispatchEvent(
+    new KeyboardEvent('keydown', { key: 'Enter', repeat: true, bubbles: true, cancelable: true }),
+  ));
+  assert.equal(await page.getByTestId('matrix-send').isEnabled(), true, 'Repeated Enter must not start sending');
+  await input.press('Enter');
+  await assertMessage(page, '下一行🇨🇳👨‍👩‍👧‍👦');
+  await page.screenshot({ path: join(artifact, `${prefix}-sent.png`) });
+}
+
+async function readEmojiMessage(page, prefix = 'composer') {
+  const received = page.getByTestId('matrix-message').filter({ hasText: '下一行🇨🇳👨‍👩‍👧‍👦' });
+  await received.waitFor({ timeout: 30_000 });
+  assert.equal(await received.count(), 1);
+  assert.equal(await received.getByTestId('matrix-message-text').textContent(), composerText);
+  await page.screenshot({ path: join(artifact, `${prefix}-received.png`) });
+}
+
+async function openFriendsPanel(page) {
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-friends-open').click();
+  return page.getByTestId('personal-modal');
+}
+
 async function exercise(stage, { a, b, evaluationId }) {
   const bobDisplayName = testFriendOnboarding ? 'Bob River' : 'bob';
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
@@ -211,6 +266,15 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply from Bob', { timeout: 40_000 });
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');
+    if (testComposer) await verifyEmojiComposer(page);
+    if (testGroupComposer) {
+      const panel = await openFriendsPanel(page);
+      await panel.getByTestId('matrix-group-open').click();
+      await panel.getByTestId('matrix-group-title').fill(composerGroupTitle);
+      await panel.getByTestId('matrix-group-member').check();
+      await panel.getByTestId('matrix-group-create').click();
+      await page.getByTestId('matrix-group-agent-open').waitFor({ timeout: 40_000 });
+    }
   }, evaluationId);
   else if (stage === 'alice-restart') await desktop(label, async page => {
     await matrixAccount(page, a.mxid);
@@ -222,6 +286,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     });
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: bobDisplayName }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply from Bob');
+    if (testComposer) await readEmojiMessage(page);
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply after Alice restart');
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
@@ -339,6 +404,13 @@ async function exercise(stage, { a, b, evaluationId }) {
       await assertMessage(page, '@Codex ' + ownAgentQuestion);
       await page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer }).waitFor({ timeout: 65_000 });
     }
+    if (testGroupComposer) {
+      const panel = await openFriendsPanel(page);
+      const invitation = panel.getByTestId('matrix-invitation').filter({ hasText: composerGroupTitle });
+      await invitation.getByTestId('matrix-accept').click({ timeout: 40_000 });
+      await page.getByTestId('matrix-group-agent-open').waitFor({ timeout: 40_000 });
+      await verifyEmojiComposer(page, 'group-composer');
+    }
   }, evaluationId);
   else if (stage === 'bob-restart') await desktop(label, async page => {
     await matrixAccount(page, b.mxid);
@@ -362,6 +434,12 @@ async function exercise(stage, { a, b, evaluationId }) {
       await reply.waitFor({ timeout: 65_000 });
       assert.equal(await reply.count(), 1, 'A private Agent reply should appear once');
       await page.getByTestId('im-main').screenshot({ path: join(artifact, 'private-chat-agent-reply.png') });
+    }
+    if (testGroupComposer) {
+      const panel = await openFriendsPanel(page);
+      await panel.getByTestId('matrix-room-row').filter({ hasText: composerGroupTitle }).click({ timeout: 40_000 });
+      await page.getByTestId('matrix-group-agent-open').waitFor({ timeout: 40_000 });
+      await readEmojiMessage(page, 'group-composer');
     }
     const friendRow = page.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: 'alice' });
     await page.getByTestId('im-filter-toggle').click();
@@ -443,7 +521,7 @@ async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
     child.once('error', reject);
     child.once('exit', code => code === 0 ? resolve() : reject(new Error(`Remote desktop ${stage} failed`)));
     child.stdin.on('error', reject);
-    child.stdin.end(JSON.stringify({ stage, evaluationId, testFriendOnboarding, a: stage === 'alice-register' ? a : { mxid: a.mxid }, b: { mxid: b.mxid } }));
+    child.stdin.end(JSON.stringify({ stage, evaluationId, testFriendOnboarding, testComposer, testGroupComposer, a: stage === 'alice-register' ? a : { mxid: a.mxid }, b: { mxid: b.mxid } }));
   });
 }
 
@@ -574,7 +652,9 @@ async function managedFriends() {
 if (remoteClient) {
   let body = '';
   for await (const chunk of process.stdin) body += chunk;
-  const { stage, a, b, evaluationId, testFriendOnboarding: extended } = JSON.parse(body);
+  const { stage, a, b, evaluationId, testFriendOnboarding: extended, testComposer: checkComposer, testGroupComposer: checkGroupComposer } = JSON.parse(body);
+  testGroupComposer = checkGroupComposer === true;
+  testComposer = checkComposer === true;
   testFriendOnboarding = extended === true;
   assert(stage === 'alice-register' || stage === 'alice-restart', 'Unknown remote desktop Eval step');
   assert(typeof evaluationId === 'string' && /^[a-f0-9]{24}$/.test(evaluationId), 'Use a distinct Eval profile identifier');

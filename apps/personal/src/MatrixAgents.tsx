@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, LockKeyhole } from "lucide-react";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { Avatar } from "./ContactAvatar";
 import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
@@ -336,6 +337,7 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
   const [purpose, setPurpose] = useState("");
   const [identityOpen, setIdentityOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const nearBottom = useRef(true);
   const attempt = useRef<Draft | undefined>(undefined);
   const timeline = useRef<HTMLDivElement>(null);
@@ -400,13 +402,10 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
       {(error || copyError) && <p className="im-error" role="alert">{error || copyError}</p>}
       {card?.availability === "ready" ? <>
         <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
-          <textarea aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? "写下第一个问题…" : "发送消息…"}
+          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? "写下第一个问题…" : "发送消息…"}
             data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={1} disabled={Boolean(waiting)}
-            onChange={event => setPurpose(event.target.value)} onKeyDown={event => {
-              if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey ||
-                event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault(); void send();
-            }} />
+            onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />
           <ChatSendButton testId="matrix-agent-call-submit" label={application ? "发送对话申请" : "发送消息"} disabled={!canSend} sending={pending} />
         </form>
       </> : <p className="im-composer-hint">{view?.ready ? "这个 Agent 当前不可用。" : "正在同步好友设备与 Agent 权限…"}</p>}
