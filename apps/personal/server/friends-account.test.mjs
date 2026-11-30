@@ -93,6 +93,104 @@ test('mutual follows open private messages without granting friendship permissio
   assert.deepEqual((await bob.act({ action: 'messages', code: a })).messages, [receipt.message]);
 });
 
+test('verified mutual followers own their DM reactions and share updates with the peer', async t => {
+  const f = await fixture(t);
+  const alice = f.desktop().client(), bob = f.desktop().client(), outsider = f.desktop().client();
+  const a = (await login(alice, f.outbox, 'react-a@example.test', 'Alice')).profile.code;
+  const b = (await login(bob, f.outbox, 'react-b@example.test', 'Bob')).profile.code;
+  const c = (await login(outsider, f.outbox, 'react-c@example.test', 'Carol')).profile.code;
+  for (const [client, actorCode, code] of [[alice, a, b], [bob, b, a], [alice, a, c], [outsider, c, a]]) {
+    await client.act({ action: 'follow', actorCode, code, following: true });
+  }
+  const { message } = await alice.act({ action: 'send', code: b, text: '谁来回应？', clientId: randomUUID() });
+  const reaction = { action: 'react', code: a, actorCode: b, messageId: message.id, emoji: '👍', clientId: randomUUID() };
+  assert.equal((await f.raw('react', { ...reaction })).status, 401);
+  await assert.rejects(bob.act({ ...reaction, actorCode: a }), { code: 'friend_state_changed' });
+  await assert.rejects(outsider.act({ ...reaction, actorCode: c }), { code: 'friend_access_denied' });
+  await assert.rejects(bob.act({ ...reaction, emoji: 'arbitrary' }), { code: 'invalid_input' });
+
+  const revision = (await alice.state()).revision;
+  const outsiderRevision = (await outsider.state()).revision;
+  const watch = alice.act({ action: 'watch', revision });
+  await bob.act(reaction);
+  const updated = (await watch).revision;
+  assert.ok(updated > revision);
+  assert.equal((await outsider.state()).revision, outsiderRevision);
+  const read = async () => (await alice.act({ action: 'messages', code: b })).messages[0].reactions;
+  assert.deepEqual(await read(), [{ from: b, emoji: '👍' }]);
+  await bob.act(reaction);
+  assert.equal((await alice.state()).revision, updated);
+  await assert.rejects(bob.act({ ...reaction, emoji: '❤️' }), { code: 'friend_state_changed' });
+  f.advance(60_001);
+  const started = await f.raw('auth-start', { email: 'react-a@example.test' });
+  const verified = await f.raw('auth-verify', { challengeId: started.body.challengeId, code: f.outbox.get('react-a@example.test') });
+  assert.equal(verified.status, 200);
+  assert.equal(verified.body.messageReactions, true);
+  const browser = { Cookie: verified.cookie.split(';')[0] };
+  assert.equal((await f.raw('react', { ...reaction, code: b, actorCode: a, clientId: randomUUID() }, browser)).status, 200);
+  await bob.act({ ...reaction, emoji: '❤️', clientId: randomUUID() });
+  await bob.act(reaction);
+  assert.deepEqual(new Map((await read()).map(({ from, emoji }) => [from, emoji])), new Map([[a, '👍'], [b, '❤️']]));
+  await bob.act({ ...reaction, emoji: null, clientId: randomUUID() });
+  assert.deepEqual(await read(), [{ from: a, emoji: '👍' }]);
+  await bob.act({ action: 'follow', actorCode: b, code: a, following: false });
+  await assert.rejects(bob.act(reaction), { code: 'friend_access_denied' });
+  await bob.act({ action: 'follow', actorCode: b, code: a, following: true });
+  const db = new DatabaseSync(join(f.dataDir, 'friends.sqlite'));
+  try {
+    db.prepare('DELETE FROM messages WHERE id=?').run(message.id);
+    assert.equal(db.prepare('SELECT count(*) AS count FROM friend_message_reactions WHERE message_id=?').get(message.id).count, 0);
+  } finally { db.close(); }
+  await assert.rejects(bob.act(reaction), { code: 'friend_access_denied' });
+});
+
+test('verified Friends group reactions follow message visibility and reach joined participants', async t => {
+  const f = await fixture(t);
+  const owner = f.desktop().client(), member = f.desktop().client(), late = f.desktop().client();
+  const a = (await login(owner, f.outbox, 'group-react-owner@example.test', 'Owner')).profile.code;
+  const b = (await login(member, f.outbox, 'group-react-member@example.test', 'Member')).profile.code;
+  const c = (await login(late, f.outbox, 'group-react-late@example.test', 'Late')).profile.code;
+  for (const [client, code] of [[member, b], [late, c]]) {
+    const { relationship } = await owner.act({ action: 'request', code, version: 0 });
+    await client.act({ action: 'respond', code: a, version: relationship.version, decision: 'accept' });
+  }
+  const { room: { id: groupId } } = await owner.act({ action: 'group-create', title: '群回应', people: [b, c], clientId: randomUUID() });
+  const join = client => client.act({ action: 'group-answer', groupId, decision: 'join' });
+  await join(member);
+  const { message } = await owner.act({ action: 'group-send', groupId, text: '邀请期消息', clientId: randomUUID() });
+  const reaction = { action: 'group-react', groupId, messageId: message.id, actorCode: b, emoji: '🎉', clientId: randomUUID() };
+  await assert.rejects(late.act({ ...reaction, actorCode: c }), { code: 'group_access_denied' });
+  const oldLateRevision = (await late.state()).revision;
+  const revision = (await owner.state()).revision;
+  const watch = owner.act({ action: 'watch', revision });
+  await member.act(reaction);
+  assert.ok((await watch).revision > revision);
+  assert.equal((await late.state()).revision, oldLateRevision);
+  const read = client => client.act({ action: 'group-view', groupId });
+  assert.deepEqual((await read(owner)).messages[0].reactions, [{ from: b, emoji: '🎉' }]);
+
+  const targetAgentId = randomUUID(), claim = randomBytes(32).toString('base64url');
+  await owner.act({ action: 'group-agent-add', groupId, agentId: targetAgentId, name: 'Owner Agent' });
+  await owner.act({ action: 'group-send', groupId, targetAgentId, text: '邀请期 Agent 请求', clientId: randomUUID() });
+  const { jobs: [{ id: jobId }] } = await owner.act({ action: 'group-work' });
+  await owner.act({ action: 'group-claim', jobId, claim });
+  await join(late);
+  const { replyId } = await owner.act({ action: 'group-finish', jobId, claim, text: '在第三位成员加入后完成', failed: false });
+  assert.deepEqual((await read(late)).messages, []);
+  await assert.rejects(late.act({ ...reaction, actorCode: c }), { code: 'group_access_denied' });
+  await assert.rejects(late.act({ ...reaction, actorCode: c, messageId: replyId }), { code: 'group_access_denied' });
+  const lateRevision = (await late.state()).revision;
+  await member.act({ ...reaction, messageId: replyId, clientId: randomUUID() });
+  assert.deepEqual((await read(owner)).messages.at(-1).reactions, [{ from: b, emoji: '🎉' }]);
+  await member.act({ ...reaction, emoji: '❤️', clientId: randomUUID() });
+  assert.equal((await late.state()).revision, lateRevision);
+  await member.act({ ...reaction, emoji: null, clientId: randomUUID() });
+  await member.act(reaction);
+  assert.equal((await read(owner)).messages[0].reactions, undefined);
+  await member.act({ action: 'group-answer', groupId, decision: 'leave' });
+  await assert.rejects(member.act(reaction), { code: 'group_access_denied' });
+});
+
 test('an invitation shows explicitly featured Agent work and counts, with live presence reserved for friends', async t => {
   const f = await fixture(t);
   const owner = f.desktop().client(), friend = f.desktop().client();

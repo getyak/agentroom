@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test, vi } from "vitest";
-import { EventStatus, EventTimeline, EventType, MatrixEvent, MsgType, RelationType, Room, createClient } from "matrix-js-sdk";
-import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText } from "../src/renderer/matrix/messages";
+import { EventStatus, EventTimeline, EventType, MatrixError, MatrixEvent, MsgType, RelationType, Room, createClient } from "matrix-js-sdk";
+import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, setMatrixReaction } from "../src/renderer/matrix/messages";
 
 const own = "@alice:alpha.example";
 const roomId = "!example:alpha.example";
@@ -19,6 +19,72 @@ function fixture() {
   const client = createClient({ baseUrl: "https://alpha.example", userId: own });
   return { client, room: new Room(roomId, client, own) };
 }
+
+const peer = "@bob:beta.example";
+
+function reaction(id: string, sender: string, key: string, target = "$message") {
+  return new MatrixEvent({ event_id: id, sender, room_id: roomId, type: EventType.Reaction,
+    content: { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key } } });
+}
+
+test("federated annotations appear once on the decrypted message and disappear after a redaction", () => {
+  const original = encryptedEvent("$message");
+  const heart = reaction("$heart", peer, "❤");
+  const duplicate = reaction("$same-actor", peer, "❤️");
+  const ownThumb = reaction("$thumb", own, "👍");
+  const editedMessage = encryptedEvent("$edit");
+  editedMessage.getWireContent()["m.relates_to"] = { rel_type: RelationType.Replace, event_id: "$message" };
+  const unconfirmed = reaction("~unsent", own, "🎉");
+  unconfirmed.setStatus(EventStatus.NOT_SENT);
+  const redaction = new MatrixEvent({ event_id: "$removed", sender: own, room_id: roomId,
+    type: EventType.RoomRedaction, content: { redacts: "$thumb" } });
+  const rows = readEncryptedMatrixMessages([redaction, original, heart, duplicate, ownThumb, editedMessage,
+    unconfirmed, reaction("$bogus", peer, "not an emoji"), reaction("$on-edit", own, "👀", "$edit")],
+    sender => sender === peer ? "Bob" : undefined, own);
+  assert.deepEqual(rows.map(row => [row.id, row.text, row.reactions]), [["$message", text, [
+    { sender: peer, senderName: "Bob", emoji: "❤️" },
+  ]]]);
+});
+
+test("setting a Matrix reaction sends one annotation and redacts only this account's reactions", async () => {
+  const { client, room } = fixture();
+  client.store.storeRoom(room);
+  await room.addLiveEvents([encryptedEvent("$message", peer), reaction("$their-heart", peer, "❤️"),
+    reaction("$my-thumb", own, "👍")], { addToState: true });
+  const http = vi.spyOn(client.http, "authedRequest").mockImplementation(async (_method, path) => ({
+    event_id: path.includes("/send/") ? "$my-heart" : `$redaction-${path.includes("my-thumb") ? "thumb" : "heart"}`,
+  }));
+  const set = (emoji: "❤️" | null) => setMatrixReaction(client, room, "$message", emoji, () => {});
+  await Promise.all([set("❤️"), set("❤️")]);
+  await set(null);
+  await assert.rejects(setMatrixReaction(client, room, "$absent", "👍", () => {}), /消息/);
+  assert.deepEqual(http.mock.calls.map(([, path]) => decodeURIComponent(path).split("/").slice(1, -1)), [
+    ["rooms", roomId, "send", "m.reaction"],
+    ["rooms", roomId, "redact", "$my-thumb"],
+    ["rooms", roomId, "redact", "$my-heart"],
+  ]);
+  assert.deepEqual(http.mock.calls[0]?.[3], { "m.relates_to": { rel_type: "m.annotation", event_id: "$message", key: "❤️" } });
+  assert.deepEqual(readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), undefined, own)[0]?.reactions,
+    [{ sender: peer, senderName: "bob", emoji: "❤️" }]);
+});
+
+test("a partial reaction change can retry the failed redaction without sending a second annotation", async () => {
+  const { client, room } = fixture();
+  client.store.storeRoom(room);
+  await room.addLiveEvents([encryptedEvent("$message", peer), reaction("$my-thumb", own, "👍")], { addToState: true });
+  const http = vi.spyOn(client.http, "authedRequest")
+    .mockResolvedValueOnce({ event_id: "$my-heart" })
+    .mockRejectedValueOnce(new MatrixError({ errcode: "M_FORBIDDEN", error: "synthetic redaction failure" }, 403))
+    .mockResolvedValueOnce({ event_id: "$removed-thumb" });
+  const set = () => setMatrixReaction(client, room, "$message", "❤️", () => {});
+  await assert.rejects(set(), /synthetic redaction failure/);
+  await set();
+  assert.deepEqual(http.mock.calls.map(([, path]) => decodeURIComponent(path).split("/").slice(3, -1)), [
+    ["send", "m.reaction"], ["redact", "$my-thumb"], ["redact", "$my-thumb"],
+  ]);
+  assert.deepEqual(readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), undefined, own)[0]?.reactions,
+    [{ sender: own, senderName: "alice", emoji: "❤️" }]);
+});
 
 test("an acknowledged send uses its existing sync echo", async () => {
   const { client, room } = fixture();

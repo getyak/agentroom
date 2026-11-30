@@ -58,6 +58,16 @@ test("Matrix profile names and private contact remarks use separate, bounded act
   assert.throws(() => readMatrixCommand({ action: "contact-alias-set", roomId, name: "小林", mxid: bob }));
 });
 
+test("the reaction command only accepts a room, a confirmed target and a supported emoji or removal", () => {
+  const command = { action: "react", roomId, eventId: "$signed-id:alpha.example", emoji: "❤️" };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.deepEqual(readMatrixCommand({ ...command, emoji: null }), { ...command, emoji: null });
+  for (const invalid of [{ eventId: "~local-id" }, { eventId: "$bad/path" }, { emoji: "plain text" },
+    { emoji: undefined }, { redactEventId: "$other-reaction" }, { sender: bob }]) {
+    assert.throws(() => readMatrixCommand({ ...command, ...invalid }));
+  }
+});
+
 test("pre-verification Agent sharing can advertise selected names without granting files or tools", () => {
   const entry = { agentId: "agent_codex", name: "谜题馆长", visibilityVersion: 2 };
   const command = { action: "contact-preview-share", roomId, entries: [entry] };

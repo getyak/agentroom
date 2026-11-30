@@ -1,5 +1,5 @@
 import type { MatrixOwnAgentScope } from "../main/personal-host";
-import type { MatrixAgentCommand, MatrixCommand, MatrixOwnAgentPresentation, MatrixRoomSummary, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import { matrixReactionEmoji, type MatrixAgentCommand, type MatrixCommand, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
@@ -341,6 +341,14 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       const transactionId = field(raw.transactionId, "发送标识", 128);
       if (!/^[A-Za-z0-9_-]+$/.test(transactionId)) throw new Error("无效的发送标识");
       return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId };
+    }
+    case "react": {
+      checkKeys("roomId", "eventId", "emoji");
+      const eventId = field(raw.eventId, "消息标识", 255, false);
+      if (!/^\$[^\s/?#\p{C}]+$/u.test(eventId) && !/^\$[A-Za-z0-9+/]{43}$/.test(eventId)) throw new Error("无效的 Matrix 消息标识");
+      const emoji = raw.emoji === null ? null : matrixReactionEmoji(raw.emoji);
+      if (emoji === undefined) throw new Error("请选择支持的回应表情");
+      return { action, roomId: readRoomId(raw.roomId), eventId, emoji };
     }
     case "verify-reply":
       checkKeys("roomId", "flowId", "comparisonId", "matches");

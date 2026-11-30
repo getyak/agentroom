@@ -4,8 +4,9 @@ import { APIError, digest } from './store.mjs';
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
   'group-answer': ['groupId', 'decision'],
-  'group-view': ['groupId'],
+  'group-view': ['groupId', 'actorCode'],
   'group-send': ['groupId', 'text', 'clientId', 'targetAgentId'],
+  'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients'],
   'group-agent-remove': ['groupId', 'agentId'],
   'group-work': [],
@@ -61,6 +62,10 @@ export class FriendGroups {
         created_at INTEGER NOT NULL, source_seq INTEGER, UNIQUE(sender,client_id)
       );
       CREATE INDEX IF NOT EXISTS friend_group_messages_by_group ON friend_group_messages(group_id,seq);
+      CREATE TABLE IF NOT EXISTS friend_group_message_reactions (
+        message_id TEXT NOT NULL REFERENCES friend_group_messages(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL REFERENCES people(code), emoji TEXT NOT NULL, PRIMARY KEY(message_id,actor)
+      );
       CREATE TABLE IF NOT EXISTS friend_group_jobs (
         id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES friend_groups(id), agent_id TEXT NOT NULL REFERENCES friend_group_agents(id),
         trigger_id TEXT NOT NULL UNIQUE REFERENCES friend_group_messages(id), owner TEXT NOT NULL REFERENCES people(code),
@@ -264,9 +269,28 @@ export class FriendGroups {
           if (code !== owner && !recipients.includes(code)) return [];
           return [{ id, name, owner, access: 'source', canCall: Boolean(this.sourceAudience(group.id, owner, recipients, code)) }];
         });
-      return { room: this.summary(group, 'joined'), people, agents, shareRecipients: verified ? this.shareRecipients(group.id, code) : null,
-        messages: this.history(group.id, group.joined_after, 100) };
+      const messages = this.history(group.id, group.joined_after, 100);
+      if (verified) this.directory.attachReactions('group', messages);
+      return { room: this.summary(group, 'joined'), people, agents, shareRecipients: verified ? this.shareRecipients(group.id, code) : null, messages };
     }, false);
+  }
+
+  react(code, input) {
+    return this.directory.transaction(() => {
+      const group = this.joined(code, input.groupId);
+      const message = this.db.prepare(`
+        SELECT seq,source_seq FROM friend_group_messages
+        WHERE id=? AND group_id=? AND seq>? AND (source_seq IS NULL OR source_seq>?)
+      `).get(input.messageId, group.id, group.joined_after, group.joined_after);
+      if (!message) throw forbidden();
+      if (this.directory.setReaction('group', code, input)) {
+        const audience = this.db.prepare(`
+          SELECT code FROM friend_group_members WHERE group_id=? AND state='joined' AND joined_after<?
+        `).all(group.id, Math.min(message.seq, message.source_seq ?? message.seq));
+        this.directory.bump(...audience.map(member => member.code));
+      }
+      return { ok: true };
+    });
   }
 
   send(code, input) {

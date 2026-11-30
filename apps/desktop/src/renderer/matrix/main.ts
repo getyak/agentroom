@@ -13,7 +13,7 @@ import {
   type ContactMembership, type MatrixCryptoSession, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
-import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, withScopedMatrixRecipients } from "./messages";
+import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, setMatrixReaction, withScopedMatrixRecipients } from "./messages";
 import { decryptMatrixKeyFile, encryptMatrixKeyFile } from "../../shared/matrix-key-file";
 
 interface RuntimePort {
@@ -1224,6 +1224,20 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const summary = roomSummary(room);
       if (!summary || !canSendMatrixText(summary)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
       await sendMatrixText(client, room, command.text, command.transactionId);
+      return { snapshot: snapshot(room.roomId, true) };
+    }
+    case "react": {
+      const active = client;
+      const room = requireRoom(command.roomId);
+      await setMatrixReaction(active, room, command.eventId, command.emoji, () => {
+        signal.throwIfAborted();
+        if (active !== client || active.getRoom(room.roomId) !== room) throw new MatrixActionError("Matrix 会话已变化，请刷新后重试");
+        const summary = roomSummary(room);
+        if (!summary || !canSendMatrixText(summary)) {
+          throw new MatrixActionError("等待加入加密会话并确认好友关系");
+        }
+      });
+      signal.throwIfAborted();
       return { snapshot: snapshot(room.roomId, true) };
     }
     case "timeline":

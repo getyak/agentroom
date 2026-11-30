@@ -19,12 +19,16 @@ const DAY = 86_400_000;
 const profilePresenceTTL = 45_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const clientPattern = /^[A-Za-z0-9_-]{22,80}$/;
+const messagePattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const reactionEmoji = new Set(['👍', '❤️', '😂', '🎉', '🤔', '👀', '✅']);
+const reactionTables = { direct: 'friend_message_reactions', group: 'friend_group_message_reactions' };
 const cookieName = 'agentroom_friends';
 const accountCookieName = 'agentroom_account';
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version'],
   respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
+  react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
@@ -162,6 +166,14 @@ class FriendDirectory {
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
+      CREATE TABLE IF NOT EXISTS friend_message_reactions (
+        message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        actor TEXT NOT NULL REFERENCES people(code), emoji TEXT NOT NULL, PRIMARY KEY(message_id,actor)
+      );
+      CREATE TABLE IF NOT EXISTS friend_message_reaction_receipts (
+        actor TEXT NOT NULL REFERENCES people(code), client_id TEXT NOT NULL, request_hash TEXT NOT NULL,
+        PRIMARY KEY(actor,client_id)
+      );
     `);
     this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('browser_key', ?)").run(randomBytes(32).toString('base64url'));
     this.browserKey = this.db.prepare("SELECT value FROM settings WHERE key='browser_key'").get().value;
@@ -516,13 +528,53 @@ class FriendDirectory {
     return pair;
   }
 
-  messages(code, peer) {
+  messages(code, peer, verified) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
       const messages = this.db.prepare('SELECT * FROM messages WHERE low=? AND high=? ORDER BY seq DESC LIMIT 100')
         .all(...pair).reverse().map(message => this.message(message));
+      if (verified) this.attachReactions('direct', messages);
       return { messages };
     }, false);
+  }
+
+  attachReactions(scope, messages) {
+    if (!messages.length) return;
+    const byId = new Map(messages.map(message => [message.id, message]));
+    const ids = [...byId.keys()];
+    const rows = this.db.prepare(`
+      SELECT message_id,actor,emoji FROM ${reactionTables[scope]} WHERE message_id IN (${ids.map(() => '?').join(',')})
+      ORDER BY message_id,actor
+    `).all(...ids);
+    for (const { message_id: id, actor, emoji } of rows) (byId.get(id).reactions ??= []).push({ from: actor, emoji });
+  }
+
+  setReaction(scope, actor, { messageId, emoji, clientId }) {
+    const hash = digest(JSON.stringify([scope, messageId, emoji]));
+    const receipt = this.db.prepare('SELECT request_hash FROM friend_message_reaction_receipts WHERE actor=? AND client_id=?').get(actor, clientId);
+    if (receipt) {
+      if (receipt.request_hash !== hash) throw conflict();
+      return false;
+    }
+    const table = reactionTables[scope];
+    const changed = emoji === null ? this.db.prepare(`DELETE FROM ${table} WHERE message_id=? AND actor=?`).run(messageId, actor).changes
+      : this.db.prepare(`
+        INSERT INTO ${table}(message_id,actor,emoji) VALUES (?,?,?)
+        ON CONFLICT(message_id,actor) DO UPDATE SET emoji=excluded.emoji WHERE emoji<>excluded.emoji
+      `).run(messageId, actor, emoji).changes;
+    this.db.prepare('INSERT INTO friend_message_reaction_receipts VALUES (?,?,?)').run(actor, clientId, hash);
+    return Boolean(changed);
+  }
+
+  react(code, input) {
+    const peer = peerCode(input.code);
+    return this.transaction(() => {
+      const pair = this.messagePair(code, peer);
+      const message = this.db.prepare('SELECT 1 FROM messages WHERE id=? AND low=? AND high=?').get(input.messageId, ...pair);
+      if (!message) throw forbidden();
+      if (this.setReaction('direct', code, input)) this.bump(code, peer);
+      return { ok: true };
+    });
   }
 
   send(code, input) {
@@ -668,7 +720,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         cardProfiles: true,
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
-        ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
+        ...(currentSession && person && { profileAgents: directory.profileAgents(person.code), messageReactions: true }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
       if (!input) {
@@ -722,8 +774,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
-      if ((input.actorCode !== undefined || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
+      const reacting = input.action === 'react' || input.action === 'group-react';
+      if (reacting && !session) throw mustLogin();
+      if ((input.actorCode !== undefined || reacting || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
           input.actorCode !== code) throw conflict();
+      if (reacting) {
+        if (typeof input.messageId !== 'string' || !messagePattern.test(input.messageId) || (input.emoji !== null && !reactionEmoji.has(input.emoji))) throw invalid();
+        receiptKey(input.clientId);
+      }
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
@@ -775,12 +833,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           result = directory.request(code, invitation.owner, input.version, 'invite', input.token);
           break;
         }
-        case 'messages': result = directory.messages(code, peerCode(input.code)); break;
+        case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
         case 'send': result = directory.send(code, input); break;
+        case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
         case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
         case 'group-send': result = directory.groups.send(code, input); break;
+        case 'group-react': result = directory.groups.react(code, input); break;
         case 'group-agent-add':
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
