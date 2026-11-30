@@ -199,11 +199,11 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 
 | UI | Test hook |
 | --- | --- |
-| 账号入口、注册与连接 | `matrix-open`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-account` |
+| 好友和账号连接 | `im-friends-open`, `matrix-account`, `matrix-managed-retry`, `personal-tab-account`, `matrix-advanced`, `matrix-connection`, `matrix-login`, `matrix-homeserver`, `matrix-username`, `matrix-password`, `matrix-register-toggle`, `matrix-login-submit`, `matrix-use-managed` |
 | 加密历史密钥导出与导入 | `matrix-keys-open`, `matrix-keys-mode`, `matrix-keys-password`, `matrix-keys-confirm`, `matrix-keys-submit`, `matrix-keys-result`, `matrix-keys-error` |
 | 退出账号和恢复 | `matrix-logout`, `matrix-forget-session` |
-| 好友和邀请 | `matrix-friend-input`, `matrix-friend-send`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
-| 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
+| 好友和邀请 | `friends-search`, `friends-find`, `friends-matrix-invite-open`, `friends-matrix-invite`, `matrix-invitations`, `matrix-invitation`, `matrix-outgoing`, `matrix-accept`, `matrix-reject`, `matrix-friend-remove`, `matrix-friend-removal-retry`, `matrix-contact-history-open`, `matrix-contact-history` |
+| 群聊 | `matrix-group-open`, `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
 | 好友名片 | `matrix-contact-row`, `matrix-chat-contact`, `matrix-message-contact`, `matrix-contact-card`, `matrix-contact-send` |

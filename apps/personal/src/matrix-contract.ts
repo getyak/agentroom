@@ -15,6 +15,7 @@ export type MatrixAgentCommand =
   | { action: "agent-workspace-edit-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" };
 
 export type MatrixCommand = (MatrixAgentCommand
+  | { action: "connect-managed" }
   | { action: "status" | "logout" }
   | { action: "profile-agent-set"; agentId: string; visible: boolean }
   | { action: "login"; homeserver: string; username: string; password: string }
@@ -90,7 +91,7 @@ export interface MatrixMessage {
 
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
-  account?: { mxid: string; homeserver: string };
+  account?: { mxid: string; homeserver: string; managed?: boolean };
   profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;

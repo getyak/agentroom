@@ -117,7 +117,7 @@ sequenceDiagram
 | 服务器 Agent 节点 | 默认回环 `18749`，另配 Tailscale Serve HTTPS | 已授权节点的发现与 A2A；不公开桌面数据库。 |
 | Mac 设备共享 | 本机实际拥有的 Tailscale IPv4，`18750` | 显式选定的联系人目录与受认证 A2A；不开放个人 API。 |
 | 好友服务 | 独立的 `127.0.0.1:18753`，由部署者提供 HTTPS | 好友名片、申请、链接和真人私信。桌面通过固定 IPC 接入。 |
-| 个人模式 Matrix 客户端 | 用户指定的 homeserver | 独立的沙盒窗口持有持久加密存储。主进程通过固定 IPC 提供加密会话操作和视图。 |
+| 个人模式 Matrix 客户端 | AgentRoom 托管或用户指定的 homeserver | 独立的沙盒窗口持有持久加密存储。主进程通过固定 IPC 提供加密会话操作和视图。 |
 | Matrix 栈 | 独立固定端口集合 | 见 [Matrix 兼容说明](legacy-matrix.md#进程与端口)。 |
 
 Mac-to-Mac 目录共享和服务器执行已经存在。两者都不等于桌面数据库同步、全局用户身份或完整好友关系。令牌授予对应接口的访问，不能被写成通用账号归属证明。详见[设备共享](personal/peer-devices.md)与[服务器节点](personal/remote-nodes.md)。

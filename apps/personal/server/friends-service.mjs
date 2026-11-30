@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
@@ -86,13 +87,13 @@ function readAccountToken(request, cookieName) {
   return { token: tokenPattern.test(token || '') ? token : null, browser: true };
 }
 
-async function readJSON(request) {
+async function readJSON(request, limit = 80_000) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw invalid();
   const bytes = [];
   let size = 0;
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 80_000) throw failure(413, 'body_too_large', '请求内容过长');
+    if (size > limit) throw failure(413, 'body_too_large', '请求内容过长');
     bytes.push(chunk);
   }
   let value;
@@ -454,7 +455,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix }) {
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -462,8 +463,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   if (proxyIpHeader !== null && !['x-real-ip', 'cf-connecting-ip'].includes(proxyIpHeader)) {
     throw new Error('Invalid trusted proxy IP header');
   }
+  const matrixConfig = readManagedMatrixConfig(managedMatrix);
   const directory = new FriendDirectory(dataDir, clock);
   const accounts = new FriendsAccounts(directory, sendCode);
+  const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   const agentCards = new AgentCardSharing(directory, accounts);
   directory.agentCards = agentCards;
@@ -476,17 +479,53 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       const runner = url.pathname === runnerAPI && request.method === 'POST';
-      if (url.search || !runner && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
+      const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
+      if (url.search || !runner && !matrixSession && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
       let input;
       let ip;
       if (request.method === 'POST') {
-        if ((runner || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         const realIp = proxyIpHeader && request.headers[proxyIpHeader];
         ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
+        if (!matrixSession && (runner || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
+        if (matrixSession) {
+          if (!request.headers.authorization) throw mustLogin();
+          if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) throw forbidden();
+          const identity = readAccountToken(request, cookieKey(accountCookieName));
+          const current = accounts.session(identity);
+          if (!current) throw mustLogin();
+          if (!matrix) throw failure(503, 'managed_matrix_not_configured', '此服务尚未提供 AgentRoom 消息');
+          checkRate(buckets, `matrix-ip:${ip}`, 60);
+          const body = await readJSON(request, 512);
+          if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 1 ||
+            !Object.hasOwn(body, 'deviceId') || !isManagedDeviceId(body.deviceId)) throw invalid();
+          if (!accounts.session(identity)) throw mustLogin();
+          checkRate(buckets, `matrix-account:${current.code}`, 8);
+          const closed = new AbortController();
+          response.once('close', () => closed.abort());
+          if (response.destroyed) return;
+          const credentials = await matrix.login(current.code, body.deviceId, AbortSignal.any([closed.signal, shutdown.signal]));
+          const stillOwnsSession = () => {
+            const verified = accounts.session(identity);
+            return verified?.code === current.code && verified.device === current.device;
+          };
+          if (response.destroyed || !stillOwnsSession()) {
+            void revokeManagedMatrixDevice(credentials);
+            if (response.destroyed) return;
+            throw mustLogin();
+          }
+          await matrix.initializeProfile(current.code, current.name, credentials);
+          if (response.destroyed || !stillOwnsSession()) {
+            void revokeManagedMatrixDevice(credentials);
+            if (response.destroyed) return;
+            throw mustLogin();
+          }
+          matrix.enroll(current.code);
+          return json(response, 200, credentials);
+        }
         const body = await readJSON(request);
         if (runner) {
           checkRate(buckets, `ip:${ip}`, 240);
@@ -506,6 +545,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
         ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
       });
@@ -573,7 +613,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           if (accounts.required && !accounts.session(identity)) throw mustLogin();
           break;
         }
-        case 'lookup': result = directory.lookup(code, input.code); break;
+        case 'lookup': {
+          result = directory.lookup(code, input.code);
+          if (matrix && session && !identity.browser && !result.self && !result.relationship) {
+            const managedMatrixId = matrix.lookup(code, result.person.code);
+            if (managedMatrixId) result = { ...result, managedMatrixId };
+          }
+          break;
+        }
         case 'profile-agents':
           if (!session) throw mustLogin();
           result = directory.friendProfileAgents(code, peerCode(input.code));
@@ -640,6 +687,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
+    managedMatrix: managedMatrixFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),

@@ -142,7 +142,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -389,7 +389,16 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
+        if (method === 'GET') {
+          const previousSession = friends.session?.credentialRef;
+          const state = await friends.state();
+          if (previousSession && !friends.session) {
+            agentCardHost.kick();
+            friendsAgentHost.accountChanged();
+            notify({ agentCardInbox: true, friendsAccountChanged: true });
+          }
+          return json(response, 200, localFriendState(state));
+        }
         if (method === 'POST') {
           const { expectedProfileCode, ...body } = await readJSON(request);
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
@@ -1016,6 +1025,8 @@ export async function createPersonalServer(options = {}) {
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
     server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, agentWorkspaces: messenger.workspaces,
+    managedMatrixAccount: () => ({ accountKey: friends.managedMatrixAccount() }),
+    openManagedMatrix: deviceId => friends.openManagedMatrix(deviceId),
     createAgentFromTemplate: input => messenger.createAgentFromTemplate(input),
     registerNativeSource: (source) => providerApprovals.register(source),
     syncNativeServices: (snapshot) => { const catalog = syncNativeServices(store, snapshot, notify); worker.kick(); return catalog; },

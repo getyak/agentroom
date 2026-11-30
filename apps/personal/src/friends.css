@@ -36,6 +36,22 @@
 .friends-message > span { white-space: pre-wrap; }
 .friends-message time { opacity: .7; font-size: .7rem; display: block; }
 .im-app .im-friends-dialog.modal { width: min(560px, calc(100vw - 26px)); }
+.im-app .im-dialog.im-friends-center.modal { width: min(560px, calc(100vw - 24px)); height: fit-content; max-height: calc(100dvh - 24px); overflow: hidden; }
+.im-app .im-dialog.im-friends-center .modal-inner { height: auto; max-height: calc(100dvh - 26px); overflow: hidden; }
+.im-app .im-dialog.im-friends-center .modal-header { padding: 12px clamp(16px, 4vw, 24px); }
+.im-friends-center .modal-inner > .friends-panel {
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  min-height: 0;
+  padding: 18px clamp(16px, 4vw, 24px) 20px;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.matrix-connection-settings { margin-block-start: 16px; }
+.matrix-friend-row .im-chat-row { flex: 1; min-width: 0; min-height: 52px; padding: 6px; margin: 0; }
+.matrix-friend-row > .friends-text { flex: none; padding: 8px; white-space: nowrap; }
+.matrix-friends-directory:empty { display: none; }
+.matrix-friends-directory .friends-options label > span { min-width: 0; overflow-wrap: anywhere; }
 @media (max-width: 390px) { .friends-page { padding: 14px 8px; } }
 .friends-panel select { width: 100%; min-width: 0; padding: 8px; color: inherit; font: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-options { display: grid; gap: 5px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--friends-border); border-radius: 8px; }

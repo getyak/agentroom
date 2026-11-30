@@ -10,8 +10,8 @@ import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
 import { wireAgentDirectory, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
-  MATRIX_IPC, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid, sameMatrixOwnAgentScope,
-  type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
+  MATRIX_IPC, isManagedMatrixAccountKey, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid, sameMatrixOwnAgentScope,
+  type ManagedMatrixAccount, type ManagedMatrixSession, type MatrixCryptoSession, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
 import { DesktopStorage } from "./storage";
@@ -21,6 +21,9 @@ const sessionFile = "matrix-session.bin";
 const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] });
 type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
 type KeyFileCommand = Extract<MatrixCommand, { action: "keys-import" | "keys-export" }>;
+type SavedMatrixSession = MatrixSessionRecord & { managedAccountKey?: string };
+type ManagedMatrixBridge = { account(): Promise<ManagedMatrixAccount>; open(deviceId: string): Promise<ManagedMatrixSession> };
+const signedOut = (): MatrixSnapshot => ({ state: "signed-out", rooms: [] });
 
 async function readEncryptedKeys(path: string): Promise<string> {
   try {
@@ -39,16 +42,27 @@ async function readEncryptedKeys(path: string): Promise<string> {
   }
 }
 
-function readSession(value: unknown): MatrixSessionRecord {
-  const stored = value as MatrixSessionRecord | undefined;
+function readCryptoSession(value: unknown): MatrixCryptoSession {
+  const stored = value as MatrixCryptoSession | undefined;
   if (!stored || typeof stored.deviceId !== "string" || !stored.deviceId ||
-      typeof stored.accessToken !== "string" || !stored.accessToken ||
       typeof stored.storagePassword !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(stored.storagePassword)) {
     throw new Error("无法恢复已保存的 Matrix 账号");
   }
   return {
     homeserver: readMatrixHome(stored.homeserver), userId: readMxid(stored.userId),
-    deviceId: stored.deviceId, accessToken: stored.accessToken, storagePassword: stored.storagePassword,
+    deviceId: stored.deviceId, storagePassword: stored.storagePassword,
+  };
+}
+
+function readSession(value: unknown): SavedMatrixSession {
+  const stored = value as SavedMatrixSession | undefined;
+  if (!stored || typeof stored.accessToken !== "string" || !stored.accessToken ||
+      (stored.managedAccountKey !== undefined && !isManagedMatrixAccountKey(stored.managedAccountKey))) {
+    throw new Error("无法恢复已保存的 Matrix 账号");
+  }
+  return {
+    ...readCryptoSession(stored), accessToken: stored.accessToken,
+    ...(stored.managedAccountKey && { managedAccountKey: stored.managedAccountKey }),
   };
 }
 
@@ -68,6 +82,10 @@ export class MatrixHost {
   private readonly pending = new Map<string, PendingRequest>();
   private operations = Promise.resolve();
   private activeOrigin?: string;
+  private persistedSession?: SavedMatrixSession;
+  private activeManagedKey?: string;
+  private managedEpoch = 0;
+  private managedAgentFence = Promise.resolve();
   private online = true;
   private agentAccount?: Pick<MatrixSessionRecord, "userId" | "deviceId">;
   private agentAuthority?: MatrixAgentAuthority;
@@ -90,10 +108,11 @@ export class MatrixHost {
   private ownReplyFailures = new Map<string, NonNullable<MatrixSnapshot["ownAgentFailures"]>>();
   private refreshAgain = false;
 
-  constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void,
+  constructor(private readonly userData: string, devUrl: string | undefined, private readonly onChanged: () => void,
     private readonly replaceAgentAuthority?: (proof: FederatedAuthoritySnapshot) => Promise<unknown>,
     private readonly admitAgentPacket?: (packet: AgentDeviceIncoming) => Promise<boolean>,
-    private readonly agentAction?: <C extends FederatedAgentCommand>(command: C) => Promise<FederatedReply[C["action"]]>) {
+    private readonly agentAction?: <C extends FederatedAgentCommand>(command: C) => Promise<FederatedReply[C["action"]]>,
+    private readonly managedMatrix?: ManagedMatrixBridge) {
     this.storage = new DesktopStorage(userData, sessionFile);
     this.sessionPath = join(userData, sessionFile);
     this.documentUrl = devUrl ? new URL("matrix/index.html", `${devUrl.replace(/\/+$/, "")}/`).href
@@ -266,8 +285,159 @@ export class MatrixHost {
     } finally { clearTimeout(timer); }
   }
 
-  private async launch() {
-    const saved = existsSync(this.sessionPath) ? readSession(this.storage.loadSession()) : undefined;
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.operations.then(operation);
+    this.operations = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private savedSession() {
+    if (!existsSync(this.sessionPath)) this.persistedSession = undefined;
+    else this.persistedSession ??= readSession(this.storage.loadSession());
+    return this.persistedSession;
+  }
+
+  private saveSession(saved: SavedMatrixSession) {
+    this.storage.saveSession(saved);
+    if (!existsSync(this.sessionPath)) throw new Error("无法保存 Matrix 账号");
+    this.persistedSession = saved;
+  }
+
+  private clearSession() {
+    this.storage.clearSession();
+    this.persistedSession = undefined;
+  }
+
+  private recoveryStorage(saved: SavedMatrixSession) {
+    const { managedAccountKey, homeserver, userId } = saved;
+    const binding = createHash("sha256").update(JSON.stringify([managedAccountKey, homeserver, userId])).digest("hex");
+    const file = `matrix-crypto-${binding}.bin`;
+    return { storage: new DesktopStorage(this.userData, file), path: join(this.userData, file), binding };
+  }
+
+  private recoveredCrypto(saved: SavedMatrixSession): MatrixCryptoSession | undefined {
+    const { storage, path, binding } = this.recoveryStorage(saved);
+    if (!existsSync(path)) return;
+    const record = storage.loadSession() as { binding?: unknown; crypto?: unknown } | null;
+    if (record?.binding !== binding) throw new Error("无法读取旧设备的房间密钥");
+    const crypto = readCryptoSession(record.crypto);
+    if (crypto.homeserver !== saved.homeserver || crypto.userId !== saved.userId) throw new Error("房间密钥与当前 Matrix 账号不匹配");
+    return crypto;
+  }
+
+  private keepCryptoSource(saved: SavedMatrixSession) {
+    const { storage, path, binding } = this.recoveryStorage(saved);
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
+    storage.saveSession({ binding, crypto: readCryptoSession(saved) });
+    if (!existsSync(path)) throw new Error("无法保留本机房间密钥");
+  }
+
+  private async managedAccount(epoch = this.managedEpoch) {
+    const reply = await this.managedMatrix?.account();
+    if (!reply || (reply.accountKey !== null && !isManagedMatrixAccountKey(reply.accountKey))) {
+      throw new Error("暂时无法核对 AgentRoom 账号，请稍后重试");
+    }
+    if (!this.online || epoch !== this.managedEpoch) throw new Error("AgentRoom 账号已变化，请重试");
+    return reply.accountKey;
+  }
+
+  private suspendManagedRuntime() {
+    if (!this.activeManagedKey) return false;
+    this.activeManagedKey = undefined;
+    this.activeOrigin = undefined;
+    this.managedEpoch++;
+    this.stopOwnAgentReplies();
+    for (const controller of this.directorySends) controller.abort();
+    this.sharedTransactions.clear();
+    this.managedAgentFence = this.endAgentAuthority();
+    this.window?.destroy();
+    this.onChanged();
+    return true;
+  }
+
+  private async revokeManagedDevice(saved: MatrixSessionRecord) {
+    try {
+      const reply = await net.fetch(`${saved.homeserver}/_matrix/client/v3/logout`, {
+        method: "POST", headers: { Authorization: `Bearer ${saved.accessToken}`, "Content-Type": "application/json" }, body: "{}",
+        credentials: "omit", redirect: "error", signal: AbortSignal.timeout(4_000), bypassCustomProtocolHandlers: true,
+      });
+      await reply.body?.cancel().catch(() => {});
+      return reply.ok || reply.status === 401;
+    } catch { return false; }
+  }
+
+  private async retireManagedSession(saved: SavedMatrixSession) {
+    this.suspendManagedRuntime();
+    let keysRetained = true;
+    try {
+      // An older build may have saved only the session. Keep an existing source if a transfer was interrupted.
+      if (!this.recoveredCrypto(saved)) this.keepCryptoSource(saved);
+    } catch { keysRetained = false; }
+    this.clearSession();
+    const [revoked] = await Promise.all([this.revokeManagedDevice(saved), this.managedAgentFence]);
+    return { revoked, keysRetained };
+  }
+
+  private async verifiedSession(saved: SavedMatrixSession | undefined) {
+    if (!saved?.managedAccountKey) return saved;
+    let current: string | null;
+    try { current = await this.managedAccount(); }
+    catch (error) { this.suspendManagedRuntime(); throw error; }
+    if (current === saved.managedAccountKey) return saved;
+    await this.retireManagedSession(saved);
+  }
+
+  friendsAccountChanged(): Promise<void> {
+    if (!this.suspendManagedRuntime()) this.managedEpoch++;
+    return this.serialize(async () => {
+      if (!this.online) return;
+      const saved = this.savedSession();
+      if (!saved?.managedAccountKey) return;
+      try { await this.verifiedSession(saved); }
+      finally { this.onChanged(); }
+    });
+  }
+
+  pauseManagedSession() {
+    this.suspendManagedRuntime();
+  }
+
+  private async validateActiveManagedAccount() {
+    const expected = this.activeManagedKey;
+    if (!expected) return;
+    let current: string | null;
+    try { current = await this.managedAccount(); }
+    catch (error) { this.suspendManagedRuntime(); throw error; }
+    if (current === expected) return;
+    void this.friendsAccountChanged().catch(() => {});
+    throw new Error("AgentRoom 账号已变化，请重试");
+  }
+
+  private async connectManaged(isTrustedParent?: () => boolean) {
+    if (!this.managedMatrix) throw new Error("托管 Matrix 暂时无法连接，请稍后重试");
+    if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
+    if (isTrustedParent && !isTrustedParent()) throw new Error("窗口已变化，请重新打开好友");
+    const epoch = this.managedEpoch;
+    const key = await this.managedAccount(epoch);
+    if (key === null) throw new Error("请先登录 AgentRoom 账号");
+    const deviceId = randomBytes(16).toString("hex").toUpperCase();
+    const minted = await this.managedMatrix.open(deviceId);
+    const saved = readSession({ ...minted, managedAccountKey: minted.accountKey, storagePassword: randomBytes(32).toString("base64url") });
+    try {
+      const current = await this.managedAccount(epoch);
+      if (minted.accountKey !== key || saved.deviceId !== deviceId || current !== key) {
+        throw new Error("AgentRoom 账号已变化，请重新连接");
+      }
+      if (isTrustedParent && !isTrustedParent()) throw new Error("窗口已变化，请重新打开好友");
+      this.saveSession(saved);
+    } catch (error) {
+      void this.revokeManagedDevice(saved);
+      throw error;
+    }
+    return saved;
+  }
+
+  private async launch(saved?: SavedMatrixSession) {
     const win = new BrowserWindow({
       show: false,
       webPreferences: {
@@ -277,6 +447,7 @@ export class MatrixHost {
       },
     });
     this.window = win;
+    this.activeManagedKey = saved?.managedAccountKey;
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", event => event.preventDefault());
     win.webContents.on("will-frame-navigate", event => { if (!event.isMainFrame) event.preventDefault(); });
@@ -284,6 +455,11 @@ export class MatrixHost {
     win.on("closed", () => {
       if (this.window === win) {
         this.window = undefined;
+        if (this.activeManagedKey) {
+          this.activeManagedKey = undefined;
+          this.activeOrigin = undefined;
+          this.managedEpoch++;
+        }
         this.stopOwnAgentReplies();
         this.authorityEpoch++;
         if (this.online && this.agentAccount) void this.pauseAgentAuthority().catch(() => {});
@@ -294,9 +470,15 @@ export class MatrixHost {
     });
     try {
       await win.loadURL(this.documentUrl);
+      if (!this.online || this.window !== win || win.isDestroyed()) throw new Error("Matrix 账号已关闭，请重试");
       if (saved) {
         this.activeOrigin = saved.homeserver;
-        await this.send({ action: "restore", session: saved });
+        const { managedAccountKey, ...session } = saved;
+        const previousCrypto = managedAccountKey ? this.recoveredCrypto(saved) : undefined;
+        await this.send({ action: "restore", session, ...(previousCrypto && previousCrypto.deviceId !== session.deviceId && { previousCrypto }) });
+        if (managedAccountKey) await this.validateActiveManagedAccount();
+        if (!this.online || this.window !== win || win.isDestroyed()) throw new Error("Matrix 账号已关闭，请重试");
+        if (managedAccountKey && previousCrypto?.deviceId !== session.deviceId) this.keepCryptoSource(saved);
         this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
         this.recheckAgentAuthority();
         this.queueOwnAgentReplies();
@@ -307,16 +489,20 @@ export class MatrixHost {
     }
   }
 
-  private async ensure() {
+  private async ensure(saved?: SavedMatrixSession) {
     if (this.initializing) return this.initializing;
     if (this.window && !this.window.isDestroyed()) return;
-    this.initializing = this.launch().finally(() => { this.initializing = undefined; });
+    this.initializing = this.launch(saved).finally(() => { this.initializing = undefined; });
     return this.initializing;
   }
 
   private async send(command: MatrixRuntimeCommand, signal?: AbortSignal): Promise<MatrixRuntimeResult> {
     const win = this.window;
     if (!win || win.isDestroyed()) throw new Error("Matrix 后台尚未就绪");
+    if (this.activeManagedKey) {
+      await this.validateActiveManagedAccount();
+      if (this.window !== win || win.isDestroyed()) throw new Error("Matrix 账号已变化，请重试");
+    }
     const id = randomUUID();
     signal?.throwIfAborted();
     let timeout: ReturnType<typeof setTimeout> | undefined;
@@ -669,7 +855,7 @@ export class MatrixHost {
     return { ...snapshot, notice: "已保存加密的房间密钥文件" };
   }
 
-  request(input: unknown, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+  request(input: unknown, parent?: BrowserWindow, isTrustedParent?: () => boolean): Promise<MatrixSnapshot> {
     let expectedAccount: string | undefined;
     if (input && typeof input === "object" && !Array.isArray(input) && "expectedAccount" in input) {
       const { expectedAccount: account, ...command } = input;
@@ -677,92 +863,119 @@ export class MatrixHost {
       input = command;
     }
     const command = readMatrixCommand(input);
-    const result = this.operations.then(async () => {
+    return this.serialize(async () => {
       if (!this.online) throw new Error("Matrix 后台正在关闭");
-      if (!this.window && !existsSync(this.sessionPath) && command.action === "status") {
-        return { state: "signed-out", rooms: [] } satisfies MatrixSnapshot;
-      }
-      if (command.action === "logout") {
-        let outcome: MatrixSnapshot;
-        this.signingOut = true;
-        this.stopOwnAgentReplies();
-        try {
-          await this.endAgentAuthority();
-          await this.ensure();
-          outcome = (await this.send(command)).snapshot;
-        } catch {
-          outcome = { state: "signed-out", rooms: [], notice: "已退出本机，服务器注销尚未确认" };
+      if (command.action === "logout") return this.logout();
+      let saved = await this.verifiedSession(this.savedSession());
+      const epoch = this.managedEpoch;
+      if (command.action === "connect-managed") {
+        if (saved && !saved.managedAccountKey) throw new Error("请先退出当前 Matrix 账号");
+        if (!saved) {
+          saved = await this.connectManaged(isTrustedParent);
+          this.window?.destroy();
         }
-        this.agentAccount = undefined;
-        this.storage.clearSession();
+      }
+      if (!this.window && !saved && command.action === "status") return signedOut();
+      if (saved?.managedAccountKey) {
+        await this.managedAgentFence;
+        if (!this.online || epoch !== this.managedEpoch) throw new Error("AgentRoom 账号已变化，请重试");
+      }
+      await this.ensure(saved);
+      const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent);
+      if (!saved?.managedAccountKey) return snapshot;
+      if (epoch !== this.managedEpoch || this.activeManagedKey !== saved.managedAccountKey) throw new Error("AgentRoom 账号已变化，请重试");
+      return snapshot.account ? { ...snapshot, account: { ...snapshot.account, managed: true } } : snapshot;
+    });
+  }
+
+  private async logout(): Promise<MatrixSnapshot> {
+    const notice = "已退出本机，服务器注销尚未确认";
+    this.signingOut = true;
+    this.stopOwnAgentReplies();
+    try {
+      let outcome: MatrixSnapshot;
+      try {
+        const saved = this.savedSession();
+        if (saved?.managedAccountKey) {
+          const { revoked, keysRetained } = await this.retireManagedSession(saved);
+          const messages = [!revoked && notice, !keysRetained && "无法保留本机房间密钥"].filter(Boolean);
+          return { ...signedOut(), ...(messages.length && { notice: messages.join("。") }) };
+        }
+        await this.endAgentAuthority();
+        await this.ensure(saved);
+        outcome = (await this.send({ action: "logout" })).snapshot;
+      } catch { outcome = { ...signedOut(), notice }; }
+      this.clearSession();
+      return outcome;
+    } finally {
+      this.agentAccount = undefined;
+      this.activeOrigin = undefined;
+      this.window?.destroy();
+      this.signingOut = false;
+    }
+  }
+
+  private async execute(command: Exclude<MatrixCommand, { action: "connect-managed" | "logout" }>, expectedAccount: string | undefined, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+    if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
+    if (command.action === "profile-agent-set") {
+      const { snapshot } = await this.send({ action: "status" });
+      if (!expectedAccount || snapshot.account?.mxid !== expectedAccount ||
+          this.agentAccount?.userId !== expectedAccount || !this.agentAction) {
+        throw new Error("当前 Matrix 账号已变化，请刷新后再试");
+      }
+      const result = await this.changeAgentVisibility(() => this.agentAction!({ action: "profile-visibility", ownerMxid: expectedAccount,
+        contactId: command.agentId, visible: command.visible }));
+      return { ...snapshot, profileAgents: result.cards };
+    }
+    if (command.action === "own-agent-ask") return this.askOwnAgent(command);
+    if (isMatrixAgentCommand(command)) return this.requestAgent(command);
+    if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
+    if (command.action === "group-agent-set" && command.enabled) {
+      const proof = this.agentAuthority;
+      if (!this.agentAction || !proof?.owner || proof.validUntil <= Date.now()) {
+        this.recheckAgentAuthority();
+        throw new Error("等待核对当前 Matrix 设备");
+      }
+      const candidates = await this.agentAction({ action: "candidates", owner: proof.owner });
+      if (proof !== this.agentAuthority || !candidates.some(agent => agent.agentId === command.agentId)) throw new Error("这个 Agent 当前不可分享");
+    }
+    if (command.action === "keys-import" || command.action === "keys-export") return this.transferKeys(command, parent);
+    if (command.action === "login" || command.action === "register") {
+      if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
+      if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
+      this.activeOrigin = command.homeserver;
+      try {
+        const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url") });
+        const saved = readSession(reply.session);
+        if (saved.managedAccountKey) throw new Error("无法保存 Matrix 账号");
+        this.saveSession(saved);
+        this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
+        this.recheckAgentAuthority();
+        this.queueOwnAgentReplies();
+        return reply.snapshot;
+      } catch (error) {
         this.activeOrigin = undefined;
         this.window?.destroy();
-        this.signingOut = false;
-        return outcome;
+        throw error;
       }
-      await this.ensure();
-      if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
-      if (command.action === "profile-agent-set") {
-        const { snapshot } = await this.send({ action: "status" });
-        if (!expectedAccount || snapshot.account?.mxid !== expectedAccount ||
-            this.agentAccount?.userId !== expectedAccount || !this.agentAction) {
-          throw new Error("当前 Matrix 账号已变化，请刷新后再试");
-        }
-        const result = await this.changeAgentVisibility(() => this.agentAction!({ action: "profile-visibility", ownerMxid: expectedAccount,
-          contactId: command.agentId, visible: command.visible }));
-        return { ...snapshot, profileAgents: result.cards };
-      }
-      if (command.action === "own-agent-ask") return this.askOwnAgent(command);
-      if (isMatrixAgentCommand(command)) return this.requestAgent(command);
-      if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
-      if (command.action === "group-agent-set" && command.enabled) {
-        const proof = this.agentAuthority;
-        if (!this.agentAction || !proof?.owner || proof.validUntil <= Date.now()) {
-          this.recheckAgentAuthority();
-          throw new Error("等待核对当前 Matrix 设备");
-        }
-        const candidates = await this.agentAction({ action: "candidates", owner: proof.owner });
-        if (proof !== this.agentAuthority || !candidates.some(agent => agent.agentId === command.agentId)) throw new Error("这个 Agent 当前不可分享");
-      }
-      if (command.action === "keys-import" || command.action === "keys-export") return this.transferKeys(command, parent);
-      if (command.action === "login" || command.action === "register") {
-        if (!safeStorage.isEncryptionAvailable()) throw new Error("系统凭据存储不可用");
-        if (existsSync(this.sessionPath)) throw new Error("请先退出当前 Matrix 账号");
-        this.activeOrigin = command.homeserver;
-        try {
-          const reply = await this.send({ ...command, storagePassword: randomBytes(32).toString("base64url") });
-          const saved = readSession(reply.session);
-          this.storage.saveSession(saved);
-          this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
-          this.recheckAgentAuthority();
-          this.queueOwnAgentReplies();
-          return reply.snapshot;
-        } catch (error) {
-          this.activeOrigin = undefined;
-          this.window?.destroy();
-          throw error;
-        }
-      }
-      const { snapshot } = await this.send(command);
-      if (command.action === "timeline") return { ...snapshot, ownAgentFailures: this.ownReplyFailures.get(command.roomId) ?? [] };
-      if (command.action !== "status") return snapshot;
-      const proof = this.agentAuthority, epoch = this.authorityEpoch;
-      const account = snapshot.account?.mxid;
-      const localProfile = account && this.agentAccount?.userId === account &&
-        await this.agentAction?.({ action: "profile-list", ownerMxid: account }).catch(() => undefined);
-      const profileAgents = localProfile && this.agentAccount?.userId === account ? localProfile.cards : undefined;
-      if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
-        return { ...snapshot, profileAgents, agentConversations: [], agentApprovals: [] };
-      }
-      const [agentConversations, agentApprovals] = await Promise.all([
-        this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []),
-        this.agentAction({ action: "approval-inbox", owner: proof.owner }).catch(() => []),
-      ]);
-      const current = epoch === this.authorityEpoch && proof.validUntil > Date.now();
-      return { ...snapshot, profileAgents, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [] };
-    });
-    this.operations = result.then(() => {}, () => {});
-    return result;
+    }
+    const { snapshot } = await this.send(command);
+    if (command.action === "timeline") return { ...snapshot, ownAgentFailures: this.ownReplyFailures.get(command.roomId) ?? [] };
+    if (command.action !== "status") return snapshot;
+    const proof = this.agentAuthority, epoch = this.authorityEpoch;
+    const account = snapshot.account?.mxid;
+    const localProfile = account && this.agentAccount?.userId === account &&
+      await this.agentAction?.({ action: "profile-list", ownerMxid: account }).catch(() => undefined);
+    const profileAgents = localProfile && this.agentAccount?.userId === account ? localProfile.cards : undefined;
+    if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
+      return { ...snapshot, profileAgents, agentConversations: [], agentApprovals: [] };
+    }
+    const [agentConversations, agentApprovals] = await Promise.all([
+      this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []),
+      this.agentAction({ action: "approval-inbox", owner: proof.owner }).catch(() => []),
+    ]);
+    const current = epoch === this.authorityEpoch && proof.validUntil > Date.now();
+    return { ...snapshot, profileAgents, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [] };
   }
 
   async startSaved() {
@@ -771,6 +984,7 @@ export class MatrixHost {
 
   stop() {
     this.online = false;
+    this.persistedSession = undefined;
     this.stopOwnAgentReplies();
     clearTimeout(this.proofTimer);
     clearInterval(this.proofInterval);

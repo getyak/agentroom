@@ -60,6 +60,19 @@ process.parentPort.on('message', async ({ data }) => {
     }
     return;
   }
+  if (data?.type === 'managed-matrix-command' && application && data.ownerId === ownerId && requestIdentifier(data.requestId) && !closing) {
+    const { requestId, deviceId } = data;
+    try {
+      const result = deviceId === undefined ? await application.managedMatrixAccount()
+        : typeof deviceId === 'string' && /^[A-F0-9]{32}$/.test(deviceId) ? await application.openManagedMatrix(deviceId) : undefined;
+      if (closing) return;
+      if (result) send({ type: 'managed-matrix-reply', requestId, result });
+      else send({ type: 'managed-matrix-reply', requestId, error: true });
+    } catch {
+      if (!closing) send({ type: 'managed-matrix-reply', requestId, error: true });
+    }
+    return;
+  }
   if (data?.type === 'artifact-preview-result' && application && !closing) {
     try { application.creation.runtime.recordPreviewCheck(data.workId, data.revisionId, data.checks); } catch { /* An old check cannot complete a changed work. */ }
     return;

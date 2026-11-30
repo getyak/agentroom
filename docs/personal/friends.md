@@ -8,7 +8,9 @@
 
 从「我 → 分享我的名片」或「联系人 → 好友」复制邀请链接。朋友打开后可在网页继续，或在 Mac 上打开 AgentRoom。页面也提供 Mac 下载和复制链接；安装后回到原链接打开 App。朋友登录后可提交申请。申请会显示「通过你的邀请链接」。一条链接可分享给多人，7 天内最多接收 20 份新申请。更换或撤销会使前一链接失效，已提交的申请保留。同一链接也可粘贴到好友的搜索框。Mac 深链接需要支持该功能的桌面版，且桌面设置的好友服务与分享链接的服务地址一致。已有群聊的免注册邀请继续在群设置中管理。
 
-桌面登录会话保存在本机加密 vault，浏览器使用同源凭据 Cookie。退出登录只撤销当前登录会话。同一个账号在不同设备上保有独立会话。本机资料与 Codex 登录属于各自的工作区和设备。好友服务存储名片、关系和明文消息。建立好友关系不会共享群、历史工作区、Agent 或工具权限。
+桌面登录会话保存在本机加密 vault，浏览器使用同源凭据 Cookie。退出登录撤销当前登录会话，桌面还会断开绑定的托管 Matrix 设备。同一个账号在不同设备上保有独立会话。本机资料与 Codex 登录属于各自的工作区和设备。好友服务存储名片、关系和明文消息。建立好友关系不会共享群、历史工作区、Agent 或工具权限。
+
+桌面「联系人 → 好友」也显示 [Matrix 加密好友与邀请](../matrix-events.md#个人模式的联邦会话)。同一输入接受旧好友码、原有邀请链接、完整 Matrix ID 和 Matrix 用户分享链接。启用托管后，两个已开通托管账号且没有旧关系记录的用户可通过好友码发起加密申请。原有好友、私聊、群聊、邀请和 Agent 共享继续在 Friends 服务中运行。网页版好友和旧邀请保留原有流程。
 
 ## 启动服务
 
@@ -26,6 +28,20 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务未配置邮件时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
 
 用相同的 `AGENTROOM_FRIENDS_URL` 启动桌面开发版、辅助 Web 服务，或在桌面构建时将其写入应用。好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向已预设这个好友服务的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases，并提示 Apple 芯片 Mac 的客户端需要配置本服务。未配置服务的工作区依旧可正常使用其他功能。本机开发可以在两边使用 `http://127.0.0.1:18753`。
+
+### 启用默认托管 Matrix
+
+在 Friends 服务端配置以下三项，并启用邮箱登录。使用为 AgentRoom 配置的 Synapse homeserver。桌面通过自己的 Friends 会话取得普通 Matrix 设备凭据。
+
+| Friends 服务配置 | 值 |
+| --- | --- |
+| `AGENTROOM_MANAGED_MATRIX_URL` | 桌面和 Friends 服务都可访问的 Synapse HTTPS 源站地址 |
+| `AGENTROOM_MANAGED_MATRIX_SERVER_NAME` | Synapse 的 `server_name`，决定用户 Matrix ID 的域名 |
+| `AGENTROOM_MANAGED_MATRIX_JWT_SECRET` | 与 Synapse `jwt_config.secret` 相同的独立随机密钥，仅配置在两台服务端 |
+
+Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentroom-friends` 和 `audiences: [agentroom-matrix]`，用户标识取默认的 `sub`。登录断言由 Friends 一次签发，60 秒后过期。部署升级和备份应保留 Friends SQLite 的 `browser_key` 及 Synapse 的 `server_name`，两者关系到已有账号的稳定标识。检查 Synapse 的登录速率配置是否适合从 Friends 服务统一发起登录。[Synapse JWT 登录](https://element-hq.github.io/synapse/latest/jwt.html)
+
+托管网络接口为 `POST /api/friends/matrix-session`，接收 `{deviceId}` 和当前桌面 Friends 账号的 Bearer。个人桌面通过私有 utility 消息接收结果并存入系统加密存储。浏览器及普通 Friends IPC 无权取得 Matrix 设备凭据。
 
 ## 接口
 

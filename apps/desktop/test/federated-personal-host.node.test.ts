@@ -12,7 +12,7 @@ const receipt: FederatedReceipt = { transactionId: "a".repeat(64), owner, ownerM
   recipientIdentityKey: "verified-peer", roomId: "!channel:beta.test", channelRoomId: "!channel:beta.test", channelGeneration: "accepted-1",
   membershipGeneration: "member-1", publicationVersion: 1, event: { version: 1, requestId: "remote-request", publicationId: "pub-1", requestVersion: 8, state: "succeeded", result: "reply" } };
 
-type Frame = { type: string; ownerId?: string; requestId?: string; dataDir?: string; ack?: unknown; command?: unknown };
+type Frame = { type: string; ownerId?: string; requestId?: string; dataDir?: string; ack?: unknown; command?: unknown; deviceId?: string };
 class OwnedUtility extends EventEmitter {
   pid = 999;
   ownerId?: string;
@@ -66,6 +66,21 @@ it("resolves a federated command only for the active utility owner and exact req
   child.emit("message", { type: "federated-agent-reply", ownerId: child.ownerId, requestId: randomUUID(), result: ["forged"] });
   child.emit("message", { type: "federated-agent-reply", ownerId: child.ownerId, requestId: request.requestId, result: [] });
   await expect(response).resolves.toEqual([]);
+});
+
+it("resolves managed Matrix credentials only for the active utility owner and exact request", async () => {
+  const { host, child } = await fixture();
+  const deviceId = "A".repeat(32);
+  const outbound = frame(child, "managed-matrix-command");
+  const response = host.managedMatrix(deviceId);
+  const request = await outbound;
+  expect(request).toMatchObject({ ownerId: child.ownerId, deviceId });
+  const result = { accountKey: "a".repeat(64), homeserver: "https://matrix.fixture.test", userId: "@owner:fixture.test", deviceId, accessToken: "fixture-secret" };
+  const matching = { type: "managed-matrix-reply", ownerId: child.ownerId, requestId: request.requestId };
+  child.emit("message", { ...matching, ownerId: randomUUID(), result: { ...result, accessToken: "wrong-owner" } });
+  child.emit("message", { ...matching, requestId: randomUUID(), result: { ...result, accessToken: "wrong-request" } });
+  child.emit("message", { ...matching, result });
+  await expect(response).resolves.toEqual(result);
 });
 
 it("acks only a confirmed transaction and never forwards a receipt for another owner", async () => {

@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
@@ -7,13 +7,15 @@ import { MatrixHost } from "../src/main/matrix-host";
 import { MATRIX_IPC, type MatrixRuntimeCommand, type MatrixRuntimeResult } from "../src/shared/federated-matrix";
 import type { FederatedAuthoritySnapshot } from "../src/shared/matrix-agent-authority";
 
-const electron = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: null as EventEmitter | null }));
+const electron = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: null as EventEmitter | null, fetch: vi.fn(), restoreFailure: undefined as string | undefined }));
 vi.mock("electron", () => {
   const ipcMain = new EventEmitter();
   electron.ipc = ipcMain;
   return {
-    ipcMain, net: {}, BrowserWindow: class { constructor() { return new FakeWindow(); } },
-    safeStorage: { isEncryptionAvailable: () => true, encryptString: () => Buffer.from("fixture") },
+    ipcMain, net: { fetch: electron.fetch }, BrowserWindow: class { constructor() { return new FakeWindow(); } },
+    safeStorage: { isEncryptionAvailable: () => true,
+      encryptString: (value: string) => Buffer.from(Buffer.from(value).toString("base64")),
+      decryptString: (value: Buffer) => Buffer.from(value.toString(), "base64").toString() },
     session: { fromPartition: () => ({ setPermissionRequestHandler() {}, setPermissionCheckHandler() {},
       protocol: { handle() {} }, webRequest: { onBeforeRequest() {}, onHeadersReceived() {} } }) },
   };
@@ -25,6 +27,7 @@ const owner = { ownerMxid: "@owner:fixture.test", sourceDeviceId: "DEVICE", sour
 
 class FakeWindow extends EventEmitter {
   destroyed = false;
+  account?: { mxid: string; homeserver: string };
   commands: Array<{ id: string; action: MatrixRuntimeCommand["action"]; command: MatrixRuntimeCommand }> = [];
   cancellations: string[] = [];
   readonly webContents = Object.assign(new EventEmitter(), {
@@ -34,6 +37,17 @@ class FakeWindow extends EventEmitter {
       this.commands.push({ id, action: command.action, command });
       if (command.action === "register") this.result(id, { snapshot: signedIn, session: { homeserver: command.homeserver,
         userId: owner.ownerMxid, deviceId: owner.sourceDeviceId, accessToken: "fixture", storagePassword: command.storagePassword } });
+      else if (command.action === "restore") {
+        if (electron.restoreFailure) {
+          this.result(id, { error: electron.restoreFailure });
+          return;
+        }
+        const { homeserver, userId } = command.session;
+        this.account = { mxid: userId, homeserver };
+        this.result(id, { snapshot: { ...signedIn, account: this.account } });
+      } else if (command.action === "status") {
+        this.result(id, { snapshot: this.account ? { ...signedIn, account: this.account } : signedOut });
+      }
       else if (command.action === "logout") this.result(id, { snapshot: signedOut });
     },
   });
@@ -52,7 +66,177 @@ const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   electron.windows.length = 0;
+  electron.fetch.mockReset();
+  electron.restoreFailure = undefined;
   vi.useRealTimers();
+});
+
+function managedCredentials(accountKey: string, deviceId: string) {
+  return { accountKey, homeserver: "https://matrix.fixture.test", userId: "@managed:fixture.test", deviceId, accessToken: "fixture-secret" };
+}
+
+async function managedFixture() {
+  let key: string | null = "a".repeat(64);
+  const account = vi.fn(async () => ({ accountKey: key }));
+  const open = vi.fn(async (deviceId: string) => managedCredentials(key!, deviceId));
+  electron.fetch.mockResolvedValue(new Response("{}"));
+  const directory = await mkdtemp(join(tmpdir(), "agentroom-matrix-managed-host-"));
+  const create = () => {
+    const host = new MatrixHost(directory, undefined, () => {}, undefined, undefined, undefined, { account, open });
+    cleanups.push(async () => { host.stop(); await rm(directory, { recursive: true, force: true }); });
+    return host;
+  };
+  return { host: create(), create, account, open, change: (value: string | null) => { key = value; }, directory, sessionPath: join(directory, "matrix-session.bin") };
+}
+
+function lastRestore() {
+  return electron.windows.at(-1)?.commands.find(call => call.command.action === "restore")?.command as Extract<MatrixRuntimeCommand, { action: "restore" }>;
+}
+
+it("preserves a custom Matrix session when a managed connection is requested", async () => {
+  const { host, account, open } = await managedFixture();
+  await host.request({ action: "register", homeserver: "https://fixture.test", username: "owner", password: "synthetic" });
+  await expect(host.request({ action: "connect-managed" })).rejects.toThrow("请先退出当前 Matrix 账号");
+  await host.friendsAccountChanged();
+  expect(account).not.toHaveBeenCalled();
+  expect(open).not.toHaveBeenCalled();
+  expect(electron.windows[0]?.destroyed).toBe(false);
+});
+
+it("restores a managed device after restarting without returning its credential to the caller", async () => {
+  const { host, create, open } = await managedFixture();
+  expect(() => host.request({ action: "connect-managed", accessToken: "caller-provided" })).toThrow("无效的 Matrix 操作字段");
+  const connected = await host.request({ action: "connect-managed" });
+  const deviceId = open.mock.calls[0]?.[0];
+  expect(deviceId).toMatch(/^[A-Z0-9_]{20,64}$/);
+  expect(connected.account).toEqual({ mxid: "@managed:fixture.test", homeserver: "https://matrix.fixture.test", managed: true });
+  expect(JSON.stringify(connected)).not.toContain("fixture-secret");
+  const restore = electron.windows[0]?.commands.find(call => call.action === "restore")?.command;
+  host.stop();
+  const restarted = create();
+  const restored = await restarted.request({ action: "status" });
+  expect(restored.account).toEqual(connected.account);
+  expect(electron.windows[1]?.commands.find(call => call.action === "restore")?.command).toEqual(restore);
+  expect(open).toHaveBeenCalledExactlyOnceWith(deviceId);
+});
+
+it("disconnects a signed-out managed account and revokes its saved device without restoring it again", async () => {
+  const { host, open, change, sessionPath } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const previous = electron.windows[0]!;
+  change(null);
+  const reconcile = host.friendsAccountChanged();
+  expect(previous.destroyed).toBe(true);
+  await reconcile;
+  await expect(stat(sessionPath)).rejects.toMatchObject({ code: "ENOENT" });
+  await expect(host.request({ action: "status" })).resolves.toEqual(signedOut);
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(electron.windows).toEqual([previous]);
+  expect(electron.fetch).toHaveBeenCalledWith("https://matrix.fixture.test/_matrix/client/v3/logout", expect.objectContaining({ method: "POST", redirect: "error", headers: expect.objectContaining({ Authorization: "Bearer fixture-secret" }) }));
+});
+
+it("recovers historical room keys for the same managed identity after logout and an app restart", async () => {
+  const { host, create, open, change, directory, sessionPath } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const previous = lastRestore().session;
+  change(null);
+  await host.friendsAccountChanged();
+  await expect(stat(sessionPath)).rejects.toMatchObject({ code: "ENOENT" });
+  for (const name of await readdir(directory)) {
+    const data = await readFile(join(directory, name), "utf8");
+    expect(Buffer.from(data, "base64").toString()).not.toContain("fixture-secret");
+  }
+  host.stop();
+  const restarted = create();
+  change("a".repeat(64));
+  open.mockImplementationOnce(async deviceId => ({ ...managedCredentials("a".repeat(64), deviceId), accessToken: "replacement-token" }));
+  const snapshot = await restarted.request({ action: "connect-managed" });
+  expect(lastRestore().session.deviceId).not.toBe(previous.deviceId);
+  expect(lastRestore().previousCrypto).toEqual({ homeserver: previous.homeserver, userId: previous.userId,
+    deviceId: previous.deviceId, storagePassword: previous.storagePassword });
+  expect(JSON.stringify(snapshot)).not.toContain("replacement-token");
+  await restarted.request({ action: "logout" });
+  expect(electron.fetch).toHaveBeenLastCalledWith("https://matrix.fixture.test/_matrix/client/v3/logout", expect.objectContaining({ headers: expect.objectContaining({ Authorization: "Bearer replacement-token" }) }));
+});
+
+it("retries an interrupted key transfer from the original device without minting again", async () => {
+  const { host, open } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const predecessor = lastRestore().session.deviceId;
+  await host.request({ action: "logout" });
+  electron.restoreFailure = "key transfer interrupted";
+  await expect(host.request({ action: "connect-managed" })).rejects.toThrow("key transfer interrupted");
+  const interrupted = lastRestore();
+  expect(interrupted.previousCrypto?.deviceId).toBe(predecessor);
+  electron.restoreFailure = undefined;
+  await expect(host.request({ action: "status" })).resolves.toMatchObject({ account: { managed: true } });
+  expect(lastRestore()).toEqual(interrupted);
+  expect(open).toHaveBeenCalledTimes(2);
+});
+
+it("keeps historical room keys isolated across AgentRoom accounts and Matrix homes", async () => {
+  const { host, open, change } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const original = lastRestore().session;
+  change("b".repeat(64));
+  await host.friendsAccountChanged();
+  await host.request({ action: "connect-managed" });
+  expect(lastRestore().previousCrypto).toBeUndefined();
+  expect(lastRestore().session.deviceId).not.toBe(original.deviceId);
+  change("a".repeat(64));
+  await host.friendsAccountChanged();
+  open.mockImplementationOnce(async deviceId => ({ ...managedCredentials("a".repeat(64), deviceId), homeserver: "https://other.fixture.test" }));
+  await host.request({ action: "connect-managed" });
+  expect(lastRestore().previousCrypto).toBeUndefined();
+  await host.request({ action: "logout" });
+  await host.request({ action: "connect-managed" });
+  expect(lastRestore().previousCrypto?.deviceId).toBe(original.deviceId);
+});
+
+it("keeps the managed device credential during temporary loss of the owner utility", async () => {
+  const { host, account, open, sessionPath } = await managedFixture();
+  const connected = await host.request({ action: "connect-managed" });
+  account.mockRejectedValueOnce(new Error("utility stopped"));
+  await expect(host.request({ action: "status" })).rejects.toThrow();
+  expect(electron.windows[0]?.destroyed).toBe(true);
+  expect((await stat(sessionPath)).isFile()).toBe(true);
+  await expect(host.request({ action: "status" })).resolves.toMatchObject({ account: connected.account });
+  expect(open).toHaveBeenCalledTimes(1);
+  expect(electron.fetch).not.toHaveBeenCalled();
+});
+
+it("revokes a stale mint if the AgentRoom account switches while the request is in flight", async () => {
+  const { host, open, change, sessionPath } = await managedFixture();
+  let started!: (deviceId: string) => void;
+  let finish!: (value: ReturnType<typeof managedCredentials>) => void;
+  const minting = new Promise<string>(resolve => { started = resolve; });
+  const stale = new Promise<ReturnType<typeof managedCredentials>>(resolve => { finish = resolve; });
+  open.mockImplementationOnce(deviceId => { started(deviceId); return stale; });
+  const rejected = expect(host.request({ action: "connect-managed" })).rejects.toThrow("AgentRoom 账号已变化");
+  const oldDevice = await minting;
+  change("b".repeat(64));
+  const changed = host.friendsAccountChanged();
+  finish(managedCredentials("a".repeat(64), oldDevice));
+  await rejected;
+  await changed;
+  await expect(stat(sessionPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(electron.windows).toHaveLength(0);
+  expect(electron.fetch).toHaveBeenCalledOnce();
+  await expect(host.request({ action: "connect-managed" })).resolves.toMatchObject({ account: { managed: true } });
+  expect(open.mock.calls[1]?.[0]).not.toBe(oldDevice);
+});
+
+it("revokes the mint if the personal renderer loses authorization while connecting", async () => {
+  const { host, open, sessionPath } = await managedFixture();
+  let trusted = true;
+  open.mockImplementationOnce(async deviceId => {
+    trusted = false;
+    return managedCredentials("a".repeat(64), deviceId);
+  });
+  await expect(host.request({ action: "connect-managed" }, undefined, () => trusted)).rejects.toThrow("窗口已变化");
+  await expect(stat(sessionPath)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(electron.windows).toHaveLength(0);
+  expect(electron.fetch).toHaveBeenCalledOnce();
 });
 
 async function fixture(replaceAgentAuthority: (proof: FederatedAuthoritySnapshot) => Promise<unknown>, agentAction?: ConstructorParameters<typeof MatrixHost>[5]) {

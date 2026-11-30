@@ -17,13 +17,21 @@ export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
 
 export function useMatrix(bridge?: PersonalDesktopBridge) {
   const [snapshot, setSnapshot] = useState<MatrixSnapshot>();
+  const latest = useRef<MatrixSnapshot | undefined>(undefined);
+  const identityEpoch = useRef(0);
   const [agentInbox, setAgentInbox] = useState<{ mxid: string; rows: FederatedAgentConversation[] }>();
   const [agentApprovals, setAgentApprovals] = useState<{ mxid: string; rows: FederatedApproval[] }>();
   const [agentProfile, setAgentProfile] = useState<{ mxid: string; rows: NonNullable<MatrixSnapshot["profileAgents"]> }>();
+  const publish = useCallback((next: MatrixSnapshot) => {
+    latest.current = next;
+    setSnapshot(next);
+  }, []);
   const act = useCallback(async (command: MatrixCommand) => {
     if (!bridge?.matrix) throw new Error("此设备没有 Matrix 连接");
+    const epoch = identityEpoch.current;
     const result = await bridge.matrix(command);
-    setSnapshot(result);
+    if (epoch !== identityEpoch.current) throw new Error("AgentRoom 账号已变化，请重试");
+    publish(result);
     if (!result.account) setAgentApprovals(undefined);
     else if (result.agentApprovals) setAgentApprovals({ mxid: result.account.mxid, rows: result.agentApprovals });
     if (!result.account) setAgentInbox(undefined);
@@ -32,28 +40,76 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
     else if (result.profileAgents) setAgentProfile({ mxid: result.account.mxid, rows: result.profileAgents });
     else if (command.action === "status" && result.state === "ready") setAgentProfile(undefined);
     return result;
-  }, [bridge]);
+  }, [bridge, publish]);
   const signedIn = Boolean(snapshot?.account);
   useEffect(() => {
     if (!bridge?.matrix) return;
     let inFlight = false;
+    let queued = false;
+    let disposed = false;
+    const reconnecting: MatrixSnapshot = { state: "offline", rooms: [], notice: "正在重连 Matrix" };
+    const forgetManaged = () => {
+      identityEpoch.current++;
+      publish(reconnecting);
+      setAgentApprovals(undefined);
+      setAgentInbox(undefined);
+      setAgentProfile(undefined);
+    };
     const refresh = async () => {
-      if (inFlight) return;
+      if (inFlight) { queued = true; return; }
       inFlight = true;
+      const epoch = identityEpoch.current;
       try { await act({ action: "status" }); }
-      catch { setSnapshot(current => ({ ...current, state: "offline", rooms: current?.rooms ?? [], notice: "正在重连 Matrix" })); }
-      finally { inFlight = false; }
+      catch {
+        if (!disposed && epoch === identityEpoch.current) {
+          if (latest.current?.account?.managed) forgetManaged();
+          else publish({ ...latest.current, ...reconnecting, rooms: latest.current?.rooms ?? [] });
+        }
+      } finally {
+        inFlight = false;
+        if (queued && !disposed) { queued = false; void refresh(); }
+      }
     };
     const update = () => void refresh();
     if (!signedIn) update();
     const unsubscribe = bridge.onMatrixChanged?.(update);
+    const unsubscribeFriends = bridge.onChanged(change => {
+      const account = latest.current?.account;
+      if (!change?.friendsAccountChanged || account && !account.managed) return;
+      forgetManaged();
+      update();
+    });
     const timer = signedIn ? window.setInterval(() => { if (!document.hidden) update(); }, 10000) : undefined;
-    return () => { unsubscribe?.(); window.clearInterval(timer); };
-  }, [act, bridge, signedIn]);
+    return () => { disposed = true; unsubscribe?.(); unsubscribeFriends?.(); window.clearInterval(timer); };
+  }, [act, bridge, publish, signedIn]);
   return { enabled: Boolean(bridge?.matrix), snapshot, act,
     profileAgents: agentProfile && agentProfile.mxid === snapshot?.account?.mxid ? agentProfile.rows : undefined,
     agentApprovals: agentApprovals && agentApprovals.mxid === snapshot?.account?.mxid ? agentApprovals.rows : [],
     agentConversations: agentInbox && agentInbox.mxid === snapshot?.account?.mxid ? agentInbox.rows : [] };
+}
+
+export function useManagedMatrix(act: MatrixAction, profileCode: string | undefined, autoConnect: boolean) {
+  const attempted = useRef<string | undefined>(undefined);
+  const connecting = useRef<Promise<void> | undefined>(undefined);
+  const [progress, setProgress] = useState<"idle" | "connecting" | "failed">("idle");
+  const connect = useCallback(() => {
+    if (connecting.current) return connecting.current;
+    setProgress("connecting");
+    const request = act({ action: "connect-managed" }).then(() => setProgress("idle"), failure => {
+      setProgress("failed");
+      throw failure;
+    }).finally(() => { connecting.current = undefined; });
+    connecting.current = request;
+    return request;
+  }, [act]);
+  const pauseAutoConnect = () => { attempted.current = profileCode; };
+  useEffect(() => {
+    if (!profileCode) { attempted.current = undefined; return; }
+    if (!autoConnect || progress === "connecting" || attempted.current === profileCode) return;
+    attempted.current = profileCode;
+    void connect().catch(() => { /* The Friends panel offers a retry. */ });
+  }, [autoConnect, connect, profileCode, progress]);
+  return { connect, progress, pauseAutoConnect };
 }
 
 function matrixNickname(name?: string, mxid?: string) {
@@ -204,14 +260,62 @@ export function MatrixInvitationCard({ room, contacts, pending, respond, showIde
   </div>;
 }
 
-export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
-  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[]; bridge?: PersonalDesktopBridge;
+export function MatrixConnectionSettings({ snapshot, act, managedAvailable, connectManaged }: {
+  snapshot?: MatrixSnapshot; act: MatrixAction; managedAvailable: boolean; connectManaged: () => Promise<void>;
 }) {
   const [homeserver, setHomeserver] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [friend, setFriend] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function run(work: () => Promise<unknown>) {
+    if (pending) return;
+    setPending(true);
+    setError("");
+    try { await work(); setPassword(""); }
+    catch (failure) { setError(displayError(failure)); }
+    finally { setPending(false); }
+  }
+
+  return <div className="friends-panel matrix-connection-settings">
+    {snapshot?.account && <MatrixKeyFiles key={snapshot.account.mxid} act={act} disabled={pending} />}
+    <details className="friends-card">
+      <summary data-testid="matrix-advanced">高级 · Matrix 服务器</summary>
+      {snapshot?.account ? <div className="friends-field" data-testid="matrix-connection">
+        <strong>{snapshot.account.managed ? "AgentRoom 托管服务器" : "已连接的 Matrix 服务器"}</strong>
+        <small>{snapshot.account.mxid}</small>
+        <small>{snapshot.account.homeserver}</small>
+        <div className="friends-actions">
+          <button type="button" className="friends-button" data-testid="matrix-logout" disabled={pending}
+            onClick={() => void run(() => act({ action: "logout" }))}>退出 Matrix 账号</button>
+        </div>
+      </div> : <form className="friends-field" data-testid="matrix-login" onSubmit={event => {
+        event.preventDefault();
+        void run(() => act({ action: registering ? "register" : "login", homeserver, username, password }));
+      }}>
+        <label className="friends-field">Matrix 服务器<input type="url" data-testid="matrix-homeserver" required value={homeserver} onChange={event => setHomeserver(event.target.value)} placeholder="https://matrix.example.org" /></label>
+        <label className="friends-field">{registering ? "用户名" : "账号"}<input data-testid="matrix-username" autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
+        <label className="friends-field">密码<input type="password" data-testid="matrix-password" autoComplete={registering ? "new-password" : "current-password"} required value={password} onChange={event => setPassword(event.target.value)} /></label>
+        <div className="friends-actions">
+          <button type="submit" className="friends-button primary" data-testid="matrix-login-submit" disabled={pending}>{registering ? "注册" : "连接已有服务器"}</button>
+          <button type="button" className="friends-text" data-testid="matrix-register-toggle" disabled={pending}
+            onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>{registering ? "已有账号" : "创建账号"}</button>
+          {managedAvailable && <button type="button" className="friends-text" data-testid="matrix-use-managed" disabled={pending}
+            onClick={() => void run(connectManaged)}>使用 AgentRoom 托管服务器</button>}
+          {snapshot?.state === "offline" && <button type="button" className="friends-text" data-testid="matrix-forget-session" disabled={pending}
+            onClick={() => void run(() => act({ action: "logout" }))}>退出本机账号</button>}
+        </div>
+      </form>}
+      {error && <p className="friends-error" role="alert">{error}</p>}
+      {snapshot?.notice && <p className="friends-notice" role="status">{snapshot.notice}</p>}
+    </details>
+  </div>;
+}
+
+export function MatrixFriends({ snapshot, act, open, localContacts, bridge }: {
+  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[]; bridge?: PersonalDesktopBridge;
+}) {
   const [title, setTitle] = useState("");
   const [members, setMembers] = useState<string[]>([]);
   const [pending, setPending] = useState(false);
@@ -238,33 +342,9 @@ export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
     finally { setPending(false); }
   }
 
-  if (!snapshot?.account) return <form className="friends-panel" data-testid="matrix-login" onSubmit={event => {
-    event.preventDefault();
-    void run({ action: registering ? "register" : "login", homeserver, username, password }, () => setPassword(""));
-  }}>
-    <label className="friends-field">Matrix 服务器<input type="url" data-testid="matrix-homeserver" required value={homeserver} onChange={event => setHomeserver(event.target.value)} placeholder="https://matrix.example.org" /></label>
-    <label className="friends-field">{registering ? "用户名" : "账号"}<input data-testid="matrix-username" autoComplete="username" required value={username} onChange={event => setUsername(event.target.value)} /></label>
-    <label className="friends-field">密码<input type="password" data-testid="matrix-password" autoComplete={registering ? "new-password" : "current-password"} required value={password} onChange={event => setPassword(event.target.value)} /></label>
+  if (!snapshot?.account) return null;
+  return <div className="friends-panel matrix-friends-directory" data-testid="matrix-account">
     {error && <p className="friends-error" role="alert">{error}</p>}
-    {snapshot?.notice && <p className="friends-notice" role="status">{snapshot.notice}</p>}
-    <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-login-submit" disabled={pending}>{registering ? "注册" : "连接 Matrix"}</button>
-      <button type="button" className="friends-text" data-testid="matrix-register-toggle" disabled={pending}
-        onClick={() => { setRegistering(!registering); setPassword(""); setError(""); }}>{registering ? "已有账号" : "创建账号"}</button>
-      {snapshot?.state === "offline" && <button type="button" className="friends-text" data-testid="matrix-forget-session" disabled={pending} onClick={() => void run({ action: "logout" })}>退出本机账号</button>}
-    </div>
-  </form>;
-
-  return <div className="friends-panel" data-testid="matrix-account">
-    <div className="friends-row">
-      <span><strong>{snapshot.account.mxid}</strong><small>{snapshot.state === "ready" ? "已连接" : snapshot.state === "offline" ? "正在重连" : "正在同步"}</small></span>
-      <button className="friends-button" type="button" data-testid="matrix-logout" disabled={pending} onClick={() => void run({ action: "logout" })}>退出</button>
-    </div>
-    <MatrixKeyFiles key={snapshot.account.mxid} act={act} disabled={pending} />
-    {error && <p className="friends-error" role="alert">{error}</p>}
-    <form className="friends-field" onSubmit={event => { event.preventDefault(); void run({ action: "friend-request", mxid: friend }, () => setFriend("")); }}>
-      <label className="friends-field">添加好友<input value={friend} onChange={event => setFriend(event.target.value)} placeholder="@朋友:服务器" data-testid="matrix-friend-input" required /></label>
-      <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-friend-send" disabled={pending}>发送好友申请</button></div>
-    </form>
     {invitations.length > 0 && <section className="friends-list" data-testid="matrix-invitations"><h3>收到的申请</h3>
       {invitations.map(room => <MatrixInvitationCard key={room.id} room={room} contacts={localContacts} pending={pending} respond={command => {
         if (command.action === "accept") setOpeningInvitation(room.id);
@@ -280,10 +360,10 @@ export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
         onClick={() => void run({ action: "friend-remove", roomId: room.id })}>重试退出</button>
     </div>)}</section>}
     {friends.length > 0 && <>
-      <section className="friends-list"><h3>好友</h3>{friends.map(room => {
+      <section className="friends-list"><h3>加密好友</h3>{friends.map(room => {
         const otherChats = rooms.filter(item => item.primaryContactRoomId === room.id && (item.accepted || item.contactHistoryAvailable) && item.membership === "join");
         return <div key={room.id}>
-          <div className="friends-row">
+          <div className="friends-row matrix-friend-row">
             <MatrixRoomRow room={room} onOpen={() => open(room.id)} />
             <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
               onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
@@ -296,13 +376,13 @@ export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
           </details>}
         </div>;
       })}</section>
-      <details className="friends-card"><summary>建立群聊</summary><form className="friends-field" onSubmit={event => {
+      <details className="friends-card"><summary data-testid="matrix-group-open">建立加密群聊</summary><form className="friends-field" onSubmit={event => {
         event.preventDefault(); void run({ action: "group-create", title, members }, receipt => { if (receipt.activeRoomId) open(receipt.activeRoomId); });
       }}><label className="friends-field">群名称<input data-testid="matrix-group-title" required value={title} onChange={event => setTitle(event.target.value)} /></label>
         <fieldset className="friends-options"><legend>邀请好友</legend>{friends.map(room => <label key={room.id}>
           <input type="checkbox" data-testid="matrix-group-member" checked={members.includes(room.peerMxid!)}
             onChange={event => setMembers(old => event.target.checked ? [...old, room.peerMxid!] : old.filter(member => member !== room.peerMxid))} />
-          {room.title}
+          <span>{matrixRoomName(room)}</span>
         </label>)}</fieldset>
         <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-group-create" disabled={pending || !members.length}>建立加密群聊</button></div>
       </form></details>

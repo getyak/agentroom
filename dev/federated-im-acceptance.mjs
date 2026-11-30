@@ -33,7 +33,8 @@ async function port() {
 }
 
 async function waitForServer(endpoint, process) {
-  for (let retry = 0; retry < 80; retry++) {
+  const deadline = performance.now() + 60_000;
+  while (performance.now() < deadline) {
     assert.equal(process.exitCode, null, 'Synapse exited before serving requests');
     try {
       const response = await fetch(`${endpoint}/_matrix/client/versions`, { signal: AbortSignal.timeout(750) });
@@ -44,7 +45,12 @@ async function waitForServer(endpoint, process) {
   throw new Error('Synapse did not become ready');
 }
 
-async function homeserver(label) {
+async function stopServer(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise(accept => { child.once('exit', accept); child.kill('SIGTERM'); });
+}
+
+async function homeserver(label, managedSecret) {
   const dir = join(artifact, label);
   mkdirSync(dir, { mode: 0o700 });
   const clientPort = await port(), federationPort = await port();
@@ -61,6 +67,8 @@ async function homeserver(label) {
     suppress_key_server_warning: true, trusted_key_servers: [],
     enable_registration: true, enable_registration_without_verification: true,
     federation_verify_certificates: false, ip_range_blacklist: [],
+    ...(managedSecret && { jwt_config: { enabled: true, algorithm: 'HS256', secret: managedSecret,
+      issuer: 'agentroom-friends', audiences: ['agentroom-matrix'] } }),
     database: { name: 'sqlite3', args: { database: join(dir, 'synapse.sqlite') } },
     listeners: [
       { type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false, resources: [{ names: ['client'] }] },
@@ -75,15 +83,16 @@ async function homeserver(label) {
   closeSync(logs);
   children.push(child);
   await waitForServer(endpoint, child);
-  return { endpoint, account: username => ({ endpoint, username, password: randomBytes(24).toString('base64url'), mxid: `@${username}:${serverName}` }) };
+  return { endpoint, serverName, stop: () => stopServer(child),
+    account: username => ({ endpoint, username, password: randomBytes(24).toString('base64url'), mxid: `@${username}:${serverName}` }) };
 }
 
-async function desktop(label, callback, evaluationId = '') {
+async function desktop(label, callback, evaluationId = '', extraEnv = {}) {
   const profile = join(artifact, `profile-${label}${evaluationId ? `-${evaluationId}` : ''}`);
   mkdirSync(profile, { recursive: true, mode: 0o700 });
   const app = await launchDesktopTest(_electron, {
     args: [appRoot],
-    env: { ...process.env, AGENTSTUDIO_USER_DATA_DIR: profile, AGENTSTUDIO_MOCK_KEYCHAIN: '1' },
+    env: { ...process.env, ...extraEnv, AGENTSTUDIO_USER_DATA_DIR: profile, AGENTSTUDIO_MOCK_KEYCHAIN: '1' },
   }, { runtimePath });
   try {
     let page;
@@ -115,16 +124,21 @@ async function desktop(label, callback, evaluationId = '') {
 }
 
 async function matrixAccount(page, expectedMxid, credentials) {
-  await page.getByTestId('im-nav-contacts').click();
-  await page.getByTestId('matrix-open').click();
   if (credentials) {
+    await page.getByTestId('im-settings').click();
+    await page.getByTestId('personal-tab-account').click();
+    await page.getByTestId('matrix-advanced').click();
     await page.getByTestId('matrix-register-toggle').click();
     await page.getByTestId('matrix-homeserver').fill(credentials.endpoint);
     await page.getByTestId('matrix-username').fill(credentials.username);
     await page.getByTestId('matrix-password').fill(credentials.password).catch(() => { throw new Error('The Matrix password field is unavailable'); });
     await page.getByTestId('matrix-login-submit').click();
+    await page.getByTestId('matrix-connection').waitFor({ timeout: 25_000 });
+    await page.getByTestId('personal-modal-close').click();
   }
-  await page.getByTestId('matrix-account').waitFor({ timeout: 25_000 });
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-friends-open').click();
+  await page.getByTestId('friends-matrix-invite-open').waitFor({ timeout: 25_000 });
   const status = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
   assert.equal(status.account?.mxid, expectedMxid, 'Unexpected Matrix account in the isolated desktop profile');
 }
@@ -173,8 +187,8 @@ async function exercise(stage, { a, b, evaluationId }) {
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
   if (stage === 'alice-register') await desktop(label, async page => {
     await matrixAccount(page, a.mxid, a);
-    await page.getByTestId('matrix-friend-input').fill(b.mxid);
-    await page.getByTestId('matrix-friend-send').click();
+    await page.getByTestId('friends-search').fill(b.mxid);
+    await page.getByTestId('friends-find').click();
     await page.getByTestId('matrix-outgoing').waitFor({ timeout: 20_000 });
   }, evaluationId);
   else if (stage === 'bob-register') await desktop(label, async page => {
@@ -267,6 +281,130 @@ async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {
   });
 }
 
+async function managedFriends() {
+  const { openFriendsService } = await import('../apps/personal/server/friends-service.mjs');
+  const secret = randomBytes(32).toString('base64url');
+  const home = await homeserver('managed-server', secret);
+  const codes = new Map();
+  let clockOffset = -120_000;
+  const service = await openFriendsService({
+    dataDir: join(artifact, 'friends-service'),
+    clock: () => Date.now() + clockOffset,
+    sendCode: async (email, code) => { codes.set(email, code); },
+    managedMatrix: { homeserver: home.endpoint, serverName: home.serverName, secret },
+  });
+  const environment = { AGENTROOM_FRIENDS_URL: service.origin };
+  const aliceEmail = 'alice@test.example';
+  const bobEmail = 'bob@test.example';
+  const oldEmail = 'old-friend@test.example';
+  let aliceMxid;
+  let bobMxid;
+  async function act(token, action, fields) {
+    const reply = await fetch(`${service.origin}/api/friends`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, ...fields }),
+    });
+    assert.equal(reply.status, 200, `Synthetic Friends action ${action} failed`);
+    return reply.json();
+  }
+  async function account(email, name) {
+    const proof = randomBytes(32).toString('base64url');
+    const { challengeId } = await act(proof, 'auth-start', { email });
+    return act(proof, 'auth-verify', { challengeId, code: codes.get(email), name });
+  }
+  async function openFriends(page) {
+    await page.getByTestId('im-nav-contacts').click();
+    assert.equal(await page.getByTestId('matrix-open').count(), 0);
+    await page.getByTestId('im-friends-open').click();
+  }
+  async function signIn(page, email, { name, hosted = true } = {}) {
+    await openFriends(page);
+    await page.getByTestId('friends-account-email').fill(email);
+    await page.getByTestId('friends-account-start').click();
+    const input = page.getByTestId('friends-account-code');
+    await input.waitFor();
+    await input.fill(codes.get(email));
+    if (name) await page.getByTestId('friends-account-name').fill(name);
+    await page.getByTestId('friends-account-verify').click();
+    if (!hosted) {
+      await page.getByTestId('matrix-managed-retry').waitFor({ timeout: 30_000 });
+      return;
+    }
+    await page.getByTestId('friends-matrix-invite-open').waitFor({ timeout: 30_000 });
+    assert.equal(await page.getByTestId('matrix-homeserver').count(), 0);
+    const status = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
+    assert.equal(status.account?.managed, true);
+    return status.account.mxid;
+  }
+  try {
+    const alice = await account(aliceEmail, 'Alice');
+    const old = await account(oldEmail, '旧好友');
+    const relationship = await act(alice.sessionToken, 'request', { code: old.profile.code, version: 0 });
+    await act(old.sessionToken, 'respond', { code: alice.profile.code, version: relationship.relationship.version, decision: 'accept' });
+    await act(old.sessionToken, 'send', { code: alice.profile.code, clientId: randomBytes(24).toString('base64url'), text: '旧版历史测试' });
+
+    // Keep fixture sessions valid while allowing the desktop to request a new code.
+    clockOffset = 0;
+    await desktop('managed-alice', async page => {
+      aliceMxid = await signIn(page, aliceEmail);
+      const oldRow = page.getByTestId(`friends-open-${old.profile.code}`);
+      await oldRow.click();
+      await page.getByTestId('friends-message').filter({ hasText: '旧版历史测试' }).waitFor();
+      await page.getByTestId('friends-message-input').fill('旧版仍可发送');
+      await page.getByTestId('friends-send').click();
+      await page.getByTestId('friends-message').filter({ hasText: '旧版仍可发送' }).waitFor();
+    }, '', environment);
+    await desktop('managed-bob', async page => {
+      bobMxid = await signIn(page, bobEmail, { name: 'Bob' });
+      assert.notEqual(bobMxid, aliceMxid);
+      await page.getByTestId('friends-search').fill(alice.profile.code);
+      await page.getByTestId('friends-find').click();
+      await page.getByTestId('friends-request').click();
+      await page.getByTestId('matrix-outgoing').waitFor();
+      console.log('Hosted signup and friend-code routing passed');
+    }, '', environment);
+    await desktop('managed-alice', async page => {
+      await openFriends(page);
+      const invitation = page.getByTestId('matrix-invitation').filter({ hasText: bobMxid });
+      await invitation.waitFor({ timeout: 30_000 });
+      assert.match(await invitation.innerText(), /Bob/);
+      await page.getByTestId(`friends-open-${old.profile.code}`).waitFor();
+      await page.getByTestId('personal-modal').screenshot({ path: join(artifact, 'unified-friends.png') });
+      await invitation.getByTestId('matrix-accept').click({ timeout: 30_000 });
+      await page.getByTestId('matrix-composer').fill('托管加密消息');
+      await page.getByTestId('matrix-send').click();
+      await assertMessage(page, '托管加密消息');
+      const status = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
+      assert.equal(status.account?.mxid, aliceMxid);
+      await page.getByTestId('im-settings').click();
+      await page.getByTestId('personal-tab-account').click();
+      assert.equal(await page.getByTestId('matrix-connection').isVisible(), false);
+      await page.getByTestId('matrix-advanced').click();
+      await page.getByTestId('matrix-connection').waitFor();
+      await page.getByTestId('friends-account-logout').click();
+      await page.getByTestId('friends-account-email').waitFor();
+      const signedOut = await page.evaluate(() => window.agentStudioPersonal.matrix({ action: 'status' }));
+      assert.equal(signedOut.account, undefined);
+      await page.getByTestId('personal-modal-close').click();
+      assert.equal(await page.getByTestId('matrix-timeline').count(), 0);
+      clockOffset += 120_000;
+      assert.equal(await signIn(page, aliceEmail), aliceMxid);
+      await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'Bob' }).click({ timeout: 30_000 });
+      await assertMessage(page, '托管加密消息');
+      console.log('Hosted restart, encrypted messaging, sign-out isolation and same-Mac key recovery passed');
+    }, '', environment);
+    await home.stop();
+    await desktop('managed-outage', async page => {
+      await signIn(page, oldEmail, { hosted: false });
+      await page.getByTestId(`friends-open-${alice.profile.code}`).click();
+      await page.getByTestId('friends-message').filter({ hasText: '旧版仍可发送' }).waitFor();
+      console.log('Legacy chat remains available during managed homeserver outage');
+    }, '', environment);
+  } finally {
+    await service.close();
+  }
+}
+
 if (remoteClient) {
   let body = '';
   for await (const chunk of process.stdin) body += chunk;
@@ -280,19 +418,20 @@ if (remoteClient) {
   const runner = process.env.AGENTROOM_EVAL_REMOTE_RUNNER;
   assert(Boolean(remote) === Boolean(runner), 'Set both the remote host and runner for a two-device Eval');
   try {
-    const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
-    const a = aHome.account('alice'), b = bHome.account('bob');
-    const evaluationId = randomBytes(12).toString('hex');
-    assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
-    for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart']) {
-      if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
-      else await exercise(stage, { a, b });
+    if (process.argv.includes('--managed-friends')) {
+      await managedFriends();
+    } else {
+      const aHome = await homeserver('server-a'), bHome = await homeserver('server-b');
+      const a = aHome.account('alice'), b = bHome.account('bob');
+      const evaluationId = randomBytes(12).toString('hex');
+      assert.notEqual(a.mxid.split(':').at(-1), b.mxid.split(':').at(-1));
+      for (const stage of ['alice-register', 'bob-register', 'alice-restart', 'bob-restart']) {
+        if (remote && stage.startsWith('alice-')) await remoteExercise(remote, runner, stage, { a, b, evaluationId });
+        else await exercise(stage, { a, b });
+      }
+      console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
     }
-    console.log(`Cross-homeserver encrypted friend request, approval, messages and restart verified ${remote ? 'across two desktop hosts' : 'on one host'}`);
   } finally {
-    await Promise.all(children.map(server => {
-      if (server.exitCode !== null || server.signalCode !== null) return;
-      return new Promise(accept => { server.once('exit', accept); server.kill('SIGTERM'); });
-    }));
+    await Promise.all(children.map(stopServer));
   }
 }

@@ -1,9 +1,21 @@
 import { randomBytes } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 import { friendsOrigin, readFriendAction } from './friends-service.mjs';
+import { isManagedDeviceId, isManagedMatrixUserId, managedMatrixPath, readManagedMatrixOrigin, readManagedMatrixResponse, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
+import { validateBearerToken } from './vault.mjs';
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
+const loginRequired = () => new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+const managedMatrixError = status => new APIError(status, 'managed_matrix_unavailable',
+  status === 429 ? '操作频繁，请稍后再试' : 'AgentRoom 消息暂时无法连接，请稍后重试');
+
+function managedAccountKey(origin, session) {
+  if (!origin || !session?.credentialRef || typeof session.profileCode !== 'string' ||
+    !/^AR(?:-[0-9A-F]{4}){3}$/.test(session.profileCode)) return null;
+  return digest(JSON.stringify(['managed-matrix-account-v1', origin, session.profileCode]));
+}
 
 export class FriendsClient {
   constructor(store, { origin, fetch: fetchRequest = fetch } = {}) {
@@ -17,6 +29,50 @@ export class FriendsClient {
   get legacyID() { return `friend-${digest(this.origin)}`; }
   get legacyProfileCode() { return this.origin ? this.store.get('friends_identity', this.legacyID)?.claimedProfileCode : undefined; }
   get session() { return this.origin ? this.store.get('friends_identity', this.sessionID) : undefined; }
+
+  managedMatrixAccount() {
+    return managedAccountKey(this.origin, this.session);
+  }
+
+  async openManagedMatrix(deviceId) {
+    if (!this.origin) throw notConnected();
+    if (!isManagedDeviceId(deviceId)) throw new APIError(400, 'invalid_input', '无效的设备标识');
+    const session = this.session;
+    const accountKey = managedAccountKey(this.origin, session);
+    if (!accountKey) throw loginRequired();
+    const headers = this.store.vault.authorization(session);
+    const sameSession = () => {
+      const active = this.session;
+      return active?.credentialRef === session.credentialRef && managedAccountKey(this.origin, active) === accountKey;
+    };
+    let response;
+    try {
+      response = await this.fetch(this.origin + managedMatrixPath, {
+        method: 'POST', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(8000),
+        headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ deviceId }),
+      });
+    } catch { throw sameSession() ? managedMatrixError(503) : loginChanged(); }
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => {});
+      if (!sameSession()) throw loginChanged();
+      if (response.status === 401) {
+        this.setSession(null);
+        throw loginRequired();
+      }
+      throw managedMatrixError(response.status);
+    }
+    let credentials;
+    try {
+      const { homeserver, userId, deviceId: returnedDevice, accessToken } = await readManagedMatrixResponse(response);
+      if (returnedDevice !== deviceId || !isManagedMatrixUserId(userId) || !validateBearerToken(accessToken)) throw managedMatrixError(502);
+      credentials = { accountKey, homeserver: readManagedMatrixOrigin(homeserver), userId, deviceId, accessToken };
+    } catch { throw sameSession() ? managedMatrixError(502) : loginChanged(); }
+    if (!sameSession()) {
+      void revokeManagedMatrixDevice(credentials);
+      throw loginChanged();
+    }
+    return credentials;
+  }
 
   credential(action) {
     if (!this.origin) throw notConnected();
@@ -67,10 +123,12 @@ export class FriendsClient {
     if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
     if (input?.action === 'auth-verify') {
       if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
-      if (this.session?.credentialRef !== sessionRef) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+      if (this.session?.credentialRef !== sessionRef) throw loginChanged();
       this.setSession(sessionToken, result.profile.code, legacyLinked === true);
     }
     if (input?.action === 'auth-logout' && this.session?.credentialRef === sessionRef) this.setSession(null);
+    if (!input && sessionRef && this.session?.credentialRef === sessionRef && result.enabled === true &&
+      result.auth?.required === true && result.auth.signedIn === false && result.profile === null && Array.isArray(result.relationships)) this.setSession(null);
     return this.store.vault.redact(result);
   }
 

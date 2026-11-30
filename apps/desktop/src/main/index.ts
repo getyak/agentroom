@@ -449,8 +449,10 @@ function registerPersonalIpc() {
     const action = (input as { action?: unknown } | null)?.action;
     nativeOperations++;
     try {
-      const parent = action === "keys-import" || action === "keys-export" ? BrowserWindow.fromWebContents(event.sender) : null;
-      return await matrixHost.request(input, parent ?? undefined);
+      const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export"
+        ? BrowserWindow.fromWebContents(event.sender) : null;
+      const isTrustedParent = action === "connect-managed" ? () => Boolean(parent && !parent.isDestroyed() && !switchingWorkspace && !quitting && fromPersonal(event)) : undefined;
+      return await matrixHost.request(input, parent ?? undefined, isTrustedParent);
     }
     finally { nativeOperations--; }
   });
@@ -836,6 +838,15 @@ if (!gotLock) {
       }, command => {
         if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
         return personalHost.federated(command);
+      }, {
+        account: () => {
+          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 AgentRoom 账号不可用");
+          return personalHost.managedMatrix();
+        },
+        open: deviceId => {
+          if (!personalHost || switchingWorkspace || quitting) throw new Error("本机 AgentRoom 账号不可用");
+          return personalHost.managedMatrix(deviceId);
+        },
       });
       personalServices = new PersonalServices({ userData: dir, env: connectorsEnvFromProcess(),
         onAvatarsChanged: () => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, {}); },
@@ -854,12 +865,17 @@ if (!gotLock) {
         },
         buildRef: process.env.PERSONAL_BUILD_REF || __APP_REVISION__, codexCommand: process.env.AGENTSTUDIO_CODEX_BIN,
         testExportDir: process.env.AGENTSTUDIO_PERSONAL_EXPORT_DIR,
-        onFederatedReady: () => matrixHost?.recheckAgentAuthority(),
+        onFederatedReady: () => {
+          matrixHost?.recheckAgentAuthority();
+          void matrixHost?.startSaved().catch(() => {});
+        },
+        onUnavailable: () => matrixHost?.pauseManagedSession(),
         publishFederatedAgentReceipt: (receipt, signal) => {
           if (!matrixHost || switchingWorkspace) throw new Error("Matrix Agent 回执来源不可用");
           return matrixHost.publishAgentReceipt(receipt, signal);
         },
         onChanged: (event) => {
+          if (event.friendsAccountChanged) void matrixHost?.friendsAccountChanged().catch(() => {});
           if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, event);
           if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck);
           if (event.agentCardPending && !automation.enabled && !mainWindow?.isFocused() && Notification.isSupported()) {

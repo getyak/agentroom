@@ -14,8 +14,9 @@ export type SourceAgent = { id: string; name: string };
 export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
 export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
 
-export function FriendRooms({ rooms, friends, open, refresh }: {
+export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
   rooms: FriendRoomSummary[]; friends: FriendPerson[]; open: (id: string) => void; refresh: () => Promise<unknown>;
+  legacy?: boolean;
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -40,9 +41,9 @@ export function FriendRooms({ rooms, friends, open, refresh }: {
       setCreating(false); setTitle(""); setMembers([]); open(room.id);
     });
   };
-  return <section className="friends-list" aria-label="好友群" data-testid="friends-groups">
-    <header className="friends-row"><h3>好友群</h3>
-      <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : "新建群聊"}</button></header>
+  return <section className="friends-list" aria-label={legacy ? "旧版好友群" : "好友群"} data-testid="friends-groups">
+    <header className="friends-row"><h3>{legacy ? "旧版好友群" : "好友群"}</h3>
+      <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : legacy ? "建立旧版群聊" : "新建群聊"}</button></header>
     {creating && <form className="friends-card" onSubmit={create}>
       <label className="friends-field">群名称<input required maxLength={80} value={title} onChange={e => setTitle(e.target.value)} data-testid="friends-group-title" /></label>
       <fieldset className="friends-options"><legend>邀请好友加入</legend>{friends.map(person => <label key={person.code}>

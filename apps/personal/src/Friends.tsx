@@ -6,6 +6,7 @@ import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { PairedRunnerPanel } from "./PairedRunnerPanel";
+import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
 import "./friends.css";
 
 type Person = { code: string; name: string };
@@ -18,10 +19,10 @@ type Relationship = {
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
 type ProfileAgent = { id: string; name: string };
-export type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean }; profileAgents?: ProfileAgent[]; localProfileAgents?: ProfileAgent[]; otherProfileAgents?: ProfileAgent[] };
+export type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean }; profileAgents?: ProfileAgent[]; localProfileAgents?: ProfileAgent[]; otherProfileAgents?: ProfileAgent[]; managedMatrix?: boolean };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
-type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string };
+type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
 const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -128,11 +129,12 @@ function FriendChat({ profile, friend, revision, refreshCount, onBack }: { profi
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList }: {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix }: {
   browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
+  matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
 }) {
   const [state, setState] = useState<FriendsState | null>(null);
   const [refreshCount, setRefreshCount] = useState(0);
@@ -289,12 +291,23 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     setState(current => current?.profile?.code === profileCode ? { ...current, ...next } : current);
   });
 
+  const sendMatrixRequest = async (mxid: string) => {
+    if (!matrix?.request) throw new Error("加密聊天正在等待连接，请稍后重试");
+    await matrix.request(mxid);
+    setCandidate(null);
+    setQuery("");
+    setNotice("已发送好友申请，等待对方接受");
+  };
+
   const search = async (event: FormEvent) => {
     event.preventDefault();
     await run(async () => {
       const value = query.trim();
       setCandidate(null);
       setCardLink("");
+      const mxid = matrix && matrixFriendAddress(value);
+      if (mxid) { await sendMatrixRequest(mxid); return; }
+      if (matrix && !state?.profile) throw new Error("请输入完整的 Matrix ID 或 Matrix 邀请链接");
       if (/^https?:\/\//i.test(value)) {
         const origin = state?.origin || location.origin;
         const target = readFriendShareUrl(value, origin);
@@ -321,6 +334,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   };
 
   const request = (person: Candidate) => run(async () => {
+    if (matrix?.preferManagedLookup && person.managedMatrixId && !person.token && !person.relationship &&
+        !state?.relationships.some(item => item.person.code === person.person.code)) {
+      await sendMatrixRequest(person.managedMatrixId);
+      return;
+    }
     const version = state?.relationships.find(item => item.person.code === person.person.code)?.version || person.relationship?.version || 0;
     const response = person.token ? await act<{ relationship: Relationship }>("join", { token: person.token, version })
       : await act<{ relationship: Relationship }>("request", { code: person.person.code, version });
@@ -371,6 +389,18 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const supportsAgentProfiles = state?.profileAgents !== undefined || state?.localProfileAgents !== undefined;
   const signedInAccount = accountOnly && state?.auth?.signedIn;
   const agentToShare = shareAgentId ? sourceAgents.find(agent => agent.id === shareAgentId) : undefined;
+  const matrixDirectory = matrix && !accountOnly && !room && !profileFriend && !selectedFriend;
+  const addFriend = <form className="friends-field" onSubmit={search}>
+    <label htmlFor="friend-search">{matrix ? "添加好友" : "加好友"}</label>
+    <div className="friends-row">
+      <input id="friend-search" value={query} maxLength={500}
+        placeholder={matrix ? state?.profile ? "好友码、邀请链接或 Matrix ID" : "Matrix ID 或邀请链接" : "输入好友码或粘贴分享链接"}
+        onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
+      <button type="submit" className="friends-button primary" disabled={busy || !query.trim()} data-testid="friends-find">
+        {matrix && matrixFriendAddress(query) ? "发送申请" : "查找"}
+      </button>
+    </div>
+  </form>;
 
   const profileCard = state?.profile && (
     <section className="friends-card" aria-label="我的好友名片" data-testid={signedInAccount ? "friends-account-signed-in" : undefined}>
@@ -400,8 +430,16 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   return <><div className="friends-panel" data-testid="friends-panel">
     {error && <p role="alert" className="friends-error" data-testid="friends-error">{error} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh(); }}>刷新</button></p>}
     {notice && !profileFriend && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
+    {matrixDirectory && <>
+      {(state?.profile || matrix.request) && addFriend}
+      {matrix.mxid && <details className="friends-card friends-matrix-invite">
+        <summary data-testid="friends-matrix-invite-open">邀请朋友</summary>
+        <ShareField label="我的 Matrix 邀请链接" value={matrixFriendLink(matrix.mxid)} testId="friends-matrix-invite" onCopied={setNotice} />
+      </details>}
+      {matrix.directory}
+    </>}
     {!state && !error && <p role="status" className="friends-muted">正在连接好友服务…</p>}
-    {state?.enabled === false && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
+    {state?.enabled === false && !matrix?.mxid && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
     {state?.enabled && !state.profile && <>
       {candidate && <p className="friends-invite-preview" data-testid="friends-invite-preview"><strong>{candidate.person.name}</strong> 邀请你在 AgentRoom 加好友。</p>}
       {state.auth?.required ? <FriendsSignIn<FriendsState> available={state.auth.available} ownerName={ownerName} onSignedIn={updateAccount} /> :
@@ -424,12 +462,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.person.code}`} profile={state.profile} friend={selectedFriend.person} revision={state.revision} refreshCount={refreshCount} onBack={() => setSelected(null)} /> : <>
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
-      </SharedAgentIdentity> : profileCard}
-      <form className="friends-field" onSubmit={search}>
-        <label htmlFor="friend-search">加好友</label>
-        <div className="friends-row"><input id="friend-search" value={query} maxLength={500} placeholder="输入好友码或粘贴分享链接" onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
-          <button type="submit" className="friends-button primary" disabled={busy || !query.trim()} data-testid="friends-find">查找</button></div>
-      </form>
+      </SharedAgentIdentity> : matrix ? <details className="friends-card">
+        <summary>旧版好友码与邀请</summary>
+        {profileCard}
+      </details> : profileCard}
+      {!matrix && addFriend}
       {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
       {candidate && <div className="friends-row friends-result" data-testid="friends-result">
         <span><strong>{candidate.person.name}</strong><small>{candidate.token ? "邀请你加好友" : candidate.person.code}</small></span>
@@ -450,8 +487,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <span><strong>{item.person.name}</strong><small>{item.person.code}</small></span>
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
-      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={groupId => setOpenedRoom({ groupId })} refresh={refresh} />}
-      <section className="friends-list" aria-label="好友列表"><h3>好友</h3>
+      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={groupId => setOpenedRoom({ groupId })} refresh={refresh} legacy={Boolean(matrix)} />}
+      <section className="friends-list" aria-label="好友列表"><h3>{matrix ? "旧版好友" : "好友"}</h3>
         {accepted.length ? accepted.map(item => <div key={item.person.code} className="friends-row">
           <button type="button" className="friends-person" onClick={() => setSelected(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{item.person.name}</strong><small>{item.person.code}</small></button>
           {confirmRemove === item.person.code ? <div className="friends-actions"><button type="button" className="friends-text" onClick={() => setConfirmRemove(null)}>取消</button><button type="button" className="friends-button" disabled={busy} onClick={() => void respond(item, "remove")}>确认移除</button></div> :
@@ -459,7 +496,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
               {supportsAgentProfiles && <button type="button" className="friends-text" data-testid={`friends-profile-open-${item.person.code}`} onClick={() => setViewedProfile(item.person.code)}>名片</button>}
               <button type="button" className="friends-text" onClick={() => setConfirmRemove(item.person.code)}>移除</button>
             </div>}
-        </div>) : <p className="friends-muted">还没有好友。</p>}
+        </div>) : <p className="friends-muted">{matrix ? "还没有旧版好友。" : "还没有好友。"}</p>}
       </section>
       {browser && !shareTarget && state.auth?.signedIn && <PairedRunnerPanel key={state.profile.code} />}
     </>)}

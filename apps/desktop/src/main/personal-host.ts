@@ -10,7 +10,7 @@ import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState,
   FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
-import type { MatrixOwnAgentReceipt } from "../shared/federated-matrix";
+import type { ManagedMatrixAccount, ManagedMatrixSession, MatrixOwnAgentReceipt } from "../shared/federated-matrix";
 
 export type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 export type FederatedInvocation = {
@@ -106,6 +106,7 @@ type HostOptions = {
   stopTimeoutMs?: number;
   processIdentity?(pid: number): UtilityIdentity | null;
   onFederatedReady?(): void;
+  onUnavailable?(): void;
   forceKill?(pid: number): void;
 };
 
@@ -215,6 +216,7 @@ export class PersonalHost {
           this.restartTimer = setTimeout(() => { this.restartTimer = null; void this.start().catch(() => this.options.onChanged({})); }, 250);
           this.restartTimer.unref();
         } else this.state = "failed";
+        this.options.onUnavailable?.();
         this.options.onChanged({});
       });
       try { child.postMessage({ type: "start", ownerId, dataDir: this.options.dataDir, staticDir: this.options.staticDir,
@@ -280,6 +282,33 @@ export class PersonalHost {
       timer.unref();
       child.on("message", received); child.once("exit", exited);
       try { child.postMessage({ type: "federated-agent-command", ownerId, requestId, command }); } catch { exited(); }
+    });
+  }
+
+  /** Hosted Matrix credentials move only across this private utility channel. */
+  managedMatrix(): Promise<ManagedMatrixAccount>;
+  managedMatrix(deviceId: string): Promise<ManagedMatrixSession>;
+  async managedMatrix(deviceId?: string): Promise<ManagedMatrixAccount | ManagedMatrixSession> {
+    const unavailable = () => new Error("托管 Matrix 暂时无法连接，请稍后重试");
+    try { await this.start(); } catch { throw unavailable(); }
+    const child = this.child, ownerId = this.ownerId, requestId = randomUUID();
+    if (!child || !ownerId || this.state !== "ready") throw unavailable();
+    return new Promise((resolveResult, reject) => {
+      const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
+      const exited = () => { cleanup(); reject(unavailable()); };
+      const received = (value: unknown) => {
+        const data = value as { type?: string; ownerId?: string; requestId?: string; error?: boolean; result?: ManagedMatrixAccount | ManagedMatrixSession };
+        if (data?.type !== "managed-matrix-reply" || data.ownerId !== ownerId || data.requestId !== requestId) return;
+        cleanup();
+        if (this.child !== child || this.ownerId !== ownerId || this.state !== "ready" || data.error || !data.result) reject(unavailable());
+        else resolveResult(data.result);
+      };
+      const timer = setTimeout(exited, deviceId === undefined ? 5_000 : 30_000);
+      timer.unref();
+      child.on("message", received);
+      child.once("exit", exited);
+      try { child.postMessage({ type: "managed-matrix-command", ownerId, requestId, ...(deviceId === undefined ? {} : { deviceId }) }); }
+      catch { exited(); }
     });
   }
 

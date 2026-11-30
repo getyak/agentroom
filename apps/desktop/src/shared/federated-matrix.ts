@@ -31,18 +31,27 @@ export const MATRIX_IPC = {
   cancel: "agentstudio:matrix:cancel",
 } as const;
 
-export interface MatrixSessionRecord {
+export interface MatrixCryptoSession {
   homeserver: string;
   userId: string;
   deviceId: string;
-  accessToken: string;
   storagePassword: string;
 }
 
+export type MatrixSessionRecord = MatrixCryptoSession & { accessToken: string };
+
+export interface ManagedMatrixAccount {
+  accountKey: string | null;
+}
+
+export type ManagedMatrixSession = Omit<MatrixSessionRecord, "storagePassword"> & { accountKey: string };
+
+export const isManagedMatrixAccountKey = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
+
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "connect-managed" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
-  | { action: "restore"; session: MatrixSessionRecord }
+  | { action: "restore"; session: MatrixSessionRecord; previousCrypto?: MatrixCryptoSession }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
   | { action: "own-agent-context"; roomId: string }
   | { action: "own-agent-confirm"; scope: MatrixOwnAgentScope; transactionId: string; humanTextHash: string }
@@ -189,6 +198,7 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
   };
   switch (action) {
     case "status":
+    case "connect-managed":
     case "logout":
       checkKeys();
       return { action };

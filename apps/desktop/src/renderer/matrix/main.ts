@@ -9,7 +9,7 @@ import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_TYPE, organizeMatrixContactRooms, sameMatrixOwnAgentScope,
-  type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
+  type ContactMembership, type MatrixCryptoSession, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
 import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText } from "./messages";
@@ -125,10 +125,28 @@ function serverFetch(origin: string): typeof fetch {
   };
 }
 
-async function restore(session: MatrixSessionRecord) {
+async function cryptoDatabasePrefix(session: MatrixCryptoSession) {
   const sessionKey = new TextEncoder().encode(JSON.stringify([session.homeserver, session.userId, session.deviceId]));
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", sessionKey));
-  const prefix = `agentroom-matrix-${Array.from(digest, value => value.toString(16).padStart(2, "0")).join("")}`;
+  return `agentroom-matrix-${Array.from(digest, value => value.toString(16).padStart(2, "0")).join("")}`;
+}
+
+async function recoverRoomKeys(next: MatrixClient, previous: MatrixCryptoSession, signal: AbortSignal) {
+  const archive = createClient({ baseUrl: previous.homeserver, userId: previous.userId, deviceId: previous.deviceId, logger,
+    fetchFn: async () => { throw new Error("仅可在本机读取旧设备密钥"); } });
+  try {
+    await archive.initRustCrypto({ cryptoDatabasePrefix: await cryptoDatabasePrefix(previous), storagePassword: previous.storagePassword });
+    signal.throwIfAborted();
+    const source = archive.getCrypto(), target = next.getCrypto();
+    if (!source || !target) throw new MatrixActionError("无法恢复本机房间密钥");
+    const keys = await source.exportRoomKeysAsJson();
+    signal.throwIfAborted();
+    if (keys !== "[]") await target.importRoomKeysAsJson(keys);
+  } finally { archive.stopClient(); }
+}
+
+async function restore(session: MatrixSessionRecord, signal: AbortSignal, previous?: MatrixCryptoSession) {
+  const prefix = await cryptoDatabasePrefix(session);
   const store = new IndexedDBStore({ indexedDB, localStorage, dbName: `${prefix}-sync` });
   const next = createClient({
     logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
@@ -140,6 +158,13 @@ async function restore(session: MatrixSessionRecord) {
   try {
     await store.startup();
     await next.initRustCrypto({ cryptoDatabasePrefix: prefix, storagePassword: session.storagePassword });
+    if (previous) {
+      if (previous.homeserver !== session.homeserver || previous.userId !== session.userId || previous.deviceId === session.deviceId) {
+        throw new MatrixActionError("房间密钥与当前 Matrix 账号不匹配");
+      }
+      await recoverRoomKeys(next, previous, signal);
+    }
+    signal.throwIfAborted();
     next.on(ClientEvent.SyncUnexpectedError, () => {
       if (client !== next) return;
       syncProofBroken = true;
@@ -833,7 +858,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     return { snapshot: { state, account, rooms: [] } };
   }
   if (command.action === "restore") {
-    if (!client) await restore(command.session);
+    if (!client) await restore(command.session, signal, command.previousCrypto);
     return { snapshot: snapshot() };
   }
   if (command.action === "status") return { snapshot: snapshot() };
@@ -852,7 +877,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     const session = { homeserver: command.homeserver, userId: login.user_id, deviceId: login.device_id,
       accessToken: login.access_token, storagePassword: command.storagePassword };
     if (command.username.startsWith("@") && session.userId !== command.username) throw new MatrixActionError("服务端返回了不同的 Matrix 账号");
-    await restore(session);
+    await restore(session, signal);
     return { snapshot: snapshot(), session };
   }
   if (command.action === "logout") {
