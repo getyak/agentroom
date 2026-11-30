@@ -16,7 +16,7 @@ type Relationship = {
   version: number;
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
-type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean } };
+export type FriendsState = { enabled: boolean; profile: Person | null; relationships: Relationship[]; invitation: Invitation | null; origin?: string; macDownloadUrl?: string; revision?: number; rooms?: FriendRoomSummary[]; auth?: { required: boolean; available: boolean; signedIn: boolean } };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string };
 type Candidate = { person: Person; relationship?: Relationship | null; self?: boolean; token?: string };

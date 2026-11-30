@@ -349,3 +349,17 @@ test('a verified source Mac can recover legacy ownership if the first login resp
   assert.deepEqual(retry.body.profile, original.body.profile);
   assert.equal(retry.body.legacyLinked, true);
 });
+
+
+test('an inbox decision bound to another profile leaves the pending friendship intact', async t => {
+  const f = await fixture(t, true);
+  const alice = f.desktop().client(), bob = f.desktop().client();
+  const first = await alice.act({ action: 'register', clientId: randomUUID(), name: 'Alice' });
+  const second = await bob.act({ action: 'register', clientId: randomUUID(), name: 'Bob' });
+  const pending = await alice.act({ action: 'request', code: second.profile.code, version: 0 });
+  const command = { action: 'respond', code: first.profile.code, version: pending.relationship.version, decision: 'accept' };
+  await assert.rejects(bob.actForProfile(command, first.profile.code), { code: 'friend_login_changed' });
+  assert.equal((await bob.state()).relationships[0].state, 'pending');
+  const accepted = await bob.actForProfile(command, second.profile.code);
+  assert.equal(accepted.relationship.state, 'accepted');
+});

@@ -4,7 +4,7 @@ import {
   type MatrixClient, type Room, type ICreateRoomOpts,
 } from "matrix-js-sdk";
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
-import type { MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "../../../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "../../../../personal/src/matrix-contract";
 import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority, type FederatedRoomAuthority, type MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
 import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
@@ -926,6 +926,9 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     case "reject":
     case "leave":
       requireRoom(command.roomId);
+      if (command.approvalMembership && !mayCancelMatrixApproval(snapshot().rooms.find(room => room.id === command.roomId), command.action, command.approvalMembership)) {
+        throw new MatrixActionError("邀请状态已变化，请刷新审批");
+      }
       localStorage.removeItem(acceptanceKey(command.roomId));
       localStorage.removeItem(shareDraftKey(command.roomId));
       await client.leave(command.roomId);

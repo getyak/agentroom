@@ -297,6 +297,9 @@ test('group approval is per caller and join while receipts stay on the original 
   assert.equal((await f.command({ action: 'device-view', scope })).requests.length, 0);
   const ownerView = await f.command({ action: 'group-agent-view', roomId: groupRoomId });
   assert.deepEqual(ownerView.reviews.map(({ channelRoomId, request }) => [channelRoomId, request.id]), [[roomId, alice.id]]);
+  const inbox = () => f.command({ action: 'approval-inbox' });
+  assert.deepEqual((await inbox()).map(({ kind, channelRoomId, groupRoomId, request }) =>
+    [kind, channelRoomId, groupRoomId, request.id]), [['call', roomId, groupRoomId, alice.id]]);
   try {
     await allow(alice);
     await started.promise;
@@ -308,6 +311,7 @@ test('group approval is per caller and join while receipts stay on the original 
   await settle();
   const direct = await f.packet({ kind: 'call', requestId: 'direct-call-00001', publicationId: aCard.publicationId, purpose: 'Direct invocation' });
   assert.equal(direct.state, 'pending');
+  assert.deepEqual((await inbox()).filter(row => row.kind === 'call').map(row => row.request.id), [direct.id]);
   const cFirst = await invoke('carol-call-000001', carol, carolDevice, cCard, '$carol-first-join');
   assert.equal(cFirst.state, 'pending');
   assert.equal(cFirst.grantId, null);
@@ -384,9 +388,13 @@ test('verified identity proposals update only the accepted revision and report c
   const pending = (await f.command({ action: 'device-view', scope })).identityRequests;
   assert.equal(pending.length, 1);
   assert.equal(pending[0].baseText, 'Base identity');
+  const inbox = () => f.command({ action: 'approval-inbox' });
+  assert.deepEqual((await inbox()).map(({ kind, requesterMxid, proposal }) => [kind, requesterMxid, proposal.id]),
+    [['identity', peerMxid, pending[0].id]]);
   assert.equal(workspace.get('agent_codex').files[0].revision, 1);
   const review = (proposal, choice) => f.command({ action: 'device-identity-review', scope, proposalId: proposal.id, version: proposal.version, choice });
   assert.equal((await review(pending[0], 'approve')).state, 'approved');
+  assert.deepEqual(await inbox(), []);
   assert.equal(workspace.get('agent_codex').files[0].text, 'Accepted identity');
   assert.equal((await f.command({ action: 'directory', scope })).cards[0].identityFiles[0].revision, 2);
   await submit('verified-request-ID-002', 2, 'Stale proposal');

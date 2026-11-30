@@ -108,18 +108,18 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported }: A
   </details>;
 }
 
-function MatrixApprovalCard({ request, agentName, pending, decide }: {
-  request: FederatedOwnerRequest; agentName: string; pending: boolean; decide(decision: AgentCallDuration | "deny", workspaceFiles?: WorkspaceReference[]): void;
+export function MatrixApprovalCard({ request, agentName, pending, decide, showIdentity = true }: {
+  request: FederatedOwnerRequest; agentName: string; pending: boolean; showIdentity?: boolean; decide(decision: AgentCallDuration | "deny", workspaceFiles?: WorkspaceReference[]): void;
 }) {
   const [duration, setDuration] = useState<AgentCallDuration>("once");
   const [selectedFiles, setSelectedFiles] = useState<WorkspaceReference[]>([]);
   const choices = request.workspaceChoices ?? [];
   const olderSelectedFiles = selectedFiles.filter(selected => !choices.some(file => file.path === selected.path && file.revision === selected.revision));
   return <article className="friends-card" data-testid="matrix-agent-approval">
-    <strong>{agentName}</strong>
-    <small>{request.requesterMxid} 请求使用。回复仅发给申请设备。</small>
+    {showIdentity ? <><strong>{agentName}</strong><small>{request.requesterMxid} 请求使用。回复仅发给申请设备。</small></> : <strong>申请用途</strong>}
     <p className="matrix-agent-text">{request.purpose}</p>
-    <label>允许期限 <select data-testid="matrix-agent-duration" disabled={pending} value={duration} onChange={event => setDuration(event.target.value as AgentCallDuration)}>
+    {!showIdentity && <small>回复仅发给申请设备。</small>}
+    <label className="friends-field">允许期限 <select data-testid="matrix-agent-duration" disabled={pending} value={duration} onChange={event => setDuration(event.target.value as AgentCallDuration)}>
       {Object.entries(durationLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
     </select></label>
     {duration !== "once" && <small>最多 100 次，同一时间一次。长期授权每 30 天更新用量。</small>}
@@ -151,7 +151,7 @@ function MatrixGrantCard({ grant, pending, subject, revoke }: { grant: Federated
   </article>;
 }
 
-function MatrixArtifactCard({ draft, pending, review }: { draft: FederatedArtifactDraft; pending: boolean; review(decision: "save" | "dismiss"): void }) {
+export function MatrixArtifactCard({ draft, pending, review }: { draft: FederatedArtifactDraft; pending: boolean; review(decision: "save" | "dismiss"): void }) {
   return <article className="friends-card" data-testid="matrix-agent-artifact-draft">
     <strong>{draft.title}</strong>
     {draft.state === "saved" ? <small>已保存到 Libraries</small> : <>
@@ -175,7 +175,7 @@ function changedLines(beforeText: string, text: string) {
   return { line: start + 1, removed: before.slice(start, before.length - end), added: after.slice(start, after.length - end) };
 }
 
-function MatrixWorkspaceEditCard({ draft, pending, preview, review }: {
+export function MatrixWorkspaceEditCard({ draft, pending, preview, review }: {
   draft: FederatedWorkspaceEdit; pending: boolean; preview(): Promise<FederatedWorkspaceEdit | undefined>; review(decision: "apply" | "dismiss"): void;
 }) {
   const [patch, setPatch] = useState<ReturnType<typeof changedLines>>();

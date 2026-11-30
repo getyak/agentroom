@@ -5,7 +5,7 @@ import {
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
-import type { MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
@@ -174,4 +174,15 @@ test("verification IPC binds the action to one room and accepts only a compariso
   assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, matches: "true" }));
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId, peer: bob }));
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId: "https://a.example" }));
+});
+
+
+test("a stale approval cannot leave an accepted friendship or a joined group", () => {
+  const group: MatrixRoomSummary = { id: "!approval:fixture.test", title: "Group", encrypted: true, membership: "invite", kind: "group", updatedAt: 1 };
+  assert.equal(mayCancelMatrixApproval(group, "reject", "invite"), true);
+  assert.equal(mayCancelMatrixApproval({ ...group, membership: "join" }, "reject", "invite"), false);
+  const outgoing: MatrixRoomSummary = { ...group, membership: "join", kind: "contact", peerMembership: "invite" };
+  assert.equal(mayCancelMatrixApproval(outgoing, "leave", "join"), true);
+  assert.equal(mayCancelMatrixApproval({ ...outgoing, peerMembership: "join" }, "leave", "join"), false);
+  assert.equal(mayCancelMatrixApproval({ ...outgoing, accepted: true }, "leave", "join"), false);
 });

@@ -7,7 +7,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
+  FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -27,7 +27,7 @@ export type FederatedAgentCommand =
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" | "device-conversations" }
+    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
@@ -62,6 +62,7 @@ export type FederatedReply = {
   "device-artifact-review": FederatedArtifactDraft;
   "device-workspace-edit-preview": FederatedWorkspaceEdit; "device-workspace-edit-review": FederatedWorkspaceEdit;
   "device-conversations": FederatedAgentConversation[];
+  "approval-inbox": FederatedApproval[];
 };
 
 export class FederatedAgentBridgeError extends Error {
