@@ -468,7 +468,7 @@ export class PersonalWorker {
     });
   }
 
-  change(threadId, runId, fn) {
+  change(threadId, runId, fn, progressOnly = false) {
     const current = this.store.require('thread', threadId);
     const run = current.runs.find((item) => item.id === runId);
     if (!run || !activeStates.includes(run.status)) return false;
@@ -483,7 +483,7 @@ export class PersonalWorker {
       }
       this.decisions.executor.observe(item, selected);
     });
-    if (thread.purpose !== matrixOwnAgentPurpose) this.notify({ threadId });
+    if (thread.purpose !== matrixOwnAgentPurpose) this.notify({ threadId, ...(progressOnly && { progressOnly }) });
     return thread;
   }
 
@@ -496,7 +496,7 @@ export class PersonalWorker {
     this.change(threadId, runId, (_thread, run) => {
       if (event.permissionDenied && run.executionSnapshot?.runtime?.protocol === 'acp') run.acpPermissionsDenied = (run.acpPermissionsDenied || 0) + 1;
       run.progress = { phase: event.phase, text: typeof event.text === 'string' ? this.store.vault.redactString(event.text).slice(0, 200000) : run.progress?.text || '', updatedAt: now() };
-    });
+    }, true);
   }
 
   lane(thread, run) {

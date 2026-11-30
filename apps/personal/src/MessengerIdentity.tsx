@@ -8,7 +8,7 @@ export function ConversationIdentity({ name, portrait, status, testId, onOpen, c
   return <button type="button" className={`im-chat-identity ${className}`} data-testid={testId} aria-haspopup="dialog" onClick={event => onOpen(event.currentTarget)}>
     {portrait}
     <span><strong><span>{name}</span><ChevronRight size={12} aria-hidden="true" /></strong>
-      {status !== undefined && <small className="im-header-presence" data-testid="im-header-status">{status}</small>}
+      {status !== undefined && <small className="im-header-presence" title={status || undefined} data-testid="im-header-status">{status}</small>}
     </span>
   </button>;
 }

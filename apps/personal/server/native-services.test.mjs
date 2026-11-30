@@ -46,6 +46,8 @@ test('missing native instances retain identity and resolve only provably unsent 
  syncNativeServices(store,{port:12345,startedAt:'2026-11-12T00:00:00Z',instances:[{id:'bot',service:'grokbot',status:'ready',avatarDataUrl:'data:image/png;base64,iVBORw0KGgo='}],tasks:[]},()=>{});
  assert.equal(messenger.contacts().find(c=>c.id===contact.id).availability,'ready');
  assert.equal(store.require('thread',thread.id).runs[1].status,'unknown');
+ syncNativeServices(store,{port:12345,startedAt:'2026-11-12T00:00:00Z',instances:[{id:'bot',service:'grokbot',status:'reconnecting',avatarDataUrl:'data:image/png;base64,iVBORw0KGgo='}],tasks:[]},()=>{});
+ assert.equal(messenger.contacts().find(c=>c.id===contact.id).presence.state,'reconnecting');
  syncNativeServices(store,{port:12345,startedAt:'2026-11-12T00:00:00Z',instances:[],tasks:[]},()=>{});
  assert.equal(messenger.contacts().find(c=>c.id===contact.id).avatarDataUrl,'data:image/png;base64,iVBORw0KGgo=');
 });

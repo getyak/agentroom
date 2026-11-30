@@ -39,6 +39,15 @@ export type DesktopUpdate = {
 };
 export type DesktopUpdateCommand = { kind: "state" } | { kind: "apply" | "postpone"; version: string };
 
+export type ConversationNotificationMode = "default" | "attention" | "mute";
+export type PersonalNotificationKind = "approval" | "decision" | "decision-recovery" | "input" | "message-input" | "recovery" | "work-recovery" | "result";
+export type PersonalNotificationTarget = { kind: PersonalNotificationKind; threadId: string; id: string };
+export type PersonalNotificationPreferences = { enabled: boolean; showName: boolean; modes: Record<string, ConversationNotificationMode> };
+export type PersonalNotificationCommand =
+  | { kind: "state" | "test" | "system-settings" }
+  | { kind: "enabled" | "show-name"; value: boolean }
+  | { kind: "mode"; threadId: string; value: ConversationNotificationMode };
+
 export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
   readonly platform: string;
   readonly version: string;
@@ -55,6 +64,8 @@ export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
     body?: unknown;
   }): Promise<{ status: number; body: unknown }>;
   onChanged(listener: (event?: { agentCardInbox?: boolean; friendsAccountChanged?: boolean; openAgentCardApprovals?: boolean }) => void): () => void;
+  notifications?(command: PersonalNotificationCommand): Promise<PersonalNotificationPreferences>;
+  onNotificationOpen?(listener: (target: PersonalNotificationTarget) => void): () => void;
   onFriendShare?(listener: (target: FriendShareTarget) => void): () => void;
   onCommand(listener: (command: DesktopCommand) => void): () => void;
   saveArtifact(id: string): Promise<{

@@ -3,9 +3,10 @@ import { useConversationRead } from "./use-conversation-read";
 import { contactDescription, presenceText } from "./contact-presence";
 import { directoryContacts, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, History, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { desktopBridge } from "./native";
+import { NotificationSettings } from "./NotificationSettings";
 import { DecisionView, Modal, Preferences, Reader } from "./ConversationPanels";
 import { WorkspaceWelcome } from "./WorkspaceTools";
 import agentroomIcon from "@agentstudio/brand/assets/agentstudio.png";
@@ -15,6 +16,7 @@ import { LocalAgentPicker, type AgentPickerTab } from "./LocalAgentPicker";
 import { AgentCard } from "./AgentCard";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { ContactDirectoryRow } from "./ContactDirectoryRow";
+import { ContactStatusDetails } from "./ContactStatusDetails";
 import { AgentOnboarding } from "./AgentOnboarding";
 import { AgentProfile } from "./AgentProfile";
 import { AgentShareControls, canOpenAgentSharing, useVisitorApprovals, VisitorApproval } from "./AgentShareControls";
@@ -45,7 +47,7 @@ import { emptyDraft, restoreDraft, settleCreatedDraft, type ConversationDraft as
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
-import type { PersonalServiceId } from "./desktop-contract";
+import type { PersonalNotificationCommand, PersonalNotificationPreferences, PersonalNotificationTarget, PersonalServiceId } from "./desktop-contract";
 import { isMatrixInvitation, type MatrixRoomSummary } from "./matrix-contract";
 import type { FriendShareTarget } from "./friend-share-links";
 import "./messenger.css";
@@ -115,12 +117,18 @@ function Messenger() {
   const [serviceImages, setServiceImages] = useState<Record<string, string>>({});
   const [serviceOpeners, setServiceOpeners] = useState<Record<string, string>>({});
   const [connected, setConnected] = useState(false), [loading, setLoading] = useState(true);
+  const [contactsObserved, setContactsObserved] = useState(false);
   const contacts = useMemo(() => contactRecords.map(record => {
-    const contact = !connected && record.kind === "agent" ? { ...record, avatarActivity: { state: "attention" as const } } : record;
+    const contact: Contact = (!connected || !contactsObserved) && record.kind === "agent" ? {
+      ...record,
+      avatarActivity: undefined,
+      presence: { state: "unknown", deviceName: record.presence?.deviceName || "", lastSeenAt: record.presence?.lastSeenAt,
+        reason: "暂未取得工作区的最新状态" },
+    } : record;
     const connectionId = contact.binding?.type === "connection" ? contact.binding.connectionId : undefined;
     const service = connectionId ? serviceAvatars[connectionId] : undefined;
     return service && connectionId ? { ...contact, avatarService: service, avatarDataUrl: serviceImages[connectionId] || contact.avatarDataUrl } : contact;
-  }), [contactRecords, serviceAvatars, serviceImages, connected]);
+  }), [contactRecords, serviceAvatars, serviceImages, connected, contactsObserved]);
   const [library, setLibrary] = useState<WorkspaceArtifact[]>([]);
   const [artifactRevision, setArtifactRevision] = useState<string | null>(() => new URL(location.href).searchParams.get("revision"));
   const [artifactId, setArtifactId] = useState<string | null>(() => new URL(location.href).searchParams.get("artifact"));
@@ -188,6 +196,23 @@ function Messenger() {
   const sendingRef = useRef(false), syncing = useRef(0), threadFetch = useRef(0), mounted = useRef(true);
   const viewEpoch = useRef(0);
   const lastFullRefresh = useRef(0);
+  const [notificationPrefs, setNotificationPrefs] = useState<PersonalNotificationPreferences>();
+  const [notificationRouting, setNotificationRouting] = useState(false);
+  const [notificationFocus, setNotificationFocus] = useState<PersonalNotificationTarget | null>(null);
+  const [notificationNotice, setNotificationNotice] = useState("");
+  const notificationOpen = useRef<(target: PersonalNotificationTarget) => void>(undefined);
+  const notificationEpoch = useRef(0);
+  const cancelNotificationRouting = useCallback(() => {
+    notificationEpoch.current++;
+    setNotificationRouting(false);
+    setNotificationFocus(null);
+    setNotificationNotice("");
+  }, []);
+  const changeNotificationSettings = useCallback(async (command: PersonalNotificationCommand) => {
+    if (desktop?.platform === "darwin" && desktop.notifications) setNotificationPrefs(await desktop.notifications(command));
+  }, [desktop]);
+  useEffect(() => { void changeNotificationSettings({ kind: "state" }).catch(() => {}); }, [changeNotificationSettings]);
+  useEffect(() => desktop?.onNotificationOpen?.(target => notificationOpen.current?.(target)), [desktop]);
   const [newMessages, setNewMessages] = useState(false), [messageLimit, setMessageLimit] = useState(80);
   const timeline = useRef<HTMLDivElement>(null), nearBottom = useRef(true), input = useRef<HTMLTextAreaElement>(null), searchInput = useRef<HTMLInputElement>(null);
   const focusToggle = useRef<HTMLButtonElement>(null);
@@ -235,14 +260,14 @@ function Messenger() {
     const result = await api<Thread>(`/threads/${id}`);
     if (mounted.current && currentId.current === id && sequence === threadFetch.current) {
       setThread(result); write(`thread.${id}`, result); setConnected(true);
-      setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, status: result.status, updatedAt: result.updatedAt, unreadCount: result.unreadCount ?? item.unreadCount, lastMessage: result.messages.at(-1) ? { text: result.messages.at(-1)!.text, contactId: result.messages.at(-1)!.contactId } : null } : item) } : current);
+      setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, status: result.status, updatedAt: result.updatedAt, attentionKind: result.attentionKind, pendingApprovals: result.decisions.filter(decision => decision.state === "pending").length, unreadCount: result.unreadCount ?? item.unreadCount, lastMessage: result.messages.at(-1) ? { text: result.messages.at(-1)!.text, contactId: result.messages.at(-1)!.contactId } : null } : item) } : current);
     }
     return result;
   }, []);
   const didRead = useCallback((id: string, unreadCount: number) => {
     setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, unreadCount } : item) } : current);
   }, []);
-  useConversationRead(thread, screen === "chats" && selected === thread?.id && !preferences && !newChat && !details && !playOpen && !reading && !source && !onboardingOpen && !discoveryOpen && !localPicker && !contactEditor && !profileId && !groupEditor, timeline, didRead, messageLimit);
+  useConversationRead(thread, !notificationRouting && screen === "chats" && selected === thread?.id && !preferences && !newChat && !details && !playOpen && !reading && !source && !onboardingOpen && !discoveryOpen && !localPicker && !contactEditor && !profileId && !groupEditor, timeline, didRead, messageLimit);
   const refresh = useCallback(async () => {
     lastFullRefresh.current = Date.now();
     const sequence = ++syncing.current;
@@ -257,8 +282,8 @@ function Messenger() {
     if (!mounted.current || sequence !== syncing.current) return;
     if (results[0].status === "fulfilled") { setData(results[0].value); write("bootstrap", results[0].value); setConnected(true); }
     else { setConnected(false); setError(errorText(results[0].reason)); }
-    if (results[1].status === "fulfilled") { setContacts(results[1].value.contacts); write("contacts", results[1].value.contacts); }
-    else setError(errorText(results[1].reason));
+    if (results[1].status === "fulfilled") { setContacts(results[1].value.contacts); write("contacts", results[1].value.contacts); setContactsObserved(true); }
+    else { setContactsObserved(false); setError(errorText(results[1].reason)); }
     if (results[2].status === "fulfilled") {
       setApprovals(results[2].value.approvals);
       setCollaborationApprovals(results[2].value.collaboration ?? []);
@@ -286,21 +311,90 @@ function Messenger() {
     await Promise.allSettled([refresh(), refreshFriends(), matrix.enabled ? matrix.act({ action: "status" }) : undefined]);
   };
   const refreshSafely = useCallback(() => void refresh().catch(e => { if (mounted.current) { setConnected(false); setError(errorText(e)); } }), [refresh]);
-  const openThread = useCallback((id: string, push = true) => {
+  const openThread = useCallback((id: string, push = true, fromNotification = false) => {
     setMatrixRoomId(null);
     setMatrixAgent(undefined);
     setRoomieOpen(false);
+    cancelNotificationRouting();
+    setNotificationRouting(fromNotification);
     viewEpoch.current += 1;
     currentId.current = id; setSelected(id); setScreen("chats"); setApprovalAgentId(null); setMobileDetail(true);
     if (screen !== "chats") { setFilter("all"); setSearch(""); }
     setThread(read(`thread.${id}`, null)); setDraftState(savedDraft(id));
-    draftRef.current = savedDraft(id); setError(""); setReading(null); setDetails(false); setMessageLimit(80); nearBottom.current = true; setNewMessages(false);
+    draftRef.current = savedDraft(id); setError(""); setReading(null); setDetails(false); setMessageLimit(80); nearBottom.current = !fromNotification; setNewMessages(false);
     if (push) { const url = new URL(location.href); url.hash = ""; url.searchParams.delete("workspace"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.searchParams.set("thread", id); history.pushState(null, "", url); }
-    if (id !== "new") void loadThread(id).catch(e => { if (currentId.current === id) setError(errorText(e)); });
-  }, [loadThread, screen]);
+    if (id !== "new") return loadThread(id).catch(e => {
+      if (currentId.current === id) setError(errorText(e));
+      return undefined;
+    });
+    return Promise.resolve(undefined);
+  }, [cancelNotificationRouting, loadThread, screen]);
+
+  notificationOpen.current = target => {
+    setPreferences(false); setNewChat(false); setSource(null); setProfileId(null);
+    setFriendsOpen(false); setShareAgentId(undefined); setShareCardId(undefined);
+    setGroupEditor(null); setPlayOpen(false); setContactEditor(null); setLocalPicker(null);
+    setOnboardingOpen(false); setDiscoveryOpen(false); setMeOpen(false);
+    const fresh = openThread(target.threadId, true, true);
+    const epoch = notificationEpoch.current;
+    void fresh.then(async current => {
+      if (notificationEpoch.current !== epoch || !mounted.current) return;
+      if (!current) { setNotificationRouting(false); return; }
+      if (target.kind !== "result" && !current.attentionTargets?.some(item => item.id === target.id && item.kind === target.kind)) {
+        setNotificationNotice("这项提醒已更新。下方显示当前会话。");
+        setNotificationRouting(false);
+        return;
+      }
+      if (target.kind === "approval") {
+        const snapshot = await api<{ approvals: Approval[] }>("/approvals").catch(() => undefined);
+        if (notificationEpoch.current !== epoch) return;
+        const approval = snapshot?.approvals.find(item => item.threadId === target.threadId && item.id === target.id && item.state === "pending");
+        if (approval) {
+          setApprovals(previous => [...previous.filter(item => item.id !== approval.id), approval]);
+          setVisitorRequestId(undefined); setApprovalAgentId(null); setApprovalNotice(""); setApprovalId(approval.id);
+          setSearch(""); setFilter("all"); setScreen("approvals"); setNotificationRouting(false);
+          return;
+        }
+        if (snapshot) {
+          setNotificationNotice("这项审批已更新。下方显示当前会话。");
+          setNotificationRouting(false);
+          return;
+        }
+      }
+      setNotificationFocus(target);
+    });
+  };
+  useEffect(() => {
+    const node = timeline.current;
+    if (!notificationFocus || !thread || thread.id !== notificationFocus.threadId || screen !== "chats" || !node) return;
+    const { kind, id } = notificationFocus;
+    const match = kind === "result" || kind === "message-input" ? "message-id"
+      : kind === "decision" || kind === "approval" || kind === "decision-recovery" ? "decision-id"
+      : kind === "work-recovery" ? "notification-work-id" : "notification-run-id";
+    const anchor = node.querySelector<HTMLElement>(`[data-${match}="${CSS.escape(id)}"]`);
+    const fullLimit = thread.messages.length + thread.runs.length;
+    if (!anchor && messageLimit < fullLimit) {
+      setMessageLimit(fullLimit);
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      if (anchor) {
+        nearBottom.current = false;
+        anchor.dataset.notificationFocus = "";
+        anchor.scrollIntoView({ block: "center" });
+        anchor.tabIndex = -1;
+        anchor.focus({ preventScroll: true });
+        anchor.addEventListener("blur", () => delete anchor.dataset.notificationFocus, { once: true });
+      } else setNotificationNotice("已打开这项提醒对应的会话。");
+      setNotificationFocus(null);
+      setNotificationRouting(false);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [notificationFocus, thread, screen, messageLimit]);
 
   const openMatrixRoom = (id: string, details: "agents" | null = null) => {
     if (!matrixAccount) return;
+    cancelNotificationRouting();
     setMatrixViewOwner(matrixAccount.mxid);
     setMatrixAgent(undefined);
     setMatrixProfileTrigger(null);
@@ -319,12 +413,14 @@ function Messenger() {
 
   const openMatrixAgent = (target: MatrixAgentTarget) => {
     if (!matrixAccount) return;
+    cancelNotificationRouting();
     setMatrixViewOwner(matrixAccount.mxid);
     setMatrixAgent(target); setMatrixRoomId(null); setScreen("chats"); setMobileDetail(true); setFriendsOpen(false); setFriendsChat(undefined);
     if (filter !== "all" && filter !== "agent") setFilter("all");
   };
 
   const openImportedAgent = (id: string) => {
+    cancelNotificationRouting();
     setMatrixAgent(undefined); setMatrixRoomId(null); setContactId(id); setScreen("contacts"); setMobileDetail(true);
     setSearch(""); setFilter("all");
     void refresh();
@@ -362,6 +458,7 @@ function Messenger() {
   }, [connected, data, openThread, screen, selected, roomieOpen, matrixRoomId, matrixAgent]);
 
   const openArtifact = (id: string, revisionId?: string) => {
+    cancelNotificationRouting();
     setArtifactRevision(revisionId || null); setArtifactId(id); setScreen("library"); setMobileDetail(true); setError("");
     const url = new URL(location.href); url.hash = ""; url.searchParams.delete("thread"); url.searchParams.set("artifact", id); if (revisionId) url.searchParams.set("revision", revisionId); else url.searchParams.delete("revision"); history.pushState(null, "", url);
   };
@@ -393,9 +490,9 @@ function Messenger() {
     return () => { mounted.current = false; clearTimeout(timer); clearTimeout(fullTimer); clearInterval(interval); events?.close(); unsubscribe?.(); document.removeEventListener("visibilitychange", visible); window.removeEventListener("online", invalidate); window.removeEventListener("offline", offline); };
   }, [desktop, refreshSafely, loadThread]);
   useEffect(() => {
-    const navigate = () => { const artifact = new URL(location.href).searchParams.get("artifact"); if (artifact) { setArtifactRevision(new URL(location.href).searchParams.get("revision")); setArtifactId(artifact); setScreen("library"); setMobileDetail(true); return; } const id = selectedId(); if (id) openThread(id, false); else { viewEpoch.current += 1; currentId.current = null; setSelected(null); setThread(null); setMobileDetail(false); } };
+    const navigate = () => { cancelNotificationRouting(); const artifact = new URL(location.href).searchParams.get("artifact"); if (artifact) { setArtifactRevision(new URL(location.href).searchParams.get("revision")); setArtifactId(artifact); setScreen("library"); setMobileDetail(true); return; } const id = selectedId(); if (id) openThread(id, false); else { viewEpoch.current += 1; currentId.current = null; setSelected(null); setThread(null); setMobileDetail(false); } };
     window.addEventListener("popstate", navigate); return () => window.removeEventListener("popstate", navigate);
-  }, [openThread]);
+  }, [cancelNotificationRouting, openThread]);
   useEffect(() => {
     const command = (value: string) => {
       if (document.querySelector("dialog[open]")) return;
@@ -415,6 +512,7 @@ function Messenger() {
   useEffect(() => {
     const node = timeline.current;
     if (!node) return;
+    if (notificationRouting) return;
     if (nearBottom.current) node.scrollTop = node.scrollHeight;
     else setNewMessages(true);
   }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail]);
@@ -511,7 +609,7 @@ function Messenger() {
       persistDraft(id, { ...current, attachments: [...current.attachments, ...added], revision: current.revision + 1 });
     } catch (e) { setError(errorText(e)); }
   };
-  const switchScreen = useCallback((value: Screen) => { setVisitorRequestId(undefined); setApprovalId(null); setApprovalNotice(""); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfileTrigger(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, []);
+  const switchScreen = useCallback((value: Screen) => { cancelNotificationRouting(); setVisitorRequestId(undefined); setApprovalId(null); setApprovalNotice(""); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfileTrigger(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, [cancelNotificationRouting]);
   useEffect(() => desktop?.onChanged(event => {
     if (event?.openAgentCardApprovals) switchScreen("approvals");
   }), [desktop, switchScreen]);
@@ -521,8 +619,7 @@ function Messenger() {
   const chatTitle = (chat: ThreadSummary) => chat.kind === "direct" ? contacts.find(c => c.id !== "self" && chat.memberIds?.includes(c.id))?.name || chat.title : chat.title;
   const runningAgents = thread?.runs.filter(run => run.status === "running" || run.status === "verifying").length ?? 0;
   const hasQueuedAgents = thread?.runs.some(run => run.status === "queued");
-  const headerStatus = directContact?.kind === "agent" && directContact.presence ? presenceText(directContact) :
-    directContact?.kind === "agent" && directContact.availability !== "ready" ? availabilityText[directContact.availability] :
+  const headerStatus = directContact ? presenceText(directContact) :
     thread?.kind === "group" ? (runningAgents ? `${runningAgents} 位伙伴正在参与` : hasQueuedAgents ? "消息已保存" : "") :
     runningAgents ? "正在处理" : hasQueuedAgents ? "等待处理" : "";
   const matches = (value: string) => value.toLowerCase().includes(search.toLowerCase());
@@ -669,7 +766,7 @@ function Messenger() {
       return false;
     }} />} />
     <aside className={`im-list-panel${screen === "contacts" ? " im-contact-list" : ""}`} id="im-list" data-testid="im-list-panel" aria-label={screen === "chats" ? "会话列表" : screen === "contacts" ? "联系人列表" : screen === "library" ? "作品列表" : "审批列表"}>
-      <ListToolbar screen={screen} search={search} filter={filter} pending={screen === "approvals" ? scopedApprovals.filter(unresolvedApproval).length + relationshipPending.length + scopedVisitorPending : pendingCount} inputRef={searchInput} onSearch={value => { if (screen === "approvals") { setApprovalId(null); setVisitorRequestId(undefined); setApprovalNotice(""); } setSearch(value); }}
+      <ListToolbar screen={screen} search={search} filter={filter} pending={screen === "approvals" ? scopedApprovals.filter(unresolvedApproval).length + relationshipPending.length + scopedVisitorPending : pendingCount} attention={(data?.threads || []).filter(item => item.attentionKind).length} inputRef={searchInput} onSearch={value => { if (screen === "approvals") { setApprovalId(null); setVisitorRequestId(undefined); setApprovalNotice(""); } setSearch(value); }}
         onFilter={value => { if (screen === "approvals") { setApprovalId(null); setVisitorRequestId(undefined); setApprovalNotice(""); } setFilter(value); }} onNew={() => screen === "contacts" ? setLocalPicker("local") : setNewChat(true)} />
       {screen === "approvals" && approvalAgentId && <div className="im-approval-scope" data-testid="im-approval-agent-scope">
         <span>{approvalAgent?.name || "当前 Agent"}</span>
@@ -680,7 +777,10 @@ function Messenger() {
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
         {screen === "chats" && <ConversationList threads={data?.threads || []} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
-          onOpen={openThread} onNew={() => setNewChat(true)} />}
+          onOpen={openThread} onNew={() => setNewChat(true)} notifications={notificationPrefs && {
+            modes: notificationPrefs.modes,
+            setMode: (threadId, value) => changeNotificationSettings({ kind: "mode", threadId, value }),
+          }} />}
         {screen === "contacts" && !search && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => setFriendsOpen(true)}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
           <span className="im-row-copy"><strong>好友管理</strong>{friendInvitationCount > 0 && <small>{friendInvitationCount} 份待处理邀请</small>}</span>
@@ -736,11 +836,7 @@ function Messenger() {
                   {!(contact.kind === "agent" && contact.binding?.type === "connection" && contact.handle.startsWith("remote-")) && <span className="im-handle">@{contact.handle}</span>}
                 </div>
                 {description && <p>{description}</p>}
-                <div className="im-contact-status">
-                  {contact.kind === "agent" && !contact.presence && <span className={contact.availability === "ready" ? "im-online-dot" : "im-offline-dot"} aria-hidden="true" />}
-                  <span>{contact.kind === "human" ? "本地联系人" : contact.configurationError || presenceText(contact, false) || availabilityText[contact.availability]}</span>
-                  {contact.presence?.lastSeenAt && contact.presence.state !== "online" && <small><History size={12} aria-hidden="true" />上次在线 {new Date(contact.presence.lastSeenAt).toLocaleString("zh-CN")}</small>}
-                </div>
+                <ContactStatusDetails contact={contact} />
               </div>
               {canOpenAgentSharing(contact) && <button type="button" className="im-contact-share im-icon"
                 aria-label="分享 Agent" title="分享 Agent" data-testid="im-contact-share" onClick={() => openAgentSharing(contact.id)}><Share2 size={16} aria-hidden="true" /></button>}
@@ -796,19 +892,25 @@ function Messenger() {
           </div>
         </header>
         {thread?.decisions.some(d => isWorkspaceApproval(d) && unresolvedApproval(d)) && <button className="im-pending-bar" data-testid="im-pending-bar"
-          onClick={() => { setApprovalAgentId(null); setApprovalId(thread.decisions.find(d => isWorkspaceApproval(d) && unresolvedApproval(d))!.id); setFilter("all"); setSearch(""); setScreen("approvals"); }}>
+          onClick={() => { cancelNotificationRouting(); setApprovalAgentId(null); setApprovalId(thread.decisions.find(d => isWorkspaceApproval(d) && unresolvedApproval(d))!.id); setFilter("all"); setSearch(""); setScreen("approvals"); }}>
           <ShieldCheck size={17} /><span>{thread.decisions.filter(d => isWorkspaceApproval(d) && unresolvedApproval(d)).length} 项审批需要你处理</span><ChevronRight size={17} />
         </button>}
+        {notificationNotice && <p className="im-notification-notice" data-testid="im-notification-notice" role="status">{notificationNotice}</p>}
         <div className="im-timeline" ref={timeline} data-testid="im-timeline" onScroll={e => { const node = e.currentTarget; nearBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100; if (nearBottom.current) setNewMessages(false); }}>
           {thread && thread.messages.length === 0 && thread.decisions.length === 0 && <div className="im-conversation-start"><Avatar contact={directContact} group={thread.kind === "group"} members={groupAvatarMembers(thread.memberIds, contacts)} size="large" /><h2>{thread.kind === "group" ? "伙伴到齐，开始聊吧。" : `和 ${directContact?.name || thread.title} 聊聊`}</h2><p>{thread.kind === "group" ? "成员会结合自己的角色选择回应；也可以 @ 指定一位伙伴。" : directContact?.instructions || directContact?.description || "发一条消息，开始这段对话。"}</p></div>}
-          {thread && <ConversationTimeline onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={() => setMessageLimit(value => value + 80)} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
+          {thread && <ConversationTimeline onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={() => setMessageLimit(value => value + 80)} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}
           {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到阿屋的对话与配置<ChevronRight size={16}/></button>}
           {thread && <CreationCards state={thread.creation} contacts={contacts} refresh={refresh} onOpen={openArtifact} onError={setError} />}
 
         </div>
-        {newMessages && <button className="im-new-messages" onClick={() => { if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight; nearBottom.current = true; setNewMessages(false); }}><ArrowDown size={16} />回到最新</button>}
+        {newMessages && <button className="im-new-messages" data-testid="im-new-results" onClick={() => {
+          const latest = thread?.messages.findLast(message => message.role === "assistant");
+          if (thread && latest) setNotificationFocus({ kind: "result", threadId: thread.id, id: latest.id });
+          else if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+          setNewMessages(false);
+        }}><ArrowDown size={16} />查看新消息</button>}
         <div className="im-composer-area">
           <>
           {replyMessage && <div className="im-composer-reply"><Reply size={17} /><span><strong>回复 {replyMessage.role === "user" ? "你" : replyMessage.contactSnapshot?.name || "助手"}</strong><small>{replyMessage.text.slice(0, 90)}</small></span><IconButton label="取消回复" onClick={() => editDraft({ replyTo: undefined })}><X size={16} /></IconButton></div>}
@@ -902,6 +1004,7 @@ function Messenger() {
       inviteFriend={groupEditor !== "new" && groupEditor?.id === thread.id ? groupInviteFriend : undefined}
       onSendInvite={sendGroupFriendInvite} onChanged={refresh} onClose={() => { setPlayOpen(false); setGroupInviteFriend(undefined); }} />}
     {preferences && data && <Preferences data={data} runs={screen === "chats" && thread?.id === selected ? thread.runs : undefined} onRefresh={refresh} onOpenAgentPicker={setLocalPicker}
+      notificationSettings={notificationPrefs && <NotificationSettings preferences={notificationPrefs} change={changeNotificationSettings} />}
       matrixSettings={matrix.enabled && <MatrixConnectionSettings snapshot={matrix.snapshot} act={command => {
         if (command.action === "logout") managedMatrix.pauseAutoConnect();
         return matrix.act(command);

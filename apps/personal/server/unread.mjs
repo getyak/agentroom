@@ -1,5 +1,63 @@
 import { APIError } from './store.mjs';
 
+export function notificationItems(thread, unread, now, control = () => null) {
+  const attention = [], results = [];
+  const target = (kind, id, timestamp) => {
+    const at = Date.parse(timestamp);
+    return { kind, id, threadId: thread.id, ...(Number.isFinite(at) && { at }) };
+  };
+  const pendingRuns = new Set();
+  for (const decision of thread.decisions) {
+    if (decision.state === 'unknown') {
+      attention.push(target('decision-recovery', decision.id, decision.observedAt || decision.createdAt));
+      pendingRuns.add(decision.runId);
+      continue;
+    }
+    if (decision.state !== 'pending' || (decision.expiresAt && +new Date(decision.expiresAt) <= now)) continue;
+    const inline = ['provider_approval', 'acp_permission'].includes(decision.kind) ||
+      (decision.authority && decision.authority !== 'agentroom') ||
+      (decision.requestType && decision.requestType !== 'authorization');
+    attention.push(target(inline ? 'decision' : 'approval', decision.id, decision.createdAt));
+    pendingRuns.add(decision.runId);
+  }
+
+  const latest = new Map(), runs = new Map();
+  for (const run of thread.runs) {
+    latest.set(run.contactId, run.id);
+    runs.set(run.id, run);
+  }
+  const attentionRuns = new Set();
+  for (const run of thread.runs) {
+    if (pendingRuns.has(run.id)) continue;
+    const needsRecovery = run.status === 'unknown' ||
+      (run.requiresReconciliation && !['queued', 'running', 'verifying'].includes(run.status));
+    const blockedInput = run.phase === 'planning_input' && run.status === 'blocked' && latest.get(run.contactId) === run.id;
+    const blockedGoal = run.agentSchedule && latest.get(run.contactId) === run.id && control(run.contactId);
+    const needsGoalInput = blockedGoal?.state === 'blocked' && blockedGoal.lastProcessedRunId === run.id;
+    if (needsRecovery || blockedInput || needsGoalInput) {
+      const needsInput = blockedInput || run.goalDecision?.goalStatus === 'needs_input';
+      const question = needsInput && thread.messages.findLast(message => message.runId === run.id && message.role === 'assistant');
+      if (question) attention.push(target('message-input', question.id, question.createdAt));
+      else if (run.collaboration?.workId) {
+        if (!attention.some(item => item.kind === 'work-recovery' && item.id === run.collaboration.workId)) {
+          attention.push(target('work-recovery', run.collaboration.workId, run.finishedAt));
+        }
+      } else attention.push(target(needsInput ? 'input' : 'recovery', run.id, run.finishedAt));
+      attentionRuns.add(run.id);
+    }
+  }
+
+  for (const message of unread) {
+    const run = runs.get(message.runId);
+    if (message.role !== 'assistant' || !message.text?.trim() || !run || run.status !== 'completed' ||
+        attentionRuns.has(run.id) || pendingRuns.has(run.id) || run.agentSchedule?.trigger === 'timer' ||
+        run.workspaceTrigger?.kind === 'heartbeat') continue;
+    const at = Date.parse(message.createdAt);
+    if (Number.isFinite(at) && at >= now - 15 * 60_000) results.push({ ...target('result', message.id), at });
+  }
+  return { id: thread.id, title: thread.kind === 'group' || thread.kind === 'direct' ? thread.title : '', group: thread.kind === 'group', attention, results };
+}
+
 /** Workspace-owned read cursors. Message IDs bound acknowledgments to a rendered snapshot. */
 export class UnreadMessages {
   constructor(store) {
@@ -14,10 +72,14 @@ export class UnreadMessages {
     });
   }
 
-  state(thread) {
+  incoming(thread) {
     const cursor = this.store.get('thread_read', thread.id);
     const index = cursor ? thread.messages.findIndex(message => message.id === cursor.messageId) : -1;
-    return { unreadCount: thread.messages.slice(index + 1).filter(message => message.role === 'assistant').length };
+    return thread.messages.slice(index + 1).filter(message => message.role === 'assistant');
+  }
+
+  state(thread) {
+    return { unreadCount: this.incoming(thread).length };
   }
 
   markRead(threadId, messageId) {

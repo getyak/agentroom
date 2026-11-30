@@ -1,4 +1,4 @@
-import { UnreadMessages } from './unread.mjs';
+import { notificationItems, UnreadMessages } from './unread.mjs';
 import http from 'node:http';
 import { syncNativeServices, nativeSource } from './native-services.mjs';
 import { readFile, stat, realpath } from 'node:fs/promises';
@@ -799,14 +799,20 @@ export async function createPersonalServer(options = {}) {
         try { return json(response, 201, await promise); }
         finally { if (body.clientId) integrationRequests.delete(body.clientId); }
       }
+      const visibleThread = thread => !['agent_onboarding', 'device_request', matrixOwnAgentPurpose].includes(thread.purpose);
+      const attentionFor = (thread, incoming = []) => notificationItems(thread, incoming, decisions.clock(), id => store.get('agent_control', id));
+      if (method === 'GET' && path === '/api/workspace/notification-snapshot') {
+        return json(response, 200, { threads: store.list('thread').filter(visibleThread)
+          .map(thread => attentionFor(thread, unread.incoming(thread))).filter(thread => thread.attention.length || thread.results.length) });
+      }
       if (method === 'GET' && path === '/api/bootstrap') {
         messenger.sync(await localAgents());
         return json(response, 200, {
           friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
-          threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request', matrixOwnAgentPurpose].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
+          threads: store.list('thread').filter(visibleThread).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(thread => { const { id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions } = thread; return { id: threadId, title, status, summary, updatedAt,
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
-            pendingApprovals: decisions.filter(d => d.state === 'pending').length, ...unread.state({ id: threadId, messages }) })),
+            pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.state(thread) }; }),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),
           settings: { im: messenger.settings(), defaultMode: 'codex', codexAvailable: codex.available, codexVersion: codex.version,
             localAgentId: store.get('setting', 'local-agent')?.agentId || 'codex' },
@@ -835,7 +841,12 @@ export async function createPersonalServer(options = {}) {
         notify({ threadId: thread.id }); worker.kick();
         return json(response, 201, thread);
       }
-      if (method === 'GET' && (match = path.match(/^\/api\/threads\/([^/]+)$/))) return json(response, 200, { ...decisionThread(store, store.require('thread', match[1]), decisions.clock), ...unread.state(store.require('thread', match[1])), creation: creation.forThread(match[1]) });
+      if (method === 'GET' && (match = path.match(/^\/api\/threads\/([^/]+)$/))) {
+        const thread = store.require('thread', match[1]);
+        const { attention } = attentionFor(thread);
+        return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.state(thread),
+          attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]) });
+      }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/read$/))) {
         const body = await readJSON(request);
         const { changed, ...state } = unread.markRead(match[1], body.messageId);

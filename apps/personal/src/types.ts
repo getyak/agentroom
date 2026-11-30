@@ -172,9 +172,11 @@ export type ThreadSummary = {
   version?: number;
   lastMessage?: { text: string; contactId?: string } | null;
   pendingApprovals?: number;
+  attentionKind?: Exclude<import("./desktop-contract").PersonalNotificationKind, "result"> | null;
   unreadCount?: number;
 };
 export type Thread = ThreadSummary & {
+  attentionTargets?: import("./desktop-contract").PersonalNotificationTarget[];
   purpose?: string;
   sharedAgent?: unknown;
   creation?: CreationState;

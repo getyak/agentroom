@@ -125,3 +125,7 @@
   .im-app.im-native.im-show-detail { grid-template-columns: 60px minmax(0, 1fr); }
   .im-app.im-native.im-show-detail > .im-rail { display: flex; }
 }
+
+.im-attention-heading { margin: 12px 14px 4px; color: var(--im-muted); font-size: 12px; font-weight: 600; }
+.im-notification-menu { border-top: 1px solid var(--im-line); margin-top: 4px; padding-top: 4px; }
+.im-notification-unchecked { visibility: hidden; }

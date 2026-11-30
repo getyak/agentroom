@@ -106,12 +106,14 @@ try {
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/?thread=thr_direct`);
   await expect(page.getByTestId('im-chat-info')).toContainText('研究伙伴');
-  await expect(page.getByTestId('im-header-status')).toBeHidden();
+  await expect(page.getByTestId('im-header-status')).toHaveText('配置可用 · 这台 Mac');
+  await expect(page.getByTestId('im-chat-info').getByTestId('im-presence-dot')).toHaveAttribute('data-status', 'configured');
   await expect(page.getByTestId('im-chat-info')).not.toContainText('synthetic-model');
   await page.getByTestId('im-message-input').fill('尚未发送的聊天草稿');
   await page.getByTestId('im-timeline').evaluate(node => { node.scrollTop = 120; node.dispatchEvent(new Event('scroll')); });
   const scrollTop = await page.getByTestId('im-timeline').evaluate(node => node.scrollTop);
   await page.getByTestId('im-chat-info').click();
+  await expect(page.getByTestId('im-agent-profile').getByTestId('im-contact-presence')).toHaveAttribute('data-status', 'configured');
   await expect(page.getByTestId('im-agent-control')).toBeVisible();
   await expect(page.getByTestId('im-agent-schedule-enabled')).not.toBeChecked();
   check('quiet chat header opens contextual settings with scheduling off by default');

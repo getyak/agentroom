@@ -197,7 +197,7 @@ export class PersonalHost {
           const event = data.event && typeof data.event === "object" ? data.event as PersonalChange : {};
           const preview = event.previewCheck;
           const valid = preview && [preview.workId, preview.artifactId, preview.revisionId].every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value));
-          this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.friendsAccountChanged === true ? { friendsAccountChanged: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
+          this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.progressOnly === true ? { progressOnly: true } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.friendsAccountChanged === true ? { friendsAccountChanged: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
         } else if (data.type === "federated-agent-receipt" && this.state === "ready") {
           void this.publishFederatedReceipt(child, ownerId, data);
         } else if (data.type === "federated-agent-receipt-cancel" && typeof data.requestId === "string") {
@@ -234,6 +234,11 @@ export class PersonalHost {
 
   async request(input: PersonalRequest): Promise<PersonalResponse> {
     return this.sendRequest(readPersonalRequest(input));
+  }
+
+  async notificationSnapshot(): Promise<PersonalResponse> {
+    if (this.state !== "ready") return unavailable(this.error);
+    return this.sendRequest({ path: "/api/workspace/notification-snapshot", method: "GET" });
   }
 
   /** Main-process folder chooser only; never exposed through renderer request. */

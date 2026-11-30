@@ -348,6 +348,7 @@ class FriendDirectory {
       return [{ ...(own && { id }), name, description, sample, ...(card && { cardToken, ...card }) }];
     });
     const presence = profile?.presence;
+    const presenceExpiresInMs = profile ? Math.min(profilePresenceTTL, profile.seen_at + profilePresenceTTL - this.clock()) : 0;
     return {
       person: this.person(owner),
       bio: profile?.bio ?? '', agents,
@@ -355,7 +356,7 @@ class FriendDirectory {
         (SELECT count(*) FROM friend_follows WHERE follower=?) AS following,
         (SELECT count(*) FROM friend_follows WHERE followed=?) AS followers`).get(owner, owner),
       ...follow, canMessage: friends || (follow.following && follow.followsYou),
-      ...(friends && verified && presence && presence !== 'hidden' && this.clock() - profile.seen_at < profilePresenceTTL && { presence }),
+      ...(friends && verified && presence && presence !== 'hidden' && presenceExpiresInMs > 0 && { presence, presenceExpiresInMs }),
       ...(friends && verified && { friendAgents: published.map(({ name }) => name) }),
       ...(own && { options: published, presencePreference: presence ?? 'hidden' }),
     };
