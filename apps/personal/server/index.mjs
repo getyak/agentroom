@@ -149,6 +149,19 @@ export async function createPersonalServer(options = {}) {
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
   const store = new PersonalStore(dataDir);
   const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch });
+  const friendCardSetting = 'friend-profile-agent-source';
+  const friendCardId = (source, contactId) => digest(JSON.stringify([source, contactId]));
+  const canPublishFriendCard = contact => contact.kind === 'agent' && !contact.systemRole && !contact.externalGuest &&
+    !contact.groupLegacy && (contact.added !== false || contact.availability !== 'not_installed');
+  const localFriendState = result => {
+    if (!Array.isArray(result.profileAgents)) return result;
+    const { profileAgents, ...state } = result;
+    const source = store.get('setting', friendCardSetting)?.source;
+    const local = new Map(source ? store.list('contact').filter(canPublishFriendCard)
+      .map(contact => [friendCardId(source, contact.id), contact.id]) : []);
+    return { ...state, localProfileAgents: profileAgents.flatMap(agent => local.has(agent.id) ? [{ id: local.get(agent.id), name: agent.name }] : []),
+      otherProfileAgents: profileAgents.filter(agent => !local.has(agent.id)) };
+  };
   const friendWatch = new AbortController();
   const publicConnection = connection => ({ ...connectionView({ ...connection, nango: store.get('nango_connection', connection.id) }),
     ...(nativeSource(store, connection) ? { nativeService: true } : {}) });
@@ -356,14 +369,35 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') return json(response, 200, await friends.state());
+        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
         if (method === 'POST') {
           const body = await readJSON(request);
+          if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
+            if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+            if (body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
+            if (body.action === 'hide-published-profile-agent') {
+              if (Object.keys(body).some(key => !['action', 'agentId', 'profileCode'].includes(key))) invalid('无效的名片设置');
+              const result = await friends.act({ action: 'profile-agent-visibility', agentId: body.agentId, visible: false });
+              return json(response, 200, localFriendState(result));
+            }
+            if (Object.keys(body).some(key => !['action', 'contactId', 'visible', 'profileCode'].includes(key)) ||
+                typeof body.contactId !== 'string' || typeof body.visible !== 'boolean') invalid('无效的名片设置');
+            const contact = store.require('contact', body.contactId);
+            if (!canPublishFriendCard(contact)) invalid('只能展示自己的 Agent');
+            const setting = store.get('setting', friendCardSetting) ||
+              store.put('setting', { id: friendCardSetting, source: id('profile') });
+            const result = await friends.act({
+              action: 'profile-agent-visibility', agentId: friendCardId(setting.source, contact.id), visible: body.visible,
+              ...(body.visible && { name: contact.name }),
+            });
+            return json(response, 200, localFriendState(result));
+          }
+          if (body.action === 'profile-agent-visibility') invalid('请从本机 Agent 列表更改名片可见性');
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           const result = await friends.act(body);
           if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
-          return json(response, 200, result);
+          return json(response, 200, localFriendState(result));
         }
       }
       if (path === '/api/friends/watch' && method === 'POST') {
