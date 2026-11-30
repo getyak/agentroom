@@ -784,10 +784,11 @@ export class FederatedAgentUtility {
         || channel.channelGeneration !== invocation.channelGeneration) throw changed();
       return requestView(this.host.receive(invocation.caller, invocation.input, invocation));
     }
-    const owner = this.#owner(command.owner);
-    const { ownerMxid } = owner;
     if (action === 'profile-list' || action === 'profile-visibility') {
-      const id = digest(ownerMxid);
+      // Only the native Matrix host dispatches these account-scoped settings.
+      // The verified lease still gates both socket delivery and recipient reads.
+      if (!mxid(command.ownerMxid)) throw invalid();
+      const id = digest(command.ownerMxid);
       const current = this.store.get(ownProfiles, id) || { id, revision: 0, cards: [] };
       if (action === 'profile-list') return { epoch: current.epoch, revision: current.revision, cards: current.cards };
       if (!token(command.contactId) || typeof command.visible !== 'boolean') throw invalid();
@@ -803,6 +804,8 @@ export class FederatedAgentUtility {
       const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards });
       return { epoch: saved.epoch, revision: saved.revision, cards: saved.cards };
     }
+    const owner = this.#owner(command.owner);
+    const { ownerMxid } = owner;
     if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'device-conversations') return this.#deviceConversations(owner);
     if (action === 'device-view') return this.#deviceView(owner, command.scope, command.targetKey, command.groupRoomId);

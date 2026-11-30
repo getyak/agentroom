@@ -31,9 +31,10 @@ export type FederatedAgentCommand =
   | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string }
   | { action: "matrix-dm-dispatch" | "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
   | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
+  | { action: "profile-list"; ownerMxid: string }
+  | { action: "profile-visibility"; ownerMxid: string; contactId: string; visible: boolean }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" | "profile-list" }
-    | { action: "profile-visibility"; contactId: string; visible: boolean }
+    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
