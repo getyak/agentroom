@@ -11,7 +11,19 @@
 .agent-share-identity > div:last-child { min-width: 0; }
 .friends-page .agent-share-card h1 { margin: 0; font-size: clamp(1.65rem, 5vw, 2.05rem); line-height: 1.15; letter-spacing: -.035em; overflow-wrap: anywhere; }
 .agent-share-card .agent-share-identity p { margin-top: 4px; color: #50675b; overflow-wrap: anywhere; }
-.agent-share-avatar { display: grid; place-items: center; flex: 0 0 58px; height: 58px; border-radius: 18px; color: #165b3d; background: #e8f3eb; }
+.agent-share-identity > .im-avatar { border-radius: 16px; }
+.agent-shared-profile { display: grid; gap: 12px; }
+.agent-shared-profile h3 { font-size: 18px; overflow-wrap: anywhere; }
+.agent-shared-facts { display: flex; flex-wrap: wrap; gap: 5px; }
+.agent-shared-facts > span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 6px; color: var(--im-muted, #43594f); background: var(--im-well, #eaf3ee); font-size: 12px; }
+.agent-shared-model { display: grid; gap: 6px; margin: 0; padding: 10px; border: 1px solid var(--im-line, #dbe4dd); border-radius: 8px; font-size: 12px; }
+.agent-shared-model > div { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 6px; }
+.agent-shared-model dt { color: var(--im-muted, #54695f); }
+.agent-shared-model dd { margin: 0; overflow-wrap: anywhere; }
+.agent-shared-profile-dialog .agent-shared-profile { padding: 18px; }
+.friends-page .agent-share-card .im-avatar { --im-paper: #fff; }
+.friends-page .agent-share-card .agent-share-identity p { margin: 4px 0 0; }
+
 .agent-share-description { white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-share-start { display: grid; gap: 14px; justify-items: start; }
 .agent-share-start .friends-field { width: min(100%, 260px); }
@@ -26,21 +38,30 @@
 .agent-share-inbox .im-chat-row { min-height: 54px; gap: 8px; padding: 6px 9px; }
 .agent-share-shell .im-conversation-header { min-height: 60px; padding-block: 8px; gap: 8px; }
 .agent-share-shell .im-chat-identity { min-width: 0; }
-.agent-share-shell .im-chat-identity strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-share-shell .im-chat-identity strong { display: flex; align-items: center; gap: 5px; min-width: 0; overflow-wrap: anywhere; }
+.agent-share-shell .im-chat-identity strong svg { flex-shrink: 0; }
 .agent-share-shell .agent-share-header-actions { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 3px 10px; flex-shrink: 0; max-width: 55%; }
 .agent-share-header-actions .friends-text { display: inline-flex; align-items: center; gap: 4px; color: var(--im-blue); font-size: 12px; text-decoration: none; }
 .agent-share-header-actions .friends-text:hover { text-decoration: underline; }
-.agent-share-bubble { min-width: 0; }
-.agent-share-shell .im-message.outgoing .agent-share-bubble { color: #fff; white-space: pre-wrap; }
+.agent-share-plain-message { color: #fff; white-space: pre-wrap; }
+.agent-share-message-group .im-message { margin-block: 0; }
+.agent-share-message-group .im-message-avatar { display: grid; align-self: end; }
+.agent-share-copy-notice { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .agent-share-shell .im-timeline { display: flex; flex-direction: column; gap: 9px; }
-.agent-share-shell .im-timeline > .im-message { margin-block: 0; }
+
 .agent-share-status { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--im-line); color: var(--im-muted); background: var(--im-sidebar); font-size: 12px; text-align: center; }
 .agent-share-status svg { flex: none; }
+.agent-share-shell .agent-share-chat { display: flex; }
+.agent-share-message-group .im-message-actions:focus-within { opacity: 1; }
 .agent-share-shell .im-composer-area { background: var(--im-paper); }
-@media (max-width: 760px) {
+@media (hover: none) {
+  .agent-share-message-group .im-message.incoming { grid-template-columns: 31px minmax(0, 1fr); }
+  .agent-share-message-group .im-message.incoming .im-message-actions { grid-column: 2; }
+}
+@media (max-width: 680px) {
   .im-app.agent-share-shell { grid-template-columns: minmax(0, 1fr); }
   .agent-share-shell .agent-share-inbox { display: none; }
-  .agent-share-shell .agent-share-chat { display: flex; }
+  .agent-share-message-group .im-message-actions { position: static; }
   .agent-share-shell .im-conversation-header { padding-inline: 12px; }
 }
 @media (max-width: 430px) {
@@ -56,6 +77,5 @@
 @media (max-width: 430px) {
   .friends-page main:has(.agent-share-card) { margin-block-start: 0; border-radius: 16px; }
   .friends-panel.agent-share-card { gap: 14px; }
-  .agent-share-avatar { flex-basis: 48px; height: 48px; border-radius: 13px; }
-  .agent-share-avatar svg { width: 25px; height: 25px; }
+  .agent-share-identity > .im-avatar { width: 48px; height: 48px; border-radius: 13px; }
 }

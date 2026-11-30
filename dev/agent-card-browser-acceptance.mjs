@@ -94,7 +94,9 @@ try {
   const chat = guest.getByTestId('agent-share-conversation');
   const timeline = guest.getByTestId('agent-share-timeline');
   await expect(timeline).toBeVisible();
-  await expect(guest.getByTestId('agent-share-description')).toHaveText('擅长设计周末路线。');
+  await guest.getByTestId('agent-share-profile-open').click();
+  await expect(guest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('擅长设计周末路线。');
+  await guest.getByTestId('personal-modal-close').click();
   const mobileChat = await chat.boundingBox();
   assert.ok(mobileChat.width >= 380 && mobileChat.height >= 820, 'mobile chat fills the viewport');
   await expect(guest.getByTestId('agent-share-message-input')).toBeInViewport();
@@ -240,21 +242,28 @@ try {
   await creator.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
   await signIn(creator, 'workspace-owner@example.test');
   await creator.getByTestId('im-agent-sharing-public').check();
+  await creator.getByTestId('im-agent-sharing-model').check();
   await creator.getByTestId('im-agent-sharing-description').fill('在这里讨论你的周末路线。');
   await creator.getByTestId('im-agent-sharing-create').click();
   const url = await creator.getByTestId(/^im-agent-sharing-link-[a-f0-9-]{36}$/).inputValue();
   if (evidence) await creator.getByTestId('im-agent-sharing').screenshot({ path: join(evidence, 'owner-share.png') });
-  const freshGuest = await newPage();
+  await creator.getByTestId('personal-modal-close').click();
+  await creator.getByTestId('im-nav-approvals').click();
+  const freshGuest = await newPage({ viewport: { width: 760, height: 700 } });
   await freshGuest.goto(url);
   await expect(freshGuest.getByTestId('agent-share-name')).toHaveText('旅行 Codex');
   await freshGuest.getByTestId('agent-share-start').click();
+  await freshGuest.getByTestId('agent-share-profile-open').click();
+  await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
+  await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('在这里讨论你的周末路线。');
+  if (evidence) await freshGuest.getByTestId('agent-shared-profile').screenshot({ path: join(evidence, 'visitor-agent-profile.png') });
+  await freshGuest.getByTestId('personal-modal-close').click();
+  await expect(freshGuest.getByTestId('agent-share-inbox')).toBeVisible();
   await send(freshGuest, '这条消息通过你的审批后，帮我查清行程。');
   await expect(freshGuest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
   const { requests } = await workspaceRequest('/friends', { action: 'card-inbox' });
   assert.equal(requests.length, 1);
   await creator.bringToFront();
-  await creator.getByTestId('personal-modal-close').click();
-  await creator.getByTestId('im-nav-approvals').click();
   await creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`).click();
   for (const choice of ['once', '1d', '7d', '30d', 'deny']) {
     await expect(creator.getByTestId(`im-agent-visitor-${choice}`)).toBeEnabled();
@@ -263,6 +272,8 @@ try {
   await creator.getByTestId('im-agent-visitor-7d').click();
   await freshGuest.bringToFront();
   await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText('已通过本机工作区回复。', { timeout: 15000 });
+  await workspaceRequest('/friends', { action: 'auth-logout' });
+  await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
   assert.deepEqual(pageErrors, []);
   console.log('PASS owner name-side share, all five decision controls, desktop-style approvals and source worker relay');
 } finally {

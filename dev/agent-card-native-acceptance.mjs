@@ -36,7 +36,8 @@ try {
   const { challengeId } = await action('auth-start', { email: 'native-card-owner@example.test' });
   ({ sessionToken: ownerToken } = await action('auth-verify', { challengeId, code, name: 'Native card owner' }));
   const { card } = await action('card-create', { clientId: randomUUID(), localAgentId: 'agent_codex', name: 'Native test Agent',
-    description: 'Synthetic native acceptance', audience: 'public' });
+    description: 'Synthetic native acceptance', audience: 'public',
+    profile: { harness: 'codex', color: 'teal', icon: 'auto', model: { name: 'native-model', provider: 'openai' } } });
   await action('card-open', { token: card.token, nickname: 'Guest' }, true);
   await action('card-send', { token: card.token, clientId: randomUUID(), text: 'Hello from the Web' }, true);
   const { requests } = await action('card-inbox');
@@ -60,6 +61,10 @@ try {
   const cardWindow = await windowPromise;
   await expect(cardWindow.getByTestId('agent-share-name')).toHaveText('Native test Agent');
   await expect(cardWindow.getByTestId('agent-share-message-agent')).toContainText('Reply for the same conversation');
+  await cardWindow.getByTestId('agent-share-profile-open').click();
+  await expect(cardWindow.getByTestId('agent-shared-model')).toContainText('native-model');
+  await expect(cardWindow.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('Synthetic native acceptance');
+  await cardWindow.getByTestId('personal-modal-close').click();
   await expect(cardWindow.getByTestId('agent-share-open-mac')).toHaveCount(0);
   assert.equal(await cardWindow.evaluate(() => typeof window.agentStudioPersonal), 'undefined');
   assert.equal(await cardWindow.evaluate(() => typeof window.require), 'undefined');

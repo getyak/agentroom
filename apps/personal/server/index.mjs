@@ -422,11 +422,12 @@ export async function createPersonalServer(options = {}) {
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
           const result = body.action === 'card-create' ? await agentCardHost.create(body) : expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
-          if (['auth-verify', 'auth-logout', 'card-decide', 'card-revoke'].includes(body.action)) {
+          const friendsAccountChanged = body.action === 'auth-verify' || body.action === 'auth-logout';
+          if (friendsAccountChanged || ['card-decide', 'card-revoke'].includes(body.action)) {
             agentCardHost.kick();
-            notify({ agentCardInbox: true });
+            notify({ agentCardInbox: true, ...(friendsAccountChanged && { friendsAccountChanged }) });
           }
-          if (body.action === 'auth-verify' || body.action === 'auth-logout') friendsAgentHost.accountChanged();
+          if (friendsAccountChanged) friendsAgentHost.accountChanged();
           return json(response, 200, localFriendState(result));
         }
       }
@@ -769,7 +770,7 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && path === '/api/bootstrap') {
         messenger.sync(await localAgents());
         return json(response, 200, {
-          ...(friends.session && { friendsAccountReady: true }),
+          friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
           threads: store.list('thread').filter(t => !['agent_onboarding', 'device_request', matrixOwnAgentPurpose].includes(t.purpose)).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(({ id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions }) => ({ id: threadId, title, status, summary, updatedAt,
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,

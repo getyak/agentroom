@@ -3,7 +3,7 @@ import { useConversationRead } from "./use-conversation-read";
 import { presenceText } from "./contact-presence";
 import { directoryContacts, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { desktopBridge } from "./native";
 import { DecisionView, Modal, Preferences, Reader } from "./ConversationPanels";
@@ -21,6 +21,7 @@ import { CreationCards } from "./CreationCard";
 import { ArtifactLibrary, LibraryWelcome } from "./ArtifactLibrary";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import "./artifacts.css";
+import { ChatSendButton } from "./ChatMessage";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
@@ -141,7 +142,12 @@ function Messenger() {
   const [shareAgentId, setShareAgentId] = useState<string>();
   const [shareCardId, setShareCardId] = useState<string>();
   const [visitorRequestId, setVisitorRequestId] = useState<string>();
-  const visitorApprovals = useVisitorApprovals(data?.friendsAccountReady === true);
+  const viewingApprovals = screen === "approvals";
+  // Older standalone services do not advertise account readiness. Probe the inbox when opened.
+  const visitorApprovals = useVisitorApprovals(data?.friendsAccountReady === true ||
+    Boolean(viewingApprovals && data && data.friendsAccountReady === undefined), viewingApprovals);
+  const refreshVisitorInbox = useRef(visitorApprovals.invalidate);
+  refreshVisitorInbox.current = visitorApprovals.invalidate;
   useEffect(() => desktop?.onFriendShare?.(target => {
     if (target.kind === "card") return;
     setFriendShare(current => ({ target, sequence: (current?.sequence ?? 0) + 1 }));
@@ -330,7 +336,18 @@ function Messenger() {
     const invalidate = () => { if (timer) return; timer = setTimeout(() => { timer = undefined; const id = currentId.current; if (id && id !== "new" && Date.now() - lastFullRefresh.current < 1000) { void loadThread(id).catch(e => setError(errorText(e))); if (!fullTimer) fullTimer = setTimeout(() => { fullTimer = undefined; refreshSafely(); }, Math.max(20, 1000 - (Date.now() - lastFullRefresh.current))); } else { clearTimeout(fullTimer); fullTimer = undefined; refreshSafely(); } }, 80); };
     const unsubscribe = desktop?.onChanged(invalidate);
     const events = desktop ? null : new EventSource("/api/events");
-    if (events) { events.addEventListener("invalidation", invalidate); events.onopen = invalidate; events.onerror = () => setConnected(false); }
+    if (events) {
+      events.addEventListener("invalidation", event => {
+        invalidate();
+        try {
+          const change = JSON.parse(event.data);
+          if (change?.agentCardInbox) refreshVisitorInbox.current(change.friendsAccountChanged === true);
+        }
+        catch { /* A workspace invalidation can carry no metadata. */ }
+      });
+      events.onopen = () => { invalidate(); refreshVisitorInbox.current(); };
+      events.onerror = () => setConnected(false);
+    }
     const interval = desktop ? setInterval(invalidate, 10000) : undefined;
     const visible = () => { if (!document.hidden) invalidate(); };
     document.addEventListener("visibilitychange", visible); window.addEventListener("online", invalidate);
@@ -656,7 +673,7 @@ function Messenger() {
             disabled={!connected || sending || Boolean(draft.pending)} onChange={workspaceFiles => editDraft({ workspaceFiles })} />}
           {draft.pending && !sending && <div className="im-send-recovery" data-testid="im-send-recovery" role="status">上次发送尚未确认，点发送会重试原消息；新写的内容会保留。</div>}
           {mentionCandidates.length > 0 && <div ref={mentionList} className="im-mentions" id="im-mention-list" data-testid="im-mention-list" role="listbox" aria-label="选择要提及的 Agent">{mentionCandidates.map((c, index) => <button type="button" role="option" tabIndex={-1} aria-selected={index === activeMention} id={`im-mention-option-${c.id}`} key={c.id} data-testid={`im-mention-${c.id}`} onMouseEnter={() => setMentionIndex(index)} onClick={() => selectMention(c)}><Avatar contact={c} size="small" /><span>{c.name}<small>@{c.handle}</small></span></button>)}<p className="im-mention-hint" aria-hidden="true">↑↓ 选择 · Enter 采用 · Esc 收起</p></div>}
-          <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title="添加文本资料"><Paperclip size={22} /><input type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml" aria-label="添加文本资料" data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label><textarea ref={input} rows={1} maxLength={30000} value={draft.text} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-option-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><button className="im-send" type="submit" aria-label={draft.pending ? "重试发送原消息" : "发送消息"} data-testid="im-send" disabled={sending || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !draft.text.trim() && !draft.attachments.length)}>{sending ? <Loader2 size={21} className="working" /> : <ArrowUp size={23} />}</button></form>
+          <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title="添加文本资料"><Paperclip size={22} /><input type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml" aria-label="添加文本资料" data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label><textarea ref={input} rows={1} maxLength={30000} value={draft.text} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-option-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !draft.text.trim() && !draft.attachments.length)} /></form>
           {(selected === "new" || (thread && !thread.kind)) && <details className="im-send-options"><summary data-testid="im-send-options-toggle">{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local") === "local" ? "本地整理" : (draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" ? data?.connections.find(c => c.id === (draft.connectionId ?? thread?.runs.at(-1)?.connectionId))?.name || "原连接已移除" : "本机助手"}<ChevronRight size={13} /></summary><div><label>发送方式<select data-testid="im-task-mode" value={draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local"} onChange={e => editDraft({ mode: e.target.value as Draft["mode"], connectionId: e.target.value === "connection" ? draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? "" : "" })}><option value="local">本地整理资料</option><option value="codex">本机助手</option><option value="connection">已连接服务</option></select></label>{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" && <label>选择连接<select data-testid="im-task-connection" value={draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? ""} onChange={e => editDraft({ connectionId: e.target.value })}><option value="">请选择原连接</option>{data?.connections.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}{Boolean(draft.connectionId) && !data?.connections.some(c => c.id === draft.connectionId) && <option value={draft.connectionId}>原连接已移除</option>}</select></label>}</div></details>}
           {draft.recoveryError && <p className="im-error" role="alert">{draft.recoveryError}</p>}
           {draftWarning && <p className="im-error" role="alert">本机草稿存储已满，当前内容仅保留在此窗口，请先复制保存。</p>}

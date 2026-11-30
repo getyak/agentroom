@@ -56,6 +56,38 @@ async function fixture(t) {
   } };
 }
 
+test('shared profile is scoped to the intended recipient and pinned at creation', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner@example.test');
+  const recipient = await f.login('reader@example.test', true);
+  const stranger = await f.login('stranger@example.test', true);
+  const profile = { harness: 'pi', color: 'teal', icon: 'code',
+    model: { name: 'shared-model+qa@local', provider: 'openai', thinking: 'medium' } };
+  const clientId = randomUUID();
+  const fields = { clientId, audience: 'email', recipient: 'reader@example.test', profile };
+  const share = await f.create(owner.auth, fields);
+  const { token } = share.card;
+
+  for (const auth of [{}, stranger.auth]) {
+    const preview = await f.ok('card-preview', { token }, auth);
+    assert.equal(preview.eligible, false);
+    assert.equal(preview.card.profile, undefined);
+  }
+  const preview = await f.ok('card-preview', { token }, recipient.auth);
+  assert.deepEqual(preview.card.profile, profile);
+  assert.deepEqual(await f.create(owner.auth, { ...fields, profile: { model: profile.model,
+    icon: profile.icon, color: profile.color, harness: profile.harness } }), share);
+  const changed = { ...fields, name: 'Codex', description: '聊聊书', localAgentId: 'local_codex',
+    profile: { ...profile, color: 'blue' } };
+  assert.equal((await f.raw('card-create', changed, owner.auth)).status, 409);
+  const privateFields = { ...changed, clientId: randomUUID(), profile: { ...profile, quota: 1 } };
+  assert.equal((await f.raw('card-create', privateFields, owner.auth)).status, 400);
+  const opened = await f.open(share.card, {}, recipient.auth);
+  const { handoff } = await f.ok('card-handoff', { token }, opened.auth);
+  const app = await f.open(share.card, { handoff });
+  assert.deepEqual((await f.ok('card-preview', { token }, app.auth)).card.profile, profile);
+});
+
 test('public visitor approval is scoped to conversation, survives restart, supports handoff and expires', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner@example.test');
@@ -122,6 +154,7 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   const app = await f.open(card, { handoff });
   assert.deepEqual(app.conversation, visitor.conversation);
   assert.deepEqual(app.messages.map(item => item.text), [send.text, '《海边的卡夫卡》']);
+  assert.ok(app.messages.every(message => message.createdAt === f.now));
   assert.equal((await f.raw('card-open', { token, handoff })).status, 409);
 
   const next = { token, clientId: randomUUID(), text: '这本书讲什么？' };

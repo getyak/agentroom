@@ -505,6 +505,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const profile = accounts.required ? session && { code: session.code, name: session.name } : directory.account(identity.token);
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
+        cardProfiles: true,
         ...(accounts.required && { auth: accounts.state(currentSession) }),
         ...(currentSession && person && { profileAgents: directory.profileAgents(person.code) }),
       });

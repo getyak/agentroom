@@ -557,7 +557,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 ### Agent 名片和运行器
 
-好友服务的同源 `POST /api/friends` 接受 `card-preview`、`card-open`、`card-view`、`card-send` 和 `card-handoff`。每次访问通过 `token` 定位名片。发送附带稳定的 `clientId` 和正文，Mac 交接通过 `card-open` 的 `handoff` 兑换。独立 HttpOnly Cookie 保存访客会话。验证过的指定好友或邮箱能在原网页恢复对话，匿名访客只能访问自己浏览器中建立的会话。
+好友服务的同源 `POST /api/friends` 接受 `card-preview`、`card-open`、`card-view`、`card-send` 和 `card-handoff`。每次访问通过 `token` 定位名片。发送附带稳定的 `clientId` 和正文，Mac 交接通过 `card-open` 的 `handoff` 兑换。独立 HttpOnly Cookie 保存访客会话。验证过的指定好友或邮箱能在原网页恢复对话，匿名访客只能访问自己浏览器中建立的会话。支持 `cardProfiles` 的好友服务可在获邀访客的 `card-preview` 响应中提供 `card.profile`。它是分享时的头像、客户端类型及可选的公开模型和思考深度快照。回复中每条消息的 `createdAt` 为毫秒时间戳，旧服务可能省略。
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
