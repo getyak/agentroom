@@ -10,7 +10,7 @@ import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
 import { wireAgentDirectory, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../shared/matrix-agent-device";
 import {
-  MATRIX_IPC, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid,
+  MATRIX_IPC, isMatrixAgentCommand, matrixKeyFileLimit, readMatrixCommand, readMatrixHome, readMxid, sameMatrixOwnAgentScope,
   type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../shared/federated-matrix";
 import { isTrustedDocument } from "../shared/personal-api";
@@ -83,6 +83,11 @@ export class MatrixHost {
   private proofTimer?: ReturnType<typeof setTimeout>;
   private proofInterval?: ReturnType<typeof setInterval>;
   private refreshingProof = false;
+  private ownReplyTimer?: ReturnType<typeof setTimeout>;
+  private ownReplyFlush?: AbortController;
+  private ownReplyRefresh = false;
+  private ownPreparedAwaitingEcho = false;
+  private ownReplyFailures = new Map<string, NonNullable<MatrixSnapshot["ownAgentFailures"]>>();
   private refreshAgain = false;
 
   constructor(userData: string, devUrl: string | undefined, private readonly onChanged: () => void,
@@ -155,6 +160,7 @@ export class MatrixHost {
   private signal = (event: IpcMainEvent) => {
     if (!this.trusted(event)) return;
     this.onChanged();
+    if (this.ownPreparedAwaitingEcho) this.queueOwnAgentReplies(500);
   };
 
   private authorityChanged = (event: IpcMainEvent, kind: unknown) => {
@@ -278,6 +284,7 @@ export class MatrixHost {
     win.on("closed", () => {
       if (this.window === win) {
         this.window = undefined;
+        this.stopOwnAgentReplies();
         this.authorityEpoch++;
         if (this.online && this.agentAccount) void this.pauseAgentAuthority().catch(() => {});
         this.agentAccount = undefined;
@@ -292,6 +299,7 @@ export class MatrixHost {
         await this.send({ action: "restore", session: saved });
         this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
         this.recheckAgentAuthority();
+        this.queueOwnAgentReplies();
       }
     } catch (error) {
       if (!win.isDestroyed()) win.destroy();
@@ -378,9 +386,30 @@ export class MatrixHost {
     const owner = proof.owner;
     const directoryEpoch = this.directoryEpoch;
     try {
+      const profile = await this.agentAction({ action: "profile-list", ownerMxid: owner.ownerMxid }).catch(() => undefined);
       for (const edge of proof.channels) {
         if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
         if (edge.state !== "verified") continue;
+        if (profile?.epoch && profile.revision) {
+          const interval = Math.floor(Date.now() / 300_000);
+          const key = `profile:${edge.roomId}`;
+          const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
+            edge.channelGeneration, edge.peerDeviceIds, interval, profile])).digest("hex");
+          if (this.sharedTransactions.get(key) !== transactionId) {
+            const controller = new AbortController();
+            this.directorySends.add(controller);
+            try {
+              await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
+                envelope: { version: 1, kind: "profile-card", transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
+                  roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration,
+                  profileEpoch: profile.epoch, profileRevision: profile.revision, names: profile.cards.map(card => card.name) } },
+              AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
+              if (!controller.signal.aborted) this.sharedTransactions.set(key, transactionId);
+            } catch { /* Retry during the next verified sync. */ }
+            finally { this.directorySends.delete(controller); }
+          }
+        }
+        if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch || proof.validUntil <= Date.now()) return;
         try {
           const scope = { ownerMxid: owner.ownerMxid, roomId: edge.roomId, peerMxid: edge.peerMxid };
           let directory = await this.agentAction({ action: "directory", owner, scope });
@@ -488,6 +517,108 @@ export class MatrixHost {
     return { ...snapshot, agents: epoch === this.authorityEpoch ? updated : waitingAgents() };
   }
 
+  private async askOwnAgent(command: Extract<MatrixCommand, { action: "own-agent-ask" }>): Promise<MatrixSnapshot> {
+    const account = this.agentAccount, utility = this.agentAction;
+    if (!account || !utility || this.signingOut) throw new Error("本机 Agent 尚未就绪");
+    const { ownAgentScope: scope } = await this.send({ action: "own-agent-context", roomId: command.roomId });
+    if (!scope || scope.ownerMxid !== account.userId || scope.deviceId !== account.deviceId || this.agentAccount !== account) {
+      throw new Error("等待好友私聊同步后再请 Agent 加入");
+    }
+    const request = { scope, requestId: command.transactionId };
+    const { humanText } = await utility({ action: "matrix-dm-prepare", ...request, agentId: command.agentId, text: command.text }).catch(error => {
+      if ((error as { code?: string }).code === "matrix_dm_agent_unavailable") throw new Error("所选 Agent 当前不可用");
+      throw error;
+    });
+    try {
+      if (this.agentAccount !== account || this.signingOut) throw new Error("Matrix 账号已切换");
+      const sent = await this.send({ action: "own-agent-message", scope, text: humanText, transactionId: command.transactionId });
+      if (!sent.ownAgentScope || !sameMatrixOwnAgentScope(scope, sent.ownAgentScope) || this.agentAccount !== account) {
+        throw new Error("好友私聊已变化，Agent 未加入本轮");
+      }
+      await utility({ action: "matrix-dm-dispatch", ...request });
+      return sent.snapshot;
+    } finally { this.queueOwnAgentReplies(); }
+  }
+
+  private queueOwnAgentReplies(wait = 1000) {
+    if (!this.online || this.signingOut || !this.agentAccount || !this.window || !this.agentAction || this.ownReplyTimer) return;
+    if (this.ownReplyFlush) { this.ownReplyRefresh = true; return; }
+    this.ownReplyTimer = setTimeout(() => {
+      this.ownReplyTimer = undefined;
+      void this.flushOwnAgentReplies();
+    }, wait);
+    this.ownReplyTimer.unref?.();
+  }
+
+  private stopOwnAgentReplies() {
+    clearTimeout(this.ownReplyTimer);
+    this.ownReplyTimer = undefined;
+    this.ownReplyRefresh = false;
+    this.ownReplyFailures.clear();
+    this.ownPreparedAwaitingEcho = false;
+    this.ownReplyFlush?.abort();
+  }
+
+  private async flushOwnAgentReplies() {
+    const account = this.agentAccount, utility = this.agentAction;
+    if (!this.online || this.signingOut || !account || !utility) return;
+    const flush = new AbortController();
+    this.ownReplyFlush = flush;
+    const { signal } = flush;
+    let retry = true;
+    try {
+      const { pending, replies, prepared = [], failures = [] } = await utility({ action: "matrix-dm-replies", ownerMxid: account.userId, deviceId: account.deviceId });
+      if (signal.aborted || this.agentAccount !== account || this.signingOut) return;
+      retry = pending;
+      this.ownPreparedAwaitingEcho = prepared.length > 0;
+      const failed = new Map<string, NonNullable<MatrixSnapshot["ownAgentFailures"]>>();
+      for (const { scope, requestId, name } of failures) {
+        if (scope.ownerMxid !== account.userId || scope.deviceId !== account.deviceId) continue;
+        const rows = failed.get(scope.roomId) ?? [];
+        rows.push({ requestId, name });
+        failed.set(scope.roomId, rows);
+      }
+      if (JSON.stringify([...failed]) !== JSON.stringify([...this.ownReplyFailures])) {
+        this.ownReplyFailures = failed;
+        this.onChanged();
+      }
+      for (const { scope, requestId, humanTextHash } of prepared) {
+        if (signal.aborted || this.agentAccount !== account || this.signingOut) return;
+        if (scope.ownerMxid !== account.userId || scope.deviceId !== account.deviceId) continue;
+        try {
+          const result = await this.send({ action: "own-agent-confirm", scope, transactionId: requestId, humanTextHash }, signal);
+          if (signal.aborted || this.agentAccount !== account || this.signingOut) return;
+          const current = result.ownAgentScope;
+          if (!current || !sameMatrixOwnAgentScope(scope, current)) continue;
+          if (result.ownAgentAcknowledged === true) {
+            await utility({ action: "matrix-dm-dispatch", scope, requestId });
+            retry = true;
+          }
+        } catch { retry = true; }
+      }
+      for (const { scope, requestId, name, runtime, text } of replies) {
+        if (signal.aborted || this.agentAccount !== account || this.signingOut) return;
+        if (scope.ownerMxid !== account.userId || scope.deviceId !== account.deviceId) continue;
+        try {
+          const { ownAgentScope: current } = await this.send({ action: "own-agent-context", roomId: scope.roomId }, signal);
+          if (current === undefined) { retry = true; continue; }
+          if (current && sameMatrixOwnAgentScope(scope, current)) {
+            const transactionId = createHash("sha256").update(JSON.stringify(["matrix-dm-reply", scope.roomId, scope.ownerMxid, scope.deviceId, requestId])).digest("hex");
+            await this.send({ action: "own-agent-message", scope, text, transactionId, agent: { name, runtime } }, signal);
+          }
+          if (signal.aborted || this.agentAccount !== account || this.signingOut) return;
+          await utility({ action: "matrix-dm-finish", scope, requestId });
+        } catch { retry = true; }
+      }
+    } catch { retry = true; }
+    finally {
+      this.ownReplyFlush = undefined;
+      const refresh = this.ownReplyRefresh;
+      this.ownReplyRefresh = false;
+      if ((retry && !signal.aborted && this.agentAccount === account) || refresh) this.queueOwnAgentReplies(refresh ? 1000 : 4000);
+    }
+  }
+
   private async requestGroupAgents(roomId: string): Promise<MatrixSnapshot> {
     const { snapshot } = await this.send({ action: "timeline", roomId });
     const room = snapshot.rooms.find(entry => entry.id === roomId && entry.kind === "group" && entry.membership === "join" && entry.encrypted);
@@ -532,6 +663,12 @@ export class MatrixHost {
   }
 
   request(input: unknown, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+    let expectedAccount: string | undefined;
+    if (input && typeof input === "object" && !Array.isArray(input) && "expectedAccount" in input) {
+      const { expectedAccount: account, ...command } = input;
+      expectedAccount = readMxid(account);
+      input = command;
+    }
     const command = readMatrixCommand(input);
     const result = this.operations.then(async () => {
       if (!this.online) throw new Error("Matrix 后台正在关闭");
@@ -541,6 +678,7 @@ export class MatrixHost {
       if (command.action === "logout") {
         let outcome: MatrixSnapshot;
         this.signingOut = true;
+        this.stopOwnAgentReplies();
         try {
           await this.endAgentAuthority();
           await this.ensure();
@@ -556,6 +694,18 @@ export class MatrixHost {
         return outcome;
       }
       await this.ensure();
+      if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
+      if (command.action === "profile-agent-set") {
+        const { snapshot } = await this.send({ action: "status" });
+        if (!expectedAccount || snapshot.account?.mxid !== expectedAccount ||
+            this.agentAccount?.userId !== expectedAccount || !this.agentAction) {
+          throw new Error("当前 Matrix 账号已变化，请刷新后再试");
+        }
+        const result = await this.changeAgentVisibility(() => this.agentAction!({ action: "profile-visibility", ownerMxid: expectedAccount,
+          contactId: command.agentId, visible: command.visible }));
+        return { ...snapshot, profileAgents: result.cards };
+      }
+      if (command.action === "own-agent-ask") return this.askOwnAgent(command);
       if (isMatrixAgentCommand(command)) return this.requestAgent(command);
       if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
       if (command.action === "group-agent-set" && command.enabled) {
@@ -578,6 +728,7 @@ export class MatrixHost {
           this.storage.saveSession(saved);
           this.agentAccount = { userId: saved.userId, deviceId: saved.deviceId };
           this.recheckAgentAuthority();
+          this.queueOwnAgentReplies();
           return reply.snapshot;
         } catch (error) {
           this.activeOrigin = undefined;
@@ -586,13 +737,22 @@ export class MatrixHost {
         }
       }
       const { snapshot } = await this.send(command);
+      if (command.action === "timeline") return { ...snapshot, ownAgentFailures: this.ownReplyFailures.get(command.roomId) ?? [] };
       if (command.action !== "status") return snapshot;
       const proof = this.agentAuthority, epoch = this.authorityEpoch;
+      const account = snapshot.account?.mxid;
+      const localProfile = account && this.agentAccount?.userId === account &&
+        await this.agentAction?.({ action: "profile-list", ownerMxid: account }).catch(() => undefined);
+      const profileAgents = localProfile && this.agentAccount?.userId === account ? localProfile.cards : undefined;
       if (!snapshot.account || !proof?.owner || proof.owner.ownerMxid !== snapshot.account.mxid || proof.validUntil <= Date.now() || !this.agentAction) {
-        return { ...snapshot, agentConversations: [] };
+        return { ...snapshot, profileAgents, agentConversations: [], agentApprovals: [] };
       }
-      const rows = await this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []);
-      return { ...snapshot, agentConversations: epoch === this.authorityEpoch ? rows : [] };
+      const [agentConversations, agentApprovals] = await Promise.all([
+        this.agentAction({ action: "device-conversations", owner: proof.owner }).catch(() => []),
+        this.agentAction({ action: "approval-inbox", owner: proof.owner }).catch(() => []),
+      ]);
+      const current = epoch === this.authorityEpoch && proof.validUntil > Date.now();
+      return { ...snapshot, profileAgents, agentConversations: current ? agentConversations : [], agentApprovals: current ? agentApprovals : [] };
     });
     this.operations = result.then(() => {}, () => {});
     return result;
@@ -604,6 +764,7 @@ export class MatrixHost {
 
   stop() {
     this.online = false;
+    this.stopOwnAgentReplies();
     clearTimeout(this.proofTimer);
     clearInterval(this.proofInterval);
     this.window?.destroy();

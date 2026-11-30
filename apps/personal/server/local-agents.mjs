@@ -481,7 +481,7 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
   if (auth.status !== 'configured') throw new LocalAgentError(auth.status === 'required' ? 'authentication_required' : 'authentication_unknown');
   version ||= await probe(command, ['--version'], deps, signal);
   const profile = await readAgentProfile(id, deps);
-  if (isolateUserContext && id === 'codex' && (!toolSession || executionSnapshot?.provider !== 'openai' || profile.guestCompatible === false)) throw new LocalAgentError('guest_configuration_unsupported');
+  if (isolateUserContext && id === 'codex' && ((!toolSession && deviceAccess !== 'chat') || executionSnapshot?.provider !== 'openai' || profile.guestCompatible === false)) throw new LocalAgentError('guest_configuration_unsupported');
   if (id === 'pi') { profile.models = deps.piModels || []; profile.providers = [...new Set(profile.models.map(model => model.provider))]; }
   let selection = executionSnapshot;
   if (id === 'pi') {
@@ -556,7 +556,7 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
       disabled.push('memories', 'hooks', 'skill_search');
       args.push('--enable', 'skip_host_skill_discovery', '-c', 'skills.include_instructions=false', '-c', 'skills.bundled.enabled=false', '-c', 'cli_auth_credentials_store="file"');
     }
-    if (deviceAccess) disabled.push('hooks', 'memories', 'skill_search');
+    if (deviceAccess && !isolateUserContext && !nativeCodex) disabled.push('hooks', 'memories', 'skill_search');
     const features = await probe(command, ['features', 'list'], { ...deps, maxProbeBytes: 65_536 }, signal);
     const names = new Set(features?.stdout.split(/\s+/) || []);
     if (!features || features.code !== 0 || disabled.some(name => !names.has(name)) || ((isolateUserContext || nativeCodex) && !names.has('skip_host_skill_discovery'))) throw new LocalAgentError('unsupported_cli_version');

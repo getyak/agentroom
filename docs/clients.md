@@ -108,7 +108,10 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
 | Composer / text / send / file / mentions | `im-composer`, `im-message-input`, `im-send`, `im-attach`, `im-mention-list`, `im-mention-<contactId>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |
-| Approvals / return | `im-pending-bar`, `im-approval-open-chat` |
+| Approvals / return | `im-pending-bar`, `im-approval-open-chat`, `im-approval-receipt` |
+| Relationship approval rows / detail | `im-approval-relationship-people`, `im-approval-relationship-groups`, `im-approval-relationship-agents`, `im-approval-relationship-detail` |
+| Relationship actions / failure | `im-approval-accept`, `im-approval-decline`, `im-approval-withdraw`, `im-approval-error`, `im-approval-agent-identity`, `im-approval-agent-outgoing` |
+| Approval filters | `im-filter-people`, `im-filter-groups`, `im-filter-agents`, `im-filter-operations`, `im-filter-outgoing`, `im-filter-history` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
 | Matrix requester on a local tool decision | `im-approval-matrix-requester` |
@@ -119,7 +122,9 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | List scroll surface | `im-list-scroll` (a fresh surface when switching sections) |
 | Focus reading / reveal list | `im-focus-toggle` (`aria-expanded`, `aria-controls`) |
 
-Every approval row names its sender with “由 … 发起”, followed by the request title, provider, contact handle, Bot ID and original direct/group/task conversation. Rows, detail headings and the toolbar use the same sender label. A provider's default `New Bot` name is displayed as the service plus the full stable Bot ID (or handle/connection ID when unavailable); details explain that the original service has not named it. Custom contact names stay intact. If the contact is missing, known provider attribution is still shown; an unidentifiable sender is explicitly marked for checking. Details put the contact portrait, address-book link, accepted name when renamed, provider/Bot identity, original conversation and the bound user request before the choices. Standalone provider cards explicitly say when no local message is linked. Search includes both names, handle, provider, Bot ID, conversation and request text. Display labels do not rename contacts or change the approval's decision/run/connection binding.
+The approval page combines incoming Friends and Matrix relationship requests, group invitations, verified Matrix Agent calls and collaboration reviews, local group creation proposals and capability requests, and AgentRoom-authorized actions such as forwarding or external MCP calls. The rail counts requests awaiting this owner's decision. Filters show incoming relationships, outgoing requests still waiting for the recipient, and available resolved history. Decisions keep their existing version, account, recipient, and scope checks. An accepted Matrix friendship can show selected Agent cards after verification, and calling an Agent requires a separate use authorization. Provider choices and runtime permission cards, including Grok Bot and ACP, stay in their source conversation and do not count in the approval rail.
+
+Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 
 Every personal conversation uses this Messenger shell, including old `?workspace=tasks&thread=…` links and scratch drafts (`?thread=new`). The old workspace parameter is removed without replacing the shell. Historical threads retain their IDs, mode/connection and draft recovery keys; no message is sent during migration. The conversation title opens its contact/group information; the single `im-results` information button opens result versions and execution records. `im-new-notes` continues the old unsent scratch draft or starts local organization. Native New Chat opens the conversation picker.
 
@@ -184,6 +189,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 群聊 | `matrix-group-title`, `matrix-group-member`, `matrix-group-create` |
 | 群 Agent | `matrix-group-agent-open`, `matrix-group-agent-panel`, `matrix-group-agent-own`, `matrix-group-agent-set`, `matrix-group-agent-offer`, `matrix-group-agent-call`, `matrix-group-agent-friend` |
 | 会话和筛选 | `matrix-room-row`, `matrix-chat-back`, `matrix-timeline`, `matrix-message`, `matrix-composer`, `matrix-send`, `im-filter-agent`, `im-filter-human` |
+| 私聊详情和 @Agent | `matrix-chat-details`, `matrix-chat-details-panel`, `matrix-mention-open`, `matrix-mention-list`, `matrix-mention-option`, `matrix-mention-selected`, `matrix-agent-message`, `matrix-own-agent-failure` |
 | 好友加密核验 | `matrix-verification`, `matrix-verify-open`, `matrix-verify-setup`, `matrix-verify-start`, `matrix-verify-accept`, `matrix-verify-match`, `matrix-verify-mismatch`, `matrix-verify-cancel` |
 | Agent 名片与分享 | `matrix-agent-panel`, `matrix-agent-panel-open`, `matrix-agents-waiting`, `federated-agent-cards`, `federated-agent-card`, `federated-agent-call-open`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select`, `matrix-agent-share-edit`, `matrix-agent-share-save` |
 | Agent 调用与授权 | `matrix-agent-call-form`, `matrix-agent-call-purpose`, `matrix-agent-call-submit`, `matrix-agent-approval`, `matrix-agent-duration`, `matrix-agent-workspace-open`, `matrix-agent-workspace-file`, `matrix-agent-allow`, `matrix-agent-deny`, `matrix-agent-grant`, `matrix-agent-revoke`, `matrix-agent-call-result`, `matrix-agent-result-text`, `matrix-agent-retry` |
@@ -192,6 +198,9 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Agent 模板 | `matrix-agent-template-share`, `matrix-agent-template-open`, `matrix-agent-template-form`, `matrix-agent-template-name`, `matrix-agent-template-runtime`, `matrix-agent-template-file`, `matrix-agent-template-create` |
 | 好友 Agent 会话 | `matrix-agent-chat-row`, `matrix-agent-chat`, `matrix-agent-chat-back` |
 | Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
+
+Matrix 私聊使用联系人昵称、人物头像和左右气泡。核验加密身份和管理 Agent 分享在聊天详情里。在已接受的加密好友私聊中，输入 `@` 或点击输入栏的 `@` 可选择已添加的本机 Agent。只发送本轮问题，Agent 以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
+
 
 ## Retained Matrix clients
 
@@ -532,6 +541,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
 
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
+
+已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。启用的名称通过现有加密好友通道显示给已互加且身份已核验的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片消息独立于可调用 Agent 目录，关闭开关会同步新的名称列表。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏，避免保留已无法从该设备撤回的展示。
 
 ## 我与 Agent 管理
 

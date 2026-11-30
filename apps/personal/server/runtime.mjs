@@ -8,7 +8,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
-import { APIError, digest, id, now } from './store.mjs';
+import { APIError, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
 import { a2aSendTarget, callStandardA2A } from './a2a-transport.mjs';
 import { Decisions, canonical, connectionBinding } from './decisions.mjs';
 import { executeLocalAgent, conversationCodexCapability, conversationPiCapability } from './local-agents.mjs';
@@ -482,7 +482,7 @@ export class PersonalWorker {
       }
       this.decisions.executor.observe(item, selected);
     });
-    this.notify({ threadId });
+    if (thread.purpose !== matrixOwnAgentPurpose) this.notify({ threadId });
     return thread;
   }
 
@@ -511,6 +511,7 @@ export class PersonalWorker {
   exclusive(thread, run) { return Boolean(run.collaboration) || (!run.contactId && thread.purpose !== 'agent_onboarding'); }
 
   canStart(thread, run, threads) {
+    if (thread.purpose === matrixOwnAgentPurpose && !this.options.matrixOwnAgent) return false;
     if (thread.federatedAgentScope && !this.options.federatedAgentHost?.canDispatch(thread, run)) return false;
     if (thread.purpose === 'federated_tool' && !this.options.mcpAccess?.canDispatchFederated(thread, run)) return false;
     if (thread.friendAgentGrant && !this.options.friendsAgentCanDispatch(thread)) return false;
@@ -569,9 +570,21 @@ export class PersonalWorker {
         item.status = 'running'; item.summary = selected.phase === 'reconcile' ? '正在核查远端任务结果' : '正在处理';
         this.store.event(item, 'running', item.summary, { runId: run.id });
       });
-      this.notify({ threadId: thread.id });
+      if (thread.purpose !== matrixOwnAgentPurpose) this.notify({ threadId: thread.id });
       try { await this.execute(thread.id, run.id, job.controller.signal); }
       catch (error) {
+        if (thread.purpose === matrixOwnAgentPurpose) {
+          this.change(thread.id, run.id, (item, selected) => {
+            const uncertain = error.code === 'stop_unconfirmed' || error.stopUnconfirmed === true;
+            selected.status = uncertain ? 'unknown' : job.controller.signal.aborted ? 'cancelled' : 'blocked';
+            if (uncertain) { selected.stopUnconfirmed = true; selected.requiresReconciliation = true; }
+            selected.error = uncertain ? '本次私聊 Agent 的进程停止状态尚未确认' : '本次私聊 Agent 回复没有完成';
+            selected.finishedAt = now();
+            item.summary = selected.error;
+            this.store.event(item, selected.status, selected.error, { runId: run.id });
+          });
+          return;
+        }
         if (thread.purpose === 'federated_tool' && error.code === 'agent_call_authority_paused' && !this.store.get('decision_attempt', run.id)) {
           this.change(thread.id, run.id, (item, selected) => {
             selected.status = 'queued'; item.summary = '等待来源恢复加密身份核验';
@@ -620,7 +633,7 @@ export class PersonalWorker {
         this.options.agentScheduler?.afterRun(thread.id, run.id);
         this.options.mcpAccess?.release(run.id);
         if (thread.federatedAgentScope) this.options.federatedAgentHost?.observe(thread.id, run.id);
-        else this.options.creationService?.seal(thread.id, run.messageId);
+        else if (thread.purpose !== matrixOwnAgentPurpose) this.options.creationService?.seal(thread.id, run.messageId);
       }
   }
 
@@ -718,13 +731,15 @@ export class PersonalWorker {
   async execute(threadId, runId, signal) {
     const thread = this.store.require('thread', threadId);
     const run = thread.runs.find((item) => item.id === runId);
-    if (thread.federatedAgentScope) {
-      const body = await this.options.federatedAgentHost.execute(thread, run, signal);
+    if (thread.federatedAgentScope || thread.purpose === matrixOwnAgentPurpose) {
+      const ownAgent = thread.purpose === matrixOwnAgentPurpose;
+      const runner = ownAgent ? this.options.matrixOwnAgent : this.options.federatedAgentHost;
+      const body = await runner.execute(thread, run, signal);
       signal.throwIfAborted();
       this.change(threadId, runId, (item, selected) => {
         item.messages.push({ id: id('msg'), role: 'assistant', text: body, createdAt: now(), runId, attachments: [] });
         selected.status = 'completed'; selected.finishedAt = now(); selected.verificationState = 'not_applicable';
-        item.summary = '联邦调用已完成，等待安全投递';
+        item.summary = ownAgent ? '私聊 Agent 回复已完成' : '联邦调用已完成，等待安全投递';
         this.store.event(item, 'completed', item.summary, { runId });
       });
       return;

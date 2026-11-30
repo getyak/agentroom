@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import {
-  canSendMatrixText, contactAccepted, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
+  canSendMatrixText, contactAccepted, matchesPriorContactInvite, organizeMatrixContactRooms, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
-import type { MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
@@ -174,4 +174,33 @@ test("verification IPC binds the action to one room and accepts only a compariso
   assert.throws(() => readMatrixCommand({ action: "verify-reply", roomId, matches: "true" }));
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId, peer: bob }));
   assert.throws(() => readMatrixCommand({ action: "verify-start", roomId: "https://a.example" }));
+});
+
+
+test("explicit own Agent asks accept only the selected local id and message fields", () => {
+  const command = {action: "own-agent-ask", roomId: "!room:test", agentId: "agent_codex", text: "question", transactionId: "selected-agent-request-1"};
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({...command, ownerMxid: "@other:test"}));
+  assert.throws(() => readMatrixCommand({...command, text: "问".repeat(3000)}));
+  assert.throws(() => readMatrixCommand({...command, transactionId: "short"}));
+});
+
+test("a stale approval cannot leave an accepted friendship or a joined group", () => {
+  const group: MatrixRoomSummary = { id: "!approval:fixture.test", title: "Group", encrypted: true, membership: "invite", kind: "group", updatedAt: 1 };
+  assert.equal(mayCancelMatrixApproval(group, "reject", "invite"), true);
+  assert.equal(mayCancelMatrixApproval({ ...group, membership: "join" }, "reject", "invite"), false);
+  const outgoing: MatrixRoomSummary = { ...group, membership: "join", kind: "contact", peerMembership: "invite" };
+  assert.equal(mayCancelMatrixApproval(outgoing, "leave", "join"), true);
+  assert.equal(mayCancelMatrixApproval({ ...outgoing, peerMembership: "join" }, "leave", "join"), false);
+  assert.equal(mayCancelMatrixApproval({ ...outgoing, accepted: true }, "leave", "join"), false);
+});
+
+
+test("a hidden prior invite may be matched using the recipient join's exact preceding state", () => {
+  const unsigned = { replaces_state: "$invite", prev_sender: alice, prev_content: { membership: "invite" } };
+  assert.equal(matchesPriorContactInvite(unsigned, "$invite", alice), true);
+  assert.equal(matchesPriorContactInvite(unsigned, "$other", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_sender: carol }, "$invite", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_sender: undefined }, "$invite", alice), false);
+  assert.equal(matchesPriorContactInvite({ ...unsigned, prev_content: { membership: "leave" } }, "$invite", alice), false);
 });

@@ -1,44 +1,81 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ChevronRight, LockKeyhole, UserRound, Users } from "lucide-react";
-import type { MatrixCommand, MatrixMessage, MatrixRoomSummary, MatrixSnapshot } from "./matrix-contract";
+import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, Users } from "lucide-react";
+import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
-import { MatrixAgents, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
+import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
+import { Modal } from "./ConversationPanels";
+import { MatrixChatComposer } from "./MatrixChatComposer";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
-import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection } from "./federated-agent-contract";
+import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
 import type { Contact } from "./types";
 import "./friends.css";
+import "./matrix-chat.css";
 
 export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
 
 export function useMatrix(bridge?: PersonalDesktopBridge) {
   const [snapshot, setSnapshot] = useState<MatrixSnapshot>();
   const [agentInbox, setAgentInbox] = useState<{ mxid: string; rows: FederatedAgentConversation[] }>();
+  const [agentApprovals, setAgentApprovals] = useState<{ mxid: string; rows: FederatedApproval[] }>();
+  const [agentProfile, setAgentProfile] = useState<{ mxid: string; rows: NonNullable<MatrixSnapshot["profileAgents"]> }>();
   const act = useCallback(async (command: MatrixCommand) => {
     if (!bridge?.matrix) throw new Error("此设备没有 Matrix 连接");
     const result = await bridge.matrix(command);
     setSnapshot(result);
+    if (!result.account) setAgentApprovals(undefined);
+    else if (result.agentApprovals) setAgentApprovals({ mxid: result.account.mxid, rows: result.agentApprovals });
     if (!result.account) setAgentInbox(undefined);
     else if (result.agentConversations) setAgentInbox({ mxid: result.account.mxid, rows: result.agentConversations });
+    if (!result.account) setAgentProfile(undefined);
+    else if (result.profileAgents) setAgentProfile({ mxid: result.account.mxid, rows: result.profileAgents });
+    else if (command.action === "status" && result.state === "ready") setAgentProfile(undefined);
     return result;
   }, [bridge]);
+  const signedIn = Boolean(snapshot?.account);
   useEffect(() => {
     if (!bridge?.matrix) return;
-    const refresh = () => void act({ action: "status" }).catch(() => {
-      setSnapshot({ state: "offline", rooms: [], notice: "无法恢复 Matrix 连接" });
-    });
-    refresh();
-    return bridge.onMatrixChanged?.(refresh);
-  }, [act, bridge]);
-  return { enabled: Boolean(bridge?.matrix), snapshot, act, agentConversations: agentInbox && agentInbox.mxid === snapshot?.account?.mxid ? agentInbox.rows : [] };
+    let inFlight = false;
+    const refresh = async () => {
+      if (inFlight) return;
+      inFlight = true;
+      try { await act({ action: "status" }); }
+      catch { setSnapshot(current => ({ ...current, state: "offline", rooms: current?.rooms ?? [], notice: "正在重连 Matrix" })); }
+      finally { inFlight = false; }
+    };
+    const update = () => void refresh();
+    if (!signedIn) update();
+    const unsubscribe = bridge.onMatrixChanged?.(update);
+    const timer = signedIn ? window.setInterval(() => { if (!document.hidden) update(); }, 10000) : undefined;
+    return () => { unsubscribe?.(); window.clearInterval(timer); };
+  }, [act, bridge, signedIn]);
+  return { enabled: Boolean(bridge?.matrix), snapshot, act,
+    profileAgents: agentProfile && agentProfile.mxid === snapshot?.account?.mxid ? agentProfile.rows : undefined,
+    agentApprovals: agentApprovals && agentApprovals.mxid === snapshot?.account?.mxid ? agentApprovals.rows : [],
+    agentConversations: agentInbox && agentInbox.mxid === snapshot?.account?.mxid ? agentInbox.rows : [] };
+}
+
+function matrixNickname(name?: string, mxid?: string) {
+  const cleanName = name?.trim();
+  if (cleanName && !/^@[^\s:]+:\S+$/.test(cleanName)) {
+    return cleanName.replace(/\s+\(@[^\s:]+:\S+\)$/, "");
+  }
+  return /^@([^\s:]+):/.exec(mxid ?? cleanName ?? "")?.[1];
+}
+
+export function matrixRoomName(room: MatrixRoomSummary) {
+  return room.kind === "group" ? room.title : matrixNickname(room.title, room.peerMxid) ?? "好友";
 }
 
 export function MatrixRoomRow({ room, selected, onOpen }: { room: MatrixRoomSummary; selected?: boolean; onOpen(): void }) {
-  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} data-testid="matrix-room-row" onClick={onOpen}>
-    <span className="im-avatar im-avatar-group" aria-hidden="true">{room.kind === "group" ? <Users size={20} /> : <UserRound size={20} />}</span>
-    <span className="im-row-copy"><strong>{room.title}</strong><small>{room.peerMxid || (room.kind === "group" ? "Matrix 群聊" : "Matrix 私聊")}</small></span>
-    <LockKeyhole size={14} className="im-muted" aria-label="端到端加密" />
-    <ChevronRight size={16} className="im-muted" aria-hidden="true" />
+  const isGroup = room.kind === "group";
+  const name = matrixRoomName(room);
+  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} data-testid="matrix-room-row" aria-current={selected || undefined} onClick={onOpen}>
+    {isGroup ? <span className="im-avatar im-avatar-group" aria-hidden="true"><Users size={20} /></span> :
+      <Avatar contact={{ id: room.peerMxid ?? room.id, name, kind: "human", color: "teal" }} />}
+    <span className="im-row-copy"><strong>{name}</strong>{isGroup ? <small>Matrix 群聊</small> : room.lastMessage && <small>{room.lastMessage}</small>}</span>
+    {isGroup && <><LockKeyhole size={14} className="im-muted" aria-label="端到端加密" />
+      <ChevronRight size={16} className="im-muted" aria-hidden="true" /></>}
   </button>;
 }
 
@@ -106,8 +143,47 @@ function MatrixKeyFiles({ act, disabled }: { act: MatrixAction; disabled: boolea
   </details>;
 }
 
-export function MatrixAccount({ snapshot, act, open, localContacts }: {
-  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[];
+function invitationCandidates(localContacts: readonly Contact[]): FederatedAgentCandidate[] {
+  return localContacts.filter(contact => contact.kind === "agent" && contact.added !== false &&
+    contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy &&
+    !contact.systemRole && contact.federatedVisibility !== "private")
+    .slice(0, 30).map(contact => ({ agentId: contact.id, name: contact.name, avatar: contact.avatar ?? null, capability: "conversation",
+      visibilityVersion: contact.federatedVisibilityVersion ?? 1,
+      availability: contact.availability === "ready" ? "ready" : "unavailable", skills: [] }));
+}
+
+export function MatrixInvitationCard({ room, contacts, pending, respond, showIdentity = true }: {
+  room: MatrixRoomSummary; contacts: readonly Contact[]; pending: boolean; showIdentity?: boolean; respond(command: MatrixCommand): void;
+}) {
+  const [edited, setEdited] = useState<FederatedAgentSelection[]>();
+  const candidates = room.kind === "contact" ? invitationCandidates(contacts) : [];
+  const selections = edited ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates);
+  return <div className="friends-card" data-testid="matrix-invitation">
+    {showIdentity && <span className="friends-field"><strong>{room.title}</strong>
+      <small>{room.kind === "contact" ? "好友申请" : "聊天邀请"} · {room.inviterMxid || room.peerMxid}</small>
+    </span>}
+    {room.invitationNote && <p>{room.invitationNote}</p>}
+    {!room.encrypted && <small>等待确认加密状态</small>}
+    {candidates.length > 0 && <>
+      <FederatedAgentSelector candidates={candidates} selections={selections} onChange={setEdited} disabled={pending} />
+      <small>核验身份后展示选中的 Agent。实际调用权限需要另行确认。</small>
+    </>}
+    <div className="friends-actions">
+      <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
+        onClick={() => respond({ action: "accept", roomId: room.id, ...(candidates.length ? {
+          agentSelections: selections.flatMap(selection => {
+            const candidate = candidates.find(agent => agent.agentId === selection.agentId);
+            return candidate ? [{ ...selection, visibilityVersion: candidate.visibilityVersion }] : [];
+          }), ...(edited ? { agentSelectionsEdited: true } : {})
+        } : {}) })}>{room.acceptancePending ? "继续确认" : room.kind === "group" ? "加入群聊" : "接受"}</button>
+      <button className="friends-text" type="button" data-testid="matrix-reject" disabled={pending}
+        onClick={() => respond({ action: "reject", roomId: room.id, approvalMembership: room.membership === "join" ? "join" : "invite" })}>拒绝</button>
+    </div>
+  </div>;
+}
+
+export function MatrixAccount({ snapshot, act, open, localContacts, bridge }: {
+  snapshot?: MatrixSnapshot; act: MatrixAction; open(roomId: string): void; localContacts: readonly Contact[]; bridge?: PersonalDesktopBridge;
 }) {
   const [homeserver, setHomeserver] = useState("");
   const [username, setUsername] = useState("");
@@ -119,7 +195,6 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [openingInvitation, setOpeningInvitation] = useState<string>();
-  const [invitationSelections, setInvitationSelections] = useState<Record<string, FederatedAgentSelection[]>>({});
   const rooms = snapshot?.rooms ?? [];
   useEffect(() => {
     const joined = snapshot?.rooms.find(room => room.id === openingInvitation && room.membership === "join" &&
@@ -129,19 +204,11 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
       open(joined.primaryContactRoomId ?? joined.id);
     }
   }, [openingInvitation, open, snapshot?.rooms]);
-  const invitations = rooms.filter(room => !room.primaryContactRoomId && !room.contactRemovalPending &&
-    (room.membership === "invite" || (room.acceptancePending && !room.accepted && room.peerMembership !== "leave")));
-  const outgoing = rooms.filter(room => room.membership === "join" && room.kind === "contact" && !room.primaryContactRoomId && !room.contactRemovalPending && !room.accepted &&
-    !room.acceptancePending && room.peerMembership !== "leave");
+  const invitations = rooms.filter(isMatrixInvitation);
+  const outgoing = rooms.filter(isMatrixOutgoingRequest);
   const friends = rooms.filter(room => room.membership === "join" && room.kind === "contact" && room.accepted && room.peerMxid && !room.primaryContactRoomId);
   const departedChats = rooms.filter(room => room.contactHistoryAvailable && !room.primaryContactRoomId);
   const unfinishedRemovals = [...new Map(rooms.filter(room => room.contactRemovalPending).map(room => [room.peerMxid, room])).values()];
-  const candidates: FederatedAgentCandidate[] = localContacts.filter(contact => contact.kind === "agent" && contact.added !== false &&
-    contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) && !contact.externalGuest && !contact.groupLegacy &&
-    !contact.systemRole && contact.federatedVisibility !== "private")
-    .slice(0, 30).map(contact => ({ agentId: contact.id, name: contact.name, avatar: contact.avatar ?? null, capability: "conversation",
-      visibilityVersion: contact.federatedVisibilityVersion ?? 1,
-      availability: contact.availability === "ready" ? "ready" : "unavailable", skills: [] }));
   async function run(command: MatrixCommand, complete?: (receipt: MatrixSnapshot) => void) {
     setPending(true); setError("");
     try { const receipt = await act(command); complete?.(receipt); }
@@ -177,34 +244,14 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
       <div className="friends-actions"><button className="friends-button primary" data-testid="matrix-friend-send" disabled={pending}>发送好友申请</button></div>
     </form>
     {invitations.length > 0 && <section className="friends-list" data-testid="matrix-invitations"><h3>收到的申请</h3>
-      {invitations.map(room => <div className="friends-card" data-testid="matrix-invitation" key={room.id}>
-        <span className="friends-field"><strong>{room.title}</strong><small>{room.kind === "contact" ? "好友申请" : "聊天邀请"} · {room.inviterMxid || room.peerMxid}</small>
-          {room.invitationNote && <small>{room.invitationNote}</small>}{!room.encrypted && <small>等待确认加密状态</small>}
-        </span>
-        {room.kind === "contact" && candidates.length > 0 && <>
-          <FederatedAgentSelector candidates={candidates} selections={invitationSelections[room.id] ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates)}
-            onChange={selections => setInvitationSelections(current => ({ ...current, [room.id]: selections }))} disabled={pending} />
-          <small>核验加密身份后分享。若服务器缺少原邀请凭据，可在聊天中确认这份选择。</small>
-        </>}
-        <div className="friends-actions">
-          <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
-            onClick={() => {
-              setOpeningInvitation(room.id);
-              void run({ action: "accept", roomId: room.id, ...(room.kind === "contact" && candidates.length
-              ? { agentSelections: (invitationSelections[room.id] ?? room.invitationAgentSelections ?? defaultFederatedAgentSelections(candidates)).flatMap(selection => {
-                  const candidate = candidates.find(agent => agent.agentId === selection.agentId);
-                  return candidate ? [{ ...selection, visibilityVersion: candidate.visibilityVersion }] : [];
-                }),
-                ...(invitationSelections[room.id] ? { agentSelectionsEdited: true } : {}) } : {}) });
-            }}>{room.acceptancePending ? "继续确认" : "接受"}</button>
-          <button className="friends-text" type="button" data-testid="matrix-reject" disabled={pending}
-            onClick={() => void run({ action: "reject", roomId: room.id })}>拒绝</button>
-        </div>
-      </div>)}
+      {invitations.map(room => <MatrixInvitationCard key={room.id} room={room} contacts={localContacts} pending={pending} respond={command => {
+        if (command.action === "accept") setOpeningInvitation(room.id);
+        void run(command);
+      }} />)}
     </section>}
     {outgoing.length > 0 && <section className="friends-list" data-testid="matrix-outgoing"><h3>待确认</h3>{outgoing.map(room => <div key={room.id} className="friends-row">
       <span><strong>{room.title}</strong><small>{room.peerMxid}</small></span>
-      <button type="button" className="friends-text" disabled={pending} onClick={() => void run({ action: "leave", roomId: room.id })}>撤回</button>
+      <button type="button" className="friends-text" disabled={pending} onClick={() => void run({ action: "leave", roomId: room.id, approvalMembership: "join" })}>撤回</button>
     </div>)}</section>}
     {unfinishedRemovals.length > 0 && <section className="friends-list"><h3>尚未退出的会话</h3>{unfinishedRemovals.map(room => <div className="friends-row" key={room.id}>
       <span>{room.title}</span><button type="button" className="friends-text" data-testid="matrix-friend-removal-retry" disabled={pending}
@@ -219,6 +266,7 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
             <button type="button" className="friends-text" data-testid="matrix-friend-remove" disabled={pending}
               onClick={() => void run({ action: "friend-remove", roomId: room.id })}>移除</button>
           </div>
+          {room.verification?.phase === "verified" && <MatrixFriendAgentProfile roomId={room.id} act={act} bridge={bridge} />}
           {otherChats.length > 0 && <details className="friends-card">
             <summary data-testid="matrix-contact-history-open">其他会话</summary>
             {otherChats.map(item => <button type="button" className="friends-text" key={item.id} data-testid="matrix-contact-history"
@@ -245,21 +293,99 @@ export function MatrixAccount({ snapshot, act, open, localContacts }: {
   </div>;
 }
 
-export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpenRoom, onImported, bridge }: {
-  roomId: string; room?: MatrixRoomSummary; mxid?: string; act: MatrixAction; onBack(): void;
+function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImported }: {
+  room: MatrixRoomSummary; act: MatrixAction; bridge?: PersonalDesktopBridge; onClose(): void;
+  onOpenAgent(target: MatrixAgentTarget): void; onImported(contactId: string): void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const roomId = room.id;
+  const verification = room.verification;
+  const verify = async (command: MatrixCommand) => {
+    if (pending) return;
+    setPending(true); setError("");
+    try { await act(command); }
+    catch (failure) { setError(displayError(failure)); }
+    finally { setPending(false); }
+  };
+  const active = verification?.phase === "offer" || verification?.phase === "compare" || verification?.phase === "waiting";
+  return <Modal title={matrixRoomName(room)} className="im-dialog im-friends-dialog" onClose={onClose}>
+    <div className="friends-panel matrix-chat-details" data-testid="matrix-chat-details-panel">
+      <details className="friends-card" data-testid="matrix-verification" open={active}>
+        <summary data-testid="matrix-verify-open">{verification?.phase === "verified" ? "加密身份已验证" :
+          verification?.phase === "offer" ? "收到核验请求" : verification?.phase === "compare" ? "核对验证码" : "核验加密身份"}</summary>
+        {verification?.phase === "compare" && <div className="friends-field">
+          <strong>和对方核对验证码</strong>
+          {verification.emoji && <p aria-label="表情验证码">{verification.emoji.map(([emoji]) => emoji).join(" ")}</p>}
+          {verification.decimal && <p aria-label="数字验证码">{verification.decimal.join("　")}</p>}
+          <div className="friends-actions">
+            <button className="friends-button primary" type="button" data-testid="matrix-verify-match" disabled={pending}
+              onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: true })}>一致</button>
+            <button className="friends-text" type="button" data-testid="matrix-verify-mismatch" disabled={pending}
+              onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: false })}>不一致</button>
+          </div>
+        </div>}
+        {verification?.phase === "verified" && <small>此会话中的好友身份已核验。</small>}
+        {verification?.phase !== "verified" && verification?.phase !== "compare" && <div className="friends-field">
+          {verification?.phase === "waiting" && <p>等待对方完成核验</p>}
+          <div className="friends-actions">
+            {verification?.phase !== "waiting" && <button className="friends-button" type="button" disabled={pending}
+              data-testid={verification?.phase === "offer" ? "matrix-verify-accept" : "matrix-verify-start"}
+              onClick={() => void verify(verification?.phase === "offer"
+                ? { action: "verify-accept", roomId, flowId: verification.flowId } : { action: "verify-start", roomId })}>
+              {verification?.phase === "offer" ? "接受核验" : "发起核验"}
+            </button>}
+            {(verification?.phase === "offer" || verification?.phase === "waiting") && <button className="friends-text" type="button" disabled={pending}
+              data-testid="matrix-verify-cancel" onClick={() => void verify({ action: "verify-cancel", roomId, flowId: verification.flowId })}>取消</button>}
+            <button className="friends-button" type="button" data-testid="matrix-verify-setup" disabled={pending}
+              onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button>
+          </div>
+        </div>}
+        {error && <p className="friends-error" role="alert">{error}</p>}
+      </details>
+      {verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported}
+        onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
+    </div>
+  </Modal>;
+}
+
+function MatrixContactMessage({ message, room, mxid, ownName, failedAgent }: {
+  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string;
+}) {
+  const mine = message.sender === mxid;
+  const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
+    matrixNickname(message.senderName, message.sender) ?? "好友";
+  const { agent } = message;
+  const portrait = agent ? {
+    id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
+    avatarAgent: agent.runtime, avatar: null,
+  } : { id: message.sender, kind: "human" as const, name: senderName, color: "teal" };
+  return <article className={`matrix-chat-message ${mine ? "mine" : ""}`} data-testid="matrix-message">
+    <Avatar contact={portrait} size="small" />
+    <div className="matrix-chat-message-body" data-testid={agent ? "matrix-agent-message" : undefined}>
+      {agent && <div className="matrix-chat-agent-byline">
+        <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
+      </div>}
+      <p className="matrix-chat-bubble" dir="auto">{message.text ?? "正在等待解密密钥"}</p>
+      {mine && !agent && failedAgent && <small className="matrix-chat-agent-failure" data-testid="matrix-own-agent-failure">{failedAgent} 未回复</small>}
+    </div>
+  </article>;
+}
+
+export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, bridge }: {
+  roomId: string; room?: MatrixRoomSummary; mxid?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
   onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; bridge?: PersonalDesktopBridge;
 }) {
-  const [messages, setMessages] = useState<MatrixMessage[]>([]);
-  const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState(false);
+  const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
+  const messages = chatTimeline.messages ?? [];
+  const failures = new Map(chatTimeline.ownAgentFailures?.map(({ requestId, name }) => [requestId, name]));
+  const [contactDetailsOpen, setContactDetailsOpen] = useState(false);
   const [groupAgentsOpen, setGroupAgentsOpen] = useState(false);
-  const [error, setError] = useState("");
-  const attempt = useRef<{ text: string; transactionId: string } | undefined>(undefined);
   const timeline = useRef<HTMLDivElement>(null);
   useEffect(() => {
     let active = true;
     const load = () => void act({ action: "timeline", roomId }).then(result => {
-      if (active) setMessages(result.messages ?? []);
+      if (active) setChatTimeline({ messages: result.messages, ownAgentFailures: result.ownAgentFailures });
     }, () => {});
     load();
     const unsubscribe = bridge?.onMatrixChanged?.(load);
@@ -267,75 +393,47 @@ export function MatrixChat({ roomId, room, mxid, act, onBack, onOpenAgent, onOpe
   }, [act, bridge, roomId]);
   useEffect(() => { if (timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id]);
 
-  async function send(event: FormEvent) {
-    event.preventDefault();
-    if (!draft.trim() || pending) return;
-    const request = attempt.current?.text === draft ? attempt.current : { text: draft, transactionId: crypto.randomUUID() };
-    attempt.current = request;
-    setPending(true); setError("");
-    try {
-      const result = await act({ action: "send", roomId, ...request });
-      setMessages(result.messages ?? []);
-      setDraft(current => current === request.text ? "" : current);
-      attempt.current = undefined;
-    } catch (failure) { setError(displayError(failure)); }
-    finally { setPending(false); }
-  }
-
   const canSend = room?.membership === "join" && room.encrypted && (room.kind !== "contact" || room.accepted);
-  const verification = room?.verification;
-  const verify = async (command: MatrixCommand) => {
-    setError("");
-    try { await act(command); }
-    catch (failure) { setError(displayError(failure)); }
-  };
+  const isGroup = room?.kind === "group";
+  const verificationRequest = room?.verification?.phase === "offer" ? "收到核验请求" :
+    room?.verification?.phase === "compare" ? "核对验证码" : undefined;
+  const contact = canSend && room?.kind === "contact" ? room : undefined;
+  const name = room ? matrixRoomName(room) : "正在同步会话";
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
-      <span className="im-header-copy"><strong>{room?.title || "正在同步会话"}</strong><small>{room?.peerMxid || (room?.encrypted ? "端到端加密" : "Matrix")}</small></span>
-      {canSend && room?.kind === "group" && <div className="im-header-actions">
+      {!isGroup && room && <Avatar contact={{ id: room.peerMxid ?? room.id, name, kind: "human", color: "teal" }} size="small" />}
+      <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
+      {contact && <div className="im-header-actions">
+        {verificationRequest && <button className="im-text-button matrix-chat-verify-request" type="button" aria-haspopup="dialog" data-testid="matrix-verify-request"
+          onClick={() => setContactDetailsOpen(true)}>{verificationRequest}</button>}
+        <button className="im-icon" type="button" aria-label="聊天详情" title="聊天详情" aria-haspopup="dialog"
+          data-testid="matrix-chat-details" onClick={() => setContactDetailsOpen(true)}><Ellipsis size={21} /></button>
+      </div>}
+      {canSend && isGroup && <div className="im-header-actions">
         <button className="im-text-button" type="button" aria-haspopup="dialog" data-testid="matrix-group-agent-open" onClick={() => setGroupAgentsOpen(true)}>群 Agent</button>
       </div>}
     </header>
-    {canSend && room?.kind === "contact" && <div className="friends-panel matrix-verification" data-testid="matrix-verification">
-      {verification?.phase === "verified" ? <small>加密身份已验证</small> :
-        verification?.phase === "compare" ? <section className="friends-card">
-          <strong>和对方核对验证码</strong>
-          {verification.emoji && <p aria-label="表情验证码">{verification.emoji.map(([emoji]) => emoji).join(" ")}</p>}
-          {verification.decimal && <p aria-label="数字验证码">{verification.decimal.join("　")}</p>}
-          <div className="friends-actions">
-            <button className="friends-button primary" type="button" data-testid="matrix-verify-match" onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: true })}>一致</button>
-            <button className="friends-text" type="button" data-testid="matrix-verify-mismatch" onClick={() => void verify({ action: "verify-reply", roomId, flowId: verification.flowId, comparisonId: verification.comparisonId, matches: false })}>不一致</button>
-          </div>
-        </section> : <details>
-          <summary data-testid="matrix-verify-open">{verification?.phase === "offer" ? "收到核验请求" : "核验加密身份"}</summary>
-          {verification?.phase === "waiting" ? <p>等待对方完成核验</p> :
-            <button className="friends-button" type="button" data-testid={verification?.phase === "offer" ? "matrix-verify-accept" : "matrix-verify-start"}
-              onClick={() => void verify(verification?.phase === "offer"
-                ? { action: "verify-accept", roomId, flowId: verification.flowId } : { action: "verify-start", roomId })}>
-              {verification?.phase === "offer" ? "接受核验" : "发起核验"}
-            </button>}
-          {(verification?.phase === "offer" || verification?.phase === "waiting") && <button className="friends-text" type="button"
-            data-testid="matrix-verify-cancel" onClick={() => void verify({ action: "verify-cancel", roomId, flowId: verification.flowId })}>取消</button>}
-          <div className="friends-actions"><button className="friends-button" type="button" data-testid="matrix-verify-setup"
-            onClick={() => void verify({ action: "verify-setup", roomId })}>启用加密身份</button></div>
-        </details>}
-    </div>}
-    {canSend && room?.kind === "contact" && verification?.phase === "verified" && <MatrixAgents roomId={roomId} act={act} bridge={bridge} onImported={onImported}
-      onOpenAgent={card => onOpenAgent({ roomId, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} />}
+    {contact && contactDetailsOpen && <MatrixContactDetails room={contact} act={act} bridge={bridge} onClose={() => setContactDetailsOpen(false)}
+      onOpenAgent={onOpenAgent} onImported={onImported} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
-    <div className="im-timeline friends-messages" ref={timeline} data-testid="matrix-timeline" aria-live="polite">
-      {messages.map(message => <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
-        <small>{message.sender}</small>
-        <span>{message.text ?? "正在等待解密密钥"}</span>
-        <time dateTime={new Date(message.sentAt).toISOString()}>{new Date(message.sentAt).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>
-      </article>)}
+    <div className={`im-timeline ${isGroup ? "friends-messages" : "matrix-chat-timeline"}`} ref={timeline} data-testid="matrix-timeline" aria-live="polite">
+      {messages.map(message => {
+        if (!isGroup) return <MatrixContactMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName}
+          failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
+        const sentAt = new Date(message.sentAt);
+        return <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">
+          <small>{message.sender}</small>
+          <span>{message.text ?? "正在等待解密密钥"}</span>
+          {Number.isFinite(sentAt.getTime()) && <time dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+        </article>;
+      })}
     </div>
-    {error && <p className="im-error" role="alert">{error}</p>}
-    {canSend ? <form className="im-composer" onSubmit={event => void send(event)}>
-      <textarea aria-label="消息" data-testid="matrix-composer" value={draft} onChange={event => setDraft(event.target.value)} rows={2} />
-      <button className="im-primary" data-testid="matrix-send" disabled={pending || !draft.trim()}>发送</button>
-    </form> : <p className="im-composer-hint">{room?.kind === "contact" ? room.peerMembership === "leave" ? "好友会话已结束" : "等待好友确认" : "等待加密会话就绪"}</p>}
+    {canSend ? <MatrixChatComposer roomId={roomId} isGroup={isGroup} agents={contact ? ownAgents : undefined} act={act}
+      onSent={result => {
+        if (result.messages) setChatTimeline(current => ({ messages: result.messages, ownAgentFailures: result.ownAgentFailures ?? current.ownAgentFailures }));
+      }} />
+      : <p className="im-composer-hint">{room?.kind === "contact" ? room.peerMembership === "leave" ? "好友会话已结束" : "等待好友确认" : "等待加密会话就绪"}</p>}
   </>;
 }

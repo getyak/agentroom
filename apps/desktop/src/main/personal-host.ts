@@ -7,7 +7,7 @@ import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRe
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
-  FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
+  FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 
@@ -19,6 +19,8 @@ export type FederatedInvocation = {
 };
 export type FederatedReceipt = AgentDeviceReceipt;
 export type FederatedReceiptAck = AgentDeviceAck;
+export type MatrixOwnAgentScope = { roomId: string; ownerMxid: string; peerMxid: string; deviceId: string; membership: string };
+export type MatrixOwnAgentReply = { scope: MatrixOwnAgentScope; requestId: string; name: string; runtime: "codex" | "claude" | "pi"; text: string };
 type FederatedDecision = { version: number; action: "deny" }
   | { version: number; action: "allow"; duration?: AgentCallDuration; maxUses?: number; maxConcurrent?: number; maxCostUnits?: number; workspaceFiles?: WorkspaceReference[] };
 
@@ -26,8 +28,13 @@ export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
+  | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string }
+  | { action: "matrix-dm-dispatch" | "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
+  | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
+  | { action: "profile-list"; ownerMxid: string }
+  | { action: "profile-visibility"; ownerMxid: string; contactId: string; visible: boolean }
   | ({ owner: FederatedSourceOwner } & (
-    { action: "candidates" | "requests" | "device-conversations" }
+    { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
     | { action: "directory"; scope: FederatedFriendScope }
     | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
     | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
@@ -49,6 +56,8 @@ export type FederatedAgentCommand =
   ));
 
 export type FederatedReply = {
+  "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
+  "profile-visibility": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;
@@ -62,6 +71,13 @@ export type FederatedReply = {
   "device-artifact-review": FederatedArtifactDraft;
   "device-workspace-edit-preview": FederatedWorkspaceEdit; "device-workspace-edit-review": FederatedWorkspaceEdit;
   "device-conversations": FederatedAgentConversation[];
+  "matrix-dm-prepare": { humanText: string };
+  "matrix-dm-dispatch": { accepted: true };
+  "matrix-dm-replies": { pending: boolean; replies: MatrixOwnAgentReply[];
+    prepared: { scope: MatrixOwnAgentScope; requestId: string; humanTextHash: string }[];
+    failures: { scope: MatrixOwnAgentScope; requestId: string; name: string }[] };
+  "matrix-dm-finish": { accepted: true };
+  "approval-inbox": FederatedApproval[];
 };
 
 export class FederatedAgentBridgeError extends Error {

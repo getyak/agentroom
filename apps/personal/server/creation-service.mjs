@@ -432,14 +432,38 @@ export class CreationService {
     }
     this.notify({ threadId });
   }
+  #proposalCard(thread, proposal) {
+    const threadId = thread.id;
+    const base = { id: proposal.id, messageId: proposal.messageId, version: proposal.version };
+    if (!proposal.contributors.every(item => this.cardAllowed(threadId, this.contributorRun(proposal, item), thread.memberIds))) return { ...base, title: '方案内容已收回', goal: '群成员或来源权限已改变，请重新共享并讨论。', state: 'restricted', kind: 'document', artifactId: null, baseRevisionId: null, audienceIds: [], sourceNames: [], readPaths: [], publishPaths: [], participants: [], contributors: [] };
+    return { ...base, title: proposal.title, kind: proposal.kind, goal: proposal.goal, artifactId: proposal.artifactId, baseRevisionId: proposal.baseRevisionId, state: proposal.state, error: proposal.error, workId: proposal.workId, audienceIds: proposal.audienceIds, sourceNames: proposal.sourceNames, readPaths: proposal.readPaths, publishPaths: proposal.publishPaths,
+      participants: proposal.participants.map(({ contactId, localAgentId, contactSnapshot, executionSnapshot }) => ({ contactId, localAgentId, contactSnapshot: { id: contactId, name: contactSnapshot.name }, executionSnapshot })), contributors: proposal.contributors.map(({ runId: _runId, ...contribution }) => contribution) };
+  }
+
+  approvalInbox() {
+    const groups = new Map();
+    const group = threadId => {
+      const thread = this.store.get('thread', threadId);
+      if (!thread) return null;
+      if (!groups.has(threadId)) groups.set(threadId, { threadId, title: thread.title, proposals: [], permissionRequests: [] });
+      return { thread, row: groups.get(threadId) };
+    };
+    for (const proposal of this.store.list('creation_proposal')) {
+      if (!['ready', 'needs_input'].includes(proposal.state)) continue;
+      const listing = group(proposal.threadId);
+      if (!listing) continue;
+      const card = this.#proposalCard(listing.thread, proposal);
+      if (card.state !== 'restricted') listing.row.proposals.push(card);
+    }
+    for (const { id, threadId, state, requestedBy } of this.store.list('capability_request')) {
+      if (state === 'pending') group(threadId)?.row.permissionRequests.push({ id, requestedBy });
+    }
+    return [...groups.values()].filter(row => row.proposals.length || row.permissionRequests.length);
+  }
+
   forThread(threadId) {
     const thread = this.store.require('thread', threadId);
-    return { proposals: this.store.listForThread('creation_proposal', threadId).map(proposal => {
-      const base = { id: proposal.id, messageId: proposal.messageId, version: proposal.version };
-      if (!proposal.contributors.every(item => this.cardAllowed(threadId, this.contributorRun(proposal, item), thread.memberIds))) return { ...base, title: '方案内容已收回', goal: '群成员或来源权限已改变，请重新共享并讨论。', state: 'restricted', kind: 'document', artifactId: null, baseRevisionId: null, audienceIds: [], sourceNames: [], readPaths: [], publishPaths: [], participants: [], contributors: [] };
-      return { ...base, title: proposal.title, kind: proposal.kind, goal: proposal.goal, artifactId: proposal.artifactId, baseRevisionId: proposal.baseRevisionId, state: proposal.state, error: proposal.error, workId: proposal.workId, audienceIds: proposal.audienceIds, sourceNames: proposal.sourceNames, readPaths: proposal.readPaths, publishPaths: proposal.publishPaths,
-        participants: proposal.participants.map(({ contactId, localAgentId, contactSnapshot, executionSnapshot }) => ({ contactId, localAgentId, contactSnapshot: { id: contactId, name: contactSnapshot.name }, executionSnapshot })), contributors: proposal.contributors.map(({ runId: _runId, ...contribution }) => contribution) };
-    }), collaborations: this.store.listForThread('collaboration', threadId).map(work => { const visible = work.status === 'completed' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, work.artifactId, work.finalRevisionId); return ({ id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '共同作品', artifactId: visible ? work.artifactId : null, status: work.status, finalRevisionId: visible ? work.finalRevisionId : undefined, steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '共创步骤' })), finalChecks: work.finalChecks ? { passed: work.finalChecks.passed, errors: [], scope: work.finalChecks.scope } : undefined, previewChecks: work.previewChecks ? { passed: work.previewChecks.passed, errors: [] } : undefined }); }),
+    return { proposals: this.store.listForThread('creation_proposal', threadId).map(proposal => this.#proposalCard(thread, proposal)), collaborations: this.store.listForThread('collaboration', threadId).map(work => { const visible = work.status === 'completed' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, work.artifactId, work.finalRevisionId); return ({ id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '共同作品', artifactId: visible ? work.artifactId : null, status: work.status, finalRevisionId: visible ? work.finalRevisionId : undefined, steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '共创步骤' })), finalChecks: work.finalChecks ? { passed: work.finalChecks.passed, errors: [], scope: work.finalChecks.scope } : undefined, previewChecks: work.previewChecks ? { passed: work.previewChecks.passed, errors: [] } : undefined }); }),
       links: this.store.listForThread('artifact_link', threadId).filter(item => item.state === 'active' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, item.artifactId, item.revisionId)),
       permissionRequests: this.store.listForThread('capability_request', threadId).map(({ id, capability, state, version, requestedBy, contactId, workId }) => ({ id, capability, state, version, requestedBy, contactId, workId, reason: '', paths: [], audienceIds: [] })),
       toolActivity: this.store.listForThread('artifact_tool_receipt', threadId, 100) };
