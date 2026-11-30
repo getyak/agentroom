@@ -370,6 +370,7 @@ async function verifyDraftRecovery(page, otherChat, peerChat, account) {
   assert.equal(await input.inputValue(), draftOriginal, 'Draft survives switching conversations');
   const quote = page.getByTestId('matrix-composer-quote');
   assert.equal(await quote.getAttribute('data-reply-to'), replyTo);
+  await page.waitForFunction(() => !document.querySelector('[data-testid="matrix-send"]')?.disabled);
   await page.screenshot({ path: join(artifact, 'draft-room-restored.png') });
   await page.reload();
   await peerChat.click();
@@ -399,6 +400,7 @@ async function verifyDraftRecovery(page, otherChat, peerChat, account) {
   const confirm = page.getByTestId('matrix-discard-confirm');
   if (!await confirm.isVisible()) await page.getByTestId('matrix-discard-retry').click();
   await confirm.waitFor();
+  await page.screenshot({ path: join(artifact, 'draft-discard-confirmation.png') });
   await page.getByTestId('personal-modal-close').click();
   await page.getByTestId('matrix-send-recovery').waitFor();
 
@@ -652,7 +654,9 @@ async function exercise(stage, { a, b, evaluationId }) {
       assert.equal(await row.getAttribute('data-message-id'), draftEventId);
       await row.getByTestId('matrix-message-quote').waitFor();
       assert.equal(await page.getByTestId('matrix-message-text').filter({ hasText: draftNewer }).count(), 0);
+      await row.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(artifact, 'draft-send-once-received.png') });
+      console.log('The same committed draft event reached both homeservers before retry and appeared once after reload');
     }
     if (testGroupComposer) {
       await page.getByTestId('im-nav-chats').click();

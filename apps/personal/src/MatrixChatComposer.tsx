@@ -119,14 +119,17 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   return <div className="im-composer-area matrix-chat-composer-area">
     {replyTo && <div className="im-composer-reply" data-testid="matrix-composer-quote" data-reply-to={replyTo}>
       <Reply size={17} aria-hidden="true" />
-      <span><strong>回复 {original?.agent?.name || original?.senderName || "原消息"}</strong><small>{original?.text?.slice(0, 120) || "原消息当前不可见"}</small></span>
+      <span><strong>回复 {original?.agent?.name || (original?.sender === mxid ? "自己" : original?.senderName) || "原消息"}</strong><small>{original?.text?.slice(0, 120) || "原消息当前不可见"}</small></span>
       <button type="button" className="im-icon" data-testid="matrix-cancel-reply" aria-label="取消回复" onClick={() => {
         save({ replyTo: undefined }); input.current?.focus();
       }}><X size={16} aria-hidden="true" /></button>
     </div>}
-    {!sending && (attempt || draft.recoveryError) && <div className="im-composer-reply" data-testid="matrix-send-recovery">
-      <span role="status"><strong>{attempt && !retryAllowed ? "请在原 Matrix 设备核对发送状态" : "上一条消息等待确认"}</strong>
-        {attempt && <small>{attempt.text.slice(0, 120)}{attempt.includeHistory ? " · 包含已选择的近期聊天记录" : ""}</small>}</span>
+    {!sending && (attempt || draft.recoveryError) && <div className="im-composer-reply matrix-send-recovery" data-testid="matrix-send-recovery">
+      <span role="status">
+        <strong>{attempt && !retryAllowed ? "请在原 Matrix 设备核对发送状态" : "原消息的发送状态待确认"}</strong>
+        {attempt && <small>原消息 · {attempt.text.slice(0, 120)}{attempt.includeHistory ? " · 含已授权的近期记录" : ""}</small>}
+        {retryAllowed && <small className="matrix-recovery-hint">重试会使用原消息，下方的草稿会保留。</small>}
+      </span>
       {retryAllowed && <button type="button" className="im-primary matrix-retry-send" data-testid="matrix-retry-send"
         onClick={() => void send(true)}>重试原消息</button>}
       <button type="button" className="im-text-button" data-testid="matrix-discard-retry" onClick={() => setConfirmDiscard(true)}>放弃重试</button>

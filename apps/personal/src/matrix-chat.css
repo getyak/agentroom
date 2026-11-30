@@ -140,3 +140,6 @@
 }
 
 .matrix-retry-send { flex: none; white-space: nowrap; }
+
+.matrix-send-recovery strong, .matrix-send-recovery small { font-size: 12px; }
+.matrix-send-recovery .matrix-recovery-hint { white-space: normal; }
