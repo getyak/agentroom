@@ -1,5 +1,6 @@
-import { EventStatus, EventType, MsgType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
+import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, RelationType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
 import type { MatrixMessage, MatrixOwnAgentPresentation } from "../../../../personal/src/matrix-contract";
+import type { MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 const agentReply = "com.agentstudio.own_agent.v1";
 const cleanName = (value: string) => value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "").trim().slice(0, 80);
@@ -29,15 +30,80 @@ function eventForTransaction(room: Room, ownMxid: string | null, transactionId: 
 }
 
 /** After restart only a confirmed, original encrypted human event can recover an unqueued mention. */
-export function acknowledgedMatrixText(room: Room, ownMxid: string, transactionId: string): string | null | undefined {
+function acknowledgedMatrixEvent(room: Room, ownMxid: string, transactionId: string) {
   const event = eventForTransaction(room, ownMxid, transactionId);
   if (!event) return;
-  if (event.getSender() !== ownMxid || event.isRedacted() || event.getWireType() !== EventType.RoomMessageEncrypted) return null;
-  if (!event.getId()?.startsWith("$") || event.status !== null && event.status !== EventStatus.SENT ||
+  const id = event.getId();
+  if (event.getSender() !== ownMxid || event.isRedacted() || event.getWireType() !== EventType.RoomMessageEncrypted) return;
+  if (!id?.startsWith("$") || event.status !== null && event.status !== EventStatus.SENT ||
       event.isDecryptionFailure() || event.getType() === EventType.RoomMessageEncrypted) return;
   const content = event.getOriginalContent();
-  return event.getType() === EventType.RoomMessage && content.msgtype === MsgType.Text &&
-    typeof content.body === "string" && !Object.hasOwn(content, agentReply) ? content.body : null;
+  if (event.getType() === EventType.RoomMessage && content.msgtype === MsgType.Text &&
+    typeof content.body === "string" && !Object.hasOwn(content, agentReply)) return { id, text: content.body };
+}
+
+export function acknowledgedMatrixText(room: Room, ownMxid: string, transactionId: string): string | undefined {
+  return acknowledgedMatrixEvent(room, ownMxid, transactionId)?.text;
+}
+
+function jointlyVisibleStart(timeline: EventTimeline, joins: readonly { userId: string; eventIds: readonly string[] }[]) {
+  const events = timeline.getEvents();
+  const initialState = timeline.getState(EventTimeline.BACKWARDS);
+  let start = 0;
+  for (const { userId, eventIds } of joins) {
+    const initialId = initialState?.getStateEvents(EventType.RoomMember, userId)?.getId();
+    const isJoinedBy = (ids: readonly string[]) => events.findIndex(event => ids.includes(event.getId() ?? "") && event.getType() === EventType.RoomMember &&
+      event.getStateKey() === userId && event.getContent().membership === KnownMembership.Join);
+    const originalJoin = isJoinedBy(eventIds.slice(-1));
+    if (originalJoin < 0 && initialId && eventIds.includes(initialId)) continue;
+    const index = originalJoin >= 0 ? originalJoin : isJoinedBy(eventIds);
+    if (index < 0) return events.length;
+    start = Math.max(start, index + 1);
+  }
+  return start;
+}
+
+function timelineReplacements(events: readonly MatrixEvent[]) {
+  const byTarget = new Map<string, MatrixEvent>();
+  for (const event of events) {
+    const relation = event.getRelation();
+    if (relation?.rel_type !== RelationType.Replace || !relation.event_id || event.getType() !== EventType.RoomMessage ||
+        event.getWireType() !== EventType.RoomMessageEncrypted || event.isRedacted() || event.isDecryptionFailure()) continue;
+    const key = JSON.stringify([relation.event_id, event.getSender()]);
+    const previous = byTarget.get(key);
+    if (!previous || event.getTs() >= previous.getTs()) byTarget.set(key, event);
+  }
+  return byTarget;
+}
+
+/** Freeze only the decrypted, acknowledged part of this room's timeline preceding the mention. */
+export function matrixOwnAgentReceipt(room: Room, ownMxid: string, peerMxid: string, transactionId: string,
+  expectedText: string, joins: { owner: readonly string[]; peer: readonly string[] }, profile: (sender: string) => string | undefined): MatrixOwnAgentReceipt | undefined {
+  const anchor = acknowledgedMatrixEvent(room, ownMxid, transactionId);
+  if (!anchor || anchor.text !== expectedText) return;
+  const timeline = room.getLiveTimeline();
+  const events = timeline.getEvents();
+  const index = events.findIndex(event => event.getId() === anchor.id);
+  if (index < 0) return;
+  const start = jointlyVisibleStart(timeline, [{ userId: ownMxid, eventIds: joins.owner }, { userId: peerMxid, eventIds: joins.peer }]);
+  const preceding = events.slice(start, index).filter(event =>
+    event.getId()?.startsWith("$") && (event.status === null || event.status === EventStatus.SENT));
+  const candidates = readEncryptedMatrixMessages(preceding, profile, undefined, timelineReplacements(preceding));
+  const history: MatrixOwnAgentReceipt["history"] = [];
+  const encoder = new TextEncoder();
+  let remaining = 24_000;
+  for (const { id, sender, text, agent } of candidates.reverse()) {
+    if (!text?.trim() || (sender !== ownMxid && sender !== peerMxid)) continue;
+    const speaker = sender === ownMxid ? "owner" : "peer";
+    const message = { id, speaker, text, ...(agent ? { agentName: agent.name } : {}) } as const;
+    const bytes = encoder.encode(JSON.stringify(message)).length;
+    if (bytes > remaining) continue;
+    history.push(message);
+    remaining -= bytes;
+    if (history.length === 40) break;
+  }
+  return { eventId: anchor.id, ownerName: matrixDisplayName(ownMxid, profile(ownMxid)),
+    peerName: matrixDisplayName(peerMxid, profile(peerMxid)), history: history.reverse() };
 }
 
 export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation): Promise<void> {
@@ -103,12 +169,14 @@ export async function sendScopedMatrixText(client: TextClient, room: Room, text:
   finally { if (scopedSends.get(room) === send) scopedSends.delete(room); }
 }
 
-export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], profile?: (sender: string) => string | undefined, ownMxid?: string): MatrixMessage[] {
+export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], profile?: (sender: string) => string | undefined, ownMxid?: string,
+  replacements?: ReadonlyMap<string, MatrixEvent>): MatrixMessage[] {
   const messages = new Map<string, MatrixMessage>();
   const redacted = new Set<string>();
   for (const event of events) {
     const id = event.getId(), sender = event.getSender();
-    if (!id || !sender || redacted.has(id) || event.getWireType() !== EventType.RoomMessageEncrypted) continue;
+    if (!id || !sender || redacted.has(id) || event.getWireType() !== EventType.RoomMessageEncrypted ||
+        event.getRelation()?.rel_type === RelationType.Replace) continue;
     if (event.isRedacted()) {
       redacted.add(id);
       messages.delete(id);
@@ -119,10 +187,12 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
       if (!messages.has(id)) messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: null });
       continue;
     }
-    const content = event.getContent();
+    const original = event.getOriginalContent();
+    const replacement = replacements?.get(JSON.stringify([id, sender]));
+    const content = replacements ? replacement?.getOriginalContent()["m.new_content"] ?? original : event.getContent();
     if (event.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || typeof content.body !== "string") continue;
     const previous = messages.get(id);
-    const agent = agentPresentation(event.getOriginalContent()[agentReply]);
+    const agent = agentPresentation(original[agentReply]);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
     if (!previous || previous.text === null) {
       messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: content.body.slice(0, 32768), ...(agent ? { agent } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });

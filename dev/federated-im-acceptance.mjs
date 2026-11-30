@@ -20,8 +20,8 @@ assert(artifact, 'Set AGENTROOM_EVIDENCE_DIR');
 const appRoot = resolve(process.env.AGENTROOM_MATRIX_APP_ROOT || join(root, 'apps/desktop'));
 const runtimePath = process.env.AGENTROOM_ELECTRON_EXECUTABLE;
 const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
-const ownAgentQuestion = 'Reply to this single private-chat test question';
-const ownAgentAnswer = 'One scoped reply from Codex';
+const ownAgentQuestion = "Repeat Bob's first message in this chat exactly";
+const ownAgentAnswer = 'Federated encrypted reply from Bob';
 const children = [];
 
 async function port() {
@@ -133,6 +133,13 @@ async function assertMessage(page, text) {
   await page.getByTestId('matrix-message').filter({ hasText: text }).waitFor({ timeout: 30_000 });
 }
 
+async function assertContactCard(page, nickname) {
+  const card = page.getByTestId('matrix-contact-card');
+  await card.getByTestId('matrix-contact-send').waitFor();
+  assert.match(await card.innerText(), new RegExp(nickname, 'i'));
+  assert.equal((await card.getByTestId('im-avatar').getAttribute('aria-label'))?.toLowerCase(), nickname);
+}
+
 async function checkInvitationSelection(page, invitation) {
   const registered = await page.evaluate(async () => {
     const bridge = window.agentStudioPersonal;
@@ -193,6 +200,13 @@ async function exercise(stage, { a, b, evaluationId }) {
     await page.getByTestId('matrix-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
     assert(!((await page.getByTestId('matrix-timeline').innerText()).includes(b.mxid)));
+    await page.getByTestId('matrix-chat-contact').click();
+    await assertContactCard(page, 'bob');
+    await page.getByTestId('personal-modal-close').click();
+    await page.getByTestId('matrix-message').filter({ hasText: 'Federated encrypted reply from Bob' })
+      .getByTestId('matrix-message-contact').click();
+    await assertContactCard(page, 'bob');
+    await page.getByTestId('personal-modal-close').click();
     assert.equal(await page.getByTestId('matrix-verification').isVisible(), false);
     await page.getByTestId('matrix-chat-details').click();
     await page.getByTestId('matrix-chat-details-panel').getByTestId('matrix-verify-open').waitFor();
@@ -212,6 +226,11 @@ async function exercise(stage, { a, b, evaluationId }) {
   else if (stage === 'bob-restart') await desktop(label, async page => {
     await matrixAccount(page, b.mxid);
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'alice' }).click({ timeout: 30_000 });
+    await assertMessage(page, 'Federated encrypted reply after Alice restart');
+    await page.getByTestId('im-nav-contacts').click();
+    await page.getByTestId('matrix-contact-row').filter({ hasText: 'alice' }).click();
+    await assertContactCard(page, 'alice');
+    await page.getByTestId('matrix-contact-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
     if (testOwnAgent) {
       await assertMessage(page, '@Codex ' + ownAgentQuestion);

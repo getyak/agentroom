@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, Users } from "lucide-react";
+import { ArrowLeft, ChevronRight, Ellipsis, LockKeyhole, MessageCircle, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
+import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
 import { MatrixChatComposer } from "./MatrixChatComposer";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
@@ -67,16 +68,37 @@ export function matrixRoomName(room: MatrixRoomSummary) {
   return room.kind === "group" ? room.title : matrixNickname(room.title, room.peerMxid) ?? "好友";
 }
 
-export function MatrixRoomRow({ room, selected, onOpen }: { room: MatrixRoomSummary; selected?: boolean; onOpen(): void }) {
+export function isEstablishedMatrixContact(room: MatrixRoomSummary): room is MatrixRoomSummary & { peerMxid: string } {
+  return room.kind === "contact" && Boolean(room.peerMxid && room.encrypted && room.membership === "join" &&
+    room.accepted && !room.primaryContactRoomId && room.peerMembership !== "leave");
+}
+
+function matrixPeer(room: MatrixRoomSummary) {
+  return { id: room.peerMxid ?? room.id, name: matrixRoomName(room), kind: "human" as const, color: "teal" };
+}
+
+export function MatrixRoomRow({ room, selected, onOpen, contactRow = false }: {
+  room: MatrixRoomSummary; selected?: boolean; onOpen(): void; contactRow?: boolean;
+}) {
   const isGroup = room.kind === "group";
   const name = matrixRoomName(room);
-  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} data-testid="matrix-room-row" aria-current={selected || undefined} onClick={onOpen}>
+  return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`}
+    data-testid={contactRow ? "matrix-contact-row" : "matrix-room-row"} aria-current={selected || undefined} onClick={onOpen}>
     {isGroup ? <span className="im-avatar im-avatar-group" aria-hidden="true"><Users size={20} /></span> :
-      <Avatar contact={{ id: room.peerMxid ?? room.id, name, kind: "human", color: "teal" }} />}
-    <span className="im-row-copy"><strong>{name}</strong>{isGroup ? <small>Matrix 群聊</small> : room.lastMessage && <small>{room.lastMessage}</small>}</span>
+      <Avatar contact={matrixPeer(room)} />}
+    <span className="im-row-copy"><strong>{name}</strong>{isGroup ? <small>Matrix 群聊</small> : !contactRow && room.lastMessage && <small>{room.lastMessage}</small>}</span>
     {isGroup && <><LockKeyhole size={14} className="im-muted" aria-label="端到端加密" />
       <ChevronRight size={16} className="im-muted" aria-hidden="true" /></>}
   </button>;
+}
+
+export function MatrixContactCard({ room, onChat }: { room: MatrixRoomSummary; onChat(): void }) {
+  return <div className="im-contact-identity matrix-contact-card" data-testid="matrix-contact-card">
+    <ContactSummary contact={matrixPeer(room)} />
+    <div className="im-profile-actions">
+      <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={18} />发送消息</button>
+    </div>
+  </div>;
 }
 
 export function MatrixAgentRow({ conversation, peer, selected, onOpen }: {
@@ -349,8 +371,8 @@ function MatrixContactDetails({ room, act, bridge, onClose, onOpenAgent, onImpor
   </Modal>;
 }
 
-function MatrixContactMessage({ message, room, mxid, ownName, failedAgent }: {
-  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string;
+function MatrixContactMessage({ message, room, mxid, ownName, failedAgent, onOpenContact }: {
+  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string; onOpenContact?(): void;
 }) {
   const mine = message.sender === mxid;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
@@ -361,7 +383,10 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent }: {
     avatarAgent: agent.runtime, avatar: null,
   } : { id: message.sender, kind: "human" as const, name: senderName, color: "teal" };
   return <article className={`matrix-chat-message ${mine ? "mine" : ""}`} data-testid="matrix-message">
-    <Avatar contact={portrait} size="small" />
+    {!mine && !agent && room?.peerMxid === message.sender && onOpenContact ?
+      <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
+        aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={onOpenContact}><Avatar contact={portrait} size="small" /></button> :
+      <Avatar contact={portrait} size="small" />}
     <div className="matrix-chat-message-body" data-testid={agent ? "matrix-agent-message" : undefined}>
       {agent && <div className="matrix-chat-agent-byline">
         <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
@@ -372,9 +397,9 @@ function MatrixContactMessage({ message, room, mxid, ownName, failedAgent }: {
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, bridge }: {
+export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, bridge }: {
   roomId: string; room?: MatrixRoomSummary; mxid?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
-  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; bridge?: PersonalDesktopBridge;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(): void; bridge?: PersonalDesktopBridge;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? [];
@@ -402,8 +427,12 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
-      {!isGroup && room && <Avatar contact={{ id: room.peerMxid ?? room.id, name, kind: "human", color: "teal" }} size="small" />}
-      <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
+      {room && !isGroup && onOpenContact ?
+        <ConversationIdentity name={name} portrait={<Avatar contact={matrixPeer(room)} size="small" />} testId="matrix-chat-contact" onOpen={onOpenContact} /> :
+        <>
+          {room && !isGroup && <Avatar contact={matrixPeer(room)} size="small" />}
+          <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
+        </>}
       {contact && <div className="im-header-actions">
         {verificationRequest && <button className="im-text-button matrix-chat-verify-request" type="button" aria-haspopup="dialog" data-testid="matrix-verify-request"
           onClick={() => setContactDetailsOpen(true)}>{verificationRequest}</button>}
@@ -420,7 +449,7 @@ export function MatrixChat({ roomId, room, mxid, ownName, ownAgents, act, onBack
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
     <div className={`im-timeline ${isGroup ? "friends-messages" : "matrix-chat-timeline"}`} ref={timeline} data-testid="matrix-timeline" aria-live="polite">
       {messages.map(message => {
-        if (!isGroup) return <MatrixContactMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName}
+        if (!isGroup) return <MatrixContactMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact}
           failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
         const sentAt = new Date(message.sentAt);
         return <article key={message.id} className={`friends-message ${message.sender === mxid ? "mine" : ""}`} data-testid="matrix-message">

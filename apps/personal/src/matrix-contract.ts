@@ -33,7 +33,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string }
-  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string }) & { expectedAccount?: string };
+  | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
 export type MatrixRoomKind = "contact" | "group" | "direct";

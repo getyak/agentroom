@@ -12,7 +12,7 @@ import {
   type ContactMembership, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
-import { acknowledgedMatrixText, matrixDisplayName, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText } from "./messages";
+import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText } from "./messages";
 import { decryptMatrixKeyFile, encryptMatrixKeyFile } from "../../shared/matrix-key-file";
 
 interface RuntimePort {
@@ -56,7 +56,8 @@ let state: MatrixSnapshot["state"] = "signed-out";
 const receiptLookups = new Map<string, { id: string; retryAfter: number }>();
 const receipts = new Map<string, MatrixEvent>();
 const membershipLookups = new Map<string, {
-  generation: string; result?: ContactMembership; inFlight: Promise<ContactMembership | undefined>; retryAfter: number;
+  generation: string; result?: ContactMembership; joinedEvents?: { initiator: string[]; recipient: string[] };
+  inFlight: Promise<ContactMembership | undefined>; retryAfter: number;
 }>();
 const groupJoins = new WeakMap<MatrixEvent, { joinId?: string; retryAt: number }>();
 const confirming = new Map<string, Promise<void>>();
@@ -250,13 +251,16 @@ async function priorMember(active: MatrixClient, room: Room, eventId: string, us
 
 async function resolveMembership(active: MatrixClient, room: Room, member: MatrixEvent, mxid: string) {
   let joined = member;
+  const joinedEvents: string[] = [];
   for (let step = 0; step < 20; step++) {
-    if (joined.getContent().membership !== KnownMembership.Join || joined.getSender() !== mxid) return;
+    const joinId = joined.getId();
+    if (!joinId || joined.getContent().membership !== KnownMembership.Join || joined.getSender() !== mxid) return;
+    joinedEvents.push(joinId);
     const unsigned = joined.getUnsigned();
     const previousId = unsigned.replaces_state;
     const previous = joined.getPrevContent().membership;
     if (previous !== KnownMembership.Join) {
-      return { joinId: joined.getId()!, joinUnsigned: unsigned,
+      return { joinId, joinedEvents, joinUnsigned: unsigned,
         inviteId: previous === KnownMembership.Invite && typeof previousId === "string" ? previousId : undefined };
     }
     if (typeof previousId !== "string") return;
@@ -323,6 +327,7 @@ function membershipLookup(room: Room, participants: { initiator: string; recipie
           !matchesPriorContactInvite(recipientJoin.joinUnsigned, recipientJoin.inviteId, participants.initiator)) return;
     }
     if (client !== active || membershipLookups.get(room.roomId) !== entry) return;
+    entry.joinedEvents = { initiator: initiatorJoin.joinedEvents, recipient: recipientJoin.joinedEvents };
     entry.result = { initiatorJoin: initiatorJoin.joinId, recipientJoin: recipientJoin.joinId, invitation: recipientJoin.inviteId };
     return entry.result;
   })().catch(() => undefined).finally(() => {
@@ -572,7 +577,7 @@ async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {
   function sessionChanged() { return active !== client || epoch !== authorityEpoch; }
 }
 
-async function ownAgentContext(active: MatrixClient, roomId: string): Promise<MatrixRuntimeResult["ownAgentScope"]> {
+async function ownAgentContext(active: MatrixClient, roomId: string) {
   const recentlySynced = () => state === "ready" && liveSyncAt > 0 && Date.now() - liveSyncAt < 60_000;
   if (active !== client || !recentlySynced()) return;
   const room = active.getRoom(roomId), ownerMxid = active.getUserId(), deviceId = active.getDeviceId();
@@ -584,12 +589,15 @@ async function ownAgentContext(active: MatrixClient, roomId: string): Promise<Ma
       contactRoomFenced(peerMxid, roomId) || room.getMyMembership() !== KnownMembership.Join ||
       room.getMember(peerMxid)?.membership !== KnownMembership.Join) return null;
   if (!roomSummary(room)?.accepted) return;
-  const membership = membershipLookup(room, participants)?.result;
-  if (!membership) return;
+  const lookup = membershipLookup(room, participants), membership = lookup?.result;
+  if (!membership || !lookup.joinedEvents) return;
   const token = await generation([membership.initiatorJoin, membership.recipientJoin, membership.invitation]);
   if (active !== client || !recentlySynced() || !contactPolicyAllows(room, participants) ||
       verifiedContactPeer(active, roomId) !== peerMxid || membershipLookup(room, participants)?.result !== membership) return;
-  return { roomId, ownerMxid, peerMxid, deviceId, membership: token };
+  const joins = ownerMxid === participants.initiator ?
+    { owner: lookup.joinedEvents.initiator, peer: lookup.joinedEvents.recipient } :
+    { owner: lookup.joinedEvents.recipient, peer: lookup.joinedEvents.initiator };
+  return { scope: { roomId, ownerMxid, peerMxid, deviceId, membership: token }, joins };
 }
 
 function roomSummary(room: Room): MatrixRoomSummary | undefined {
@@ -651,10 +659,12 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
 function timeline(roomId: string): MatrixMessage[] {
   const room = client?.getRoom(roomId);
   if (!room || !roomSummary(room)?.encrypted || room.getMyMembership() !== KnownMembership.Join) return [];
-  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => {
-    const member = room.getMember(sender);
-    return member?.rawDisplayName ?? member?.name;
-  }, account?.mxid);
+  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => memberName(room, sender), account?.mxid);
+}
+
+function memberName(room: Room, sender: string) {
+  const member = room.getMember(sender);
+  return member?.rawDisplayName ?? member?.name;
 }
 
 function requireRoom(roomId: string): Room {
@@ -1002,24 +1012,25 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       break;
     }
     case "own-agent-context": {
-      const scope = await ownAgentContext(client, command.roomId);
-      return { snapshot: snapshot(), ...(scope === undefined ? {} : { ownAgentScope: scope }) };
+      const current = await ownAgentContext(client, command.roomId);
+      return { snapshot: snapshot(), ownAgentScope: current === null ? null : current?.scope };
     }
     case "own-agent-confirm": {
       const active = client, { scope: requested } = command;
+      const room = active.getRoom(requested.roomId);
+      const original = room ? acknowledgedMatrixText(room, requested.ownerMxid, command.transactionId) : undefined;
+      const matches = original !== undefined && await textDigest(original) === command.humanTextHash;
       const current = await ownAgentContext(active, requested.roomId);
-      const result = { snapshot: snapshot(), ownAgentScope: current };
-      if (!current || !sameMatrixOwnAgentScope(requested, current)) return result;
-      const original = acknowledgedMatrixText(requireRoom(requested.roomId), current.ownerMxid, command.transactionId);
-      if (original === undefined) return result;
-      const matches = original !== null && await textDigest(original) === command.humanTextHash;
       signal.throwIfAborted();
       if (client !== active) throw new MatrixActionError("Matrix 账号已切换");
-      return { ...result, ownAgentAcknowledged: matches };
+      const receipt = room && original !== undefined && matches && current && sameMatrixOwnAgentScope(requested, current.scope) ?
+        matrixOwnAgentReceipt(room, current.scope.ownerMxid, current.scope.peerMxid, command.transactionId, original, current.joins,
+          sender => memberName(room, sender)) : undefined;
+      return { snapshot: snapshot(), ownAgentScope: current === null ? null : current?.scope, ...(receipt ? { ownAgentReceipt: receipt } : {}) };
     }
     case "own-agent-message": {
       const active = client, { scope: requested } = command;
-      const scope = await ownAgentContext(active, requested.roomId);
+      const scope = (await ownAgentContext(active, requested.roomId))?.scope;
       signal.throwIfAborted();
       if (active !== client || !scope || !sameMatrixOwnAgentScope(scope, requested)) throw new MatrixActionError("私聊参与者已变化，请重新打开会话");
       const room = requireRoom(requested.roomId);
@@ -1027,11 +1038,11 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
         const users = new Set(members.map(member => member.userId));
         if (signal.aborted || users.size !== 2 || !users.has(scope.ownerMxid) || !users.has(scope.peerMxid)) return false;
         const current = await ownAgentContext(active, requested.roomId);
-        return !signal.aborted && Boolean(current && sameMatrixOwnAgentScope(current, scope));
+        return !signal.aborted && Boolean(current && sameMatrixOwnAgentScope(current.scope, scope));
       }, command.agent);
       signal.throwIfAborted();
       const after = await ownAgentContext(active, requested.roomId);
-      return { snapshot: snapshot(room.roomId, true), ownAgentScope: after };
+      return { snapshot: snapshot(room.roomId, true), ownAgentScope: after === null ? null : after?.scope };
     }
     case "send": {
       const room = requireRoom(command.roomId);

@@ -9,6 +9,13 @@ export function sameMatrixOwnAgentScope(a: MatrixOwnAgentScope, b: MatrixOwnAgen
     a.deviceId === b.deviceId && a.membership === b.membership;
 }
 
+export type MatrixOwnAgentReceipt = {
+  eventId: string;
+  ownerName: string;
+  peerName: string;
+  history: { id: string; speaker: "owner" | "peer"; text: string; agentName?: string }[];
+};
+
 export const MATRIX_CONTACT_TYPE = "com.agentstudio.contact.v1";
 export const MATRIX_CONTACT_ACCEPT = "com.agentstudio.contact.accept.v1";
 export const MATRIX_CONTACT_ACCOUNT_DATA = "com.agentstudio.contact.receipt.v1";
@@ -51,7 +58,7 @@ export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
   ownAgentScope?: MatrixOwnAgentScope | null;
-  ownAgentAcknowledged?: boolean;
+  ownAgentReceipt?: MatrixOwnAgentReceipt;
   agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck; shareDrafts?: MatrixShareDraft[]; shareDraft?: MatrixShareDraft };
 
 export interface ContactMembership {
@@ -275,11 +282,12 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, ...readAgentConversation(raw), draftId: agentIdentifier(raw.draftId), version: revision(raw.version, 1), decision: raw.decision };
     }
     case "own-agent-ask": {
-      checkKeys("roomId", "agentId", "text", "transactionId");
+      checkKeys("roomId", "agentId", "text", "transactionId", "includeHistory");
+      if (raw.includeHistory !== undefined && typeof raw.includeHistory !== "boolean") throw new Error("无效的私聊上下文设置");
       const transactionId = agentIdentifier(raw.transactionId);
       if (transactionId.length < 16 || transactionId.length > 64) throw new Error("无效的发送标识");
       const text = field(raw.text, "提问", 8000);
-      return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), text, transactionId };
+      return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), text, transactionId, ...(raw.includeHistory && { includeHistory: true }) };
     }
     case "send": {
       checkKeys("roomId", "text", "transactionId");

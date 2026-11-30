@@ -173,6 +173,7 @@
 .im-mentions button:hover, .im-mentions button[aria-selected="true"] { background: var(--im-hover); }
 .im-mentions button > span:last-child { display: flex; flex-direction: column; font-size: 12px; }
 .im-mentions small { color: var(--im-muted); font-size: 10px; }
+.im-mentions .im-mention-empty { padding: 9px 10px; color: var(--im-muted); font-size: 12px; }
 .im-mention-hint { margin: 5px 8px 1px; padding-top: 6px; border-top: 1px solid var(--im-line); color: var(--im-muted); font-size: 11px; }
 .im-welcome { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 50px 28px 80px; overflow: auto; }
 .im-welcome-symbol { color: var(--im-blue); width: 56px; height: 56px; display: grid; place-items: center; margin-bottom: 22px; }
@@ -215,6 +216,8 @@
 .im-contact-list .im-onboarding-entry > svg { width: 15px; height: 15px; }
 .im-contact-list .roomie-entry-icon { width: 21px; height: 21px; }
 .im-contact-device { display: inline-flex; align-items: center; flex-shrink: 0; color: var(--im-muted); }
+
+.im-handle { color: var(--im-blue); font-size: 12px; overflow-wrap: anywhere; }
 .im-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; width: 100%; max-width: 720px; margin-top: 20px; }
 .im-profile-info { max-width: 720px; width: 100%; padding: 5px 4px; margin-top: 4px; }
 .im-profile-info > summary { font-size: 12px; font-weight: 500; color: var(--im-muted); cursor: pointer; width: fit-content; padding: 4px 0; }

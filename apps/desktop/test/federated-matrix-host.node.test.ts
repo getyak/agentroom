@@ -128,6 +128,8 @@ it("cancels an in-flight directory before writing privacy and skips refreshes du
 const privateScope = { roomId: "!private:fixture.test", ownerMxid: owner.ownerMxid, peerMxid: "@friend:fixture.test",
   deviceId: owner.sourceDeviceId, membership: "a".repeat(64) };
 const ownAgentAsk = { action: "own-agent-ask", roomId: privateScope.roomId, agentId: "agent_codex", text: "One question", transactionId: "unique-mention-001" };
+const receipt = { eventId: "$mention", ownerName: "Owner", peerName: "Friend",
+  history: [{ id: "$previous", speaker: "peer" as const, text: "Earlier message" }] };
 
 it("dispatches the selected local Agent after the encrypted human event is acknowledged", async () => {
   const utility = vi.fn(async ({ action }: { action: string }) =>
@@ -142,8 +144,12 @@ it("dispatches the selected local Agent after the encrypted human event is ackno
   const send = win.commands.find(command => command.action === "own-agent-message")!;
   expect(send.command).toEqual({ action: "own-agent-message", scope: privateScope, text: "@Codex One question", transactionId: ownAgentAsk.transactionId });
   win.result(send.id, { snapshot: signedIn, ownAgentScope: privateScope });
+  await vi.advanceTimersByTimeAsync(0);
+  expect(utility).toHaveBeenCalledTimes(1);
+  const confirm = win.commands.find(command => command.action === "own-agent-confirm")!;
+  win.result(confirm.id, { snapshot: signedIn, ownAgentScope: privateScope, ownAgentReceipt: receipt });
   await expect(request).resolves.toEqual(signedIn);
-  expect(utility).toHaveBeenLastCalledWith({ action: "matrix-dm-dispatch", scope: privateScope, requestId: ownAgentAsk.transactionId });
+  expect(utility).toHaveBeenLastCalledWith({ action: "matrix-dm-dispatch", scope: privateScope, requestId: ownAgentAsk.transactionId, receipt });
 });
 
 it("does not dispatch the Agent on a failed Matrix send", async () => {
@@ -189,7 +195,7 @@ it("rechecks an unqueued mention when a delayed Matrix acknowledgement appears",
   await vi.advanceTimersByTimeAsync(500);
   const second = win.commands.findLast(command => command.action === "own-agent-confirm")!;
   expect(second.id).not.toBe(first.id);
-  win.result(second.id, { snapshot: signedIn, ownAgentScope: privateScope, ownAgentAcknowledged: true });
+  win.result(second.id, { snapshot: signedIn, ownAgentScope: privateScope, ownAgentReceipt: receipt });
   await vi.advanceTimersByTimeAsync(0);
-  expect(utility).toHaveBeenLastCalledWith({ action: "matrix-dm-dispatch", scope: privateScope, requestId: ownAgentAsk.transactionId });
+  expect(utility).toHaveBeenLastCalledWith({ action: "matrix-dm-dispatch", scope: privateScope, requestId: ownAgentAsk.transactionId, receipt });
 });

@@ -10,6 +10,7 @@ import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState,
   FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
+import type { MatrixOwnAgentReceipt } from "../shared/federated-matrix";
 
 export type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
 export type FederatedInvocation = {
@@ -28,8 +29,9 @@ export type FederatedAgentCommand =
   | { action: "replace-authority"; snapshot: FederatedAuthoritySnapshot }
   | { action: "receive"; invocation: FederatedInvocation }
   | { action: "receive-device"; packet: AgentDeviceIncoming }
-  | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string }
-  | { action: "matrix-dm-dispatch" | "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
+  | { action: "matrix-dm-prepare"; scope: MatrixOwnAgentScope; requestId: string; agentId: string; text: string; includeHistory?: boolean }
+  | { action: "matrix-dm-dispatch"; scope: MatrixOwnAgentScope; requestId: string; receipt: MatrixOwnAgentReceipt }
+  | { action: "matrix-dm-finish"; scope: MatrixOwnAgentScope; requestId: string }
   | { action: "matrix-dm-replies"; ownerMxid: string; deviceId: string }
   | { action: "profile-list"; ownerMxid: string }
   | { action: "profile-visibility"; ownerMxid: string; contactId: string; visible: boolean }

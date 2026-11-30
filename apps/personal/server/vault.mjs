@@ -101,11 +101,25 @@ export class CredentialVault {
     } catch { throw unavailable(); }
   }
 
-  decrypt(record) {
+  openLocalRecord(record, binding) {
     try {
       const decipher = createDecipheriv('aes-256-gcm', this.loadKey(), Buffer.from(record.iv, 'base64'));
-      decipher.setAAD(Buffer.from(JSON.stringify(record.binding))); decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
-      const clear = JSON.parse(Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString());
+      decipher.setAAD(Buffer.from(JSON.stringify(binding))); decipher.setAuthTag(Buffer.from(record.tag, 'base64'));
+      return JSON.parse(Buffer.concat([decipher.update(Buffer.from(record.ciphertext, 'base64')), decipher.final()]).toString());
+    } catch { throw unavailable(); }
+  }
+
+  sealLocalRecord(value, binding) {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm', this.loadKey(true), iv);
+    cipher.setAAD(Buffer.from(JSON.stringify(binding)));
+    const ciphertext = Buffer.concat([cipher.update(JSON.stringify(value)), cipher.final()]);
+    return { iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
+  }
+
+  decrypt(record) {
+    try {
+      const clear = this.openLocalRecord(record, record.binding);
       const token = validateBearerToken(clear.token);
       if (!token) throw unavailable();
       this.secrets.add(token); return token;
@@ -113,11 +127,8 @@ export class CredentialVault {
   }
 
   create(token, connection) {
-    const ref = `cred_${randomUUID()}`, binding = bindingFor(connection), iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm', this.loadKey(true), iv);
-    cipher.setAAD(Buffer.from(JSON.stringify(binding)));
-    const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ token })), cipher.final()]);
-    const record = { format: 1, ref, binding, iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), ciphertext: ciphertext.toString('base64') };
+    const ref = `cred_${randomUUID()}`, binding = bindingFor(connection);
+    const record = { format: 1, ref, binding, ...this.sealLocalRecord({ token }, binding) };
     durableCreate(this.recordsDirectory, `${ref}.json`, JSON.stringify(record));
     this.secrets.add(token); return ref;
   }

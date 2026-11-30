@@ -5,6 +5,9 @@
   margin-block: 0 14px;
 }
 .matrix-chat-message.mine { flex-direction: row-reverse; }
+.matrix-message-contact { display: inline-flex; flex-shrink: 0; padding: 0; border-radius: 50%; }
+.matrix-contact-card { width: 100%; max-width: 720px; }
+.matrix-contact-card .im-contact-summary { align-items: center; }
 .matrix-chat-message-body {
   display: grid;
   gap: 4px;
@@ -48,7 +51,6 @@
 .matrix-chat-composer textarea { width: 100%; flex: auto; }
 .matrix-chat-mention-trigger[aria-expanded="true"] { color: var(--im-blue); background: var(--im-blue-soft); }
 .matrix-chat-composer-area .matrix-chat-mentions { bottom: calc(100% - 6px); border: 1px solid var(--im-line); }
-.matrix-chat-mentions .matrix-chat-mention-empty { padding: 9px 10px; color: var(--im-muted); font-size: 12px; }
 .matrix-chat-mention-selected {
   display: inline-flex;
   align-items: center;
@@ -73,3 +75,5 @@
   .im-timeline.matrix-chat-timeline { padding-top: 16px; }
   .matrix-chat-composer-area .matrix-chat-mentions { inset-inline: 12px; }
 }
+
+.matrix-chat-context-option { display: flex; align-items: center; gap: 5px; color: var(--im-muted); font-size: 12px; }
