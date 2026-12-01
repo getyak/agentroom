@@ -22,7 +22,7 @@ export function ApprovalInboxRow({ entry, selected, select }: { entry: ApprovalI
   const fullTime = entry.occurredAt && new Date(entry.occurredAt).toLocaleString();
   return <button type="button" className={`im-chat-row im-approval-entry ${selected ? "selected" : ""}`}
     data-testid={entry.testId} data-approval-key={entry.key} aria-current={selected || undefined} onClick={select}>
-    {entry.kind === "operation" && entry.contact ? <Avatar contact={entry.contact} />
+    {entry.kind === "operation" && entry.contact ? <Avatar contact={{ ...entry.contact, name: entry.actor }} />
       : <span className="im-avatar im-avatar-group" aria-hidden="true"><Icon size={19} /></span>}
     <span className="im-row-copy">
       <span className="im-approval-entry-primary">
@@ -32,6 +32,7 @@ export function ApprovalInboxRow({ entry, selected, select }: { entry: ApprovalI
         {entry.occurredAt && <time dateTime={entry.occurredAt} title={`${entry.timeLabel} ${fullTime}`} aria-label={`${entry.timeLabel} ${fullTime}`}>{conversationTime(entry.occurredAt)}</time>}
       </span>
       {entry.context && <small dir="auto" title={entry.context}>{entry.context}</small>}
+      {entry.identity && <small dir="auto" title={entry.identity}>{entry.identity}</small>}
     </span>
   </button>;
 }

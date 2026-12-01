@@ -21,7 +21,7 @@ type Origin =
 
 export type ApprovalInboxItem = {
   key: string; testId: string; category: Category; mode: ApprovalMode; needsDecision: boolean;
-  actor: string; title: string; context: string; status: string; agentId?: string; query: string;
+  actor: string; title: string; context: string; status: string; agentId?: string; query: string; identity?: string;
   occurredAt?: string; timeLabel?: string;
 } & Origin;
 
@@ -62,12 +62,14 @@ export function approvalInboxItems(approvals: readonly Approval[], relationships
     const contact = approvalContact(item, contacts);
     const { name } = approvalSender(item, contact);
     const source = item.source?.label;
-    const context = [item.threadTitle, source].filter(Boolean).join(" · ");
+    const threadKind = item.source?.threadKind === "group" ? "群聊" : item.source?.threadKind === "direct" ? "私聊" : "任务对话";
+    const context = `${threadKind} · ${item.threadTitle}`;
+    const identity = [source !== name && source, contact?.handle && `@${contact.handle}`, item.source?.botId].filter(Boolean).join(" · ");
     return {
       kind: "operation", key: approvalOperationKey(item.id), testId: `im-approval-${item.id}`, item, contact,
       category: "operations", mode: unresolvedApproval(item) ? "pending" : "history", needsDecision: item.state === "pending",
-      actor: name, title: item.title, context, status: operationStatus(item), agentId: item.contact?.id,
-      query: [contact?.handle, item.contact?.name, item.source?.name, item.source?.requestText, item.source?.matrix?.requesterMxid].filter(Boolean).join(" "),
+      actor: name, title: item.title, context, status: operationStatus(item), agentId: item.contact?.id, identity,
+      query: [identity, item.contact?.name, item.source?.name, item.source?.requestText, item.source?.matrix?.requesterMxid].filter(Boolean).join(" "),
       occurredAt: timestamp(item.decision?.decidedAt ?? item.createdAt), timeLabel: item.decision?.decidedAt ? "处理时间" : "申请时间",
     };
   });
