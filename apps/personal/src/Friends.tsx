@@ -6,7 +6,7 @@ import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButto
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
 import { ContactLabels, friendLabelTarget } from "./ContactLabels";
-import { FriendsSignIn } from "./FriendsSignIn";
+import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { desktopBridge } from "./native";
@@ -544,7 +544,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const addFriend = <form className="friends-field" onSubmit={search}>
     <label htmlFor="friend-search">添加好友</label>
     <div className="friends-row">
-      <input id="friend-search" autoFocus={focusAddFriend} value={query} maxLength={500}
+      <input id="friend-search" ref={focusAddFriend ? focusFriendsInput : undefined} value={query} maxLength={500}
         placeholder={matrix && !state?.profile ? "Matrix ID 或邀请链接" : supportsEmailDiscovery ? "输入完整邮箱、好友码或邀请链接" : "输入好友码或粘贴邀请链接"}
         onChange={event => {
           setQuery(event.target.value);
