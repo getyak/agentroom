@@ -108,7 +108,7 @@ try {
   await expect(page.getByTestId('im-message-input')).toBeVisible();
   const directId = new URL(page.url()).searchParams.get('thread');
   await expect(page.getByTestId('im-record')).toBeVisible();
-  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aPwQAAAAASUVORK5CYII=', 'base64');
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwKr0EAAJuAYKJK+J8AAAAAElFTkSuQmCC', 'base64');
   await page.getByTestId('im-attach').setInputFiles({ name: '合成预览.png', mimeType: 'image/png', buffer: photo });
   await expect(page.getByTestId('im-draft-files')).toContainText('合成预览.png');
   await page.getByTestId('im-message-input').fill('我们来讨论一个想法：怎样让人和 Agent 自然地一起协作？');
