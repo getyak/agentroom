@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef } from "react";
-import { Clock3, FileText, Reply, SmilePlus } from "lucide-react";
+import { Clock3, FileText, Reply } from "lucide-react";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
+import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { Avatar } from "./ContactAvatar";
 import { runLabel, runRecovery } from "./ConversationDetails";
 import { conversationRows } from "./conversation-rows";
@@ -133,9 +134,22 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const incomplete = preview && !["running", "verifying"].includes(run?.status || "");
     const noDispatch = groupHasAgents && !incoming && message.role === "user" && !dispatchedMessageIds.has(message.id);
     const stage = group && run ? groupStageLabel(run, thread.runs) : undefined;
+    const reactions = message.reactions ?? [];
+    const selected = (emoji: string) => reactions.some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji);
+    const chooseReaction = (emoji: string, active: boolean) => onReaction(message, emoji, active);
     return <ChatBubble incoming={incoming} label={incoming ? `${sender?.name || "助手"}的回复` : "你的消息"}
       testId={preview ? "im-streaming-message" : "im-message"} contactId={message.contactId} messageId={message.id} group={group} streaming={preview}
-      avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>} actions={!preview && <div className="im-message-actions" data-testid="im-message-actions"><button className="im-icon" aria-label="回复这条消息" data-testid="im-reply-message" onClick={() => onReply(message)}><Reply size={15} /></button><CopyMessageButton text={message.text} onError={onError} /><details className="im-reaction-picker"><summary className="im-icon" aria-label="回应这条消息" data-testid={`im-react-${message.id}`}><SmilePlus size={15} /></summary><div aria-label="选择回应表情">{["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"].map(emoji => <button type="button" key={emoji} data-testid={`im-react-choice-${message.id}-${emoji}`} aria-label={`回应 ${emoji}`} disabled={busy === message.id} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onReaction(message, emoji, !(message.reactions || []).some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji)); }}>{emoji}</button>)}</div></details></div>}>
+      avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>}
+      actions={!preview && <div className="im-message-actions" data-testid="im-message-actions">
+        <button type="button" className="im-icon" aria-label="回复这条消息" data-testid="im-reply-message" onClick={() => onReply(message)}><Reply size={15} /></button>
+        <CopyMessageButton text={message.text} onError={onError} />
+        <MessageReactionPicker scope="im" messageId={message.id} disabled={busy === message.id}
+          selected={selected} onSelect={emoji => chooseReaction(emoji, !selected(emoji))} />
+      </div>}
+      reactions={!preview && <MessageReactionChips scope="im" messageId={message.id} disabled={busy === message.id}
+        actors={reactions.map(reaction => ({ emoji: reaction.emoji, own: reaction.contactId === viewerId,
+          name: reaction.contactSnapshot?.name || contacts.find(contact => contact.id === reaction.contactId)?.name || "助手" }))}
+        onSelect={chooseReaction} />}>
         {group && <div className="group-message-sender">{message.contactId === viewerId ? "你" : sender?.name || "朋友"}<span>{sender?.kind === "agent" || message.role === "assistant" ? "AI" : message.contactId === "self" ? "主人" : "朋友"}</span></div>}
         {stage && <p className="im-field-hint group-task-stage" data-testid="im-group-task-stage">{stage}</p>}
         {message.replyTo && (reply ? <button type="button" className="im-reply-quote im-reply-jump" data-testid="im-reply-quote"
@@ -148,11 +162,6 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
         {message.roomieObservation && <details data-testid="roomie-advice-sources"><summary className="im-field-hint">主动建议 · 采样于 {new Date(message.roomieObservation.sampledAt).toLocaleString("zh-CN")}</summary>{message.roomieObservation.sources.map((source, index) => source.environment ? <p className="im-field-hint" key={index}>本机环境与配置 · {new Date(source.sampledAt).toLocaleString("zh-CN")}</p> : <button className="im-attachment" data-testid="roomie-advice-source" key={index} disabled={!onOpenChat} onClick={() => source.roomId && onOpenChat?.(source.roomId)}>{source.roomName || "来源群聊"} · {source.messageId?.slice(-8)}</button>)}</details>}
         {message.attachments?.map((source, i) => <button className="im-attachment" key={source.id || i} onClick={() => onSource(source)}><FileText size={17} />{source.name}</button>)}
         {message.skippedContacts?.map(contact => <p className="im-field-hint" key={contact.id}>{contact.name} 未参与回复：{contact.reason}</p>)}
-        {Boolean(message.reactions?.length) && <div className="im-reactions" data-testid={`im-reactions-${message.id}`} aria-label="消息回应">{[...new Set(message.reactions?.map(reaction => reaction.emoji))].map(emoji => {
-          const actors = message.reactions!.filter(reaction => reaction.emoji === emoji), mine = actors.some(reaction => reaction.contactId === viewerId);
-          const names = actors.map(reaction => reaction.contactId === viewerId ? "你" : reaction.contactSnapshot?.name || contacts.find(contact => contact.id === reaction.contactId)?.name || "助手").join("、");
-          return <button type="button" key={emoji} aria-pressed={mine} aria-label={`${names} 回应 ${emoji}`} title={names} data-testid={`im-reaction-${message.id}-${emoji}`} disabled={busy === message.id} onClick={() => onReaction(message, emoji, !mine)}><span>{emoji}</span>{actors.length > 1 && <small>{actors.length}</small>}</button>;
-        })}</div>}
         {(incomplete || message.deliveryState === "local_only" || noDispatch) && <p className="im-message-notice" role="status">
           {incomplete ? "未完成的回复" : noDispatch
             ? message.deliveryState === "local_only" ? "已保存，未派发给 Agent" : "未派发给 Agent"

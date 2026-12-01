@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, Bot, Link2, Plus, Send, SmilePlus, Users } from "lucide-react";
+import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
+import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl } from "./friend-share-links";
 
@@ -16,8 +17,6 @@ export type SourceAgent = { id: string; name: string };
 export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
 export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
 
-const reactionChoices = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"];
-
 export function FriendMessageReactions({ message, profile, name, submit }: {
   message: { id: string; reactions?: FriendReaction[] }; profile: FriendPerson; name: (code: string) => string;
   submit: (emoji: string | null, clientId: string) => Promise<void>;
@@ -25,42 +24,26 @@ export function FriendMessageReactions({ message, profile, name, submit }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<{ emoji: string | null; clientId: string } | null>(null);
-  const picker = useRef<HTMLDetailsElement>(null);
   const reactions = message.reactions ?? [];
   const own = reactions.find(reaction => reaction.from === profile.code)?.emoji;
   const choose = async (emoji: string) => {
-    if (busy) return;
+    if (busy) return false;
     const desired = own === emoji ? null : emoji;
     if (!pending.current || pending.current.emoji !== desired) pending.current = { emoji: desired, clientId: key() };
     setBusy(true); setError("");
     try {
       await submit(desired, pending.current.clientId);
       pending.current = null;
-      if (picker.current?.open) {
-        picker.current.open = false;
-        picker.current.querySelector("summary")?.focus();
-      }
-    } catch (error) { setError(friendError(error)); }
+      return true;
+    } catch (error) { setError(friendError(error)); return false; }
     finally { setBusy(false); }
   };
   return <>
-    <div className="friends-reactions" role="group" aria-label="消息回应">
-      <details ref={picker} className="friends-reaction-picker">
-        <summary aria-label="回应这条消息" title="回应这条消息" data-testid={`friends-react-${message.id}`}><SmilePlus size={15} /></summary>
-        <div className="friends-reaction-choices" role="group" aria-label="选择回应表情">
-          {reactionChoices.map(emoji => <button type="button" key={emoji} aria-label={`回应 ${emoji}`}
-            aria-pressed={own === emoji} data-testid={`friends-react-choice-${message.id}-${emoji}`} disabled={busy}
-            onClick={() => void choose(emoji)}>{emoji}</button>)}
-        </div>
-      </details>
-      {[...new Set(reactions.map(reaction => reaction.emoji))].map(emoji => {
-        const actors = reactions.filter(reaction => reaction.emoji === emoji);
-        const names = actors.map(reaction => reaction.from === profile.code ? "你" : name(reaction.from)).join("、");
-        return <button type="button" key={emoji} aria-pressed={own === emoji} aria-label={`${names} 回应 ${emoji}`} title={names}
-          data-testid={`friends-reaction-${message.id}-${emoji}`} disabled={busy} onClick={() => void choose(emoji)}>
-          {emoji}{actors.length > 1 && <span>{actors.length}</span>}
-        </button>;
-      })}
+    <div className="friends-reactions">
+      <MessageReactionPicker scope="friends" messageId={message.id} disabled={busy} selected={emoji => own === emoji} onSelect={choose} />
+      <MessageReactionChips scope="friends" messageId={message.id} disabled={busy}
+        actors={reactions.map(reaction => ({ emoji: reaction.emoji, name: name(reaction.from), own: reaction.from === profile.code }))}
+        onSelect={emoji => void choose(emoji)} />
     </div>
     {error && <small role="alert" className="friends-error">{error}</small>}
   </>;

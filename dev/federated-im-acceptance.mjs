@@ -296,7 +296,8 @@ async function reactionMessage(page) {
     row,
     trigger: row.getByTestId(`matrix-react-${id}`),
     chip: emoji => row.getByTestId(`matrix-reaction-${id}-${emoji}`),
-    choice: emoji => row.getByTestId(`matrix-react-choice-${id}-${emoji}`),
+    picker: page.getByTestId(`matrix-react-picker-${id}`),
+    choice: emoji => page.getByTestId(`matrix-react-choice-${id}-${emoji}`),
   };
 }
 
@@ -323,6 +324,22 @@ async function verifyDirectMessageLayout(row, outgoing) {
 async function setReaction(page, message, emoji, keyboard = false) {
   if (keyboard) {
     await message.trigger.focus();
+    await message.trigger.press('Enter');
+    await message.picker.waitFor();
+    const box = await message.picker.boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+      'The picker fits inside the viewport when anchored near the top of the timeline');
+    assert.deepEqual(await message.picker.evaluate(el => Promise.all([...el.querySelectorAll('img')].map(async image => {
+      await image.decode();
+      return image.naturalWidth > 0 && ['file:', 'data:'].includes(new URL(image.src).protocol);
+    }))), Array(7).fill(true), 'All seven icons render from the bundle');
+    await message.choice('👍').press('ArrowRight');
+    assert(await message.choice('❤️').evaluate(el => el === document.activeElement), 'Arrow keys move between reactions');
+    await page.keyboard.press('Escape');
+    await message.picker.waitFor({ state: 'hidden' });
+    await page.waitForFunction(testId => document.activeElement?.getAttribute('data-testid') === testId,
+      await message.trigger.getAttribute('data-testid'));
     await message.trigger.press('Enter');
     await message.choice(emoji).focus();
     await page.screenshot({ path: join(artifact, 'reaction-picker-keyboard.png') });
@@ -559,9 +576,9 @@ async function exercise(stage, { a, b, evaluationId }) {
       await verifyDirectMessageLayout(message.row, true);
       await page.getByTestId('matrix-composer').hover();
       await page.getByTestId('matrix-composer').focus();
-      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el.closest('details')).opacity), '0', 'Reaction picker should be concealed before hover');
+      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el).opacity), '0', 'Reaction picker should be concealed before hover');
       await message.row.hover();
-      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el.closest('details')).opacity), '1', 'Hover should reveal the reaction picker');
+      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el).opacity), '1', 'Hover should reveal the reaction picker');
       await setReaction(page, message, '👍');
       await message.chip('👍').waitFor();
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'true');
@@ -607,7 +624,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       await message.chip('❤️').waitFor();
       assert.equal(await message.chip('❤️').getAttribute('aria-pressed'), 'true');
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'false');
-      assert.equal((await message.chip('👍').innerText()).trim(), '👍');
+      assert.equal((await message.chip('👍').innerText()).trim(), '', 'A single reaction has no count');
       await page.screenshot({ path: join(artifact, 'reaction-replaced.png') });
     }
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply after Alice restart');

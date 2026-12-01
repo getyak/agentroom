@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, SmilePlus, Sparkles, Users } from "lucide-react";
-import { isMatrixInvitation, isMatrixOutgoingRequest, MATRIX_REACTION_EMOJI, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
+import { ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
+import { isMatrixInvitation, isMatrixOutgoingRequest, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
@@ -8,6 +8,7 @@ import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { MatrixChatComposer } from "./MatrixChatComposer";
+import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { matrixDraftKey, updateMatrixDraft, useMatrixDraft } from "./matrix-draft";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type FederatedAgentCandidate, type FederatedAgentConversation, type FederatedAgentSelection, type FederatedApproval } from "./federated-agent-contract";
@@ -591,31 +592,18 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting
   const isGroup = room?.kind === "group";
   const reactions = message.reactions ?? [];
   const ownReactions = new Set(reactions.filter(reaction => reaction.sender === mxid).map(reaction => reaction.emoji));
-  const nextReaction = (emoji: MatrixReactionEmoji) => ownReactions.size === 1 && ownReactions.has(emoji) ? null : emoji;
-  const chips = reactions.length > 0 && <div className="im-reactions" data-testid={`matrix-reactions-${message.id}`} aria-label="消息回应">
-    {[...new Set(reactions.map(reaction => reaction.emoji))].map(emoji => {
-      const actors = reactions.filter(reaction => reaction.emoji === emoji);
-      const names = actors.map(reaction => reaction.sender === mxid ? "你" : reaction.senderName).join("、");
-      return <button type="button" key={emoji} aria-pressed={ownReactions.has(emoji)} aria-label={`${names} 回应 ${emoji}`} title={names}
-        data-testid={`matrix-reaction-${message.id}-${emoji}`} disabled={reacting || !onReact} onClick={() => onReact?.(nextReaction(emoji))}>
-        <span>{emoji}</span>{actors.length > 1 && <small>{actors.length}</small>}
-      </button>;
-    })}
-  </div>;
-  const picker = onReact && <details className="im-reaction-picker matrix-reaction-picker">
-    <summary className="im-icon" aria-label="回应这条消息" data-testid={`matrix-react-${message.id}`}><SmilePlus size={15} aria-hidden="true" /></summary>
-    <div aria-label="选择回应表情">{MATRIX_REACTION_EMOJI.map(emoji => <button type="button" key={emoji} aria-label={`回应 ${emoji}`}
-      aria-pressed={ownReactions.has(emoji)} data-testid={`matrix-react-choice-${message.id}-${emoji}`} disabled={reacting} onClick={event => {
-        const details = event.currentTarget.closest("details");
-        details?.removeAttribute("open");
-        details?.querySelector("summary")?.focus();
-        onReact(nextReaction(emoji));
-      }}>{emoji}</button>)}</div>
-  </details>;
-  const controls = (onReply || picker || (isGroup && chips)) && <div className="matrix-message-controls">
+  const chooseReaction = (value: string) => {
+    const emoji = matrixReactionEmoji(value);
+    if (emoji) onReact?.(ownReactions.size === 1 && ownReactions.has(emoji) ? null : emoji);
+  };
+  const chips = <MessageReactionChips scope="matrix" messageId={message.id} disabled={reacting}
+    actors={reactions.map(reaction => ({ emoji: reaction.emoji, name: reaction.senderName, own: reaction.sender === mxid }))}
+    onSelect={onReact && chooseReaction} />;
+  const controls = (onReply || onReact) && <div className="matrix-message-controls">
     {onReply && <button type="button" className="im-icon matrix-reply-action" data-testid="matrix-reply" title="回复这条消息"
       aria-label="回复这条消息" onClick={onReply}><Reply size={15} aria-hidden="true" /></button>}
-    {isGroup ? <div className="matrix-message-reactions">{chips}{picker}</div> : picker}
+    {onReact && <MessageReactionPicker scope="matrix" messageId={message.id} disabled={reacting}
+      selected={emoji => ownReactions.has(emoji)} onSelect={chooseReaction} />}
   </div>;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
@@ -652,8 +640,8 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting
         </div>
       </> : <>
         <div className="matrix-chat-message-line">{bubble}{controls}</div>
-        {chips}
       </>}
+      {chips}
       {mine && !agent && failedAgent && <small className="matrix-chat-agent-failure" data-testid="matrix-own-agent-failure">{failedAgent} 未回复</small>}
     </div>
   </article>;

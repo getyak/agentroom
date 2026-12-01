@@ -1,14 +1,15 @@
 import type { ReactNode } from "react";
 import { ArrowUp, Copy, Loader2 } from "lucide-react";
 
-export function ChatBubble({ incoming, label, testId, contactId, messageId, group, streaming, avatar, children, actions }: {
+export function ChatBubble({ incoming, label, testId, contactId, messageId, group, streaming, avatar, children, actions, reactions }: {
   incoming: boolean; label: string; testId: string; contactId?: string; messageId: string; group?: boolean; streaming?: boolean;
-  avatar?: ReactNode; children: ReactNode; actions?: ReactNode;
+  avatar?: ReactNode; children: ReactNode; actions?: ReactNode; reactions?: ReactNode;
 }) {
+  const bubble = <div className="im-bubble" data-testid="im-message-content">{children}</div>;
   return <article className={`im-message ${incoming ? "incoming" : "outgoing"} ${group ? "im-group-message" : ""} ${streaming ? "im-streaming" : ""}`}
     aria-label={label} data-testid={testId} data-contact-id={contactId} data-message-id={messageId} tabIndex={-1}>
     {avatar}
-    <div className="im-bubble" data-testid="im-message-content">{children}</div>
+    {reactions ? <div className="im-bubble-stack">{bubble}{reactions}</div> : bubble}
     {actions}
   </article>;
 }
