@@ -36,6 +36,7 @@ let testReactions = process.env.AGENTROOM_EVAL_REACTIONS === '1';
 const reactionSeed = 'Federated encrypted reply from Bob';
 const requestedAgentModel = process.env.AGENTROOM_EVAL_CODEX_MODEL;
 const composerGroupTitle = '跨服表情验收群';
+const rejectedGroupTitle = '拒绝跨服群邀请';
 const composerText = '确认👍🏽表情\n下一行🇨🇳👨‍👩‍👧‍👦';
 const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
 let testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
@@ -549,6 +550,9 @@ async function exercise(stage, { a, b, evaluationId }) {
       await assertMessage(page, quoteSeedText);
     }
     if (testGroupComposer) {
+      await page.evaluate(async ({ title, peer }) => {
+        await window.agentStudioPersonal.matrix({ action: 'group-create', title, members: [peer] });
+      }, { title: rejectedGroupTitle, peer: a.mxid });
       const panel = await openFriendsPanel(page);
       await panel.getByTestId('matrix-group-open').click();
       await panel.getByTestId('matrix-group-title').fill(composerGroupTitle);
@@ -723,6 +727,9 @@ async function exercise(stage, { a, b, evaluationId }) {
     if (testDrafts) await verifyDraftRecovery(page, localRow, friendRow, a.mxid);
     if (testGroupComposer) {
       const panel = await openFriendsPanel(page);
+      const rejected = panel.getByTestId('matrix-invitation').filter({ hasText: rejectedGroupTitle });
+      await rejected.getByTestId('matrix-reject').click({ timeout: 40_000 });
+      await rejected.waitFor({ state: 'hidden', timeout: 15_000 });
       const invitation = panel.getByTestId('matrix-invitation').filter({ hasText: composerGroupTitle });
       await invitation.getByTestId('matrix-accept').click({ timeout: 40_000 });
       await page.getByTestId('matrix-group-agent-open').waitFor({ timeout: 40_000 });

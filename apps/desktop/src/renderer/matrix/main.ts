@@ -63,6 +63,7 @@ const membershipLookups = new Map<string, {
   generation: string; result?: ContactMembership; joinedEvents?: { initiator: string[]; recipient: string[] };
   inFlight: Promise<ContactMembership | undefined>; retryAfter: number;
 }>();
+const acknowledgedLeaves = new WeakMap<Room, MatrixEvent>();
 const groupJoins = new WeakMap<MatrixEvent, { joinId?: string; retryAt: number }>();
 const confirming = new Map<string, Promise<void>>();
 let acceptancePrefix: string | undefined;
@@ -296,8 +297,24 @@ function contactPolicyAllows(room: Room, participants: { initiator: string; reci
     room.getMembers().every(member => member.userId === participants.initiator || member.userId === participants.recipient);
 }
 
+function sameMembershipEvent(first: MatrixEvent | null, second: MatrixEvent | null) {
+  if (first === second) return true;
+  const eventId = first?.getId();
+  return eventId !== undefined && eventId === second?.getId();
+}
+
+function myMembership(room: Room) {
+  const left = acknowledgedLeaves.get(room);
+  const own = account?.mxid;
+  if (left && own && sameMembershipEvent(left, room.currentState.getStateEvents(EventType.RoomMember, own))) {
+    return KnownMembership.Leave;
+  }
+  if (left) acknowledgedLeaves.delete(room);
+  return room.getMyMembership();
+}
+
 function groupPolicyAllows(room: Room) {
-  return !contactParticipants(room) && room.getMyMembership() === KnownMembership.Join &&
+  return !contactParticipants(room) && myMembership(room) === KnownMembership.Join &&
     room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm === "m.megolm.v1.aes-sha2" &&
     room.currentState.getStateEvents(EventType.RoomJoinRules, "")?.getContent().join_rule === JoinRule.Invite &&
     room.currentState.getStateEvents(EventType.RoomHistoryVisibility, "")?.getContent().history_visibility === HistoryVisibility.Joined;
@@ -333,8 +350,8 @@ function groupAuthority(active: MatrixClient, room: Room, relevantMembers: Set<s
   const events = room.currentState.getStateEvents(MATRIX_GROUP_AGENT);
   if (contactParticipants(room) || (!events.length && !groupPolicyAllows(room))) return;
   const roomId = room.roomId;
-  if (room.getMyMembership() === KnownMembership.Leave || room.getMyMembership() === KnownMembership.Ban) return { roomId, state: "closed" };
-  if (room.getMyMembership() !== KnownMembership.Join) return { roomId, state: "paused" };
+  if (myMembership(room) === KnownMembership.Leave || myMembership(room) === KnownMembership.Ban) return { roomId, state: "closed" };
+  if (myMembership(room) !== KnownMembership.Join) return { roomId, state: "paused" };
   if (!groupPolicyAllows(room)) return { roomId, state: "closed" };
   // Ordinary room state contains only the enabled Agent reference. Requests and results are device messages.
   const agents = events.flatMap(event => {
@@ -450,7 +467,7 @@ function receiptFor(room: Room, participants: { initiator: string; recipient: st
 
 function verifiedContactPeer(active: MatrixClient, roomId: string): string | undefined {
   const room = active.getRoom(roomId), own = active.getUserId();
-  if (active !== client || !room || !own || room.getMyMembership() !== KnownMembership.Join ||
+  if (active !== client || !room || !own || myMembership(room) !== KnownMembership.Join ||
       room.currentState.getStateEvents(EventType.RoomEncryption, "")?.getContent().algorithm !== "m.megolm.v1.aes-sha2") return;
   const contact = contactParticipants(room);
   if (!contact || (own !== contact.initiator && own !== contact.recipient)) return;
@@ -537,7 +554,7 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
   if (!contact || (ownMxid !== contact.initiator && ownMxid !== contact.recipient)) return;
   const peerMxid = ownMxid === contact.initiator ? contact.recipient : contact.initiator;
   const edge = { roomId: room.roomId, peerMxid };
-  if (contactRoomFenced(peerMxid, room.roomId) || room.getMyMembership() === KnownMembership.Leave || room.getMember(peerMxid)?.membership === KnownMembership.Leave ||
+  if (contactRoomFenced(peerMxid, room.roomId) || myMembership(room) === KnownMembership.Leave || room.getMember(peerMxid)?.membership === KnownMembership.Leave ||
       room.getMember(peerMxid)?.membership === KnownMembership.Ban || !contactPolicyAllows(room, contact)) return { ...edge, state: "closed" };
   const accepted = () => verifiedContactPeer(active, room.roomId) === peerMxid ? receipts.get(room.roomId)?.getId() : undefined;
   const observedReceipt = accepted();
@@ -691,7 +708,7 @@ async function ownAgentContext(active: MatrixClient, roomId: string) {
   const peerMxid = participants && (ownerMxid === participants.initiator ? participants.recipient :
     ownerMxid === participants.recipient ? participants.initiator : undefined);
   if (!participants || !peerMxid || peerMxid === ownerMxid || !contactPolicyAllows(room, participants) ||
-      contactRoomFenced(peerMxid, roomId) || room.getMyMembership() !== KnownMembership.Join ||
+      contactRoomFenced(peerMxid, roomId) || myMembership(room) !== KnownMembership.Join ||
       room.getMember(peerMxid)?.membership !== KnownMembership.Join) return null;
   if (!roomSummary(room)?.accepted) return;
   const lookup = membershipLookup(room, participants), membership = lookup?.result;
@@ -708,7 +725,7 @@ async function ownAgentContext(active: MatrixClient, roomId: string) {
 function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const own = account?.mxid;
   if (!own) return;
-  const matrixMembership = room.getMyMembership();
+  const matrixMembership = myMembership(room);
   const membership = matrixMembership === KnownMembership.Join ? "join" : matrixMembership === KnownMembership.Invite ? "invite" : "leave";
   const markedContact = room.currentState.getStateEvents(EventType.RoomCreate, "")?.getContent().type === MATRIX_CONTACT_TYPE;
   const participants = contactParticipants(room);
@@ -772,7 +789,7 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
 
 function timeline(roomId: string): MatrixMessage[] {
   const room = client?.getRoom(roomId);
-  if (!room || !roomSummary(room)?.encrypted || room.getMyMembership() !== KnownMembership.Join) return [];
+  if (!room || !roomSummary(room)?.encrypted || myMembership(room) !== KnownMembership.Join) return [];
   return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => memberName(room, sender), account?.mxid);
 }
 
@@ -835,7 +852,7 @@ function shareDraft(roomId: string): MatrixShareDraft | undefined {
 function resumeAcceptances(active: MatrixClient) {
   if (!acceptancePrefix) return;
   for (const room of active.getRooms()) {
-    if (room.getMyMembership() !== KnownMembership.Join || confirming.has(room.roomId)) continue;
+    if (myMembership(room) !== KnownMembership.Join || confirming.has(room.roomId)) continue;
     const participants = contactParticipants(room);
     if (!participants || participants.recipient !== account?.mxid || contactRoomFenced(participants.initiator, room.roomId) ||
         localStorage.getItem(acceptanceKey(room.roomId)) !== participants.initiator) continue;
@@ -887,7 +904,7 @@ function waitForJoined(active: MatrixClient, roomId: string): Promise<Room> {
     const close = () => { clearTimeout(timer); active.off(ClientEvent.Sync, check); };
     const check = () => {
       const room = active.getRoom(roomId);
-      if (room?.getMyMembership() === KnownMembership.Join && room.currentState.getStateEvents(EventType.RoomCreate, "")) {
+      if (room && myMembership(room) === KnownMembership.Join && room.currentState.getStateEvents(EventType.RoomCreate, "")) {
         close(); resolve(room);
       }
     };
@@ -1147,15 +1164,25 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       break;
     }
     case "reject":
-    case "leave":
-      requireRoom(command.roomId);
+    case "leave": {
+      const active = client, room = requireRoom(command.roomId), ownMxid = account.mxid;
       if (command.approvalMembership && !mayCancelMatrixApproval(snapshot().rooms.find(room => room.id === command.roomId), command.action, command.approvalMembership)) {
         throw new MatrixActionError("邀请状态已变化，请刷新审批");
       }
+      const membership = room.currentState.getStateEvents(EventType.RoomMember, ownMxid);
       localStorage.removeItem(acceptanceKey(command.roomId));
       localStorage.removeItem(shareDraftKey(command.roomId));
-      await client.leave(command.roomId);
+      await active.leave(command.roomId);
+      // Incremental sync can still recalculate from the superseded invite.
+      // Keep the acknowledgement scoped to the original membership event.
+      if (membership && client === active && active.getRoom(room.roomId) === room &&
+          sameMembershipEvent(membership, room.currentState.getStateEvents(EventType.RoomMember, ownMxid))) {
+        acknowledgedLeaves.set(room, membership);
+        invalidateAuthority("rooms");
+        changed();
+      }
       break;
+    }
     case "friend-remove": {
       const active = client;
       const visibleRooms = snapshot().rooms;
