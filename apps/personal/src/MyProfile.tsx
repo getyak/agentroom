@@ -1,6 +1,7 @@
 import { ChevronRight, Plus, ShieldCheck } from "lucide-react";
 import { useState } from "react";
 import { Avatar } from "./ContactAvatar";
+import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
 import { Modal } from "./ConversationPanels";
 import { Friends } from "./Friends";
 import { ShareField } from "./FriendShare";
@@ -24,6 +25,7 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
   const [matrixSaving, setMatrixSaving] = useState(false);
   const [showAgentRoom, setShowAgentRoom] = useState(false);
   const matrixProfile = Boolean(matrix && !showAgentRoom);
+  const orderedAgents = [...agents].sort(compareDirectoryContacts);
   const toggleMatrix = async (agentId: string, visible: boolean) => {
     if (!matrix || matrixSaving) return;
     setMatrixSaving(true);
@@ -47,29 +49,30 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
           {agents.length || otherAgents?.length ? <>
             <p className="im-my-visibility-label">{matrixProfile ? "已核验的好友可以看到开启展示的 Agent。好友提出对话申请后，由你审批。" :
               matrixPending ? "正在读取 Matrix 账号" : publishedAgents ? "展示给已互加的好友" : "登录 AgentRoom 后可设置好友可见性"}</p>
-            {agents.map(agent => {
+            {orderedAgents.map(agent => {
               const published = publishedAgents?.find(item => item.id === agent.id);
               const canShow = !matrixProfile || (agent.added !== false && agent.federatedVisibility !== "private" && !agent.externalGuest && !agent.groupLegacy);
+              const name = contactDisplayName(agent);
+              const status = agent.availability === "ready" || agent.configurationError
+                ? ({ ready: "可用", offline: "暂不可用", setup: "待配置" })[agentDirectoryGroup(agent)]
+                : availabilityText[agent.availability];
               return <div className="im-my-agent-row" key={agent.id}>
                 <button className="im-my-row" type="button" data-testid={`im-me-agent-${agent.id}`} onClick={() => onOpenAgent(agent.id)}>
                   <Avatar size="small" contact={agent} />
-                  <span><strong>{agent.name}</strong><small>{matrixProfile && !canShow ? (agent.federatedVisibility === "private" ? "私密 Agent" : "添加后可展示") : agent.configurationError || [
-                    agent.providerName === agent.name ? "" : agent.providerName,
-                    availabilityText[agent.availability],
-                  ].filter(Boolean).join(" · ")}</small>
+                  <span><strong>{name}</strong><small title={agent.configurationError}>{matrixProfile && !canShow ? (agent.federatedVisibility === "private" ? "私密 Agent" : "添加后可展示") : status}</small>
                   {published && published.name !== agent.name && <small>名片显示为 {published.name}</small>}</span>
                 </button>
                 {matrixProfile && canShow && publishedAgents && <span className="im-my-visibility-state">
                   {published ? "已展示" : "未展示"}
                 </span>}
                 <button className="im-my-visibility" type="button" role="switch" aria-checked={Boolean(published)}
-                  aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${agent.name}`} disabled={!publishedAgents || busy || !canShow}
+                  aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${name}`} disabled={!publishedAgents || busy || !canShow}
                   data-testid={`im-me-agent-visibility-${agent.id}`} onClick={() => onToggle(agent.id, !published)} />
               </div>;
             })}
             {!!otherAgents?.length && <div className="im-my-other-agents">
               <h4>{matrixProfile ? "本机列表中已找不到的 Agent" : "其他设备已展示的 Agent"}</h4>
-              {otherAgents.map(agent => <div className="im-my-agent-row" key={agent.id}>
+              {[...otherAgents].sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id)).map(agent => <div className="im-my-agent-row" key={agent.id}>
                 <div className="im-my-row"><strong>{agent.name}</strong></div>
                 <button className="im-my-visibility" type="button" role="switch" aria-checked="true"
                   aria-label={`停止向${matrixProfile ? " Matrix" : ""}好友展示 ${agent.name}`} disabled={busy}

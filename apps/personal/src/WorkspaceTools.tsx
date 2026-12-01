@@ -3,11 +3,13 @@ import { ArrowRight, FlaskConical, MessageCircle, RotateCcw, Settings2, Sparkles
 import { api, key } from "./api";
 import { desktopBridge } from "./native";
 import { Avatar } from "./ContactAvatar";
+import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
 import type { Bootstrap, Contact } from "./types";
 
 export function WorkspaceWelcome({ data, contacts, onContinue, onStartContact }: { data: Bootstrap; contacts: Contact[]; onContinue: (next: "chat" | "agents" | "connect" | "local") => Promise<void>; onStartContact: (contact: Contact) => Promise<void> }) {
   const [name, setName] = useState(data.workspace?.displayName === "你" ? "" : data.workspace?.displayName || "");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const quickContacts = contacts.filter(contact => contact.kind === "agent" && agentDirectoryGroup(contact) === "ready").sort(compareDirectoryContacts).slice(0, 3);
   const pending = useRef<{ name: string; clientId: string } | null>(null);
   const complete = async (next: "chat" | "agents" | "connect" | "local", contact?: Contact) => {
     if (busy) return;
@@ -32,7 +34,7 @@ export function WorkspaceWelcome({ data, contacts, onContinue, onStartContact }:
       <button disabled={busy} data-testid="workspace-welcome-agents" onClick={() => void complete("agents")}><Sparkles size={17} />让助手建议角色</button>
       <button disabled={busy} data-testid="workspace-welcome-connect" onClick={() => void complete("connect")}><Settings2 size={17} />先连接助手</button>
     </div>
-    {contacts.some(contact => contact.kind === "agent" && contact.availability === "ready") && <div className="workspace-quick"><span>也可以直接找已连接的伙伴</span><div>{contacts.filter(contact => contact.kind === "agent" && contact.availability === "ready").slice(0, 3).map(contact => <button disabled={busy} key={contact.id} data-testid={`im-quick-${contact.id}`} onClick={() => void complete("chat", contact)}><Avatar contact={contact} size="small" />{contact.name}</button>)}</div></div>}
+    {quickContacts.length > 0 && <div className="workspace-quick"><span>也可以直接找已连接的伙伴</span><div>{quickContacts.map(contact => <button disabled={busy} key={contact.id} data-testid={`im-quick-${contact.id}`} onClick={() => void complete("chat", contact)}><Avatar contact={contact} size="small" />{contactDisplayName(contact)}</button>)}</div></div>}
     <small>聊天保存在这台 Mac。连接助手后，选定的对话会交给相应模型处理。</small>
     {error && <p className="im-error" role="alert">{error}</p>}
   </section>;

@@ -5,6 +5,7 @@ import { FriendMessageReactions, FriendRoom, FriendRooms, friendAction as act, f
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
+import { ContactLabels, friendLabelTarget } from "./ContactLabels";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
@@ -51,8 +52,9 @@ const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { m
 const fullEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const accountKey = (state: FriendsState | null) => state?.profile ? JSON.stringify([state.origin || location.origin, state.profile.code]) : undefined;
 
-function FriendProfile({ person, viewer, social, origin, revision, busy, back, onFollow, onMessage }: {
+function FriendProfile({ person, viewer, social, origin, revision, busy, labelTarget, back, onFollow, onMessage }: {
   person: Person; viewer: Person; social: boolean; origin: string; revision?: number; busy: boolean; back: () => void;
+  labelTarget?: string;
   onFollow: (following: boolean) => void; onMessage: () => void;
 }) {
   const [agents, setAgents] = useState<{ name: string }[] | null>(null);
@@ -85,8 +87,8 @@ function FriendProfile({ person, viewer, social, origin, revision, busy, back, o
   return <section className="friends-card" data-testid="friends-peer-profile">
     <button type="button" className="friends-button social-profile-back"
       data-testid="friends-peer-profile-back" onClick={back}><ArrowLeft size={16} />返回</button>
-    {!social && <><h3>{person.name}</h3><small>{person.code}</small></>}
-    {card && <SocialProfileCard profile={card} origin={origin} actions={viewer.code !== person.code &&
+    {!social && <><h3>{person.name}</h3><small>{person.code}</small><ContactLabels target={labelTarget} /></>}
+    {card && <SocialProfileCard profile={card} origin={origin} labels={<ContactLabels target={labelTarget} />} actions={viewer.code !== person.code &&
       <ProfileActions profile={card} busy={busy} onFollow={onFollow} onMessage={onMessage} />} />}
     {!!names?.length && <><h3>好友可见的 Agent</h3><ul className="friends-profile-agents">{names.map((name, index) =>
       <li key={index} data-testid="friends-peer-profile-agent">{name}</li>)}</ul></>}
@@ -179,10 +181,11 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat }: {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile }: {
   browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
   initialChat?: { actorCode: string; person: Person };
+  initialProfile?: { actorCode: string; person: Person };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
   matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
@@ -205,7 +208,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [link, setLink] = useState<Invite | null>(null);
   const [selected, setSelected] = useState<Person | null>(() => initialChat?.actorCode === profileCode ? initialChat?.person ?? null : null);
   const [initialSelection, setInitialSelection] = useState(() => profileCode ? undefined : initialChat);
-  const [viewedProfile, setViewedProfile] = useState<Person | null>(null);
+  const [viewedProfile, setViewedProfile] = useState<Person | null>(() => initialProfile?.actorCode === profileCode ? initialProfile?.person ?? null : null);
   const [editingProfile, setEditingProfile] = useState(false);
   const [openedRoom, setOpenedRoom] = useState<{ groupId: string; agentId?: string } | null>();
   const [continueInBrowser, setContinueInBrowser] = useState(false);
@@ -623,6 +626,9 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         back={() => setOpenedRoom(null)} refreshState={refresh} />
       : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.code}`} person={profileFriend} viewer={state.profile}
         revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
+        labelTarget={state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
+          socialContacts.some(item => item.person.code === profileFriend.code && item.canMessage))
+          ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} messageReactions={state.messageReactions} onBack={() => setSelected(null)} /> : <>

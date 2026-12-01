@@ -18,6 +18,7 @@ import { AssistantManager, AssistantManagerError } from './assistant-manager.mjs
 import { assistantInventory } from './assistant-inventory.mjs';
 import { TOOL_PRESETS, inspectAgentCard, integrationURL, presetConnection } from './integrations.mjs';
 import { Messenger } from './messenger.mjs';
+import { changeContactLabels, readContactLabels } from './contact-labels.mjs';
 import { AgentOnboarding } from './agent-onboarding.mjs';
 import { WorkspaceGuide, guideContext } from './workspace-guide.mjs';
 import { Roomie } from './roomie.mjs';
@@ -142,6 +143,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
+  build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
@@ -540,6 +542,14 @@ export async function createPersonalServer(options = {}) {
         const invitation = sharing.invitation(body);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify(invitation)); return;
+      }
+      if (request.url === '/api/contact-labels') {
+        if (method === 'GET') return json(response, 200, readContactLabels(store));
+        if (method === 'POST') {
+          const { state, changed } = changeContactLabels(store, await readJSON(request));
+          if (changed) notify();
+          return json(response, 200, state);
+        }
       }
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {

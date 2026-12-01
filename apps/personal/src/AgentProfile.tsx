@@ -8,6 +8,7 @@ import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-typ
 import type { Contact } from "./types";
 import "./agent-profile.css";
 import { AgentCard } from "./AgentCard";
+import { ContactLabels, contactLabelTarget } from "./ContactLabels";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { contactDescription } from "./contact-presence";
 import { AgentToolAccess } from "./AgentToolAccess";
@@ -135,6 +136,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
           <div className="im-agent-profile-name"><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} /><span className="im-agent-profile-handle">@{contact.handle}</span></div>
           {description && <p className="im-agent-description">{description}</p>}
           <ContactStatusDetails contact={contact} />
+          <ContactLabels target={contactLabelTarget(contact.id)} />
         </div>
         {onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} aria-hidden="true" />分享</button>}
       </header>

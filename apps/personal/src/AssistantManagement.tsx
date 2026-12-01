@@ -2,11 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronRight, Download, Loader2, PackageOpen, RefreshCw } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Avatar } from "./ContactAvatar";
+import { contactDisplayName } from "./contact-directory.mjs";
+import type { LocalAgentChoice } from "./local-agent-choices.mjs";
 import type { AssistantCatalog, AssistantEntry, AssistantOperation } from "./assistant-management-types";
 import type { LocalAgentId } from "./types";
 import "./assistant-management.css";
 
 type Action = AssistantOperation["action"];
+const catalogRank = { ready: 0, installed: 1, install: 2, unavailable: 3 };
+
+function catalogGroup(entry: AssistantEntry, choice?: LocalAgentChoice): keyof typeof catalogRank {
+  if (!entry.installed) return entry.installSupported && entry.latestVersion ? "install" : "unavailable";
+  if (choice?.state === "unsupported") return "unavailable";
+  return choice?.state === "ready" ? "ready" : "installed";
+}
+
 type InstallRequest = { clientId: string; action: Action; version: string | null; operationId?: string };
 // Closing the picker must not turn a lost receipt into a new install request.
 const installRequests = new Map<string, InstallRequest>();
@@ -154,8 +164,9 @@ export function AssistantInstallStatus({ entry, management, compact = false }: {
   </div>;
 }
 
-export function AssistantDetails({ entry }: { entry: AssistantEntry }) {
+export function AssistantDetails({ entry, displayName = entry.name }: { entry: AssistantEntry; displayName?: string }) {
   return <details className="im-assistant-details"><summary data-testid={`im-assistant-details-${entry.id}`}>版本与来源</summary><dl>
+    {displayName !== entry.name && <div><dt>来源名称</dt><dd>{entry.name}</dd></div>}
     <div><dt>接入方式</dt><dd>{entry.kind === "acp" ? "ACP 适配器，版本独立于原助手" : "助手原生程序"}</dd></div>
     <div><dt>最新版本</dt><dd>{entry.latestVersion ? `v${entry.latestVersion}` : "尚未获取"}</dd></div>
     {entry.source && <div><dt>安装来源</dt><dd>{entry.source === "managed" ? "AgentRoom 独立安装" : "本机现有安装"}</dd></div>}
@@ -164,23 +175,43 @@ export function AssistantDetails({ entry }: { entry: AssistantEntry }) {
   </dl></details>;
 }
 
-export function AssistantManagement({ management, query, onLocal, onOpen, blocked = false }: {
-  management: AssistantManagementState; query: string; onLocal: () => void;
+export function AssistantManagement({ management, localChoices, query, onLocal, onOpen, blocked = false }: {
+  management: AssistantManagementState; localChoices: readonly LocalAgentChoice[]; query: string; onLocal: () => void;
   onOpen?: (localAgentId: string) => void; blocked?: boolean;
 }) {
   const { catalog, loading, error } = management;
   const search = query.trim().toLocaleLowerCase();
-  const entries = (catalog?.entries || []).filter(entry => `${entry.name} ${entry.description} ${entry.kind === "acp" ? "ACP 适配器" : "本机助手"}`.toLocaleLowerCase().includes(search));
+  const choicesById = new Map<string, LocalAgentChoice>(localChoices.map(choice => [choice.agent.id, choice]));
+  const entries = (catalog?.entries || []).map(entry => {
+    const choice = choicesById.get(entry.localAgentId);
+    const name = choice?.contact ? contactDisplayName(choice.contact) : entry.name;
+    const group = catalogGroup(entry, choice);
+    return { entry, name, group, saved: group === "ready" && Boolean(choice?.added), sourceName: choice?.contact?.sourceName };
+  }).filter(({ entry, name, sourceName }) => [entry.name, name, sourceName, entry.description, entry.kind === "acp" ? "ACP 适配器" : "本机助手"].join(" ").toLocaleLowerCase().includes(search))
+    .sort((a, b) => catalogRank[a.group] - catalogRank[b.group] || Number(b.saved) - Number(a.saved) || a.name.localeCompare(b.name, "zh-CN") || a.entry.id.localeCompare(b.entry.id));
+  const pendingOrSaved = (entry: AssistantEntry) => {
+    const operation = management.operationFor(entry.id);
+    return choicesById.get(entry.localAgentId)?.added || management.busyFor(entry.id) || management.actionErrors[entry.id]
+      || management.uncertain.includes(entry.id) || operation?.state === "failed" || operation?.state === "interrupted";
+  };
+  const available = entries.filter(item => item.group === "ready");
+  const installed = entries.filter(item => item.group === "installed");
+  const installable = entries.filter(item => item.group === "install");
+  const unavailable = entries.filter(item => item.group === "unavailable" && (search || pendingOrSaved(item.entry)));
+  const other = entries.filter(item => item.group === "unavailable" && !unavailable.includes(item));
+  const renderEntry = ({ entry, name }: (typeof entries)[number]) => <article className="im-assistant-catalog-card" data-testid={`im-assistant-entry-${entry.id}`} key={entry.id}>
+    <div className="im-assistant-catalog-heading"><Avatar contact={{ kind: "agent", name, color: entry.kind === "acp" ? "teal" : "blue", ...(entry.kind === "native" ? { avatarAgent: entry.localAgentId as LocalAgentId } : {}) }} size="small" /><div><h3>{name}</h3><span>{entry.kind === "acp" ? "ACP 适配器" : "原生助手"}{entry.installed && <> · <Check size={10} />已安装</>}</span></div>{entry.installed && <button type="button" className="im-text-button" disabled={blocked || management.busyFor(entry.id)} onClick={() => onOpen ? onOpen(entry.localAgentId) : onLocal()} data-testid={`im-assistant-open-${entry.id}`}>查看助手<ChevronRight size={14} /></button>}</div>
+    <p className="im-assistant-description">{entry.description || "在 AgentRoom 中添加并使用这位助手。"}</p>
+    <AssistantInstallStatus entry={entry} management={management} />
+    {entry.reason && !management.busyFor(entry.id) && <p className="im-assistant-reason" data-testid={`im-assistant-reason-${entry.id}`}>{entry.reason}</p>}
+    <AssistantDetails entry={entry} displayName={name} />
+  </article>;
+  const groups = [["可用", available], ["已安装", installed], ["可安装", installable], ["暂不可用", unavailable]] as const;
   return <div className="im-assistant-discovery" data-testid="im-assistant-discovery">
     <div className="im-assistant-discovery-intro"><PackageOpen size={22} strokeWidth={1.5} /><div><strong>把下一位伙伴带进来</strong><p>浏览可用助手，安装后再添加为联系人。目录会持续更新。</p></div></div>
     <AssistantCatalogStatus management={management} />
     {!loading && !(catalog?.source.refreshing && !error) && entries.length === 0 && <div className="im-assistant-empty" data-testid="im-assistant-catalog-empty"><strong>{search ? "没有找到匹配的助手" : error ? "暂时无法读取目录" : "还没有可安装的助手"}</strong><p>{search ? "换一个名称或关键词试试。" : "可以更新目录，或先使用本机已有助手。"}</p><button type="button" className="im-text-button" onClick={onLocal}>查看本机助手<ChevronRight size={14} /></button></div>}
-    <div className="im-assistant-catalog-list">{entries.map(entry => <article className="im-assistant-catalog-card" data-testid={`im-assistant-entry-${entry.id}`} key={entry.id}>
-      <div className="im-assistant-catalog-heading"><Avatar contact={{ kind: "agent", name: entry.name, color: entry.kind === "acp" ? "teal" : "blue", ...(entry.kind === "native" ? { avatarAgent: entry.localAgentId as LocalAgentId } : {}) }} size="small" /><div><h3>{entry.name}</h3><span>{entry.kind === "acp" ? "ACP 适配器" : "原生助手"}{entry.installed && <> · <Check size={10} />已安装</>}</span></div>{entry.installed && <button type="button" className="im-text-button" disabled={blocked || management.busyFor(entry.id)} onClick={() => onOpen ? onOpen(entry.localAgentId) : onLocal()} data-testid={`im-assistant-open-${entry.id}`}>查看助手<ChevronRight size={14} /></button>}</div>
-      <p className="im-assistant-description">{entry.description || "在 AgentRoom 中添加并使用这位助手。"}</p>
-      <AssistantInstallStatus entry={entry} management={management} />
-      {entry.reason && !management.busyFor(entry.id) && <p className="im-assistant-reason" data-testid={`im-assistant-reason-${entry.id}`}>{entry.reason}</p>}
-      <AssistantDetails entry={entry} />
-    </article>)}</div>
+    {groups.map(([label, items]) => items.length > 0 && <section className="im-assistant-catalog-group" key={label}><h4 className="im-local-group-heading">{label}</h4><div className="im-assistant-catalog-list">{items.map(renderEntry)}</div></section>)}
+    {other.length > 0 && <details className="im-local-other" open={other.length === entries.length ? true : undefined}><summary>其他暂不可用的助手<span>{other.length}</span></summary><div className="im-assistant-catalog-list">{other.map(renderEntry)}</div></details>}
   </div>;
 }

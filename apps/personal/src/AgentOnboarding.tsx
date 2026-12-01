@@ -4,6 +4,7 @@ import { api, key } from "./api";
 import { Modal } from "./ConversationPanels";
 import { AgentOptions } from "./AgentOptions";
 import { Avatar } from "./ContactAvatar";
+import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
 import { desktopBridge } from "./native";
 import type { AgentConfiguration, Contact, OnboardingContext, OnboardingJob, OnboardingSource } from "./types";
 
@@ -14,6 +15,7 @@ const savedRequest = () => { try { return JSON.parse(localStorage.getItem("agent
 export function AgentOnboarding({ contacts, onClose, onAdopted, onRefresh }: { contacts: Contact[]; onClose: () => void; onAdopted: (contact: Contact) => Promise<void>; onRefresh: () => Promise<void> }) {
   const agents = contacts.filter(c => c.discovered && c.kind === "agent" && c.binding?.type === "local");
   const preferred = agents.find(c => c.binding?.type === "local" && c.binding.localAgentId === "codex" && c.availability === "ready") || agents.find(c => c.availability === "ready") || agents[0];
+  const choices = [...agents].sort(compareDirectoryContacts);
   const [agentId, setAgentId] = useState(preferred?.id || "");
   const selected = agents.find(c => c.id === agentId);
   const [configuration, setConfiguration] = useState<AgentConfiguration>({ modelMode: "follow", thinking: "follow" });
@@ -66,7 +68,15 @@ export function AgentOnboarding({ contacts, onClose, onAdopted, onRefresh }: { c
       <div className="im-onboarding-intro"><span className="im-onboarding-mark"><Sparkles size={23} /></span><div><h2>先认识你的工作，再准备合适的伙伴。</h2><p>先测试助手能否实际运行，再参考已有角色和群聊提出建议。选用后才会创建联系人。</p></div></div>
       {loading && <p role="status">正在读取工作区…</p>}
       {!active && (job?.status !== "completed" || editing) && <>
-        <label>让哪个助手准备<select data-testid="im-onboarding-agent" value={agentId} disabled={Boolean(busy)} onChange={e => { setAgentId(e.target.value); setConfiguration({ modelMode: "follow", thinking: "follow" }); }}>{!agents.length && <option value="">请先连接本机助手</option>}{agents.map(c => <option key={c.id} value={c.id} disabled={c.availability !== "ready" && c.availability !== "configuration_required"}>{c.name} · {c.execution?.model || c.profile?.defaults.model || "需要配置"}</option>)}</select></label>
+        <label>让哪个助手准备<select data-testid="im-onboarding-agent" value={agentId} disabled={Boolean(busy)} onChange={e => { setAgentId(e.target.value); setConfiguration({ modelMode: "follow", thinking: "follow" }); }}>
+          {!agents.length && <option value="">请先连接本机助手</option>}
+          {agentId && !selected && <option value={agentId} disabled>原助手 · 暂不可用</option>}
+          {choices.map(contact => {
+            const group = agentDirectoryGroup(contact);
+            const context = group === "ready" ? contact.execution?.model || contact.profile?.defaults.model : ({ setup: "待配置", offline: "暂不可用" })[group];
+            return <option key={contact.id} value={contact.id} disabled={contact.availability !== "ready" && contact.availability !== "configuration_required"}>{contactDisplayName(contact)}{context && ` · ${context}`}</option>;
+          })}
+        </select></label>
         <AgentOptions profile={selected?.profile} value={configuration} onChange={setConfiguration} refreshing={busy === "refresh"} onRefresh={() => { setBusy("refresh"); void onRefresh().catch(e => setError(String(e))).finally(() => setBusy("")); }} />
         <label>希望伙伴帮你做什么？<textarea data-testid="im-onboarding-goal" maxLength={1500} rows={2} placeholder="可选，例如：一起讨论产品，并在发布前做独立审查。" value={goal} onChange={e => { setGoal(e.target.value); try { localStorage.setItem("agentstudio.onboarding.goal", e.target.value); } catch { /* Keep the live draft. */ } }} /></label>
         <details className="im-onboarding-context"><summary data-testid="im-onboarding-context">参考当前工作区<span>{context?.counts.roles || 0} 个角色 · {context?.counts.groups || 0} 个群聊</span></summary><p>只使用这份个人工作区的资料，不读取其他项目、终端历史或私聊。</p><label><input type="checkbox" data-testid="im-onboarding-recent" checked={recent} onChange={e => setRecent(e.target.checked)} />参考群聊中近期由你发送的文字</label><label><input type="checkbox" data-testid="im-onboarding-memories" checked={memories} onChange={e => setMemories(e.target.checked)} />参考已保存的记忆</label><ul>{shownSources.map((s: OnboardingSource) => <li key={s.id}>{s.kind === "role" ? "角色" : "群聊"} · {s.label}</li>)}</ul><p>内容较多时使用有上限的摘录；习惯判断会作为推断注明来源。</p></details>

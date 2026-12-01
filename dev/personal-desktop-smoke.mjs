@@ -183,6 +183,16 @@ try {
   verify(metadata.url.startsWith("file://") && !metadata.bridge.legacyExposed && !metadata.bridge.hasRequire && !metadata.bridge.hasProcess,
     "bundled personal renderer exposes only its narrow preload; no Node or legacy bridge");
   metadata.health = await request("/health");
+  verify(/^[a-f0-9]{64}$/.test(metadata.health.build?.serverFiles?.["contact-labels.mjs"] || ""),
+    "native utility reports the copied contact label module");
+  const labelTarget = JSON.stringify(["matrix", "@smoke-owner:example.test", "@smoke-contact:example.test"]);
+  const emptyLabels = await request("/contact-labels");
+  const assignedLabels = await request("/contact-labels", { action: "assign", target: labelTarget, name: "Synthetic smoke label" });
+  const smokeLabel = assignedLabels.labels.find(label => label.name === "Synthetic smoke label");
+  verify(emptyLabels.revision === 0 && smokeLabel && assignedLabels.assignments[labelTarget]?.includes(smokeLabel.id),
+    "fixed preload reads and writes private contact labels in the native utility");
+  const removedLabels = await request("/contact-labels", { action: "delete", labelId: smokeLabel.id });
+  verify(!removedLabels.labels.length && !Object.keys(removedLabels.assignments).length, "native synthetic label is removed");
   const initial = await request("/bootstrap");
   verify(initial.threads.filter(thread => thread.id !== initial.workspace?.guide?.threadId).length === 0 && initial.connections.length === 0 && initial.memories.length === 0,
     "mkdtemp profile starts empty without accounts or inherited work");

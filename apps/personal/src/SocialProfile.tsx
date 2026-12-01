@@ -55,8 +55,8 @@ export function ProfileActions({ profile, busy, onFollow, onMessage }: {
   </div>;
 }
 
-export function SocialProfileCard({ profile, origin, actions }: {
-  profile: SocialProfile; origin: string; actions?: ReactNode;
+export function SocialProfileCard({ profile, origin, actions, labels }: {
+  profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode;
 }) {
   const { person, counts, bio, presence, agents } = profile;
   const [expiredProfile, setExpiredProfile] = useState<SocialProfile>();
@@ -81,6 +81,7 @@ export function SocialProfileCard({ profile, origin, actions }: {
           {presence === "busy" ? "忙碌" : "在线"}
         </small>}
         <ProfileStats counts={counts} />
+        {labels}
       </div>
     </header>
     {actions && <div className="social-profile-actions">{actions}</div>}
@@ -116,7 +117,8 @@ export function SocialProfileEditor({ profile, origin, busy, onSave, onCancel }:
     link: agent.cardToken ? friendShareUrl(origin, { kind: "card", token: agent.cardToken }) : "",
   }] : []));
   const [error, setError] = useState("");
-  const choices = options.filter(option => !featured.some(agent => agent.id === option.id));
+  const choices = options.filter(option => !featured.some(agent => agent.id === option.id))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
   const update = (id: string, change: Partial<{ description: string; sample: string; link: string }>) =>
     setFeatured(current => current.map(agent => agent.id === id ? { ...agent, ...change } : agent));
   const save = (event: FormEvent) => {

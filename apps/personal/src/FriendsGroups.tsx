@@ -140,7 +140,9 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const selectedAgent = available.find(contact => contact.id === local);
   const recipients = view?.shareRecipients;
   const recipientPeople = view?.people.filter(person => recipients?.includes(person.code)) || [];
-  const targets = view?.agents.filter(agent => agent.canCall !== false) || [];
+  const roster = [...(view?.agents || [])].sort((a, b) => Number(a.canCall === false) - Number(b.canCall === false) ||
+    a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
+  const targets = roster.filter(agent => agent.canCall !== false);
   const targetUnavailable = Boolean(target && !targets.some(agent => agent.id === target));
   const linkedAgent = requestedAgent && view?.agents.find(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall);
   const showRoom = view && (!requestedAgent || linkedAgent);
@@ -216,7 +218,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
       <details className="friends-card" data-testid="friends-group-members" open={shareAgentId ? true : undefined}>
         <summary data-testid="friends-group-roster-toggle"><Users size={15} /> {view.people.length} 位好友 · {view.agents.length} 位 Agent</summary>
         <p className="friends-muted">{view.people.map(person => person.name).join("、")}</p>
-        {view.agents.map(agent => <div className="friends-row" key={agent.id} data-testid={`friends-group-agent-${agent.id}`}>
+        {roster.map(agent => <div className="friends-row" key={agent.id} data-testid={`friends-group-agent-${agent.id}`}>
           <span><Bot size={14} /> {agent.name}<small>{agentOwners.get(agent.owner)} 的 Agent
             {agent.access !== "source" && " · 隔离 Codex"}
             {agent.canCall === false && " · 成员已变化，共享暂停"}

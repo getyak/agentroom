@@ -15,6 +15,7 @@ import type { Contact } from "./types";
 import "./friends.css";
 import "./matrix-chat.css";
 import "./matrix-contact-card.css";
+import { ContactLabels, matrixLabelTarget } from "./ContactLabels";
 
 export type MatrixAction = (command: MatrixCommand) => Promise<MatrixSnapshot>;
 
@@ -226,6 +227,7 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
         {server && <p className="matrix-contact-server">
           <Server size={13} aria-hidden="true" /><span>服务器</span><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi>
         </p>}
+        <ContactLabels target={matrixLabelTarget(account, room.peerMxid)} />
       </ContactSummary>
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发送消息</button>
     </header>

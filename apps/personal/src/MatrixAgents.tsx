@@ -6,6 +6,7 @@ import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
 import { Modal } from "./ConversationPanels";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
+import { ContactLabels } from "./ContactLabels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
@@ -330,8 +331,8 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
   </Modal>;
 }
 
-export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
-  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; onBack(): void; onImported(contactId: string): void;
+export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
+  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
 }) {
   const { roomId, publicationId, targetKey, groupRoomId } = target;
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true, targetKey, groupRoomId);
@@ -382,6 +383,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
           <ContactSummary contact={contact}>
             <p dir="auto" data-testid="matrix-agent-profile-owner">{ownerLabel}</p>
             {owner && <p className="matrix-agent-owner-id" dir="ltr" data-testid="matrix-agent-profile-owner-id">{owner.mxid}</p>}
+            <ContactLabels target={labelTarget} />
           </ContactSummary>
           <button className="im-primary" type="button" data-testid="matrix-agent-profile-back" onClick={() => {
             setProfileAnchor(null);
