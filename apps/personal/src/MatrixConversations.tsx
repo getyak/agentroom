@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
 import { isMatrixInvitation, isMatrixOutgoingRequest, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
@@ -585,8 +585,19 @@ function MatrixContactDetails({ room, account, act, bridge, onClose, onOpenAgent
   </Modal>;
 }
 
-function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting, original, onReact, onReply, onJump, onOpenContact }: {
-  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; failedAgent?: string; reacting: boolean;
+const matrixChatDay = new Intl.DateTimeFormat("zh-CN", { dateStyle: "long" });
+const matrixChatTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit" });
+const emptyMatrixTimeline: readonly MatrixMessage[] = [];
+
+function continuesMatrixMessage(message: MatrixMessage, previous: MatrixMessage | undefined, startsDay: boolean) {
+  if (!previous || startsDay || message.sender !== previous.sender || message.agent || previous.agent ||
+      message.text === null || previous.text === null) return false;
+  const elapsed = message.sentAt - previous.sentAt;
+  return elapsed >= 0 && elapsed <= 2 * 60_000;
+}
+
+function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgent, reacting, original, onReact, onReply, onJump, onOpenContact }: {
+  message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; continued: boolean; failedAgent?: string; reacting: boolean;
   original?: MatrixMessage; onReact?(emoji: MatrixReactionEmoji | null): void; onReply?(): void;
   onJump?(id: string): void; onOpenContact?(trigger: HTMLButtonElement): void;
 }) {
@@ -610,7 +621,8 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
   const { agent } = message;
-  const sentAt = isGroup ? new Date(message.sentAt) : null;
+  const messageTime = new Date(message.sentAt);
+  const sentAt = Number.isFinite(messageTime.getTime()) ? messageTime : undefined;
   const portrait = agent ? {
     id: `${message.sender}/${agent.name}`, kind: "agent" as const, name: agent.name, color: "teal",
     avatarAgent: agent.runtime, avatar: null,
@@ -618,9 +630,10 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting
   const byline = agent ? <span className="matrix-chat-agent-byline">
     <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
   </span> : <strong className="matrix-chat-sender">{senderName}</strong>;
-  const bubble = <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>;
-  return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : ""} ${mine ? "mine" : ""}`} data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
-    {!mine && !agent && onOpenContact ?
+  const bubble = <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>;
+  return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : "matrix-direct-message"} ${mine ? "mine" : ""} ${continued ? "continued" : ""}`}
+    data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
+    {continued ? <span className="matrix-avatar-spacer" aria-hidden="true" /> : !mine && !agent && onOpenContact ?
       <button type="button" className="matrix-message-contact" data-testid="matrix-message-contact"
         aria-label={`${senderName}的联系人信息`} aria-haspopup="dialog" onClick={event => onOpenContact(event.currentTarget)}><Avatar contact={portrait} size="small" /></button> :
       <Avatar contact={portrait} size="small" />}
@@ -636,8 +649,8 @@ function MatrixChatMessage({ message, room, mxid, ownName, failedAgent, reacting
       {isGroup ? <>
         {bubble}
         <div className="matrix-group-message-meta">
-          {sentAt && Number.isFinite(sentAt.getTime()) &&
-            <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{sentAt.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })}</time>}
+          {sentAt &&
+            <time className="matrix-chat-time" dateTime={sentAt.toISOString()}>{matrixChatTime.format(sentAt)}</time>}
           {controls}
         </div>
       </> : <>
@@ -656,7 +669,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
   onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(peer: string, trigger: HTMLButtonElement): void; contactMxids: ReadonlySet<string>; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
-  const messages = chatTimeline.messages ?? [];
+  const messages = chatTimeline.messages ?? emptyMatrixTimeline;
   const messagesById = new Map(messages.map(message => [message.id, message]));
   const draftKey = mxid ? matrixDraftKey(mxid, roomId) : undefined;
   const draft = useMatrixDraft(draftKey);
@@ -666,7 +679,9 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
   const [reacting, setReacting] = useState(new Set<string>());
   const [reactionError, setReactionError] = useState("");
   const timeline = useRef<HTMLDivElement>(null);
-  const nearBottom = useRef(true);
+  const following = useRef(true);
+  const previousMessages = useRef<readonly MatrixMessage[]>(emptyMatrixTimeline);
+  const [historyStatus, setHistoryStatus] = useState<"latest" | "history" | "new">("latest");
   const timelineRequest = useRef(0);
   const loadTimeline = useCallback(async () => {
     const request = ++timelineRequest.current;
@@ -680,17 +695,41 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
     const unsubscribe = bridge?.onMatrixChanged?.(loadTimeline);
     return () => { timelineRequest.current++; unsubscribe?.(); };
   }, [bridge, loadTimeline]);
-  useEffect(() => {
-    if (timeline.current && nearBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [messages.at(-1)?.id]);
+  useLayoutEffect(() => {
+    const previous = previousMessages.current;
+    previousMessages.current = messages;
+    const area = timeline.current;
+    if (!area) return;
+    if (following.current) {
+      area.scrollTop = area.scrollHeight;
+    } else {
+      const latest = messages.at(-1);
+      if (latest && !previous.some(message => message.id === latest.id)) setHistoryStatus("new");
+    }
+  }, [messages]);
+
+  function updateScrollPosition(area: HTMLDivElement) {
+    const atEnd = area.scrollHeight - area.clientHeight - area.scrollTop <= 48;
+    following.current = atEnd;
+    setHistoryStatus(status => atEnd ? "latest" : status === "latest" ? "history" : status);
+  }
+
+  function jumpToLatest() {
+    const area = timeline.current;
+    if (!area) return;
+    area.scrollTop = area.scrollHeight;
+    updateScrollPosition(area);
+  }
 
   const jumpTo = (id: string) => {
-    const row = timeline.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
-    if (!row) return;
+    const area = timeline.current;
+    const row = area?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!area || !row) return;
     row.dataset.replyFocus = "";
     row.addEventListener("blur", () => delete row.dataset.replyFocus, { once: true });
     row.focus({ preventScroll: true });
     row.scrollIntoView({ block: "center" });
+    updateScrollPosition(area);
   };
   const canSend = room?.membership === "join" && room.encrypted && (room.kind !== "contact" || room.accepted);
   const react = async (eventId: string, emoji: MatrixReactionEmoji | null) => {
@@ -739,26 +778,36 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
       onOpenAgent={onOpenAgent} onImported={onImported} localAgents={ownAgents} identityReady={identityReady} />}
     {canSend && room?.kind === "group" && groupAgentsOpen && <MatrixGroupAgentPanel roomId={roomId} act={act} bridge={bridge}
       onClose={() => setGroupAgentsOpen(false)} onOpenAgent={onOpenAgent} onOpenRoom={onOpenRoom} />}
-    <div className="im-timeline matrix-chat-timeline" ref={timeline} data-testid="matrix-timeline" aria-live="polite"
-      onScroll={event => {
-        const area = event.currentTarget;
-        nearBottom.current = area.scrollHeight - area.clientHeight - area.scrollTop < 100;
-      }}>
-      {messages.map(message => {
-        const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
-        return <MatrixChatMessage key={message.id} message={message} room={room} mxid={mxid} ownName={ownName} onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
-          original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
-          onReact={canReact ? emoji => void react(message.id, emoji) : undefined} reacting={reacting.has(message.id)}
-          onReply={canReact && draftKey ? () => { updateMatrixDraft(draftKey, { replyTo: message.id }); composerRef.current?.focus(); } : undefined}
-          failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />;
-      })}
+    <div className="matrix-chat-history">
+      <div className="im-timeline matrix-chat-timeline" ref={timeline} data-testid="matrix-timeline" aria-live="polite" role="region" aria-label="聊天记录" tabIndex={0}
+        onScroll={event => updateScrollPosition(event.currentTarget)}>
+        {messages.map((message, index) => {
+          const previous = messages[index - 1];
+          const day = new Date(message.sentAt);
+          const startsDay = !isGroup && Number.isFinite(day.getTime()) && day.toDateString() !== new Date(previous?.sentAt ?? NaN).toDateString();
+          const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
+          return <Fragment key={message.id}>
+            {startsDay && <div className="im-date matrix-chat-date" data-testid="matrix-chat-date"><span>{matrixChatDay.format(day)}</span></div>}
+            <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
+              onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
+              original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
+              onReply={canReact && draftKey ? () => { updateMatrixDraft(draftKey, { replyTo: message.id }); composerRef.current?.focus({ preventScroll: true }); } : undefined}
+              reacting={reacting.has(message.id)} onReact={canReact ? emoji => void react(message.id, emoji) : undefined}
+              failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />
+          </Fragment>;
+        })}
+      </div>
+      {historyStatus !== "latest" && <button type="button" className="im-new-messages matrix-jump-to-latest" data-testid="matrix-jump-to-latest" onClick={event => {
+        jumpToLatest();
+        if (document.activeElement === event.currentTarget) timeline.current?.focus({ preventScroll: true });
+      }}><ArrowDown size={15} aria-hidden="true" />{historyStatus === "new" ? "有新消息" : "回到最新"}</button>}
     </div>
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
     {canSend && mxid && deviceId && draftKey ? <MatrixChatComposer key={deviceId} inputRef={composerRef} roomId={roomId} mxid={mxid} deviceId={deviceId}
       agents={contact ? ownAgents : undefined} act={act} draft={draft} draftKey={draftKey}
       original={draft.replyTo ? messagesById.get(draft.replyTo) : undefined}
       onSent={result => {
-        nearBottom.current = true;
+        jumpToLatest();
         if (result.messages) setChatTimeline(current => ({ messages: result.messages, ownAgentFailures: result.ownAgentFailures ?? current.ownAgentFailures }));
         void loadTimeline();
       }} />
