@@ -2,7 +2,7 @@ import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { isComposerSendKey } from "./composer-emoji";
 import { groupAvatarMembers } from "./ContactAvatar";
 import { useConversationRead } from "./use-conversation-read";
-import { contactDescription, contactStatus, formatContactStatus } from "./contact-presence";
+import { contactDescription, contactPresenceBadge, contactStatus } from "./contact-presence";
 import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName, directoryContacts, isPriorityAgent, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
@@ -637,7 +637,7 @@ function Messenger() {
   const directStatus = directPresence && !runningAgents && !hasQueuedAgents && directReplySaved &&
     (directPresence.kind === "working" || directPresence.kind === "configured")
     ? continuedContext ? "已回复 · 沿用本会话上下文" : "本会话已回复"
-    : directPresence && formatContactStatus(directPresence);
+    : contactPresenceBadge(directContact?.presence?.state)?.label;
   const headerStatus = directStatus ?? (
     thread?.kind === "group" ? (runningAgents ? `${runningAgents} 位伙伴正在参与` : hasQueuedAgents ? "消息已保存" : "") :
     runningAgents ? "正在处理" : hasQueuedAgents ? "等待处理" : "");

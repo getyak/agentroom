@@ -1,3 +1,4 @@
+import { contactPresenceBadge } from "./contact-presence";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, MessageCircle, UserPlus } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
@@ -59,6 +60,7 @@ export function SocialProfileCard({ profile, origin, actions, labels }: {
   profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode;
 }) {
   const { person, counts, bio, presence, agents } = profile;
+  const badge = contactPresenceBadge(presence === "busy" ? "online" : presence);
   const [expiredProfile, setExpiredProfile] = useState<SocialProfile>();
   useEffect(() => {
     if (!profile.presence) return;
@@ -77,8 +79,8 @@ export function SocialProfileCard({ profile, origin, actions, labels }: {
       <div className="social-person-copy">
         <h2>{person.name}</h2>
         {bio && <p>{bio}</p>}
-        {presence && profile !== expiredProfile && <small className="social-presence" data-presence={presence} data-testid="friends-profile-presence">
-          {presence === "busy" ? "忙碌" : "在线"}
+        {badge && profile !== expiredProfile && <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">
+          {badge.label}
         </small>}
         <ProfileStats counts={counts} />
         {labels}

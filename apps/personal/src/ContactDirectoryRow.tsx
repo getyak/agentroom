@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
-import { contactStatus, formatContactStatus } from "./contact-presence";
+import { contactPresenceBadge } from "./contact-presence";
 import { agentDirectoryGroup } from "./contact-directory.mjs";
 import { Avatar } from "./ContactAvatar";
 import type { Contact } from "./types";
@@ -8,17 +8,14 @@ import type { Contact } from "./types";
 export function ContactDirectoryRow({ contact, selected, distinguish, onOpen, onChat }: {
   contact: Contact; selected: boolean; distinguish?: boolean; onOpen(): void; onChat(): void;
 }) {
-  const agent = contact.kind === "agent";
-  const status = contactStatus(contact);
+  const badge = contactPresenceBadge(contact.presence?.state);
   const source = distinguish && (contact.presence?.deviceName || contact.providerName || `@${contact.handle}`);
-  const statusLabel = agent && agentDirectoryGroup(contact) === "setup" && status.kind !== "attention"
-    ? "待配置" : status.kind === "configured" ? "本机可用" : status.label;
-  const description = [statusLabel, source].filter(Boolean).join(" · ");
+  const description = [badge?.label, source].filter(Boolean).join(" · ");
   return <button type="button" className={`im-chat-row ${selected ? "selected" : ""}`} aria-current={selected || undefined}
     title={contact.sourceName || contact.name} data-testid={`im-contact-${contact.id}`} onClick={onOpen} onDoubleClick={onChat}>
     <Avatar contact={contact} />
     <span className="im-row-copy"><strong dir="auto">{contact.name}</strong>
-      {agent && <small data-status={status.kind} title={[formatContactStatus(status), status.detail].filter(Boolean).join(" · ")}>{description}</small>}
+      {description && <small data-status={badge?.state}>{description}</small>}
     </span>
     <ChevronRight size={13} className="im-muted" aria-hidden="true" />
   </button>;

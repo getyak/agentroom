@@ -1,3 +1,4 @@
+import { A2APresence, probeA2APresence } from './a2a-presence.mjs';
 import { notificationItems, UnreadMessages } from './unread.mjs';
 import http from 'node:http';
 import { syncNativeServices, nativeSource } from './native-services.mjs';
@@ -143,6 +144,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
+  build.serverFiles['a2a-presence.mjs'] = digest(await readFile(new URL('./a2a-presence.mjs', import.meta.url), 'utf8'));
   build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -177,8 +179,13 @@ export async function createPersonalServer(options = {}) {
     store.put('setting', { id: 'workspace-onboarding', completed: true, adoptedAt: now() });
   }
   let creation, guide, playrooms;
+  const a2aPresence = new A2APresence({
+    connections: () => store.list('connection').filter(connection => connection.type === 'a2a' && connection.agentCardURL && !connection.node && !nativeSource(store, connection)),
+    probe: async (connection, signal) => probeA2APresence(connection, { signal,
+      token: store.vault.authorization(connection).Authorization?.slice(7), fetch: options.integrationFetch }),
+  });
   const messenger = new Messenger(store, { onGroupChanged: threadId => { creation?.reconcileMembership(threadId); playrooms?.reconcile(threadId); },
-    onSync: detected => guide?.sync(detected), guideContext: () => guideContext(store) });
+    onSync: detected => guide?.sync(detected), guideContext: () => guideContext(store), a2aPresence: connection => a2aPresence.state(connection) });
   guide = new WorkspaceGuide(store, messenger);
   const remoteNodes = new RemoteNodes(store, publicConnection);
   const clients = new Set();
@@ -1034,6 +1041,7 @@ export async function createPersonalServer(options = {}) {
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
   remoteNodes.start(notify, options.nodePollMs);
+  a2aPresence.start(notify, options.a2aPollMs);
   sharing.start();
   federatedAgentHost?.start();
   worker.start();
@@ -1096,7 +1104,7 @@ export async function createPersonalServer(options = {}) {
       server.closeIdleConnections();
       await roomieTask;
       await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
-      await sharing.close(); await remoteNodes.close();
+      await sharing.close(); await remoteNodes.close(); await a2aPresence.close();
       stopProfileWatch();
       let assistantStopError;
       try { await assistants?.close(); } catch (error) { assistantStopError = error; }

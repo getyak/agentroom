@@ -14,7 +14,10 @@ function localRuntimeId(contact) {
   return contact.binding?.type === 'local' ? contact.binding.localAgentId : contact.chatBackend?.localAgentId;
 }
 
-/** Group by current usability independently of adoption. Offline includes unconfirmed connectivity. */
+const awaitingServicePresence = contact => contact.connectionType === 'a2a' && contact.agentOrigin === 'service' &&
+  (!contact.presence?.state || contact.presence.state === 'unknown');
+
+/** A configured service awaiting its first observation belongs in the directory without a status. */
 export function agentDirectoryGroup(contact) {
   if (contact.kind !== 'agent' || contact.externalGuest || contact.groupLegacy ||
       contact.configurationError || setupAvailability.has(contact.availability)) return 'setup';
@@ -25,12 +28,12 @@ export function agentDirectoryGroup(contact) {
   if (contact.availability !== 'ready') return 'setup';
 
   const runtimeId = localRuntimeId(contact);
-  if (state === 'online' || (runtimeId && contact.execution?.agentId === runtimeId)) return 'ready';
+  if (state === 'online' || (runtimeId && contact.execution?.agentId === runtimeId) || awaitingServicePresence(contact)) return 'ready';
   return runtimeId ? 'setup' : 'offline';
 }
 
 export function isPriorityAgent(contact) {
-  return contact.added !== false && agentDirectoryGroup(contact) === 'ready';
+  return contact.added !== false && agentDirectoryGroup(contact) === 'ready' && !awaitingServicePresence(contact);
 }
 
 export function contactDisplayName(contact) {
@@ -58,6 +61,8 @@ export function compareDirectoryContacts(a, b) {
     const bGroup = agentDirectoryGroup(b);
     const byGroup = groupOrder[aGroup] - groupOrder[bGroup];
     if (byGroup) return byGroup;
+    const byPresence = Number(awaitingServicePresence(a)) - Number(awaitingServicePresence(b));
+    if (byPresence) return byPresence;
     const bySaved = Number(a.added === false) - Number(b.added === false);
     if (bySaved) return bySaved;
     if (aGroup === 'ready') {

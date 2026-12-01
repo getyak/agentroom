@@ -85,7 +85,7 @@ try {
   const node = (await api(peer, '/integrations')).nodes[0];
   await api(host, '/sharing', { enabled: false });
   await api(peer, `/nodes/${node.id}/check`, {}).catch(() => {}); await target.getByTestId('im-refresh').click();
-  await expect(target.getByTestId('im-header-status')).toContainText('正在重连');
+  await expect(target.getByTestId('im-header-status')).toHaveCount(0);
   await expect(target.getByTestId('im-chat-info').getByTestId('im-avatar-image')).toHaveAttribute('src', sourceAvatar);
   const saved = peer.store.require('remote_node', node.id);
   peer.store.put('remote_node', { ...saved, lastSeenAt: new Date(Date.now() - 65_000).toISOString() });
