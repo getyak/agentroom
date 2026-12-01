@@ -1008,7 +1008,7 @@ function Messenger() {
       inviteFriends={inviteFriends} onInviteFriend={friend => { setGroupInviteFriend(friend); setPlayOpen(true); }}
       onOpenProfile={person => setProfileId(person.id)} initialMembers={screen === "chats" && thread?.kind === "direct" ? thread.memberIds?.filter(x => x !== "self") : []}
       onClose={() => setGroupEditor(null)} onSaved={async saved => { setGroupEditor(null); if (currentId.current === saved.id) { setThread(saved); write(`thread.${saved.id}`, saved); } else openThread(saved.id); await refresh(); }} />}
-    {shareCard && <Modal title="分享 Agent" className="im-dialog im-agent-dialog im-friends-dialog" onClose={() => setShareCardId(undefined)}>
+    {shareCard && <Modal title="分享 Agent" className="im-dialog im-agent-share-dialog" onClose={() => setShareCardId(undefined)}>
       <AgentShareControls key={shareCard.id} contact={shareCard} openConfiguration={() => { setShareCardId(undefined); setProfileId(shareCard.id); setContactEditor(shareCard); }} />
     </Modal>}
     {profileContact && <AgentProfile key={profileContact.id} contact={profileContact} onClose={() => setProfileId(null)} onEdit={() => setContactEditor(profileContact)} onChanged={refresh}

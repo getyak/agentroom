@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Link2, ShieldCheck } from "lucide-react";
+import { ArrowUpRight, Cable, Link2, RotateCw, ShieldCheck } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import { Avatar } from "./ContactAvatar";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { ShareField } from "./FriendShare";
 import { desktopBridge } from "./native";
@@ -8,13 +9,15 @@ import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
 type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string };
-type Account = { enabled: boolean; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean }; relationships: { person: { code: string; name: string }; state: string }[] };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
 const action = <T,>(name: string, fields = {}) => api<T>("/friends", { action: name, ...fields });
 const describe = (error: unknown) => error instanceof Error ? error.message : "暂时无法连接，请重试。";
 const audiences: Record<Audience, string> = { friend: "指定好友", email: "指定邮箱", public: "持链接的访客" };
+const connectionLabels = { checking: "正在连接", connected: "已连接", unconfigured: "未配置", failed: "连接失败" };
+const friendsSetup = "https://github.com/getyak/agentroom/blob/main/docs/personal/friends.md#启动服务";
 const choices: { value: Decision; label: string }[] = [
   { value: "once", label: "允许本次对话" }, { value: "1d", label: "允许 1 天" }, { value: "7d", label: "允许 7 天" },
   { value: "30d", label: "允许 30 天" }, { value: "deny", label: "不允许" },
@@ -28,7 +31,10 @@ export function canOpenAgentSharing(contact: Contact | undefined): contact is Co
 
 export function AgentShareControls({ contact, openConfiguration }: { contact: Contact; openConfiguration: () => void }) {
   const [account, setAccount] = useState<Account>();
+  const [connectionError, setConnectionError] = useState("");
+  const [connectionCheck, setConnectionCheck] = useState(0);
   const [cards, setCards] = useState<Card[]>([]);
+  const [linksPending, setLinksPending] = useState(false);
   const [audience, setAudience] = useState<Audience>("friend");
   const [friend, setFriend] = useState("");
   const [email, setEmail] = useState("");
@@ -38,23 +44,44 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [createdId, setCreatedId] = useState<string>();
   const [confirmation, setConfirmation] = useState<string>();
+  const createdLink = useRef<HTMLDivElement>(null);
   const pending = useRef<{ fingerprint: string; clientId: string }>(null);
   const busyRef = useRef(false);
   const loadCards = useCallback(async () => {
     const result = await action<{ cards: Card[] }>("card-list");
-    setCards(result.cards.filter(card => card.localAgentId === contact.id));
+    return result.cards.filter(card => card.localAgentId === contact.id);
   }, [contact.id]);
 
   useEffect(() => {
     let live = true;
-    void api<Account>("/friends").then(result => {
+    void api<Account>("/friends").then(async result => {
       if (!live) return;
       setAccount(result);
-      if (result.auth?.signedIn) return loadCards();
-    }).catch(error => { if (live) setError(describe(error)); });
+      if (result.auth?.signedIn) {
+        setLinksPending(true);
+        try {
+          const saved = await loadCards();
+          if (live) setCards(saved);
+        } catch (error) { if (live) setError(describe(error)); }
+        finally { if (live) setLinksPending(false); }
+      }
+    }, error => { if (live) setConnectionError(describe(error)); });
     return () => { live = false; };
-  }, [loadCards]);
+  }, [connectionCheck, loadCards]);
+
+  useEffect(() => {
+    if (createdId) createdLink.current?.scrollIntoView({ block: "nearest" });
+  }, [createdId]);
+
+  const recheck = () => {
+    setConnectionError("");
+    setError("");
+    setAccount(undefined);
+    setCards([]);
+    setConnectionCheck(current => current + 1);
+  };
 
   const run = async (perform: () => Promise<void>) => {
     if (busyRef.current) return;
@@ -77,27 +104,45 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       const { card, url } = await action<{ card: Card; url: string }>("card-create", { ...fields, clientId: pending.current.clientId });
       pending.current = null;
       setCards(current => [{ ...card, url }, ...current.filter(item => item.id !== card.id)]);
-      setNotice("分享链接已准备好");
+      setCreatedId(card.id);
+      setNotice("链接已创建");
     });
   };
   const ready = contact.availability === "ready" && contact.execution?.runtime?.protocol !== "acp";
   const friends = account?.relationships.filter(relationship => relationship.state === "accepted") || [];
+  const connection = connectionError ? "failed" : !account ? "checking" : account.enabled ? "connected" : "unconfigured";
   return <div className="friends-panel im-agent-sharing" data-testid="im-agent-sharing">
-    <div className="im-agent-sharing-lede"><Link2 size={18} /><p>朋友打开名片后可以在网页或 Mac 和 {contact.name} 聊天。</p></div>
+    <div className="im-agent-sharing-lede">
+      <Avatar contact={contact} />
+      <div><strong>{contact.name}</strong><p>朋友可以在网页或 Mac 上和它对话。</p></div>
+    </div>
+    <div className="im-agent-sharing-service">
+      <div className="im-agent-sharing-connection" role="status" data-testid="im-agent-sharing-connection" data-state={connection}>
+        <Cable size={17} aria-hidden="true" />
+        <div><strong>好友服务</strong>{account?.origin && <span title={account.origin}>{account.origin.replace(/^https?:\/\//, "")}</span>}</div>
+        <span className="im-agent-sharing-state">{connectionLabels[connection]}</span>
+      </div>
+      {(connection === "failed" || connection === "unconfigured") && <div className="im-agent-sharing-service-actions">
+        <p>{connectionError || "配置好友服务后即可创建分享链接。"}</p>
+        <div className="friends-actions">
+          <button type="button" className="friends-button" data-testid="im-agent-sharing-retry" onClick={recheck}><RotateCw size={14} aria-hidden="true" />重新检查</button>
+          {connection === "unconfigured" && <a href={friendsSetup} target="_blank" rel="noopener noreferrer" data-testid="im-agent-sharing-connection-help">连接说明<ArrowUpRight size={13} aria-hidden="true" /></a>}
+        </div>
+      </div>}
+    </div>
     {error && <p className="friends-error" role="alert" data-testid="im-agent-sharing-error">{error}</p>}
-    {!account && !error && <p role="status">正在读取分享设置…</p>}
     {!ready && <div className="im-callout" data-testid="im-agent-sharing-setup">
       <p>{contact.configurationError || "请先在本机配置可用于分享对话的模型。"}</p>
       <button type="button" className="im-secondary" onClick={openConfiguration}>打开模型设置</button>
     </div>}
-    {account?.enabled === false && <p>请先连接 AgentRoom 好友服务。</p>}
     {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} onSignedIn={state => {
-      setAccount(state);
-      void loadCards().catch(error => setError(describe(error)));
+      setLinksPending(true);
+      setAccount(current => ({ ...state, origin: state.origin ?? current?.origin }));
+      void loadCards().then(setCards, error => setError(describe(error))).finally(() => setLinksPending(false));
     }} />}
-    {account?.auth?.signedIn && ready && <form className="friends-form im-agent-sharing-form" onSubmit={submit}>
-      <fieldset><legend>谁可以打开</legend>
-        {(Object.keys(audiences) as Audience[]).map(value => <label key={value}>
+    {account?.enabled && account.auth?.signedIn && ready && <form className="friends-form im-agent-sharing-form" onSubmit={submit}>
+      <fieldset className="im-agent-sharing-audience"><legend>谁可以打开</legend>
+        {(Object.keys(audiences) as Audience[]).map(value => <label key={value} data-selected={audience === value}>
           <input type="radio" name="agent-share-audience" checked={audience === value} onChange={() => setAudience(value)} data-testid={`im-agent-sharing-${value}`} />
           {audiences[value]}
         </label>)}
@@ -109,16 +154,15 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       {audience === "email" && <label className="friends-field">朋友的邮箱<input type="email" value={email} required maxLength={254} onChange={event => setEmail(event.target.value)} data-testid="im-agent-sharing-email-input" /></label>}
       <label className="friends-field">名片名称<input value={name} required maxLength={64} onChange={event => setName(event.target.value)} data-testid="im-agent-sharing-name" /></label>
       <label className="friends-field">名片简介（选填）<textarea value={description} maxLength={300} rows={2} placeholder="朋友可以找它聊些什么？" onChange={event => setDescription(event.target.value)} data-testid="im-agent-sharing-description" /></label>
-      {account.cardProfiles && <fieldset><legend>名片资料</legend>
-        <p className="friends-muted">头像、接入方式和公开简介会显示在名片上。</p>
+      {account.cardProfiles && <fieldset><legend className="sr-only">名片资料</legend>
         <label><input type="checkbox" checked={includeModel} onChange={event => setIncludeModel(event.target.checked)} data-testid="im-agent-sharing-model" />显示当前模型和思考深度</label>
       </fieldset>}
       <p className="friends-muted">{audience === "public" ? "访客无需登录。第一次发消息时，你会在「审批」里收到请求。" : "朋友验证受邀账号后可以直接开始聊天。"}</p>
-      <button type="submit" className="im-primary" disabled={busy || !name.trim() || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create">创建分享链接</button>
+      <button type="submit" className="im-primary" disabled={busy || linksPending || !name.trim() || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>
     </form>}
     {cards.length > 0 && <section className="im-agent-sharing-links">
-      <h3>已分享的链接</h3>
-      {cards.map(card => <div key={card.id} className="friends-card">
+      <div className="im-agent-sharing-links-heading"><h3>分享链接</h3>{notice && <p role="status">{notice}</p>}</div>
+      {cards.map(card => <div key={card.id} className="friends-card" ref={card.id === createdId ? createdLink : undefined} data-recent={card.id === createdId}>
         <ShareField label={`${card.name} · ${audiences[card.audience]}`} value={card.url} testId={`im-agent-sharing-link-${card.id}`} onCopied={setNotice} />
         {confirmation === card.id ? <div className="friends-actions"><p>撤销后，访客无法继续通过这条链接聊天。</p>
           <button type="button" className="friends-button" disabled={busy} onClick={() => void run(async () => {
@@ -130,7 +174,6 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
         </div> : <button type="button" className="friends-text" onClick={() => setConfirmation(card.id)} data-testid="im-agent-sharing-revoke">撤销链接</button>}
       </div>)}
     </section>}
-    {notice && <p role="status">{notice}</p>}
   </div>;
 }
 

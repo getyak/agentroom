@@ -24,7 +24,7 @@ export default defineConfig({
     define: {
       __APP_VERSION__: JSON.stringify(pkg.version),
       __APP_REVISION__: JSON.stringify(sourceRevision),
-      __AGENTROOM_FRIENDS_URL__: JSON.stringify(process.env.AGENTROOM_FRIENDS_URL || ""),
+      __AGENTROOM_FRIENDS_URL__: JSON.stringify(process.env.AGENTROOM_FRIENDS_URL ?? "https://agentroom-friends.roamorrow.com"),
     },
     plugins: [{
       name: "agentstudio-personal-runtime",

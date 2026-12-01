@@ -79,7 +79,7 @@ app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
 const appIcon = join(__dirname, "app-icon.png");
-const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL || __AGENTROOM_FRIENDS_URL__;
+const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL ?? __AGENTROOM_FRIENDS_URL__;
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;
