@@ -688,3 +688,10 @@
 .im-message .group-task-stage { margin: 2px 0 6px; font-size: 12px; }
 
 .im-message[data-reply-focus] .im-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
+
+.im-voice-recording { display: flex; align-items: center; gap: 3px; color: var(--im-muted); font-size: 11px; }
+.im-voice-recording .im-icon { width: 26px; height: 29px; padding: 3px; }
+.im-attachment-content { display: grid; justify-items: start; gap: 12px; }
+.im-attachment-content img { display: block; max-width: 100%; max-height: 62vh; object-fit: contain; }
+.im-attachment-content audio { max-width: 100%; }
+.im-attachment-content a { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }

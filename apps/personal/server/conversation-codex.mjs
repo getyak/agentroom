@@ -1,3 +1,4 @@
+import { localAttachmentContext } from './chat-attachments.mjs';
 import { open, realpath, mkdir, symlink } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { createHash } from 'node:crypto';
@@ -68,7 +69,7 @@ export async function inspectCodexReceipt(session, manifest) {
 
 // Pinned to the generated v2 protocol. The app-server owns the native thread.
 // Only the completed turn is authoritative. Other RPC requests fail closed.
-export function codexDialogue({conversation, selection, workspace, home, sessionsRoot, serviceTier, prompt, onProgress}) {
+export function codexDialogue({conversation, selection, workspace, home, sessionsRoot, serviceTier, prompt, mediaFiles = [], onProgress}) {
   const previous = conversation.session.receipt;
   const settings = {cwd:workspace,model:selection.model,modelProvider:selection.provider,approvalPolicy:'never',sandbox:'read-only',...(serviceTier ? {serviceTier} : {})};
   let phase='initialize', threadId, turnId, file, result;
@@ -108,7 +109,7 @@ export function codexDialogue({conversation, selection, workspace, home, session
         file = [join(home,'sessions'),sessionsRoot].map(root => relative(root,thread.path).split(sep).join('/')).find(path => validFile(path,threadId));
         if (!validFile(file,threadId) || previous && (threadId !== previous.threadId || file !== previous.file)) throw failure();
         conversation.beforeDispatch({provider:selection.provider,model:selection.model,threadId,file});
-        phase='start'; send({id:3,method:'turn/start',params:{threadId,input:[{type:'text',text:prompt}]}});
+        phase='start'; send({id:3,method:'turn/start',params:{threadId,input:[{type:'text',text:prompt + localAttachmentContext(mediaFiles)}, ...mediaFiles.filter(file => file.media.kind === 'image').map(file => ({ type: 'localImage', path: file.path }))]}});
       } else if (phase === 'start' && message.id === 3 && uuid.test(value.turn?.id) && value.turn.status === 'inProgress') {
         turnId=value.turn.id; phase='turn';
       } else throw failure();

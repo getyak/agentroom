@@ -1,3 +1,4 @@
+import { bindChatAttachments, stageChatAttachment } from './chat-attachments.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -350,4 +351,27 @@ test('message previews and remote transcripts have explicit text budgets', t => 
   const history = Array.from({ length: 8 }, (_, i) => ({ callId: `call-${i}`, result: { text: '长'.repeat(24000) } }));
   const bounded = f.tools.remoteResults(history);
   assert.ok(JSON.stringify(bounded.results).length < 40000); assert.equal(bounded.omitted, 7);
+});
+
+
+test('attachment reader is scoped to the current accepted message', t => {
+  const f = fixture(t);
+  const previous = { id: 'previous', role: 'user', contactId: 'self', recipientIds: f.thread.memberIds, attachments: [] };
+  const attach = (message, name, text) => {
+    const attachment = stageChatAttachment(f.store, f.thread.id, { name, mime: 'application/octet-stream', data: Buffer.from(text).toString('base64') });
+    message.attachments.push({ ...attachment, id: name });
+    bindChatAttachments(f.store, f.thread.id, message);
+  };
+  attach(previous, 'old', 'history');
+  const current = f.thread.messages[0];
+  attach(current, 'current', 'a'.repeat(11999) + '你好');
+  f.thread.messages.unshift(previous);
+  f.store.put('thread', f.thread);
+  assert.deepEqual(f.tools.attachmentTools(f.context).map(tool => tool.name), ['read_message_attachment']);
+  assert.throws(() => f.tools.readMessageAttachment(f.context, { attachmentId: 'old', encoding: 'base64' }), { code: 'attachment_not_found' });
+  const first = f.tools.readMessageAttachment(f.context, { attachmentId: 'current', encoding: 'utf8' });
+  assert.equal(first.text.length, 11999);
+  const rest = f.tools.readMessageAttachment(f.context, { attachmentId: 'current', offset: first.nextOffset, encoding: 'utf8' });
+  assert.equal(rest.text, '你好');
+  assert.equal(rest.nextOffset, null);
 });

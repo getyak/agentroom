@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { AudioLines, Download, File as FileIcon, ImageIcon, Mic, Paperclip, Square, X } from "lucide-react";
+import { AudioLines, Download, File as FileIcon, ImageIcon, Paperclip, X } from "lucide-react";
+import { VoiceRecording } from "./VoiceRecording";
 import type { MatrixAction } from "./MatrixConversations";
-import { matrixMediaLimit, matrixVoiceMaxMs, type MatrixMedia, type MatrixSnapshot } from "./matrix-contract";
+import { matrixMediaLimit, type MatrixMedia, type MatrixSnapshot } from "./matrix-contract";
 
 type MediaScope = { roomId: string; expectedAccount: string; expectedDeviceId: string };
 type DraftMedia = MatrixMedia & { file: File; transactionId: string; sending?: boolean; failure?: string };
@@ -23,7 +24,7 @@ export function createMatrixMediaDrafts() {
 }
 
 export type MatrixMediaDrafts = ReturnType<typeof createMatrixMediaDrafts>;
-type Recording = { recorder?: MediaRecorder; cancel(): void };
+
 
 function errorMessage(error: unknown, fallback: string) {
   return error instanceof Error ? error.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : fallback;
@@ -53,13 +54,11 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
   scope: MediaScope; act: MatrixAction; drafts: MatrixMediaDrafts; disabled: boolean; onSent(snapshot: MatrixSnapshot): void;
 }) {
   const input = useRef<HTMLInputElement>(null);
-  const capture = useRef<Recording | null>(null);
-  const [recordingStatus, setRecordingStatus] = useState<"idle" | "starting" | "recording">("idle");
   const draft = useSyncExternalStore(drafts.subscribe, () => drafts.read(scope.roomId));
-  const status = draft?.sending ? "sending" : recordingStatus;
+  const status = draft?.sending ? "sending" : "idle";
+  const [recording, setRecording] = useState(false);
   const [error, setError] = useState("");
   const url = useMediaUrl(draft?.kind !== "file" ? draft?.file : undefined);
-  useEffect(() => () => capture.current?.cancel(), []);
 
   function attach(file: File, duration?: number) {
     if (file.size > matrixMediaLimit) { setError("附件最多 20 MB。"); return; }
@@ -69,61 +68,9 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
     setError(saved ? "" : "附件草稿过多，请先发送或移除其他会话中的附件。");
   }
 
-  async function record() {
-    if (capture.current || disabled || drafts.read(scope.roomId)) return;
-    let stream: MediaStream | undefined;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const recording: Recording = { cancel };
-    capture.current = recording;
-    setRecordingStatus("starting");
-    setError("");
-    function release() {
-      clearTimeout(timer);
-      stream?.getTracks().forEach(track => track.stop());
-    }
-    function cancel() {
-      capture.current = null;
-      release();
-    }
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      if (capture.current !== recording) { release(); return; }
-      const mimeType = ["audio/ogg;codecs=opus", "audio/webm;codecs=opus", "audio/mp4"].find(type => MediaRecorder.isTypeSupported(type));
-      if (!mimeType) throw new Error("此设备无法录制语音");
-      const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64000 });
-      recording.recorder = recorder;
-      const chunks: Blob[] = [];
-      const started = performance.now();
-      recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
-      recorder.onstop = () => {
-        release();
-        if (capture.current !== recording) return;
-        capture.current = null;
-        setRecordingStatus("idle");
-        if (!chunks.length) { setError("录音为空，请重新录制。"); return; }
-        const ext = mimeType.startsWith("audio/ogg") ? "ogg" : mimeType.startsWith("audio/mp4") ? "m4a" : "webm";
-        attach(new File(chunks, `语音.${ext}`, { type: recorder.mimeType }), Math.min(matrixVoiceMaxMs, Math.round(performance.now() - started)));
-      };
-      recorder.onerror = () => {
-        if (capture.current !== recording) return;
-        cancel();
-        setRecordingStatus("idle");
-        setError("录音中断，请重试。");
-      };
-      recorder.start();
-      timer = setTimeout(() => { if (recorder.state === "recording") recorder.stop(); }, matrixVoiceMaxMs);
-      setRecordingStatus("recording");
-    } catch (error) {
-      if (capture.current !== recording) return;
-      cancel();
-      setRecordingStatus("idle");
-      setError(error instanceof DOMException && error.name === "NotAllowedError" ? "请允许 AgentRoom 访问麦克风后重试。" : "无法开始录音，请检查麦克风。");
-    }
-  }
-
   async function send() {
     const current = drafts.read(scope.roomId);
-    if (!current || disabled || current.sending || capture.current) return;
+    if (!current || disabled || current.sending || recording) return;
     drafts.write(scope.roomId, { ...current, sending: true, failure: undefined });
     setError("");
     try {
@@ -141,18 +88,12 @@ export function MatrixMediaComposer({ scope, act, drafts, disabled, onSent }: {
       <input ref={input} type="file" hidden data-testid="matrix-media-input" onChange={event => {
         const file = event.currentTarget.files?.[0];
         event.currentTarget.value = "";
-        if (file && !disabled && !draft && !capture.current) attach(file);
+        if (file && !disabled && !draft && !recording) attach(file);
       }} />
       <button type="button" className="im-icon" title="添加图片或文件" aria-label="添加图片或文件" data-testid="matrix-attach"
-        disabled={disabled || status !== "idle" || Boolean(draft)} onClick={() => input.current?.click()}><Paperclip size={18} /></button>
-      {status === "starting" || status === "recording" ? <>
-        <button type="button" className="im-icon" title="停止录音" aria-label="停止录音" data-testid="matrix-record-stop" disabled={status === "starting"}
-          onClick={() => { const recorder = capture.current?.recorder; if (recorder?.state === "recording") recorder.stop(); }}><Square size={16} /></button>
-        <span role="status">{status === "recording" ? "正在录音 · 最长 5 分钟" : "正在启用麦克风…"}</span>
-        <button type="button" className="im-icon" title="取消录音" aria-label="取消录音" data-testid="matrix-record-cancel"
-          onClick={() => { capture.current?.cancel(); setRecordingStatus("idle"); }}><X size={16} /></button>
-      </> : <button type="button" className="im-icon" title="录制语音" aria-label="录制语音" data-testid="matrix-record"
-        disabled={disabled || status !== "idle" || Boolean(draft)} onClick={() => void record()}><Mic size={18} /></button>}
+        disabled={disabled || status !== "idle" || recording || Boolean(draft)} onClick={() => input.current?.click()}><Paperclip size={18} /></button>
+      <VoiceRecording testId="matrix-record" disabled={disabled || status !== "idle" || Boolean(draft)}
+        onFile={attach} onError={setError} onActivity={setRecording} />
     </div>
     {draft && <div className="matrix-media-draft" data-testid="matrix-media-draft">
       {draft.kind === "image" && url ? <img src={url} alt="" /> : draft.kind === "audio" ? <AudioLines size={18} /> : <FileIcon size={18} />}

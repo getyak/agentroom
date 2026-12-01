@@ -330,6 +330,12 @@ export class Messenger {
         return [];
       }
       const binding = contact.binding;
+      if (binding.type !== 'local' && basic.attachments.some(attachment => attachment.media)) {
+        const connection = this.store.require('connection', binding.connectionId);
+        if (connection.type !== 'a2a' || connection.node || nativeSource(this.store, connection)) {
+          fail(`${contact.name} 的连接仅接收文本资料，请移除二进制附件后重试`, 409, 'attachment_provider_unsupported');
+        }
+      }
       const input = validateInput({ ...body, mode: binding.type === 'local' ? 'codex' : 'connection',
         localAgentId: binding.localAgentId || contact.chatBackend?.localAgentId || 'codex', connectionId: binding.connectionId, action: undefined });
       const deviceRequest = thread.purpose === 'device_request';
@@ -364,7 +370,7 @@ export class Messenger {
     }
     if (!inputs.length) {
       messageId = id('msg');
-      thread.messages.push({ id: messageId, role: 'user', text: basic.text, attachments: basic.attachments.map(a => ({ ...a, id: id('att'), size: Buffer.byteLength(a.text) })), createdAt: now() });
+      thread.messages.push({ id: messageId, role: 'user', text: basic.text, attachments: basic.attachments.map(a => ({ ...a, id: id('att'), size: a.media?.size ?? Buffer.byteLength(a.text) })), createdAt: now() });
     }
     const message = thread.messages.find(m => m.id === messageId);
     Object.assign(message, { contactId: actorId, recipientIds: [...thread.memberIds], replyTo: reply?.id || null, ...(publication ? { groupShareId: publication.id } : {}), ...(skippedContacts.length ? { skippedContacts } : {}), deliveryState: publication ? 'saved' : thread.memberIds.some(x => x !== SELF && this.store.require('contact', x).kind === 'human') ? 'local_only' : 'saved' });
