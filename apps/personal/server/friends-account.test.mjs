@@ -61,6 +61,88 @@ async function login(client, outbox, email, name = '新账号') {
   return state;
 }
 
+test('desktop distinguishes an expired local session from signing out', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  assert.equal((await client.state()).sessionExpired, undefined);
+  await login(client, f.outbox, 'expiring@example.test');
+  f.advance(366 * 24 * 60 * 60 * 1000);
+  const expired = await client.state();
+  assert.equal(expired.auth.signedIn, false);
+  assert.equal(expired.profile, null);
+  assert.equal(expired.sessionExpired, true);
+  assert.equal((await client.state()).sessionExpired, true);
+  await login(client, f.outbox, 'expiring@example.test');
+  assert.equal((await client.state()).sessionExpired, undefined);
+  await client.act({ action: 'auth-logout' });
+  assert.equal((await client.state()).sessionExpired, undefined);
+});
+
+test('a desktop state read from an earlier session cannot restore its identity after logout', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  await login(client, f.outbox, 'outdated-state@example.test');
+  const headerReceived = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  client.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.method === 'GET') {
+      headerReceived.resolve();
+      await release.promise;
+    }
+    return response;
+  };
+  const pending = assert.rejects(client.state(), { code: 'friend_login_changed' });
+  await headerReceived.promise;
+  try { await client.act({ action: 'auth-logout' }); }
+  finally { release.resolve(); }
+  await pending;
+});
+
+test('a late account-bound invitation result is discarded after signing into another account', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  const previous = await login(client, f.outbox, 'previous-invite@example.test');
+  const received = Promise.withResolvers();
+  const deliver = Promise.withResolvers();
+  client.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body && JSON.parse(options.body).action === 'invite') {
+      received.resolve();
+      await deliver.promise;
+    }
+    return response;
+  };
+  const pending = assert.rejects(client.actForProfile({ action: 'invite', clientId: randomUUID() }, previous.profile.code),
+    { code: 'friend_login_changed' });
+  await received.promise;
+  try {
+    await client.act({ action: 'auth-logout' });
+    await login(client, f.outbox, 'new-invite@example.test');
+  } finally { deliver.resolve(); }
+  await pending;
+  assert.equal((await client.state()).invitation, null);
+});
+
+test('a confirmed display name updates the same account and its existing invitations', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  const signedIn = await login(client, f.outbox, 'profile-name@example.test', '旧昵称');
+  assert.equal(signedIn.profileNameEditing, true);
+  const code = signedIn.profile.code;
+  const { link } = await client.act({ action: 'invite', clientId: randomUUID() });
+  const token = new URLSearchParams(new URL(link.url).hash.slice(1)).get('invite');
+  const update = { action: 'profile-update', actorCode: code, name: '  新昵称  ', bio: '介绍', presence: 'hidden', agents: [] };
+  await assert.rejects(client.act({ ...update, actorCode: 'AR-0000-1111-2222' }), { code: 'friend_state_changed' });
+  await assert.rejects(client.act({ ...update, name: ' ' }), { code: 'invalid_input' });
+  const { socialProfile } = await client.act(update);
+  assert.deepEqual(socialProfile.person, { code, name: '新昵称' });
+  assert.deepEqual((await client.state()).profile, socialProfile.person);
+  const visitor = await f.raw('preview', { token });
+  assert.deepEqual(visitor.body.socialProfile.person, socialProfile.person);
+  assert.equal(visitor.body.profileNameEditing, undefined);
+});
+
 test('mutual follows open private messages without granting friendship permissions', async t => {
   const f = await fixture(t);
   const alice = f.desktop().client(), bob = f.desktop().client();

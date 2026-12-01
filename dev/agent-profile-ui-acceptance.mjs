@@ -9,10 +9,14 @@ import http from 'node:http';
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium } = createRequire(requireDesktop.resolve('@playwright/test'))('playwright');
 const { expect } = requireDesktop('@playwright/test');
-const staticDir = resolve('apps/personal/dist');
+const staticDir = resolve(process.env.AGENTSTUDIO_AGENT_PROFILE_DIST_DIR || 'apps/personal/dist');
 const output = resolve(process.env.AGENTSTUDIO_AGENT_PROFILE_EVIDENCE_DIR || 'output/playwright/agent-profile-ui');
 await mkdir(output, { recursive: true });
 const checks = [], errors = [], mutations = [];
+let friendsSession = 'signed-in';
+let friendIdentity = { code: 'AR-1111-2222-3333', name: '测试账号' };
+let onboardingComplete = true;
+let publishedInvite = null;
 const check = name => { checks.push(name); console.log(`PASS ${name}`); };
 const now = new Date().toISOString();
 const profile = { agentId: 'codex', defaults: { provider: 'synthetic', model: 'synthetic-model', thinking: 'medium' }, models: [], providers: ['synthetic'], thinkingLevels: ['low', 'medium', 'high'], modelThinkingLevels: {}, source: '合成配置', version: '1', description: '' };
@@ -48,14 +52,36 @@ try {
     const body = request.postDataJSON();
     const fulfill = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
     if (request.method() === 'POST') mutations.push({ path, body });
-    if (path === '/bootstrap') return fulfill({ threads: Object.values(threads), connections: [], memories: [], settings: { defaultMode: 'local', codexAvailable: true } });
+    if (path === '/bootstrap') return fulfill({ threads: Object.values(threads), connections: [], memories: [], settings: { defaultMode: 'local', codexAvailable: true },
+      workspace: { displayName: '你', onboardingCompleted: onboardingComplete } });
+    if (path === '/workspace/onboarding' && body?.action === 'complete') {
+      onboardingComplete = true;
+      return fulfill({});
+    }
     if (path === '/contacts') return fulfill({ contacts });
+    if (path === '/contact-labels' && request.method() === 'GET') return fulfill({ revision: 0, labels: [], assignments: {} });
     if (path === '/approvals') return fulfill({ approvals: ['researcher', 'remote'].map(id => ({
       id: `decision_${id}`, title: `测试审批 ${id}`, state: 'pending', preview: '{}',
       choices: [{ key: 'approve', label: '确认' }], threadId: 'thr_group', threadTitle: '合成讨论室',
       contact: contacts.find(person => person.id === id),
     })) });
     if (path === '/friends') {
+      if (body?.action === 'auth-start') return fulfill({ challengeId: 'synthetic-challenge' });
+      if (body?.action === 'auth-verify') {
+        assert.equal(body.code, '728014');
+        friendsSession = 'signed-in';
+      }
+      if (body?.action === 'invite') {
+        assert.equal(body.expectedProfileCode, 'AR-1111-2222-3333');
+        publishedInvite = { id: body.clientId, url: 'https://friends.example.test/friends#invite=example', expiresAt: now };
+        return fulfill({ link: publishedInvite });
+      }
+      if (body?.action === 'revoke') {
+        assert.equal(body.expectedProfileCode, 'AR-1111-2222-3333');
+        assert.equal(body.inviteId, publishedInvite?.id);
+        publishedInvite = null;
+        return fulfill({});
+      }
       if (body?.action === 'set-local-profile-agent') {
         assert.equal(body.profileCode, 'AR-1111-2222-3333');
         if (body.visible) localProfileAgents.set(body.contactId, { id: body.contactId, name: contacts.find(contact => contact.id === body.contactId).name });
@@ -67,8 +93,15 @@ try {
         otherProfileAgents = otherProfileAgents.filter(agent => agent.id !== body.agentId);
         return fulfill({ localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
       }
-      return fulfill({ enabled: true, profile: { code: 'AR-1111-2222-3333', name: '测试账号' }, relationships: [],
-        invitation: null, auth: { required: true, available: true, signedIn: true }, localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
+      if (friendsSession === 'expired') return fulfill({ enabled: true, profile: null, relationships: [], invitation: null, sessionExpired: true,
+        auth: { required: true, available: true, signedIn: false } });
+      if (friendsSession === 'offline') return fulfill({ error: { code: 'friends_unreachable', message: '好友服务暂时无法连接' } }, 503);
+      return fulfill({ enabled: true, profile: friendIdentity, relationships: [],
+        invitation: publishedInvite && { ...publishedInvite, claims: 0 }, auth: { required: true, available: true, signedIn: true },
+        profileNameEditing: true,
+        socialProfile: { person: friendIdentity, bio: '示例简介', agents: [{ id: 'featured', name: '读书助手', description: '整理笔记', sample: '按主题整理' }],
+          counts: { following: 0, followers: 0 }, following: false, followsYou: false, canMessage: false, presencePreference: 'hidden' },
+        localProfileAgents: [...localProfileAgents.values()], otherProfileAgents });
     }
     if (path === '/library/artifacts' && request.method() === 'GET') return fulfill({ artifacts: [] });
     if (path.startsWith('/threads/')) return fulfill(threads[path.split('/')[2]]);
@@ -266,14 +299,51 @@ try {
   await page.getByTestId('im-profile').click();
   await expect(page.getByTestId('im-me')).toBeVisible();
   assert.ok(await page.getByTestId('im-me').evaluate(node => node.scrollWidth <= node.clientWidth));
-  await expect(page.getByTestId('friends-account-signed-in')).toContainText('测试账号');
+  await expect(page.getByTestId('friends-account-signed-in')).toContainText('已登录');
+  await expect(page.getByTestId('im-me-identity')).toContainText('测试账号');
   const friendCode = page.getByTestId('friends-my-code');
   await expect(friendCode).toHaveValue('AR-1111-2222-3333');
   await friendCode.click();
   await expect(page.getByTestId('friends-notice')).toContainText('已复制');
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'AR-1111-2222-3333');
+  await page.getByTestId('im-me-preview-open').click();
+  await expect(page.getByTestId('im-me-preview')).toContainText('读书助手');
+  await expect(page.getByTestId('im-me-preview')).not.toContainText(otherProfileAgents[0].name);
+  await page.getByTestId('im-me-preview-friend').click();
+  await expect(page.getByTestId('im-me-preview')).toContainText(otherProfileAgents[0].name);
+  await page.getByTestId('im-me-home').click();
+  await page.getByTestId('im-me-share').click();
+  await page.getByTestId('friends-create-invite').click();
+  await expect(page.getByTestId('friends-invite-url')).toHaveValue(publishedInvite.url);
+  await page.getByTestId('friends-revoke-invite').click();
+  await expect(page.getByTestId('friends-invite-url')).toHaveCount(0);
+  await page.getByTestId('im-me-home').click();
+  await page.getByTestId('im-me-add-friend').click();
+  await expect(page.getByTestId('friends-search')).toBeFocused();
+  await page.getByTestId('personal-modal-close').last().click();
+  check('Me previews separate visitor and friend audiences, manages an invite, and focuses Add Friend');
+
+  friendsSession = 'expired';
+  await page.getByTestId('im-profile').click();
+  await expect(page.getByTestId('im-me-account')).toHaveAttribute('data-status', 'expired');
+  await page.getByTestId('im-me-add-friend').click();
+  await expect(page.getByTestId('friends-account-email')).toBeFocused();
+  await page.getByTestId('friends-account-email').fill('example@example.test');
+  await page.getByTestId('friends-account-start').click();
+  await page.getByTestId('friends-account-code').fill('728014');
+  await page.getByTestId('friends-account-verify').click();
+  await expect(page.getByTestId('friends-search')).toBeFocused();
+  await page.getByTestId('personal-modal-close').last().click();
+  friendsSession = 'offline';
+  await page.getByTestId('im-profile').click();
+  await expect(page.getByTestId('im-me-account')).toHaveAttribute('data-status', 'offline');
+  await expect(page.getByTestId('im-me-share')).toHaveCount(0);
+  friendsSession = 'signed-in';
+  await page.getByTestId('im-me-account-retry').click();
+  await expect(page.getByTestId('im-me-account')).toHaveAttribute('data-status', 'signed-in');
+  check('Expired login resumes Add Friend and an outage stays recoverable without hiding local Agents');
   const missingModel = page.getByTestId('im-me-agent-missing_model');
-  await expect(missingModel).toContainText('无法确认本机默认模型');
+  await expect(missingModel).toContainText('待配置');
   await expect(missingModel.getByTestId('im-presence-dot')).toHaveCount(0);
   await expect(page.getByTestId('im-me-agent-discovered_only')).toBeVisible();
   await expect(page.getByTestId('im-me-agent-not_installed')).toHaveCount(0);
@@ -297,6 +367,27 @@ try {
   await page.getByTestId('im-approval-clear-agent').click();
   await expect(page.getByTestId('im-approval-decision_remote')).toBeVisible();
   check('Me shows the signed-in identity and opens approvals for the chosen Agent only');
+
+  await page.getByTestId('im-profile').click();
+  await page.getByTestId('friends-profile-edit').click();
+  await page.getByTestId('friends-profile-name').fill('旧账号未保存草稿');
+  friendIdentity = { code: 'AR-AAAA-BBBB-CCCC', name: '切换后的账号' };
+  await expect(page.getByTestId('im-me-identity')).toContainText(friendIdentity.name, { timeout: 9000 });
+  await page.getByTestId('friends-profile-edit').click();
+  await expect(page.getByTestId('friends-profile-name')).toHaveValue(friendIdentity.name);
+  check('Switching accounts discards the previous account’s unsaved profile editor state');
+
+  onboardingComplete = false;
+  friendsSession = 'expired';
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await expect(page.getByTestId('workspace-welcome-account')).toHaveAttribute('data-status', 'expired');
+  await expect(page.getByTestId('workspace-welcome-sign-in')).toBeEnabled();
+  await page.getByTestId('im-welcome-start').click();
+  await expect(page.getByTestId('workspace-welcome')).toHaveCount(0);
+  await expect(page.getByTestId('im-profile')).toBeVisible();
+  assert.equal(mutations.filter(({ body }) => body?.action === 'auth-start').length, 1);
+  check('First-run account setup offers sign-in and leaves the workspace open when skipped');
 
   assert.deepEqual(errors, []);
   await writeFile(join(output, 'result.json'), JSON.stringify({ checks, errors, synthetic: true }, null, 2));

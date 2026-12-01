@@ -625,6 +625,10 @@
 .workspace-welcome label { display: grid; gap: 8px; font-size: 13px; }
 .workspace-welcome input { border: 1px solid var(--im-line); border-radius: 10px; padding: 12px; background: var(--im-paper); color: var(--im-ink); min-width: 0; width: 100%; }
 .workspace-welcome form > button { justify-content: center; width: 100%; }
+.workspace-welcome-account { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--im-line); border-radius: 10px; background: var(--im-hover); }
+.workspace-welcome-account strong { display: flex; align-items: center; gap: 7px; font-size: 13px; }
+.workspace-welcome-account p { margin: 0; color: var(--im-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.workspace-welcome-account .im-text-button { justify-self: start; }
 .workspace-welcome-options { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; margin: 20px 0 26px; }
 .workspace-welcome-options button { display: inline-flex; align-items: center; gap: 6px; color: var(--im-blue); font-size: 12px; }
 .workspace-welcome > small { display: block; max-width: 330px; margin: auto; color: var(--im-muted); line-height: 1.8; font-size: 11px; }

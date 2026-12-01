@@ -604,6 +604,10 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 桌面设置的 `personal-tab-account`、「我」和好友面板共用启动时预取的 AgentRoom 账号状态。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
 
+首次引导的 `workspace-welcome-account` 显示账号状态，`workspace-welcome-sign-in` 打开邮箱验证码登录。用户可直接进入本机工作区。「我」的 `im-me-account` 通过 `data-status` 区分检查中、已登录、未登录、会话失效、好友服务不可用、暂时无法发送验证码和未配置。用 `im-me-sign-in` 登录，`im-me-account-retry` 重试服务，`im-me-account-settings` 管理当前账号，`im-me-confirm-sign-out` 确认退出这台设备。
+
+自己的昵称和简介显示在 `im-me-identity`。名片入口使用 `im-me-share`、`im-me-add-friend` 和 `im-me-preview-open`。预览使用 `im-me-preview`、`im-me-preview-visitor`、`im-me-preview-friend`，`im-me-home` 返回。编辑名片时，支持改名的好友服务显示 `friends-profile-name`。从「我」打开加好友会聚焦原有 `friends-search`，需要登录时会在登录后回到搜索。加密账号详情用 `im-me-matrix-settings` 打开。
+
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
 已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。启用的名称通过现有加密好友通道显示给已互加且身份已核验的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片消息独立于可调用 Agent 目录，关闭开关会同步新的名称列表。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏，避免保留已无法从该设备撤回的展示。

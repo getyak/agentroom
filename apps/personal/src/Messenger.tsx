@@ -142,8 +142,9 @@ function Messenger() {
   const [artifactId, setArtifactId] = useState<string | null>(() => new URL(location.href).searchParams.get("artifact"));
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [collaborationApprovals, setCollaborationApprovals] = useState<CollaborationApprovals[]>([]);
-  const { state: accountState, refresh: refreshFriends } = useFriendsAccount();
+  const { state: accountState, error: friendsError, refresh: refreshFriends } = useFriendsAccount();
   const friendsState = accountState ?? undefined;
+  const friendsOffline = Boolean(friendsError);
   const [selected, setSelected] = useState<string | null>(selectedId);
   const currentId = useRef(selected); currentId.current = selected;
   const [thread, setThread] = useState<Thread | null>(null);
@@ -157,7 +158,7 @@ function Messenger() {
   const [approvalId, setApprovalId] = useState<string | null>(null);
   const [mobileDetail, setMobileDetail] = useState(() => Boolean(selectedId() || new URL(location.href).searchParams.get("artifact")));
   const [listHidden, setListHidden] = useState(() => read<unknown>("listHidden", false) === true);
-  const [preferences, setPreferences] = useState(false), [newChat, setNewChat] = useState(false);
+  const [preferences, setPreferences] = useState<boolean | "account">(false), [newChat, setNewChat] = useState(false);
   const managedMatrixProfile = matrix.enabled && friendsState?.managedMatrix && friendsState.auth?.signedIn
     ? friendsState.profile?.code : undefined;
   const managedMatrix = useManagedMatrix(matrix.act, managedMatrixProfile, matrix.snapshot?.state === "signed-out");
@@ -176,7 +177,7 @@ function Messenger() {
   const [localPicker, setLocalPicker] = useState<AgentPickerTab | null>(null);
   const [contactEditorKind, setContactEditorKind] = useState<"agent" | "human">("agent");
   const [contactEditor, setContactEditor] = useState<Contact | "new" | null>(null);
-  const [friendsOpen, setFriendsOpen] = useState(false);
+  const [friendsOpen, setFriendsOpen] = useState<boolean | "add">(false);
   const [friendsChat, setFriendsChat] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendsContact, setFriendsContact] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
@@ -195,7 +196,7 @@ function Messenger() {
     setShareAgentId(undefined);
     setFriendsOpen(true);
   }), [desktop]);
-  const [meOpen, setMeOpen] = useState(false);
+  const [meOpen, setMeOpen] = useState<boolean | "login">(false);
   const [approvalNotice, setApprovalNotice] = useState("");
   const [approvalAgentId, setApprovalAgentId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
@@ -1034,19 +1035,21 @@ function Messenger() {
           {directContact?.kind === "human" && <p className="im-composer-hint">仅本机保存 · 尚无网络投递</p>}
           </>
         </div>
-      </> : screen === "library" ? <LibraryWelcome hasArtifacts={library.length > 0} toolbar={focusControl} onCreate={() => setGroupEditor("new")} /> : <div className="im-welcome"><div className="im-welcome-toolbar">{focusControl}</div>{screen === "chats" && data?.workspace?.onboardingCompleted === false ? <WorkspaceWelcome data={data} contacts={addressBook} onStartContact={async contact => { await refresh(); await startChat(contact); }} onContinue={async next => { await refresh(); if (next === "local") setLocalPicker("local"); else if (next === "agents") setOnboardingOpen(true); else if (next === "connect") setPreferences(true); else setNewChat(true); }} /> : <><div className="im-welcome-symbol">{screen === "approvals" ? <ShieldCheck size={37} strokeWidth={1.3} /> : screen === "contacts" ? <Users size={37} strokeWidth={1.3} /> : <MessageCircle size={39} strokeWidth={1.3} />}</div><h2>{screen === "approvals" ? "需要你的时候，都在这里。" : screen === "contacts" ? "认识你的下一位伙伴。" : "好想法，从一句话开始。"}</h2><p>{screen === "approvals" ? "好友申请、群聊邀请、Agent 使用授权和需要你确认的操作会出现在这里。" : screen === "contacts" ? "把本机已有的助手加进来，随时开始一段对话。" : "和你的 Agent 私聊，或让几个伙伴在群里一起想。每段对话，都能接着聊。"}</p>
+      </> : screen === "library" ? <LibraryWelcome hasArtifacts={library.length > 0} toolbar={focusControl} onCreate={() => setGroupEditor("new")} /> : <div className="im-welcome"><div className="im-welcome-toolbar">{focusControl}</div>{screen === "chats" && data?.workspace?.onboardingCompleted === false ? <WorkspaceWelcome data={data} contacts={addressBook} friends={friendsState} friendsOffline={friendsOffline} onStartContact={async contact => { await refresh(); await startChat(contact); }} onContinue={async next => { await refresh(); if (next === "local") setLocalPicker("local"); else if (next === "agents") setOnboardingOpen(true); else if (next === "connect") setPreferences(true); else if (next === "account") setMeOpen("login"); else if (next === "chat") setNewChat(true); }} /> : <><div className="im-welcome-symbol">{screen === "approvals" ? <ShieldCheck size={37} strokeWidth={1.3} /> : screen === "contacts" ? <Users size={37} strokeWidth={1.3} /> : <MessageCircle size={39} strokeWidth={1.3} />}</div><h2>{screen === "approvals" ? "需要你的时候，都在这里。" : screen === "contacts" ? "认识你的下一位伙伴。" : "好想法，从一句话开始。"}</h2><p>{screen === "approvals" ? "好友申请、群聊邀请、Agent 使用授权和需要你确认的操作会出现在这里。" : screen === "contacts" ? "把本机已有的助手加进来，随时开始一段对话。" : "和你的 Agent 私聊，或让几个伙伴在群里一起想。每段对话，都能接着聊。"}</p>
         {screen !== "approvals" && <><button className="im-primary" data-testid="im-welcome-start" onClick={() => screen === "contacts" ? setLocalPicker("local") : setNewChat(true)}><Plus size={17} />{screen === "contacts" ? "添加联系人" : "发起聊天"}</button>{quickAgents.length > 0 && <div className="im-ready-contacts"><span>从你的助手开始</span>{quickAgents.map(c => <button key={c.id} data-testid={`im-quick-${c.id}`} onClick={() => void startChat(c)} disabled={busy === c.id}><Avatar contact={c} size="small" /><span>{c.name}</span><ChevronRight size={14} /></button>)}</div>}</>}</>}
       </div>}
     </main>
     {newChat && <Modal title="发起聊天" className="im-dialog" onClose={() => setNewChat(false)}><div className="im-new-chat"><button className="im-new-action" data-testid="im-new-notes" onClick={startNotes}><span className="im-action-symbol"><FileText size={22} /></span><span>整理资料<small>继续原草稿，或在本机保存一份新资料</small></span><ChevronRight size={17} /></button><button className="im-new-action" data-testid="im-new-group" onClick={() => { setNewChat(false); setGroupEditor("new"); }}><span className="im-action-symbol"><Users size={22} /></span><span>新建群聊<small>和多位联系人一起聊</small></span><ChevronRight size={17} /></button><button className="im-new-action" data-testid="im-new-contact" onClick={() => { setNewChat(false); setLocalPicker("local"); }}><span className="im-action-symbol"><Plus size={22} /></span><span>添加联系人<small>从本机已有助手开始</small></span><ChevronRight size={17} /></button><button className="im-new-action" data-testid="im-new-onboarding" onClick={() => { setNewChat(false); setOnboardingOpen(true); }}><span className="im-action-symbol"><Bot size={22} /></span><span>让助手建议角色<small>先测试，再结合当前工作区准备建议</small></span><ChevronRight size={17} /></button><h3>选择联系人</h3><StartChatContacts contacts={addressBook} busy={busy} onStart={startChat} /><button className="im-text-button" onClick={() => { setNewChat(false); setPreferences(true); }}>连接更多助手<ChevronRight size={16} /></button></div></Modal>}
-    {meOpen && ownerContact && <MyProfile owner={ownerContact} pending={pendingCount}
-      matrix={matrix.snapshot?.account ? { account: matrix.snapshot.account.mxid, ready: matrix.snapshot.state === "ready",
+    {meOpen && ownerContact && <MyProfile owner={ownerContact} pending={pendingCount} startSignIn={meOpen === "login"}
+      matrix={matrix.snapshot?.account ? { account: matrix.snapshot.account.mxid, ready: matrix.snapshot.state === "ready", identityReady: matrix.snapshot.account.identityReady,
         agents: matrix.profileAgents, act: matrix.act } : undefined}
       matrixPending={matrix.enabled && (!matrix.snapshot || matrix.snapshot.state === "offline" && !matrix.snapshot.account)}
       agents={directoryContacts(contacts).filter(agent => agent.kind === "agent" && !agent.systemRole &&
         (agent.added !== false || agent.availability !== "not_installed"))}
       onClose={() => setMeOpen(false)} onOpenAgent={setProfileId}
       onAddAgent={() => { setMeOpen(false); setLocalPicker("local"); }}
+      onAddFriend={() => { cancelNotificationRouting(); setMeOpen(false); setFriendsOpen("add"); }}
+      onAccountSettings={() => { setMeOpen(false); setPreferences("account"); }}
       onApprovals={() => { setMeOpen(false); switchScreen("approvals"); }} />}
     {localPicker && <Modal title={preferences ? "添加 Agent" : "添加联系人"} className="im-dialog im-contact-picker-dialog" onClose={() => setLocalPicker(null)}>
       <LocalAgentPicker initialTab={localPicker}
@@ -1061,7 +1064,7 @@ function Messenger() {
     </Modal>}
     {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
       onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
-      <Friends key={shareAgentId ?? "friends-panel"} ownerName={data?.workspace?.displayName || ""}
+      <Friends key={shareAgentId ?? "friends-panel"} focusAddFriend={friendsOpen === "add" && !friendShare && !shareAgentId && !friendsChat && !friendsContact} ownerName={data?.workspace?.displayName || ""}
         sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId} initialChat={friendShare || shareAgentId ? undefined : friendsChat}
         initialProfile={friendShare || shareAgentId ? undefined : friendsContact}
         matrix={!friendShare && !shareAgentId && (matrixAccount || managedMatrixProfile) ? {
@@ -1111,7 +1114,7 @@ function Messenger() {
     {playOpen && thread?.kind === "group" && <GroupCollaboration key={thread.id} contacts={contacts} owner={data?.workspace?.displayName || contacts.find(c => c.id === 'self')?.name || '小熊'} thread={thread}
       inviteFriend={groupEditor !== "new" && groupEditor?.id === thread.id ? groupInviteFriend : undefined}
       onSendInvite={sendGroupFriendInvite} onChanged={refresh} onClose={() => { setPlayOpen(false); setGroupInviteFriend(undefined); }} />}
-    {preferences && data && <Preferences data={data} runs={screen === "chats" && thread?.id === selected ? thread.runs : undefined} onRefresh={refresh} onOpenAgentPicker={setLocalPicker}
+    {preferences && data && <Preferences initialTab={preferences === "account" ? "account" : undefined} data={data} runs={screen === "chats" && thread?.id === selected ? thread.runs : undefined} onRefresh={refresh} onOpenAgentPicker={setLocalPicker}
       notificationSettings={notificationPrefs && <NotificationSettings preferences={notificationPrefs} change={changeNotificationSettings} />}
       matrixSettings={matrix.enabled && <MatrixConnectionSettings snapshot={matrix.snapshot} act={command => {
         if (command.action === "logout") managedMatrix.pauseAutoConnect();

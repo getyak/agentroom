@@ -435,7 +435,8 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                ['send', 'request', 'invite', 'lookup-email', 'set-email-discovery'].includes(body.action)))) invalid('无效的好友账号请求');
+                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery']
+                  .includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);

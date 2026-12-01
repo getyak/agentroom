@@ -39,6 +39,44 @@ test('a local workspace without Friends starts with an empty visitor inbox', asy
   assert.deepEqual(await response.json(), { requests: [] });
 });
 
+test('stale profile-screen actions cannot share, add a friend or sign out under a different desktop account', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'friends-profile-actions-'));
+  const outbox = new Map();
+  const friends = await openFriendsService({ dataDir: join(root, 'friends'), sendCode: async (email, code) => { outbox.set(email, code); } });
+  const app = await createPersonalServer({ dataDir: join(root, 'workspace'), friendsOrigin: friends.origin, port: 0 });
+  t.after(async () => { await app.close(); await friends.close(); await rm(root, { recursive: true, force: true }); });
+  await app.listen();
+  const endpoint = `http://127.0.0.1:${app.address().port}/api/friends`;
+  const call = async input => {
+    const response = await fetch(endpoint, input && { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+    return { status: response.status, body: await response.json() };
+  };
+  const login = async email => {
+    const started = await call({ action: 'auth-start', email });
+    assert.equal(started.status, 200);
+    const result = await call({ action: 'auth-verify', challengeId: started.body.challengeId, code: outbox.get(email) });
+    assert.equal(result.status, 200);
+    return result.body.profile.code;
+  };
+  const previous = await login('earlier-profile@example.test');
+  assert.equal((await call({ action: 'auth-logout', expectedProfileCode: previous })).status, 200);
+  const current = await login('current-profile@example.test');
+  for (const action of [
+    { action: 'invite', clientId: randomUUID() },
+    { action: 'request', code: previous, version: 0 },
+    { action: 'auth-logout' },
+  ]) {
+    const result = await call({ ...action, expectedProfileCode: previous });
+    assert.equal(result.status, 409);
+    assert.equal(result.body.error.code, 'friend_login_changed');
+  }
+  const fresh = (await call()).body;
+  assert.equal(fresh.profile.code, current);
+  assert.equal(fresh.invitation, null);
+  assert.deepEqual(fresh.relationships, []);
+  assert.equal((await call({ action: 'invite', clientId: randomUUID(), expectedProfileCode: current })).status, 200);
+});
+
 async function makeFriends(first, second) {
   const { value: { relationship } } = await first.call('request', { code: second.code, version: 0 });
   assert.equal((await second.call('respond', { code: first.code, version: relationship.version, decision: 'accept' })).status, 200);

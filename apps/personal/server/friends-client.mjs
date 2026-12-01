@@ -22,6 +22,7 @@ export class FriendsClient {
     this.store = store;
     this.fetch = fetchRequest;
     this.onSessionChanged = onSessionChanged;
+    this.sessionExpired = false;
     try { this.origin = origin ? friendsOrigin(origin) : null; } catch { this.origin = null; }
     this.endpoint = this.origin && `${this.origin}/api/friends`;
   }
@@ -57,7 +58,7 @@ export class FriendsClient {
       await response.body?.cancel().catch(() => {});
       if (!sameSession()) throw loginChanged();
       if (response.status === 401) {
-        this.setSession(null);
+        this.setSession(null, undefined, undefined, true);
         throw loginRequired();
       }
       throw managedMatrixError(response.status);
@@ -88,7 +89,7 @@ export class FriendsClient {
     return account ? this.store.vault.authorization(account) : {};
   }
 
-  setSession(token, profileCode, legacyLinked) {
+  setSession(token, profileCode, legacyLinked, expired = false) {
     const previous = this.session;
     if (token) {
       const legacy = legacyLinked && this.store.get('friends_identity', this.legacyID);
@@ -100,6 +101,7 @@ export class FriendsClient {
       this.store.delete('friends_identity', this.sessionID);
     }
     if (previous?.credentialRef) this.store.vault.remove(previous.credentialRef);
+    this.sessionExpired = expired;
     if (previous || token) this.onSessionChanged?.();
   }
 
@@ -138,23 +140,29 @@ export class FriendsClient {
     }
     if (input?.action === 'auth-logout') this.setSession(null);
     if (!input && sessionRef && this.session?.credentialRef === sessionRef && result.enabled === true &&
-      result.auth?.required === true && result.auth.signedIn === false && result.profile === null && Array.isArray(result.relationships)) this.setSession(null);
+      result.auth?.required === true && result.auth.signedIn === false && result.profile === null && Array.isArray(result.relationships)) {
+      this.setSession(null, undefined, undefined, true);
+    }
     return this.store.vault.redact(result);
   }
 
   async state() {
     if (!this.origin) return { enabled: false, profile: null, relationships: [], invitation: null };
-    return { ...await this.call(), origin: this.origin };
+    const state = await this.call();
+    return { ...state, origin: this.origin, ...(this.sessionExpired && !state.auth?.signedIn && { sessionExpired: true }) };
   }
 
   async actForProfile(input, expectedProfileCode) {
     const sessionRef = this.session?.credentialRef;
     const { profile } = await this.state();
     if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) throw loginChanged();
+    let expectedSessionRef = sessionRef;
     try {
-      return await this.act(input);
+      const result = await this.act(input);
+      if (input.action === 'auth-logout') expectedSessionRef = undefined;
+      return result;
     } finally {
-      if (this.session?.credentialRef !== sessionRef) throw loginChanged();
+      if (this.session?.credentialRef !== expectedSessionRef) throw loginChanged();
     }
   }
 

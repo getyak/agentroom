@@ -10,12 +10,15 @@ import type { MatrixAction } from "./MatrixConversations";
 import type { Contact } from "./types";
 import "./my-profile.css";
 
-export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClose, onOpenAgent, onAddAgent, onApprovals }: {
+export function MyProfile({ owner, agents, pending, matrix, matrixPending, startSignIn, onClose, onOpenAgent, onAddAgent, onAddFriend, onAccountSettings, onApprovals }: {
   owner: Contact;
   agents: Contact[];
   pending: number;
-  matrix?: { account: string; ready: boolean; agents?: { id: string; name: string }[]; act: MatrixAction };
+  matrix?: { account: string; ready: boolean; identityReady?: boolean; agents?: { id: string; name: string }[]; act: MatrixAction };
   matrixPending?: boolean;
+  startSignIn?: boolean;
+  onAddFriend: () => void;
+  onAccountSettings: () => void;
   onClose: () => void;
   onOpenAgent: (id: string) => void;
   onAddAgent: () => void;
@@ -46,9 +49,15 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
             <h3 id="im-my-agent-heading">我的 Agent</h3>
             <button className="im-text-button" type="button" data-testid="im-me-add-agent" onClick={onAddAgent}><Plus size={16} />添加 Agent</button>
           </div>
+          {matrix && <div className="im-my-agent-source">
+            <span>{matrixProfile ? "加密好友" : "AgentRoom 好友"}</span>
+            <button type="button" className="im-text-button" data-testid="im-me-switch-profile-source" onClick={() => setShowAgentRoom(current => !current)}>
+              {matrixProfile ? "管理 AgentRoom 好友名片" : "返回加密好友名片"}
+            </button>
+          </div>}
           {agents.length || otherAgents?.length ? <>
-            <p className="im-my-visibility-label">{matrixProfile ? "已核验的好友可以看到开启展示的 Agent。好友提出对话申请后，由你审批。" :
-              matrixPending ? "正在读取 Matrix 账号" : publishedAgents ? "展示给已互加的好友" : "登录 AgentRoom 后可设置好友可见性"}</p>
+            <p className="im-my-visibility-label">{matrixProfile ? "已核验的好友可见。首次对话申请由你审批。" :
+              publishedAgents ? "展示名称给已互加的好友。访客看到的代表 Agent 在「编辑名片」里选择。" : "登录 AgentRoom 后可设置好友可见性。"}</p>
             {orderedAgents.map(agent => {
               const published = publishedAgents?.find(item => item.id === agent.id);
               const canShow = !matrixProfile || (agent.added !== false && agent.federatedVisibility !== "private" && !agent.externalGuest && !agent.groupLegacy);
@@ -62,8 +71,8 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
                   <span><strong>{name}</strong><small title={agent.configurationError}>{matrixProfile && !canShow ? (agent.federatedVisibility === "private" ? "私密 Agent" : "添加后可展示") : status}</small>
                   {published && published.name !== agent.name && <small>名片显示为 {published.name}</small>}</span>
                 </button>
-                {matrixProfile && canShow && publishedAgents && <span className="im-my-visibility-state">
-                  {published ? "已展示" : "未展示"}
+                {canShow && publishedAgents && <span className="im-my-visibility-state">
+                  {published ? "名称已展示" : "未展示"}
                 </span>}
                 <button className="im-my-visibility" type="button" role="switch" aria-checked={Boolean(published)}
                   aria-label={`向${matrixProfile ? " Matrix" : ""}好友展示 ${name}`} disabled={!publishedAgents || busy || !canShow}
@@ -84,29 +93,20 @@ export function MyProfile({ owner, agents, pending, matrix, matrixPending, onClo
   );
   return <Modal title="我" className="im-dialog im-my-dialog" onClose={onClose}>
     <div className="im-my-content" data-testid="im-me">
-      <section aria-label="个人资料">
-        <div className="im-my-owner">
-          <Avatar contact={owner} size="large" />
-          <div><h3>{owner.name}</h3><small>个人主页</small></div>
-        </div>
-      </section>
-      {matrix ? <>
-        <div className="friends-panel" data-testid="im-me-matrix-account">
-          <section className="friends-card">
-            <ShareField label="Matrix 账号" value={matrix.account} testId="im-me-matrix-id" onCopied={setNotice} copyOnClick />
-            {notice && <small role="status">{notice}</small>}
-            {!matrix.agents && matrixProfile && <small role="status">正在核对 Matrix 账号和设备。</small>}
-            <button type="button" className="friends-text" data-testid="im-me-switch-profile-source" onClick={() => setShowAgentRoom(current => !current)}>
-              {showAgentRoom ? "返回 Matrix 名片" : "管理 AgentRoom 好友名片"}
-            </button>
-          </section>
-        </div>
-        {matrixProfile
+      <Friends accountOnly shareProfile ownerName={owner.name === "你" ? "" : owner.name}
+        profileHome={{ owner, startSignIn, hasMatrix: Boolean(matrix), onAddFriend }}
+        renderAgentList={props => matrixProfile && matrix
           ? renderAgentList({ publishedAgents: matrix.agents, otherAgents: matrix.agents?.filter(card => !agents.some(agent => agent.id === card.id)),
             busy: !matrix.ready || matrixSaving, onToggle: (id, visible) => void toggleMatrix(id, visible), onHide: id => void toggleMatrix(id, false) })
-          : <Friends accountOnly shareProfile ownerName={owner.name === "你" ? "" : owner.name} renderAgentList={renderAgentList} />}
-      </> : matrixPending ? renderAgentList({ busy: true, onToggle: () => {}, onHide: () => {} }) :
-        <Friends accountOnly shareProfile ownerName={owner.name === "你" ? "" : owner.name} renderAgentList={renderAgentList} />}
+          : renderAgentList(props)} />
+      {(matrix || matrixPending) && <section className="im-my-crypto" data-testid="im-me-matrix-account">
+        <div className="im-my-account-heading">
+          <div><strong>加密聊天</strong><small role="status">{matrix?.ready ? matrix.identityReady === false ? "加密身份等待设置" : "已连接" : matrix ? "等待重新连接" : "正在读取连接状态"}</small></div>
+          <button type="button" className="im-text-button" onClick={onAccountSettings} data-testid="im-me-matrix-settings">账号与设备<ChevronRight size={15} /></button>
+        </div>
+        {matrix && <ShareField label="Matrix 账号" value={matrix.account} testId="im-me-matrix-id" onCopied={setNotice} copyOnClick />}
+        {notice && <small role="status">{notice}</small>}
+      </section>}
       <button className="im-my-row im-my-approvals" type="button" onClick={onApprovals} data-testid="im-me-approvals">
         <ShieldCheck size={19} aria-hidden="true" /><span><strong>审批记录</strong>{pending > 0 && <small>{pending} 项待处理</small>}</span><ChevronRight size={16} aria-hidden="true" />
       </button>

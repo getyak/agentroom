@@ -32,7 +32,7 @@ const actionFields = {
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
-  'profile-update': ['actorCode', 'bio', 'presence', 'agents'],
+  'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': ['actorCode'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
@@ -366,6 +366,7 @@ class FriendDirectory {
 
   updateSocialProfile(owner, input) {
     const bio = profileText(input.bio, 160);
+    const name = input.name === undefined ? undefined : validString(input.name, 64);
     if (!['hidden', 'online', 'busy'].includes(input.presence) || !Array.isArray(input.agents) || input.agents.length > 3) throw invalid();
     return this.transaction(() => {
       const available = new Set(this.profileAgents(owner).map(({ id }) => id));
@@ -379,6 +380,7 @@ class FriendDirectory {
       this.db.prepare(`INSERT INTO social_profiles VALUES (?,?,?,?,?) ON CONFLICT(owner) DO UPDATE
         SET bio=excluded.bio,presence=excluded.presence,seen_at=excluded.seen_at,agents=excluded.agents`)
         .run(owner, bio, input.presence, this.clock(), JSON.stringify(agents));
+      if (name !== undefined) this.db.prepare('UPDATE people SET name=? WHERE code=?').run(name, owner);
       const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
         FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
       this.bump(owner, ...peers.map(({ code }) => code));
@@ -727,6 +729,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
+          profileNameEditing: true,
         }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
