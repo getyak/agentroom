@@ -101,6 +101,83 @@ async function approvedRemote(f, url) {
   return { threadId: created.body.id, decision };
 }
 
+test('private contact labels reuse names, retain IDs through rename and restart, and support unassign and global delete', async t => {
+  const f = await fixture(t, { assistantManager: false, friendsOrigin: '', discoverLocalAgents: async () => ({ agents: [] }) });
+  const path = '/api/contact-labels';
+  const person = await f.api('/api/contacts', { kind: 'human', name: 'Label test person', handle: 'label-test-person', clientId: clientId() });
+  assert.equal(person.status, 201);
+  const contact = JSON.stringify(['contact', person.body.id]);
+  const matrix = JSON.stringify(['matrix', '@owner:example.test', '@peer:example.test']);
+  const matrixAgent = JSON.stringify(['matrix-agent', '@owner:example.test', '!room:example.test', 'b'.repeat(64)]);
+  const initial = await f.api(path);
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.body, { revision: 0, labels: [], assignments: {} });
+
+  const assigned = await f.api(path, { action: 'assign', target: contact, name: '　ＴｅＡｍ　' });
+  assert.equal(assigned.status, 200);
+  const labelId = assigned.body.labels[0].id;
+  assert.deepEqual(assigned.body, { revision: 1, labels: [{ id: labelId, name: 'TeAm' }], assignments: { [contact]: [labelId] } });
+  const repeated = await f.api(path, { action: 'assign', target: JSON.stringify(['contact', person.body.id], null, 2), name: 'team' });
+  assert.deepEqual(repeated.body, assigned.body);
+  const related = await Promise.all([matrix, matrixAgent].map(target => f.api(path, { action: 'assign', target, name: 'TEAM' })));
+  assert.deepEqual(related.map(reply => reply.status), [200, 200]);
+  assert.deepEqual(related.map(reply => reply.body.revision).sort(), [2, 3]);
+
+  const renamed = await f.api(path, { action: 'rename', labelId, name: '私有标签' });
+  const renamedState = { revision: 4, labels: [{ id: labelId, name: '私有标签' }], assignments: {
+    [contact]: [labelId], [matrix]: [labelId], [matrixAgent]: [labelId],
+  } };
+  assert.deepEqual(renamed.body, renamedState);
+  await f.restart();
+  assert.deepEqual((await f.api(path)).body, renamedState);
+  assert.deepEqual((await f.api(`/api/contacts/${person.body.id}`)).body, person.body);
+  assert.doesNotMatch(JSON.stringify((await f.api('/api/contacts')).body), /私有标签/);
+
+  const unassigned = await f.api(path, { action: 'unassign', target: contact, labelId });
+  assert.deepEqual(unassigned.body, { revision: 5, labels: renamedState.labels, assignments: { [matrix]: [labelId], [matrixAgent]: [labelId] } });
+  assert.deepEqual((await f.api(path, { action: 'unassign', target: contact, labelId })).body, unassigned.body);
+  assert.deepEqual((await f.api(path, { action: 'delete', labelId })).body, { revision: 6, labels: [], assignments: {} });
+  assert.match((await f.api('/api/health')).body.build.serverFiles['contact-labels.mjs'], /^[a-f0-9]{64}$/);
+});
+
+test('private contact labels validate inputs and keep assignments scoped to the account, service and workspace', async t => {
+  const f = await fixture(t, { assistantManager: false, friendsOrigin: '', discoverLocalAgents: async () => ({ agents: [] }) });
+  const other = await fixture(t, { assistantManager: false, friendsOrigin: '', discoverLocalAgents: async () => ({ agents: [] }) });
+  const path = '/api/contact-labels';
+  const personA = 'AR-0000-1111-2222';
+  const personB = 'AR-3333-4444-5555';
+  const personC = 'AR-6666-7777-8888';
+  const friendsA = JSON.stringify(['friends', 'https://friends.example.test', personA, personB]);
+  const friendsB = JSON.stringify(['friends', 'https://friends.example.test', personC, personB]);
+  const friendsC = JSON.stringify(['friends', 'https://other.example.test', personA, personB]);
+  const matrixA = JSON.stringify(['matrix', '@one:example.test', '@peer:example.test']);
+  const matrixB = JSON.stringify(['matrix', '@two:example.test', '@peer:example.test']);
+  const assign = (target, name) => f.api(path, { action: 'assign', target, name });
+  assert.equal((await assign(JSON.stringify(['contact', 'missing']), 'valid')).status, 404);
+  for (const target of ['["__proto__"]', '["matrix","@owner:example.test"]', '["matrix","bad","bad"]', '[1,2,3]', '{"id":"friend"}',
+    JSON.stringify(['friends', 'https://friends.example.test/api', personA, personB]), JSON.stringify(['matrix-agent', '@one:example.test', '!room:example.test', 'bad']),
+    JSON.stringify(['matrix', '@one:example.test', '@' + 'b'.repeat(300) + ':example.test'])]) {
+    assert.equal((await assign(target, 'valid')).status, 400);
+  }
+  for (const name of [' ', '😀'.repeat(25), 'bad\u0000name', 42]) assert.equal((await assign(friendsA, name)).status, 400);
+  assert.equal((await f.api(path, { action: 'assign', target: friendsA, name: 'valid', profile: 'another' })).status, 400);
+  assert.equal((await f.api(path, undefined, 'DELETE')).status, 404);
+  assert.equal((await f.api(path + '?profile=other')).status, 404);
+  assert.equal((await f.api(path, undefined, 'GET', { Origin: 'https://untrusted.example.test' })).status, 403);
+
+  const first = await assign(friendsA, 'Label');
+  const second = await assign(matrixA, '😀'.repeat(24));
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  assert.deepEqual(Object.keys(second.body.assignments).sort(), [friendsA, matrixA].sort());
+  for (const target of [friendsB, friendsC, matrixB]) assert.equal(second.body.assignments[target], undefined);
+  const labelId = second.body.labels.find(label => label.name !== 'Label').id;
+  const conflict = await f.api(path, { action: 'rename', labelId, name: 'ＬＡＢＥＬ' });
+  assert.equal(conflict.status, 409);
+  assert.deepEqual((await f.api(path)).body, second.body);
+  assert.deepEqual((await other.api(path)).body, { revision: 0, labels: [], assignments: {} });
+});
+
 test('large group directories do not block ordinary A2A chat with an automatic metadata payload', async t => {
   const received = [];
   const peer = await remote(t, (message, response) => {

@@ -8,6 +8,7 @@ import type { AgentControl, AgentGoal, AgentSchedule } from "./agent-control-typ
 import type { Contact } from "./types";
 import "./agent-profile.css";
 import { AgentCard } from "./AgentCard";
+import { ContactLabels, contactLabelTarget } from "./ContactLabels";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { contactDescription } from "./contact-presence";
 import { AgentToolAccess } from "./AgentToolAccess";
@@ -127,9 +128,18 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
   };
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
-    <div className="im-agent-profile" data-testid="im-agent-profile" data-contact-id={contact.id}>
-      <div className="im-agent-profile-identity"><Avatar contact={contact} size="large" /><div><div className="im-agent-profile-name"><h3>{contact.name}</h3><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />{onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} />分享</button>}</div><span>@{contact.handle}</span><ContactStatusDetails contact={contact} /></div></div>
-      {description && <p className="im-agent-description">{description}</p>}
+    <article className="im-agent-profile profile-card-surface" data-testid="im-agent-profile" data-contact-id={contact.id}>
+      <header className="im-agent-profile-identity profile-card-header">
+        <Avatar contact={contact} size="large" />
+        <div className="im-agent-profile-copy">
+          <h3>{contact.name}</h3>
+          <div className="im-agent-profile-name"><AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} /><span className="im-agent-profile-handle">@{contact.handle}</span></div>
+          {description && <p className="im-agent-description">{description}</p>}
+          <ContactStatusDetails contact={contact} />
+          <ContactLabels target={contactLabelTarget(contact.id)} />
+        </div>
+        {onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} aria-hidden="true" />分享</button>}
+      </header>
       {contact.kind === "agent" && <AgentCard contact={contact} />}
       <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
       {contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false && <>
@@ -180,6 +190,6 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
         {notice && <p className="im-agent-notice" role="status" data-testid="im-agent-notice"><Check size={15} />{notice}</p>}
         {control && <section className="im-agent-section im-agent-history" data-testid="im-agent-history"><h3>最近运行</h3>{control.recentRuns.length ? control.recentRuns.map(run => <div className="im-agent-history-item" key={run.runId} data-testid={`im-agent-run-${run.runId}`}><div><span>{runLabels[run.status] || run.status}</span><time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>{run.error && <p>{run.error}</p>}</div><button type="button" className="im-text-button" data-testid={`im-agent-run-open-${run.runId}`} onClick={() => onOpenThread(run.threadId)}>查看对话<ChevronRight size={14} /></button></div>) : <p className="im-field-hint">还没有运行记录。</p>}</section>}
       </>}
-    </div>
+    </article>
   </Modal>;
 }

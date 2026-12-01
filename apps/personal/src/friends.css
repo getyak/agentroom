@@ -27,6 +27,8 @@
 .friends-list > .friends-row { border-top: 1px solid var(--friends-border); padding-top: 8px; }
 .friends-muted { opacity: .72; }
 .friends-profile-agents { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.friends-email-person { display: flex; align-items: center; gap: 8px; }
+.friends-email-person .social-person-avatar { flex: none; width: 32px; height: 32px; border-radius: 9px; font-size: .82rem; }
 .friends-error, .friends-notice { padding: 8px 10px; border-radius: 8px; }
 .friends-error { color: #a3392d; background: #fff2ee; }
 .friends-notice { color: #165b3d; background: #e9f5ed; }
@@ -35,13 +37,7 @@
 .friends-message.mine { align-self: flex-end; background: #ecf6ee; color: #1d3027; }
 .friends-message > span { white-space: pre-wrap; }
 .friends-message time { opacity: .7; font-size: .7rem; display: block; }
-.friends-reactions, .friends-reaction-choices { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.friends-reactions { margin-top: 4px; }
-.friends-reaction-picker[open] { flex-basis: 100%; }
-.friends-reaction-choices { margin-top: 4px; }
-.friends-reactions button, .friends-reaction-picker > summary { box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; gap: 3px; min-width: 28px; min-height: 28px; padding: 2px 5px; border: 1px solid var(--friends-border); border-radius: 8px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
-.friends-reactions button[aria-pressed="true"] { border-color: var(--friends-accent); }
-.friends-reaction-picker > summary::-webkit-details-marker { display: none; }
+.friends-reactions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .im-app .im-friends-dialog.modal { width: min(560px, calc(100vw - 26px)); }
 .im-app .im-dialog.im-friends-center.modal { width: min(560px, calc(100vw - 24px)); height: fit-content; max-height: calc(100dvh - 24px); overflow: hidden; }
 .im-app .im-dialog.im-friends-center .modal-inner { height: auto; max-height: calc(100dvh - 26px); overflow: hidden; }
@@ -108,7 +104,7 @@
 .friends-share-entry a.friends-button { text-decoration: none; }
 
 @media (hover: hover) and (pointer: fine) {
-  .friends-message:not(:hover):not(:focus-within) .friends-reaction-picker:not([open]) {
+  .friends-message:not(:hover):not(:focus-within) .im-reaction-trigger:not([data-state="open"]) {
     opacity: 0;
     pointer-events: none;
   }

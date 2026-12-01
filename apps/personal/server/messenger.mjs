@@ -98,7 +98,7 @@ export class Messenger {
         running: runs.filter(run => ['running', 'verifying'].includes(run.status)).length, waiting: runs.filter(run => run.status === 'needs_input').length, lastSeenAt: null }
       : native ? { state: native.status === 'ready' ? 'online' : native.status === 'reconnecting' ? 'reconnecting' : native.status === 'starting' ? 'unknown' : 'attention',
         deviceName: '这台 Mac', reason: native.status === 'starting' ? '正在连接原服务' : native.status === 'ready' ? '' : '原服务连接未恢复', lastSeenAt: null }
-      : { state: connection ? 'unknown' : 'offline', deviceName: '', lastSeenAt: null };
+      : { state: connection ? this.options.a2aPresence?.(connection) || 'unknown' : 'offline', deviceName: '', lastSeenAt: null };
     let remoteAvailability = null;
     if (node) {
       if (!observed) remoteAvailability = 'disconnected';

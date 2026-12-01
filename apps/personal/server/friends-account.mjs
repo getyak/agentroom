@@ -29,6 +29,9 @@ export class FriendsAccounts {
       CREATE TABLE IF NOT EXISTS friend_accounts (
         email_key TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE REFERENCES people(code), legacy_device_hash TEXT
       );
+      CREATE TABLE IF NOT EXISTS friend_email_discovery (
+        code TEXT PRIMARY KEY NOT NULL REFERENCES friend_accounts(code) ON DELETE CASCADE
+      );
       CREATE TABLE IF NOT EXISTS friend_login_challenges (
         id TEXT PRIMARY KEY, email_key TEXT NOT NULL, proof TEXT NOT NULL, mac TEXT NOT NULL,
         created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, sent INTEGER NOT NULL DEFAULT 0
@@ -62,6 +65,25 @@ export class FriendsAccounts {
 
   emailKey(value) {
     return this.mac('email', normalizeEmail(value));
+  }
+
+  emailDiscovery(code) {
+    return Boolean(this.db.prepare('SELECT 1 FROM friend_email_discovery WHERE code=?').get(code));
+  }
+
+  setEmailDiscovery(code, enabled) {
+    if (enabled) this.db.prepare('INSERT INTO friend_email_discovery (code) VALUES (?) ON CONFLICT(code) DO NOTHING').run(code);
+    else this.db.prepare('DELETE FROM friend_email_discovery WHERE code=?').run(code);
+    return { emailDiscovery: enabled };
+  }
+
+  lookupEmail(code, email) {
+    return this.db.prepare(`
+      SELECT p.code, p.name FROM friend_accounts a
+      JOIN friend_email_discovery d ON d.code=a.code
+      JOIN people p ON p.code=a.code
+      WHERE a.email_key=? AND a.code<>?
+    `).get(this.emailKey(email), code) || null;
   }
 
   async start(value, identity) {

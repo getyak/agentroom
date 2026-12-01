@@ -182,7 +182,7 @@ export class RemoteNodes {
     if (node) this.store.put('remote_node', { ...node, suppressedAgentIds: [...new Set([...(node.suppressedAgentIds || []), connection.node.agentId])] });
     this.store.delete('remote_avatar', peerAvatarId(connection.node.id, connection.node.agentId));
   }
-  start(notify, interval = 15_000) {
+  start(notify, interval = 30_000) {
     if (interval === 0) return;
     const poll = async () => {
       for (const node of this.list()) {

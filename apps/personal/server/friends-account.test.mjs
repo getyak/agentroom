@@ -43,8 +43,8 @@ async function fixture(t, legacy = false) {
     desktop() {
       const store = new PersonalStore(join(root, randomUUID()));
       stores.push(store);
-      return { store, client: () => {
-        const client = new FriendsClient(store, { origin: service.origin });
+      return { store, client: fetchRequest => {
+        const client = new FriendsClient(store, { origin: service.origin, fetch: fetchRequest });
         client.endpoint = listener() + '/api/friends';
         return client;
       } };
@@ -60,6 +60,88 @@ async function login(client, outbox, email, name = '新账号') {
   assert.ok(!JSON.stringify(state).includes('sessionToken'));
   return state;
 }
+
+test('desktop distinguishes an expired local session from signing out', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  assert.equal((await client.state()).sessionExpired, undefined);
+  await login(client, f.outbox, 'expiring@example.test');
+  f.advance(366 * 24 * 60 * 60 * 1000);
+  const expired = await client.state();
+  assert.equal(expired.auth.signedIn, false);
+  assert.equal(expired.profile, null);
+  assert.equal(expired.sessionExpired, true);
+  assert.equal((await client.state()).sessionExpired, true);
+  await login(client, f.outbox, 'expiring@example.test');
+  assert.equal((await client.state()).sessionExpired, undefined);
+  await client.act({ action: 'auth-logout' });
+  assert.equal((await client.state()).sessionExpired, undefined);
+});
+
+test('a desktop state read from an earlier session cannot restore its identity after logout', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  await login(client, f.outbox, 'outdated-state@example.test');
+  const headerReceived = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  client.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.method === 'GET') {
+      headerReceived.resolve();
+      await release.promise;
+    }
+    return response;
+  };
+  const pending = assert.rejects(client.state(), { code: 'friend_login_changed' });
+  await headerReceived.promise;
+  try { await client.act({ action: 'auth-logout' }); }
+  finally { release.resolve(); }
+  await pending;
+});
+
+test('a late account-bound invitation result is discarded after signing into another account', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  const previous = await login(client, f.outbox, 'previous-invite@example.test');
+  const received = Promise.withResolvers();
+  const deliver = Promise.withResolvers();
+  client.fetch = async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body && JSON.parse(options.body).action === 'invite') {
+      received.resolve();
+      await deliver.promise;
+    }
+    return response;
+  };
+  const pending = assert.rejects(client.actForProfile({ action: 'invite', clientId: randomUUID() }, previous.profile.code),
+    { code: 'friend_login_changed' });
+  await received.promise;
+  try {
+    await client.act({ action: 'auth-logout' });
+    await login(client, f.outbox, 'new-invite@example.test');
+  } finally { deliver.resolve(); }
+  await pending;
+  assert.equal((await client.state()).invitation, null);
+});
+
+test('a confirmed display name updates the same account and its existing invitations', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  const signedIn = await login(client, f.outbox, 'profile-name@example.test', '旧昵称');
+  assert.equal(signedIn.profileNameEditing, true);
+  const code = signedIn.profile.code;
+  const { link } = await client.act({ action: 'invite', clientId: randomUUID() });
+  const token = new URLSearchParams(new URL(link.url).hash.slice(1)).get('invite');
+  const update = { action: 'profile-update', actorCode: code, name: '  新昵称  ', bio: '介绍', presence: 'hidden', agents: [] };
+  await assert.rejects(client.act({ ...update, actorCode: 'AR-0000-1111-2222' }), { code: 'friend_state_changed' });
+  await assert.rejects(client.act({ ...update, name: ' ' }), { code: 'invalid_input' });
+  const { socialProfile } = await client.act(update);
+  assert.deepEqual(socialProfile.person, { code, name: '新昵称' });
+  assert.deepEqual((await client.state()).profile, socialProfile.person);
+  const visitor = await f.raw('preview', { token });
+  assert.deepEqual(visitor.body.socialProfile.person, socialProfile.person);
+  assert.equal(visitor.body.profileNameEditing, undefined);
+});
 
 test('mutual follows open private messages without granting friendship permissions', async t => {
   const f = await fixture(t);
@@ -566,4 +648,241 @@ test('an inbox decision bound to another profile leaves the pending friendship i
   assert.equal((await bob.state()).relationships[0].state, 'pending');
   const accepted = await bob.actForProfile(command, second.profile.code);
   assert.equal(accepted.relationship.state, 'accepted');
+});
+
+test('email discovery requires explicit opt-in and returns only an exact public identity and friendship', async t => {
+  const f = await fixture(t);
+  const alice = f.desktop().client();
+  const bob = f.desktop().client();
+  const email = 'bob+room@example.test';
+  const a = await login(alice, f.outbox, 'alice@example.test', 'Alice');
+  const b = await login(bob, f.outbox, email, 'Bob');
+  const search = (client, value) => client.act({ action: 'lookup-email', email: value, actorCode: client.session.profileCode });
+  const set = enabled => bob.act({ action: 'set-email-discovery', enabled, actorCode: b.profile.code });
+
+  assert.equal(a.emailDiscovery, false);
+  assert.equal(b.emailDiscovery, false);
+  assert.equal((await bob.state()).emailDiscovery, false);
+  assert.deepEqual(await search(alice, email), { person: null });
+  await assert.rejects(set('true'), { status: 400 });
+
+  assert.deepEqual(await set(true), { emailDiscovery: true });
+  assert.equal((await bob.state()).emailDiscovery, true);
+  assert.equal((await alice.state()).emailDiscovery, false);
+  assert.deepEqual(await search(bob, email), { person: null });
+  assert.deepEqual(await search(alice, 'bob@example.test'), { person: null });
+  await assert.rejects(search(alice, 'bob+room'), { status: 400 });
+  const match = await search(alice, '  BOB+ROOM@EXAMPLE.TEST  ');
+  assert.deepEqual(match, { person: { code: b.profile.code, name: 'Bob' }, relationship: null });
+  const { relationship } = await alice.act({ action: 'request', code: match.person.code, version: match.relationship?.version ?? 0 });
+  assert.equal(relationship.state, 'pending');
+  assert.deepEqual(await search(alice, email), { person: match.person, relationship });
+
+  assert.deepEqual(await set(false), { emailDiscovery: false });
+  assert.deepEqual(await search(alice, email), { person: null });
+});
+
+test('email discovery filters blocked relationships without disclosing the block', async t => {
+  const f = await fixture(t);
+  const alice = f.desktop().client();
+  const bob = f.desktop().client();
+  const email = 'blocked-bob@example.test';
+  const { profile: viewer } = await login(alice, f.outbox, 'blocked-alice@example.test');
+  const { profile } = await login(bob, f.outbox, email);
+  await bob.act({ action: 'set-email-discovery', enabled: true, actorCode: profile.code });
+  await alice.act({ action: 'request', code: profile.code, version: 0 });
+  const db = new DatabaseSync(join(f.dataDir, 'friends.sqlite'));
+  try {
+    db.exec("UPDATE relationships SET state='blocked'");
+  } finally {
+    db.close();
+  }
+  assert.deepEqual(await alice.act({ action: 'lookup-email', email, actorCode: viewer.code }), { person: null });
+});
+
+test('anonymous and legacy profiles cannot use verified email discovery', async t => {
+  const f = await fixture(t, true);
+  const legacy = f.desktop().client();
+  await legacy.act({ action: 'register', name: 'Legacy', clientId: randomUUID() });
+  assert.equal((await legacy.state()).emailDiscovery, undefined);
+  assert.equal((await f.raw()).body.emailDiscovery, undefined);
+  assert.equal((await f.raw('lookup-email', { email: 'bob@example.test' })).status, 401);
+  assert.equal((await f.raw('set-email-discovery', { enabled: true })).status, 401);
+  await assert.rejects(legacy.act({ action: 'lookup-email', email: 'bob@example.test' }), { status: 401 });
+  await assert.rejects(legacy.act({ action: 'set-email-discovery', enabled: true }), { status: 401 });
+});
+
+test('verified accounts created before email discovery default to private and retain their choice across restarts', async t => {
+  const f = await fixture(t);
+  const owner = f.desktop();
+  const email = 'old-account@example.test';
+  const original = await login(owner.client(), f.outbox, email);
+  const db = new DatabaseSync(join(f.dataDir, 'friends.sqlite'));
+  try {
+    db.exec('DROP TABLE IF EXISTS friend_email_discovery');
+  } finally {
+    db.close();
+  }
+  await f.restart(true);
+  const state = await owner.client().state();
+  assert.deepEqual(state.profile, original.profile);
+  assert.equal(state.emailDiscovery, false);
+
+  await owner.client().act({ action: 'set-email-discovery', enabled: true, actorCode: original.profile.code });
+  await f.restart(true);
+  await owner.client().act({ action: 'auth-logout' });
+  f.advance(60_001);
+  const browser = await f.raw('auth-start', { email });
+  const verified = await f.raw('auth-verify', { challengeId: browser.body.challengeId, code: f.outbox.get(email) });
+  assert.equal(verified.status, 200);
+  assert.deepEqual(verified.body.profile, original.profile);
+  assert.equal(verified.body.emailDiscovery, true);
+  assert.equal((await f.raw(undefined, {}, { Cookie: verified.cookie.split(';')[0] })).body.emailDiscovery, true);
+});
+
+test('email discovery limits repeated lookups across sessions for the same account', async t => {
+  const f = await fixture(t);
+  const a = f.desktop().client();
+  const b = f.desktop().client();
+  const email = 'rate-limit@example.test';
+  await login(a, f.outbox, email);
+  f.advance(60_001);
+  await login(b, f.outbox, email);
+  const search = client => client.act({ action: 'lookup-email', email: 'missing@example.test', actorCode: client.session.profileCode });
+  for (let attempt = 0; attempt < 10; attempt++) {
+    assert.deepEqual(await search(attempt % 2 ? a : b), { person: null });
+  }
+  await assert.rejects(search(a), { status: 429 });
+  await assert.rejects(search(b), { status: 429 });
+});
+
+test('email discovery limits lookups across accounts on a single ingress IP', async t => {
+  const f = await fixture(t);
+  const clients = [];
+  for (const identifier of ['one', 'two', 'three', 'four']) {
+    const client = f.desktop().client();
+    await login(client, f.outbox, `ingress-${identifier}@example.test`);
+    clients.push(client);
+  }
+  const search = client => client.act({ action: 'lookup-email', email: 'missing@example.test', actorCode: client.session.profileCode });
+  for (const client of clients.slice(0, 3)) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      assert.deepEqual(await search(client), { person: null });
+    }
+  }
+  await assert.rejects(search(clients[3]), { status: 429 });
+});
+
+test('the desktop client drops an email result from an ended session before delivering it to the renderer', async t => {
+  const f = await fixture(t);
+  const old = f.desktop();
+  const { promise: responded, resolve: didRespond } = Promise.withResolvers();
+  const { promise: deliver, resolve: release } = Promise.withResolvers();
+  const client = old.client(async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body && JSON.parse(options.body).action === 'lookup-email') {
+      didRespond(response.status);
+      await deliver;
+    }
+    return response;
+  });
+  const { profile } = await login(client, f.outbox, 'previous@example.test');
+  const pending = client.act({ action: 'lookup-email', email: 'missing@example.test', actorCode: profile.code });
+  const completion = assert.rejects(pending, { code: 'friend_login_changed' });
+  try {
+    assert.equal(await responded, 200);
+    await client.act({ action: 'auth-logout' });
+    const next = await login(client, f.outbox, 'next@example.test');
+    assert.equal(next.emailDiscovery, false);
+  } finally {
+    release();
+    await completion;
+  }
+});
+
+test('a stale browser tab cannot look up friends, change privacy or sign out for the current cookie', async t => {
+  const f = await fixture(t);
+  const browserLogin = async (email, name) => {
+    const start = await f.raw('auth-start', { email });
+    const verified = await f.raw('auth-verify', { challengeId: start.body.challengeId, code: f.outbox.get(email), name });
+    assert.equal(verified.status, 200);
+    return { profile: verified.body.profile, headers: { Cookie: verified.cookie.split(';')[0] } };
+  };
+  const first = await browserLogin('tab-old@example.test', 'Old profile');
+  const second = await browserLogin('tab-new@example.test', 'New profile');
+  const actorCode = first.profile.code;
+  for (const [action, fields] of [
+    ['set-email-discovery', { enabled: true }],
+    ['lookup-email', { email: 'tab-old@example.test' }],
+    ['request', { code: first.profile.code, version: 0 }],
+    ['invite', { clientId: randomUUID() }],
+    ['auth-logout', {}],
+  ]) {
+    const result = await f.raw(action, { ...fields, actorCode }, second.headers);
+    assert.equal(result.status, 409, action);
+    assert.equal(result.body.error.code, 'friend_login_changed', action);
+  }
+  const state = await f.raw(undefined, {}, second.headers);
+  assert.equal(state.body.auth.signedIn, true);
+  assert.equal(state.body.emailDiscovery, false);
+  assert.deepEqual(state.body.relationships, []);
+  assert.equal(state.body.invitation, null);
+  for (const [action, fields] of [
+    ['set-email-discovery', { enabled: true }],
+    ['lookup-email', { email: 'tab-old@example.test' }],
+  ]) {
+    assert.equal((await f.raw(action, fields, second.headers)).body.error.code, 'friend_login_changed');
+  }
+});
+
+test('the desktop rejects a deferred logout after a different account signs in', async t => {
+  const f = await fixture(t);
+  const { promise: responded, resolve: didRespond } = Promise.withResolvers();
+  const { promise: deliver, resolve: release } = Promise.withResolvers();
+  const client = f.desktop().client(async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body && JSON.parse(options.body).action === 'auth-logout') {
+      didRespond(response.status);
+      await deliver;
+    }
+    return response;
+  });
+  await login(client, f.outbox, 'ending-session@example.test');
+  const pending = client.act({ action: 'auth-logout' });
+  const completion = assert.rejects(pending, { code: 'friend_login_changed' });
+  try {
+    assert.equal(await responded, 200);
+    const next = await login(client, f.outbox, 'replacement-session@example.test');
+    assert.deepEqual((await client.state()).profile, next.profile);
+    release();
+    await completion;
+    assert.deepEqual((await client.state()).profile, next.profile);
+  } finally {
+    release();
+    await completion;
+  }
+});
+
+test('a scoped action rejects its previous account error after a new login', async t => {
+  const f = await fixture(t);
+  const { promise: started, resolve: start } = Promise.withResolvers();
+  const { promise: deliver, resolve: release } = Promise.withResolvers();
+  const client = f.desktop().client(async (url, options) => {
+    if (options.body && JSON.parse(options.body).action === 'invite') {
+      start();
+      await deliver;
+      return Response.json({ error: { code: 'friend_login_required' } }, { status: 401 });
+    }
+    return fetch(url, options);
+  });
+  const former = await login(client, f.outbox, 'former-directory-actor@example.test');
+  const pending = client.actForProfile({ action: 'invite', clientId: randomUUID() }, former.profile.code);
+  const completion = assert.rejects(pending, { code: 'friend_login_changed' });
+  try {
+    await started;
+    const current = await login(client, f.outbox, 'current-directory-actor@example.test');
+    release();
+    await completion;
+    assert.deepEqual((await client.state()).profile, current.profile);
+  } finally { release(); }
 });

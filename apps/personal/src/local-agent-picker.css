@@ -22,8 +22,10 @@
 .im-local-content > p { font-size: 12px; line-height: 1.8; color: var(--im-muted); margin: 0 0 14px; }
 .im-local-loading { display: flex; align-items: center; gap: 8px; }
 .im-local-choices { display: grid; }
+.im-local-choices + .im-local-choices { margin-top: 14px; }
+.im-local-group-heading { margin: 0; padding: 5px 0; color: var(--im-muted); font-size: 12px; font-weight: 550; }
 .im-local-candidate { padding: 19px 0; border-bottom: 1px solid var(--im-line); min-width: 0; }
-.im-local-candidate:first-child { padding-top: 8px; }
+.im-local-group-heading + .im-local-candidate { padding-top: 8px; }
 .im-local-candidate:last-child { border-bottom: 0; }
 .im-local-candidate-main { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .im-local-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
@@ -31,7 +33,6 @@
 .im-local-name strong { font-size: 14px; line-height: 1.5; font-weight: 550; overflow-wrap: anywhere; }
 .im-local-name > span { font-size: 11px; color: var(--im-blue); }
 .im-local-copy small { font-size: 12px; line-height: 1.6; color: var(--im-muted); overflow-wrap: anywhere; }
-.im-local-copy .im-local-model { font-size: 11px; }
 .im-local-candidate-main > button { flex-shrink: 0; padding: 9px 12px; gap: 4px; }
 .im-local-candidate-main > button > svg { flex-shrink: 0; }
 .im-local-candidate > .im-error { margin: 12px 0 0; font-size: 12px; line-height: 1.7; }

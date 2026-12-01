@@ -7,24 +7,25 @@
 }
 
 .friends-panel.agent-share-card { gap: 20px; }
-.agent-share-identity { display: flex; align-items: center; gap: 14px; }
+.agent-share-identity { display: flex; align-items: center; gap: clamp(12px, 3vw, 18px); }
 .agent-share-identity > div:last-child { min-width: 0; }
-.friends-page .agent-share-card h1 { margin: 0; font-size: clamp(1.65rem, 5vw, 2.05rem); line-height: 1.15; letter-spacing: -.035em; overflow-wrap: anywhere; }
-.agent-share-card .agent-share-identity p { margin-top: 4px; color: #50675b; overflow-wrap: anywhere; }
-.agent-share-identity > .im-avatar { border-radius: 16px; }
-.agent-shared-profile { display: grid; gap: 12px; }
-.agent-shared-profile h3 { font-size: 18px; overflow-wrap: anywhere; }
-.agent-shared-facts { display: flex; flex-wrap: wrap; gap: 5px; }
-.agent-shared-facts > span { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border-radius: 6px; color: var(--im-muted, #43594f); background: var(--im-well, #eaf3ee); font-size: 12px; }
-.agent-shared-model { display: grid; gap: 6px; margin: 0; padding: 10px; border: 1px solid var(--im-line, #dbe4dd); border-radius: 8px; font-size: 12px; }
-.agent-shared-model > div { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 6px; }
-.agent-shared-model dt { color: var(--im-muted, #54695f); }
-.agent-shared-model dd { margin: 0; overflow-wrap: anywhere; }
+.friends-page .agent-share-card h1 { margin: 0; font-size: clamp(1.5rem, 5vw, 2rem); line-height: 1.13; letter-spacing: -.027em; }
+.agent-shared-profile .agent-share-identity p { margin: 4px 0 0; color: var(--profile-muted); overflow-wrap: anywhere; }
+.agent-share-identity > .im-avatar.large { width: clamp(48px, 11vw, 64px); height: clamp(48px, 11vw, 64px); border-radius: 15px; }
+.agent-shared-profile { display: grid; gap: 14px; min-width: 0; }
+.agent-shared-profile h3 { font-size: 20px; line-height: 1.25; }
+.agent-shared-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.agent-shared-facts > span { display: inline-flex; align-items: center; gap: 6px; color: var(--profile-muted); font-size: 12px; }
+.agent-shared-facts svg { color: var(--profile-accent); flex: none; }
+.agent-shared-model { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 85px), 1fr)); gap: 11px 15px; margin: 0; padding: 12px 0 2px; border-top: 1px solid var(--profile-line); font-size: 13px; }
+.agent-shared-model > div { min-width: 0; }
+.agent-shared-model dt { color: var(--profile-muted); font-size: 11px; }
+.agent-shared-model dd { margin: 3px 0 0; color: var(--profile-ink); font-weight: 650; overflow-wrap: anywhere; }
 .agent-shared-profile-dialog .agent-shared-profile { padding: 18px; }
 .friends-page .agent-share-card .im-avatar { --im-paper: #fff; }
 .friends-page .agent-share-card .agent-share-identity p { margin: 4px 0 0; }
 
-.agent-share-description { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-share-description { color: var(--profile-ink); line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 .agent-share-start { display: grid; gap: 14px; justify-items: start; }
 .agent-share-start .friends-field { width: min(100%, 260px); }
 .agent-share-card .friends-button { min-height: 40px; }

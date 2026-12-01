@@ -27,16 +27,17 @@ const reactionTables = { direct: 'friend_message_reactions', group: 'friend_grou
 const cookieName = 'agentroom_friends';
 const accountCookieName = 'agentroom_account';
 const actionFields = {
-  register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version'],
-  respond: ['code', 'version', 'decision'], invite: ['clientId'], revoke: ['inviteId'],
+  register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
+  respond: ['code', 'version', 'decision'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
-  'profile-update': ['actorCode', 'bio', 'presence', 'agents'],
+  'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
-  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
+  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': ['actorCode'],
+  'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
@@ -52,6 +53,7 @@ const missing = () => failure(404, 'friend_not_found', '没有找到该好友码
 const forbidden = () => failure(403, 'friend_access_denied', '你无法进行这项操作');
 const mustLogin = () => failure(401, 'friend_login_required', '请先登录 AgentRoom 账号');
 const conflict = () => failure(409, 'friend_state_changed', '状态已变化，请刷新后重试');
+const loginChanged = () => failure(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const secureHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -371,6 +373,7 @@ class FriendDirectory {
 
   updateSocialProfile(owner, input) {
     const bio = profileText(input.bio, 160);
+    const name = input.name === undefined ? undefined : validString(input.name, 64);
     if (!['hidden', 'online', 'busy'].includes(input.presence) || !Array.isArray(input.agents) || input.agents.length > 3) throw invalid();
     return this.transaction(() => {
       const available = new Set(this.profileAgents(owner).map(({ id }) => id));
@@ -384,6 +387,7 @@ class FriendDirectory {
       this.db.prepare(`INSERT INTO social_profiles VALUES (?,?,?,?,?) ON CONFLICT(owner) DO UPDATE
         SET bio=excluded.bio,presence=excluded.presence,seen_at=excluded.seen_at,agents=excluded.agents`)
         .run(owner, bio, input.presence, this.clock(), JSON.stringify(agents));
+      if (name !== undefined) this.db.prepare('UPDATE people SET name=? WHERE code=?').run(name, owner);
       const peers = this.db.prepare(`SELECT CASE WHEN low=? THEN high ELSE low END AS code
         FROM relationships WHERE (low=? OR high=?) AND state='accepted'`).all(owner, owner, owner);
       this.bump(owner, ...peers.map(({ code }) => code));
@@ -782,13 +786,23 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         cardProfiles: true,
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
-        ...(currentSession && person && { profileAgents: directory.profileAgents(person.code), messageReactions: true }),
+        ...(currentSession && person && {
+          profileAgents: directory.profileAgents(person.code),
+          messageReactions: true,
+          emailDiscovery: accounts.emailDiscovery(person.code),
+          profileNameEditing: true,
+        }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
       if (!input) {
         if (session) directory.touchProfile(session.code);
         return json(response, 200, { ...state(profile, session), ...(download && { macDownloadUrl: download.href }) });
       }
+      const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
+      if (emailDiscoveryAction && !session) throw mustLogin();
+      const actorPinned = emailDiscoveryAction ||
+        (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
+      if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
         if (session) throw conflict();
         checkRate(buckets, `email-start:${ip}`, 12);
@@ -833,6 +847,21 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });
         return json(response, 200, result, headers);
+      }
+      if (emailDiscoveryAction) {
+        if (input.action === 'set-email-discovery') {
+          if (typeof input.enabled !== 'boolean') throw invalid();
+          return json(response, 200, accounts.setEmailDiscovery(session.code, input.enabled));
+        }
+        checkRate(buckets, `email-lookup-account:${session.code}`, 10);
+        checkRate(buckets, `email-lookup-ip:${ip}`, 30);
+        const person = accounts.lookupEmail(session.code, input.email);
+        if (!person) return json(response, 200, { person: null });
+        const row = directory.row(session.code, person.code);
+        return json(response, 200, row?.state === 'blocked' ? { person: null } : {
+          person,
+          relationship: row ? directory.relationship(row, session.code, person) : null,
+        });
       }
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;

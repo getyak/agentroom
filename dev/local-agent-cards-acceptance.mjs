@@ -111,7 +111,17 @@ try {
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.getByTestId('im-nav-contacts').click();
-  if (!native) { await expect(page.getByTestId('im-contact-agent_pi')).toBeVisible(); expect(server.store.get('contact', 'agent_pi').added).toBe(false); }
+  const setup = page.getByTestId('im-agent-group-setup');
+  await expect(setup).not.toHaveAttribute('open', '');
+  await page.getByTestId('im-search').fill('Gemini');
+  await expect(setup).toHaveAttribute('open', '');
+  await page.getByTestId('im-search').fill('');
+  await expect(setup).not.toHaveAttribute('open', '');
+  await setup.getByTestId('im-agent-group-setup-toggle').click();
+  if (!native) {
+    await expect(page.getByTestId('im-contact-agent_pi')).toBeVisible();
+    expect(server.store.get('contact', 'agent_pi').added).toBe(false);
+  }
   await expect(page.getByTestId('im-contact-agent_gemini')).toBeVisible();
   await page.getByTestId('im-contact-agent_gemini').click();
   await expect(page.getByTestId('im-start-chat')).toBeDisabled();
@@ -119,6 +129,7 @@ try {
   await expect(page.getByTestId('im-error')).toBeVisible();
   await expect(page.getByTestId('im-message-input')).toHaveCount(0);
   if (server) expect(server.store.get('contact', 'agent_gemini').added).toBe(false);
+  checks.push('unconfigured agents stay out of the default directory and remain discoverable by search');
   await page.getByTestId('im-contact-agent_codex').click();
   await expect(page.getByTestId('im-agent-card')).toContainText(native ? '额度由模型提供商管理' : '服务尚未提供额度数据');
   await page.getByTestId('im-local-add-entry').click();

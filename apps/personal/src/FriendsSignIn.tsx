@@ -2,9 +2,16 @@ import { useState } from "react";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./FriendsGroups";
 
-export function FriendsSignIn<T>({ available, ownerName, onSignedIn }: {
+export function focusFriendsInput(input: HTMLInputElement | null) {
+  if (!input) return;
+  // Defer until the surrounding dialog has opened and chosen its default focus.
+  queueMicrotask(() => { if (input.isConnected) input.focus({ preventScroll: true }); });
+}
+
+export function FriendsSignIn<T>({ available, ownerName, focusOnMount, onSignedIn }: {
   available: boolean;
   ownerName: string;
+  focusOnMount?: boolean;
   onSignedIn: (state: T) => void;
 }) {
   const [email, setEmail] = useState("");
@@ -45,9 +52,9 @@ export function FriendsSignIn<T>({ available, ownerName, onSignedIn }: {
     {error && <p className="friends-error" role="alert" data-testid="friends-account-error">{error}</p>}
     {challengeId ? <>
       <small role="status">验证码已发到 {email}，10 分钟内有效。</small>
-      <label className="friends-field">邮箱验证码<input required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
+      <label className="friends-field">邮箱验证码<input key="code" ref={focusOnMount ? focusFriendsInput : undefined} required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6}
         value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ""))} data-testid="friends-account-code" /></label>
-      <label className="friends-field">首次登录显示名称（选填）<input value={name} maxLength={64}
+      <label className="friends-field">首次登录的名片昵称（选填）<input value={name} maxLength={64} autoComplete="nickname"
         onChange={event => setName(event.target.value)} data-testid="friends-account-name" /></label>
       <div className="friends-actions">
         {linkConflict ?
@@ -57,7 +64,7 @@ export function FriendsSignIn<T>({ available, ownerName, onSignedIn }: {
         <button type="button" className="friends-text" disabled={busy} onClick={() => { setChallengeId(""); setCode(""); setError(""); setLinkConflict(false); }}>更换邮箱</button>
       </div>
     </> : <>
-      <label className="friends-field">邮箱<input type="email" required maxLength={254} autoComplete="email" value={email}
+      <label className="friends-field">邮箱<input key="email" ref={focusOnMount ? focusFriendsInput : undefined} type="email" required maxLength={254} autoComplete="email" value={email}
         onChange={event => setEmail(event.target.value)} data-testid="friends-account-email" /></label>
       <button type="submit" className="friends-button primary" disabled={busy || !available || !email.trim()} data-testid="friends-account-start">获取验证码</button>
     </>}

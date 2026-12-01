@@ -1,15 +1,25 @@
 import { useRef, useState } from "react";
-import { ArrowRight, FlaskConical, MessageCircle, RotateCcw, Settings2, Sparkles } from "lucide-react";
+import { ArrowRight, FlaskConical, MessageCircle, RotateCcw, Settings2, Sparkles, UserRound } from "lucide-react";
 import { api, key } from "./api";
 import { desktopBridge } from "./native";
 import { Avatar } from "./ContactAvatar";
+import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
+import type { FriendsState } from "./Friends";
+import { getProfileAccountStatus } from "./profile-home";
 import type { Bootstrap, Contact } from "./types";
 
-export function WorkspaceWelcome({ data, contacts, onContinue, onStartContact }: { data: Bootstrap; contacts: Contact[]; onContinue: (next: "chat" | "agents" | "connect" | "local") => Promise<void>; onStartContact: (contact: Contact) => Promise<void> }) {
+type WelcomeDestination = "workspace" | "chat" | "agents" | "connect" | "local" | "account";
+
+export function WorkspaceWelcome({ data, contacts, friends, friendsOffline, onContinue, onStartContact }: {
+  data: Bootstrap; contacts: Contact[]; friends?: FriendsState; friendsOffline?: boolean;
+  onContinue: (next: WelcomeDestination) => Promise<void>; onStartContact: (contact: Contact) => Promise<void>;
+}) {
   const [name, setName] = useState(data.workspace?.displayName === "你" ? "" : data.workspace?.displayName || "");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const quickContacts = contacts.filter(contact => contact.kind === "agent" && agentDirectoryGroup(contact) === "ready").sort(compareDirectoryContacts).slice(0, 3);
   const pending = useRef<{ name: string; clientId: string } | null>(null);
-  const complete = async (next: "chat" | "agents" | "connect" | "local", contact?: Contact) => {
+  const accountStatus = getProfileAccountStatus(friends, friendsOffline);
+  const complete = async (next: WelcomeDestination, contact?: Contact) => {
     if (busy) return;
     setBusy(true); setError("");
     const displayName = name.trim() || "你";
@@ -23,16 +33,29 @@ export function WorkspaceWelcome({ data, contacts, onContinue, onStartContact }:
     <span className="im-welcome-brand">AgentRoom</span>
     <h2>你的伙伴，都在这里。</h2>
     <p>找一位 Agent 聊聊，或把几个伙伴拉进群里，一起把事情办好。</p>
-    <form onSubmit={event => { event.preventDefault(); void complete("chat"); }}>
+    <form onSubmit={event => { event.preventDefault(); void complete("workspace"); }}>
       <label htmlFor="workspace-owner-name">怎么称呼你？<input id="workspace-owner-name" data-testid="workspace-owner-name" value={name} maxLength={80} placeholder="你的名字（选填）" autoComplete="nickname" onChange={event => setName(event.target.value)} disabled={busy} /></label>
+      <section className="workspace-welcome-account" data-testid="workspace-welcome-account" data-status={accountStatus} aria-label="AgentRoom 账号">
+        <strong><UserRound size={16} />AgentRoom 账号</strong>
+        {accountStatus === "signed-in" ? <p>已登录 · {friends?.profile?.name}</p>
+          : accountStatus === "loading" ? <p role="status">正在检查登录状态…</p>
+          : accountStatus === "offline" ? <p>好友服务暂不可用。你仍可以在本机开始。</p>
+          : accountStatus === "login-unavailable" ? <p>暂时无法发送验证码。你仍可以在本机开始。</p>
+          : accountStatus === "signed-out" || accountStatus === "expired" ? <>
+            <p>登录后可分享名片和添加好友，也可以先在本机使用。</p>
+            <button type="button" className="im-text-button" data-testid="workspace-welcome-sign-in" disabled={busy} onClick={() => void complete("account")}>
+              {accountStatus === "expired" ? "重新登录" : "登录 AgentRoom"}<ArrowRight size={16} />
+            </button></>
+          : <p>可以先在本机开始，之后在「我」里查看账号选项。</p>}
+      </section>
       <button type="button" className="im-primary" data-testid="workspace-welcome-local" disabled={busy} onClick={() => void complete("local")}>选择本机助手<ArrowRight size={17} /></button>
-      <button className="im-text-button" data-testid="im-welcome-start" disabled={busy}>{busy ? "正在保存…" : <>稍后添加，先进入<ArrowRight size={17} /></>}</button>
+      <button className="im-text-button" data-testid="im-welcome-start" disabled={busy}>{busy ? "正在保存…" : <>先进入工作区<ArrowRight size={17} /></>}</button>
     </form>
     <div className="workspace-welcome-options">
       <button disabled={busy} data-testid="workspace-welcome-agents" onClick={() => void complete("agents")}><Sparkles size={17} />让助手建议角色</button>
       <button disabled={busy} data-testid="workspace-welcome-connect" onClick={() => void complete("connect")}><Settings2 size={17} />先连接助手</button>
     </div>
-    {contacts.some(contact => contact.kind === "agent" && contact.availability === "ready") && <div className="workspace-quick"><span>也可以直接找已连接的伙伴</span><div>{contacts.filter(contact => contact.kind === "agent" && contact.availability === "ready").slice(0, 3).map(contact => <button disabled={busy} key={contact.id} data-testid={`im-quick-${contact.id}`} onClick={() => void complete("chat", contact)}><Avatar contact={contact} size="small" />{contact.name}</button>)}</div></div>}
+    {quickContacts.length > 0 && <div className="workspace-quick"><span>也可以直接找已连接的伙伴</span><div>{quickContacts.map(contact => <button disabled={busy} key={contact.id} data-testid={`im-quick-${contact.id}`} onClick={() => void complete("chat", contact)}><Avatar contact={contact} size="small" />{contactDisplayName(contact)}</button>)}</div></div>}
     <small>聊天保存在这台 Mac。连接助手后，选定的对话会交给相应模型处理。</small>
     {error && <p className="im-error" role="alert">{error}</p>}
   </section>;

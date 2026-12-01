@@ -7,6 +7,7 @@ import cueIcon from "@agentstudio/brand/assets/cue.png";
 import { api, key } from "./api";
 import { desktopBridge } from "./native";
 import { Avatar } from "./ContactAvatar";
+import { localIntegrationGroup } from "./local-agent-choices.mjs";
 import { DeviceSharing } from "./DeviceSharing";
 import { RemoteNodes } from "./RemoteNodes";
 import { MCPAccess } from "./MCPAccess";
@@ -248,8 +249,14 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
   </form>;
   const activeFlow = Boolean(flow && !terminal(flow.progress.state));
   const selected = integrations?.selectedLocalAgentId || data.settings.localAgentId || "codex";
+  const inventoryRank = { configured: 0, setup: 1, install: 2, unsupported: 3 };
+  const inventory = [...(integrations?.agents || [])].sort((a, b) =>
+    inventoryRank[localIntegrationGroup(a)] - inventoryRank[localIntegrationGroup(b)] ||
+    a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
+  const visible = inventory.filter(agent => agent.id === selected || agent.installed && localIntegrationGroup(agent) !== "unsupported");
+  const other = inventory.filter(agent => !visible.includes(agent));
   const localRow = (agent: LocalAgent) => <Row key={agent.id} testId={`personal-local-agent-${agent.id}`} icon={<Avatar contact={{ name: agent.name, color: "blue", kind: "agent", avatarAgent: agent.id }} size="small" />} name={agent.name}
-    description={<>{agent.installed ? "已安装" : "尚未安装"}{agent.version && <span className="integration-version"> · {agent.version}</span>}{agent.installed && (agent.auth.status === "configured" ? " · 检测到登录配置" : agent.auth.status === "required" ? " · 需要登录" : " · 登录状态待确认")}{" · "}{agent.execution.supported ? "支持本机运行" : "仅支持发现"}</>}
+    description={<>{({ configured: "登录已配置", setup: agent.auth.status === "required" ? "需要登录" : "登录状态待确认", install: "尚未安装", unsupported: "已安装 · 暂不支持聊天" })[localIntegrationGroup(agent)]}{agent.version && <span className="integration-version"> · {agent.version}</span>}</>}
     action={!agent.installed ? (webLink(agent.setupUrl) && <a className="integration-button" data-testid={`personal-local-install-${agent.id}`} href={webLink(agent.setupUrl)!} target="_blank" rel="noreferrer noopener">安装<ArrowUpRight size={13} /></a>)
       : !agent.execution.supported ? <span className="integration-state">暂未支持</span>
       : agent.auth.status === "configured" ? <button className={`integration-button${selected === agent.id ? " is-selected" : ""}`} data-testid={`personal-local-use-${agent.id}`} disabled={Boolean(busy) || selected === agent.id} onClick={() => void perform(`use-${agent.id}`, () => api(`/integrations/local/${agent.id}`, {}))}>{selected === agent.id ? <><Check size={14} />当前默认</> : busy === `use-${agent.id}` ? "正在切换…" : "设为默认"}</button>
@@ -287,8 +294,8 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
       <div className="integration-section-heading"><h3 id="connections-mac-title" tabIndex={-1}>这台 Mac</h3><button className="text-button" data-testid="personal-integrations-refresh" disabled={Boolean(busy)} onClick={() => void perform("refresh", () => reload(true), false)}><RefreshCw size={14} className={busy === "refresh" ? "working" : ""} />重新检查</button></div>
       <p className="integration-intro">选择之后开始的执行所用助手，正在进行的事情保持原来的安排。</p>
       {loading && <p className="integration-loading" role="status"><Loader2 size={15} className="working" />正在检查本机助手…</p>}
-      {integrations?.agents.filter(agent => ["codex", "claude", "pi"].includes(agent.id)).map(localRow)}
-      {integrations && <details className="integration-details"><summary>其他助手</summary>{integrations.agents.filter(agent => !["codex", "claude", "pi"].includes(agent.id)).map(localRow)}</details>}
+      {visible.map(localRow)}
+      {other.length > 0 && <details className="integration-details" open={visible.length ? undefined : true}><summary>其他助手 · {other.length}</summary>{other.map(localRow)}</details>}
       <Row icon={<FileText size={19} />} name="本地资料整理" description="统计与保存原文，不调用模型" action={<span className="integration-state">始终可用</span>} />
       <p className="integration-note">检查结果来自本机配置。运行结果可在聊天的执行记录里查看。</p>
       <CcSwitchInventory inventory={integrations?.ccSwitch} />

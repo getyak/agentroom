@@ -4,7 +4,10 @@ import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelecti
 import "./friend-share.css";
 
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
+const availabilityRank = { ready: 0, unknown: 1, unavailable: 2 };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
+const compareAgentCards = (a: FederatedAgentCard | FederatedAgentCandidate, b: FederatedAgentCard | FederatedAgentCandidate) =>
+  availabilityRank[a.availability] - availabilityRank[b.availability] || a.name.localeCompare(b.name, "zh-CN") || a.agentId.localeCompare(b.agentId);
 
 function CardIdentity({ agent, onIdentity }: { agent: FederatedAgentCard | FederatedAgentCandidate; onIdentity?(): void }) {
   const avatar = <Avatar contact={{ id: agent.agentId, kind: "agent", name: agent.name, color: agent.avatar?.palette ?? "teal", avatar: agent.avatar }} size="small" />;
@@ -25,7 +28,7 @@ export function FederatedAgentCards({ cards, names = [], outgoing = [], onCall, 
   const namesOnly = names.filter(name => !cards.some(card => card.name === name));
   return <section className="contact-agent-directory" aria-label="好友的 Agent" data-testid="federated-agent-cards">
     <h3>好友的 Agent</h3>
-    {cards.map(card => {
+    {[...cards].sort(compareAgentCards).map(card => {
       const previous = outgoing.findLast(call => call.targetKey === card.targetKey);
       const awaiting = previous && (previous.state === "pending" || previous.state === null);
       const hasConversation = previous && !["denied", "expired", "revoked"].includes(previous.state ?? "");
@@ -58,7 +61,7 @@ export function FederatedAgentSelector({ candidates, selections, onChange, disab
 }) {
   return <fieldset className="friends-options" data-testid="federated-agent-selector" disabled={disabled}>
     <legend>向这位好友展示</legend>
-    {candidates.length ? candidates.map(candidate => {
+    {candidates.length ? [...candidates].sort(compareAgentCards).map(candidate => {
       const selection = selections.find(item => item.agentId === candidate.agentId);
       const availableFiles = candidate.identityFiles ?? [];
       const savedFiles = selection?.identityFiles ?? [];

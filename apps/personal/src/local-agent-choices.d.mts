@@ -4,3 +4,4 @@ export type LocalAgentChoice = {
   status: string; added: boolean; reason: string; recent: number;
 };
 export function localAgentChoices(inventory: Pick<Integrations, 'agents'> | null, contacts: readonly Contact[], recentContactIds?: readonly string[]): LocalAgentChoice[];
+export function localIntegrationGroup(agent: LocalAgent): 'configured' | 'setup' | 'install' | 'unsupported';
