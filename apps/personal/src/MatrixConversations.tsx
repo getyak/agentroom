@@ -219,8 +219,8 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
       setCopyStatus("已复制 Matrix 账号");
     } catch { setCopyStatus("暂时无法复制，请选中账号文本复制"); }
   }
-  return <div className="matrix-contact-card" data-testid="matrix-contact-card">
-    <div className="matrix-profile-hero">
+  return <article className="matrix-contact-card profile-card-surface" data-testid="matrix-contact-card">
+    <header className="matrix-profile-hero profile-card-header">
       <ContactSummary contact={contact}>
         {displayName && displayName !== contact.name && <p dir="auto">原名 {displayName}</p>}
         {server && <p className="matrix-contact-server">
@@ -228,7 +228,7 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
         </p>}
       </ContactSummary>
       <button className="im-primary" type="button" data-testid="matrix-contact-send" onClick={onChat}><MessageCircle size={16} aria-hidden="true" />发送消息</button>
-    </div>
+    </header>
     {verified ? <MatrixAgents roomId={room.id} act={act} bridge={bridge} onImported={onImported} directoryOnly
       onOpenAgent={card => onOpenAgent({ roomId: room.id, publicationId: card.publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar })} /> :
       <section className="contact-agent-directory">
@@ -255,7 +255,7 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
         {copyStatus && <p role="status" data-testid="matrix-contact-copy-status">{copyStatus}</p>}
       </details>}
     </div>
-  </div>;
+  </article>;
 }
 
 function displayError(error: unknown) {

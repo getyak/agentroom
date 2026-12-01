@@ -1,0 +1,32 @@
+.profile-card-surface {
+  --profile-paper: var(--im-paper, #fff);
+  --profile-ink: var(--im-ink, #23352e);
+  --profile-muted: var(--im-muted, #53665c);
+  --profile-line: var(--im-line, #dce6dd);
+  --profile-accent: var(--im-blue, #28634f);
+  --profile-tint: color-mix(in srgb, var(--profile-accent) 6%, var(--profile-paper));
+  --profile-gutter: clamp(15px, 3.5vw, 24px);
+}
+
+.profile-card-header {
+  min-width: 0;
+  padding: var(--profile-gutter);
+  border: 1px solid var(--profile-line);
+  border-radius: 14px;
+  background: var(--profile-tint);
+  color: var(--profile-ink);
+}
+
+.profile-card-header :where(h1, h2, h3) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+
+.profile-card-header :where(.im-avatar.large) {
+  box-shadow: 0 0 0 2px var(--profile-paper);
+}
+
+@media (prefers-contrast: more) {
+  .profile-card-header { border-color: var(--profile-ink); }
+}

@@ -54,6 +54,9 @@ try {
   if (!native) await page.goto(`http://127.0.0.1:${peer.address().port}`); else await page.reload();
   const open = async () => { await page.getByTestId('im-nav-contacts').click(); await page.getByTestId(`im-contact-connection_${added.connections[0].id}`).click(); };
   await open();
+  expect(await page.getByTestId('im-start-chat').evaluate(button =>
+    Boolean(button.compareDocumentPosition(document.querySelector('[data-testid="im-agent-card"]')) & Node.DOCUMENT_POSITION_FOLLOWING),
+  )).toBe(true);
   await expect(page.getByTestId('im-agent-card-model')).toHaveText(model);
   await expect(page.getByTestId('agent-origin-tag')).toContainText('远程设备');
   await expect(page.getByTestId('agent-origin-tag')).toContainText('MacBook 测试设备');
@@ -73,6 +76,7 @@ try {
   await expect(page.getByTestId('im-agent-card-capabilities')).toBeVisible();
   await page.getByTestId('im-agent-card-details-toggle').press('Enter');
   await expect(details).not.toHaveAttribute('open', '');
+  await page.getByTestId('im-agent-card-details-toggle').evaluate(summary => summary.blur());
   await page.screenshot({ path: join(output, 'remote-card-desktop.png') });
   await page.getByTestId('im-contact-business-card').screenshot({ path: join(output, 'business-card.png') });
   await page.emulateMedia({ colorScheme: 'dark' });
@@ -83,6 +87,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByTestId('im-agent-card')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(await page.getByTestId('im-contact-business-card').evaluate(card => card.scrollWidth <= card.clientWidth + 1)).toBe(true);
   await page.screenshot({ path: join(output, 'remote-card-narrow.png') });
   await page.setViewportSize({ width: 1280, height: 900 });
   model = 'updated-remote-model'; await page.getByTestId('im-agent-card-refresh').click();
@@ -114,6 +119,7 @@ try {
     localWeeklyQuota = true;
     model = 'gpt-6.2-sol';
     await api(host, '/workspace/onboarding', { action: 'complete', name: '本机名片测试', clientId: 'complete-owner-synthetic' });
+    const human = await api(host, '/contacts', { kind: 'human', name: '周小雨', handle: 'xiaoyu', description: '一起维护周末徒步路线和相册。', clientId: 'human-card-synthetic' });
     const ownerPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     let usageRequests = 0;
     await ownerPage.route('**/api/contacts/agent_codex/usage', async route => {
@@ -128,11 +134,22 @@ try {
     });
     await ownerPage.goto(`http://127.0.0.1:${host.address().port}`);
     await ownerPage.getByTestId('im-nav-contacts').click();
+    await ownerPage.getByTestId(`im-contact-${human.id}`).click();
+    const humanCard = ownerPage.getByTestId('im-contact-human-card');
+    await expect(humanCard.getByTestId('im-start-chat')).toHaveText('打开本地对话');
+    await expect(humanCard.getByTestId('im-edit-contact')).toBeVisible();
+    await humanCard.screenshot({ path: join(output, 'human-contact-card.png') });
+    await humanCard.getByTestId('im-start-chat').click();
+    await expect(ownerPage.getByTestId('im-message-input')).toBeVisible();
+    await ownerPage.getByTestId('im-nav-contacts').click();
     await ownerPage.getByTestId('im-contact-agent_codex').click();
     await expect(ownerPage.getByTestId('agent-origin-tag')).toHaveText('本机');
     await expect(ownerPage.getByTestId('im-agent-card-quota')).toContainText('ChatGPT Pro');
     await expect(ownerPage.getByTestId('im-agent-card-quota')).toContainText('7 天剩余 64%');
     await expect(ownerPage.getByTestId('im-agent-card-meter')).toHaveCount(1);
+    await ownerPage.getByTestId('im-contact-share').click();
+    await expect(ownerPage.getByTestId('im-agent-sharing')).toBeVisible();
+    await ownerPage.getByTestId('personal-modal-close').click();
     expect(usageRequests).toBe(0);
     await ownerPage.getByTestId('im-agent-card-history-toggle').click();
     await expect(ownerPage.getByTestId('im-agent-card-history-data')).toContainText('68K');
@@ -141,12 +158,22 @@ try {
     await ownerPage.setViewportSize({ width: 390, height: 844 });
     await expect(ownerPage.getByTestId('im-agent-card-history-data')).toBeVisible();
     expect(await ownerPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await ownerPage.getByTestId('im-agent-profile-open').click();
+    const settings = ownerPage.getByTestId('im-agent-profile');
+    await expect(settings.getByTestId('im-agent-basic')).toBeVisible();
+    await expect(settings.getByTestId('im-agent-card-model')).toHaveText(model);
+    expect(await settings.evaluate(card => card.scrollWidth <= card.clientWidth + 1)).toBe(true);
+    await settings.getByTestId('im-agent-card').screenshot({ path: join(output, 'agent-settings-card.png') });
+    await ownerPage.getByTestId('personal-modal-close').click();
     await ownerPage.close();
 
     for (const audience of ['friend', 'public']) {
       const shared = await browser.newPage();
       await shared.route('**/api/friends', route => route.request().postDataJSON()?.action === 'card-preview'
-        ? route.fulfill({ json: { card: { name: '旅行助手', description: '', ownerName: '小岛', audience }, eligible: true, authRequired: false, canResume: false, signedIn: true, authAvailable: false } })
+        ? route.fulfill({ json: { card: {
+          name: '旅行助手', description: '根据交通、天气和出发时间，整理一份周末行程。', ownerName: '小岛', audience,
+          profile: { harness: 'codex', color: 'teal', icon: 'compass', model: { name: 'gpt-6.2-sol', provider: 'OpenAI', thinking: 'high' } },
+        }, eligible: true, authRequired: false, canResume: false, signedIn: true, authAvailable: false } })
         : route.continue());
       const token = 'a'.repeat(43);
       await shared.goto('http://127.0.0.1:' + host.address().port + '/friends.html#card=' + token);
@@ -154,8 +181,30 @@ try {
       if (audience === 'friend') await expect(shared.getByTestId('agent-origin-tag')).toHaveText('好友');
       else await expect(shared.getByTestId('agent-origin-tag')).toHaveCount(0);
       await expect(shared.getByTestId('im-agent-card-quota')).toHaveCount(0);
+      await expect(shared.getByTestId('agent-shared-model')).toContainText('gpt-6.2-sol');
+      if (audience === 'public') {
+        await shared.setViewportSize({ width: 390, height: 844 });
+        expect(await shared.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+        await shared.getByTestId('agent-shared-profile').screenshot({ path: join(output, 'shared-agent-card.png') });
+      }
       await shared.close();
     }
+    const social = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const person = { code: 'CONTACT-QA', name: '周小雨' };
+    await social.route('**/api/friends', route => route.request().postDataJSON()?.action === 'preview'
+      ? route.fulfill({ json: { person, socialProfile: {
+        person, bio: '记录城市里值得停下来看一眼的地方。',
+        counts: { following: 12, followers: 36 }, following: false, followsYou: false, canMessage: false,
+        agents: [{ name: '周末路线助手', description: '根据时间和天气整理行程。', sample: '雨天备选路线经过两家有遮雨休息区的咖啡店。' }],
+      } } })
+      : route.fulfill({ json: { enabled: true, profile: null, relationships: [], invitation: null } }));
+    await social.goto(`http://127.0.0.1:${host.address().port}/friends.html#invite=${'b'.repeat(43)}`);
+    const personCard = social.getByTestId('friends-social-profile');
+    await expect(personCard).toContainText(person.name);
+    await expect(personCard.getByTestId('friends-profile-featured-agent')).toBeVisible();
+    expect(await social.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await personCard.screenshot({ path: join(output, 'social-profile-card.png') });
+    await social.close();
   }
   expect(errors).toEqual([]);
   await writeFile(join(output, 'result.json'), JSON.stringify({ passed: true, scope: native ? 'hidden Electron IPC with synthetic source device' : 'synthetic two-instance HTTP/browser metadata', checks: ['model and thinking', 'remote-device tag', ...(!native ? ['local and friend source tags', 'single weekly Pro quota', 'lazy daily usage disclosure', 'public link omits friend tag and quota'] : []), 'window percentage including zero', 'credits and reset', '390px layout', 'light/dark/high contrast card', 'keyboard disclosure', 'accessible quota meters including zero', 'source update', ...(!native ? ['late refresh cannot overwrite newer configuration'] : []), 'offline retained timestamp'], errors }, null, 2));

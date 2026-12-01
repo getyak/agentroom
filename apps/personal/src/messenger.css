@@ -197,7 +197,6 @@
 .im-contact-summary .im-avatar.large { width: 46px; height: 46px; }
 .im-contact-summary .im-avatar-agent.large { border-radius: 13px; }
 .im-contact-summary .im-avatar.large > svg { width: 23px; height: 23px; }
-.im-contact-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .im-contact-detail h2 { font-size: 20px; line-height: 1.25; font-weight: 650; margin: 0; overflow-wrap: anywhere; }
 .im-contact-summary p { margin-block: 4px 0; font-size: 13px; line-height: 1.5; color: var(--im-muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .im-contact-summary .im-handle { color: var(--im-blue); font-size: 12px; overflow-wrap: anywhere; }

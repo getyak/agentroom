@@ -4,6 +4,7 @@ import { Avatar } from "./ContactAvatar";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import "./social-profile.css";
+import "./profile-cards.css";
 
 export type Person = { code: string; name: string };
 type Presence = "hidden" | "online" | "busy";
@@ -70,16 +71,16 @@ export function SocialProfileCard({ profile, origin, actions }: {
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", recheck); };
   }, [profile]);
   const initials = Array.from(person.name.trim()).slice(0, 2).join("");
-  return <article className="social-profile" data-testid="friends-social-profile">
-    <header className="social-profile-header">
+  return <article className="social-profile profile-card-surface" data-testid="friends-social-profile">
+    <header className="social-profile-header profile-card-header">
       <span className="social-person-avatar" aria-hidden="true">{initials}</span>
       <div className="social-person-copy">
         <h2>{person.name}</h2>
         {bio && <p>{bio}</p>}
-        <ProfileStats counts={counts} />
         {presence && profile !== expiredProfile && <small className="social-presence" data-presence={presence} data-testid="friends-profile-presence">
           {presence === "busy" ? "忙碌" : "在线"}
         </small>}
+        <ProfileStats counts={counts} />
       </div>
     </header>
     {actions && <div className="social-profile-actions">{actions}</div>}

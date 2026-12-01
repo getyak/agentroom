@@ -832,29 +832,34 @@ function Messenger() {
       </> : screen === "contacts" && contact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人信息</strong></header>
         <div className="im-contact-detail" key={contact.id} data-testid="im-contact-detail">
-          <div className={contact.kind === "agent" ? "im-contact-identity-card" : "im-contact-identity"} data-testid={contact.kind === "agent" ? "im-contact-business-card" : undefined}>
-            <div className="im-contact-summary">
-              <Avatar contact={contact} size="large" />
-              <div>
-                <div className="im-contact-name">
+          <article className="im-contact-identity-card profile-card-surface" data-contact-kind={contact.kind}
+            data-testid={contact.kind === "agent" ? "im-contact-business-card" : "im-contact-human-card"}>
+            <header className="im-contact-card-head profile-card-header">
+              <div className="im-contact-summary">
+                <Avatar contact={contact} size="large" />
+                <div className="im-contact-card-copy">
                   <h2>{contact.name}</h2>
-                  <AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />
-                  {!(contact.kind === "agent" && contact.binding?.type === "connection" && contact.handle.startsWith("remote-")) && <span className="im-handle">@{contact.handle}</span>}
+                  <div className="im-contact-card-meta">
+                    <AgentOriginTag origin={contact.agentOrigin} deviceName={contact.presence?.deviceName} />
+                    {!(contact.kind === "agent" && contact.binding?.type === "connection" && contact.handle.startsWith("remote-")) && <span className="im-handle">@{contact.handle}</span>}
+                  </div>
+                  {description && <p>{description}</p>}
+                  <ContactStatusDetails contact={contact} />
                 </div>
-                {description && <p>{description}</p>}
-                <ContactStatusDetails contact={contact} />
+                {canOpenAgentSharing(contact) && <button type="button" className="im-contact-share im-icon"
+                  aria-label="分享 Agent" title="分享 Agent" data-testid="im-contact-share" onClick={() => openAgentSharing(contact.id)}><Share2 size={16} aria-hidden="true" /></button>}
               </div>
-              {canOpenAgentSharing(contact) && <button type="button" className="im-contact-share im-icon"
-                aria-label="分享 Agent" title="分享 Agent" data-testid="im-contact-share" onClick={() => openAgentSharing(contact.id)}><Share2 size={16} aria-hidden="true" /></button>}
-            </div>
-            {contact.sourceName && contact.sourceName !== contact.name && <details className="im-contact-source" data-testid="im-contact-source-name"><summary>原服务名称</summary><p>{contact.sourceName}</p></details>}
-            {contact.kind === "agent" && <AgentCard contact={contact} />}
-            <div className="im-profile-actions">
-              <button className="im-primary" onClick={() => void startChat(contact)} disabled={busy === contact.id || !canStartContactChat(contact)} data-testid="im-start-chat"><MessageCircle size={16} aria-hidden="true" />{contact.kind === "human" ? "打开本地对话" : "发送消息"}</button>
-              <button className="im-secondary" onClick={() => setContactEditor(contact)} data-testid="im-edit-contact">编辑身份</button>
-              {contact.kind === "agent" && <button className="im-text-button" onClick={() => setProfileId(contact.id)} data-testid="im-agent-profile-open">目标与运行安排<ChevronRight size={14} aria-hidden="true" /></button>}
-            </div>
-          </div>
+              <div className="im-profile-actions">
+                <button className="im-primary" onClick={() => void startChat(contact)} disabled={busy === contact.id || !canStartContactChat(contact)} data-testid="im-start-chat"><MessageCircle size={16} aria-hidden="true" />{contact.kind === "human" ? "打开本地对话" : "发送消息"}</button>
+                <button className="im-secondary" onClick={() => setContactEditor(contact)} data-testid="im-edit-contact">编辑身份</button>
+                {contact.kind === "agent" && <button className="im-text-button" onClick={() => setProfileId(contact.id)} data-testid="im-agent-profile-open">目标与运行安排<ChevronRight size={14} aria-hidden="true" /></button>}
+              </div>
+            </header>
+            {(contact.kind === "agent" || contact.sourceName && contact.sourceName !== contact.name) && <div className="im-contact-card-body">
+              {contact.kind === "agent" && <AgentCard contact={contact} />}
+              {contact.sourceName && contact.sourceName !== contact.name && <details className="im-contact-source" data-testid="im-contact-source-name"><summary>原服务名称</summary><p>{contact.sourceName}</p></details>}
+            </div>}
+          </article>
           {contact.kind === "agent" && <details className="im-profile-info"><summary>身份与回复方式</summary><p>{contact.instructions || "尚未自定义，使用这位助手的默认身份。"}</p><dl><div><dt>使用助手</dt><dd>{contact.providerName}</dd></div><div><dt>接下来使用</dt><dd>{contact.execution?.model || "助手默认模型"}{contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}</dd></div><div><dt>私聊</dt><dd>每条消息都回应</dd></div><div><dt>群聊</dt><dd>根据自己的身份和上下文决定是否回复</dd></div></dl><button className="im-text-button" onClick={() => setPreferences(true)}>管理连接<ChevronRight size={15} /></button></details>}
           {contact.kind === "human" && <p className="im-callout">还未接入跨设备消息网络。这里的对话仅保存在这台 Mac，对方收不到消息。</p>}
         </div>
