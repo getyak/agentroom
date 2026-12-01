@@ -478,6 +478,8 @@
 .im-reply-state > .im-avatar.small > svg { width: 15px; height: 15px; }
 .im-reply-state > .im-text-button { flex-shrink: 0; min-height: 28px; padding-inline: 6px; border-radius: 6px; }
 .im-reply-label { display: flex; align-items: center; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
+.im-reply-state.in-progress { width: fit-content; max-width: 100%; }
+.im-reply-state.in-progress .im-reply-label { width: fit-content; max-width: 100%; padding: 4px 9px; border-radius: 8px; background: var(--im-well); }
 .im-reply-state p { font-size: 12px; margin: 4px 0 0; line-height: 1.5; overflow-wrap: anywhere; max-width: 520px; }
 .im-reply-state.queued { opacity: .75; }
 .im-reply-state.attention { color: #9f7434; }

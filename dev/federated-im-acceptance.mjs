@@ -300,6 +300,26 @@ async function reactionMessage(page) {
   };
 }
 
+async function verifyDirectMessageLayout(row, outgoing) {
+  const avatar = await row.getByTestId('im-avatar').boundingBox();
+  const bubble = await row.getByTestId('matrix-message-text').boundingBox();
+  const reply = await row.getByTestId('matrix-reply').boundingBox();
+  const reaction = await row.getByTestId(`matrix-react-${await row.getAttribute('data-message-id')}`).boundingBox();
+  const quoteNode = row.getByTestId('matrix-message-quote');
+  const quote = await quoteNode.count() ? await quoteNode.boundingBox() : null;
+  assert(avatar && bubble && reply && reaction, 'The portrait, bubble and controls have layout boxes');
+  if (quote) {
+    assert(avatar.y <= quote.y && quote.y < bubble.y, 'The portrait starts at the top of the quoted reply');
+  } else {
+    assert(Math.abs(avatar.y - bubble.y) <= 1, 'The portrait starts at the top of the bubble');
+  }
+  assert(reply.y >= bubble.y && reply.y + reply.height <= bubble.y + bubble.height,
+    'The desktop reply button fits beside the bubble');
+  assert(outgoing ? reply.x + reply.width <= bubble.x : reply.x >= bubble.x + bubble.width,
+    'The reply button sits on the side facing the center of the chat');
+  assert(Math.abs(reaction.x - reply.x - reply.width) <= 6, 'The reply and reaction buttons stay together');
+}
+
 async function setReaction(page, message, emoji, keyboard = false) {
   if (keyboard) {
     await message.trigger.focus();
@@ -346,11 +366,13 @@ async function verifyQuoteSend(page) {
 
 async function verifyQuoteReceived(page, account, senderMxid) {
   const duplicate = page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText });
-  const quote = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText }).getByTestId('matrix-message-quote');
+  const quotedRow = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText });
+  const quote = quotedRow.getByTestId('matrix-message-quote');
   await assertMessage(page, '这是我写的第一行。');
   const replyBody = page.getByTestId('matrix-message-text').filter({ hasText: quoteReplyText });
   assert.equal(await replyBody.textContent(), quoteReplyText);
   await quote.waitFor();
+  await verifyDirectMessageLayout(quotedRow, false);
   assert.equal(await duplicate.count(), 2);
   const targetId = await quote.getAttribute('data-reply-to');
   assert(targetId?.startsWith('$'));
@@ -534,6 +556,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     await assertMessage(page, 'Federated encrypted reply from Bob');
     if (testReactions) {
       const message = await reactionMessage(page);
+      await verifyDirectMessageLayout(message.row, true);
       await page.getByTestId('matrix-composer').hover();
       await page.getByTestId('matrix-composer').focus();
       assert.equal(await message.trigger.evaluate(el => getComputedStyle(el.closest('details')).opacity), '0', 'Reaction picker should be concealed before hover');
@@ -574,6 +597,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     if (testComposer) await readEmojiMessage(page);
     if (testReactions) {
       const message = await reactionMessage(page);
+      await verifyDirectMessageLayout(message.row, false);
       await message.chip('👍').waitFor();
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'false');
       await setReaction(page, message, '👍', true);

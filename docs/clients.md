@@ -152,6 +152,10 @@ Conversation-list message previews render Markdown emphasis, inline code and str
 
 Matrix message content uses `matrix-message-text` within `matrix-message`.
 
+In Matrix direct chats, the avatar aligns with the top of the message content. At desktop widths with a mouse or trackpad, reply and reaction controls appear beside the bubble on hover or keyboard focus. Existing reactions stay below the message.
+
+While a local Agent is preparing, thinking, writing, or saving a reply, a compact status label appears in that reply's slot. It follows the reported phase and clears when the completed reply is shown.
+
 Personal, federated, Friends, guest group and shared Agent composers insert emoji at the caret or replace the selection. The picker returns focus to the draft after insertion. Enter sends and Shift+Enter inserts a newline. Enter during IME composition leaves the draft in the input method.
 
 Completed direct replies display their Markdown content without a sender name, model, per-message time, delivery checkmark or original-artifact link. Groups show a compact sender and trusted owner/friend/AI label. Direct replies have no repeated avatar; groups retain an avatar button with the sender's accessible name and hover title. Incomplete replies, local-only human delivery and actionable run states remain visible. Reply/copy tools appear on hover or keyboard focus; touch devices give them a separate row. Day separators and sidebar update times remain orientation aids. Normal connected status and composer keyboard hints are omitted. Focus mode hides the conversation list while keeping the navigation rail available; its toolbar button and shortcuts reveal the list before changing screens. The message timeline uses a slim, rounded scrollbar with a transparent track (6 CSS pixels in Electron), a muted thumb that becomes clearer on hover or keyboard focus, and stronger visibility in increased-contrast or forced-color modes.
