@@ -4,6 +4,7 @@ import { isMatrixInvitation, isMatrixOutgoingRequest, matrixReactionEmoji, type 
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
+import { CopyMessageButton } from "./ChatMessage";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { Modal } from "./ConversationPanels";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
@@ -596,10 +597,10 @@ function continuesMatrixMessage(message: MatrixMessage, previous: MatrixMessage 
   return elapsed >= 0 && elapsed <= 2 * 60_000;
 }
 
-function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgent, reacting, original, onReact, onReply, onJump, onOpenContact }: {
+function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgent, reacting, original, onReact, onReply, onCopyStatus, onJump, onOpenContact }: {
   message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; continued: boolean; failedAgent?: string; reacting: boolean;
   original?: MatrixMessage; onReact?(emoji: MatrixReactionEmoji | null): void; onReply?(): void;
-  onJump?(id: string): void; onOpenContact?(trigger: HTMLButtonElement): void;
+  onCopyStatus(message: string): void; onJump?(id: string): void; onOpenContact?(trigger: HTMLButtonElement): void;
 }) {
   const mine = message.sender === mxid;
   const isGroup = room?.kind === "group";
@@ -612,11 +613,12 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   const chips = <MessageReactionChips scope="matrix" messageId={message.id} disabled={reacting}
     actors={reactions.map(reaction => ({ emoji: reaction.emoji, name: reaction.senderName, own: reaction.sender === mxid }))}
     onSelect={onReact && chooseReaction} />;
-  const controls = (onReply || onReact) && <div className="matrix-message-controls">
+  const controls = message.text !== null && <div className="matrix-message-controls">
     {onReply && <button type="button" className="im-icon matrix-reply-action" data-testid="matrix-reply" title="回复这条消息"
       aria-label="回复这条消息" onClick={onReply}><Reply size={15} aria-hidden="true" /></button>}
     {onReact && <MessageReactionPicker scope="matrix" messageId={message.id} disabled={reacting}
       selected={emoji => ownReactions.has(emoji)} onSelect={chooseReaction} />}
+    <CopyMessageButton text={message.text} onError={onCopyStatus} onCopied={() => onCopyStatus("已复制消息")} />
   </div>;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
@@ -678,6 +680,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
   const reactionRequests = useRef(new Set<string>());
   const [reacting, setReacting] = useState(new Set<string>());
   const [reactionError, setReactionError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
   const timeline = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const previousMessages = useRef<readonly MatrixMessage[]>(emptyMatrixTimeline);
@@ -791,6 +794,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
             <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
               onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
               original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
+               onCopyStatus={setCopyStatus}
               onReply={canReact && draftKey ? () => { updateMatrixDraft(draftKey, { replyTo: message.id }); composerRef.current?.focus({ preventScroll: true }); } : undefined}
               reacting={reacting.has(message.id)} onReact={canReact ? emoji => void react(message.id, emoji) : undefined}
               failedAgent={message.ownTransactionId ? failures.get(message.ownTransactionId) : undefined} />
@@ -803,6 +807,7 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
       }}><ArrowDown size={15} aria-hidden="true" />{historyStatus === "new" ? "有新消息" : "回到最新"}</button>}
     </div>
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
+    {copyStatus && <p className="im-composer-hint" role="status" data-testid="matrix-copy-status">{copyStatus}</p>}
     {canSend && mxid && deviceId && draftKey ? <MatrixChatComposer key={deviceId} inputRef={composerRef} roomId={roomId} mxid={mxid} deviceId={deviceId}
       agents={contact ? ownAgents : undefined} act={act} draft={draft} draftKey={draftKey}
       original={draft.replyTo ? messagesById.get(draft.replyTo) : undefined}

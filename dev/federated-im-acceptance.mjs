@@ -390,6 +390,23 @@ async function verifyQuoteReceived(page, account, senderMxid) {
   assert.equal(await replyBody.textContent(), quoteReplyText);
   await quote.waitFor();
   await verifyDirectMessageLayout(quotedRow, false);
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      configurable: true,
+      value: async text => { document.documentElement.dataset.acceptanceClipboard = text; },
+    });
+  });
+  try {
+    await quotedRow.hover();
+    await quotedRow.getByTestId('im-message-copy').click();
+    await page.getByTestId('matrix-copy-status').getByText('已复制消息', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.acceptanceClipboard), quoteReplyText);
+  } finally {
+    await page.evaluate(() => {
+      delete navigator.clipboard.writeText;
+      delete document.documentElement.dataset.acceptanceClipboard;
+    });
+  }
   assert.equal(await duplicate.count(), 2);
   const targetId = await quote.getAttribute('data-reply-to');
   assert(targetId?.startsWith('$'));

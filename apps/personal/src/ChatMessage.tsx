@@ -21,7 +21,7 @@ export function CopyMessageButton({ text, onError, onCopied }: { text: string; o
       onCopied?.();
     } catch { onError("暂时无法复制，请选中文字复制"); }
   };
-  return <button className="im-icon" type="button" aria-label="复制消息" title="复制消息" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /></button>;
+  return <button className="im-icon" type="button" data-testid="im-message-copy" aria-label="复制消息" title="复制消息" onClick={() => void copy()}><Copy size={14} aria-hidden="true" /></button>;
 }
 
 export function ChatSendButton({ disabled, sending, label = "发送消息", testId = "im-send" }: {
