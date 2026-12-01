@@ -1,0 +1,68 @@
+.im-approval-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 3px;
+  flex: none;
+  margin: 12px 12px 0;
+  padding: 3px;
+  border: 1px solid var(--im-line);
+  border-radius: 10px;
+  background: var(--im-well);
+}
+.im-app .im-approval-modes button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  min-height: 34px;
+  gap: 5px;
+  padding: 4px 2px;
+  border-radius: 7px;
+  color: var(--im-muted);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: none;
+}
+.im-app .im-approval-modes button[aria-pressed="true"] {
+  color: var(--im-blue);
+  background: var(--im-paper);
+  box-shadow: var(--im-row-shadow);
+  font-weight: 650;
+}
+.im-approval-modes button > span { color: var(--im-blue); font-variant-numeric: tabular-nums; }
+.im-approval-entry { align-items: flex-start; }
+.im-approval-entry .im-row-copy { gap: 3px; }
+.im-approval-entry-primary { display: flex; align-items: baseline; gap: 6px; }
+.im-approval-entry-primary strong {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.im-approval-entry-status { flex: none; color: var(--im-muted); font-size: 11px; white-space: nowrap; }
+.im-approval-entry-status[data-actionable="true"] { color: var(--im-ink); font-weight: 650; }
+.im-approval-entry-meta {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  gap: 5px;
+  color: var(--im-muted);
+  white-space: nowrap;
+  font-size: 11px;
+}
+.im-approval-entry-meta > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+.im-approval-entry-meta time { margin-inline-start: auto; flex: none; font-variant-numeric: tabular-nums; }
+.im-approval-technical { margin-top: 7px; font-size: 12px; color: var(--im-muted); overflow-wrap: anywhere; }
+.im-approval-technical summary { cursor: pointer; }
+.im-approval-receipt > span { flex: 1; min-width: 0; }
+.im-approval-receipt > button { flex: none; }
+
+@media (max-width: 760px) {
+  .im-approval-modes { margin-inline: 10px; }
+  .im-approval-modes button { min-height: 44px; }
+}
+@media (forced-colors: active) {
+  .im-approval-modes button[aria-pressed="true"] { outline: 1px solid Highlight; }
+}

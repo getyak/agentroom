@@ -146,6 +146,10 @@ export function MatrixApprovalHistory({ request, decision }: { request: Federate
     <div className="contact-approval-message"><RichText text={request.purpose} /></div>
     {decision.duration && <small>允许期限 · {durationLabels[decision.duration]}</small>}
     <small>处理时间 · <time dateTime={decision.decidedAt}>{new Date(decision.decidedAt).toLocaleString()}</time></small>
+    {decision.action === "allow" && <small data-testid="matrix-agent-approval-execution">调用状态 · {request.state === "allowed" ? "等待执行" : statusLabels[request.state]}</small>}
+    {decision.workspaceFiles?.length ? <details><summary>已授权的文件版本</summary>
+      <ul>{decision.workspaceFiles.map(file => <li key={file.path}>{file.path} · 第 {file.revision} 版</li>)}</ul>
+    </details> : null}
   </article>;
 }
 

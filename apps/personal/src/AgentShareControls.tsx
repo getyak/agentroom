@@ -10,7 +10,7 @@ import type { Contact } from "./types";
 type Audience = "friend" | "email" | "public";
 type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string };
 type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean }; relationships: { person: { code: string; name: string }; state: string }[] };
-export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number };
+export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
 const action = <T,>(name: string, fields = {}) => api<T>("/friends", { action: name, ...fields });
@@ -220,7 +220,7 @@ export function useVisitorApprovals(enabled: boolean, viewingInbox: boolean) {
   return { requests: enabled ? requests : [], refresh, invalidate };
 }
 
-export function VisitorApproval({ request, refresh }: { request: VisitorRequest; refresh: () => Promise<void> }) {
+export function VisitorApproval({ request, refresh, onResolved }: { request: VisitorRequest; refresh: () => Promise<void>; onResolved?: (message: string) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const decide = async (decision: Decision) => {
@@ -229,6 +229,7 @@ export function VisitorApproval({ request, refresh }: { request: VisitorRequest;
     try {
       await action("card-decide", { conversationId: request.id, requestId: request.requestId, decision });
       await refresh();
+      onResolved?.(decision !== "deny" ? "已允许访客对话" : request.status === "allowed" ? "已撤销访客授权" : "已拒绝访客申请");
     } catch (error) { setError(describe(error)); }
     finally { setBusy(false); }
   };
@@ -236,6 +237,7 @@ export function VisitorApproval({ request, refresh }: { request: VisitorRequest;
     <h3><ShieldCheck size={18} />访客请求与 {request.agentName} 对话</h3>
     <p className="friends-muted">{request.nickname}</p>
     <blockquote>{request.text}</blockquote>
+    {request.requestedAt && <p className="friends-muted">申请时间 · <time dateTime={new Date(request.requestedAt).toISOString()}>{new Date(request.requestedAt).toLocaleString()}</time></p>}
     {request.status === "pending" && <><p className="friends-muted">本次对话最多持续 1 小时。</p>
       <div className="friends-actions">{choices.map(choice => <button type="button" key={choice.value} disabled={busy}
         className={choice.value === "once" ? "im-primary" : "im-secondary"} onClick={() => void decide(choice.value)}
@@ -244,7 +246,9 @@ export function VisitorApproval({ request, refresh }: { request: VisitorRequest;
       <p role="status">已允许{request.expiresAt ? `，至 ${new Date(request.expiresAt).toLocaleString()}` : ""}</p>
       <button type="button" className="im-secondary" disabled={busy} onClick={() => void decide("deny")} data-testid="im-agent-visitor-withdraw">撤销允许</button>
     </div>}
-    {request.status === "denied" && <p role="status">已拒绝</p>}
+    {request.status === "expired" && <p role="status">授权已到期{request.expiresAt ? ` · ${new Date(request.expiresAt).toLocaleString()}` : ""}</p>}
+    {request.decision && request.decision !== "deny" && <p className="friends-muted">原授权 · {choices.find(choice => choice.value === request.decision)?.label}</p>}
+    {request.status === "denied" && <p role="status">当前不允许</p>}
     {error && <p className="friends-error" role="alert">{error}</p>}
   </section>;
 }

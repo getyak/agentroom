@@ -45,10 +45,10 @@ export type ImportedAgent = { contactId: string; name: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
 export type AgentCallReason = "scope-changed";
 export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
-export type AgentCallDecision = { action: "allow" | "deny"; decidedAt: string; duration?: AgentCallDuration };
+export type AgentCallDecision = { action: "allow" | "deny"; decidedAt: string; duration?: AgentCallDuration; workspaceFiles?: WorkspaceReference[] };
 export type FederatedOwnerRequest = {
   id: string; version: number; state: AgentCallState; reason?: AgentCallReason; requestId: string; requesterMxid: string;
-  roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
+  roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; receivedAt?: string; updatedAt: string; expiresAt: string;
   workspaceChoices?: (WorkspaceReference & { size: number })[];
 };
 export type FederatedOwnerGrant = {

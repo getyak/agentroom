@@ -3,12 +3,23 @@ import { api, key } from './api';
 import { Modal } from './ConversationPanels';
 import type { CapabilityRequest, Contact, OwnerCollaboration } from './types';
 
-export function OwnerPermissionReview({ requestId, contacts, onClose, onChanged }: { requestId: string; contacts: Contact[]; onClose: () => void; onChanged: () => Promise<unknown> }) {
+export function OwnerPermissionReview({ requestId, contacts, onClose, onChanged, onResolved }: {
+  requestId: string; contacts: Contact[]; onClose: () => void; onChanged: () => Promise<unknown>; onResolved?: (message: string) => void;
+}) {
   const [request, setRequest] = useState<CapabilityRequest | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const load = async () => setRequest(await api<CapabilityRequest>(`/capability-requests/${requestId}`));
   useEffect(() => { let live = true; void api<CapabilityRequest>(`/capability-requests/${requestId}`).then(value => live && setRequest(value)).catch(e => live && setError(e.message)); return () => { live = false; }; }, [requestId]);
   const name = (id: string) => id === 'self' ? '你' : contacts.find(item => item.id === id)?.name || id;
-  const decide = async (choice: string) => { if (!request) return; setBusy(true); try { await api(`/capability-requests/${requestId}/${choice === 'revoke' ? 'revoke' : 'decision'}`, { ...(choice === 'revoke' ? {} : { choice }), version: request.version, clientId: key() }); await load(); await onChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } };
+  const decide = async (choice: string) => {
+    if (!request) return;
+    setBusy(true);
+    try {
+      await api(`/capability-requests/${requestId}/${choice === 'revoke' ? 'revoke' : 'decision'}`, { ...(choice === 'revoke' ? {} : { choice }), version: request.version, clientId: key() });
+      await load();
+      await onChanged();
+      onResolved?.(choice === 'revoke' ? '已撤销共创权限' : choice === 'approve' ? '已同意共创权限' : '已拒绝共创权限');
+    } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
   return <Modal title="私有权限审核" onClose={onClose}><div className="artifact-records" data-testid="artifact-owner-permission"><p>此详情仅供作品所有者审核。</p>{error && <p className="im-error" role="alert">{error}</p>}{request && <><strong>{name(request.requestedBy)} · {request.capability} · {request.state}</strong><p>{request.reason}</p><dl><dt>作品与版本</dt><dd>{request.artifactId || '当前作品'} · {request.revisionId || '无'}</dd><dt>文件范围</dt><dd>{request.paths.join('、')}</dd><dt>执行者</dt><dd>{name(request.contactId)}</dd><dt>资料接收者</dt><dd data-testid="artifact-permission-audience">{request.audienceIds.map(name).join('、')}</dd></dl><p>{request.workId ? '仅用于这轮共创。成果会限制给本次获准的接收者；共享给整个群聊需要另行决定。' : '这次读取授权会把所选范围共享给列出的群聊接收者。'}</p>{request.state === 'pending' && <footer>{['approve', 'reject'].map(choice => <button key={choice} className={choice === 'approve' ? 'im-primary' : 'im-secondary'} disabled={busy} data-testid={`artifact-permission-${choice}`} onClick={() => void decide(choice)}>{choice === 'approve' ? '同意以上范围' : '不授权'}</button>)}</footer>}{request.state === 'approved' && request.workId && <button className="im-secondary" disabled={busy} data-testid="artifact-permission-revoke" onClick={() => void decide('revoke')}>撤回授权并停止本轮</button>}</>}</div></Modal>;
 }
 

@@ -98,7 +98,6 @@ try {
   await page.setViewportSize({ width: 1200, height: 850 });
   await page.getByTestId('im-nav-approvals').click();
   await expect(page.getByTestId('im-approval-original_permission')).toHaveCount(0);
-  await page.getByTestId('im-filter-toggle').click();
   await page.getByTestId('im-filter-history').click();
   await expect(page.getByTestId('im-approval-accepted_choice')).toHaveCount(0);
   check('provider choices stay in chat and do not appear in either inbox view');
@@ -107,10 +106,11 @@ try {
     window.syntheticOpenedInstances = [];
     window.syntheticMatrixCommands = [];
     const account = { mxid: '@owner:fixture.test', homeserver: 'https://fixture.test' };
-    const contact = { id: '!private:fixture.test', title: '合成好友', membership: 'join', kind: 'contact', encrypted: true, accepted: true, updatedAt: 100 };
+    const contact = { id: '!private:fixture.test', title: '合成好友', peerMxid: '@friend:fixture.test', membership: 'join', kind: 'contact', encrypted: true, accepted: true, updatedAt: 100 };
     let rooms = [contact, { id: '!group:fixture.test', title: '合成群聊', membership: 'invite', kind: 'group', encrypted: true, inviterMxid: '@friend:fixture.test', updatedAt: 101 }];
     let agentApprovals = [{ kind: 'call', agentName: '合成 Pi', channelRoomId: contact.id, requesterMxid: '@friend:fixture.test',
-      request: { id: 'synthetic-agent-call', version: 3, agentId: 'agent_pi', requesterMxid: '@friend:fixture.test', purpose: '整理本次会议记录', state: 'pending' } }];
+      request: { id: 'synthetic-agent-call', version: 3, agentId: 'agent_pi', requesterMxid: '@friend:fixture.test', purpose: '整理本次会议记录', state: 'pending',
+        receivedAt: new Date(Date.now() + 60_000).toISOString() } }];
     window.syntheticMatrixStatus = () => ({ state: 'ready', account, rooms, agentApprovals });
     window.agentStudioPersonal = {
       platform: 'synthetic', version: 'synthetic',
@@ -118,7 +118,7 @@ try {
       matrix: async command => {
         window.syntheticMatrixCommands.push(command);
         if (command.action === 'agent-decide') agentApprovals = agentApprovals.map(entry => ({ ...entry,
-          request: { ...entry.request, state: 'succeeded' },
+          request: { ...entry.request, state: 'failed' },
           decision: { action: 'allow', duration: command.decision, decidedAt: '2026-11-30T14:00:00.000Z' } }));
         if (command.action === 'accept') rooms = rooms.map(room => room.id === command.roomId ? { ...room, membership: 'join' } : room);
         return window.syntheticMatrixStatus();
@@ -143,7 +143,8 @@ try {
   const friendWrites = [];
   let friendState = 'pending';
   const friends = () => ({ enabled: true, profile: { code: 'OWNER-CODE', name: '合成账号' }, invitation: null,
-    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3 }] });
+    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3, updatedAt: new Date().toISOString() },
+      { person: { code: 'WAITING-CODE', name: '待接受好友' }, state: 'pending', direction: 'outgoing', source: 'code', version: 1 }] });
   await page.route('**/api/friends', async route => {
     if (route.request().method() === 'POST') {
       friendWrites.push(route.request().postDataJSON());
@@ -155,6 +156,12 @@ try {
   await page.reload();
   await page.getByTestId('im-nav-approvals').click();
   for (const type of ['people', 'groups', 'agents']) await expect(page.getByTestId(`im-approval-relationship-${type}`)).toHaveCount(1);
+  await expect(page.getByTestId('im-approval-count')).toHaveText('3');
+  await expect(page.getByTestId('im-list-scroll').getByTestId(/^im-approval-relationship-(people|groups|agents)$/).first()).toHaveAttribute('data-testid', 'im-approval-relationship-agents');
+  await page.getByTestId('im-filter-outgoing').click();
+  await expect(page.getByTestId('im-approval-relationship-people')).toContainText('待接受好友');
+  await expect(page.getByTestId('im-approval-relationship-agents')).toHaveCount(0);
+  await page.getByTestId('im-approval-pending').click();
   await page.getByTestId('im-approval-relationship-people').click();
   await page.getByTestId('im-approval-accept').click();
   await expect(page.getByTestId('im-approval-receipt')).toHaveText('已添加好友');
@@ -170,20 +177,33 @@ try {
     action: 'agent-decide', expectedAccount: '@owner:fixture.test', roomId: '!private:fixture.test',
     requestKey: 'synthetic-agent-call', version: 3, decision: 'week', workspaceFiles: []
   });
-  await page.getByTestId('im-filter-toggle').click();
-  await page.getByTestId('im-filter-history').click();
+  await page.getByTestId('im-approval-receipt-history').click();
+  await expect(page.getByTestId('im-filter-history')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('im-main')).toBeFocused();
   const agentHistory = page.getByTestId('im-approval-relationship-agents');
   await expect(agentHistory).toContainText('已同意');
-  await agentHistory.click();
+  await expect(agentHistory).toHaveAttribute('aria-current', 'true');
   await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('整理本次会议记录');
   await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('7 天');
+  await expect(page.getByTestId('matrix-agent-approval-execution')).toContainText('执行失败');
+  await expect(page.getByTestId('im-approval-count')).toHaveText('1');
   await expect(page.getByTestId('matrix-agent-allow')).toHaveCount(0);
   await expect(page.getByTestId('matrix-agent-deny')).toHaveCount(0);
-  check('approved friend Agent requests leave pending and open read-only in History');
+  await page.screenshot({ path: join(output, 'approval-history-desktop.png') });
+  await page.getByTestId('im-search').fill('整理本次会议');
+  await expect(agentHistory).toBeVisible();
+  await expect(page.getByTestId('im-approval-relationship-people')).toHaveCount(0);
+  await page.getByTestId('im-search').clear();
+  check('the receipt opens the exact sorted history entry, and an allowed request can still have failed execution');
   await page.getByTestId('im-filter-toggle').click();
   await page.getByTestId('im-filter-groups').click();
+  await expect(page.getByTestId('im-approval-empty')).toHaveText('没有符合条件的审批');
+  await expect(page.getByTestId('matrix-agent-approval-history')).toHaveCount(0);
+  await page.getByTestId('im-approval-pending').click();
+  await expect(page.getByTestId('im-approval-relationship-groups')).toHaveCount(1);
+  await expect(page.getByTestId('im-filter-toggle')).toHaveAttribute('aria-label', /群聊与共创/);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId('im-back').click();
+  await page.screenshot({ path: join(output, 'approval-inbox-narrow.png') });
   await page.getByTestId('im-approval-relationship-groups').click();
   await expect(page.getByTestId('matrix-accept')).toHaveText('加入群聊');
   await page.getByTestId('matrix-accept').click();

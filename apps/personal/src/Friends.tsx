@@ -23,6 +23,7 @@ type Relationship = {
   state: "pending" | "accepted" | "declined" | "withdrawn" | "removed";
   source: "code" | "invite";
   version: number;
+  updatedAt?: string;
 };
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
 type ProfileAgent = { id: string; name: string };

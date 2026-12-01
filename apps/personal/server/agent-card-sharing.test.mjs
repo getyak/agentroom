@@ -155,6 +155,7 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   assert.equal(request.id, visitor.conversation.id);
   assert.equal(request.status, 'pending');
   assert.equal(request.text, send.text);
+  assert.equal(request.requestedAt, f.now);
   const decision = { conversationId: request.id, requestId: request.requestId, decision: 'once' };
   assert.equal((await f.raw('card-decide', decision, visitor.auth)).status, 403);
   assert.equal((await f.ok('card-decide', decision, owner.auth)).requests[0].expiresAt, f.now + 3600_000);
@@ -192,6 +193,10 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   const expired = await f.ok('card-view', { token }, app.auth);
   assert.equal(expired.access, 'unrequested');
   assert.equal(expired.messages.at(-1).status, 'failed');
+  const [historic] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  assert.deepEqual([historic.requestId, historic.status, historic.decision, historic.requestedAt],
+    [request.requestId, 'expired', 'once', request.requestedAt]);
+  assert.equal((await f.raw('card-decide', { ...decision, decision: 'deny' }, owner.auth)).status, 409);
   assert.equal((await f.raw('card-finish', { ...followClaim, text: '延误结果' }, owner.auth)).status, 403);
   assert.equal((await f.ok('card-send', { ...next, clientId: randomUUID() }, app.auth)).access, 'pending');
   assert.equal((await f.raw('card-decide', decision, owner.auth)).status, 409);
