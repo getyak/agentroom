@@ -39,4 +39,4 @@
 
 - [x] Connect the existing public Agent Card and approved friend-call workflow. Keep private history on the source.
 - [x] Connect mobile notification permissions, opaque notification IDs and source-backed deep links. Verify current decisions after opening.
-- [ ] Complete sign-in and conversation interaction through the simulator. The observed iOS 27.2 run covered startup, appearance, the email challenge and rejection of invalid input. The 31 focused backend regressions passed. Confirm signing, APNs and hosted Matrix before distribution.
+- [ ] Complete sign-in and conversation interaction through the simulator. In the isolated iOS 27.2 XCUITest the service accepted the submitted code and created a new phone session. The test stalled before confirming the signed-in chat screen, so the rest of the native journey remains open. The expanded 63-test service regression suite passed. Confirm signing, APNs and hosted Matrix before distribution.

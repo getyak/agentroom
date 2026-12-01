@@ -59,7 +59,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:],
-        includeOrigin: Bool = false, method: String? = nil
+        listFields: [String: [String]] = [:], includeOrigin: Bool = false, method: String? = nil
     ) async throws -> Value {
         var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
@@ -71,6 +71,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             if includeOrigin { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
             var data: [String: Any] = body
             for (key, value) in numberFields { data[key] = value }
+            for (key, value) in listFields { data[key] = value }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
         }
         let (data, response) = try await session.data(for: request, delegate: self)
@@ -106,7 +107,14 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 }
 
 enum RoomKeychain {
-    private static let service = "com.getyak.agentroom.ios"
+    private static let service: String = {
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["AGENTROOM_UI_TEST_SCOPE"], let id = UUID(uuidString: raw) {
+            return "com.getyak.agentroom.ios.acceptance." + id.uuidString
+        }
+        #endif
+        return "com.getyak.agentroom.ios"
+    }()
 
     static func data<Value: Decodable>(_ type: Value.Type, key: String) -> Value? {
         var request = query(key)
@@ -152,11 +160,11 @@ struct FriendsTransport: Sendable {
 
     func action<Response: Decodable & Sendable>(
         _ type: Response.Type, _ action: String, token: String? = nil,
-        fields: [String: String] = [:], numbers: [String: Int] = [:]
+        fields: [String: String] = [:], numbers: [String: Int] = [:], lists: [String: [String]] = [:]
     ) async throws -> Response {
         var body = fields
         body["action"] = action
-        return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body, numberFields: numbers, includeOrigin: true)
+        return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body, numberFields: numbers, listFields: lists, includeOrigin: true)
     }
 }
 

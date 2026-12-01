@@ -14,6 +14,8 @@ final class RoomStore {
     private(set) var chats: [RoomChat] = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
+    private(set) var groupInvitees: [RoomFriend] = []
+    private(set) var groupDetails: [String: FriendGroupDetail] = [:]
     private(set) var approvals: [RoomApproval] = []
     private(set) var sources: [RoomSource] = []
     private(set) var messages: [String: [RoomMessage]] = [:]
@@ -52,6 +54,8 @@ final class RoomStore {
     private struct ChallengeReply: Decodable { let challengeId: String }
     private struct FriendMessages: Decodable { let messages: [FriendMessage] }
     private struct SentMessage: Decodable { let message: FriendMessage }
+    private struct GroupReply: Decodable { let room: FriendGroupSummary }
+    private struct SentGroupMessage: Decodable { let message: FriendGroupMessage }
     private struct FriendPreview: Decodable {
         let person: RoomAccount
         let relationship: FriendState.Relationship?
@@ -94,6 +98,9 @@ final class RoomStore {
     @ObservationIgnored private var contactState: FriendState?
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
+    @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
+    @ObservationIgnored private var groupRevision = 0
+    @ObservationIgnored private var groupLoads: [String: UUID] = [:]
     @ObservationIgnored private var sharedCards: [String: RoomSharedCard] = [:]
     @ObservationIgnored private var sharedAccess: [String: String] = [:]
     @ObservationIgnored private var agentRoutes: [String: SourceRoute] = [:]
@@ -194,6 +201,7 @@ final class RoomStore {
 
     private func refreshState(_ current: AccountCredentials) async {
         let service = FriendsTransport(http: http, origin: current.origin)
+        let priorGroupRevision = groupRevision
         do {
             let state = try await service.state(current.token)
             guard account?.token == current.token else { return }
@@ -205,6 +213,11 @@ final class RoomStore {
             if session == nil { restoreAccountSources(current) }
             session = profile
             contactState = state
+            if priorGroupRevision == groupRevision {
+                groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+                let joined = Set(groupSummaries.values.filter { $0.membership == "joined" }.map(\.id))
+                for id in Set(groupDetails.keys).union(groupLoads.keys).subtracting(joined) { discardGroup(id) }
+            }
             rebuild()
         } catch {
             guard account?.token == current.token else { return }
@@ -312,8 +325,39 @@ final class RoomStore {
             ?? RoomChat(id: friend.id, title: friend.name, summary: "", kind: .friend, time: nil, unreadCount: 0)
     }
 
+    func createGroup(title: String, people: Set<String>) async -> RoomChat? {
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let members = people.sorted()
+        guard (1...80).contains(title.utf16.count), (1...7).contains(members.count),
+              people.isSubset(of: Set(groupInvitees.map(\.id))), let current = account else { return nil }
+        let key = "group-create"
+        return await perform(default: nil, receiptKey: key) {
+            let fingerprint = String(decoding: try JSONEncoder().encode([title] + members), as: UTF8.self)
+            let requestId = try self.receipt(key, material: fingerprint).lowercased()
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let result = try await service.action(GroupReply.self, "group-create", token: current.token,
+                fields: ["title": title, "clientId": requestId], lists: ["people": members])
+            guard self.account?.token == current.token, result.room.owner == current.profile.code,
+                  result.room.membership == "joined" else { return nil }
+            self.groupRevision += 1
+            self.groupSummaries[result.room.id] = result.room
+            self.finishReceipt(key)
+            self.rebuild()
+            return self.chats.first { $0.id == result.room.id }
+        }
+    }
+
+    func canTargetGroupAgent(_ agentId: String, in groupId: String) -> Bool {
+        if receipts["message/" + groupId] != nil { return true }
+        return groupDetails[groupId]?.agents.contains { $0.id == agentId && $0.canCall != false } == true
+    }
+
     func loadMessages(chat: RoomChat) async {
         guard let current = account else { return }
+        if chat.kind == .group {
+            await loadGroupMessages(chat.id, account: current)
+            return
+        }
         do {
             if let card = sharedCards[chat.id] {
                 let result = try await FriendsTransport(http: http, origin: current.origin)
@@ -343,11 +387,58 @@ final class RoomStore {
         }
     }
 
-    func sendMessage(chat: RoomChat, text: String) async -> Bool {
+    private func loadGroupMessages(_ id: String, account current: AccountCredentials) async {
+        guard groupSummaries[id]?.membership == "joined" else { return }
+        let request = UUID()
+        groupLoads[id] = request
+        defer {
+            if groupLoads[id] == request { groupLoads.removeValue(forKey: id) }
+        }
+        do {
+            let service = FriendsTransport(http: http, origin: current.origin)
+            let detail = try await service.action(FriendGroupDetail.self, "group-view", token: current.token,
+                fields: ["groupId": id, "actorCode": current.profile.code])
+            guard account?.token == current.token, groupLoads[id] == request, groupSummaries[id]?.membership == "joined",
+                  detail.room.id == id, detail.room.membership == "joined" else { return }
+            groupDetails[id] = detail
+            messages[id] = detail.messages.map { groupMessage($0, agents: detail.agents, account: current) }
+            rebuild()
+        } catch {
+            let status = (error as? RoomServerError)?.status
+            guard account?.token == current.token, groupLoads[id] == request, [401, 403].contains(status ?? 0) else { return }
+            discardGroup(id)
+            rebuild()
+        }
+    }
+
+    func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, let current = account else { return false }
+        guard !trimmed.isEmpty, let current = account, targetGroupAgentId == nil || chat.kind == .group else { return false }
         let key = "message/" + chat.id
         return await perform(default: false, receiptKey: key) {
+            if chat.kind == .group {
+                guard self.groupSummaries[chat.id]?.membership == "joined" else {
+                    throw RoomServerError(status: 403, message: String(localized: "This group is no longer available."))
+                }
+                if let targetGroupAgentId, !self.canTargetGroupAgent(targetGroupAgentId, in: chat.id) {
+                    throw RoomServerError(status: 403, message: String(localized: "This Agent is no longer available in the group."))
+                }
+                let material = String(decoding: try JSONEncoder().encode([trimmed, targetGroupAgentId ?? ""]), as: UTF8.self)
+                let requestId = try self.receipt(key, material: material).lowercased()
+                var fields = ["groupId": chat.id, "text": trimmed, "clientId": requestId]
+                if let targetGroupAgentId { fields["targetAgentId"] = targetGroupAgentId }
+                let service = FriendsTransport(http: self.http, origin: current.origin)
+                let result = try await service.action(SentGroupMessage.self, "group-send", token: current.token, fields: fields)
+                guard self.account?.token == current.token, self.groupSummaries[chat.id]?.membership == "joined" else { return false }
+                self.groupLoads.removeValue(forKey: chat.id)
+                let message = self.groupMessage(result.message, agents: self.groupDetails[chat.id]?.agents ?? [], account: current)
+                if self.messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
+                    self.messages[chat.id, default: []].append(message)
+                }
+                self.finishReceipt(key)
+                self.rebuild()
+                return true
+            }
             let receipt = try self.receipt(key, material: trimmed)
             if let card = self.sharedCards[chat.id] {
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
@@ -492,7 +583,17 @@ final class RoomStore {
         guard !approval.originalAppOnly, approval.choices.contains(where: { $0.id == choice }), let current = account else { return false }
         let key = "decision/\(approval.id)/\(approval.version ?? -1)"
         let completed = await perform(default: false, receiptKey: key) {
-            if let request = self.friendRequests[approval.id] {
+            if let groupId = approval.threadId, approval.id == "group-invite/" + groupId {
+                guard self.groupSummaries[groupId]?.membership == "invited" else { throw Self.staleApproval() }
+                let service = FriendsTransport(http: self.http, origin: current.origin)
+                let result = try await service.action(GroupReply.self, "group-answer", token: current.token,
+                    fields: ["groupId": groupId, "decision": choice])
+                guard self.account?.token == current.token, result.room.id == groupId,
+                      result.room.membership == (choice == "join" ? "joined" : "declined") else { return false }
+                self.groupRevision += 1
+                self.groupSummaries[groupId] = result.room
+                self.rebuild()
+            } else if let request = self.friendRequests[approval.id] {
                 guard request.version == approval.version else { throw Self.staleApproval() }
                 let service = FriendsTransport(http: self.http, origin: current.origin)
                 _ = try await service.action(Success.self, "respond", token: current.token,
@@ -646,6 +747,10 @@ final class RoomStore {
         contactState = nil
         friendPreviews = [:]
         friendRead = [:]
+        groupSummaries = [:]
+        groupDetails = [:]
+        groupLoads = [:]
+        groupRevision = 0
         sourceCredentials = []
         sourceStates = [:]
         registeredPushToken = nil
@@ -685,6 +790,20 @@ final class RoomStore {
         for key in messages.keys.filter({ threadRoutes[$0]?.sourceId == sourceId }) {
             messages.removeValue(forKey: key)
         }
+    }
+
+    private func discardGroup(_ id: String) {
+        groupLoads.removeValue(forKey: id)
+        groupDetails.removeValue(forKey: id)
+        messages.removeValue(forKey: id)
+    }
+
+    private func groupMessage(_ message: FriendGroupMessage, agents: [FriendGroupDetail.Agent], account: AccountCredentials) -> RoomMessage {
+        let isAgent = message.agentId != nil
+        let target = message.targetAgentId.map { id in agents.first { $0.id == id }?.name ?? String(localized: "Group Agent") }
+        return RoomMessage(id: message.id, text: message.text, sender: message.name, isMine: !isAgent && message.from == account.profile.code,
+                           time: message.createdAt, isAgent: isAgent, senderId: message.agentId ?? message.from,
+                           targetAgentName: target, agentJobState: message.jobState)
     }
 
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
@@ -749,6 +868,8 @@ final class RoomStore {
                                          state: "pending", version: relationship.version))
             }
         }
+        groupInvitees = contacts.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            .map { RoomFriend(id: $0.code, name: $0.name, summary: $0.code) }
         for contact in contactState?.socialContacts ?? [] where contact.canMessage {
             contacts[contact.person.code] = contact.person
             if let time = contact.lastMessageAt { times[contact.person.code] = time }
@@ -765,6 +886,23 @@ final class RoomStore {
             }
             return RoomChat(id: friend.id, title: friend.name, summary: last?.text ?? "Open conversation",
                             kind: .friend, time: last?.time ?? times[friend.id], unreadCount: 0)
+        }
+
+        for group in groupSummaries.values.sorted(by: { $0.id < $1.id }) {
+            switch group.membership {
+            case "joined":
+                let last = messages[group.id]?.last
+                rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? String(localized: "Friends group"),
+                                     kind: .group, time: last?.time, unreadCount: 0))
+            case "invited":
+                let inviter = contactState?.relationships?.first { $0.person.code == group.owner }?.person.name ?? group.owner
+                todo.append(RoomApproval(id: "group-invite/" + group.id, title: group.title,
+                    summary: String(localized: "\(inviter) invited you to a group"), source: String(localized: "Group invitation"),
+                    choices: [.init(id: "join", title: String(localized: "Join")), .init(id: "decline", title: String(localized: "Decline"))],
+                    state: "pending", threadId: group.id))
+            default:
+                break
+            }
         }
 
         agents = []

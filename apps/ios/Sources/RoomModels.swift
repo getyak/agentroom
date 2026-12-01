@@ -1,7 +1,7 @@
 import Foundation
 
 enum RoomChatKind: String, Codable, Sendable {
-    case agent, friend
+    case agent, friend, group
 }
 
 struct RoomAccount: Codable, Sendable {
@@ -66,6 +66,10 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     let sender: String
     let isMine: Bool
     let time: Date?
+    var isAgent = false
+    var senderId: String? = nil
+    var targetAgentName: String? = nil
+    var agentJobState: String? = nil
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
@@ -128,6 +132,39 @@ struct FriendState: Decodable, Sendable {
     let socialContacts: [SocialContact]?
     let invitation: Invitation?
     let managedMatrix: Bool?
+    let rooms: [FriendGroupSummary]?
+}
+
+struct FriendGroupSummary: Decodable, Sendable {
+    let id: String
+    let title: String
+    let owner: String
+    let membership: String
+}
+
+struct FriendGroupDetail: Decodable, Sendable {
+    struct Agent: Decodable, Identifiable, Sendable {
+        let id: String
+        let name: String
+        let owner: String
+        let canCall: Bool?
+    }
+
+    let room: FriendGroupSummary
+    let people: [RoomAccount]
+    let agents: [Agent]
+    let messages: [FriendGroupMessage]
+}
+
+struct FriendGroupMessage: Decodable, Sendable {
+    let id: String
+    let from: String
+    let name: String
+    let text: String
+    let createdAt: Date?
+    let agentId: String?
+    let targetAgentId: String?
+    let jobState: String?
 }
 
 struct FriendInbox: Decodable, Sendable {

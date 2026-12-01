@@ -93,7 +93,7 @@ struct RoomRootView: View {
                             RoomHeaderActions(account: { sheet = .account })
                         }
                         .navigationDestination(for: RoomApproval.self) { approval in
-                            RoomApprovalView(store: store, initialApproval: approval)
+                            RoomApprovalView(store: store, initialApproval: approval, openChat: showChat)
                         }
                 }
             }
@@ -111,7 +111,10 @@ struct RoomRootView: View {
         .sheet(item: $sheet) { target in
             switch target {
             case .compose:
-                RoomNewChatView(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, addSource: { sheet = .source })
+                RoomNewChatView(store: store, openChat: showChat, addFriend: { sheet = .addFriend },
+                                addSource: { sheet = .source }, createGroup: { sheet = .createGroup })
+            case .createGroup:
+                RoomCreateGroupView(store: store, openChat: showChat)
             case .account:
                 RoomAccountView(store: store)
             case .addFriend:
@@ -179,6 +182,7 @@ private enum RoomTab: Hashable {
 
 private enum RoomSheet: Identifiable {
     case compose
+    case createGroup
     case account
     case addFriend
     case scan
@@ -190,6 +194,7 @@ private enum RoomSheet: Identifiable {
     var id: String {
         switch self {
         case .compose: "compose"
+        case .createGroup: "createGroup"
         case .account: "account"
         case .addFriend: "addFriend"
         case .scan: "scan"
@@ -312,7 +317,7 @@ private struct RoomChatRow: View {
 
     var body: some View {
         HStack(alignment: .center, spacing: 13) {
-            RoomAvatar(name: chat.title, kind: chat.isRoomAgent ? .agent : .person)
+            RoomAvatar(name: chat.title, kind: chat.avatarKind)
             VStack(alignment: .leading, spacing: 5) {
                 Text(chat.title)
                     .font(.headline)
@@ -530,6 +535,7 @@ struct RoomNewChatView: View {
     let openChat: (RoomChat) -> Void
     let addFriend: () -> Void
     let addSource: () -> Void
+    let createGroup: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
@@ -537,6 +543,13 @@ struct RoomNewChatView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !store.groupInvitees.isEmpty, search.isEmpty {
+                    Button(action: createGroup) {
+                        Label("New group", systemImage: "person.2.badge.plus")
+                    }
+                    .accessibilityIdentifier("room-group-create")
+                    .listRowBackground(RoomTheme.surface)
+                }
                 if people.isEmpty && agents.isEmpty {
                     if search.isEmpty {
                         ContentUnavailableView {
@@ -640,7 +653,7 @@ struct RoomIdentityRow: View {
 }
 
 struct RoomAvatar: View {
-    enum Kind { case person, agent, inbox }
+    enum Kind { case person, agent, group, inbox }
 
     let name: String
     let kind: Kind
@@ -664,6 +677,10 @@ struct RoomAvatar: View {
                         .font(.system(size: size * 0.42, weight: .medium))
                         .foregroundStyle(RoomTheme.accent)
                 }
+            case .group:
+                Image(systemName: "person.2.fill")
+                    .font(.system(size: size * 0.34, weight: .medium))
+                    .foregroundStyle(RoomTheme.accent)
             case .inbox:
                 Image(systemName: "tray")
                     .font(.system(size: size * 0.38, weight: .medium))
@@ -782,6 +799,14 @@ extension View {
 }
 
 extension RoomChat {
+    var avatarKind: RoomAvatar.Kind {
+        switch kind {
+        case .agent: .agent
+        case .friend: .person
+        case .group: .group
+        }
+    }
+
     var isRoomAgent: Bool {
         if case .agent = kind { return true }
         return false

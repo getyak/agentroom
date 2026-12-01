@@ -11,6 +11,10 @@ struct RoomChatView: View {
     @State private var sending = false
     @State private var nearBottom = true
     @State private var attemptedLoad = false
+    @State private var groupTarget: String?
+    @State private var showsGroupRoster = false
+
+    private var groupDetail: FriendGroupDetail? { store.groupDetails[chat.id] }
 
     private var messages: [RoomMessage] {
         store.messages[chat.id] ?? []
@@ -62,6 +66,17 @@ struct RoomChatView: View {
         .navigationTitle(chat.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
+        .toolbar {
+            if groupDetail != nil {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Group members", systemImage: "person.2") { showsGroupRoster = true }
+                        .accessibilityIdentifier("room-group-roster-button")
+                }
+            }
+        }
+        .sheet(isPresented: $showsGroupRoster) {
+            if let groupDetail { RoomGroupRoster(detail: groupDetail) }
+        }
         .refreshable { await store.loadMessages(chat: chat) }
         .task(id: scenePhase) {
             guard scenePhase == .active else { return }
@@ -82,7 +97,7 @@ struct RoomChatView: View {
 
     private var emptyChat: some View {
         VStack(spacing: 11) {
-            RoomAvatar(name: chat.title, kind: chat.isRoomAgent ? .agent : .person, size: 64)
+            RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 64)
             Text(chat.title)
                 .font(.title3.weight(.semibold))
             if store.messages[chat.id] == nil {
@@ -107,7 +122,8 @@ struct RoomChatView: View {
 
     @ViewBuilder
     private func messageRow(_ message: RoomMessage, previous: RoomMessage?) -> some View {
-        let startsGroup = previous?.isMine != message.isMine || previous?.sender != message.sender
+        let startsGroup = previous?.isMine != message.isMine || previous?.sender != message.sender ||
+            previous?.senderId != message.senderId || previous?.isAgent != message.isAgent
         if let time = message.time,
            previous?.time.map({ !Calendar.current.isDate($0, inSameDayAs: time) }) ?? true {
             Text(time, style: .date)
@@ -121,6 +137,16 @@ struct RoomChatView: View {
     }
 
     private var composer: some View {
+        VStack(spacing: 2) {
+            if let groupDetail {
+                RoomGroupAgentPicker(detail: groupDetail, target: $groupTarget)
+                    .disabled(sending)
+            }
+            messageComposer
+        }
+    }
+
+    private var messageComposer: some View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField("Message", text: $draft, axis: .vertical)
                 .font(.body)
@@ -156,16 +182,22 @@ struct RoomChatView: View {
     }
 
     private var canSend: Bool {
-        !sending && store.messages[chat.id] != nil && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let targetAvailable = groupTarget.map { store.canTargetGroupAgent($0, in: chat.id) } ?? true
+        return !sending && targetAvailable && store.messages[chat.id] != nil &&
+            !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
         guard canSend else { return }
         sending = true
         let outgoing = draft
+        let target = groupTarget
         Task {
-            let sent = await store.sendMessage(chat: chat, text: outgoing)
-            if sent, draft == outgoing { draft = "" }
+            let sent = await store.sendMessage(chat: chat, text: outgoing, targetGroupAgentId: target)
+            if sent {
+                if draft == outgoing { draft = "" }
+                if groupTarget == target { groupTarget = nil }
+            }
             sending = false
         }
     }
@@ -182,10 +214,24 @@ private struct RoomMessageBubble: View {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
                 if showsSender, !message.sender.isEmpty {
-                    Text(message.sender)
+                    if message.isAgent {
+                        Label(message.sender, systemImage: "sparkle")
+                            .accessibilityLabel("\(message.sender), Agent")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(RoomTheme.accent)
+                            .padding(.leading, 3)
+                    } else {
+                        Text(message.sender)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .padding(.leading, 3)
+                    }
+                }
+                if let target = message.targetAgentName {
+                    Label(target, systemImage: "at")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .padding(.leading, 3)
+                        .foregroundStyle(RoomTheme.accent)
+                        .accessibilityLabel("Sent to \(target)")
                 }
                 rendered
                     .font(.body)
@@ -200,12 +246,29 @@ private struct RoomMessageBubble: View {
                             Text(time.formatted(date: .abbreviated, time: .shortened))
                         }
                     }
+                if let job = message.agentJobState {
+                    groupJobLabel(job)
+                }
             }
             .accessibilityElement(children: .combine)
             .accessibilityHint(message.time?.formatted(date: .omitted, time: .shortened) ?? "")
             if !message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func groupJobLabel(_ state: String) -> some View {
+        switch state {
+        case "queued":
+            Text("Agent queued").font(.caption).foregroundStyle(.secondary)
+        case "running":
+            Text("Agent working").font(.caption).foregroundStyle(.secondary)
+        case "failed":
+            Text("Agent did not respond").font(.caption).foregroundStyle(.secondary)
+        default:
+            EmptyView()
+        }
     }
 
     private var rendered: Text {
@@ -315,6 +378,7 @@ struct RoomAgentDetailView: View {
 struct RoomApprovalView: View {
     let store: RoomStore
     let initialApproval: RoomApproval
+    var openChat: ((RoomChat) -> Void)? = nil
 
     @State private var selected: Submission?
     @State private var submitting = false
@@ -346,6 +410,7 @@ struct RoomApprovalView: View {
             Button(submission.choice.title) {
                 submit(submission)
             }
+            .accessibilityIdentifier("room-confirm-choice")
             Button("Cancel", role: .cancel) {}
         } message: { submission in
             Text(submission.approval.title)
@@ -422,8 +487,12 @@ struct RoomApprovalView: View {
         guard !submitting else { return }
         submitting = true
         Task {
-            _ = await store.decide(submission.approval, choice: submission.choice.id)
+            let completed = await store.decide(submission.approval, choice: submission.choice.id)
             submitting = false
+            if completed, submission.choice.id == "join", let id = submission.approval.threadId,
+               let chat = store.chats.first(where: { $0.id == id && $0.kind == .group }) {
+                openChat?(chat)
+            }
         }
     }
 }

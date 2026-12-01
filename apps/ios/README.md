@@ -7,7 +7,7 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 ## Connect it
 
 1. Deploy the repository's Friends service with email sign-in enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.
-2. Sign in with the existing AgentRoom account. Scan a friend's invitation or enter a friend code. Accepted Friends conversations can send and receive messages independently of the Mac.
+2. Sign in with the existing AgentRoom account. Scan a friend's invitation with the camera or from Photos, or enter a friend code. Accepted Friends conversations can send and receive messages independently of the Mac. Use New Group to invite friends. Group invitations appear in Inbox. In a group with eligible Agents, select one from the composer to ask it directly.
 3. Enable the companion on a running Mac workspace using the [mobile companion contract](../../docs/api.md#iphone-companion). Sign the Mac into the same Friends account. The app shows the agents that workspace publishes. Add a device by entering the configured private HTTPS origin and its one-time pairing code.
 4. Open an eligible Agent from the iPhone. The Mac remains the authority for the direct conversation, execution, shares, and approvals. Invitees can open their verified Agent Card links in the app. Public guest links use the existing web conversation, with the owner approving the visitor’s first question.
 
@@ -22,3 +22,5 @@ Private workspaces are intended for an authorized Tailnet or equivalent private 
 The iPhone currently uses the account service's existing Friends messaging. Federated Matrix encryption, new-device verification and encrypted history require a native Matrix SDK integration. Existing Mac Matrix conversations keep their original data and identity.
 
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
+
+The `AgentRoomUITests` scheme target exercises the client against isolated loopback Friends and companion services. On the managed Mac, use a registered `ai-test-agentroom-ios…` artifact, start `node dev/agentroom-ios-fixture.mjs` with its path as `DEV_ARTIFACT_DIR`, and run the AgentRoom scheme on the selected simulator with `AGENTROOM_UI_FIXTURE_URL` set to the contents of the artifact's private `fixture-url` file. Keep simulator app signing enabled so the test exercises the normal Keychain path. Create a fresh fixture for each run.

@@ -26,3 +26,19 @@ targets:
         AGENTROOM_PUSH_ENV: ""
     scheme:
       gatherCoverageData: false
+      testTargets:
+        - AgentRoomUITests
+  AgentRoomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: [Info.plist]
+      - path: Sources/RoomQRDecoder.swift
+    dependencies:
+      - target: AgentRoom
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.getyak.agentroom.ios.uitests
+        INFOPLIST_FILE: UITests/Info.plist
+        AGENTROOM_UI_FIXTURE_URL: ""

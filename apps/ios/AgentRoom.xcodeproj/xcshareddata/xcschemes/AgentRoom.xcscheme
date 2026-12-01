@@ -39,6 +39,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "1288D688CFA92ED69A3618B3"
+               BuildableName = "AgentRoomUITests.xctest"
+               BlueprintName = "AgentRoomUITests"
+               ReferencedContainer = "container:AgentRoom.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>

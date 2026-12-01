@@ -1,3 +1,4 @@
+import PhotosUI
 import AVFoundation
 import CoreImage.CIFilterBuiltins
 import SwiftUI
@@ -374,6 +375,8 @@ struct RoomAddFriendView: View {
     @State private var requested = false
     @State private var showsScanner = false
     @State private var cameraMessage: LocalizedStringKey?
+    @State private var qrPhoto: PhotosPickerItem?
+    @State private var scanningPhoto = false
     @State private var prepared = false
 
     private var normalizedInput: String { input.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -433,6 +436,14 @@ struct RoomAddFriendView: View {
                 Label("Scan QR code", systemImage: "qrcode.viewfinder")
             }
             .accessibilityIdentifier("room-start-scanner")
+            PhotosPicker(selection: $qrPhoto, matching: .images) {
+                Label("Scan a photo", systemImage: "photo")
+            }
+            .disabled(scanningPhoto || lookingUp || requesting)
+            .accessibilityIdentifier("room-pick-friend-code-photo")
+            .onChange(of: qrPhoto) { _, selected in
+                if let selected { scanPhoto(selected) }
+            }
         } footer: {
             if let cameraMessage { Text(cameraMessage) }
         }
@@ -460,9 +471,7 @@ struct RoomAddFriendView: View {
         ZStack(alignment: .topTrailing) {
             RoomCameraScanner { payload in
                 showsScanner = false
-                input = payload
-                if let preview, previewedInput == payload, !preview.name.isEmpty { return }
-                lookup()
+                useQR(payload)
             } unavailable: {
                 showsScanner = false
                 cameraMessage = "The camera is unavailable. Paste a friend code or invite link."
@@ -475,6 +484,29 @@ struct RoomAddFriendView: View {
                 .accessibilityIdentifier("room-close-scanner")
         }
         .preferredColorScheme(.dark)
+    }
+
+    private func useQR(_ value: String) {
+        input = value
+        if let preview, previewedInput == normalizedInput, !preview.name.isEmpty { return }
+        lookup()
+    }
+
+    private func scanPhoto(_ selected: PhotosPickerItem) {
+        scanningPhoto = true
+        Task {
+            defer {
+                qrPhoto = nil
+                scanningPhoto = false
+            }
+            do {
+                guard let data = try await selected.loadTransferable(type: Data.self) else { throw RoomQRDecoder.ScanError.unreadable }
+                let payload = try await Task.detached(priority: .userInitiated) { try RoomQRDecoder.decode(data) }.value
+                useQR(payload)
+            } catch {
+                store.errorMessage = error.localizedDescription
+            }
+        }
     }
 
     private func lookup() {
