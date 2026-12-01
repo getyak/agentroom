@@ -1,3 +1,15 @@
+.matrix-chat-history { position: relative; display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.matrix-chat-history .matrix-chat-timeline:focus-visible { outline: 2px solid var(--im-blue); outline-offset: -2px; }
+.matrix-chat-history .matrix-jump-to-latest {
+  position: absolute;
+  z-index: 3;
+  inset-inline-end: clamp(14px, 4vw, 64px);
+  inset-block-end: 10px;
+  margin: 0;
+  border: 1px solid var(--im-line);
+}
+.matrix-chat-date { margin-block: 16px 12px; }
+.matrix-chat-date:first-child { margin-block-start: 0; }
 .matrix-chat-message {
   display: flex;
   align-items: flex-start;
@@ -5,6 +17,9 @@
   margin-block: 0 14px;
 }
 .matrix-chat-message.mine { flex-direction: row-reverse; }
+.matrix-direct-message { position: relative; align-items: flex-start; margin-block-end: 12px; }
+.matrix-direct-message.continued { margin-block-start: -8px; }
+.matrix-avatar-spacer { flex: 0 0 31px; }
 .matrix-chat-sender, .matrix-chat-time { color: var(--im-muted); line-height: 1.35; }
 .matrix-chat-sender { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
 .matrix-group-sender { min-width: 0; }
@@ -122,7 +137,7 @@
 
 
 .matrix-message-controls { display: flex; align-items: center; gap: 4px; }
-.matrix-reply-action { width: 26px; height: 26px; padding: 4px; }
+.matrix-message-controls > .im-icon { width: 26px; height: 26px; padding: 4px; }
 .matrix-reply-quote { text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .matrix-chat-message:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
 
@@ -133,7 +148,7 @@
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .matrix-chat-message:not(:hover):not(:focus-within):not(:has(.im-reaction-trigger[data-state="open"])) .matrix-reply-action { opacity: 0; pointer-events: none; }
+  .matrix-chat-message:not(:hover):not(:focus-within):not(:has(.im-reaction-trigger[data-state="open"])) .matrix-message-controls { opacity: 0; pointer-events: none; }
 }
 
 .matrix-retry-send { flex: none; white-space: nowrap; }
