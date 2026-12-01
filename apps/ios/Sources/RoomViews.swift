@@ -1,0 +1,808 @@
+import SwiftUI
+import UIKit
+
+struct RoomRootView: View {
+    let store: RoomStore
+
+    @State private var tab: RoomTab = .chats
+    @State private var sheet: RoomSheet?
+    @State private var chatPath: [String] = []
+    @State private var approvalPath: [RoomApproval] = []
+    @State private var openedChats: [String: RoomChat] = [:]
+    @State private var drafts: [String: String] = [:]
+
+    var body: some View {
+        Group {
+            if store.session == nil {
+                RoomLoginView(store: store)
+            } else {
+                workspace
+            }
+        }
+        .tint(RoomTheme.accent)
+        .task(id: store.session?.code) {
+            guard store.session != nil else { return }
+            await store.refresh()
+        }
+        .onChange(of: store.session?.code) { _, _ in
+            sheet = nil
+            chatPath.removeAll()
+            approvalPath.removeAll()
+            openedChats.removeAll()
+            drafts.removeAll()
+            tab = .chats
+        }
+        .onChange(of: store.incomingInvite, initial: true) { _, invite in
+            if let invite { sheet = .incomingInvite(invite) }
+        }
+        .onChange(of: store.incomingSharedCard, initial: true) { _, preview in
+            if let preview { sheet = .sharedCard(preview) }
+        }
+        .onOpenURL { url in
+            Task { await store.handleIncomingURL(url) }
+        }
+        .onChange(of: store.noticeFocus, initial: true) { _, notice in
+            if let notice { Task { await showNotice(notice) } }
+        }
+        .alert("AgentRoom", isPresented: Binding(
+            get: { store.errorMessage != nil },
+            set: { if !$0 { store.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { store.errorMessage = nil }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+    }
+
+    private var workspace: some View {
+        TabView(selection: $tab) {
+            Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: RoomTab.chats) {
+                NavigationStack(path: $chatPath) {
+                    RoomChatList(store: store) {
+                        sheet = .compose
+                    }
+                    .toolbar {
+                        RoomHeaderActions(compose: { sheet = .compose }, scan: { sheet = .scan }, account: { sheet = .account })
+                    }
+                    .navigationDestination(for: String.self) { id in
+                        if let chat = chatForDestination(id) {
+                            RoomChatView(store: store, chat: chat, draft: draftBinding(for: id))
+                        } else {
+                            ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
+                        }
+                    }
+                }
+            }
+            Tab("Agents", systemImage: "sparkles", value: RoomTab.agents) {
+                NavigationStack {
+                    RoomAgentList(store: store, openChat: showChat) {
+                        sheet = .source
+                    }
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Open an Agent link", systemImage: "link.badge.plus") { sheet = .sharedCard(nil) }
+                        }
+                        RoomHeaderActions(account: { sheet = .account })
+                    }
+                }
+            }
+            Tab("Inbox", systemImage: "tray", value: RoomTab.inbox) {
+                NavigationStack(path: $approvalPath) {
+                    RoomApprovalList(store: store)
+                        .toolbar {
+                            RoomHeaderActions(account: { sheet = .account })
+                        }
+                        .navigationDestination(for: RoomApproval.self) { approval in
+                            RoomApprovalView(store: store, initialApproval: approval)
+                        }
+                }
+            }
+            .badge(store.approvals.filter(\.isRoomPending).count)
+            Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
+                NavigationStack {
+                    RoomFriendsList(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
+                        .toolbar {
+                            RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
+                        }
+                }
+            }
+        }
+        .accessibilityIdentifier("room-tabs")
+        .sheet(item: $sheet) { target in
+            switch target {
+            case .compose:
+                RoomNewChatView(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, addSource: { sheet = .source })
+            case .account:
+                RoomAccountView(store: store)
+            case .addFriend:
+                RoomAddFriendView(store: store)
+            case .scan:
+                RoomAddFriendView(store: store, opensScanner: true)
+            case .friendCode:
+                RoomFriendCodeView(store: store)
+            case .incomingInvite(let invite):
+                RoomIncomingInviteView(store: store, invite: invite)
+            case .source:
+                RoomSourceView(store: store)
+            case .sharedCard(let preview):
+                RoomSharedCardView(store: store, initialPreview: preview, openChat: showChat)
+            }
+        }
+    }
+
+    private func showChat(_ chat: RoomChat) {
+        openedChats[chat.id] = chat
+        chatPath = [chat.id]
+        sheet = nil
+        tab = .chats
+    }
+
+    private func chatForDestination(_ id: String) -> RoomChat? {
+        if let chat = store.chats.first(where: { $0.id == id }) { return chat }
+        if store.friends.contains(where: { $0.id == id }) { return openedChats[id] }
+        return nil
+    }
+
+    private func showNotice(_ notice: RoomPushNotice) async {
+        guard store.session != nil else { return }
+        sheet = nil
+        switch notice.kind {
+        case "approval":
+            tab = .inbox
+            approvalPath.removeAll()
+            if store.approval(for: notice) == nil { await store.refresh() }
+            if tab == .inbox, let approval = store.approval(for: notice) { approvalPath = [approval] }
+        case "friend":
+            tab = .chats
+            chatPath.removeAll()
+            if store.chat(for: notice) == nil { await store.refresh() }
+            if tab == .chats, let chat = store.chat(for: notice) { showChat(chat) }
+        default:
+            break
+        }
+    }
+
+    private func draftBinding(for id: String) -> Binding<String> {
+        Binding(
+            get: { drafts[id] ?? "" },
+            set: { drafts[id] = $0 }
+        )
+    }
+}
+
+private enum RoomTab: Hashable {
+    case chats
+    case agents
+    case inbox
+    case friends
+}
+
+private enum RoomSheet: Identifiable {
+    case compose
+    case account
+    case addFriend
+    case scan
+    case friendCode
+    case incomingInvite(RoomInvitePreview)
+    case sharedCard(RoomSharedPreview?)
+    case source
+
+    var id: String {
+        switch self {
+        case .compose: "compose"
+        case .account: "account"
+        case .addFriend: "addFriend"
+        case .scan: "scan"
+        case .friendCode: "friendCode"
+        case .incomingInvite(let invite): "invite-\(invite.code)"
+        case .source: "source"
+        case .sharedCard: "sharedCard"
+        }
+    }
+}
+
+private struct RoomHeaderActions: ToolbarContent {
+    var compose: (() -> Void)?
+    var scan: (() -> Void)?
+    let account: () -> Void
+
+    var body: some ToolbarContent {
+        ToolbarItemGroup(placement: .topBarTrailing) {
+            if let scan {
+                Button("Scan", systemImage: "qrcode.viewfinder", action: scan)
+                    .accessibilityIdentifier("room-scan")
+            }
+            Button("Account", systemImage: "person.crop.circle", action: account)
+                .accessibilityIdentifier("room-account")
+            if let compose {
+                Button("New chat", systemImage: "square.and.pencil", action: compose)
+                    .accessibilityIdentifier("room-compose")
+            }
+        }
+    }
+}
+
+private enum RoomChatFilter: String, CaseIterable, Identifiable {
+    case all = "All"
+    case agents = "Agents"
+    case people = "People"
+
+    var id: Self { self }
+
+    func includes(_ chat: RoomChat) -> Bool {
+        switch self {
+        case .all: true
+        case .agents: chat.isRoomAgent
+        case .people: !chat.isRoomAgent
+        }
+    }
+}
+
+private struct RoomChatList: View {
+    let store: RoomStore
+    let compose: () -> Void
+
+    @State private var search = ""
+    @State private var filter: RoomChatFilter = .all
+
+    private var results: [RoomChat] {
+        store.chats.filter { chat in
+            filter.includes(chat) && (search.isEmpty ||
+                chat.title.localizedStandardContains(search) || chat.summary.localizedStandardContains(search))
+        }
+    }
+
+    var body: some View {
+        List {
+            if !store.chats.isEmpty {
+                Picker("Chat type", selection: $filter) {
+                    ForEach(RoomChatFilter.allCases) { option in
+                        Text(LocalizedStringKey(option.rawValue)).tag(option)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .padding(.vertical, 6)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-chat-filter")
+            }
+            if results.isEmpty {
+                empty
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            } else {
+                ForEach(results, id: \.id) { chat in
+                    NavigationLink(value: chat.id) {
+                        RoomChatRow(chat: chat)
+                    }
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("room-chat-\(chat.id)")
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Chats")
+        .searchable(text: $search, prompt: "Search chats")
+        .refreshable { await store.refresh() }
+        .accessibilityIdentifier("room-chat-list")
+    }
+
+    @ViewBuilder
+    private var empty: some View {
+        if !search.isEmpty {
+            ContentUnavailableView.search(text: search)
+        } else if store.busy && store.chats.isEmpty {
+            RoomLoadingView(title: "Loading chats")
+        } else if store.chats.isEmpty {
+            RoomEmptyView(
+                title: "Start a conversation",
+                symbol: "bubble.left.and.bubble.right",
+                detail: "Send a message to a friend or an Agent.",
+                actionTitle: "New chat",
+                action: compose
+            )
+        } else {
+            RoomEmptyView(title: "No chats here", symbol: "bubble.left", detail: "New conversations will appear here.")
+        }
+    }
+}
+
+private struct RoomChatRow: View {
+    let chat: RoomChat
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 13) {
+            RoomAvatar(name: chat.title, kind: chat.isRoomAgent ? .agent : .person)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(chat.title)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                if !chat.summary.isEmpty {
+                    Text(chat.summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 5) {
+                if let time = chat.time {
+                    Text(time.formatted(.relative(presentation: .named, unitsStyle: .abbreviated)))
+                        .font(.caption)
+                        .foregroundStyle(chat.unreadCount > 0 ? RoomTheme.accent : .secondary)
+                        .lineLimit(1)
+                }
+                if chat.unreadCount > 0 {
+                    Circle()
+                        .fill(RoomTheme.accent)
+                        .frame(width: 8, height: 8)
+                        .accessibilityLabel("Unread")
+                }
+            }
+        }
+        .padding(.vertical, 6)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct RoomAgentList: View {
+    let store: RoomStore
+    let openChat: (RoomChat) -> Void
+    let addSource: () -> Void
+
+    @State private var search = ""
+
+    private var results: [RoomAgent] {
+        guard !search.isEmpty else { return store.agents }
+        return store.agents.filter { agent in
+            agent.name.localizedStandardContains(search) || agent.source.localizedStandardContains(search) ||
+                agent.summary.localizedStandardContains(search)
+        }
+    }
+
+    var body: some View {
+        List {
+            if results.isEmpty {
+                if !search.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                        .listRowBackground(Color.clear)
+                } else if store.busy {
+                    RoomLoadingView(title: "Loading Agents")
+                        .listRowBackground(Color.clear)
+                } else {
+                    RoomEmptyView(
+                        title: "Your Agents",
+                        symbol: "sparkles",
+                        detail: store.sources.isEmpty ? "Pair an AgentRoom workspace to see the Agents you use on your Mac." : "Agents available to this device will appear here.",
+                        actionTitle: store.sources.isEmpty ? "Pair a workspace" : nil,
+                        action: addSource
+                    )
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden)
+                }
+            } else {
+                if results.contains(where: { !$0.isShared }) {
+                    Section("My agents") { agentRows(results.filter { !$0.isShared }) }
+                }
+                if results.contains(where: \.isShared) {
+                    Section("Shared with me") { agentRows(results.filter(\.isShared)) }
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Agents")
+        .searchable(text: $search, prompt: "Search Agents")
+        .refreshable { await store.refresh() }
+        .accessibilityIdentifier("room-agent-list")
+    }
+    private func agentRows(_ agents: [RoomAgent]) -> some View {
+        ForEach(agents) { agent in
+            NavigationLink {
+                RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
+            } label: {
+                RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent, status: agent.status)
+            }
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("room-agent-\(agent.id)")
+        }
+    }
+
+}
+
+private struct RoomApprovalList: View {
+    let store: RoomStore
+
+    var body: some View {
+        List {
+            let pending = store.approvals.filter(\.isRoomPending)
+            let resolved = store.approvals.filter { !$0.isRoomPending }
+            if pending.isEmpty {
+                if store.busy && resolved.isEmpty {
+                    RoomLoadingView(title: "Loading requests")
+                        .listRowBackground(Color.clear)
+                } else {
+                    RoomEmptyView(
+                        title: "You're all caught up",
+                        symbol: "checkmark.circle",
+                        detail: "Agent approvals and friend requests appear here."
+                    )
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+            } else {
+                Section("Needs your attention") {
+                    approvalRows(pending)
+                }
+            }
+            if !resolved.isEmpty {
+                Section("History") {
+                    approvalRows(resolved)
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Inbox")
+        .refreshable { await store.refresh() }
+        .accessibilityIdentifier("room-approval-list")
+    }
+
+    private func approvalRows(_ approvals: [RoomApproval]) -> some View {
+        ForEach(approvals, id: \.id) { approval in
+            NavigationLink(value: approval) {
+                RoomIdentityRow(
+                    name: approval.title,
+                    detail: approval.summary,
+                    kind: .inbox,
+                    status: approval.isRoomPending ? nil : approval.roomStateTitle
+                )
+            }
+            .listRowBackground(Color.clear)
+            .accessibilityIdentifier("room-approval-\(approval.id)")
+        }
+    }
+}
+
+private struct RoomFriendsList: View {
+    let store: RoomStore
+    let openChat: (RoomChat) -> Void
+    let addFriend: () -> Void
+    let showQR: () -> Void
+
+    @State private var search = ""
+
+    private var results: [RoomFriend] {
+        guard !search.isEmpty else { return store.friends }
+        return store.friends.filter { $0.name.localizedStandardContains(search) || $0.summary.localizedStandardContains(search) }
+    }
+
+    var body: some View {
+        List {
+            Section {
+                Button(action: addFriend) {
+                    Label("Add a friend", systemImage: "person.badge.plus")
+                }
+                .accessibilityIdentifier("room-add-friend")
+                Button(action: showQR) {
+                    Label("My friend code", systemImage: "qrcode")
+                }
+                .accessibilityIdentifier("room-my-qr")
+            }
+            .listRowBackground(RoomTheme.surface)
+            if results.isEmpty {
+                if !search.isEmpty {
+                    ContentUnavailableView.search(text: search)
+                        .listRowBackground(Color.clear)
+                } else if store.busy {
+                    RoomLoadingView(title: "Loading friends")
+                        .listRowBackground(Color.clear)
+                } else {
+                    RoomEmptyView(title: "Find your people", symbol: "person.2", detail: "Add friends with a code or invite link.")
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                }
+            } else {
+                Section("Friends") {
+                    ForEach(results, id: \.id) { friend in
+                        Button {
+                            Task {
+                                if let chat = await store.openFriend(friend) { openChat(chat) }
+                            }
+                        } label: {
+                            RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("room-friend-\(friend.id)")
+                    }
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Friends")
+        .searchable(text: $search, prompt: "Search friends")
+        .refreshable { await store.refresh() }
+        .accessibilityIdentifier("room-friend-list")
+    }
+}
+
+struct RoomNewChatView: View {
+    let store: RoomStore
+    let openChat: (RoomChat) -> Void
+    let addFriend: () -> Void
+    let addSource: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if people.isEmpty && agents.isEmpty {
+                    if search.isEmpty {
+                        ContentUnavailableView {
+                            Label("No contacts yet", systemImage: "person.crop.circle.badge.plus")
+                        } actions: {
+                            RoomPrimaryButton(title: "Add a friend", action: addFriend)
+                            Button("Pair a workspace", action: addSource)
+                                .frame(minHeight: 44)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 30)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    } else {
+                        ContentUnavailableView.search(text: search)
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                if !people.isEmpty {
+                    Section("Friends") {
+                        ForEach(people, id: \.id) { friend in
+                            Button {
+                                Task {
+                                    if let chat = await store.openFriend(friend) { openChat(chat) }
+                                }
+                            } label: {
+                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                }
+                if !agents.isEmpty {
+                    Section("Agents") {
+                        ForEach(agents, id: \.id) { agent in
+                            Button {
+                                Task {
+                                    if let chat = await store.openAgent(agent) { openChat(chat) }
+                                }
+                            } label: {
+                                RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent)
+                            }
+                            .buttonStyle(.plain)
+                            .listRowBackground(Color.clear)
+                        }
+                    }
+                }
+            }
+            .roomList()
+            .navigationTitle("New chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $search, prompt: "Search contacts")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
+            }
+        }
+    }
+
+    private var people: [RoomFriend] {
+        store.friends.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
+    }
+
+    private var agents: [RoomAgent] {
+        store.agents.filter { search.isEmpty || $0.name.localizedStandardContains(search) }
+    }
+}
+
+struct RoomIdentityRow: View {
+    let name: String
+    let detail: String
+    let kind: RoomAvatar.Kind
+    var status: String? = nil
+
+    var body: some View {
+        HStack(spacing: 13) {
+            RoomAvatar(name: name, kind: kind)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                if !detail.isEmpty {
+                    Text(detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                }
+                if let status, !status.isEmpty {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 5)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(.rect)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+struct RoomAvatar: View {
+    enum Kind { case person, agent, inbox }
+
+    let name: String
+    let kind: Kind
+    var size: CGFloat = 47
+
+    var body: some View {
+        ZStack {
+            Circle().fill(kind == .inbox ? RoomTheme.secondarySurface : RoomTheme.avatarSurface)
+            switch kind {
+            case .person:
+                Text(initials)
+                    .font(.system(size: size * 0.35, weight: .semibold, design: .rounded))
+                    .foregroundStyle(RoomTheme.accent)
+            case .agent:
+                if name.localizedStandardContains("Roo"), let image = UIImage(named: "Roomie") {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "sparkle")
+                        .font(.system(size: size * 0.42, weight: .medium))
+                        .foregroundStyle(RoomTheme.accent)
+                }
+            case .inbox:
+                Image(systemName: "tray")
+                    .font(.system(size: size * 0.38, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+        .accessibilityHidden(true)
+    }
+
+    private var initials: String {
+        let words = name.split(whereSeparator: \.isWhitespace)
+        if words.count > 1 {
+            return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
+        }
+        let letters = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
+        return letters.isEmpty ? "?" : letters.uppercased()
+    }
+}
+
+struct RoomEmptyView: View {
+    let title: LocalizedStringKey
+    let symbol: String
+    let detail: LocalizedStringKey
+    var actionTitle: LocalizedStringKey? = nil
+    var action: (() -> Void)? = nil
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(title, systemImage: symbol)
+        } description: {
+            Text(detail)
+        } actions: {
+            if let actionTitle, let action {
+                RoomPrimaryButton(title: actionTitle, action: action)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 30)
+    }
+}
+
+struct RoomLoadingView: View {
+    let title: LocalizedStringKey
+
+    var body: some View {
+        ProgressView(title)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 50)
+    }
+}
+
+struct RoomPrimaryButton: View {
+    let title: LocalizedStringKey
+    var systemImage: String? = nil
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Group {
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                } else {
+                    Text(title)
+                }
+            }
+            .font(.headline)
+            .frame(minHeight: 34)
+            .padding(.horizontal, 9)
+        }
+        .roomProminentButtonStyle()
+    }
+}
+
+enum RoomTheme {
+    static let page = adaptive(light: 0xF7F8F5, dark: 0x111613)
+    static let surface = adaptive(light: 0xFFFFFF, dark: 0x1B241E)
+    static let secondarySurface = adaptive(light: 0xEBEFEA, dark: 0x253029)
+    static let avatarSurface = adaptive(light: 0xE3EDE4, dark: 0x22352A)
+    static let accent = adaptive(light: 0x236644, dark: 0xA7D8B7)
+    static let primaryButtonTint = adaptive(light: 0x236644, dark: 0x2D6749)
+    static let actionFill = adaptive(light: 0x216043, dark: 0xA5D3B0)
+    static let onAccent = adaptive(light: 0xFFFFFF, dark: 0x14251B)
+    static let outgoing = adaptive(light: 0xDCEBDF, dark: 0x284638)
+
+    private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+        Color(uiColor: UIColor { traits in
+            let rgb = traits.userInterfaceStyle == .dark ? dark : light
+            return UIColor(
+                red: CGFloat((rgb >> 16) & 0xFF) / 255,
+                green: CGFloat((rgb >> 8) & 0xFF) / 255,
+                blue: CGFloat(rgb & 0xFF) / 255,
+                alpha: 1
+            )
+        })
+    }
+}
+
+extension View {
+    func roomList() -> some View {
+        listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .background(RoomTheme.page.ignoresSafeArea())
+    }
+
+    @ViewBuilder
+    func roomProminentButtonStyle() -> some View {
+        if #available(iOS 26, *) {
+            buttonStyle(.glassProminent)
+                .tint(RoomTheme.primaryButtonTint)
+        } else {
+            buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+extension RoomChat {
+    var isRoomAgent: Bool {
+        if case .agent = kind { return true }
+        return false
+    }
+}
+
+extension RoomApproval {
+    var isRoomPending: Bool { state == "pending" }
+
+    var roomStateTitle: String {
+        switch state {
+        case "pending": String(localized: "Needs a decision")
+        case "accepted", "approved": String(localized: "Approved")
+        case "declined", "rejected": String(localized: "Declined")
+        case "decided": String(localized: "Decision recorded")
+        case "closed": String(localized: "Closed")
+        case "expired": String(localized: "Expired")
+        case "cancelled", "canceled": String(localized: "Cancelled")
+        case "withdrawn": String(localized: "Withdrawn")
+        case "unknown": String(localized: "Check on the source")
+        default: state.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+    }
+}

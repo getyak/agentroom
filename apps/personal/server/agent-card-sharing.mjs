@@ -4,11 +4,11 @@ import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 
 export const agentCardActions = {
   'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile'],
-  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId'],
+  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
   'card-handoff': ['token', 'conversationId'],
-  'card-decide': ['conversationId', 'requestId', 'decision'],
+  'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus'],
   'card-work': [], 'card-claim': ['jobId', 'claim'],
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
@@ -269,10 +269,11 @@ export class AgentCardSharing {
 
   revoke(input, session) {
     const id = validate(uuidPattern, input.cardId);
+    const agentId = input.localAgentId === undefined ? null : validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
     this.directory.transaction(() => {
       const card = this.db.prepare('SELECT * FROM agent_cards WHERE id=? AND owner=? AND device=?')
         .get(id, session.code, session.device);
-      if (!card) throw unavailable();
+      if (!card || agentId && card.local_agent_id !== agentId) throw unavailable();
       this.db.prepare('UPDATE agent_cards SET revoked=1 WHERE id=?').run(id);
       this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE status IN ('queued','running')
         AND conversation_id IN (SELECT id FROM agent_card_conversations WHERE card_id=?)`).run(id);
@@ -503,8 +504,8 @@ export class AgentCardSharing {
   decide(input, session) {
     const id = validate(uuidPattern, input.conversationId);
     const requestId = validate(uuidPattern, input.requestId);
-    const { decision } = input;
-    if (decision !== 'deny' && !Object.hasOwn(scopes, decision)) throw invalid();
+    const { decision, expectedStatus } = input;
+    if (decision !== 'deny' && !Object.hasOwn(scopes, decision) || expectedStatus !== undefined && expectedStatus !== 'pending') throw invalid();
     this.directory.transaction(() => {
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
@@ -513,6 +514,7 @@ export class AgentCardSharing {
       if (conversation.request_id !== requestId) throw stale();
       if (conversation.decision === decision) return;
       const access = this.access(conversation);
+      if (expectedStatus !== undefined && access !== expectedStatus) throw stale();
       if (access !== 'pending' && !(access === 'allowed' && decision === 'deny')) throw stale();
       const now = this.clock();
       const expires = decision === 'deny' ? null : now + scopes[decision];

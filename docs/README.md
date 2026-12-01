@@ -2,6 +2,8 @@
 
 主仓库为 [getyak/agentroom](https://github.com/getyak/agentroom)。当前说明、接口契约和历史研究分别阅读。
 
+原生 iPhone 客户端的编译、账号服务、工作区配对和推送配置见 [iPhone 说明](../apps/ios/README.md)。
+
 ## 使用与接入
 
 | 主题 | 文档 |

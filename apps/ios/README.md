@@ -1,0 +1,24 @@
+# AgentRoom for iPhone
+
+The native SwiftUI client uses system Liquid Glass navigation and controls. Build with Xcode 27.2 or a compatible newer SDK. The deployment target is iOS 26.0.
+
+Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or removing source files, regenerate the checked-in project with `xcodegen generate --spec apps/ios/project.yml` from the repository root.
+
+## Connect it
+
+1. Deploy the repository's Friends service with email sign-in enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.
+2. Sign in with the existing AgentRoom account. Scan a friend's invitation or enter a friend code. Accepted Friends conversations can send and receive messages independently of the Mac.
+3. Enable the companion on a running Mac workspace using the [mobile companion contract](../../docs/api.md#iphone-companion). Sign the Mac into the same Friends account. The app shows the agents that workspace publishes. Add a device by entering the configured private HTTPS origin and its one-time pairing code.
+4. Open an eligible Agent from the iPhone. The Mac remains the authority for the direct conversation, execution, shares, and approvals. Invitees can open their verified Agent Card links in the app. Public guest links use the existing web conversation, with the owner approving the visitor’s first question.
+
+Private workspaces are intended for an authorized Tailnet or equivalent private HTTPS network. Debug builds can use loopback HTTP for isolated simulator tests. AgentRoom credentials and the mobile device token are saved in Keychain. The source receives an origin-specific short-lived proof alongside its own paired-device token.
+
+## Signed links and push
+
+- Universal Links are optional. Set `AGENTROOM_IOS_APP_ID=TEAMID.com.getyak.agentroom.ios` for Friends to serve the association response. Set the build setting `AGENTROOM_FRIENDS_DOMAIN` and enable the Associated Domains capability. `Support/Links.entitlements` contains the links capability.
+- For push, set `AGENTROOM_APNS_KEY_PATH`, `AGENTROOM_APNS_KEY_ID`, `AGENTROOM_APNS_TEAM_ID`, `AGENTROOM_APNS_ENV` and optionally `AGENTROOM_APNS_TOPIC` on Friends. Enable the matching capability and signing configuration in Xcode. Set `AGENTROOM_PUSH_ENV` to `development` for sandbox or `production` for TestFlight distribution. `Support/Push.entitlements` enables push only. `Support/Distribution.entitlements` enables both capabilities.
+- Users can enable notifications from their settings. Push carries a generic hint and record IDs. The app checks the current signed-in account and rereads the source before displaying a decision.
+
+The iPhone currently uses the account service's existing Friends messaging. Federated Matrix encryption, new-device verification and encrypted history require a native Matrix SDK integration. Existing Mac Matrix conversations keep their original data and identity.
+
+For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.

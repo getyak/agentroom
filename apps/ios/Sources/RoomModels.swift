@@ -1,0 +1,247 @@
+import Foundation
+
+enum RoomChatKind: String, Codable, Sendable {
+    case agent, friend
+}
+
+struct RoomAccount: Codable, Sendable {
+    let name: String
+    let code: String
+}
+
+struct RoomChat: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let summary: String
+    let kind: RoomChatKind
+    let time: Date?
+    let unreadCount: Int
+}
+
+struct RoomAgent: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let summary: String
+    let source: String
+    let status: String
+    var isShared = false
+}
+
+struct RoomFriend: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let summary: String
+}
+
+struct RoomApprovalChoice: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+}
+
+struct RoomApproval: Identifiable, Hashable, Sendable {
+    let id: String
+    let title: String
+    let summary: String
+    let source: String
+    let choices: [RoomApprovalChoice]
+    let state: String
+    var threadId: String? = nil
+    var version: Int? = nil
+    var preview: String? = nil
+    var originalAppOnly: Bool = false
+    var responseState: String? = nil
+    var executionState: String? = nil
+    var verificationState: String? = nil
+}
+
+struct RoomSource: Identifiable, Hashable, Sendable {
+    let id: String
+    let name: String
+    let status: String
+}
+
+struct RoomMessage: Identifiable, Hashable, Sendable {
+    let id: String
+    let text: String
+    let sender: String
+    let isMine: Bool
+    let time: Date?
+}
+
+struct RoomInvitePreview: Hashable, Sendable {
+    let name: String
+    let detail: String
+    let code: String
+}
+
+struct RoomShare: Identifiable, Hashable, Sendable {
+    let id: String
+    let url: URL
+    let recipient: String?
+}
+
+struct AccountCredentials: Codable, Sendable {
+    let origin: URL
+    let token: String
+    let profile: RoomAccount
+}
+
+struct SourceCredentials: Codable, Sendable {
+    let url: URL
+    let sourceId: String
+    let sourceName: String
+    let deviceToken: String
+    let accountCode: String
+    let accountOrigin: URL
+}
+
+struct FriendState: Decodable, Sendable {
+    struct Auth: Decodable, Sendable {
+        let required: Bool
+        let available: Bool
+        let signedIn: Bool
+    }
+
+    struct Relationship: Decodable, Sendable {
+        let person: RoomAccount
+        let direction: String
+        let state: String
+        let version: Int
+        let updatedAt: Date?
+    }
+
+    struct SocialContact: Decodable, Sendable {
+        let person: RoomAccount
+        let canMessage: Bool
+        let lastMessageAt: Date?
+    }
+
+    struct Invitation: Decodable, Sendable {
+        let id: String
+        let revealable: Bool?
+    }
+
+    let profile: RoomAccount?
+    let auth: Auth?
+    let sessionToken: String?
+    let relationships: [Relationship]?
+    let socialContacts: [SocialContact]?
+    let invitation: Invitation?
+    let managedMatrix: Bool?
+}
+
+struct FriendInbox: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        let code: String
+        let id: String
+        let from: String
+        let text: String
+        let createdAt: Date?
+    }
+    let entries: [Entry]
+}
+
+struct FriendMessage: Decodable, Sendable {
+    let id: String
+    let from: String
+    let text: String
+    let createdAt: Date?
+}
+
+struct SourceState: Decodable, Sendable {
+    struct Agent: Decodable, Sendable {
+        let id: String
+        let name: String
+        let description: String
+        let status: String
+    }
+
+    struct Thread: Decodable, Sendable {
+        struct Message: Decodable, Sendable {
+            let id: String
+            let role: String
+            let text: String
+            let createdAt: Date?
+        }
+
+        let id: String
+        let agentId: String
+        let title: String
+        let summary: String?
+        let updatedAt: Date?
+        let status: String?
+        let messages: [Message]?
+    }
+
+    struct Approval: Decodable, Sendable {
+        struct Choice: Decodable, Sendable {
+            let key: String
+            let label: String
+        }
+
+        let id: String
+        let threadId: String
+        let title: String
+        let summary: String
+        let version: Int
+        let state: String
+        struct Facts: Decodable, Sendable {
+            let response: String?
+            let execution: String?
+            let verification: String?
+        }
+
+        let choices: [Choice]
+        let preview: String?
+        let originalAppOnly: Bool?
+        let facts: Facts?
+    }
+
+    let sourceId: String
+    let sourceName: String
+    let agents: [Agent]
+    let threads: [Thread]
+    let approvals: [Approval]
+}
+
+struct AccountSourceDirectory: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        let id: String
+        let name: String
+        let origin: URL
+        let agents: [SourceState.Agent]
+    }
+
+    let sources: [Entry]
+}
+
+struct RoomSharedPreview: Hashable, Sendable {
+    let url: URL
+    let name: String
+    let description: String
+    let ownerName: String?
+    let canOpenNatively: Bool
+    let isPublic: Bool
+}
+
+struct RoomSharedCard: Codable, Sendable {
+    let conversationId: String
+    let token: String
+    let name: String
+    let description: String
+    let ownerName: String?
+}
+
+struct RoomSharedConversation: Decodable, Sendable {
+    struct Reference: Decodable, Sendable { let id: String }
+    struct Message: Decodable, Sendable {
+        let id: String
+        let role: String
+        let text: String
+        let createdAt: Date?
+    }
+
+    let conversation: Reference
+    let access: String
+    let messages: [Message]
+}

@@ -576,3 +576,44 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
 同源 `POST /api/agent-runner` 接受配对、查看、发送与撤销请求。网页通过验证账号的 Cookie 访问。后台进程使用单独的运行器凭据与短期任务租约访问心跳、领取与结果提交。见[网页配对本机 Agent](personal/paired-runner.md)。
+
+## iPhone companion
+
+The Mac workspace can serve the iPhone through a separate loopback listener. Put a regular file named `mobile-companion.json` in the selected personal workspace directory with mode `0600` and the same OS owner as AgentRoom. AgentRoom loads the file when the workspace starts. The settings are:
+
+| Field | Meaning |
+| --- | --- |
+| `port` | Loopback listener port, from 1024 through 65535 |
+| `publicOrigin` | Exact HTTPS origin the iPhone reaches over the Tailnet or its private reverse proxy. Loopback HTTP is accepted for isolated development |
+| `ownerCode` | The logged-in AgentRoom owner's profile code |
+| `pairingCodeHash` | Lowercase SHA-256 hex digest of a one-time, cryptographically random 32-byte code encoded as base64url |
+| `sourceName` | Name shown for the Mac workspace in the iPhone app |
+| `agentIds` | IDs of already adopted Agent contacts that this owner allows the iPhone to use. `GET /api/contacts` on the Mac lists these IDs |
+| `allowApprovals` | Enables scoped decision previews and responses when true |
+| `allowSharing` | Enables publishing and managing eligible Agent cards when true |
+| `accessEpoch` | Optional positive integer, default 1. Increment it and restart the source to revoke all paired phones |
+
+Route the private HTTPS origin to this dedicated listener. Share only the raw pairing code with the intended owner for use in the iPhone app. The file holds its digest. A fresh code hash allows another enrollment after the Mac app restarts. The same authenticated pairing request with the same `clientId` returns its original device credential while it remains active. The phone can revoke its own credential through `DELETE /device`. An independent epoch change lets the owner revoke lost devices.
+
+The Mac publishes a private Agent catalog to the configured Friends service under the same logged-in owner. The catalog contains basic Agent labels and source connection details. The user must separately enroll the iPhone to open chats, send messages, or process decisions. Use Friends action `mobile-proof` with `{sourceOrigin}` to get a short-lived source-bound proof. Send `Authorization: Bearer <proof>` to the Mac listener and `X-AgentRoom-Device: <deviceToken>` after pairing. The Mac checks both the mobile proof and its current source account with Friends. Source requests use native clients. Browser-origin requests are rejected.
+
+Paths below are relative to `/api/mobile/v1`.
+
+| Method | Path | Contract |
+| --- | --- | --- |
+| POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
+| GET | `/state` | Returns `{sourceId,sourceName,agents,threads,approvals}` scoped to this source |
+| GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages |
+| POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
+| POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
+| POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
+| POST | `/agents/:id/share` | `{clientId,recipient?,name?,description?}` returns `{url,cardId}`. A recipient code limits the card to that verified friend. The default description is empty |
+| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,recipient?}]}` for cards owned by the current Mac device |
+| POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
+| DELETE | `/device` | Revokes the current phone credential |
+
+A decision includes `id`, `threadId`, `title`, `summary`, `version`, `state`, `choices`, and the exact preview when available. Original-app-only cards have an empty choice list. A share trial decision has an ID starting with `card_`, uses the durable first-request ID, and returns `{thread:null}` on completion. The Mac's existing Agent Card worker handles approved work. A pending approval can emit a Friends mobile push event carrying only its source ID and opaque decision ID.
+
+Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
+
+The optional companion leaves the desktop worker available if its config is invalid or the port is occupied. The desktop-only `GET /api/workspace/status` reports `mobileCompanion` as `disabled`, `starting`, `listening`, `invalid_configuration`, or `listener_unavailable`.

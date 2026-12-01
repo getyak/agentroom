@@ -1,5 +1,17 @@
 # Clients: screens, behaviour and test ids
 
+## Native iPhone client
+
+Native acceptance uses SwiftUI accessibility identifiers and the actual target simulator. The Friends service is the account authority. The paired Mac workspaces use the [companion API](api.md#iphone-companion).
+
+| Flow | Stable identifiers |
+|---|---|
+| Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
+| Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-message-composer`, `room-message-send` |
+| Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-open-agent-chat` |
+| Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-start-scanner` |
+| Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-choice-<id>` |
+
 ## Agent chat actions (GET-542)
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.

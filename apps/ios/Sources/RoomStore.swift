@@ -1,0 +1,865 @@
+import CryptoKit
+import Foundation
+import Observation
+import UIKit
+import UserNotifications
+
+@MainActor
+@Observable
+final class RoomStore {
+    private(set) var session: RoomAccount?
+    private(set) var busy = false
+    var errorMessage: String?
+    private(set) var serviceAddress: String
+    private(set) var chats: [RoomChat] = []
+    private(set) var agents: [RoomAgent] = []
+    private(set) var friends: [RoomFriend] = []
+    private(set) var approvals: [RoomApproval] = []
+    private(set) var sources: [RoomSource] = []
+    private(set) var messages: [String: [RoomMessage]] = [:]
+    private(set) var incomingInvite: RoomInvitePreview?
+    private(set) var incomingSharedCard: RoomSharedPreview?
+    private(set) var noticeFocus: RoomPushNotice?
+
+    private struct Challenge {
+        let id: String
+        let proof: String
+        let origin: URL
+    }
+
+    private struct PendingInvite {
+        let person: RoomAccount
+        let token: String?
+        let relationship: FriendState.Relationship?
+    }
+
+    private struct SourceRoute {
+        let sourceId: String
+        let value: String
+    }
+
+    private struct DecisionRoute {
+        let source: SourceRoute
+        let version: Int
+    }
+
+    private struct Receipt: Codable {
+        let fingerprint: String
+        let requestId: String
+    }
+
+    private struct Success: Decodable {}
+    private struct ChallengeReply: Decodable { let challengeId: String }
+    private struct FriendMessages: Decodable { let messages: [FriendMessage] }
+    private struct SentMessage: Decodable { let message: FriendMessage }
+    private struct FriendPreview: Decodable {
+        let person: RoomAccount
+        let relationship: FriendState.Relationship?
+    }
+
+    private struct LinkReply: Decodable {
+        struct Link: Decodable { let url: URL }
+        let link: Link
+    }
+
+    private struct PairReply: Decodable {
+        let deviceToken: String
+        let sourceId: String
+        let sourceName: String
+    }
+
+    private struct SourceThread: Decodable { let thread: SourceState.Thread? }
+    private struct SharedPreviewReply: Decodable {
+        struct Card: Decodable {
+            let name: String
+            let description: String
+            let audience: String
+            let ownerName: String?
+        }
+        let card: Card
+        let eligible: Bool
+    }
+    private struct AgentShareReply: Decodable { let url: URL; let cardId: String }
+    private struct AgentSharesReply: Decodable {
+        struct Share: Decodable { let id: String; let url: URL; let recipient: String? }
+        let shares: [Share]
+    }
+
+    private let http = RoomHTTP()
+    @ObservationIgnored private var account: AccountCredentials?
+    @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
+    @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
+    @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
+    @ObservationIgnored private var onlineSources: Set<String> = []
+    @ObservationIgnored private var contactState: FriendState?
+    @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
+    @ObservationIgnored private var friendRead: [String: String] = [:]
+    @ObservationIgnored private var sharedCards: [String: RoomSharedCard] = [:]
+    @ObservationIgnored private var sharedAccess: [String: String] = [:]
+    @ObservationIgnored private var agentRoutes: [String: SourceRoute] = [:]
+    @ObservationIgnored private var threadRoutes: [String: SourceRoute] = [:]
+    @ObservationIgnored private var decisionRoutes: [String: DecisionRoute] = [:]
+    @ObservationIgnored private var friendRequests: [String: FriendState.Relationship] = [:]
+    @ObservationIgnored private var challenge: Challenge?
+    @ObservationIgnored private var pendingInvite: PendingInvite?
+    @ObservationIgnored private var deferredInviteURL: URL?
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var registeredPushToken: String?
+    @ObservationIgnored private var receipts: [String: Receipt] = [:]
+
+    init() {
+        serviceAddress = UserDefaults.standard.string(forKey: "friends-origin")
+            ?? Bundle.main.object(forInfoDictionaryKey: "AgentRoomFriendsURL") as? String ?? ""
+        if let saved = RoomKeychain.data(AccountCredentials.self, key: "account"),
+           RoomHTTP.origin(serviceAddress) == saved.origin {
+            account = saved
+            // Read back the account before showing account-bound data.
+        }
+    }
+
+    @discardableResult
+    func configureService(_ address: String) -> Bool {
+        guard account == nil, let origin = RoomHTTP.origin(address) else {
+            errorMessage = account == nil ? "Enter a valid HTTPS service address." : "Sign out before switching services."
+            return false
+        }
+        serviceAddress = origin.absoluteString
+        UserDefaults.standard.set(serviceAddress, forKey: "friends-origin")
+        challenge = nil
+        return true
+    }
+
+    func startLogin(email: String) async -> Bool {
+        guard let origin = RoomHTTP.origin(serviceAddress) else {
+            errorMessage = "Enter the AgentRoom service address to continue."
+            return false
+        }
+        return await perform(default: false) {
+            let login = FriendsTransport(http: self.http, origin: origin)
+            let proof = try RoomHTTP.randomToken()
+            let result = try await login.action(ChallengeReply.self, "auth-start", token: proof, fields: ["email": email])
+            self.challenge = Challenge(id: result.challengeId, proof: proof, origin: origin)
+            return true
+        }
+    }
+
+    func verifyLogin(code: String) async -> Bool {
+        guard let challenge else { return false }
+        let success = await perform(default: false) {
+            let service = FriendsTransport(http: self.http, origin: challenge.origin)
+            let result = try await service.action(FriendState.self, "auth-verify", token: challenge.proof,
+                                                  fields: ["challengeId": challenge.id, "code": code])
+            guard result.auth?.signedIn == true, let profile = result.profile, let token = result.sessionToken else {
+                throw RoomServerError(status: 401, message: "The service did not return a verified account.")
+            }
+            let credentials = AccountCredentials(origin: challenge.origin, token: token, profile: profile)
+            try RoomKeychain.save(credentials, key: "account")
+            self.account = credentials
+            self.session = profile
+            self.challenge = nil
+            self.contactState = result
+            self.restoreAccountSources(credentials)
+            self.rebuild()
+            return true
+        }
+        if success {
+            await refresh()
+            await restoreNotificationRegistration()
+            if let link = deferredInviteURL { await handleIncomingURL(link) }
+        }
+        return success
+    }
+
+    func signOut() async {
+        guard let current = account else { clearAccount(); return }
+        clearAccount()
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do { _ = try await service.action(Success.self, "auth-logout", token: current.token) }
+        catch { errorMessage = "This iPhone has signed out. The service could not confirm logout." }
+    }
+
+    func refresh() async {
+        if let refreshTask {
+            await refreshTask.value
+            return
+        }
+        guard let account else { return }
+        let task = Task { @MainActor in
+            await self.refreshState(account)
+        }
+        refreshTask = task
+        await task.value
+        refreshTask = nil
+    }
+
+    private func refreshState(_ current: AccountCredentials) async {
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let state = try await service.state(current.token)
+            guard account?.token == current.token else { return }
+            guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
+                clearAccount()
+                errorMessage = "Your account session expired. Sign in again to continue."
+                return
+            }
+            if session == nil { restoreAccountSources(current) }
+            session = profile
+            contactState = state
+            rebuild()
+        } catch {
+            guard account?.token == current.token else { return }
+            if (error as? RoomServerError)?.status == 401 {
+                clearAccount()
+                errorMessage = "Your account session expired. Sign in again to continue."
+                return
+            }
+            if session == nil {
+                // Keep the verified credential for a later retry, with no cached private data.
+                session = current.profile
+                errorMessage = error.localizedDescription
+            }
+        }
+        if let inbox = try? await service.action(FriendInbox.self, "mobile-inbox", token: current.token),
+           account?.token == current.token {
+            friendPreviews = Dictionary(inbox.entries.map { ($0.code, $0) }, uniquingKeysWith: { newer, _ in newer })
+        }
+        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token),
+           account?.token == current.token {
+            accountSources = directory.sources
+        }
+        for source in sourceCredentials {
+            if Task.isCancelled { break }
+            do {
+                let state = try await SourceTransport(http: http, account: current, source: source).call(SourceState.self, "state")
+                guard account?.token == current.token else { return }
+                guard state.sourceId == source.sourceId else {
+                    discardSourceState(source.sourceId)
+                    continue
+                }
+                sourceStates[source.sourceId] = state
+                onlineSources.insert(source.sourceId)
+            } catch {
+                guard account?.token == current.token else { return }
+                let status = (error as? RoomServerError)?.status
+                if status == 401 || status == 403 { discardSourceState(source.sourceId) }
+                else {
+                    onlineSources.remove(source.sourceId)
+                    discardSourceMessages(source.sourceId)
+                }
+            }
+        }
+        if account?.token == current.token { rebuild() }
+    }
+
+    func pairSource(url: String, code: String) async -> Bool {
+        guard let current = account, let origin = RoomHTTP.origin(url) else {
+            errorMessage = "Enter the workspace’s HTTPS address."
+            return false
+        }
+        let key = "pair/" + origin.absoluteString
+        let paired = await perform(default: false, receiptKey: key) {
+            let pairingCode = code.trimmingCharacters(in: .whitespacesAndNewlines)
+            let clientId = try self.receipt(key, material: pairingCode)
+            let proof = try await FriendsTransport(http: self.http, origin: current.origin)
+                .action(SourceProof.self, "mobile-proof", token: current.token, fields: ["sourceOrigin": origin.absoluteString])
+            let result = try await self.http.call(PairReply.self, origin: origin, path: "api/mobile/v1/pair", token: proof.proof,
+                                                  body: ["pairingCode": pairingCode, "deviceName": "iPhone", "clientId": clientId])
+            guard self.account?.token == current.token else { return false }
+            let source = SourceCredentials(url: origin, sourceId: result.sourceId, sourceName: result.sourceName,
+                                           deviceToken: result.deviceToken, accountCode: current.profile.code, accountOrigin: current.origin)
+            var sources = self.sourceCredentials.filter { $0.sourceId != source.sourceId }
+            sources.append(source)
+            try RoomKeychain.save(sources, key: "sources")
+            self.sourceCredentials = sources
+            self.finishReceipt(key)
+            return true
+        }
+        if paired { await refresh() }
+        return paired
+    }
+
+    func disconnectSource(_ source: RoomSource) async -> Bool {
+        guard let transport = self.source(source.id) else { return false }
+        return await perform(default: false) {
+            _ = try await transport.call(Success.self, "device", method: "DELETE")
+            guard self.account?.token == transport.account.token else { return false }
+            let remaining = self.sourceCredentials.filter { $0.sourceId != source.id }
+            try RoomKeychain.save(remaining, key: "sources")
+            self.sourceCredentials = remaining
+            self.discardSourceState(source.id)
+            self.rebuild()
+            return true
+        }
+    }
+
+    func openAgent(_ agent: RoomAgent) async -> RoomChat? {
+        if let card = sharedCards[agent.id] { return sharedChat(card) }
+        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else {
+            errorMessage = "Pair this workspace from the Agent tab before starting a conversation."
+            return nil
+        }
+        return await perform(default: nil) {
+            let result = try await transport.call(SourceThread.self, "agents/\(route.value)/open",
+                                                  body: ["clientId": UUID().uuidString])
+            guard self.account?.token == transport.account.token, let thread = result.thread else { return nil }
+            return self.retain(thread, sourceId: route.sourceId)
+        }
+    }
+
+    func openFriend(_ friend: RoomFriend) async -> RoomChat? {
+        guard friends.contains(where: { $0.id == friend.id }) else { return nil }
+        return chats.first(where: { $0.id == friend.id })
+            ?? RoomChat(id: friend.id, title: friend.name, summary: "", kind: .friend, time: nil, unreadCount: 0)
+    }
+
+    func loadMessages(chat: RoomChat) async {
+        guard let current = account else { return }
+        do {
+            if let card = sharedCards[chat.id] {
+                let result = try await FriendsTransport(http: http, origin: current.origin)
+                    .action(RoomSharedConversation.self, "card-view", token: current.token,
+                            fields: ["token": card.token, "conversationId": card.conversationId])
+                guard account?.token == current.token else { return }
+                retainSharedMessages(result, card: card)
+            } else if chat.kind == .friend {
+                let result = try await FriendsTransport(http: self.http, origin: current.origin)
+                    .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
+                guard self.account?.token == current.token else { return }
+                self.messages[chat.id] = result.messages.map { self.friendMessage($0, chat: chat, account: current) }
+                if let last = result.messages.last, self.friendRead[chat.id] != last.id {
+                    self.friendRead[chat.id] = last.id
+                    try? RoomKeychain.save(self.friendRead, key: "friend-read")
+                }
+                self.rebuild()
+            } else if let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId) {
+                let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
+                guard self.account?.token == current.token, let thread = result.thread else { return }
+                _ = self.retain(thread, sourceId: route.sourceId)
+            }
+        } catch {
+            if (error as? RoomServerError)?.status == 401 || (error as? RoomServerError)?.status == 403 {
+                messages.removeValue(forKey: chat.id)
+            }
+        }
+    }
+
+    func sendMessage(chat: RoomChat, text: String) async -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let current = account else { return false }
+        let key = "message/" + chat.id
+        return await perform(default: false, receiptKey: key) {
+            let receipt = try self.receipt(key, material: trimmed)
+            if let card = self.sharedCards[chat.id] {
+                let result = try await FriendsTransport(http: self.http, origin: current.origin)
+                    .action(RoomSharedConversation.self, "card-send", token: current.token,
+                            fields: ["token": card.token, "conversationId": card.conversationId, "clientId": receipt, "text": trimmed])
+                guard self.account?.token == current.token else { return false }
+                self.retainSharedMessages(result, card: card)
+            } else if chat.kind == .friend {
+                let result = try await FriendsTransport(http: self.http, origin: current.origin)
+                    .action(SentMessage.self, "send", token: current.token,
+                            fields: ["code": chat.id, "text": trimmed, "clientId": receipt])
+                guard self.account?.token == current.token else { return false }
+                let message = self.friendMessage(result.message, chat: chat, account: current)
+                if self.messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
+                    self.messages[chat.id, default: []].append(message)
+                }
+                self.rebuild()
+            } else {
+                guard let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId) else {
+                    throw RoomServerError(status: 0, message: "The workspace is unavailable. Your draft is still here.")
+                }
+                let result = try await transport.call(SourceThread.self, "threads/\(route.value)/messages",
+                    body: ["text": trimmed, "clientId": receipt])
+                guard self.account?.token == current.token, let thread = result.thread else { return false }
+                _ = self.retain(thread, sourceId: route.sourceId)
+            }
+            self.finishReceipt(key)
+            return true
+        }
+    }
+
+    func previewInvite(_ input: String) async -> RoomInvitePreview? {
+        guard let current = account else { return nil }
+        pendingInvite = nil
+        return await perform(default: nil) {
+            let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let inviteToken = Self.inviteToken(value, origin: current.origin)
+            let result: FriendPreview
+            if let inviteToken {
+                let preview = try await service.action(FriendPreview.self, "preview", token: current.token,
+                                                       fields: ["token": inviteToken])
+                result = try await service.action(FriendPreview.self, "lookup", token: current.token,
+                                                  fields: ["code": preview.person.code])
+            } else if value.range(of: #"^AR(?:-?[0-9A-F]{4}){3}$"#, options: [.regularExpression, .caseInsensitive]) != nil {
+                result = try await service.action(FriendPreview.self, "lookup", token: current.token, fields: ["code": value])
+            } else {
+                throw RoomServerError(status: 0, message: "Use a friend code or an invitation from your AgentRoom service.")
+            }
+            guard self.account?.token == current.token else { return nil }
+            guard result.person.code != current.profile.code else {
+                throw RoomServerError(status: 0, message: "This is your own AgentRoom profile.")
+            }
+            guard result.relationship?.state != "accepted" else {
+                throw RoomServerError(status: 0, message: "This person is already in your friends.")
+            }
+            self.pendingInvite = PendingInvite(person: result.person, token: inviteToken, relationship: result.relationship)
+            let detail = result.relationship?.state == "pending" ? "Friend request pending" : result.person.code
+            return RoomInvitePreview(name: result.person.name, detail: detail, code: result.person.code)
+        }
+    }
+
+    func acceptInvite(_ preview: RoomInvitePreview) async -> Bool {
+        guard let current = account, let invite = pendingInvite, invite.person.code == preview.code else { return false }
+        let completed = await perform(default: false) {
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let version = invite.relationship?.version ?? 0
+            if invite.relationship?.state == "pending" {
+                if invite.relationship?.direction == "incoming" {
+                    _ = try await service.action(Success.self, "respond", token: current.token,
+                                                 fields: ["code": preview.code, "decision": "accept"], numbers: ["version": version])
+                }
+            } else if let token = invite.token {
+                _ = try await service.action(Success.self, "join", token: current.token, fields: ["token": token], numbers: ["version": version])
+            } else {
+                _ = try await service.action(Success.self, "request", token: current.token,
+                                             fields: ["code": preview.code], numbers: ["version": version])
+            }
+            guard self.account?.token == current.token else { return false }
+            self.pendingInvite = nil
+            self.incomingInvite = nil
+            return true
+        }
+        if completed { await refresh() }
+        return completed
+    }
+
+    func friendInviteURL() async -> URL? {
+        guard let current = account else { return nil }
+        return await perform(default: nil) {
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let state = try await service.state(current.token)
+            let key = "friend-invite"
+            let id: String
+            if let invitation = state.invitation, invitation.revealable == true { id = invitation.id }
+            else { id = try self.receipt(key, material: current.profile.code) }
+            let result = try await service.action(LinkReply.self, "invite", token: current.token, fields: ["clientId": id])
+            guard self.account?.token == current.token, Self.inviteToken(result.link.url.absoluteString, origin: current.origin) != nil else { return nil }
+            self.finishReceipt(key)
+            return result.link.url
+        }
+    }
+
+    func shareAgent(_ agent: RoomAgent, recipient: RoomFriend? = nil, name: String? = nil, description: String? = nil) async -> URL? {
+        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return nil }
+        let key = "share/" + agent.id
+        return await perform(default: nil, receiptKey: key) {
+            var body: [String: String] = [:]
+            body["recipient"] = recipient?.id
+            body["name"] = name
+            body["description"] = description
+            body["clientId"] = try self.receipt(key, material: [recipient?.id, name, description].map { $0 ?? "" }.joined(separator: "\u{1f}"))
+            let response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
+            guard self.account?.token == transport.account.token,
+                  Self.serviceLink(response.url, origin: transport.account.origin, field: "card") != nil else { return nil }
+            self.finishReceipt(key)
+            return response.url
+        }
+    }
+
+    func listShares(_ agent: RoomAgent) async -> [RoomShare] {
+        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return [] }
+        return await perform(default: []) {
+            let result = try await transport.call(AgentSharesReply.self, "agents/\(route.value)/shares")
+            guard self.account?.token == transport.account.token else { return [] }
+            return result.shares.compactMap { share in
+                guard Self.serviceLink(share.url, origin: transport.account.origin, field: "card") != nil else { return nil }
+                return RoomShare(id: share.id, url: share.url, recipient: share.recipient)
+            }
+        }
+    }
+
+    func revokeShare(_ share: RoomShare, agent: RoomAgent) async -> Bool {
+        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return false }
+        return await perform(default: false) {
+            _ = try await transport.call(Success.self, "agents/\(route.value)/shares/\(share.id)/revoke", body: [:])
+            return self.account?.token == transport.account.token
+        }
+    }
+
+    func decide(_ approval: RoomApproval, choice: String) async -> Bool {
+        guard !approval.originalAppOnly, approval.choices.contains(where: { $0.id == choice }), let current = account else { return false }
+        let key = "decision/\(approval.id)/\(approval.version ?? -1)"
+        let completed = await perform(default: false, receiptKey: key) {
+            if let request = self.friendRequests[approval.id] {
+                guard request.version == approval.version else { throw Self.staleApproval() }
+                let service = FriendsTransport(http: self.http, origin: current.origin)
+                _ = try await service.action(Success.self, "respond", token: current.token,
+                    fields: ["code": request.person.code, "decision": choice], numbers: ["version": request.version])
+            } else if let route = self.decisionRoutes[approval.id], let transport = self.source(route.source.sourceId) {
+                guard route.version == approval.version, self.onlineSources.contains(route.source.sourceId) else {
+                    throw Self.staleApproval()
+                }
+                let receipt = try self.receipt(key, material: "\(route.version)/\(choice)")
+                let result = try await transport.call(SourceThread.self, "decisions/\(route.source.value)",
+                    body: ["choice": choice, "clientId": receipt], numbers: ["version": route.version])
+                guard self.account?.token == current.token else { return false }
+                if let thread = result.thread { _ = self.retain(thread, sourceId: route.source.sourceId) }
+                self.finishReceipt(key)
+            } else { return false }
+            return self.account?.token == current.token
+        }
+        await refresh()
+        return completed
+    }
+
+    func handleIncomingURL(_ url: URL) async {
+        guard let origin = RoomHTTP.origin(serviceAddress) else { return }
+        let invite = Self.serviceLink(url, origin: origin, field: "invite") != nil
+        let shared = Self.serviceLink(url, origin: origin, field: "card") != nil
+        guard invite || shared else { return }
+        guard session != nil else { deferredInviteURL = url; return }
+        deferredInviteURL = nil
+        if invite { incomingInvite = await previewInvite(url.absoluteString) }
+        else { incomingSharedCard = await previewSharedCard(url.absoluteString) }
+    }
+
+    func clearIncomingInvite() { incomingInvite = nil }
+    func clearIncomingSharedCard() { incomingSharedCard = nil }
+
+    func previewSharedCard(_ address: String) async -> RoomSharedPreview? {
+        guard let current = account, let url = URL(string: address.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let token = Self.serviceLink(url, origin: current.origin, field: "card") else {
+            errorMessage = "Use an Agent link from your AgentRoom service."
+            return nil
+        }
+        return await perform(default: nil) {
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let result = try await service.action(SharedPreviewReply.self, "card-preview",
+                token: current.token, fields: ["token": token])
+            guard self.account?.token == current.token else { return nil }
+            return RoomSharedPreview(url: url, name: result.card.name, description: result.card.description,
+                ownerName: result.card.ownerName, canOpenNatively: result.eligible && result.card.audience != "public",
+                isPublic: result.card.audience == "public")
+        }
+    }
+
+    func openSharedCard(_ preview: RoomSharedPreview) async -> RoomChat? {
+        guard preview.canOpenNatively, let current = account,
+              let token = Self.serviceLink(preview.url, origin: current.origin, field: "card") else { return nil }
+        return await perform(default: nil) {
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            let result = try await service.action(RoomSharedConversation.self, "card-open",
+                token: current.token, fields: ["token": token])
+            guard self.account?.token == current.token else { return nil }
+            let entry = RoomSharedCard(conversationId: result.conversation.id, token: token, name: preview.name,
+                                      description: preview.description, ownerName: preview.ownerName)
+            let key = self.sharedChat(entry).id
+            var next = self.sharedCards
+            next[key] = entry
+            try RoomKeychain.save(next, key: "shared-cards")
+            self.sharedCards = next
+            self.retainSharedMessages(result, card: entry)
+            return self.sharedChat(entry)
+        }
+    }
+
+    func requestNotifications() async -> Bool {
+        guard Self.pushConfigured else {
+            errorMessage = "Notifications are unavailable in this build."
+            return false
+        }
+        do {
+            let granted = try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
+            if granted { UIApplication.shared.registerForRemoteNotifications() }
+            return granted
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    func restoreNotificationRegistration() async {
+        guard account != nil, Self.pushConfigured else { return }
+        let settings = await UNUserNotificationCenter.current().notificationSettings()
+        if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+    }
+
+    func updatePushToken(_ token: String) async {
+        guard let current = account, Self.pushConfigured, registeredPushToken != token else { return }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            _ = try await service.action(Success.self, "mobile-push-register", token: current.token, fields: ["token": token])
+            if account?.token == current.token { registeredPushToken = token }
+        } catch { errorMessage = error.localizedDescription }
+    }
+
+    func openNotice(_ notice: RoomPushNotice) async {
+        guard account != nil, ["friend", "approval"].contains(notice.kind) else { return }
+        await refresh()
+        noticeFocus = nil
+        await Task.yield()
+        noticeFocus = notice
+    }
+
+    func approval(for notice: RoomPushNotice) -> RoomApproval? {
+        guard notice.kind == "approval", let sourceId = notice.sourceId else { return nil }
+        return approvals.first { $0.id == "\(sourceId)/\(notice.id)" }
+    }
+
+    func chat(for notice: RoomPushNotice) -> RoomChat? {
+        guard notice.kind == "friend" else { return nil }
+        return chats.first { $0.kind == .friend && $0.id == notice.id }
+    }
+
+    private static var pushConfigured: Bool {
+        let environment = Bundle.main.object(forInfoDictionaryKey: "AgentRoomPushEnvironment") as? String
+        return environment == "development" || environment == "production"
+    }
+
+    private func source(_ id: String) -> SourceTransport? {
+        guard let account, let credentials = sourceCredentials.first(where: { $0.sourceId == id }) else { return nil }
+        return SourceTransport(http: http, account: account, source: credentials)
+    }
+
+    private func restoreAccountSources(_ current: AccountCredentials) {
+        let stored = RoomKeychain.data([SourceCredentials].self, key: "sources") ?? []
+        sourceCredentials = stored.filter { $0.accountCode == current.profile.code && $0.accountOrigin == current.origin }
+        receipts = RoomKeychain.data([String: Receipt].self, key: "receipts") ?? [:]
+        sharedCards = RoomKeychain.data([String: RoomSharedCard].self, key: "shared-cards") ?? [:]
+        friendRead = RoomKeychain.data([String: String].self, key: "friend-read") ?? [:]
+    }
+
+    private func clearAccount() {
+        account = nil
+        session = nil
+        challenge = nil
+        pendingInvite = nil
+        incomingInvite = nil
+        incomingSharedCard = nil
+        sharedCards = [:]
+        sharedAccess = [:]
+        deferredInviteURL = nil
+        contactState = nil
+        friendPreviews = [:]
+        friendRead = [:]
+        sourceCredentials = []
+        sourceStates = [:]
+        registeredPushToken = nil
+        noticeFocus = nil
+        accountSources = []
+        messages = [:]
+        receipts = [:]
+        onlineSources = []
+        for key in ["account", "sources", "receipts", "shared-cards", "friend-read"] { RoomKeychain.remove(key) }
+        rebuild()
+    }
+
+    private static func inviteToken(_ value: String, origin: URL) -> String? {
+        guard let url = URL(string: value) else { return nil }
+        return serviceLink(url, origin: origin, field: "invite")
+    }
+
+    private static func serviceLink(_ url: URL, origin: URL, field: String) -> String? {
+        guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.path == "/friends", parts.query == nil,
+              let fragment = parts.fragment, fragment.hasPrefix(field + "=") else { return nil }
+        let token = String(fragment.dropFirst(field.count + 1))
+        guard token.range(of: #"^[A-Za-z0-9_-]{43}$"#, options: .regularExpression) != nil else { return nil }
+        parts.path = ""
+        parts.fragment = nil
+        guard let rawOrigin = parts.url, RoomHTTP.origin(rawOrigin.absoluteString) == origin else { return nil }
+        return token
+    }
+
+    private func discardSourceState(_ sourceId: String) {
+        sourceStates.removeValue(forKey: sourceId)
+        onlineSources.remove(sourceId)
+        discardSourceMessages(sourceId)
+    }
+
+    private func discardSourceMessages(_ sourceId: String) {
+        for key in messages.keys.filter({ threadRoutes[$0]?.sourceId == sourceId }) {
+            messages.removeValue(forKey: key)
+        }
+    }
+
+    private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
+        let mine = message.from == account.profile.code
+        return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
+                           isMine: mine, time: message.createdAt)
+    }
+
+    private func sharedChat(_ card: RoomSharedCard) -> RoomChat {
+        let id = "shared/" + card.conversationId
+        let last = messages[id]?.last
+        return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
+                        kind: .agent, time: last?.time, unreadCount: 0)
+    }
+
+    private func retainSharedMessages(_ result: RoomSharedConversation, card: RoomSharedCard) {
+        let key = sharedChat(card).id
+        sharedAccess[key] = result.access
+        messages[key] = result.messages.map { message in
+            RoomMessage(id: message.id, text: message.text, sender: message.role == "visitor" ? session?.name ?? "You" : card.name,
+                        isMine: message.role == "visitor", time: message.createdAt)
+        }
+        rebuild()
+    }
+
+    private func roomChat(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
+        RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title,
+                 summary: onlineSources.contains(sourceId) ? thread.summary ?? "" : "Workspace unavailable",
+                 kind: .agent, time: thread.updatedAt, unreadCount: 0)
+    }
+
+    private func retain(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
+        let chat = roomChat(thread, sourceId: sourceId)
+        threadRoutes[chat.id] = SourceRoute(sourceId: sourceId, value: thread.id)
+        if let details = thread.messages {
+            messages[chat.id] = details.map { item in
+                let mine = ["owner", "user", "human"].contains(item.role)
+                return RoomMessage(id: item.id, text: item.text, sender: mine ? session?.name ?? "You" : thread.title,
+                                   isMine: mine, time: item.createdAt)
+            }
+        }
+        if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = chat }
+        else { chats.insert(chat, at: 0) }
+        return chat
+    }
+
+    private func rebuild() {
+        var contacts: [String: RoomAccount] = [:]
+        var times: [String: Date] = [:]
+        var todo: [RoomApproval] = []
+        friendRequests = [:]
+        for relationship in contactState?.relationships ?? [] {
+            let person = relationship.person
+            if relationship.state == "accepted" {
+                contacts[person.code] = person
+                times[person.code] = relationship.updatedAt
+            } else if relationship.state == "pending", relationship.direction == "incoming" {
+                let id = "request/" + person.code
+                friendRequests[id] = relationship
+                todo.append(RoomApproval(id: id, title: "Friend request", summary: person.name, source: "Friends",
+                                         choices: [.init(id: "accept", title: "Accept"), .init(id: "decline", title: "Decline")],
+                                         state: "pending", version: relationship.version))
+            }
+        }
+        for contact in contactState?.socialContacts ?? [] where contact.canMessage {
+            contacts[contact.person.code] = contact.person
+            if let time = contact.lastMessageAt { times[contact.person.code] = time }
+        }
+        friends = contacts.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+            .map { RoomFriend(id: $0.code, name: $0.name, summary: $0.code) }
+        var rows = friends.map { friend in
+            let last = messages[friend.id]?.last
+            let preview = friendPreviews[friend.id]
+            let incoming = preview?.from != session?.code && preview?.id != friendRead[friend.id]
+            if let preview, (preview.createdAt ?? .distantPast) >= (last?.time ?? .distantPast) {
+                return RoomChat(id: friend.id, title: friend.name, summary: preview.text, kind: .friend,
+                                time: preview.createdAt, unreadCount: incoming ? 1 : 0)
+            }
+            return RoomChat(id: friend.id, title: friend.name, summary: last?.text ?? "Open conversation",
+                            kind: .friend, time: last?.time ?? times[friend.id], unreadCount: 0)
+        }
+
+        agents = []
+        agentRoutes = [:]
+        threadRoutes = [:]
+        decisionRoutes = [:]
+        sources = sourceCredentials.map { source in
+            let online = onlineSources.contains(source.sourceId)
+            if let state = sourceStates[source.sourceId] {
+                agents += state.agents.map { agent in
+                    let id = state.sourceId + "/" + agent.id
+                    agentRoutes[id] = SourceRoute(sourceId: state.sourceId, value: agent.id)
+                    return RoomAgent(id: id, name: agent.name, summary: agent.description,
+                                     source: state.sourceName, status: online ? agent.status : "offline")
+                }
+                rows += state.threads.map { thread in
+                    let chat = roomChat(thread, sourceId: state.sourceId)
+                    threadRoutes[chat.id] = SourceRoute(sourceId: state.sourceId, value: thread.id)
+                    return chat
+                }
+                if online {
+                    todo += state.approvals.map { approval in
+                        let id = state.sourceId + "/" + approval.id
+                        decisionRoutes[id] = DecisionRoute(source: SourceRoute(sourceId: state.sourceId, value: approval.id),
+                                                           version: approval.version)
+                        return RoomApproval(id: id, title: approval.title, summary: approval.summary, source: state.sourceName,
+                                            choices: approval.choices.map { .init(id: $0.key, title: $0.label) },
+                                            state: approval.state, threadId: approval.threadId.isEmpty ? nil
+                                            : "workspace/" + state.sourceId + "/" + approval.threadId, version: approval.version,
+                                            preview: approval.preview, originalAppOnly: approval.originalAppOnly ?? false,
+                                            responseState: approval.facts?.response, executionState: approval.facts?.execution,
+                                            verificationState: approval.facts?.verification)
+                    }
+                }
+            }
+            return RoomSource(id: source.sourceId, name: source.sourceName, status: online ? "online" : "offline")
+        }
+        let paired = Set(sourceCredentials.map(\.sourceId))
+        for published in accountSources where !paired.contains(published.id) {
+            sources.append(.init(id: published.id, name: published.name, status: "pairing required"))
+            agents += published.agents.map {
+                .init(id: published.id + "/" + $0.id, name: $0.name, summary: $0.description,
+                      source: published.name, status: "pairing required")
+            }
+        }
+        for (id, card) in sharedCards {
+            agents.append(.init(id: id, name: card.name, summary: card.description,
+                                source: card.ownerName ?? "Shared with you", status: sharedAccess[id] ?? "shared", isShared: true))
+            rows.append(sharedChat(card))
+        }
+        chats = rows.sorted { ($0.time ?? .distantPast) > ($1.time ?? .distantPast) }
+        approvals = todo
+    }
+
+    private static func staleApproval() -> RoomServerError {
+        RoomServerError(status: 409, message: "This request has changed. Reopen it to review the current details.")
+    }
+
+    private func receipt(_ key: String, material: String) throws -> String {
+        let fingerprint = SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+        if let receipt = receipts[key] {
+            if receipt.fingerprint != fingerprint {
+                throw RoomServerError(status: 0, message: "The previous request is unconfirmed. Retry the same request first.")
+            }
+            return receipt.requestId
+        }
+        let value = Receipt(fingerprint: fingerprint, requestId: UUID().uuidString)
+        var next = receipts
+        next[key] = value
+        try RoomKeychain.save(next, key: "receipts")
+        receipts = next
+        return value.requestId
+    }
+
+    private func finishReceipt(_ key: String) {
+        receipts.removeValue(forKey: key)
+        try? RoomKeychain.save(receipts, key: "receipts")
+    }
+
+    private func perform<Value>(
+        default fallback: Value, receiptKey: String? = nil, _ run: () async throws -> Value
+    ) async -> Value {
+        guard !busy else { return fallback }
+        busy = true
+        let priorReceipt = receiptKey.flatMap { receipts[$0] }
+        defer { busy = false }
+        do { return try await run() }
+        catch is CancellationError { return fallback }
+        catch {
+            if priorReceipt == nil, let receiptKey, let status = (error as? RoomServerError)?.status,
+               (400...499).contains(status), status != 408, status != 429 {
+                finishReceipt(receiptKey)
+            }
+            errorMessage = error.localizedDescription
+            return fallback
+        }
+    }
+}

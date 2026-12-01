@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { FriendsMobileSources } from './friends-mobile-sources.mjs';
+import { FriendsMobilePush, mobilePushFromEnv } from './friends-mobile-push.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
@@ -35,6 +37,11 @@ const actionFields = {
   'profile-update': ['actorCode', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': [],
+  'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
+  'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
+  'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
+  'mobile-push-register': ['token'], 'mobile-push-unregister': [],
+  'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
 };
@@ -529,6 +536,25 @@ class FriendDirectory {
     return pair;
   }
 
+  mobileInbox(code) {
+    const rows = this.db.prepare(`
+      WITH contacts(peer) AS (
+        SELECT CASE WHEN low=? THEN high ELSE low END FROM relationships
+          WHERE state='accepted' AND (low=? OR high=?)
+        UNION
+        SELECT following.followed FROM friend_follows following
+        JOIN friend_follows reverse ON reverse.follower=following.followed AND reverse.followed=following.follower
+          WHERE following.follower=?
+      )
+      SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at
+      FROM contacts JOIN messages message ON message.seq = (
+        SELECT max(seq) FROM messages WHERE low=min(?, contacts.peer) AND high=max(?, contacts.peer)
+      )
+      ORDER BY message.seq DESC
+    `).all(code, code, code, code, code, code);
+    return { entries: rows.map(row => ({ code: row.peer, ...this.message(row) })) };
+  }
+
   messages(code, peer, verified) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
@@ -629,7 +655,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, iosAppId }) {
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -637,9 +663,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   if (proxyIpHeader !== null && !['x-real-ip', 'cf-connecting-ip'].includes(proxyIpHeader)) {
     throw new Error('Invalid trusted proxy IP header');
   }
+  if (iosAppId && !/^[A-Z0-9]{10}\.com\.getyak\.agentroom\.ios$/.test(iosAppId)) throw new Error('Invalid AgentRoom iOS app ID');
   const matrixConfig = readManagedMatrixConfig(managedMatrix);
   const directory = new FriendDirectory(dataDir, clock);
   const accounts = new FriendsAccounts(directory, sendCode);
+  const mobileSources = new FriendsMobileSources(directory.db, clock);
+  const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   const agentCards = new AgentCardSharing(directory, accounts);
@@ -651,6 +680,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     try {
       const url = new URL(request.url, origin);
       if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
+      if (request.method === 'GET' && iosAppId && url.pathname === '/.well-known/apple-app-site-association' && !url.search) {
+        return json(response, 200, { applinks: { details: [{ appIDs: [iosAppId], components: [{ '/': '/friends', '#': 'invite=*' }, { '/': '/friends', '#': 'card=*' }] }] } });
+      }
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       const runner = url.pathname === runnerAPI && request.method === 'POST';
       const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
@@ -711,6 +743,35 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input?.action === 'mobile-inbox') {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        checkRate(buckets, `mobile-inbox:${session.device}`, 90);
+        return json(response, 200, directory.mobileInbox(session.code));
+      }
+      if (input && ['mobile-push-register', 'mobile-push-unregister', 'mobile-push-event'].includes(input.action)) {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        checkRate(buckets, `mobile-push:${session.device}`, 120);
+        if (input.action === 'mobile-push-register') return json(response, 200, mobilePush.register(accountIdentity.token, input.token));
+        if (input.action === 'mobile-push-unregister') return json(response, 200, mobilePush.remove(accountIdentity.token));
+        return json(response, 200, mobilePush.sourceNotice(session.code, input));
+      }
+      if (input && ['mobile-proof', 'mobile-proof-check', 'mobile-source-publish', 'mobile-source-list', 'mobile-source-remove'].includes(input.action)) {
+        if (accountIdentity.browser || input.action !== 'mobile-proof-check' && !session) throw mustLogin();
+        checkRate(buckets, session ? `mobile:${session.device}` : `mobile-proof-check:${ip}`, session ? 240 : 1000);
+        let sourceOrigin;
+        if (['mobile-proof', 'mobile-proof-check', 'mobile-source-publish'].includes(input.action)) {
+          try {
+            if (typeof input.sourceOrigin !== 'string' || input.sourceOrigin.length > 300) throw invalid();
+            sourceOrigin = friendsOrigin(input.sourceOrigin);
+          } catch { throw invalid(); }
+        }
+        if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
+        if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
+        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
+        if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
+        return json(response, 200, mobileSources.list(session.code));
+      }
+
       if (input && !publicAgentCardActions.has(input.action)) {
         checkRate(buckets, session && !accountIdentity.browser ? `device:${session.device}` : `ip:${ip}`, 240);
       }
@@ -835,7 +896,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
-        case 'send': result = directory.send(code, input); break;
+        case 'send':
+          result = directory.send(code, input);
+          mobilePush.notify(peerCode(input.code), { kind: 'friend', noticeId: code, eventId: result.message.id });
+          break;
         case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
@@ -874,6 +938,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     origin, port: server.address().port,
     async close() {
       shutdown.abort();
+      mobilePush.close();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       directory.db.close();
     },
@@ -885,6 +950,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
+    sendPush: mobilePushFromEnv(process.env),
+    iosAppId: process.env.AGENTROOM_IOS_APP_ID,
     managedMatrix: managedMatrixFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),

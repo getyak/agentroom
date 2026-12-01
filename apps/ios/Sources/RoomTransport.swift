@@ -1,0 +1,179 @@
+import Foundation
+import Security
+
+struct RoomServerError: LocalizedError, Sendable {
+    let status: Int
+    let message: String
+
+    var errorDescription: String? { message }
+}
+
+final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let session: URLSession
+
+    private struct ErrorReply: Decodable {
+        struct Detail: Decodable { let message: String? }
+        let error: Detail?
+    }
+
+
+    override init() {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.timeoutIntervalForRequest = 12
+        configuration.timeoutIntervalForResource = 22
+        configuration.httpShouldSetCookies = false
+        configuration.urlCache = nil
+        session = URLSession(configuration: configuration)
+        super.init()
+    }
+
+    static func origin(_ rawValue: String) -> URL? {
+        guard let parts = URLComponents(string: rawValue.trimmingCharacters(in: .whitespacesAndNewlines)),
+              let host = parts.host, !host.isEmpty, parts.user == nil, parts.password == nil,
+              parts.query == nil, parts.fragment == nil, ["", "/"].contains(parts.path) else { return nil }
+        let secure = parts.scheme?.lowercased() == "https"
+        #if DEBUG
+        let loopback = parts.scheme?.lowercased() == "http" && ["127.0.0.1", "localhost", "::1"].contains(host.lowercased())
+        #else
+        let loopback = false
+        #endif
+        guard secure || loopback else { return nil }
+        var normalized = parts
+        normalized.scheme = parts.scheme?.lowercased()
+        normalized.host = host.lowercased()
+        normalized.path = ""
+        return normalized.url
+    }
+
+    static func randomToken() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw RoomServerError(status: 0, message: "Couldn’t secure this device’s sign-in.")
+        }
+        return Data(bytes).base64EncodedString()
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+
+    func call<Value: Decodable & Sendable>(
+        _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
+        body: [String: String]? = nil, numberFields: [String: Int] = [:],
+        includeOrigin: Bool = false, method: String? = nil
+    ) async throws -> Value {
+        var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
+        if let deviceToken { request.setValue(deviceToken, forHTTPHeaderField: "X-AgentRoom-Device") }
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            if includeOrigin { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
+            var data: [String: Any] = body
+            for (key, value) in numberFields { data[key] = value }
+            request.httpBody = try JSONSerialization.data(withJSONObject: data)
+        }
+        let (data, response) = try await session.data(for: request, delegate: self)
+        guard let http = response as? HTTPURLResponse else {
+            throw RoomServerError(status: 0, message: "The server returned an invalid response.")
+        }
+        guard (200...299).contains(http.statusCode) else {
+            let details = try? JSONDecoder().decode(ErrorReply.self, from: data)
+            throw RoomServerError(status: http.statusCode, message: details?.error?.message
+                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .custom { decoder in
+            let value = try decoder.singleValueContainer()
+            if let milliseconds = try? value.decode(Double.self) {
+                return Date(timeIntervalSince1970: milliseconds / 1000)
+            }
+            let string = try value.decode(String.self)
+            let fractional = ISO8601DateFormatter()
+            fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = fractional.date(from: string) ?? ISO8601DateFormatter().date(from: string) { return date }
+            throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid service date.")
+        }
+        return try decoder.decode(type, from: data)
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(nil)
+    }
+}
+
+enum RoomKeychain {
+    private static let service = "com.getyak.agentroom.ios"
+
+    static func data<Value: Decodable>(_ type: Value.Type, key: String) -> Value? {
+        var request = query(key)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(request as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+
+    static func save<Value: Encodable>(_ value: Value, key: String) throws {
+        let data = try JSONEncoder().encode(value)
+        let request = query(key)
+        let status = SecItemUpdate(request as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if status == errSecSuccess { return }
+        if status == errSecItemNotFound {
+            var addition = request
+            addition[kSecValueData as String] = data
+            addition[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+            if SecItemAdd(addition as CFDictionary, nil) == errSecSuccess { return }
+        }
+        throw RoomServerError(status: 0, message: "Couldn’t save the account securely on this iPhone.")
+    }
+
+    static func remove(_ key: String) {
+        SecItemDelete(query(key) as CFDictionary)
+    }
+
+    private static func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: key]
+    }
+}
+
+struct FriendsTransport: Sendable {
+    let http: RoomHTTP
+    let origin: URL
+
+    func state(_ token: String) async throws -> FriendState {
+        try await http.call(FriendState.self, origin: origin, path: "api/friends", token: token)
+    }
+
+    func action<Response: Decodable & Sendable>(
+        _ type: Response.Type, _ action: String, token: String? = nil,
+        fields: [String: String] = [:], numbers: [String: Int] = [:]
+    ) async throws -> Response {
+        var body = fields
+        body["action"] = action
+        return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body, numberFields: numbers, includeOrigin: true)
+    }
+}
+
+struct SourceProof: Decodable, Sendable { let proof: String }
+
+struct SourceTransport: Sendable {
+    let http: RoomHTTP
+    let account: AccountCredentials
+    let source: SourceCredentials
+
+    func call<Value: Decodable & Sendable>(
+        _ type: Value.Type, _ path: String, body: [String: String]? = nil, numbers: [String: Int] = [:],
+        method: String? = nil
+    ) async throws -> Value {
+        let proof = try await FriendsTransport(http: http, origin: account.origin)
+            .action(SourceProof.self, "mobile-proof", token: account.token, fields: ["sourceOrigin": source.url.absoluteString])
+        return try await http.call(type, origin: source.url, path: "api/mobile/v1/" + path, token: proof.proof,
+                                   deviceToken: source.deviceToken, body: body, numberFields: numbers, method: method)
+    }
+}
