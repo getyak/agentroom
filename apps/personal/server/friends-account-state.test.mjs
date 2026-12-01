@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createFriendsAccountState } from '../src/friends-account-state.ts';
+
+const origin = 'https://friends.example';
+const signedOut = { enabled: true, profile: null, relationships: [], invitation: null, auth: { required: true, available: true, signedIn: false } };
+const signedIn = code => ({ ...signedOut, origin, profile: { code, name: code }, auth: { ...signedOut.auth, signedIn: true } });
+function deferred() {
+  let resolve;
+  const promise = new Promise(accept => { resolve = accept; });
+  return { promise, resolve };
+}
+
+test('shares a single in-flight account read and exposes it in the snapshot', async () => {
+  const read = deferred();
+  let count = 0;
+  const account = createFriendsAccountState(() => { count++; return read.promise; });
+  const main = account.refresh();
+  const settings = account.refresh();
+  assert.equal(main, settings);
+  read.resolve(signedIn('Alice'));
+  assert.equal((await main).profile.code, 'Alice');
+  assert.equal(account.getSnapshot().state.profile.code, 'Alice');
+  assert.equal(count, 1);
+});
+
+test('retains the account after a transport failure and accepts a confirmed sign-out', async () => {
+  const account = createFriendsAccountState(async () => { throw new Error('暂时无法连接'); });
+  account.setState(signedIn('Alice'));
+  assert.equal(await account.refresh(), null);
+  assert.equal(account.getSnapshot().state.profile.code, 'Alice');
+  assert.equal(account.getSnapshot().error, '暂时无法连接');
+  account.setState(signedOut);
+  assert.equal(account.getSnapshot().state.profile, null);
+  assert.equal(account.getSnapshot().error, '');
+});
+
+test('a late anonymous bootstrap read cannot undo a verified account', async () => {
+  const oldRead = deferred();
+  const account = createFriendsAccountState(() => oldRead.promise);
+  const oldRefresh = account.refresh();
+  account.setState(signedIn('Alice'));
+  oldRead.resolve(signedOut);
+  assert.equal(await oldRefresh, null);
+  assert.equal(account.getSnapshot().state.profile.code, 'Alice');
+});
+
+test('a fresh post-change read cannot be overwritten by an earlier private response', async () => {
+  const older = deferred();
+  const newer = deferred();
+  const reads = [older, newer];
+  const account = createFriendsAccountState(() => reads.shift().promise);
+  const oldRefresh = account.refresh();
+  const switchedRefresh = account.refresh({ fresh: true });
+  newer.resolve(signedIn('Bob'));
+  assert.equal((await switchedRefresh).profile.code, 'Bob');
+  older.resolve(signedIn('Alice'));
+  assert.equal(await oldRefresh, null);
+  assert.equal(account.getSnapshot().state.profile.code, 'Bob');
+});

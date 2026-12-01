@@ -4,6 +4,19 @@ import { presenceText } from "./contact-presence";
 import { api, key } from "./api";
 import type { RemoteNode } from "./types";
 
+const agentAvailability = {
+  configured: { rank: 0, label: "远端登录已配置" },
+  unknown: { rank: 1, label: "远端状态待检查" },
+  configuration_required: { rank: 2, label: "待配置" },
+  login_required: { rank: 2, label: "需要在服务器登录" },
+  not_installed: { rank: 2, label: "远端尚未安装" },
+  withdrawn: { rank: 3, label: "节点已停用此助手，可移除原连接" },
+  unsupported: { rank: 4, label: "暂时只能在来源设备聊天" },
+};
+const compareRemoteAgents = (a: RemoteNode["agents"][number], b: RemoteNode["agents"][number]) =>
+  (agentAvailability[a.availability]?.rank ?? 1) - (agentAvailability[b.availability]?.rank ?? 1) ||
+  a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id);
+
 export function RemoteNodes({ nodes, onRefresh, runFact }: { nodes: RemoteNode[]; onRefresh: () => Promise<void>; runFact: (connectionId: string) => ReactNode }) {
   const [open, setOpen] = useState(false), [url, setUrl] = useState(""), [token, setToken] = useState("");
   const [busy, setBusy] = useState(""), [error, setError] = useState(""), [notice, setNotice] = useState("");
@@ -25,7 +38,7 @@ export function RemoteNodes({ nodes, onRefresh, runFact }: { nodes: RemoteNode[]
         <p>{node.presence ? presenceText({ presence: node.presence }) : node.status === "reachable" ? "上次检查可连接" : "上次检查未连接"}{node.checkedAt && ` · ${new Date(node.checkedAt).toLocaleString("zh-CN")}`}</p>
         {node.presence?.reason && <p>{node.presence.reason}</p>}</div>
         <div className="integration-actions"><button className="integration-button" data-testid="personal-node-check" disabled={Boolean(busy)} onClick={() => void perform(node.id, async () => { await api(`/nodes/${node.id}/check`, {}); setNotice("节点已响应。账号和额度以实际任务执行为准。"); })}><RefreshCw size={14} />{busy === node.id ? "检查中…" : "检查连接"}</button></div></div>
-      {node.agents.map(agent => <div className="integration-instance" key={agent.id}><div><strong>{agent.name}</strong><p>{agent.availability === "configured" ? "远端登录已配置" : agent.availability === "not_installed" ? "远端尚未安装" : agent.availability === "login_required" ? "需要在服务器登录" : agent.availability === "withdrawn" ? "节点已停用此助手，可移除原连接" : agent.availability === "unsupported" ? "暂时只能在来源设备聊天" : "远端状态待检查"}</p>{runFact(agent.connectionId)}</div>
+      {[...node.agents].sort(compareRemoteAgents).map(agent => <div className="integration-instance" key={agent.id}><div><strong>{agent.name}</strong><p>{agentAvailability[agent.availability]?.label ?? agentAvailability.unknown.label}</p>{runFact(agent.connectionId)}</div>
         <button className="icon-button" aria-label={`移除 ${agent.name} · ${node.name}`} disabled={Boolean(busy)} data-testid="personal-node-agent-remove" onClick={() => void perform(agent.connectionId, async () => { await api(`/connections/${agent.connectionId}`, undefined, "DELETE"); })}><Trash2 size={16} /></button></div>)}
     </div>)}
     {open && <form className="connection-form" data-testid="personal-node-form" onSubmit={event => { event.preventDefault(); void perform("connect", async () => {

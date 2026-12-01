@@ -29,10 +29,20 @@ const reply=context.schedule?.mode==='autonomous'?JSON.stringify({reply:'合成�
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}));console.log(JSON.stringify({type:'turn.completed'}));
 `, { mode: 0o700 });
 let submissions = 0;
+let submitAsTask = false, recoveryReads = 0;
 const remote = http.createServer(async (req, res) => {
   let text = ''; for await (const part of req) text += part;
-  const rpc = JSON.parse(text); submissions++;
+  const rpc = JSON.parse(text);
+  if (rpc.method === 'tasks/get') {
+    recoveryReads++;
+    if (recoveryReads < 3) return res.writeHead(503).end();
+    res.setHeader('Content-Type', 'application/json');
+    return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { kind: 'task', id: 'synthetic-readback', status: { state: 'completed' },
+      artifacts: [{ parts: [{ kind: 'text', text: '已核查原任务。' }] }] } }));
+  }
+  submissions++;
   res.setHeader('Content-Type', 'application/json');
+  if (submitAsTask) return res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { kind: 'task', id: 'synthetic-readback', status: { state: 'working' } } }));
   res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { kind: 'message', role: 'agent', messageId: 'synthetic-reply', parts: [{ kind: 'text', text: '这条合成联系人回复直接发送，未调用任何真实账号。' }] } }));
 });
 await new Promise(r => remote.listen(0, '127.0.0.1', r));
@@ -160,6 +170,21 @@ try {
   await page.getByTestId('im-message-input').fill('@codex 你先帮我看看。'); await page.getByTestId('im-send').click();
   await waitThread(groupId, t => t.runs.at(-1)?.status === 'completed');
   check('local and remote contacts use the same group conversation');
+  submitAsTask = true;
+  await page.getByTestId('im-message-input').fill(`@${remoteContact.handle} 请核查这次任务。`); await page.getByTestId('im-send').click();
+  const awaitingReadback = await waitThread(groupId, t => t.runs.at(-1)?.status === 'unknown' && recoveryReads === 1);
+  submitAsTask = false;
+  const recovery = page.getByTestId('im-run-recovery').filter({ hasText: '核查原任务' });
+  await recovery.click();
+  await waitThread(groupId, t => t.runs.at(-1)?.status === 'unknown' && recoveryReads === 2);
+  await recovery.click();
+  const recovered = await waitThread(groupId, t => t.runs.at(-1)?.status === 'completed');
+  expect(recovered.runs.at(-1)?.id).toBe(awaitingReadback.runs.at(-1)?.id);
+  expect(recovered.runs.at(-1)?.externalTaskId).toBe(awaitingReadback.runs.at(-1)?.externalTaskId);
+  expect(recoveryReads).toBe(3);
+  expect(submissions).toBe(2);
+  await expect(page.getByTestId('im-timeline')).toContainText('已核查原任务。');
+  check('a second readback can recover the original A2A run after a transient failure');
   await capture('group-chat');
   await page.getByTestId('im-chat-info').click();
   await page.getByTestId(`im-member-profile-${researcher.id}`).click();

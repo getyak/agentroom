@@ -1,3 +1,4 @@
+import { A2APresence, probeA2APresence } from './a2a-presence.mjs';
 import { notificationItems, UnreadMessages } from './unread.mjs';
 import http from 'node:http';
 import { syncNativeServices, nativeSource } from './native-services.mjs';
@@ -18,6 +19,7 @@ import { AssistantManager, AssistantManagerError } from './assistant-manager.mjs
 import { assistantInventory } from './assistant-inventory.mjs';
 import { TOOL_PRESETS, inspectAgentCard, integrationURL, presetConnection } from './integrations.mjs';
 import { Messenger } from './messenger.mjs';
+import { changeContactLabels, readContactLabels } from './contact-labels.mjs';
 import { AgentOnboarding } from './agent-onboarding.mjs';
 import { WorkspaceGuide, guideContext } from './workspace-guide.mjs';
 import { Roomie } from './roomie.mjs';
@@ -142,6 +144,8 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['workspace-guide.mjs'] = digest(await readFile(new URL('./workspace-guide.mjs', import.meta.url), 'utf8'));
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
+  build.serverFiles['a2a-presence.mjs'] = digest(await readFile(new URL('./a2a-presence.mjs', import.meta.url), 'utf8'));
+  build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
@@ -151,7 +155,6 @@ export async function createPersonalServer(options = {}) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
   const store = new PersonalStore(dataDir);
-  const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch });
   const friendCardSetting = 'friend-profile-agent-source';
   const friendCardId = (source, contactId) => digest(JSON.stringify([source, contactId]));
   const canPublishFriendCard = contact => contact.kind === 'agent' && !contact.systemRole && !contact.externalGuest &&
@@ -176,8 +179,13 @@ export async function createPersonalServer(options = {}) {
     store.put('setting', { id: 'workspace-onboarding', completed: true, adoptedAt: now() });
   }
   let creation, guide, playrooms;
+  const a2aPresence = new A2APresence({
+    connections: () => store.list('connection').filter(connection => connection.type === 'a2a' && connection.agentCardURL && !connection.node && !nativeSource(store, connection)),
+    probe: async (connection, signal) => probeA2APresence(connection, { signal,
+      token: store.vault.authorization(connection).Authorization?.slice(7), fetch: options.integrationFetch }),
+  });
   const messenger = new Messenger(store, { onGroupChanged: threadId => { creation?.reconcileMembership(threadId); playrooms?.reconcile(threadId); },
-    onSync: detected => guide?.sync(detected), guideContext: () => guideContext(store) });
+    onSync: detected => guide?.sync(detected), guideContext: () => guideContext(store), a2aPresence: connection => a2aPresence.state(connection) });
   guide = new WorkspaceGuide(store, messenger);
   const remoteNodes = new RemoteNodes(store, publicConnection);
   const clients = new Set();
@@ -192,6 +200,14 @@ export async function createPersonalServer(options = {}) {
   commands.codex = options.codexCommand || commands.codex;
   const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
   Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
+  const friends = new FriendsClient(store, {
+    origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch,
+    onSessionChanged: () => {
+      agentCardHost.kick();
+      friendsAgentHost.accountChanged();
+      notify({ agentCardInbox: true, friendsAccountChanged: true });
+    },
+  });
   const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
   const agentCardHost = new AgentCardHost(store, friends, messenger, { deps: localAgentDeps, notify,
     ...(options.agentCardExecutor && { executor: options.agentCardExecutor, resolveBinding: options.agentCardBinding }) });
@@ -389,16 +405,7 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') {
-          const previousSession = friends.session?.credentialRef;
-          const state = await friends.state();
-          if (previousSession && !friends.session) {
-            agentCardHost.kick();
-            friendsAgentHost.accountChanged();
-            notify({ agentCardInbox: true, friendsAccountChanged: true });
-          }
-          return json(response, 200, localFriendState(state));
-        }
+        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
         if (method === 'POST') {
           const { expectedProfileCode, ...body } = await readJSON(request);
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
@@ -428,18 +435,17 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                body.action === 'send'))) invalid('无效的好友账号请求');
+                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery']
+                  .includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
           const result = body.action === 'card-create' ? await agentCardHost.create(body) : expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
-          const friendsAccountChanged = body.action === 'auth-verify' || body.action === 'auth-logout';
-          if (friendsAccountChanged || ['card-decide', 'card-revoke'].includes(body.action)) {
+          if (['card-decide', 'card-revoke'].includes(body.action)) {
             agentCardHost.kick();
-            notify({ agentCardInbox: true, ...(friendsAccountChanged && { friendsAccountChanged }) });
+            notify({ agentCardInbox: true });
           }
-          if (friendsAccountChanged) friendsAgentHost.accountChanged();
           return json(response, 200, localFriendState(result));
         }
       }
@@ -544,6 +550,14 @@ export async function createPersonalServer(options = {}) {
         const invitation = sharing.invitation(body);
         response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
         response.end(JSON.stringify(invitation)); return;
+      }
+      if (request.url === '/api/contact-labels') {
+        if (method === 'GET') return json(response, 200, readContactLabels(store));
+        if (method === 'POST') {
+          const { state, changed } = changeContactLabels(store, await readJSON(request));
+          if (changed) notify();
+          return json(response, 200, state);
+        }
       }
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {
@@ -1028,6 +1042,7 @@ export async function createPersonalServer(options = {}) {
   server.requestTimeout = 30_000;
   server.headersTimeout = 10_000;
   remoteNodes.start(notify, options.nodePollMs);
+  a2aPresence.start(notify, options.a2aPollMs);
   sharing.start();
   federatedAgentHost?.start();
   worker.start();
@@ -1090,7 +1105,7 @@ export async function createPersonalServer(options = {}) {
       server.closeIdleConnections();
       await roomieTask;
       await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
-      await sharing.close(); await remoteNodes.close();
+      await sharing.close(); await remoteNodes.close(); await a2aPresence.close();
       stopProfileWatch();
       let assistantStopError;
       try { await assistants?.close(); } catch (error) { assistantStopError = error; }

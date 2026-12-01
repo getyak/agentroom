@@ -56,7 +56,7 @@ try {
   await target.getByTestId('personal-modal-close').click(); await target.getByTestId('im-nav-contacts').click();
   const imported = (await api(peer, '/contacts')).contacts.find(person => person.binding?.type === 'connection');
   const row = target.getByTestId(`im-contact-${imported.id}`);
-  await expect(row).toContainText('研究伙伴'); await expect(row).toContainText('工作室 Mac mini');
+  await expect(row).toContainText('研究伙伴'); await expect(row).toHaveAttribute('title', /工作室 Mac mini/);
   await expect(row.getByTestId('im-avatar')).toHaveAttribute('data-avatar-source', 'bottts');
   const sourceAvatar = await row.getByTestId('im-avatar-image').getAttribute('src');
   expect(imported.avatar).toEqual(contact.avatar);
@@ -85,7 +85,7 @@ try {
   const node = (await api(peer, '/integrations')).nodes[0];
   await api(host, '/sharing', { enabled: false });
   await api(peer, `/nodes/${node.id}/check`, {}).catch(() => {}); await target.getByTestId('im-refresh').click();
-  await expect(target.getByTestId('im-header-status')).toContainText('正在重连');
+  await expect(target.getByTestId('im-header-status')).toHaveCount(0);
   await expect(target.getByTestId('im-chat-info').getByTestId('im-avatar-image')).toHaveAttribute('src', sourceAvatar);
   const saved = peer.store.require('remote_node', node.id);
   peer.store.put('remote_node', { ...saved, lastSeenAt: new Date(Date.now() - 65_000).toISOString() });

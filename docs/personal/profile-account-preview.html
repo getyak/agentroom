@@ -1,0 +1,370 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>AgentRoom · 我的名片交互原型</title>
+<style>
+  body { margin: 0; padding: 20px; background: light-dark(#f4f6fa, #131824); color: light-dark(#192235, #e9edf6); color-scheme: light dark; font: 14px/1.5 system-ui, sans-serif; }
+  header { max-width: 560px; margin: 0 auto 16px; }
+  header h1 { margin: 0 0 4px; font-size: 22px; }
+  header p { margin: 0; }
+</style>
+<header>
+  <h1>我的名片与账号</h1>
+  <p>初版设计原型。登录、邀请和访客互动均使用模拟数据。上线范围见<a href="../design.md#我与-agent">产品设计</a>。</p>
+</header>
+
+<style>
+  #ar-profile-v1 { --ink: light-dark(#192235,#e9edf6); --subtle: light-dark(#526077,#a6b1c5); --surface: light-dark(#fff,#1c2230); --soft: light-dark(#f4f6fa,#252d3f); --line: light-dark(#dce2ec,#3b4559); --blue: light-dark(#2254b8,#8caeff); --blue-fill: light-dark(#2254b8,#99b8ff); --on-blue: light-dark(#fff,#132349); --blue-soft: light-dark(#eef4ff,#27395b); --green: light-dark(#13654a,#89d6b8); --amber: light-dark(#875119,#f2bb81); --error: light-dark(#a22432,#ff9ba6); color: var(--ink); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif; }
+  #ar-profile-v1 * { box-sizing: border-box; }
+  #ar-profile-v1 [hidden] { display: none !important; }
+  #ar-profile-v1 :is(h2,h3,p) { margin: 0; }
+  #ar-profile-v1 .ar-controls { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 44px; margin-bottom: 8px; padding-inline-end: 90px; color: var(--subtle); }
+  #ar-profile-v1 .ar-stage { padding: 20px; }
+  #ar-profile-v1 .ar-window { max-width: 560px; margin: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 17px; box-shadow: 0 12px 36px light-dark(#26395715,#0004); overflow: hidden; }
+  #ar-profile-v1 .ar-title { min-height: 48px; padding: 9px 22px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; background: var(--soft); }
+  #ar-profile-v1 .ar-title h2 { font-size: 14px; font-weight: 650; }
+  #ar-profile-v1 .ar-body { display: grid; gap: 18px; padding: 19px 22px 20px; }
+  #ar-profile-v1 .ar-section { display: grid; gap: 10px; min-width: 0; }
+  #ar-profile-v1 .ar-section h3 { font-size: 14px; font-weight: 650; }
+  #ar-profile-v1 .ar-person { display: flex; align-items: center; gap: 13px; min-width: 0; }
+  #ar-profile-v1 .ar-person h3 { font-size: 22px; line-height: 1.3; }
+  #ar-profile-v1 .ar-person-info, #ar-profile-v1 .ar-copy { flex: 1 1 180px; min-width: 0; display: grid; gap: 3px; overflow-wrap: anywhere; }
+  #ar-profile-v1 .ar-avatar { width: 51px; height: 51px; flex: none; display: grid; place-items: center; color: var(--blue); background: var(--blue-soft); font-size: 20px; font-weight: 680; border-radius: 50%; }
+  #ar-profile-v1 .ar-avatar.agent { width: 36px; height: 36px; border-radius: 10px; font-size: 15px; }
+  #ar-profile-v1 .ar-avatar.agent.group { color: var(--green); background: light-dark(#e7f4ef,#263e38); }
+  #ar-profile-v1 .ar-note { display: block; color: var(--subtle); font-size: 12px; overflow-wrap: anywhere; }
+  #ar-profile-v1 .ar-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  #ar-profile-v1 .ar-spread { justify-content: space-between; }
+  #ar-profile-v1 .ar-account { padding: 11px 12px; border: 1px solid var(--line); border-radius: 11px; background: var(--soft); }
+  #ar-profile-v1 .ar-account[data-tone="ok"] .ar-state { color: var(--green); }
+  #ar-profile-v1 .ar-account[data-tone="action"] .ar-state { color: var(--amber); }
+  #ar-profile-v1 .ar-state { font-size: 12px; }
+  #ar-profile-v1 .ar-divider { border: 0; border-top: 1px solid var(--line); margin: 0; }
+  #ar-profile-v1 .ar-list { display: grid; }
+  #ar-profile-v1 .ar-agent { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 9px; padding: 9px 0; }
+  #ar-profile-v1 .ar-agent + .ar-agent { border-top: 1px solid var(--line); }
+  #ar-profile-v1 .ar-agent p { font-size: 13px; }
+  #ar-profile-v1 .ar-labels { color: var(--subtle); font-size: 12px; }
+  #ar-profile-v1 .ar-example { margin: 4px 0 0; border-inline-start: 2px solid var(--line); padding-inline-start: 8px; color: var(--subtle); }
+  #ar-profile-v1 :is(button,select,input,textarea) { font: inherit; color: inherit; }
+  #ar-profile-v1 button { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 6px 10px; font-size: 13px; min-height: 32px; font-weight: 570; }
+  #ar-profile-v1 button:hover { background: var(--soft); }
+  #ar-profile-v1 button.ar-primary { color: var(--on-blue); background: var(--blue-fill); border-color: var(--blue-fill); }
+  #ar-profile-v1 button.ar-primary:hover { filter: brightness(1.08); }
+  #ar-profile-v1 button.ar-text { border-color: transparent; background: transparent; color: var(--blue); }
+  #ar-profile-v1 button.ar-text:hover, #ar-profile-v1 button[aria-pressed="true"] { background: var(--blue-soft); color: var(--blue); }
+  #ar-profile-v1 button:disabled { opacity: .6; }
+  #ar-profile-v1 :is(select,input,textarea) { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; background: var(--surface); }
+  #ar-profile-v1 .ar-controls select { width: auto; max-width: 100%; padding-block: 4px; font-size: 13px; }
+  #ar-profile-v1 :is(button,input,select,textarea,summary):focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+  #ar-profile-v1 .ar-field { display: grid; gap: 5px; }
+  #ar-profile-v1 input[type="checkbox"] { width: auto; }
+  #ar-profile-v1 .ar-error { color: var(--error); font-size: 13px; }
+  #ar-profile-v1 .ar-feedback { min-width: 0; color: var(--green); font-size: 12px; overflow-wrap: anywhere; }
+  #ar-profile-v1 .ar-feedback.ar-error { color: var(--error); }
+  #ar-profile-v1 .ar-feedback:empty, #ar-profile-v1 .ar-error:empty { display: none; }
+  #ar-profile-v1 summary { padding-block: 7px; }
+  @media (max-width: 460px) {
+    #ar-profile-v1 .ar-stage { padding: 9px; }
+    #ar-profile-v1 :is(.ar-title,.ar-body) { padding-inline: 13px; }
+    #ar-profile-v1 .ar-controls { padding-inline-end: 0; }
+    #ar-profile-v1 .ar-person { flex-wrap: wrap; }
+    #ar-profile-v1 .ar-person-info { flex-basis: 104px; }
+    #ar-profile-v1 .ar-agent .ar-copy { flex-basis: 125px; }
+  }
+  @media (pointer: coarse) { #ar-profile-v1 :is(button,select,input,summary) { min-height: 44px; } }
+</style>
+
+<div id="ar-profile-v1" lang="zh-CN">
+  <div class="ar-controls">
+    <label for="ar-profile-scenario">体验状态</label>
+    <select id="ar-profile-scenario">
+      <option value="first">首次进入 · 尚未登录</option>
+      <option value="ready">已登录 · 名片可用</option>
+      <option value="expired">登录已过期</option>
+      <option value="verify">加密设备待核验</option>
+      <option value="offline">好友服务暂不可用</option>
+      <option value="empty">已登录 · 暂无展示 Agent</option>
+      <option value="checking">正在恢复登录</option>
+    </select>
+  </div>
+  <div class="ar-stage viz-dotted-background">
+    <section class="ar-window" aria-labelledby="ar-profile-title">
+      <header class="ar-title">
+        <button type="button" class="ar-text" id="ar-profile-back" hidden>‹ 返回</button>
+        <h2 id="ar-profile-title" aria-live="polite">我</h2>
+      </header>
+      <div class="ar-body" id="ar-profile-body"></div>
+    </section>
+  </div>
+</div>
+
+<script>
+(() => {
+  const root = document.getElementById('ar-profile-v1');
+  const body = root.querySelector('#ar-profile-body');
+  const heading = root.querySelector('#ar-profile-title');
+  const back = root.querySelector('#ar-profile-back');
+  const scenario = root.querySelector('#ar-profile-scenario');
+  const sampleEmail = 'lin@example.test';
+  const sampleCode = '728014';
+  const sampleInvite = 'https://friends.example.test/friends#invite=DEMO000000000000000000000000000000000000000';
+  const states = {
+    checking: { title: '正在检查登录状态', tone: '', detail: '你的本机资料已可查看。', action: '', target: '' },
+    first: { title: '本机使用中', tone: '', detail: '登录后可以创建名片、分享邀请和添加好友。', action: '登录 AgentRoom', target: 'login' },
+    ready: { title: '已登录', tone: 'ok', detail: '', action: '管理账号', target: 'account' },
+    expired: { title: '登录已过期', tone: 'action', detail: '重新登录后可继续分享名片。仍可使用本机 Agent。', action: '重新登录', target: 'login' },
+    verify: { title: '已登录 · 加密设备待核验', tone: 'action', detail: '可以分享名片。需要加密好友功能时，可从受信设备完成核验。', action: '查看核验', target: 'account' },
+    offline: { title: '好友服务暂不可用', tone: 'action', detail: '本机 Agent 仍可使用。连接恢复后再分享名片或添加好友。', action: '重试连接', target: 'retry' },
+  };
+  const defaults = [
+    { name: '读书助手', mark: '读', description: '把分散的阅读笔记整理成有出处的主题索引。', prompt: '把我发来的三条笔记按主题整理。', audience: 'visitor', requests: true },
+    { name: '项目复盘助手', mark: '复', description: '把会议记录整理为决策、待办和未解决的问题。', prompt: '从这份会议纪要提取下一步。', audience: 'friend', requests: false },
+  ];
+  let accountState, profile, profilePending, agents, view, visitorView, localDismissed, invite, loginEmail, resumeView, afterPublish, friendSent, agentSent, notice;
+  let activeAgent = 0;
+
+  function contactEnabled() { return accountState === 'ready' || accountState === 'verify'; }
+  function escape(value) {
+    return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+  }
+  function button(label, target, style = '', extra = '') {
+    return `<button type="button" class="${style}" data-action="${target}" ${extra}>${label}</button>`;
+  }
+  function feedback() { return `<p class="ar-feedback" role="status">${escape(notice || '')}</p>`; }
+  function maskedEmail() { return `${loginEmail.slice(0, 1)}•••@${loginEmail.split('@')[1] || 'example.test'}`; }
+  function identity(preview = false) {
+    const name = profile.name || '我的工作区';
+    const bio = profile.bio || (preview ? '' : '添加一句介绍，让朋友知道你在做什么。');
+    const presence = preview && visitorView === 'friend' && profile.presence !== 'hidden'
+      ? `<p class="ar-state">${profile.presence === 'online' ? '在线' : '忙碌'}</p>` : '';
+    return `<div class="ar-person"><span class="ar-avatar" aria-hidden="true">${escape(Array.from(name)[0])}</span>
+      <div class="ar-person-info"><h3>${escape(name)}</h3>${bio ? `<p class="ar-note">${escape(bio)}</p>` : ''}${presence}${!preview && contactEnabled() && profilePending ? '<p class="ar-note">名片资料待确认</p>' : ''}</div>
+      ${preview ? '' : button('编辑资料', 'edit', 'ar-text')}</div>`;
+  }
+  function agentRows(items, preview) {
+    const labels = { private: '仅自己', friend: '已核验好友可见', visitor: '受邀访客可见' };
+    return items.map(({ agent, index }) => {
+      let action = '';
+      if (preview && agent.requests) {
+        const sent = agentSent.has(index);
+        action = button(sent ? '申请已提交' : '申请对话', 'request-agent', '', `data-index="${index}" ${sent ? 'disabled' : ''}`);
+      } else if (!preview && contactEnabled()) {
+        action = button('管理', 'edit-agent', 'ar-text', `data-index="${index}" aria-label="管理${escape(agent.name)}"`);
+      }
+      return `<div class="ar-agent">
+      <span class="ar-avatar agent ${index === 1 ? 'group' : ''}" aria-hidden="true">${agent.mark}</span>
+      <div class="ar-copy"><strong>${escape(agent.name)}</strong><p>${escape(agent.description)}</p>
+        ${!preview ? `<span class="ar-labels">${labels[agent.audience]} · ${agent.requests && agent.audience !== 'private' ? '接受对话申请' : '仅展示'}</span>` : ''}
+        ${preview && agent.prompt ? `<blockquote class="ar-example">${escape(agent.prompt)}</blockquote>` : ''}
+      </div>
+      ${action}</div>`;
+    }).join('');
+  }
+  function home() {
+    const current = states[accountState];
+    const first = accountState === 'first';
+    const canConnect = contactEnabled();
+    const showAgentSection = canConnect || localDismissed || !first;
+    return `${identity()}
+      <section class="ar-account ar-row" aria-label="AgentRoom 账号" data-tone="${current.tone}">
+        <div class="ar-copy"><strong>AgentRoom 账号 <span class="ar-state">· ${current.title}</span></strong>
+          ${canConnect ? `<p class="ar-note">${escape(maskedEmail())} · 好友码 AR-LIN7</p>` : ''}
+          ${current.detail ? `<p class="ar-note">${current.detail}</p>` : ''}</div>
+        ${current.action ? button(current.action, current.target, first || accountState === 'expired' ? 'ar-primary' : '') : ''}
+        ${first && !localDismissed ? button('先在本机使用', 'local', 'ar-text') : ''}
+      </section>
+      ${canConnect ? `<div class="ar-row" aria-label="名片和好友">${button('分享我的名片', 'share', 'ar-primary')}${button('添加好友', 'friend')}${button('预览名片', 'preview', 'ar-text')}</div>` :
+        localDismissed ? `<div class="ar-row">${button('添加好友', 'friend')}${button('分享我的名片', 'share', 'ar-text')}</div>` : ''}
+      ${showAgentSection ? `<hr class="ar-divider"><section class="ar-section" aria-label="我的 Agent">
+        <div class="ar-row ar-spread"><h3>我的 Agent</h3>${!agents.length && canConnect ? button('选一个代表 Agent', 'pick-agent', 'ar-text') : ''}</div>
+        ${agents.length ? `<div class="ar-list">${agentRows(agents.map((agent, index) => ({ agent, index })), false)}</div>` : '<p class="ar-note">还没有展示 Agent。</p>'}</section>` : ''}
+      ${feedback()}`;
+  }
+  function content() {
+    switch (view) {
+      case 'home': return home();
+      case 'login': return `<form class="ar-section" data-form="email"><p class="ar-note">用邮箱验证码登录。登录后会返回你刚才的操作。</p>
+        <label class="ar-field">邮箱<input name="email" type="email" maxlength="254" autocomplete="email" required value="${escape(loginEmail)}" aria-describedby="ar-demo-email"></label>
+        <p class="ar-note" id="ar-demo-email">演示使用示例邮箱。</p><div class="ar-row"><button class="ar-primary" type="submit">获取验证码</button>${button('先在本机使用', 'local', 'ar-text')}</div></form>`;
+      case 'code': return `<form class="ar-section" data-form="code"><p class="ar-note">验证码已发送至 ${escape(maskedEmail())}，10 分钟内有效。演示验证码为 ${sampleCode}。</p>
+        <label class="ar-field">邮箱验证码<input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required></label>
+        <p class="ar-error" role="alert"></p><div class="ar-row"><button class="ar-primary" type="submit">验证并登录</button>${button('重发验证码', 'resend', 'ar-text')}${button('更换邮箱', 'login', 'ar-text')}</div>${feedback()}</form>`;
+      case 'edit': return `<form class="ar-section" data-form="edit"><label class="ar-field">显示名<input name="displayName" required pattern=".*\\S.*" maxlength="64" value="${escape(profile.name)}"></label>
+        <label class="ar-field">一句介绍<textarea name="bio" rows="2" maxlength="160">${escape(profile.bio)}</textarea></label>
+        <label class="ar-field">在线状态 · 仅好友可见<select name="presence"><option value="hidden" ${profile.presence === 'hidden' ? 'selected' : ''}>隐藏</option><option value="online" ${profile.presence === 'online' ? 'selected' : ''}>客户端在线时显示在线</option><option value="busy" ${profile.presence === 'busy' ? 'selected' : ''}>客户端在线时显示忙碌</option></select></label>
+        ${contactEnabled() ? '<p class="ar-note">显示名和介绍会显示在你分享的名片上。</p>' : '<p class="ar-note">暂存于本机，登录后可预览并发布。</p>'}
+        <div class="ar-row"><button class="ar-primary" type="submit">${contactEnabled() && profilePending ? '保存并发布名片' : '保存资料'}</button>${button('取消', 'cancel-edit', 'ar-text')}</div>${feedback()}</form>`;
+      case 'account': return `<section class="ar-section"><div class="ar-row ar-spread"><strong>AgentRoom 账号</strong><span class="ar-note">${escape(maskedEmail())} · ${contactEnabled() ? '已登录' : states[accountState].title}</span></div>
+        <hr class="ar-divider"><div class="ar-row ar-spread"><strong>加密设备</strong><span class="ar-note">${accountState === 'verify' ? '待核验' : '已核验'}</span></div>
+        ${accountState === 'verify' ? `<p class="ar-note">在已信任的设备上确认这台 Mac，再核对双方显示的核验信息。</p>${button('模拟完成设备核验', 'verified', 'ar-primary')}` : ''}
+        <details><summary>高级设置</summary><p class="ar-note">服务器、Matrix ID 和恢复加密历史在「设置 → 账号」管理。</p></details>
+        <div class="ar-row">${button('退出此设备的登录', 'signout')}</div>${feedback()}</section>`;
+      case 'signout': return `<section class="ar-section"><p>退出此设备后，需要重新登录才能分享或添加好友。本机资料仍可查看。</p>
+        <div class="ar-row">${button('确认退出', 'confirm-signout', 'ar-primary')}${button('取消', 'account')}</div></section>`;
+      case 'share': return `<section class="ar-section"><p class="ar-note">收到链接的人可以预览名片，并在登录后发送好友申请。</p>
+        <label class="ar-field">我的好友码<input readonly value="AR-LIN7" id="ar-friend-code"></label>
+        <div class="ar-row">${button('复制好友码', 'copy-code')}${button('预览受邀访客视角', 'preview', 'ar-text')}</div>
+        <hr class="ar-divider">
+        ${invite ? `<label class="ar-field">邀请链接<input readonly value="${sampleInvite}" id="ar-invite-url"></label><p class="ar-note">生成后 7 天内有效，最多 20 份新申请。</p><div class="ar-row">${button('复制邀请链接', 'copy-invite', 'ar-primary')}${button('撤销邀请', 'revoke')}</div>` : `<div>${button('生成邀请链接', 'create-invite', 'ar-primary')}</div>`}
+        ${feedback()}</section>`;
+      case 'friend': return `<form class="ar-section" data-form="friend"><label class="ar-field">好友码、邀请链接或 Matrix ID<input name="address" placeholder="粘贴对方发来的信息" required maxlength="500"></label>
+        <p class="ar-note">试用示例好友码 AR-JI7。</p><p class="ar-error" role="alert"></p><div class="ar-row"><button class="ar-primary" type="submit">查找好友</button></div></form>`;
+      case 'friend-result': return `<section class="ar-section"><div class="ar-person"><span class="ar-avatar" aria-hidden="true">纪</span><div class="ar-person-info"><strong>纪宁</strong><p class="ar-note">示例好友 · AR-JI7</p></div></div><div class="ar-row">${button(friendSent ? '等待对方接受' : '发送好友申请', 'send-friend', 'ar-primary', friendSent ? 'disabled' : '')}${button('返回查找', 'friend', 'ar-text')}</div>${feedback()}</section>`;
+      case 'preview': {
+        const visible = agents.map((agent, index) => ({ agent, index })).filter(({ agent }) => agent.audience === 'visitor' || (agent.audience === 'friend' && visitorView === 'friend'));
+        return `<div class="ar-row" aria-label="选择名片预览视角">${button('受邀访客', 'show-visitor', '', `aria-pressed="${visitorView === 'visitor'}"`)}${button('已核验好友', 'show-friend', '', `aria-pressed="${visitorView === 'friend'}"`)}</div>
+          <hr class="ar-divider">${identity(true)}
+          ${visitorView === 'visitor' ? `<div class="ar-row">${button('申请加好友', 'preview-friend', 'ar-primary')}</div>` : ''}
+          ${visible.length ? `<section class="ar-section"><h3>代表 Agent</h3><div class="ar-list">${agentRows(visible, true)}</div></section>` : ''}${feedback()}`;
+      }
+      case 'request-agent': return `<form class="ar-section" data-form="request"><p class="ar-note">向 ${escape(profile.name)} 发送第一条问题，等待主人审批。</p>
+        <label class="ar-field">你想问什么<textarea name="question" rows="3" maxlength="500" required></textarea></label>
+        <div class="ar-row"><button type="submit" class="ar-primary">提交对话申请</button>${button('取消', 'preview', 'ar-text')}</div></form>`;
+      case 'edit-agent': {
+        const agent = agents[activeAgent] || { ...defaults[0], audience: 'private', requests: false };
+        const choices = [['private', '仅自己'], ['friend', '已核验好友'], ['visitor', '受邀访客及好友']];
+        return `<form class="ar-section" data-form="agent"><h3>${escape(agent.name)}</h3>
+          <label class="ar-field">能力简介<input name="description" maxlength="120" required value="${escape(agent.description)}"></label>
+          <label class="ar-field">示例问题<input name="prompt" maxlength="160" value="${escape(agent.prompt)}"></label>
+          <label class="ar-field">谁能看到<select name="audience">${choices.map(([value, label]) => `<option value="${value}" ${agent.audience === value ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+          <label class="ar-row"><input name="allowRequests" type="checkbox" ${agent.requests && agent.audience !== 'private' ? 'checked' : ''} ${agent.audience === 'private' ? 'disabled' : ''}>接受对话申请</label>
+          <p class="ar-note">首次对话须经你批准。展示设置只影响名片。</p><div class="ar-row"><button class="ar-primary" type="submit">保存展示设置</button>${button('取消', 'home', 'ar-text')}</div></form>`;
+      }
+      default: return '';
+    }
+  }
+
+  const titles = { home: '我', login: '登录 AgentRoom', code: '验证邮箱', edit: '编辑个人资料', account: '账号与设备', signout: '退出登录', share: '分享我的名片', friend: '添加好友', 'friend-result': '确认好友身份', preview: '预览我的名片', 'edit-agent': '管理 Agent 展示', 'request-agent': '申请 Agent 对话' };
+  function render(moveFocus = false) {
+    heading.textContent = titles[view];
+    back.hidden = view === 'home';
+    body.innerHTML = content();
+    if (moveFocus) (body.querySelector('input:not([type="checkbox"]):not([readonly]), textarea, button') || back).focus();
+  }
+  function go(target, message = '', moveFocus = true) { view = target; notice = message; render(moveFocus); }
+  function reset() {
+    accountState = scenario.value === 'empty' ? 'ready' : scenario.value;
+    const fresh = accountState === 'first';
+    profile = { name: fresh ? '' : '林遥', bio: fresh ? '' : '在做阅读工具，也用 Agent 整理研究笔记。', presence: 'hidden' };
+    profilePending = fresh;
+    agents = fresh || scenario.value === 'empty' ? [] : defaults.map(agent => ({ ...agent }));
+    loginEmail = sampleEmail;
+    visitorView = 'visitor';
+    invite = false;
+    resumeView = 'home';
+    afterPublish = 'home';
+    localDismissed = false;
+    friendSent = false;
+    agentSent = new Set();
+    go('home', '', false);
+  }
+  function proceed(target) {
+    if (contactEnabled()) {
+      if (target === 'share' && profilePending) { afterPublish = target; go('edit', '请先确认要展示给好友的资料。'); return; }
+      if (target === 'preview') visitorView = 'visitor';
+      go(target);
+    }
+    else if (accountState === 'offline') go('home', '好友服务暂不可用，请稍后重试。', false);
+    else { resumeView = target; go('login'); }
+  }
+  async function copy(id, message) {
+    const input = body.querySelector(`#${id}`);
+    const feedback = body.querySelector('[role="status"]');
+    try { await navigator.clipboard.writeText(input.value); feedback.textContent = message; }
+    catch { input.focus(); input.select(); feedback.textContent = '已选中，请按 ⌘C 或 Ctrl+C 复制。'; }
+  }
+  function returnToParent() {
+    const parent = { code: 'login', 'friend-result': 'friend', 'request-agent': 'preview', signout: 'account' };
+    if (view === 'login') resumeView = 'home';
+    if (view === 'edit') afterPublish = 'home';
+    go(parent[view] || 'home');
+  }
+  scenario.addEventListener('change', reset);
+  back.addEventListener('click', returnToParent);
+  body.addEventListener('click', event => {
+    const control = event.target.closest('[data-action]');
+    if (!control) return;
+    const { action, index } = control.dataset;
+    if (action === 'edit-agent' || action === 'request-agent') { activeAgent = Number(index); go(action); return; }
+    switch (action) {
+      case 'local': localDismissed = true; resumeView = 'home'; go('home', '已进入本机模式。'); break;
+      case 'retry': {
+        const message = body.querySelector('[role="status"]');
+        message.classList.add('ar-error');
+        message.textContent = '暂时无法连接，请稍后重试。';
+        break;
+      }
+      case 'verified': accountState = 'ready'; go('home', '这台设备已通过核验。'); break;
+      case 'confirm-signout': accountState = 'first'; localDismissed = true; go('home', '此设备已退出登录。'); break;
+      case 'resend': go('code', '已重新发送演示验证码。'); break;
+      case 'share': case 'friend': case 'preview': proceed(action); break;
+      case 'create-invite': invite = true; go('share', '邀请链接已生成。'); break;
+      case 'revoke': invite = false; go('share', '邀请链接已撤销。'); break;
+      case 'copy-code': void copy('ar-friend-code', '好友码已复制。'); break;
+      case 'copy-invite': void copy('ar-invite-url', '邀请链接已复制。'); break;
+      case 'show-visitor': case 'show-friend': visitorView = action === 'show-visitor' ? 'visitor' : 'friend'; go('preview', '', false); body.querySelector(`[data-action="${action}"]`).focus(); break;
+      case 'preview-friend': go('preview', '对方登录后可发出好友申请。', false); body.querySelector('[data-action="preview-friend"]').focus(); break;
+      case 'send-friend': friendSent = true; go('friend-result', '好友申请已发送。'); break;
+      case 'pick-agent': activeAgent = 0; go('edit-agent'); break;
+      case 'cancel-edit': afterPublish = 'home'; go('home'); break;
+      case 'edit': afterPublish = 'home'; go('edit'); break;
+      default: go(action);
+    }
+  });
+  body.addEventListener('change', event => {
+    if (event.target.name !== 'audience') return;
+    const checkbox = event.target.form.elements.allowRequests;
+    checkbox.disabled = event.target.value === 'private';
+    if (checkbox.disabled) checkbox.checked = false;
+  });
+  body.addEventListener('submit', event => {
+    event.preventDefault();
+    const form = event.target;
+    const values = new FormData(form);
+    const value = name => String(values.get(name) || '').trim();
+    switch (form.dataset.form) {
+      case 'email': loginEmail = value('email'); go('code'); break;
+      case 'code': {
+        if (value('code') !== sampleCode) { form.querySelector('[role="alert"]').textContent = '验证码有误，请核对后重试。'; form.elements.code.focus(); break; }
+        const completed = resumeView;
+        accountState = 'ready';
+        resumeView = 'home';
+        if (completed === 'share' && profilePending) proceed(completed);
+        else go(completed, '登录成功。');
+        break;
+      }
+      case 'edit':
+        profile = { name: value('displayName'), bio: value('bio'), presence: value('presence') };
+        if (contactEnabled()) {
+          const next = afterPublish;
+          profilePending = false;
+          afterPublish = 'home';
+          go(next, '名片资料已保存。');
+        } else {
+          profilePending = true;
+          go('home', '资料已保存到本机。');
+        }
+        break;
+      case 'friend': {
+        const address = value('address');
+        if (/^AR-JI7$/i.test(address)) go('friend-result');
+        else { form.querySelector('[role="alert"]').textContent = '演示可通过好友码 AR-JI7 找到纪宁。'; form.elements.address.focus(); }
+        break;
+      }
+      case 'agent': {
+        const audience = value('audience');
+        agents[activeAgent] = { ...(agents[activeAgent] || defaults[0]), description: value('description'), prompt: value('prompt'), audience, requests: audience !== 'private' && values.has('allowRequests') };
+        go('home', '展示设置已保存。');
+        break;
+      }
+      case 'request': agentSent.add(activeAgent); go('preview', '对话申请已提交，等待主人审批。'); break;
+    }
+  });
+  reset();
+})();
+</script>
+
+</html>

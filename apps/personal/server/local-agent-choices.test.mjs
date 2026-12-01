@@ -32,3 +32,11 @@ test('stable contacts preserve custom names and adoption; incomplete discovery i
   assert.equal(localAgentChoices({ agents: [agent('pi')] }, [])[0].state, 'setup');
   assert.deepEqual(localAgentChoices(null, []), []);
 });
+
+test('a ready saved agent comes before a recent discovery without promoting saved setup', () => {
+  const inventory = { agents: [agent('codex'), agent('pi'), agent('claude', { auth: { status: 'required' } })] };
+  const contacts = [contact('codex'), contact('pi', { name: '我的伙伴', added: true }), contact('claude', { added: true })];
+  const choices = localAgentChoices(inventory, contacts, ['agent_codex', 'agent_claude']);
+  assert.deepEqual(choices.map(choice => choice.agent.id), ['pi', 'codex', 'claude']);
+  assert.equal(choices[0].contact.name, '我的伙伴');
+});

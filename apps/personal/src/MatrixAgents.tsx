@@ -6,6 +6,7 @@ import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
 import { Modal } from "./ConversationPanels";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
+import { ContactLabels } from "./ContactLabels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDecision, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
@@ -339,8 +340,8 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
   </Modal>;
 }
 
-export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
-  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; onBack(): void; onImported(contactId: string): void;
+export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
+  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
 }) {
   const { roomId, publicationId, targetKey, groupRoomId } = target;
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true, targetKey, groupRoomId);
@@ -386,17 +387,18 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
         className="matrix-contact-trigger" onOpen={setProfileAnchor} />
     </header>
     {profileAnchor && <Modal title="Agent 资料" className="im-dialog matrix-contact-popover" anchor={profileAnchor} onClose={() => setProfileAnchor(null)}>
-      <div className="matrix-contact-card" data-testid="matrix-agent-profile">
-        <div className="matrix-profile-hero">
+      <article className="matrix-contact-card profile-card-surface" data-testid="matrix-agent-profile">
+        <header className="matrix-profile-hero profile-card-header">
           <ContactSummary contact={contact}>
             <p dir="auto" data-testid="matrix-agent-profile-owner">{ownerLabel}</p>
             {owner && <p className="matrix-agent-owner-id" dir="ltr" data-testid="matrix-agent-profile-owner-id">{owner.mxid}</p>}
+            <ContactLabels target={labelTarget} />
           </ContactSummary>
           <button className="im-primary" type="button" data-testid="matrix-agent-profile-back" onClick={() => {
             setProfileAnchor(null);
             requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
           }}>返回对话</button>
-        </div>
+        </header>
         <div className="matrix-agent-profile-access">
           <strong>{card?.availability === "ready" ? card.capability === "read-only" ? "只读协作" : groupRoomId ? "可在群中调用" : "可申请对话" :
             view?.ready ? "当前不可用" : "正在核对可用状态"}</strong>
@@ -407,7 +409,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack
           {identityShared && <button className="im-text-button" type="button" data-testid="matrix-agent-identity-open"
             onClick={() => { setProfileAnchor(null); setIdentityOpen(true); }}>查看已分享的身份文件</button>}
         </div>
-      </div>
+      </article>
     </Modal>}
     {identityOpen && <IdentityEditor roomId={roomId} card={card} outbox={view?.identityOutbox ?? []} perform={perform} pending={pending} error={error}
       templateRuntimes={view?.templateRuntimes} act={act} onImported={onImported} onClose={() => setIdentityOpen(false)} />}

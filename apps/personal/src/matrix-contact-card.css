@@ -72,7 +72,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.matrix-contact-card .im-contact-summary { align-items: center; gap: 11px; }
+.matrix-contact-card .im-contact-summary { align-items: center; gap: 13px; }
 .matrix-contact-popover .im-contact-summary { padding-inline-end: 27px; }
 .matrix-contact-card .im-contact-summary > .im-avatar { width: 49px; height: 49px; flex: 0 0 49px; }
 .matrix-contact-card .im-contact-summary h2 {
@@ -174,19 +174,15 @@
 .im-app .im-dialog.matrix-contact-sheet.modal { width: min(580px, calc(100vw - 24px)); }
 .matrix-contact-sheet .matrix-chat-details { display: grid; gap: 18px; min-width: 0; padding: 4px 22px 22px; }
 .matrix-contact-sheet .matrix-verification { font-size: 13px; }
-.matrix-profile-hero {
+.matrix-profile-hero.profile-card-header {
   display: grid;
-  gap: 13px;
+  gap: 14px;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  padding: 14px;
-  border-radius: 16px;
-  background: color-mix(in srgb, var(--im-blue-soft) 58%, var(--im-paper));
 }
 .matrix-profile-hero > .im-primary { justify-self: start; white-space: nowrap; }
-.matrix-contact-popover .matrix-profile-hero { grid-template-columns: minmax(0, 1fr); }
+.matrix-contact-popover .matrix-profile-hero.profile-card-header { grid-template-columns: minmax(0, 1fr); }
 .matrix-contact-popover .matrix-profile-hero > .im-primary { min-height: 34px; font-size: 12px; }
-.matrix-contact-pane .matrix-profile-hero { padding: clamp(14px, 3vw, 24px); }
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary > .im-avatar { width: 61px; height: 61px; flex-basis: 61px; }
 .matrix-contact-pane .matrix-profile-hero .im-contact-summary h2 { font-size: clamp(20px, 3vw, 26px); }
 
@@ -242,7 +238,7 @@
 .matrix-agent-retry { margin-top: 0; }
 
 @media (max-width: 480px) {
-  .matrix-profile-hero { grid-template-columns: minmax(0, 1fr); }
+  .matrix-profile-hero.profile-card-header { grid-template-columns: minmax(0, 1fr); }
   .matrix-contact-sheet .matrix-chat-details { padding-inline: 14px; }
 }
 

@@ -21,7 +21,8 @@
 .im-assistant-discovery-intro > svg { color: var(--im-blue); flex-shrink: 0; }
 .im-assistant-discovery-intro strong { font-size: 14px; font-weight: 550; }
 .im-assistant-discovery-intro p { color: var(--im-muted); font-size: 11px; line-height: 1.7; margin-top: 4px; }
-.im-assistant-catalog-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 18px; }
+.im-assistant-catalog-group { margin-top: 16px; }
+.im-assistant-catalog-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 6px; }
 .im-assistant-catalog-card { display: flex; flex-direction: column; min-width: 0; padding: 16px; border: 1px solid var(--im-line); border-radius: 11px; background: var(--im-paper); }
 .im-assistant-catalog-heading { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .im-assistant-catalog-heading > div { min-width: 0; flex: 1; }

@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { AgentShareCard } from "./AgentShareCard";
 import { Friends } from "./Friends";
+import { FriendsAccountProvider } from "./FriendsAccount";
 import { readFriendShareHash } from "./friend-share-links";
 
 function FriendsPage() {
@@ -19,7 +20,7 @@ function FriendsPage() {
     <p role="alert" className="friends-error" data-testid="friends-share-invalid">分享链接不完整，请向分享者索取完整链接。</p>
     <a className="friends-button" href="/friends">返回 AgentRoom 好友</a>
   </div>;
-  return <><h1>AgentRoom 好友</h1><Friends key={target ? hash : ""} browser shareTarget={target || undefined} /></>;
+  return <><h1>AgentRoom 好友</h1><FriendsAccountProvider><Friends key={target ? hash : ""} browser shareTarget={target || undefined} /></FriendsAccountProvider></>;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><FriendsPage /></StrictMode>);

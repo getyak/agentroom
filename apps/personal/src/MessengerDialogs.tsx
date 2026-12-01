@@ -8,6 +8,7 @@ import { Modal } from "./ConversationPanels";
 import { GroupAvatarEditor } from "./GroupAvatarEditor";
 import { Avatar, groupAvatarMembers, avatarIcons, avatarLabels } from "./ContactAvatar";
 import { AgentOptions } from "./AgentOptions";
+import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName } from "./contact-directory.mjs";
 import { suggestContactName } from "../server/contact-names.mjs";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
 export { Avatar } from "./ContactAvatar";
@@ -17,20 +18,26 @@ export const availabilityText: Record<Contact["availability"], string> = {
   ready: "已连接", configuration_required: "需要完善配置", self: "本人", local_only: "本地联系人 · 尚未接入消息网络",
   unsupported: "已发现 · 暂不支持执行", not_installed: "尚未安装", login_required: "需要登录", disconnected: "连接已移除",
 };
+const pickerAvailability = (contact: Contact) => contact.kind === "agent" && contact.availability === "ready"
+  ? ({ ready: "可用", offline: "暂不可用", setup: "待配置" })[agentDirectoryGroup(contact)]
+  : availabilityText[contact.availability];
+
 export function ContactEditor({ contact, contacts, initialKind = "agent", onClose, onSaved, onRefresh }: {
   contact?: Contact; contacts: Contact[]; initialKind?: "agent" | "human"; onClose: () => void; onRefresh: () => Promise<void>; onSaved: (contact: Contact) => Promise<void>;
 }) {
   const backends = contacts.filter(c => c.kind === "agent" && c.discovered);
-  const preferred = backends.find(c => c.availability === "ready" && c.binding?.type === "local") || backends.find(c => c.availability === "ready") || backends[0];
+  const backendOptions = [...backends].sort(compareDirectoryContacts);
+  const preferred = backendOptions.find(c => agentDirectoryGroup(c) === "ready") || backendOptions[0];
   const [kind] = useState(contact?.kind || initialKind);
   const [backend, setBackend] = useState(JSON.stringify(contact?.binding || preferred?.binding || null));
   const selectedBackend = backends.find(c => JSON.stringify(c.binding) === backend);
   const isToolConnection = selectedBackend?.binding?.type === "connection" && selectedBackend.connectionType === "mcp";
   const [chatBackend, setChatBackend] = useState(contact?.chatBackend ? JSON.stringify(contact.chatBackend) : "");
-  const chatBackends = backends.filter(c => c.binding?.type === "local" && ["ready", "configuration_required"].includes(c.availability));
+  const chatBackends = backendOptions.filter(c => c.binding?.type === "local" && ["ready", "configuration_required"].includes(c.availability));
   const selectedChatBackend = backends.find(c => c.binding?.type === "local" && JSON.stringify(c.binding) === chatBackend);
   const effectiveBackend = isToolConnection ? selectedChatBackend : selectedBackend;
   const [name, setName] = useState(contact?.name || preferred?.name || "");
+  const initialName = useRef(contact?.name);
   const serviceName = contact?.avatarService ? { grokbot: "Grok Bot", muse: "Muse", dots: "ChatGPT Dots", cue: "Cue" }[contact.avatarService] : null;
   const suggestedName = contact?.sourceName ? suggestContactName(contact.sourceName, serviceName || (contact.connectionType === "mcp" ? "工具助手" : "个人助手"), contact.handle) : "";
   const [handle, setHandle] = useState(contact?.handle || `agent-${key().slice(0, 6)}`);
@@ -61,7 +68,8 @@ export function ContactEditor({ contact, contacts, initialKind = "agent", onClos
       const initial = initialAppearance.current;
       const appearance = initial.followsDevice && color === initial.color && icon === initial.icon && avatar === initial.avatar
         ? {} : { color, icon, avatar: kind === "agent" ? avatar : null };
-      const fields = { kind, name, handle, description, instructions, ...appearance, ...(kind === "agent" ? { configuration, chatBackend: isToolConnection && chatBackend ? JSON.parse(chatBackend) : null } : {}), binding: kind === "agent" ? JSON.parse(backend) : null, ...(contact ? { version: contact.version } : {}) };
+      const nameChange = !contact || name.trim() !== initialName.current?.trim() ? { name } : {};
+      const fields = { kind, ...nameChange, handle, description, instructions, ...appearance, ...(kind === "agent" ? { configuration, chatBackend: isToolConnection && chatBackend ? JSON.parse(chatBackend) : null } : {}), binding: kind === "agent" ? JSON.parse(backend) : null, ...(contact ? { version: contact.version } : {}) };
       const signature = JSON.stringify(fields);
       if (pending.current?.signature !== signature) pending.current = { signature, clientId: key() };
       const saved = await api<Contact>(contact ? `/contacts/${contact.id}` : "/contacts", { ...fields, clientId: pending.current.clientId });
@@ -74,10 +82,11 @@ export function ContactEditor({ contact, contacts, initialKind = "agent", onClos
       {kind === "agent" && <>
         <label>使用哪个助手<select value={backend} disabled={contact?.discovered || refreshing} onChange={e => { const next = backends.find(c => JSON.stringify(c.binding) === e.target.value); if (!contact && name === selectedBackend?.name) setName(next?.name || ""); setBackend(e.target.value); setChatBackend(""); setConfiguration({ modelMode: "follow", thinking: "follow" }); }} data-testid="im-contact-backend">
           {!backends.length && <option value="null">请先在设置中连接助手</option>}
-          {backends.map(c => <option key={c.id} value={JSON.stringify(c.binding)}>{c.providerName || c.name} · {availabilityText[c.availability]}</option>)}
+          {backend !== "null" && !selectedBackend && <option value={backend} disabled>原助手 · 暂不可用</option>}
+          {backendOptions.map(c => <option key={c.id} value={JSON.stringify(c.binding)}>{contactDisplayName(c)} · {pickerAvailability(c)}</option>)}
         </select></label>
         {isToolConnection && <>
-          <label>聊天助手<select value={chatBackend} disabled={refreshing || busy} data-testid="im-contact-chat-backend" onChange={event => { setChatBackend(event.target.value); setConfiguration({ modelMode: "follow", thinking: "follow" }); }}><option value="">请选择聊天助手</option>{chatBackend && !chatBackends.some(c => JSON.stringify(c.binding) === chatBackend) && <option value={chatBackend} disabled>{selectedChatBackend?.name || "原聊天助手"} · 当前不可用</option>}{chatBackends.map(c => <option key={c.id} value={JSON.stringify(c.binding)}>{c.providerName || c.name} · {availabilityText[c.availability]}</option>)}</select></label>
+          <label>聊天助手<select value={chatBackend} disabled={refreshing || busy} data-testid="im-contact-chat-backend" onChange={event => { setChatBackend(event.target.value); setConfiguration({ modelMode: "follow", thinking: "follow" }); }}><option value="">请选择聊天助手</option>{chatBackend && !chatBackends.some(c => JSON.stringify(c.binding) === chatBackend) && <option value={chatBackend} disabled>{selectedChatBackend ? contactDisplayName(selectedChatBackend) : "原聊天助手"} · 暂不可用</option>}{chatBackends.map(c => <option key={c.id} value={JSON.stringify(c.binding)}>{contactDisplayName(c)} · {pickerAvailability(c)}</option>)}</select></label>
           <p className="im-field-hint" data-testid="im-contact-chat-backend-hint">{chatBackend ? "这位本机助手负责对话与规划，原工具连接保持不变。工具操作仍需逐项确认。" : "这是工具连接。选择聊天助手并保存后，才能发送新消息。可以先保存联系人，稍后补齐。"}</p>
         </>}
       </>}
@@ -155,20 +164,23 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
     setBaseThread(latestThread);
   }, [baseThread, contacts, latestThread]);
   const pair = !thread && members.length < 2;
-  const directory = contacts.filter(contact => contact.id !== "self" && !contact.externalGuest).sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.handle.localeCompare(b.handle) || a.id.localeCompare(b.id));
+  const directory = contacts.filter(contact => contact.id !== "self" && !contact.externalGuest).sort(compareDirectoryContacts);
   const query = search.trim().toLocaleLowerCase();
-  const matching = directory.filter(contact => (category === "all" || contact.kind === category) && `${contact.name} @${contact.handle} ${contact.providerName || ""} ${contact.sourceName || ""} ${contactSource(contact)}`.toLocaleLowerCase().includes(query));
+  const matching = directory.filter(contact => (category === "all" || contact.kind === category) && [contactDisplayName(contact), contact.name, `@${contact.handle}`, contact.providerName, contact.sourceName, contactSource(contact)].join(" ").toLocaleLowerCase().includes(query));
   const matchingFriends = category === "agent" ? [] : inviteFriends.filter(friend => `${friend.name} ${friend.id} ${friend.kind === "matrix" ? "Matrix" : "AgentRoom"}`.toLocaleLowerCase().includes(query));
-  const ready = matching.filter(contact => contact.kind === "agent" && contact.availability === "ready");
+  const agents = matching.filter(contact => contact.kind === "agent");
+  const ready = agents.filter(contact => agentDirectoryGroup(contact) === "ready");
+  const offline = agents.filter(contact => agentDirectoryGroup(contact) === "offline");
+  const setup = agents.filter(contact => agentDirectoryGroup(contact) === "setup");
   const people = matching.filter(contact => contact.kind === "human");
-  const unavailable = matching.filter(contact => contact.kind === "agent" && contact.availability !== "ready");
+  const unavailableCount = offline.length + setup.length;
   const toggleMember = (id: string, selected: boolean) => setMembers(current => selected ? current.includes(id) ? current : [...current, id] : current.filter(member => member !== id));
   const count = members.length;
   const selectionHint = thread ? `群内共 ${count + 1} 位，包含你` : count === 0 ? "选一位开始私聊，选多位创建群聊" : count === 1 ? "将与你选择的伙伴开始私聊" : `将创建 ${count + 1} 人群聊，包含你`;
   const renderChoice = (contact: Contact) => <label className="im-picker-contact" key={contact.id} data-selected={members.includes(contact.id)} data-testid={`im-picker-contact-${contact.id}`}>
     <input type="checkbox" checked={members.includes(contact.id)} data-testid={`im-member-${contact.id}`} onChange={event => toggleMember(contact.id, event.target.checked)} />
     <Avatar contact={contact} size="small" />
-    <span className="im-picker-contact-copy"><strong>{contact.name}</strong><small title={`${contactSource(contact)} · @${contact.handle}`}>{contactSource(contact)} · @{contact.handle}</small>{contact.availability !== "ready" && <small className="im-picker-status">{availabilityText[contact.availability]}</small>}</span>
+    <span className="im-picker-contact-copy"><strong>{contactDisplayName(contact)}</strong><small title={`${contactSource(contact)} · @${contact.handle}`}>{contactSource(contact)} · @{contact.handle}</small>{(contact.kind !== "agent" || agentDirectoryGroup(contact) !== "ready") && <small className="im-picker-status">{pickerAvailability(contact)}</small>}</span>
   </label>;
   return <Modal title={thread ? "管理群成员" : "选择聊天伙伴"} onClose={onClose} className="im-dialog im-group-dialog">
     <form className="im-group-form" data-testid="im-group-editor" aria-busy={busy} onSubmit={async event => {
@@ -190,7 +202,7 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
             <div className="im-picker-filters" role="group" aria-label="联系人类型">{([["all", "全部"], ["agent", "AI 助手"], ["human", "联系人"]] as const).map(([value, label]) => <button key={value} type="button" aria-pressed={category === value} data-testid={`im-group-filter-${value}`} onClick={() => setCategory(value)}>{label}<span>{directory.filter(contact => value === "all" || contact.kind === value).length + (value === "agent" ? 0 : inviteFriends.length)}</span></button>)}</div>
           </div>
           <div className="im-picker-results" data-testid="im-group-results">
-            {ready.length > 0 && <section><h3>可用助手<span>{ready.length}</span></h3>{ready.map(renderChoice)}</section>}
+            {ready.length > 0 && <section><h3>可用<span>{ready.length}</span></h3>{ready.map(renderChoice)}</section>}
             {matchingFriends.length > 0 && <section><h3>好友<span>{matchingFriends.length}</span></h3>{matchingFriends.map(friend =>
               <button type="button" key={`${friend.kind}:${friend.id}`} className="im-picker-contact im-picker-friend"
                 data-testid="im-group-invite-friend" onClick={() => onInviteFriend?.(friend)}>
@@ -200,7 +212,10 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
               </button>
             )}</section>}
             {people.length > 0 && <section><h3>联系人<span>{people.length}</span></h3>{people.map(renderChoice)}</section>}
-            {unavailable.length > 0 && <section className="im-picker-unavailable"><button type="button" aria-expanded={showUnavailable} aria-controls={unavailableId} data-testid="im-group-unavailable-toggle" onClick={() => setShowUnavailable(current => !current)}><span>暂不可用<span>{unavailable.length}</span></span><ChevronDown size={15} /></button><div id={unavailableId} hidden={!showUnavailable}><p>仍可加入，恢复连接后才能回复。</p>{unavailable.map(renderChoice)}</div></section>}
+            {unavailableCount > 0 && <section className="im-picker-unavailable"><button type="button" aria-expanded={showUnavailable} aria-controls={unavailableId} data-testid="im-group-unavailable-toggle" onClick={() => setShowUnavailable(current => !current)}><span>暂不可用<span>{unavailableCount}</span></span><ChevronDown size={15} /></button><div id={unavailableId} hidden={!showUnavailable}><p>仍可加入，恢复连接后才能回复。</p>
+              {offline.length > 0 && <section><h3>离线</h3>{offline.map(renderChoice)}</section>}
+              {setup.length > 0 && <section><h3>待配置</h3>{setup.map(renderChoice)}</section>}
+            </div></section>}
             {matching.length === 0 && matchingFriends.length === 0 && <div className="im-picker-empty" data-testid="im-group-empty"><Search size={25} strokeWidth={1.4} aria-hidden="true" /><strong>{query ? "没有找到匹配的联系人" : "这里还没有联系人"}</strong><p>{query ? "试试姓名、用户名、好友码或助手来源。" : "添加联系人后，就能在这里选择。"}</p>{(query || category !== "all") && <button type="button" data-testid="im-group-reset-filters" onClick={() => { setSearch(""); setCategory("all"); searchInput.current?.focus(); }}>查看全部联系人</button>}</div>}
           </div>
         </section>
@@ -211,15 +226,15 @@ export function GroupEditor({ thread, latestThread, contacts, initialMembers = [
             <div className="im-picker-selected-row im-picker-self">{contacts.find(contact => contact.id === "self") ? <Avatar contact={contacts.find(contact => contact.id === "self")} size="small" /> : <span className="im-picker-owner-icon"><Users size={17} /></span>}<span className="im-picker-contact-copy"><strong>你</strong><small>自动加入，无需选择</small></span><Check size={15} aria-hidden="true" /></div>
             {members.map(id => { const contact = contacts.find(person => person.id === id); return <div className="im-picker-selected-row" key={id} data-testid={`im-selected-${id}`}>
               {contact ? <Avatar contact={contact} size="small" /> : <span className="im-picker-owner-icon"><Users size={17} /></span>}
-              <span className="im-picker-contact-copy"><strong>{contact?.name || "未找到的联系人"}</strong><small title={contact ? `${contactSource(contact)} · @${contact.handle}` : id}>{contact ? `${contactSource(contact)} · @${contact.handle}` : id}</small>{contact && contact.availability !== "ready" && <small className="im-picker-status">{availabilityText[contact.availability]}</small>}</span>
-              {thread && contact && !contact.externalGuest && onOpenProfile && <button type="button" className="im-picker-small-button" aria-label={`查看${contact.name} @${contact.handle}的设置`} title="联系人设置" data-testid={`im-member-profile-${id}`} onClick={() => onOpenProfile(contact)}><Settings2 size={15} /></button>}
-              <button type="button" className="im-picker-small-button" aria-label={`移除${contact ? `${contact.name} @${contact.handle}` : id}`} title="移除成员" data-testid={`im-member-remove-${id}`} onClick={() => toggleMember(id, false)}><X size={15} /></button>
+              <span className="im-picker-contact-copy"><strong>{contact ? contactDisplayName(contact) : "未找到的联系人"}</strong><small title={contact ? `${contactSource(contact)} · @${contact.handle}` : id}>{contact ? `${contactSource(contact)} · @${contact.handle}` : id}</small>{contact && (contact.kind !== "agent" || agentDirectoryGroup(contact) !== "ready") && <small className="im-picker-status">{pickerAvailability(contact)}</small>}</span>
+              {thread && contact && !contact.externalGuest && onOpenProfile && <button type="button" className="im-picker-small-button" aria-label={`查看${contactDisplayName(contact)} @${contact.handle}的设置`} title="联系人设置" data-testid={`im-member-profile-${id}`} onClick={() => onOpenProfile(contact)}><Settings2 size={15} /></button>}
+              <button type="button" className="im-picker-small-button" aria-label={`移除${contact ? `${contactDisplayName(contact)} @${contact.handle}` : id}`} title="移除成员" data-testid={`im-member-remove-${id}`} onClick={() => toggleMember(id, false)}><X size={15} /></button>
             </div>; })}
             {count === 0 && <div className="im-picker-start" data-testid="im-pair-hint"><Users size={29} strokeWidth={1.3} aria-hidden="true" /><strong>想和谁一起聊？</strong><p>从联系人列表选一位开始。<br />你的选择会显示在这里。</p></div>}
           </div>
           {!pair && <details className="im-picker-settings"><summary data-testid="im-group-settings-toggle"><Settings2 size={15} />回复方式与群设置<ChevronDown size={15} /></summary><div className="im-picker-settings-body">
             <label>允许静默<select data-testid="im-group-silence" value={silence} onChange={event => setSilence(event.target.value)}><option value="inherit">跟随 IM 设置</option><option value="allow">允许：按角色选择回复、表情或保持安静</option><option value="require">关闭：需要文字或表情回应</option></select></label>
-            {thread && members.map(id => { const contact = contacts.find(person => person.id === id); return contact?.kind === "agent" ? <label key={id}><span>{contact.name}<small>{contactSource(contact)} · @{contact.handle}</small></span><select aria-label={`${contact.name} @${contact.handle}的响应策略`} data-testid={`im-policy-${id}`} value={responsePolicies[id] || "auto"} onChange={event => setPolicies(current => ({ ...current, [id]: event.target.value as ResponsePolicy }))}><option value="auto">按角色判断，可保持安静</option><option value="mention">仅提及或回复时</option><option value="always">每条消息</option><option value="manual">暂停回应</option></select></label> : null; })}
+            {thread && members.map(id => { const contact = contacts.find(person => person.id === id); return contact?.kind === "agent" ? <label key={id}><span>{contactDisplayName(contact)}<small>{contactSource(contact)} · @{contact.handle}</small></span><select aria-label={`${contactDisplayName(contact)} @${contact.handle}的响应策略`} data-testid={`im-policy-${id}`} value={responsePolicies[id] || "auto"} onChange={event => setPolicies(current => ({ ...current, [id]: event.target.value as ResponsePolicy }))}><option value="auto">按角色判断，可保持安静</option><option value="mention">仅提及或回复时</option><option value="always">每条消息</option><option value="manual">暂停回应</option></select></label> : null; })}
             <p>默认由各助手按角色参与；@ 表示明确找它。新成员只收到加入后的内容，已接受的运行保持原身份。人类联系人当前仅保存在本机。</p>
           </div></details>}
         </section>

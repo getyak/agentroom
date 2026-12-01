@@ -1,0 +1,96 @@
+.im-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.im-reaction-chip,
+.im-reaction-trigger,
+.im-reaction-popover > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  font: inherit;
+}
+
+.im-reaction-chip {
+  min-width: 26px;
+  height: 24px;
+  padding: 0 6px;
+  gap: 4px;
+  border-radius: 8px;
+  color: var(--im-muted, #52645b);
+  background: color-mix(in srgb, var(--im-ink, #27343e) 5%, var(--im-paper, #fff));
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.im-reaction-chip[aria-pressed="true"],
+.im-reaction-popover > button[aria-pressed="true"] {
+  color: var(--im-blue, #166c49);
+  background: color-mix(in srgb, var(--im-blue, #166c49) 13%, var(--im-paper, #fff));
+}
+
+.im-reaction-chip:not(:disabled):hover,
+.im-reaction-popover > button:not(:disabled):hover {
+  background: color-mix(in srgb, var(--im-blue, #166c49) 18%, var(--im-paper, #fff));
+}
+
+.im-reaction-icon { display: block; width: 15px; height: 15px; flex: none; line-height: 15px; font-size: 13px; }
+
+.im-reaction-trigger {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 7px;
+  color: var(--im-muted, #52645b);
+  background: transparent;
+}
+
+.im-reaction-trigger:hover,
+.im-reaction-trigger[data-state="open"] {
+  color: var(--im-blue, #166c49);
+  background: var(--im-well, #edf4ef);
+}
+
+.im-reaction-popover {
+  z-index: 50;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  width: max-content;
+  max-width: var(--radix-popover-content-available-width, calc(100vw - 20px));
+  padding: 5px;
+  border: 1px solid var(--im-line, #dbe4dd);
+  border-radius: 12px;
+  background: var(--im-paper, #fff);
+  box-shadow: 0 6px 20px rgb(25 41 49 / 11%);
+}
+
+.im-reaction-popover > button {
+  width: 29px;
+  height: 29px;
+  padding: 0;
+  border-radius: 7px;
+  background: transparent;
+}
+
+.im-reaction-popover .im-reaction-icon { width: 21px; height: 21px; font-size: 18px; line-height: 21px; }
+.im-reaction-popover > button:disabled { opacity: .45; }
+
+@media (pointer: coarse) {
+  .im-reaction-trigger, .im-reaction-popover > button { width: 36px; height: 36px; }
+  .im-reaction-chip { min-width: 32px; height: 30px; }
+}
+
+@media (forced-colors: active) {
+  .im-reaction-chip[aria-pressed="true"],
+  .im-reaction-popover > button[aria-pressed="true"] { outline: 1px solid Highlight; outline-offset: -1px; }
+}
