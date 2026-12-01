@@ -830,6 +830,10 @@ function Messenger() {
     setApprovalMode(mode);
     setMobileDetail(false);
   };
+  const backToApprovalList = () => {
+    clearApprovalSelection();
+    setMobileDetail(false);
+  };
   const openApprovalHistory = () => {
     if (receiptItem?.mode !== "history") return;
     clearApprovalSelection();
@@ -990,10 +994,10 @@ function Messenger() {
           {contact.kind === "human" && <p className="im-callout">还未接入跨设备消息网络。这里的对话仅保存在这台 Mac，对方收不到消息。</p>}
         </div>
       </> : screen === "approvals" && selectedVisitor ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>访客对话审批</strong></header>
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>访客对话审批</strong></header>
         <div className="im-approval-content"><VisitorApproval key={selectedVisitor.requestId} request={selectedVisitor} refresh={visitorApprovals.refresh} onResolved={onApprovalResolved} /></div>
       </> : screen === "approvals" && selectedRelationship ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}
           <div className="im-header-copy"><strong>{selectedRelationship.title}</strong></div>
           {(selectedRelationship.source === "proposal" || selectedRelationship.source === "permission") && <button className="im-text-button" data-testid="im-approval-open-chat"
             onClick={() => openThread(selectedRelationship.threadId)}>回到原聊天<ChevronRight size={16} /></button>}
@@ -1003,7 +1007,7 @@ function Messenger() {
         <RelationshipApprovalDetail key={selectedRelationship.id} entry={selectedRelationship} contacts={contacts} matrix={matrix.act}
           refresh={refreshRelationshipApprovals} openMatrixRoom={id => { if (approvalViewStillCurrent()) openMatrixRoom(id); }} onResolved={onApprovalResolved} />
       </> : screen === "approvals" && selectedApproval ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<div className="im-header-copy"><strong>{selectedInboxItem?.actor}</strong><small>{selectedApproval.source?.label || "来源待核对"} · {selectedApproval.threadTitle}</small></div><button className="im-text-button" data-testid="im-approval-open-chat" onClick={() => openApprovalChat(selectedApproval)}>回到原聊天<ChevronRight size={16} /></button></header>
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}<div className="im-header-copy"><strong>{selectedInboxItem?.actor}</strong><small>{selectedApproval.source?.label || "来源待核对"} · {selectedApproval.threadTitle}</small></div><button className="im-text-button" data-testid="im-approval-open-chat" onClick={() => openApprovalChat(selectedApproval)}>回到原聊天<ChevronRight size={16} /></button></header>
         <div className="im-approval-content"><ApprovalSource approval={selectedApproval} contact={selectedApprovalContact} canOpenContact={contacts.some(contact => contact.id === selectedApprovalContact?.id)} onContact={() => { setContactId(selectedApprovalContact!.id); setScreen("contacts"); setSearch(""); setFilter("all"); setMobileDetail(true); }} onChat={() => openApprovalChat(selectedApproval)} /><DecisionView onOpenChat={openThread} decision={selectedApproval} onOpenOriginal={originalAction(selectedApproval)} busy={busy === selectedApproval.id} onDecide={choice => void decide(selectedApproval, choice, onApprovalResolved)} /><p className="im-approval-note">{selectedApproval.source?.matrix ? "操作状态和结果仅在本机审批中可见。" : "决定和回传状态会同步到原聊天，操作结果另行记录。"}</p></div>
       </> : screen === "chats" && matrixAgent ? <MatrixAgentChat key={JSON.stringify([matrixAgent.roomId, matrixAgent.targetKey, matrixAgent.groupRoomId])} target={matrixAgent}
         labelTarget={matrix.agentConversations.some(agent => agent.roomId === matrixAgent.roomId && agent.targetKey === matrixAgent.targetKey)

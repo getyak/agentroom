@@ -228,7 +228,6 @@ try {
   });
   assert.deepEqual(errors, []);
   check('one inbox accepts friends and group invitations and grants a specified Agent duration using the original commands');
-  await page.setViewportSize({ width: 1200, height: 850 });
   await page.evaluate(() => window.syntheticAddLateInvite());
   await page.getByTestId('im-nav-approvals').click();
   await page.getByTestId('im-search').fill('@late:fixture.test');
@@ -237,14 +236,15 @@ try {
   await expect(page.getByTestId('im-approval-matrix-id')).toContainText('@late:fixture.test');
   await page.getByTestId('matrix-accept').click();
   await expect.poll(() => page.evaluate(() => typeof window.syntheticReleaseMatrixAccept)).toBe('function');
-  await page.getByTestId('im-filter-history').click();
+  await page.getByTestId('im-back').click();
   const statusReadCount = () => page.evaluate(() => window.syntheticMatrixCommands.filter(command => command.action === 'status').length);
   const beforeLateReply = await statusReadCount();
   await page.evaluate(() => window.syntheticReleaseMatrixAccept());
+  await expect.poll(() => page.evaluate(() => window.syntheticMatrixStatus().rooms.find(room => room.id === '!late:fixture.test')?.membership)).toBe('join');
   await expect.poll(statusReadCount).toBeGreaterThan(beforeLateReply);
   await expect(page.getByTestId('im-nav-approvals')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('im-filter-history')).toHaveAttribute('aria-pressed', 'true');
-  check('Matrix invitation identities stay searchable and late accept does not hijack the current view');
+  await expect(page.getByTestId('im-approval-modes')).toBeVisible();
+  check('Matrix invitation identities stay searchable and late accept keeps the narrow approval list in view');
 } finally {
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, checks, errors, dispatchedOperations: calls.length }, null, 2));
   await browser?.close(); await app?.close(); remote.closeAllConnections(); await new Promise(resolveClose => remote.close(resolveClose));
