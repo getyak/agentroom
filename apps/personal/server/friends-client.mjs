@@ -18,9 +18,10 @@ function managedAccountKey(origin, session) {
 }
 
 export class FriendsClient {
-  constructor(store, { origin, fetch: fetchRequest = fetch } = {}) {
+  constructor(store, { origin, fetch: fetchRequest = fetch, onSessionChanged } = {}) {
     this.store = store;
     this.fetch = fetchRequest;
+    this.onSessionChanged = onSessionChanged;
     try { this.origin = origin ? friendsOrigin(origin) : null; } catch { this.origin = null; }
     this.endpoint = this.origin && `${this.origin}/api/friends`;
   }
@@ -99,10 +100,15 @@ export class FriendsClient {
       this.store.delete('friends_identity', this.sessionID);
     }
     if (previous?.credentialRef) this.store.vault.remove(previous.credentialRef);
+    if (previous || token) this.onSessionChanged?.();
   }
 
   async call(input, signal) {
     const sessionRef = this.session?.credentialRef;
+    const checksSession = !input || ['lookup-email', 'set-email-discovery', 'auth-logout'].includes(input.action);
+    const assertSameSession = () => {
+      if (this.session?.credentialRef !== sessionRef) throw loginChanged();
+    };
     const headers = this.credential(input?.action);
     let response;
     try {
@@ -112,8 +118,12 @@ export class FriendsClient {
         headers: { ...headers, ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
         ...(input && { body: JSON.stringify(input) }),
       });
-    } catch { throw unreachable(); }
+    } catch {
+      if (checksSession) assertSameSession();
+      throw unreachable();
+    }
     const payload = await response.json().catch(() => null);
+    if (checksSession) assertSameSession();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw unreachable();
     const { sessionToken, legacyLinked, ...result } = payload;
     if (!response.ok) {
@@ -123,10 +133,10 @@ export class FriendsClient {
     if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
     if (input?.action === 'auth-verify') {
       if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
-      if (this.session?.credentialRef !== sessionRef) throw loginChanged();
+      assertSameSession();
       this.setSession(sessionToken, result.profile.code, legacyLinked === true);
     }
-    if (input?.action === 'auth-logout' && this.session?.credentialRef === sessionRef) this.setSession(null);
+    if (input?.action === 'auth-logout') this.setSession(null);
     if (!input && sessionRef && this.session?.credentialRef === sessionRef && result.enabled === true &&
       result.auth?.required === true && result.auth.signedIn === false && result.profile === null && Array.isArray(result.relationships)) this.setSession(null);
     return this.store.vault.redact(result);
@@ -140,10 +150,12 @@ export class FriendsClient {
   async actForProfile(input, expectedProfileCode) {
     const sessionRef = this.session?.credentialRef;
     const { profile } = await this.state();
-    if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) {
-      throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
+    if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) throw loginChanged();
+    try {
+      return await this.act(input);
+    } finally {
+      if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     }
-    return this.act(input);
   }
 
   act(input, signal) {

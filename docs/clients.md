@@ -196,6 +196,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | UI | Test hook |
 | --- | --- |
 | Public card, registration and search | `friends-panel`, `friends-name`, `friends-register`, `friends-my-code`, `friends-search`, `friends-find`, `friends-result` |
+| Email search and account privacy | `friends-email-unavailable`, `friends-email-invite-copy`, `friends-email-discovery` |
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
 | Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
@@ -584,7 +585,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 好友账号
 
-桌面设置的 `personal-tab-account` 与好友面板共用 AgentRoom 账号。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
+桌面设置的 `personal-tab-account`、「我」和好友面板共用启动时预取的 AgentRoom 账号状态。登录表单使用 `friends-account-login`、`friends-account-email`、`friends-account-start`、`friends-account-code` 和 `friends-account-verify`。「我」和设置页的已登录名片使用 `friends-account-signed-in`。点击好友码 `friends-my-code` 或旁边的 `friends-my-code-copy` 即可复制，退出按钮使用 `friends-account-logout`。
 
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 

@@ -151,7 +151,6 @@ export async function createPersonalServer(options = {}) {
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
   const store = new PersonalStore(dataDir);
-  const friends = new FriendsClient(store, { origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch });
   const friendCardSetting = 'friend-profile-agent-source';
   const friendCardId = (source, contactId) => digest(JSON.stringify([source, contactId]));
   const canPublishFriendCard = contact => contact.kind === 'agent' && !contact.systemRole && !contact.externalGuest &&
@@ -192,6 +191,14 @@ export async function createPersonalServer(options = {}) {
   commands.codex = options.codexCommand || commands.codex;
   const localAgentDeps = { ...(options.localAgentDeps || {}), commands: { ...commands, ...options.localAgentDeps?.commands } };
   Object.assign(messenger.workspaces.options, { deps: localAgentDeps, bindingIdentity: options.roomieBindingIdentity });
+  const friends = new FriendsClient(store, {
+    origin: options.friendsOrigin ?? process.env.AGENTROOM_FRIENDS_URL, fetch: options.friendsFetch,
+    onSessionChanged: () => {
+      agentCardHost.kick();
+      friendsAgentHost.accountChanged();
+      notify({ agentCardInbox: true, friendsAccountChanged: true });
+    },
+  });
   const friendsAgentHost = new FriendsAgentHost(store, friends, messenger, localAgentDeps);
   const agentCardHost = new AgentCardHost(store, friends, messenger, { deps: localAgentDeps, notify,
     ...(options.agentCardExecutor && { executor: options.agentCardExecutor, resolveBinding: options.agentCardBinding }) });
@@ -389,16 +396,7 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') {
-          const previousSession = friends.session?.credentialRef;
-          const state = await friends.state();
-          if (previousSession && !friends.session) {
-            agentCardHost.kick();
-            friendsAgentHost.accountChanged();
-            notify({ agentCardInbox: true, friendsAccountChanged: true });
-          }
-          return json(response, 200, localFriendState(state));
-        }
+        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
         if (method === 'POST') {
           const { expectedProfileCode, ...body } = await readJSON(request);
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
@@ -428,18 +426,16 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                body.action === 'send'))) invalid('无效的好友账号请求');
+                ['send', 'request', 'invite', 'lookup-email', 'set-email-discovery'].includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
           const result = body.action === 'card-create' ? await agentCardHost.create(body) : expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
-          const friendsAccountChanged = body.action === 'auth-verify' || body.action === 'auth-logout';
-          if (friendsAccountChanged || ['card-decide', 'card-revoke'].includes(body.action)) {
+          if (['card-decide', 'card-revoke'].includes(body.action)) {
             agentCardHost.kick();
-            notify({ agentCardInbox: true, ...(friendsAccountChanged && { friendsAccountChanged }) });
+            notify({ agentCardInbox: true });
           }
-          if (friendsAccountChanged) friendsAgentHost.accountChanged();
           return json(response, 200, localFriendState(result));
         }
       }

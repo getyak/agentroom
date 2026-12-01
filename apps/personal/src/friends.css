@@ -27,6 +27,8 @@
 .friends-list > .friends-row { border-top: 1px solid var(--friends-border); padding-top: 8px; }
 .friends-muted { opacity: .72; }
 .friends-profile-agents { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.friends-email-person { display: flex; align-items: center; gap: 8px; }
+.friends-email-person .social-person-avatar { flex: none; width: 32px; height: 32px; border-radius: 9px; font-size: .82rem; }
 .friends-error, .friends-notice { padding: 8px 10px; border-radius: 8px; }
 .friends-error { color: #a3392d; background: #fff2ee; }
 .friends-notice { color: #165b3d; background: #e9f5ed; }

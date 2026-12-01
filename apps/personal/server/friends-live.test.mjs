@@ -335,3 +335,64 @@ test('verified Friends use source Pi and A2A, and approved MCP resumes once afte
   assert.equal((await peer.call('/friends', { action: 'group-send', groupId,
     targetAgentId: localShare.agentId, text: 'Revocation test', clientId: randomUUID() })).status, 409);
 });
+
+test('the local Friends endpoint pins email discovery and subsequent requests to the selected account', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'friends-local-email-'));
+  const outbox = new Map();
+  const accountChanges = [];
+  let clock = Date.now();
+  const friends = await openFriendsService({
+    dataDir: join(root, 'service'), clock: () => clock, sendCode: async (email, code) => { outbox.set(email, code); },
+  });
+  const app = await createPersonalServer({ dataDir: join(root, 'desktop'), port: 0, friendsOrigin: friends.origin,
+    discoverLocalAgents: async () => ({ agents: [] }), nodePollMs: 0,
+    onChange: event => { if (event.friendsAccountChanged) accountChanges.push(event); } });
+  t.after(async () => {
+    await app.close();
+    await friends.close();
+    await rm(root, { recursive: true, force: true });
+  });
+  await app.listen();
+
+  const call = async (action, fields = {}) => {
+    const response = await fetch(`http://127.0.0.1:${app.address().port}/api/friends`, action && {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, ...fields }),
+    });
+    return { status: response.status, value: await response.json() };
+  };
+  const enter = async (email, name) => {
+    const { value: { challengeId } } = await call('auth-start', { email });
+    const { status, value } = await call('auth-verify', { challengeId, code: outbox.get(email), name });
+    assert.equal(status, 200);
+    return value.profile;
+  };
+  const targetEmail = 'local-email-target@example.test';
+  const target = await enter(targetEmail, 'Target');
+  assert.deepEqual(await call('set-email-discovery', { expectedProfileCode: target.code, actorCode: target.code, enabled: true }),
+    { status: 200, value: { emailDiscovery: true } });
+  await call('auth-logout');
+  const viewer = await enter('local-email-viewer@example.test', 'Viewer');
+
+  const stale = { expectedProfileCode: target.code, actorCode: target.code };
+  const current = { expectedProfileCode: viewer.code, actorCode: viewer.code };
+  assert.equal((await call('set-email-discovery', { ...stale, enabled: true })).status, 409);
+  assert.equal((await call()).value.emailDiscovery, false);
+  assert.equal((await call('lookup-email', { ...stale, email: targetEmail })).status, 409);
+  assert.deepEqual(await call('lookup-email', { ...current, email: targetEmail }),
+    { status: 200, value: { person: target, relationship: null } });
+  const request = { code: target.code, version: 0 };
+  assert.equal((await call('request', { ...stale, ...request })).status, 409);
+  assert.equal((await call('request', { ...current, ...request })).value.relationship.state, 'pending');
+  const clientId = randomUUID();
+  assert.equal((await call('invite', { ...stale, clientId })).status, 409);
+  assert.equal((await call('invite', { ...current, clientId })).status, 200);
+
+  accountChanges.length = 0;
+  clock += 31 * 86_400_000;
+  const expired = await call('set-email-discovery', { ...current, enabled: true });
+  assert.equal(expired.status, 409);
+  assert.equal(expired.value.error.code, 'friend_login_changed');
+  assert.deepEqual(accountChanges, [{ agentCardInbox: true, friendsAccountChanged: true }]);
+  assert.equal((await call()).value.auth.signedIn, false);
+  assert.equal(accountChanges.length, 1);
+});

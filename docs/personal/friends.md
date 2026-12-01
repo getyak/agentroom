@@ -2,9 +2,13 @@
 
 在桌面聊天顶部点对方名字，或在「联系人」里选中已添加的 Matrix 好友，即可保存或清除备注名。备注会显示在会话列表、聊天标题和联系人列表中。可以用备注、原名或 Matrix ID 搜索。备注保存在当前设备的应用资料中，按自己的 Matrix 账号区分，仅自己可见。
 
-桌面「设置 → 账号」登录 AgentRoom。「联系人 → 好友」和「添加联系人 → 加好友」共用这个登录态。未登录时进入好友面板，也可从这里完成邮箱验证码登录。首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
+桌面「设置 → 账号」、「我」和「加好友」共用 AgentRoom 账号状态。应用启动时恢复本机的会话。好友页使用已加载的账号和好友状态，后台刷新时仍可输入搜索内容。暂时断网会保留当前账号和输入，退出或会话失效后才重新显示登录。用户可在好友页完成邮箱验证，并继续原本的搜索或邀请。
+
+首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
 
 登录后，「我」和「设置 → 账号」显示当前 AgentRoom 账号的名片。点击好友码或旁边的复制按钮即可复制。对方可以在「加好友」粘贴完整好友码查找你、关注你或发好友申请。同名的人有不同的好友码。接收者可以接受或拒绝好友申请，申请人可以撤回。
+
+登录的验证账号可在「加好友」输入完整邮箱，在当前好友服务里查找主动开放邮箱发现的用户。账号隐私里的「允许他人通过邮箱找到我」默认关闭。邮箱结果只显示可添加联系人的身份和现有好友关系，用户仍需主动发送申请。查不到时可以复制自己的邀请链接。好友码和邀请链接可继续使用。
 
 名片显示关注数和关注者数。关注是单向操作，对方可以在「好友 → 关注与关注者」回关。互关或已有好友关系均可读写最近 100 条文字私信。有消息的关注联系人会进入桌面会话列表。取消关注后，只有仍是好友的双方可以继续私信。移除好友后，仍互关的双方可以继续私信。好友群、好友专属 Agent 和 Matrix 继续采用各自的好友与授权规则。
 
@@ -55,18 +59,20 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 ## 接口
 
-独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
+独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。支持邮箱查找时，已验证会话的 GET 和登录响应还会返回本人的 `emailDiscovery`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
 
 | POST action | 参数 |
 | --- | --- |
 | `auth-start` | `email`，返回 `challengeId` |
 | `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话 |
-| `auth-logout` | 撤销当前会话 |
+| `auth-logout` | 撤销当前会话，可用 `actorCode` 核对显示的已验证账号 |
 | `register` | `name, clientId`，仅用于未启用账号登录的旧服务 |
 | `lookup` | `code` |
+| `lookup-email` | `email, actorCode`，只允许已验证账号按完整邮箱查找。无可添加结果统一返回 `{person: null}` |
+| `set-email-discovery` | `enabled, actorCode`，修改当前已验证账号的发现许可，返回 `{emailDiscovery}` |
 | `profile-agents` | `code`，仅验证账号本人或已互加好友可读取，只返回展示名称 |
 | `profile-agent-visibility` | `agentId, visible, name?`，验证账号修改自己的名片。Mac 通过本机联系人取展示名并生成独立标识 |
-| `request` | `code, version` |
+| `request` | `code, version, actorCode?` |
 | `respond` | `code, version, decision`，决定可为 `accept`、`decline`、`withdraw`、`remove` |
 | `invite` | `clientId`，原操作重试返回同一链接，新的标识更换链接 |
 | `revoke` | `inviteId`，只撤销该版本 |

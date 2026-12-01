@@ -34,7 +34,8 @@ import { ConversationIdentity } from "./MessengerIdentity";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
-import { Friends, type FriendsState } from "./Friends";
+import { Friends } from "./Friends";
+import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
@@ -87,7 +88,7 @@ export function App() {
     pause(); document.addEventListener("visibilitychange", pause);
     return () => { document.removeEventListener("visibilitychange", pause); delete document.documentElement.dataset.avatarPaused; };
   }, []);
-  return <Messenger />;
+  return <FriendsAccountProvider keepFresh><Messenger /></FriendsAccountProvider>;
 }
 
 const unresolvedApproval = (decision: { state: string }) => ["pending", "sending", "unknown"].includes(decision.state);
@@ -136,7 +137,8 @@ function Messenger() {
   const [artifactId, setArtifactId] = useState<string | null>(() => new URL(location.href).searchParams.get("artifact"));
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [collaborationApprovals, setCollaborationApprovals] = useState<CollaborationApprovals[]>([]);
-  const [friendsState, setFriendsState] = useState<FriendsState>();
+  const { state: accountState, refresh: refreshFriends } = useFriendsAccount();
+  const friendsState = accountState ?? undefined;
   const [selected, setSelected] = useState<string | null>(selectedId);
   const currentId = useRef(selected); currentId.current = selected;
   const [thread, setThread] = useState<Thread | null>(null);
@@ -295,20 +297,6 @@ function Messenger() {
     setLoading(false);
     if (currentId.current && currentId.current !== "new") await loadThread(currentId.current);
   }, [desktop, loadThread]);
-  const friendsFetch = useRef(0);
-  const refreshFriends = useCallback(async () => {
-    const request = ++friendsFetch.current;
-    const state = await api<FriendsState>("/friends").catch(() => undefined);
-    if (state && mounted.current && request === friendsFetch.current) setFriendsState(state);
-  }, []);
-  useEffect(() => {
-    void refreshFriends();
-    const unsubscribe = desktop?.onChanged(change => {
-      if (change?.friendsAccountChanged) void refreshFriends();
-    });
-    const timer = window.setInterval(() => void refreshFriends(), 10000);
-    return () => { unsubscribe?.(); window.clearInterval(timer); friendsFetch.current++; };
-  }, [desktop, refreshFriends]);
   const refreshRelationshipApprovals = async () => {
     await Promise.allSettled([refresh(), refreshFriends(), matrix.enabled ? matrix.act({ action: "status" }) : undefined]);
   };
@@ -974,7 +962,7 @@ function Messenger() {
       />
     </Modal>}
     {friendsOpen && <Modal key={friendShare?.sequence ?? friendsChat?.person.code ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
-      onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendShare(null); setShareAgentId(undefined); void refreshFriends(); }}>
+      onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
       <Friends key={shareAgentId ?? "friends-panel"} ownerName={data?.workspace?.displayName || ""}
         sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId} initialChat={friendShare || shareAgentId ? undefined : friendsChat}
         matrix={!friendShare && !shareAgentId && (matrixAccount || managedMatrixProfile) ? {
