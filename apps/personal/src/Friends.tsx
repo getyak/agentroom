@@ -270,6 +270,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   observed.current = state?.revision;
   const supportsWatch = state?.revision !== undefined;
   useEffect(() => {
+    if (onProfileHome || focusAddFriend || accountOnly) void refresh();
+  }, [accountOnly, focusAddFriend, onProfileHome, refresh]);
+
+  useEffect(() => {
     if ((accountOnly && !shareProfile) || showShareEntry || !profileCode) return;
     if (!supportsWatch) {
       const timer = window.setInterval(() => void refresh(), 5000);
