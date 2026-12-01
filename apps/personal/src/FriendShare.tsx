@@ -1,7 +1,7 @@
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, Check, Copy, Download, LockKeyhole, MessageCircle, ShieldCheck, UserPlus } from "lucide-react";
 import "./friend-share.css";
-import { desktopFriendShareUrl, friendShareUrl, type FriendShareTarget } from "./friend-share-links";
+import { defaultFriendsOrigin, desktopFriendShareUrl, friendShareUrl, type FriendShareTarget } from "./friend-share-links";
 
 const macReleases = "https://github.com/getyak/agentroom/releases";
 
@@ -73,7 +73,9 @@ export function FriendShareEntry({ target, inviter, macDownloadUrl, onContinue, 
     </div>
     <small>{macDownloadUrl
       ? mac ? "安装后回到此页，点击「打开 AgentRoom」继续。" : "可复制链接，在 Mac 上下载并继续。"
-      : "桌面版适用于 Apple 芯片 Mac，需配置此邀请使用的好友服务。也可以直接在网页继续。"}</small>
+      : location.origin === defaultFriendsOrigin
+        ? "桌面版适用于 Apple 芯片 Mac。也可以直接在网页继续。"
+        : "此邀请使用自建好友服务，可直接在网页继续，也可用连接该服务的桌面版打开。"}</small>
     <ShareField label="分享链接" value={friendShareUrl(location.origin, target)} testId="friends-share-url" onCopied={setNotice} />
     <span className="friends-copy-notice" role="status">{notice}</span>
   </section>;

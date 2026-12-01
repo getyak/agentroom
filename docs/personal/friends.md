@@ -35,7 +35,9 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务未配置邮件时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
 
-用相同的 `AGENTROOM_FRIENDS_URL` 启动桌面开发版、辅助 Web 服务，或在桌面构建时将其写入应用。好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向已预设这个好友服务的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases，并提示 Apple 芯片 Mac 的客户端需要配置本服务。未配置服务的工作区依旧可正常使用其他功能。本机开发可以在两边使用 `http://127.0.0.1:18753`。
+桌面 App 默认连接 AgentRoom 官方好友服务 `https://agentroom-friends.roamorrow.com`。桌面工作区打开后会自动读取好友状态，未登录时发送匿名状态请求。打开好友页即可登录或管理好友。自建服务可在启动桌面 App 时用 `AGENTROOM_FRIENDS_URL` 覆盖，或在构建时为该安装包预设地址。配套的辅助 Web 服务也使用同一地址。本机开发可以在两边使用 `http://127.0.0.1:18753`。
+
+好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向对应的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases。
 
 ### 启用默认托管 Matrix
 

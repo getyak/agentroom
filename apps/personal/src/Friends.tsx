@@ -481,11 +481,12 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const signedInAccount = accountOnly && state?.auth?.signedIn;
   const agentToShare = shareAgentId ? sourceAgents.find(agent => agent.id === shareAgentId) : undefined;
   const matrixDirectory = matrix && !accountOnly && !room && !profileFriend && !selectedFriend;
+  const friendsUnavailable = state?.enabled === false && !matrix?.mxid;
   const addFriend = <form className="friends-field" onSubmit={search}>
-    <label htmlFor="friend-search">{matrix ? "添加好友" : "加好友"}</label>
+    <label htmlFor="friend-search">添加好友</label>
     <div className="friends-row">
       <input id="friend-search" value={query} maxLength={500}
-        placeholder={matrix ? state?.profile ? "好友码、邀请链接或 Matrix ID" : "Matrix ID 或邀请链接" : "输入好友码或粘贴分享链接"}
+        placeholder={matrix && !state?.profile ? "Matrix ID 或邀请链接" : "输入好友码或粘贴邀请链接"}
         onChange={event => setQuery(event.target.value)} data-testid="friends-search" />
       <button type="submit" className="friends-button primary" disabled={busy || !query.trim()} data-testid="friends-find">
         {matrix && matrixFriendAddress(query) ? "发送申请" : "查找"}
@@ -532,18 +533,20 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   </div>;
 
   return <><div className="friends-panel" data-testid="friends-panel">
-    {error && <p role="alert" className="friends-error" data-testid="friends-error">{error} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh(); }}>刷新</button></p>}
+    {(error || friendsUnavailable) && <p role="alert" className="friends-error" data-testid={error ? "friends-error" : "friends-unconfigured"}>
+      {error || "暂时无法连接好友服务。"} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh(); }}>重试</button>
+    </p>}
     {notice && !profileFriend && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
     {matrixDirectory && <>
       {(state?.profile || matrix.request) && addFriend}
       {matrix.mxid && <details className="friends-card friends-matrix-invite">
-        <summary data-testid="friends-matrix-invite-open">邀请朋友</summary>
+        <summary data-testid="friends-matrix-invite-open">Matrix 邀请链接</summary>
         <ShareField label="我的 Matrix 邀请链接" value={matrixFriendLink(matrix.mxid)} testId="friends-matrix-invite" onCopied={setNotice} />
+        <small>也可以在上方输入框粘贴对方的 Matrix ID。</small>
       </details>}
       {matrix.directory}
     </>}
     {!state && !error && <p role="status" className="friends-muted">正在连接好友服务…</p>}
-    {state?.enabled === false && !matrix?.mxid && <p className="friends-muted" data-testid="friends-unconfigured">这个工作区尚未连接好友服务。</p>}
     {state?.enabled && !state.profile && <>
       {candidate && <div className="friends-invite-preview" data-testid="friends-invite-preview">
         {candidate.socialProfile ? <SocialProfileCard profile={candidate.socialProfile} origin={origin} /> :
@@ -571,10 +574,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         revision={state.revision} refreshCount={refreshCount} messageReactions={state.messageReactions} onBack={() => setSelected(null)} /> : <>
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
-      </SharedAgentIdentity> : matrix ? <details className="friends-card">
-        <summary>旧版好友码与邀请</summary>
-        {profileCard}
-      </details> : !candidate?.token && profileCard}
+      </SharedAgentIdentity> : !candidate?.token && profileCard}
       {!matrix && addFriend}
       {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
       {candidate && <div className="friends-card friends-result" data-testid="friends-result">

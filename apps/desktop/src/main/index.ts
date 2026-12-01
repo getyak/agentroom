@@ -42,7 +42,7 @@ import { LocalLoginHost, localExecutionEnv } from "./local-login";
 import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } from "./workspace-profile";
 import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
-import { friendShareUrl, readDesktopFriendShareUrl, type AgentCardShareTarget, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
+import { defaultFriendsOrigin, friendShareUrl, readDesktopFriendShareUrl, type AgentCardShareTarget, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, type PersonalCommand } from "../shared/personal-api";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
@@ -79,7 +79,8 @@ app.setName("AgentStudio");
 
 const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSPACE !== "matrix";
 const appIcon = join(__dirname, "app-icon.png");
-const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL || __AGENTROOM_FRIENDS_URL__;
+const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL?.trim() ||
+  __AGENTROOM_FRIENDS_URL__ || defaultFriendsOrigin;
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;

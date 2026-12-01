@@ -5,6 +5,7 @@ export type FriendShareTarget =
   | AgentCardShareTarget;
 
 export const friendShareScheme = "agentroom";
+export const defaultFriendsOrigin = "https://agentroom-friends.roamorrow.com";
 const opaque = /^[0-9a-f-]{36}$/;
 const shareToken = /^[A-Za-z0-9_-]{43}$/;
 

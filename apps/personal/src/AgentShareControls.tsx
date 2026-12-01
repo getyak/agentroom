@@ -90,7 +90,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <p>{contact.configurationError || "请先在本机配置可用于分享对话的模型。"}</p>
       <button type="button" className="im-secondary" onClick={openConfiguration}>打开模型设置</button>
     </div>}
-    {account?.enabled === false && <p>请先连接 AgentRoom 好友服务。</p>}
+    {account?.enabled === false && <p>暂时无法连接好友服务，请稍后重试。</p>}
     {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} onSignedIn={state => {
       setAccount(state);
       void loadCards().catch(error => setError(describe(error)));
