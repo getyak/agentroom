@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Activity, BrainCircuit, ChevronRight, CircleHelp, Clock3, Cpu, Globe, Laptop, Link2, LockKeyhole, MessageCircle, MessagesSquare, Monitor, OctagonPause, RefreshCw, TriangleAlert, Wallet } from "lucide-react";
 import { api } from "./api";
 import { AgentUsageDetails } from "./AgentUsageHistory";
+import "./profile-cards.css";
 import "./agent-card.css";
 
 const date = (value: string) => new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
@@ -48,26 +49,6 @@ export function AgentCard({ contact }: { contact: Contact }) {
     ...(backend === "codex" || backend === "pi" ? [{ Icon: Activity, label: "正文进度" }] : []),
   ];
   return <section className="im-agent-card" data-testid="im-agent-card" aria-label={`${contact.name}的名片`}>
-    {profile && <div className="im-a2a-profile" data-testid="im-a2a-profile">
-      {profile.name !== contact.name && <strong>{profile.name}</strong>}
-      {profile.description && <p>{profile.description}</p>}
-      {profile.skills.length > 0 && <>
-        <h3>技能</h3>
-        <ul>{profile.skills.map((skill, index) => <li key={index} data-testid="im-a2a-skill">
-          <strong>{skill.name}</strong>
-          {skill.description && <p>{skill.description}</p>}
-          {skill.examples.length > 0 && <ul aria-label="示例">{skill.examples.map((example, number) => <li key={number}>{example}</li>)}</ul>}
-        </li>)}</ul>
-      </>}
-    </div>}
-    <div className="im-agent-card-context">
-      {!contact.agentOrigin && <span><LocationIcon size={14} aria-hidden="true" />{location}</span>}
-      {contact.connectionType && <span><Link2 size={14} aria-hidden="true" />{contact.connectionType.toUpperCase()}</span>}
-      {(deviceCapability || local) && <span data-testid="im-agent-card-access"><LockKeyhole size={13} aria-hidden="true" />{deviceCapability || "本机访问"}</span>}
-    </div>
-    {capabilities.length > 0 && <ul className="im-agent-card-capabilities" aria-label="接入能力" data-testid="im-agent-card-capabilities">
-      {capabilities.map(({ Icon, label }) => <li key={label}><Icon size={13} aria-hidden="true" />{label}</li>)}
-    </ul>}
     <div className="im-agent-card-heading">
       <h3>模型与额度</h3>
       {reading && <span className="im-agent-card-refresh-status" role="status">正在读取…</span>}
@@ -98,6 +79,28 @@ export function AgentCard({ contact }: { contact: Contact }) {
       </div>
     </div>
     {account?.historyAvailable && <AgentUsageDetails contactId={contact.id} quotaReadAt={quota?.checkedAt} />}
+    <div className="im-agent-card-access-summary">
+      <div className="im-agent-card-context">
+        {!contact.agentOrigin && <span><LocationIcon size={14} aria-hidden="true" />{location}</span>}
+        {contact.connectionType && <span><Link2 size={14} aria-hidden="true" />{contact.connectionType.toUpperCase()}</span>}
+        {(deviceCapability || local) && <span data-testid="im-agent-card-access"><LockKeyhole size={13} aria-hidden="true" />{deviceCapability || "本机访问"}</span>}
+      </div>
+      {capabilities.length > 0 && <ul className="im-agent-card-capabilities" aria-label="接入能力" data-testid="im-agent-card-capabilities">
+        {capabilities.map(({ Icon, label }) => <li key={label}><Icon size={13} aria-hidden="true" />{label}</li>)}
+      </ul>}
+    </div>
+    {profile && <div className="im-a2a-profile" data-testid="im-a2a-profile">
+      {profile.name !== contact.name && <strong>{profile.name}</strong>}
+      {profile.description && <p>{profile.description}</p>}
+      {profile.skills.length > 0 && <>
+        <h3>技能</h3>
+        <ul>{profile.skills.map((skill, index) => <li key={index} data-testid="im-a2a-skill">
+          <strong>{skill.name}</strong>
+          {skill.description && <p>{skill.description}</p>}
+          {skill.examples.length > 0 && <ul aria-label="示例">{skill.examples.map((example, number) => <li key={number}>{example}</li>)}</ul>}
+        </li>)}</ul>
+      </>}
+    </div>}
     <div className="im-agent-card-footer">
       <details className="im-agent-card-details" data-testid="im-agent-card-details">
         <summary data-testid="im-agent-card-details-toggle"><ChevronRight size={13} aria-hidden="true" />接入详情</summary>

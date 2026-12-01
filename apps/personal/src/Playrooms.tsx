@@ -3,6 +3,7 @@ import { ArrowLeft, Check, Copy, Link, Loader2, Sparkles } from 'lucide-react';
 import { api, key } from './api';
 import { desktopBridge } from './native';
 import { Modal } from './ConversationPanels';
+import { compareDirectoryContacts, contactDisplayName } from './contact-directory.mjs';
 import { PlayRoomView } from './PlayRoom';
 import { acceptPlaySnapshot, playCases, playError, type PlayRoom, type PlayTemplate, type PlayAction } from './play-types';
 import type { Contact, Thread } from './types';
@@ -15,6 +16,7 @@ export function Playrooms({ contacts, owner, thread, onClose }: { contacts: Cont
   const [template, setTemplate] = useState<PlayTemplate | null>(null), [room, setRoom] = useState<PlayRoom | null>(null), [rooms, setRooms] = useState<RoomSummary[]>([]);
   const [title, setTitle] = useState(''), [brief, setBrief] = useState(''), [persona, setPersona] = useState(''), [hostName, setHostName] = useState(owner);
   const agents = contacts.filter(c => c.kind === 'agent' && c.binding?.type === 'local' && ['codex', 'pi'].includes(c.binding.localAgentId));
+  const agentOptions = [...agents].sort(compareDirectoryContacts);
   const [agentId, setAgentId] = useState(agents.find(c => thread?.memberIds?.includes(c.id))?.id || agents[0]?.id || ''), [network, setNetwork] = useState<Network>({ state: 'off', url: null, error: null });
   const [invitation, setInvitation] = useState<Invitation | null>(null), [copied, setCopied] = useState<'public' | 'local' | null>(null), [error, setError] = useState(''), [busy, setBusy] = useState(false);
   const createId = useRef(key()), creating = useRef(false);
@@ -73,7 +75,7 @@ export function Playrooms({ contacts, owner, thread, onClose }: { contacts: Cont
       <button className="play-back" data-testid="play-back" onClick={() => { setTemplate(null); setError(''); }}><ArrowLeft size={16} />换个玩法</button>
       <header><span className="play-create-mark" aria-hidden="true">{playCases[template].mark}</span><div><p>{playCases[template].tag}</p><h2>带一点背景，邀请就成立了。</h2></div></header>
       <form onSubmit={e => { e.preventDefault(); void create(); }}><div className="play-form-pair"><label>房间叫什么<input data-testid="play-title" value={title} maxLength={80} required onChange={e => { setTitle(e.target.value); createId.current = key(); }} /></label><label>朋友怎么称呼你<input data-testid="play-host-name" value={hostName} maxLength={40} required onChange={e => { setHostName(e.target.value); createId.current = key(); }} /></label></div>
-        <label>把哪位搭子带来<select data-testid="play-agent" value={agentId} required onChange={e => { setAgentId(e.target.value); createId.current = key(); }}><option value="">选择本机 Codex 或 Pi</option>{agents.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select><small>沿用这位 Agent 的本机模型，只提供本房间资料与只读房间工具。</small></label>
+        <label>把哪位搭子带来<select data-testid="play-agent" value={agentId} required onChange={e => { setAgentId(e.target.value); createId.current = key(); }}><option value="">选择本机 Codex 或 Pi</option>{agentOptions.map(c => <option key={c.id} value={c.id}>{contactDisplayName(c)}</option>)}</select><small>沿用这位 Agent 的本机模型，只提供本房间资料与只读房间工具。</small></label>
         <label>朋友进来前，会先看到这些背景<textarea data-testid="play-brief" rows={4} maxLength={6000} value={brief} required onChange={e => { setBrief(e.target.value); createId.current = key(); }} /></label>
         {thread && <button type="button" className="play-context-import" onClick={() => { setBrief(`${thread.title}\n\n${thread.messages.slice(-8).map(m => m.text).join('\n\n')}`.slice(0, 6000)); createId.current = key(); }}>带入当前聊天最近 8 条文字，先在上面审核</button>}
         <details className="play-persona"><summary>分身说明，也由你决定</summary><textarea data-testid="play-persona" aria-label="分身说明" value={persona} rows={3} maxLength={1500} onChange={e => { setPersona(e.target.value); createId.current = key(); }} /></details>

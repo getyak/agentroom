@@ -2,6 +2,17 @@ import { describe, expect, it } from "vitest";
 import { isArtifactId, isTrustedDocument, personalCsp, readPersonalRequest, readNativeIntegration } from "../src/shared/personal-api";
 
 describe("personal IPC capabilities", () => {
+  it("allows only the fixed contact label route", () => {
+    const path = "/api/contact-labels";
+    const body = { action: "assign", target: JSON.stringify(["contact", "contact-owned"]), name: "Team" };
+    expect(readPersonalRequest({ path, method: "GET" })).toEqual({ path, method: "GET" });
+    expect(readPersonalRequest({ path, method: "POST", body })).toEqual({ path, method: "POST", body });
+    expect(() => readPersonalRequest({ path, method: "DELETE" })).toThrow();
+    for (const alternate of [path + "?profile=other", path + "/assign", "https://example.com" + path]) {
+      expect(() => readPersonalRequest({ path: alternate, method: "POST", body })).toThrow();
+    }
+  });
+
   it("permits scoped MCP settings and Nango sessions without arbitrary proxy or secret routes", () => {
     expect(readPersonalRequest({ path: "/api/mcp/access", method: "GET" }).path).toBe("/api/mcp/access");
     expect(readPersonalRequest({ path: "/api/integrations/nango/recovery", method: "GET" }).path).toBe("/api/integrations/nango/recovery");

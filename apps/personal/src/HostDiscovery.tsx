@@ -13,6 +13,7 @@ type Props = {
 };
 
 const stateText = { configuration_detected: "已读取登录配置", login_required: "需要登录", unsupported: "暂不支持聊天", unknown: "状态待检查" };
+const stateRank = { configuration_detected: 0, login_required: 1, unknown: 2, unsupported: 3 };
 const sampledTime = (value: string) => new Date(value).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 
 function ExistingContact({ contact, disabled, opening, onOpen, statusLabel }: { contact: DiscoveredContact; disabled: boolean; opening: boolean; onOpen: () => void; statusLabel?: string }) {
@@ -56,6 +57,8 @@ export function HostDiscovery({ onOpenContact, onPrepareRoles, onConnect, refres
   const suggestedConfigured = configured.filter(contact => suggestedIds.has(contact.contactId));
   const remainingConfigured = configured.filter(contact => !suggestedIds.has(contact.contactId));
   const remainingCount = remaining.length + remainingConfigured.length;
+  const inventory = [...(data?.agents || [])].sort((a, b) => stateRank[a.state] - stateRank[b.state] ||
+    a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
   const disabled = loading || Boolean(error) || Boolean(opening);
   const row = (contact: DiscoveredContact, statusLabel?: string) => <ExistingContact key={contact.contactId} contact={contact} statusLabel={statusLabel} disabled={disabled} opening={opening === contact.contactId} onOpen={() => void openContact(contact.contactId)} />;
   const memory = data?.host.totalMemoryGiB;
@@ -73,7 +76,7 @@ export function HostDiscovery({ onOpenContact, onPrepareRoles, onConnect, refres
       {data.canPrepareRoles && <div className="im-discovery-prepare"><div><Sparkles size={16} /><div><strong>准备合适的伙伴</strong><p>选择助手和参考资料，测试后再给出角色建议。</p></div></div><button className="im-secondary" data-testid="im-discovery-prepare" onClick={onPrepareRoles} disabled={disabled}>开始准备<ChevronRight size={14} /></button></div>}
       <div className="im-discovery-footer"><span>{loading ? "正在检查…" : error ? "上次检查" : "检查于"} {sampledTime(data.sampledAt)}</span><button className="im-text-button" data-testid="im-discovery-connect" onClick={onConnect}>管理连接<ArrowUpRight size={12} /></button></div>
       <details className="im-discovery-details"><summary data-testid="im-discovery-details">查看发现依据和本机状态</summary>
-        {data.agents.length > 0 && <ul>{data.agents.map(agent => <li key={agent.id}><strong>{agent.name}</strong><span>{stateText[agent.state]}{agent.version ? ` · ${agent.version}` : ""}</span></li>)}</ul>}
+        {inventory.length > 0 && <ul>{inventory.map(agent => <li key={agent.id}><strong>{agent.name}</strong><span>{stateText[agent.state]}{agent.version ? ` · ${agent.version}` : ""}</span></li>)}</ul>}
         <p>安装和登录配置不代表模型、账号额度或当前网络已经验证。准备角色时会测试所选助手。</p>
         {(configured.length > 0 || data.readyContacts.some(contact => contact.source === "existing_connection")) && <p>已保存的服务连接沿用原有会话；当前登录和投递能力会在发送时核对，这里不宣称账号已验证或服务历史已隔离。</p>}
         {data.excludedToolsCount > 0 && <p>{data.excludedToolsCount} 个工具连接保留在连接管理中；工具连接本身不作为聊天伙伴。</p>}

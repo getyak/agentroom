@@ -10,7 +10,7 @@ const peer = { kind: 'agent', agentOrigin: 'remote-device', availability: 'ready
 test('local configuration and unobserved service connectivity do not imply online presence', () => {
   assert.equal(presenceText(local), '配置可用 · 这台 Mac');
   assert.equal(presenceText({ kind: 'agent', agentOrigin: 'service', availability: 'ready',
-    presence: { state: 'unknown', deviceName: '' } }), '在线状态未知');
+    presence: { state: 'unknown', deviceName: '' } }), '');
 });
 
 test('retained device activity does not make a reconnecting or offline contact look busy', () => {

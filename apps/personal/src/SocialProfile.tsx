@@ -1,9 +1,11 @@
+import { contactPresenceBadge } from "./contact-presence";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, MessageCircle, UserPlus } from "lucide-react";
 import { Avatar } from "./ContactAvatar";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import "./social-profile.css";
+import "./profile-cards.css";
 
 export type Person = { code: string; name: string };
 type Presence = "hidden" | "online" | "busy";
@@ -27,6 +29,7 @@ export type SocialProfile = SocialContact & {
   options?: { id: string; name: string }[];
 };
 export type SocialProfileInput = {
+  name?: string;
   bio: string;
   presence: Presence;
   agents: { id: string; description: string; sample: string; cardToken?: string }[];
@@ -54,10 +57,11 @@ export function ProfileActions({ profile, busy, onFollow, onMessage }: {
   </div>;
 }
 
-export function SocialProfileCard({ profile, origin, actions }: {
-  profile: SocialProfile; origin: string; actions?: ReactNode;
+export function SocialProfileCard({ profile, origin, actions, labels, preview = false }: {
+  profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode; preview?: boolean;
 }) {
   const { person, counts, bio, presence, agents } = profile;
+  const badge = contactPresenceBadge(presence === "busy" ? "online" : presence);
   const [expiredProfile, setExpiredProfile] = useState<SocialProfile>();
   useEffect(() => {
     if (!profile.presence) return;
@@ -70,16 +74,17 @@ export function SocialProfileCard({ profile, origin, actions }: {
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", recheck); };
   }, [profile]);
   const initials = Array.from(person.name.trim()).slice(0, 2).join("");
-  return <article className="social-profile" data-testid="friends-social-profile">
-    <header className="social-profile-header">
+  return <article className="social-profile profile-card-surface" data-testid="friends-social-profile">
+    <header className="social-profile-header profile-card-header">
       <span className="social-person-avatar" aria-hidden="true">{initials}</span>
       <div className="social-person-copy">
         <h2>{person.name}</h2>
         {bio && <p>{bio}</p>}
-        <ProfileStats counts={counts} />
-        {presence && profile !== expiredProfile && <small className="social-presence" data-presence={presence} data-testid="friends-profile-presence">
-          {presence === "busy" ? "忙碌" : "在线"}
+        {badge && profile !== expiredProfile && <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">
+          {badge.label}
         </small>}
+        <ProfileStats counts={counts} />
+        {labels}
       </div>
     </header>
     {actions && <div className="social-profile-actions">{actions}</div>}
@@ -95,19 +100,21 @@ export function SocialProfileCard({ profile, origin, actions }: {
             <div><h4>{agent.name}</h4>{agent.description && <p>{agent.description}</p>}</div>
           </div>
           {agent.sample && <figure className="social-agent-sample"><figcaption>作品示例</figcaption><blockquote>{agent.sample}</blockquote></figure>}
-          {url && <a className="friends-button" href={url} target="_blank" rel="noopener noreferrer" data-testid="friends-profile-agent-link">
+          {url && (preview ? <button type="button" className="friends-button" disabled>申请对话</button> : <a className="friends-button" href={url} target="_blank" rel="noopener noreferrer" data-testid="friends-profile-agent-link">
             申请对话<ArrowUpRight size={15} aria-hidden="true" />
-          </a>}
+          </a>)}
         </article>;
       })}
     </section>}
   </article>;
 }
 
-export function SocialProfileEditor({ profile, origin, busy, onSave, onCancel }: {
-  profile: SocialProfile; origin: string; busy: boolean; onSave: (input: SocialProfileInput) => void; onCancel: () => void;
+export function SocialProfileEditor({ profile, origin, busy, allowNameEdit, onSave, onCancel }: {
+  profile: SocialProfile; origin: string; busy: boolean; allowNameEdit?: boolean;
+  onSave: (input: SocialProfileInput) => void; onCancel: () => void;
 }) {
   const options = profile.options ?? [];
+  const [name, setName] = useState<string>();
   const [bio, setBio] = useState(profile.bio);
   const [presence, setPresence] = useState<Presence>(profile.presencePreference ?? "hidden");
   const [featured, setFeatured] = useState(() => profile.agents.flatMap(agent => agent.id ? [{
@@ -115,11 +122,14 @@ export function SocialProfileEditor({ profile, origin, busy, onSave, onCancel }:
     link: agent.cardToken ? friendShareUrl(origin, { kind: "card", token: agent.cardToken }) : "",
   }] : []));
   const [error, setError] = useState("");
-  const choices = options.filter(option => !featured.some(agent => agent.id === option.id));
+  const choices = options.filter(option => !featured.some(agent => agent.id === option.id))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
   const update = (id: string, change: Partial<{ description: string; sample: string; link: string }>) =>
     setFeatured(current => current.map(agent => agent.id === id ? { ...agent, ...change } : agent));
   const save = (event: FormEvent) => {
     event.preventDefault();
+    const displayName = name?.trim();
+    if (allowNameEdit && displayName === "") { setError("请输入名片上显示的昵称。"); return; }
     const agents: SocialProfileInput["agents"] = [];
     for (const { link, ...agent } of featured) {
       const target = link.trim() && readFriendShareUrl(link.trim(), origin);
@@ -130,16 +140,18 @@ export function SocialProfileEditor({ profile, origin, busy, onSave, onCancel }:
       agents.push({ ...agent, ...(target && target.kind === "card" && { cardToken: target.token }) });
     }
     setError("");
-    onSave({ bio, presence, agents });
+    onSave({ bio, presence, agents, ...(allowNameEdit && displayName && displayName !== profile.person.name && { name: displayName }) });
   };
   return <form className="social-editor" onSubmit={save} data-testid="friends-profile-editor">
+    {allowNameEdit && <label className="friends-field">名片昵称<input value={name ?? profile.person.name} maxLength={64} required
+      autoComplete="nickname" onChange={event => setName(event.target.value)} data-testid="friends-profile-name" /></label>}
     <label className="friends-field">一句自我介绍<textarea rows={2} maxLength={160} value={bio}
       onChange={event => setBio(event.target.value)} data-testid="friends-profile-bio" /></label>
     <label className="friends-field">在线状态 · 仅好友可见<select value={presence}
       onChange={event => setPresence(event.target.value as Presence)} data-testid="friends-profile-presence-choice">
       <option value="hidden">隐藏</option><option value="online">客户端在线时显示「在线」</option><option value="busy">客户端在线时显示「忙碌」</option>
     </select></label>
-    <small>简介和代表 Agent 可由持名片链接或好友码的人查看。</small>
+    <small>昵称、简介和代表 Agent 可由持邀请链接或好友码的人查看。</small>
     {featured.map((agent, index) => <fieldset key={agent.id} className="social-editor-agent">
       <legend>{options.find(option => option.id === agent.id)?.name}{index === 0 && " · 主打"}</legend>
       <label className="friends-field">能力简介<input maxLength={120} value={agent.description}

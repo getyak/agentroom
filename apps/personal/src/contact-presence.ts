@@ -5,8 +5,13 @@ export type ContactPresenceInput = Partial<Pick<Contact, "kind" | "presence" | "
 
 const statusLabels = {
   online: "在线", working: "正在处理", waiting: "等待你处理", reconnecting: "正在重连", offline: "离线",
-  attention: "需要检查", configured: "配置可用", unknown: "在线状态未知", "local-only": "本地联系人",
+  attention: "需要检查", configured: "配置可用", unknown: "", "local-only": "本地联系人",
 };
+export function contactPresenceBadge(state?: string | null): { state: "online" | "offline"; label: string } | undefined {
+  if (state === "online" || state === "offline") return { state, label: statusLabels[state] };
+  return undefined;
+}
+
 const readinessLabels = {
   configuration_required: "需要完善配置", not_installed: "尚未安装", login_required: "需要登录",
   unsupported: "暂不支持执行", disconnected: "连接已移除",
@@ -26,7 +31,7 @@ export function contactStatus(contact: ContactPresenceInput): ContactStatus {
   const local = contact.binding?.type === "local" || contact.chatBackend?.type === "local";
   const device = contact.agentOrigin === "remote-device" || Boolean(p?.checkedAt) || !contact.kind;
   const native = !local && !device && (Boolean(contact.avatarService) || contact.agentOrigin === "local");
-  const observed = device || native;
+  const observed = device || native || contact.agentOrigin === "service";
   const readiness = contact.availability && contact.availability in readinessLabels
     ? readinessLabels[contact.availability as keyof typeof readinessLabels] : undefined;
   const activity = contact.avatarActivity?.state;
@@ -68,7 +73,7 @@ export function contactStatus(contact: ContactPresenceInput): ContactStatus {
 }
 
 export function formatContactStatus(status: ContactStatus): string {
-  return status.deviceName ? `${status.label} · ${status.deviceName}` : status.label;
+  return status.label && status.deviceName ? `${status.label} · ${status.deviceName}` : status.label;
 }
 
 export function presenceText(contact: ContactPresenceInput): string {

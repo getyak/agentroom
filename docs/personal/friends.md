@@ -2,9 +2,15 @@
 
 在桌面聊天顶部点对方名字，或在「联系人」里选中已添加的 Matrix 好友，即可保存或清除备注名。备注会显示在会话列表、聊天标题和联系人列表中。可以用备注、原名或 Matrix ID 搜索。备注保存在当前设备的应用资料中，按自己的 Matrix 账号区分，仅自己可见。
 
-桌面「设置 → 账号」登录 AgentRoom。「联系人 → 好友」和「添加联系人 → 加好友」共用这个登录态。未登录时进入好友面板，也可从这里完成邮箱验证码登录。首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
+桌面「设置 → 账号」、「我」和「加好友」共用 AgentRoom 账号状态。应用启动时恢复本机的会话。好友页使用已加载的账号和好友状态，后台刷新时仍可输入搜索内容。暂时断网会保留当前账号和输入，退出或会话失效后才重新显示登录。用户可在好友页完成邮箱验证，并继续原本的搜索或邀请。
 
-登录后，「我」和「设置 → 账号」显示当前 AgentRoom 账号的名片。点击好友码或旁边的复制按钮即可复制。对方可以在「加好友」粘贴完整好友码查找你、关注你或发好友申请。同名的人有不同的好友码。接收者可以接受或拒绝好友申请，申请人可以撤回。
+首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
+
+首次进入工作区时，可以用邮箱验证码登录 AgentRoom，也可以直接在本机开始。「我」显示账号状态和当前名片，可分享名片、添加好友或切换访客与 AgentRoom 好友视角预览。会话失效时可重新登录，服务断开时可重试。本机资料可继续使用。连接加密聊天后，Matrix 状态和账号详情仍可在「我」查看。
+
+点击好友码或旁边的复制按钮即可复制。对方可以在「加好友」粘贴完整好友码查找你、关注你或发好友申请。同名的人有不同的好友码。接收者可以接受或拒绝好友申请，申请人可以撤回。
+
+登录的验证账号可在「加好友」输入完整邮箱，在当前好友服务里查找主动开放邮箱发现的用户。账号隐私里的「允许他人通过邮箱找到我」默认关闭。邮箱结果只显示可添加联系人的身份和现有好友关系，用户仍需主动发送申请。查不到时可以复制自己的邀请链接。好友码和邀请链接可继续使用。
 
 名片显示关注数和关注者数。关注是单向操作，对方可以在「好友 → 关注与关注者」回关。互关或已有好友关系均可读写最近 100 条文字私信。有消息的关注联系人会进入桌面会话列表。取消关注后，只有仍是好友的双方可以继续私信。移除好友后，仍互关的双方可以继续私信。好友群、好友专属 Agent 和 Matrix 继续采用各自的好友与授权规则。
 
@@ -12,7 +18,7 @@
 
 「我」里的「我的 Agent」会直接列出本机已发现的助手和已保存的 Agent。每行的开关可将这位 Agent 的显示名称加入当前好友账号的名片。用同一账号在另一台 Mac 登录后，也能撤回已展示的名称。好友在「联系人 → 好友 → 名片」查看已展示的 Agent。普通展示的名称仅对已互加的好友可见，关闭开关或移除好友后服务立即停止返回普通展示名称。聊天、运行和工具权限继续通过各自的授权入口管理。
 
-在「我 → 编辑名片」可填写一句简介，添加最多三个代表 Agent，并自行填写能力描述、作品示例和公开 Agent 名片链接。第一位是主打 Agent。持有效邀请链接的访客或知道完整好友码的登录用户，可查看简介和选出的代表 Agent。关闭一位 Agent 的好友可见开关会同时移除它的展示。有效的本人公开 Agent 链接会显示「申请对话」，仍需主人审批。默认隐藏在线状态。用户可向已互加的验证好友展示状态。最近 45 秒内好友客户端有活动时，名片显示用户选择的「在线」或「忙碌」。状态过期时，即使名片刷新请求仍在等待也会隐藏。
+在「我 → 编辑名片」可填写一句简介，添加最多三个代表 Agent，并自行填写能力描述、作品示例和公开 Agent 名片链接。第一位是主打 Agent。支持改名的服务还可保存名片昵称，同一好友码、关系与已发出的邀请继续有效。持有效邀请链接的访客或知道完整好友码的登录用户，可查看简介和选出的代表 Agent。关闭一位 Agent 的好友可见开关会同时移除它的展示。有效的本人公开 Agent 链接会显示「申请对话」，仍需主人审批。默认隐藏在线状态。用户可向已互加的验证好友展示状态。最近 45 秒内好友客户端有活动时，名片显示用户选择的「在线」或「忙碌」。状态过期时，即使名片刷新请求仍在等待也会隐藏。
 
 从「我 → 分享我的名片」或「联系人 → 好友」复制邀请链接。朋友打开后可在网页继续，或在 Mac 上打开 AgentRoom。页面也提供 Mac 下载和复制链接；安装后回到原链接打开 App。朋友登录后可提交申请。申请会显示「通过你的邀请链接」。一条链接可分享给多人，7 天内最多接收 20 份新申请。更换或撤销会使前一链接失效，已提交的申请保留。同一链接也可粘贴到好友的搜索框。Mac 深链接需要支持该功能的桌面版，且桌面设置的好友服务与分享链接的服务地址一致。已有群聊的免注册邀请继续在群设置中管理。
 
@@ -35,7 +41,9 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务未配置邮件时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
 
-用相同的 `AGENTROOM_FRIENDS_URL` 启动桌面开发版、辅助 Web 服务，或在桌面构建时将其写入应用。好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向已预设这个好友服务的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases，并提示 Apple 芯片 Mac 的客户端需要配置本服务。未配置服务的工作区依旧可正常使用其他功能。本机开发可以在两边使用 `http://127.0.0.1:18753`。
+桌面 App 默认连接 AgentRoom 官方好友服务 `https://agentroom-friends.roamorrow.com`。桌面工作区打开后会自动读取好友状态，未登录时发送匿名状态请求。打开好友页即可登录或管理好友。自建服务可在启动桌面 App 时用 `AGENTROOM_FRIENDS_URL` 覆盖，或在构建时为该安装包预设地址。配套的辅助 Web 服务也使用同一地址。本机开发可以在两边使用 `http://127.0.0.1:18753`。
+
+好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向对应的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases。
 
 ### 启用默认托管 Matrix
 
@@ -53,24 +61,26 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 ## 接口
 
-独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
+独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。支持邮箱查找时，已验证会话的 GET 和登录响应还会返回本人的 `emailDiscovery`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
 
 | POST action | 参数 |
 | --- | --- |
 | `auth-start` | `email`，返回 `challengeId` |
 | `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话 |
-| `auth-logout` | 撤销当前会话 |
+| `auth-logout` | 撤销当前会话，可用 `actorCode` 核对显示的已验证账号 |
 | `register` | `name, clientId`，仅用于未启用账号登录的旧服务 |
 | `lookup` | `code` |
+| `lookup-email` | `email, actorCode`，只允许已验证账号按完整邮箱查找。无可添加结果统一返回 `{person: null}` |
+| `set-email-discovery` | `enabled, actorCode`，修改当前已验证账号的发现许可，返回 `{emailDiscovery}` |
 | `profile-agents` | `code`，仅验证账号本人或已互加好友可读取，只返回展示名称 |
 | `profile-agent-visibility` | `agentId, visible, name?`，验证账号修改自己的名片。Mac 通过本机联系人取展示名并生成独立标识 |
-| `request` | `code, version` |
+| `request` | `code, version, actorCode?` |
 | `respond` | `code, version, decision`，决定可为 `accept`、`decline`、`withdraw`、`remove` |
 | `invite` | `clientId`，原操作重试返回同一链接，新的标识更换链接 |
 | `revoke` | `inviteId`，只撤销该版本 |
 | `preview` | `token`，返回邀请人的身份、计数和选出的名片内容 |
 | `profile-view` | `code, actorCode`，返回本人或指定用户的名片及当前的关系权限 |
-| `profile-update` | `actorCode, bio, presence, agents`，验证账号编辑名片。最多三项 `{id, description, sample, cardToken?}` |
+| `profile-update` | `actorCode, name?, bio, presence, agents`，验证账号编辑名片。昵称最多 64 个字符，代表 Agent 最多三项 `{id, description, sample, cardToken?}` |
 | `follow` | `code, actorCode, following`，关注或取消关注。重复提交相同状态返回当前名片 |
 | `join` | `token, version`，提交待接受申请 |
 | `messages` | `code, actorCode?` |
@@ -78,7 +88,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
 | `group-react` | `groupId, actorCode, messageId, emoji, clientId`，设置好友群消息回应 |
 
-新好友关系的 `version` 为 0，已有关系的版本来自 GET 或查找结果。每次读写私信时重新核对好友或互关权限。`actorCode` 与当前会话账号一致。登录后的 GET 和登录响应附带本人的 `socialProfile` 与 `socialContacts`。好友模块使用独立 SQLite 数据库，不将正文送入本机 Agent 上下文。
+新好友关系的 `version` 为 0，已有关系的版本来自 GET 或查找结果。每次读写私信时重新核对好友或互关权限。`actorCode` 与当前会话账号一致。登录后的 GET 和登录响应附带本人的 `socialProfile` 与 `socialContacts`，并用 `profileNameEditing` 告知客户端是否支持编辑昵称。桌面代理确认本机旧会话已失效后，会用 `sessionExpired` 提供重新登录状态。好友模块使用独立 SQLite 数据库，不将正文送入本机 Agent 上下文。
 
 只有已互加的验证好友可以从 `profile-view` 收到当前可见的 `presence` 及其剩余有效期 `presenceExpiresInMs`。状态隐藏或过期时，两项都会省略。
 

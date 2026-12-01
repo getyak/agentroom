@@ -30,3 +30,24 @@
 .im-my-agent-row .im-my-row { padding-block: 9px; }
 
 .im-my-visibility-state { flex: none; color: var(--im-muted); font-size: 12px; }
+
+.im-my-account { display: grid; gap: 10px; min-width: 0; }
+.im-my-account > .im-text-button { justify-self: start; }
+.im-my-account .friends-card { min-width: 0; }
+.im-my-account-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 10px; }
+.im-my-account-heading h3 { margin: 0; font-size: 13px; }
+.im-my-account-heading > div { min-width: 0; }
+.im-my-account-state { display: block; font-size: 12px; color: var(--im-muted); }
+.im-my-account[data-status="signed-in"] .im-my-account-state { color: var(--im-blue); }
+.im-my-account-status { background: var(--im-hover); }
+.im-my-account p, .im-my-crypto p { margin: 0; }
+.im-my-description { color: var(--im-muted); font-size: 12px; line-height: 1.5; }
+.im-my-account-actions { gap: 6px; }
+.im-my-account button[aria-pressed="true"] { color: var(--im-blue); background: var(--im-blue-soft); }
+.im-my-crypto { display: grid; gap: 8px; border-top: 1px solid var(--im-line); padding-top: 12px; }
+.im-my-agent-source { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; font-size: 12px; color: var(--im-muted); }
+
+@media (max-width: 360px) {
+  .im-my-agent-row { flex-wrap: wrap; }
+  .im-my-agent-row .im-my-row { flex-basis: 140px; }
+}

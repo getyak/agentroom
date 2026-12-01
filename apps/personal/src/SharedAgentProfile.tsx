@@ -1,6 +1,7 @@
 import { Cpu, LockKeyhole, MessageCircle } from "lucide-react";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
 import { AgentOriginTag } from "./AgentOriginTag";
+import "./profile-cards.css";
 import type { AgentAvatar } from "./types";
 
 export type SharedAgentCard = {
@@ -32,8 +33,8 @@ export function sharedAgentPortrait(card: SharedAgentCard): AvatarContact {
 
 export function SharedAgentProfile({ card, landing = false }: { card: SharedAgentCard; landing?: boolean }) {
   const model = card.profile?.model;
-  return <div className="agent-shared-profile" data-testid="agent-shared-profile">
-    <header className="agent-share-identity">
+  return <article className="agent-shared-profile profile-card-surface" data-testid="agent-shared-profile">
+    <header className="agent-share-identity profile-card-header">
       <Avatar contact={sharedAgentPortrait(card)} size="large" />
       <div><div className="agent-title-with-origin">
         {landing ? <h1 data-testid="agent-share-name">{card.name}</h1> : <h3>{card.name}</h3>}
@@ -52,5 +53,5 @@ export function SharedAgentProfile({ card, landing = false }: { card: SharedAgen
       <div><dt>提供商</dt><dd>{model.provider}</dd></div>
       {model.thinking && <div><dt>思考深度</dt><dd>{model.thinking}</dd></div>}
     </dl>}
-  </div>;
+  </article>;
 }

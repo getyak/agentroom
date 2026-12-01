@@ -1,5 +1,5 @@
 .social-profile {
-  --social-accent: #1e5a46;
+  --social-accent: var(--profile-accent);
   display: grid;
   gap: 18px;
   min-width: 0;
@@ -9,7 +9,7 @@
 .social-profile-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  gap: 14px;
+  gap: clamp(11px, 3vw, 16px);
   align-items: start;
 }
 
@@ -19,8 +19,8 @@
   width: 58px;
   height: 58px;
   border-radius: 20px;
-  background: #e9f2e9;
-  color: #254d3e;
+  background: color-mix(in srgb, var(--im-blue, #28634f) 14%, var(--im-paper, #fff));
+  color: var(--im-blue, #28634f);
   font-size: 1.25rem;
   font-weight: 700;
 }
@@ -28,7 +28,7 @@
 .social-person-copy { display: grid; gap: 6px; min-width: 0; }
 .friends-panel .social-person-copy h2 { margin: 0; font-size: clamp(1.35rem, 5vw, 1.8rem); line-height: 1.15; }
 .social-person-copy > p, .social-agent p, .social-profile h2, .social-profile h4 { overflow-wrap: anywhere; }
-.social-stats { display: flex; flex-wrap: wrap; gap: 4px 17px; margin: 0; font-size: .86rem; }
+.social-stats { display: flex; flex-wrap: wrap; gap: 4px 17px; margin: 3px 0 0; font-size: .83rem; }
 .social-stats > div { display: flex; align-items: baseline; gap: 5px; }
 .social-stats dt { order: 1; opacity: .75; }
 .social-stats dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 700; }
@@ -44,17 +44,18 @@
   border-radius: 15px;
 }
 .social-agent-featured {
-  padding: clamp(14px, 4vw, 22px);
-  border-color: transparent;
-  background: #17382f;
-  color: #f2faf3;
+  padding: clamp(14px, 4vw, 20px);
+  border-color: var(--profile-line);
+  border-inline-start: 3px solid var(--profile-accent);
+  background: var(--profile-tint);
+  color: var(--profile-ink);
 }
 .social-agent-body { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .social-agent-body > div { min-width: 0; }
 .social-agent h4 { margin: 0; font-size: 1rem; }
-.social-agent-featured h4 { font-size: clamp(1.25rem, 5vw, 1.55rem); line-height: 1.16; }
+.social-agent-featured h4 { font-size: clamp(1.1rem, 4.5vw, 1.3rem); line-height: 1.23; }
 .social-agent-body p { margin-block-start: 3px; font-size: .9rem; }
-.social-agent-featured .social-agent-body p { color: #caddd1; }
+.social-agent-featured .social-agent-body p { color: var(--profile-muted); }
 .social-agent-avatar {
   display: grid;
   flex: none;
@@ -63,22 +64,22 @@
   height: 44px;
   border-radius: 14px;
   color: var(--social-accent);
-  background: #e9f2e9;
+  background: color-mix(in srgb, var(--profile-accent) 13%, var(--profile-paper));
 }
-.social-agent-featured .social-agent-avatar { width: 52px; height: 52px; background: #d6e9d9; }
+.social-agent-featured .social-agent-avatar { width: 48px; height: 48px; }
 .social-agent-sample {
   display: grid;
   gap: 3px;
   margin: 0;
   padding: 9px 12px;
-  border-inline-start: 2px solid #79a68a;
-  background: color-mix(in srgb, currentColor 6%, transparent);
+  border-inline-start: 2px solid color-mix(in srgb, var(--profile-accent) 38%, var(--profile-line));
+  background: color-mix(in srgb, var(--profile-ink) 4%, transparent);
 }
 .social-agent-sample figcaption { font-size: .75rem; font-weight: 600; }
 .social-agent-sample blockquote { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .9rem; }
 .social-agent .friends-button { justify-self: start; text-decoration: none; }
-.social-agent-featured .friends-button { border-color: #719080; }
-.social-profile :focus-visible, .social-editor :focus-visible { outline: 2px solid #5c9e75; outline-offset: 3px; }
+.social-agent-featured .friends-button { border-color: color-mix(in srgb, var(--profile-accent) 33%, var(--profile-line)); }
+.social-profile :focus-visible, .social-editor :focus-visible { outline: 2px solid var(--im-blue, #28634f); outline-offset: 3px; }
 .social-profile-back { justify-self: start; }
 .social-result-row { flex-wrap: wrap; }
 .social-editor, .social-editor-agent { display: grid; gap: 11px; min-width: 0; }
