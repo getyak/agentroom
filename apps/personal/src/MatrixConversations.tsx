@@ -591,7 +591,7 @@ const matrixChatTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minut
 const emptyMatrixTimeline: readonly MatrixMessage[] = [];
 
 function continuesMatrixMessage(message: MatrixMessage, previous: MatrixMessage | undefined, startsDay: boolean) {
-  if (!previous || startsDay || message.sender !== previous.sender || message.agent || previous.agent ||
+  if (!previous || startsDay || message.replyTo || message.sender !== previous.sender || message.agent || previous.agent ||
       message.text === null || previous.text === null) return false;
   const elapsed = message.sentAt - previous.sentAt;
   return elapsed >= 0 && elapsed <= 2 * 60_000;

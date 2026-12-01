@@ -32,6 +32,7 @@ const draftNewer = '下一封消息仍在草稿里 🇨🇳';
 let draftEventId;
 const quoteSeedText = '有两位不同发送者的同文引用样例';
 const quoteReplyText = '> 这是我写的第一行。\n这条回复引用另一位发送者的同文消息。';
+let quoteOriginalId;
 let testReactions = process.env.AGENTROOM_EVAL_REACTIONS === '1';
 const reactionSeed = 'Federated encrypted reply from Bob';
 const requestedAgentModel = process.env.AGENTROOM_EVAL_CODEX_MODEL;
@@ -367,7 +368,8 @@ async function verifyQuoteSend(page) {
   await page.getByTestId('matrix-send').click();
   await page.waitForFunction(seed => Array.from(document.querySelectorAll('[data-testid="matrix-message-text"]'))
     .filter(element => element.textContent === seed).length === 2, quoteSeedText);
-  const original = source.filter({ has: page.getByTestId('matrix-message-contact') });
+  const original = source.first();
+  assert.equal(await original.getAttribute('data-message-id'), targetId);
   await original.hover();
   await original.getByTestId('matrix-reply').click();
   const draft = page.getByTestId('matrix-composer-quote');
@@ -409,7 +411,7 @@ async function verifyQuoteReceived(page, account, senderMxid) {
   }
   assert.equal(await duplicate.count(), 2);
   const targetId = await quote.getAttribute('data-reply-to');
-  assert(targetId?.startsWith('$'));
+  assert.equal(targetId, quoteOriginalId, 'The reply quotes the original event, even when another event has the same text');
   assert((await quote.innerText()).includes(quoteSeedText));
   await quote.click();
   const selected = await page.getByTestId('matrix-timeline').evaluate(timeline => {
@@ -421,9 +423,6 @@ async function verifyQuoteReceived(page, account, senderMxid) {
   assert.equal(selected.id, targetId);
   assert.equal(selected.visible, true);
   await page.waitForFunction(id => document.activeElement?.getAttribute('data-message-id') === id && document.activeElement.hasAttribute('data-reply-focus'), targetId);
-  const original = page.getByTestId('matrix-message').filter({ has: page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText }) });
-  assert.equal(await original.filter({ has: page.getByTestId('matrix-message-contact') }).count(), 1);
-  assert.notEqual(await original.filter({ has: page.getByTestId('matrix-message-contact') }).getAttribute('data-message-id'), selected.id);
   await page.screenshot({ path: join(artifact, 'quote-received-and-located.png') });
   if (testQuoteUnavailable) {
     const roomId = await page.evaluate(async mxid => {
@@ -605,6 +604,9 @@ async function exercise(stage, { a, b, evaluationId }) {
       await page.getByTestId('matrix-composer').fill(quoteSeedText);
       await page.getByTestId('matrix-send').click();
       await assertMessage(page, quoteSeedText);
+      quoteOriginalId = await page.getByTestId('matrix-message')
+        .filter({ has: page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText }) }).getAttribute('data-message-id');
+      assert(quoteOriginalId?.startsWith('$'));
     }
     if (testGroupComposer) {
       await page.evaluate(async ({ title, peer }) => {
