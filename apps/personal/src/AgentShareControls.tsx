@@ -228,8 +228,8 @@ export function VisitorApproval({ request, refresh, onResolved }: { request: Vis
     setError("");
     try {
       await action("card-decide", { conversationId: request.id, requestId: request.requestId, decision });
-      await refresh();
       onResolved?.(decision !== "deny" ? "已允许访客对话" : request.status === "allowed" ? "已撤销访客授权" : "已拒绝访客申请");
+      await refresh();
     } catch (error) { setError(describe(error)); }
     finally { setBusy(false); }
   };

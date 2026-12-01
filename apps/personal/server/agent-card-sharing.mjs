@@ -488,16 +488,18 @@ export class AgentCardSharing {
 
   inbox(session) {
     const now = this.clock();
-    return this.db.prepare(`WITH ranked AS (
+    return this.db.prepare(`WITH visible AS (
       SELECT c.id,c.request_id AS requestId,c.card_id AS cardId,a.name AS agentName,
         a.local_agent_id AS localAgentId,c.nickname,m.text,m.created_at AS requestedAt,c.decision,c.expires_at AS expiresAt,c.updated_at,
-        CASE WHEN c.access='allowed' AND c.expires_at<=? THEN 'expired' ELSE c.access END AS status,
-        row_number() OVER (PARTITION BY c.card_id,(c.access='pending') ORDER BY c.updated_at DESC,c.id) AS position
+        CASE WHEN c.access='allowed' AND c.expires_at<=? THEN 'expired' ELSE c.access END AS status
       FROM agent_card_conversations c JOIN agent_cards a ON c.card_id=a.id JOIN agent_card_messages m ON m.id=c.request_id
       WHERE a.owner=? AND a.device=? AND a.revoked=0 AND NOT (c.access='pending' AND c.updated_at<=?)
         AND (c.access IN ('pending','denied') OR c.decision IS NOT NULL OR c.expires_at>?)
+    ), ranked AS (
+      SELECT *,row_number() OVER (PARTITION BY cardId,(status='pending'),(status='allowed') ORDER BY updated_at DESC,id) AS position
+      FROM visible
     ) SELECT id,requestId,cardId,agentName,localAgentId,nickname,text,status,expiresAt,requestedAt,decision FROM ranked
-      ORDER BY (status='pending') DESC,position,updated_at DESC,id LIMIT 80`)
+      ORDER BY (status='pending') DESC,(status='allowed') DESC,position,updated_at DESC,id LIMIT 80`)
       .all(now, session.code, session.device, now - pendingLifetime, now);
   }
 

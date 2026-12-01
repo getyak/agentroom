@@ -76,7 +76,7 @@ export function approvalInboxItems(approvals: readonly Approval[], relationships
     category: item.category, mode: item.state === "incoming" ? "pending" : item.state, needsDecision: item.state === "incoming",
     actor: item.actor ?? item.label ?? approvalCategories.find(([id]) => id === item.category)?.[1] ?? "",
     title: item.title, context: item.description, status: item.status, agentId: item.agentId,
-    query: [item.label, item.requestText, item.source === "federated" && item.request.requesterMxid].filter(Boolean).join(" "),
+    query: [item.label, item.requestText, item.matrixId].filter(Boolean).join(" "),
     occurredAt: timestamp(item.occurredAt), timeLabel: item.timeLabel,
   }));
   const visitorItems = visitors.map((item): ApprovalInboxItem => ({

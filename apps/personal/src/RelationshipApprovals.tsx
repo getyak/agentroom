@@ -13,18 +13,18 @@ type Category = "people" | "groups" | "agents";
 type State = "incoming" | "outgoing" | "history";
 export type CollaborationApprovals = {
   threadId: string; title: string;
-  proposals: (CreationProposal & { createdAt?: string; decidedAt?: string })[];
+  proposals: (CreationProposal & { createdAt?: string; decidedAt?: string; contentRestricted?: boolean })[];
   permissionRequests: (Pick<CapabilityRequest, "id" | "requestedBy"> & { state?: string; createdAt?: string; decidedAt?: string; revokedAt?: string })[];
 };
 type Origin =
   | { source: "friends"; action?: Record<string, unknown> }
   | { source: "invitation"; room: MatrixRoomSummary }
   | { source: "federated"; request: FederatedApproval }
-  | { source: "proposal"; threadId: string; proposal: CreationProposal }
+  | { source: "proposal"; threadId: string; proposal: CollaborationApprovals["proposals"][number] }
   | { source: "permission"; threadId: string; requestId: string };
 export type RelationshipApproval = {
   id: string; account: string; category: Category; label?: string; state: State; title: string;
-  description: string; status: string; agentId?: string; actor?: string; requestText?: string;
+  description: string; status: string; agentId?: string; actor?: string; requestText?: string; matrixId?: string;
   occurredAt?: string | number; timeLabel?: string;
 } & Origin;
 
@@ -83,7 +83,8 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
       state: incoming ? "incoming" : "outgoing", status: incoming ? "待你决定" : "等待对方接受",
       title: category === "people" ? incoming ? `${room.title} 申请加你为好友` : `你向 ${room.title} 发送的好友申请` : `加入「${room.title}」`,
       actor: category === "people" ? matrixRoomName(room) : room.inviterMxid,
-      description: category === "people" ? "Matrix 私聊" : "Matrix 群聊", requestText: room.invitationNote });
+      description: category === "people" ? "Matrix 私聊" : "Matrix 群聊", requestText: room.invitationNote,
+      matrixId: room.inviterMxid || room.peerMxid });
   }
   const rooms = new Map(matrix.rooms.map(room => [room.id, room]));
   for (const request of agentApprovals) {
@@ -102,7 +103,7 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
     const occurredAt = request.kind === "call" ? decision?.decidedAt ?? request.request.receivedAt : outgoing ? request.call.sentAt ?? undefined : undefined;
     const requestText = request.kind === "call" ? request.request.purpose : outgoing ? request.call.purpose : undefined;
     result.push({ id: `matrix-agent:${account}:${request.kind}:${id}`, account, source: "federated", request,
-      category: "agents", state, status, title, actor, description: conversation, requestText, occurredAt,
+      category: "agents", state, status, title, actor, description: conversation, requestText, occurredAt, matrixId: request.requesterMxid,
       timeLabel: decision ? "处理时间" : outgoing ? "发送时间" : "申请时间", agentId });
   }
   return result;
@@ -120,8 +121,8 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
     setError("");
     try {
       const message = await work();
-      await refresh();
       onResolved(message);
+      await refresh();
     }
     catch (failure) {
       setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "暂时无法处理，请重试");
@@ -160,8 +161,10 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
     <div className="im-approval-source">
       <div className="im-approval-sender"><div><span className="im-muted">{entry.label ?? categories[entry.category]} · {entry.status}</span><h2>{entry.title}</h2>
         <p>{[entry.actor, entry.description].filter(Boolean).join(" · ")}</p>
-        {entry.source === "federated" && entry.actor !== entry.request.requesterMxid &&
-          <details className="im-approval-technical"><summary>Matrix 账号</summary><code>{entry.request.requesterMxid}</code></details>}
+        {entry.matrixId && entry.actor !== entry.matrixId &&
+          <details className="im-approval-technical" data-testid="im-approval-matrix-id">
+            <summary data-testid="im-approval-matrix-id-toggle">Matrix 账号</summary><code>{entry.matrixId}</code>
+          </details>}
       </div></div>
     </div>
     <div className="friends-panel im-relationship-controls">
@@ -177,7 +180,9 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
         ? <MatrixInvitationCard showIdentity={false} room={entry.room} contacts={contacts} pending={pending} respond={respond} />
         : <button type="button" className="friends-button" disabled={pending} data-testid="im-approval-withdraw"
           onClick={() => respond({ action: "leave", roomId: entry.room.id, approvalMembership: "join" })}>撤回申请</button>)}
-      {entry.source === "proposal" && <ProposalCard key={entry.proposal.version} proposal={entry.proposal} contacts={contacts} refresh={refresh} onError={setError} onResolved={onResolved} />}
+      {entry.source === "proposal" && (entry.proposal.contentRestricted
+        ? <p className="friends-muted">{entry.proposal.goal}</p>
+        : <ProposalCard key={entry.proposal.version} proposal={entry.proposal} contacts={contacts} refresh={refresh} onError={setError} onResolved={onResolved} />)}
       {entry.source === "permission" && <>
         <button type="button" className="friends-button primary" data-testid="artifact-permission-review" onClick={() => setPermissionOpen(true)}>{entry.state === "history" ? "查看权限记录" : "查看并审核权限"}</button>
         {permissionOpen && <OwnerPermissionReview requestId={entry.requestId} contacts={contacts} onClose={() => setPermissionOpen(false)} onChanged={refresh} onResolved={onResolved} />}

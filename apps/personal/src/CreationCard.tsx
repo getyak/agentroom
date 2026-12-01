@@ -13,8 +13,12 @@ export function ProposalCard({ proposal, contacts, refresh, onError, onResolved 
   const name = (id: string) => proposal.participants.find(p => p.contactId === id)?.contactSnapshot.name || contacts.find(c => c.id === id)?.name || id;
   const act = async (choice: string) => {
     setBusy(true);
-    try { await api(`/creation-proposals/${proposal.id}/decision`, { choice, version: proposal.version, clientId: key() }); await refresh(); onResolved?.(choice === 'approve' ? '已同意共创方案' : '已拒绝共创方案'); }
-    catch (error) { onError((error as Error).message); await refresh(); } finally { setBusy(false); }
+    try { await api(`/creation-proposals/${proposal.id}/decision`, { choice, version: proposal.version, clientId: key() }); }
+    catch (error) { onError((error as Error).message); setBusy(false); await refresh().catch(() => {}); return; }
+    onResolved?.(choice === 'approve' ? '已同意共创方案' : '已拒绝共创方案');
+    try { await refresh(); }
+    catch (error) { onError(`决定已保存，刷新失败。 ${(error as Error).message}`); }
+    finally { setBusy(false); }
   };
   return <article className="creation-card" data-testid="creation-card" data-proposal-id={proposal.id}>
     <header><span className="creation-symbol"><FileText size={21} /></span><div><small>一起做一件作品 · {creationLabel(proposal.state)}</small><h3>{proposal.title}</h3></div></header>

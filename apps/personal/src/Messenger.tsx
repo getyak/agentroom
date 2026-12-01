@@ -594,10 +594,12 @@ function Messenger() {
       : decision.kind !== "provider_approval" && choice === "approve_conversation" ? { choice: "approve", grantDuration: "conversation_exact" } : { choice };
     try {
       await api(`/decisions/${decision.id}`, { ...command, version: decision.version, clientId });
-      await refresh();
-      onResolved?.(choice === "revoke" ? "已撤销复用授权" : choice === "reject" ? "已拒绝操作" : "已记录决定");
     }
-    catch (e) { setError(errorText(e)); refreshSafely(); } finally { setBusy(""); }
+    catch (e) { setError(errorText(e)); refreshSafely(); setBusy(""); return; }
+    onResolved?.(choice === "revoke" ? "已撤销复用授权" : choice === "reject" ? "已拒绝操作" : "已记录决定");
+    try { await refresh(); }
+    catch (e) { setError(`决定已保存，刷新失败。 ${errorText(e)}`); refreshSafely(); }
+    finally { setBusy(""); }
   };
   const originalAction = (decision: Thread["decisions"][number]) => {
     const instanceId = decision.providerConnectionId ? serviceOpeners[decision.providerConnectionId] : undefined;
@@ -803,6 +805,9 @@ function Messenger() {
   const friendInvitationCount = (matrix.snapshot?.rooms.filter(isMatrixInvitation).length ?? 0) +
     (friendsState?.relationships.filter(item => item.state === "pending" && item.direction === "incoming").length ?? 0);
   const scopedInbox = approvalAgentId ? inbox.filter(item => item.agentId === approvalAgentId) : inbox;
+  const approvalView = JSON.stringify([screen, friendsState?.profile?.code, matrix.snapshot?.account?.mxid]);
+  const currentApprovalView = useRef(approvalView);
+  currentApprovalView.current = approvalView;
   const scopedPending = approvalAgentId ? actionableApprovals.filter(item => item.agentId === approvalAgentId).length : pendingCount;
   const shownApprovals = filterApprovalInbox(scopedInbox, approvalMode, filter, search);
   const receiptItem = approvalNotice && scopedInbox.find(item => item.key === approvalNotice.key);
@@ -813,8 +818,9 @@ function Messenger() {
   const selectedApproval = selectedInboxItem?.kind === "operation" ? selectedInboxItem.item : undefined;
   const selectedApprovalContact = selectedInboxItem?.kind === "operation" ? selectedInboxItem.contact : undefined;
   const shownApprovalEpoch = approvalEpoch.current;
+  const approvalViewStillCurrent = () => mounted.current && shownApprovalEpoch === approvalEpoch.current && currentApprovalView.current === approvalView;
   const onApprovalResolved = (message: string) => {
-    if (!selectedInboxItem || shownApprovalEpoch !== approvalEpoch.current) return;
+    if (!selectedInboxItem || !approvalViewStillCurrent()) return;
     setApprovalKey(selectedInboxItem.key);
     setApprovalNotice({ message, key: selectedInboxItem.key });
   };
@@ -995,7 +1001,7 @@ function Messenger() {
             onClick={() => openMatrixRoom(selectedRelationshipRoomId)}>回到原聊天<ChevronRight size={16} /></button>}
         </header>
         <RelationshipApprovalDetail key={selectedRelationship.id} entry={selectedRelationship} contacts={contacts} matrix={matrix.act}
-          refresh={refreshRelationshipApprovals} openMatrixRoom={openMatrixRoom} onResolved={onApprovalResolved} />
+          refresh={refreshRelationshipApprovals} openMatrixRoom={id => { if (approvalViewStillCurrent()) openMatrixRoom(id); }} onResolved={onApprovalResolved} />
       </> : screen === "approvals" && selectedApproval ? <>
         <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<div className="im-header-copy"><strong>{selectedInboxItem?.actor}</strong><small>{selectedApproval.source?.label || "来源待核对"} · {selectedApproval.threadTitle}</small></div><button className="im-text-button" data-testid="im-approval-open-chat" onClick={() => openApprovalChat(selectedApproval)}>回到原聊天<ChevronRight size={16} /></button></header>
         <div className="im-approval-content"><ApprovalSource approval={selectedApproval} contact={selectedApprovalContact} canOpenContact={contacts.some(contact => contact.id === selectedApprovalContact?.id)} onContact={() => { setContactId(selectedApprovalContact!.id); setScreen("contacts"); setSearch(""); setFilter("all"); setMobileDetail(true); }} onChat={() => openApprovalChat(selectedApproval)} /><DecisionView onOpenChat={openThread} decision={selectedApproval} onOpenOriginal={originalAction(selectedApproval)} busy={busy === selectedApproval.id} onDecide={choice => void decide(selectedApproval, choice, onApprovalResolved)} /><p className="im-approval-note">{selectedApproval.source?.matrix ? "操作状态和结果仅在本机审批中可见。" : "决定和回传状态会同步到原聊天，操作结果另行记录。"}</p></div>

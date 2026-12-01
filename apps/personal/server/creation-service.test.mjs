@@ -134,6 +134,14 @@ test('removing a participant revokes late tools and quarantines its pending cont
   f.service.reconcileMembership(f.group.id);
   assert.throws(() => f.call(ctx, 'artifact_submit', { summary: 'late' }), errorCode('grant_revoked'));
   assert.equal(f.store.list('artifact_contribution').find(c => c.contactId === 'agent_pi').state, 'quarantined');
+  const observer = f.messenger.saveContact({ kind: 'human', name: 'New observer', handle: 'new-observer' });
+  const reduced = f.store.require('thread', f.group.id);
+  f.messenger.updateChat(reduced.id, { version: reduced.version, memberIds: ['agent_codex', observer.id] });
+  const [record] = f.service.approvalInbox()[0].proposals;
+  assert.deepEqual([record.id, record.state, record.contentRestricted], [proposal.id, 'approved', true]);
+  assert.notEqual(record.title, proposal.title);
+  assert.deepEqual(record.contributors, []);
+  assert.deepEqual(record.sourceNames, []);
 });
 
 test('delegation queues immediately and a yielded parent resumes after its child without taking two slots', t => {

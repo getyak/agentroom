@@ -32,7 +32,7 @@
 .im-approval-entry { align-items: flex-start; }
 .im-approval-entry .im-row-copy { gap: 3px; }
 .im-approval-entry-primary { display: flex; align-items: baseline; gap: 6px; }
-.im-approval-entry-primary strong {
+.im-approval-entry .im-approval-entry-primary strong {
   flex: 1;
   min-width: 0;
   display: -webkit-box;

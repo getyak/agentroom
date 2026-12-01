@@ -449,11 +449,14 @@ export class CreationService {
       return { thread, row: groups.get(threadId) };
     };
     for (const proposal of this.store.list('creation_proposal')) {
-      if (!['ready', 'needs_input', 'approved', 'rejected'].includes(proposal.state)) continue;
+      const resolved = ['approved', 'rejected'].includes(proposal.state);
+      if (!resolved && !['ready', 'needs_input'].includes(proposal.state)) continue;
       const listing = group(proposal.threadId);
       if (!listing) continue;
       const card = this.#proposalCard(listing.thread, proposal);
-      if (card.state !== 'restricted') listing.row.proposals.push({ ...card, createdAt: proposal.createdAt, decidedAt: proposal.decidedAt });
+      if (card.state !== 'restricted' || resolved) listing.row.proposals.push({ ...card,
+        state: proposal.state, createdAt: proposal.createdAt, decidedAt: proposal.decidedAt,
+        ...(card.state === 'restricted' && { contentRestricted: true }) });
     }
     for (const { id, threadId, state, requestedBy, createdAt, decidedAt, revokedAt } of this.store.list('capability_request')) {
       if (['pending', 'approved', 'rejected', 'revoked'].includes(state)) {
