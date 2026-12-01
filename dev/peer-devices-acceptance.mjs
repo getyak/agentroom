@@ -56,7 +56,7 @@ try {
   await target.getByTestId('personal-modal-close').click(); await target.getByTestId('im-nav-contacts').click();
   const imported = (await api(peer, '/contacts')).contacts.find(person => person.binding?.type === 'connection');
   const row = target.getByTestId(`im-contact-${imported.id}`);
-  await expect(row).toContainText('研究伙伴'); await expect(row).toContainText('工作室 Mac mini');
+  await expect(row).toContainText('研究伙伴'); await expect(row).toHaveAttribute('title', /工作室 Mac mini/);
   await expect(row.getByTestId('im-avatar')).toHaveAttribute('data-avatar-source', 'bottts');
   const sourceAvatar = await row.getByTestId('im-avatar-image').getAttribute('src');
   expect(imported.avatar).toEqual(contact.avatar);
