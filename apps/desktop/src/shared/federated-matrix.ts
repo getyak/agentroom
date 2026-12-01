@@ -337,15 +337,17 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), text, transactionId, ...(raw.includeHistory && { includeHistory: true }) };
     }
     case "send": {
-      checkKeys("roomId", "text", "transactionId");
+      checkKeys("roomId", "text", "transactionId", "replyTo");
       const transactionId = field(raw.transactionId, "发送标识", 128);
       if (!/^[A-Za-z0-9_-]+$/.test(transactionId)) throw new Error("无效的发送标识");
-      return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId };
+      const replyTo = raw.replyTo === undefined ? undefined : field(raw.replyTo, "原消息标识", 255, false);
+      if (replyTo !== undefined && !isMatrixMessageId(replyTo)) throw new Error("无效的 Matrix 消息标识");
+      return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId, ...(replyTo ? { replyTo } : {}) };
     }
     case "react": {
       checkKeys("roomId", "eventId", "emoji");
       const eventId = field(raw.eventId, "消息标识", 255, false);
-      if (!/^\$[^\s/?#\p{C}]+$/u.test(eventId) && !/^\$[A-Za-z0-9+/]{43}$/.test(eventId)) throw new Error("无效的 Matrix 消息标识");
+      if (!isMatrixMessageId(eventId)) throw new Error("无效的 Matrix 消息标识");
       const emoji = raw.emoji === null ? null : matrixReactionEmoji(raw.emoji);
       if (emoji === undefined) throw new Error("请选择支持的回应表情");
       return { action, roomId: readRoomId(raw.roomId), eventId, emoji };
@@ -415,4 +417,10 @@ export function organizeMatrixContactRooms(rooms: MatrixRoomSummary[]): MatrixRo
     const main = room.kind === "contact" && room.peerMxid ? primary.get(room.peerMxid) : undefined;
     return main && main !== room.id ? { ...room, primaryContactRoomId: main } : room;
   });
+}
+
+
+export function isMatrixMessageId(value: unknown): value is string {
+  return typeof value === "string" && value.length <= 255 &&
+    (/^\$[^\s/?#\p{C}]+$/u.test(value) || /^\$[A-Za-z0-9+/]{43}$/.test(value));
 }

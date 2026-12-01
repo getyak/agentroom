@@ -1,0 +1,33 @@
+.composer-emoji { position: relative; flex: none; }
+.composer-emoji-trigger { display: grid; place-items: center; min-width: 36px; min-height: 36px; }
+.composer-emoji-popover {
+  position: absolute;
+  z-index: 7;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 9px);
+  width: max-content;
+  padding: 6px;
+  border: 1px solid var(--im-line);
+  border-radius: 12px;
+  background: var(--im-paper, Canvas);
+  color: var(--im-ink, CanvasText);
+  box-shadow: 0 8px 22px #0002;
+}
+.composer-emoji-choices { display: grid; grid-template-columns: repeat(6, 30px); }
+.composer-emoji-choices button {
+  display: grid;
+  place-items: center;
+  min-height: 34px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 18px;
+  cursor: pointer;
+}
+.composer-emoji-choices button:hover { background: var(--im-hover, #8882); }
+.composer-emoji-choices button:focus-visible { outline: 2px solid currentColor; outline-offset: -2px; }
+.composer-emoji-popover small { display: block; padding: 4px 6px; }
+@media (pointer: coarse) {
+  .composer-emoji-choices { grid-template-columns: repeat(5, 40px); }
+  .composer-emoji-choices button { min-height: 40px; }
+}

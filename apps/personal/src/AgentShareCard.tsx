@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
@@ -61,6 +62,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const [view, setView] = useState<CardConversation | null>(null);
   const [nickname, setNickname] = useState("");
   const [draft, setDraft] = useState("");
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const [problem, setProblem] = useState("");
   const [syncProblem, setSyncProblem] = useState("");
   const [unavailable, setUnavailable] = useState(false);
@@ -322,13 +324,9 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       </div>}
       {!locked && <form className="im-composer-area" onSubmit={send}>
         <div className="im-composer">
-          <textarea aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={1} maxLength={4000}
-            value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
-                event.preventDefault();
-                event.currentTarget.form?.requestSubmit();
-              }
-            }} />
+          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={1} maxLength={4000}
+            value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={view.busy} />
           <ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />
         </div>
       </form>}

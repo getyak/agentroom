@@ -11,7 +11,9 @@ const text = "An encrypted message";
 function encryptedEvent(id: string, sender = own, extra: Record<string, unknown> = {}) {
   const message = new MatrixEvent({ event_id: id, sender, room_id: roomId, type: EventType.RoomMessage,
     content: { msgtype: MsgType.Text, body: text, ...extra }, unsigned: { transaction_id: transactionId }, origin_server_ts: 42 });
-  message.makeEncrypted(EventType.RoomMessageEncrypted, { ciphertext: "fixture" }, "sender-key", "signing-key");
+  message.makeEncrypted(EventType.RoomMessageEncrypted, {
+    ciphertext: "fixture", ...(extra["m.relates_to"] ? { "m.relates_to": extra["m.relates_to"] } : {}),
+  }, "sender-key", "signing-key");
   return message;
 }
 
@@ -234,4 +236,76 @@ test("the Agent send checks the same targets that the Matrix SDK reads for encry
   const validate = async (members: readonly { userId: string }[]) => members.length === 2 && members.some(member => member.userId === peer);
   await assert.rejects(sendScopedMatrixText(client, room, text, transactionId, validate), /加密收件人已变化/);
   assert.equal(room.getEncryptionTargetMembers, original);
+});
+
+test("an encrypted reply preserves its original target when message texts coincide", () => {
+  const first = encryptedEvent("$first", own);
+  const second = encryptedEvent("$second", peer);
+  const reply = encryptedEvent("$reply", own, {
+    "m.relates_to": { "m.in_reply_to": { event_id: "$first" } },
+  });
+  reply.getWireContent()["m.relates_to"] = { "m.in_reply_to": { event_id: "$second" } };
+  assert.deepEqual(readEncryptedMatrixMessages([first, second, reply]).map(message => [message.id, message.replyTo]), [
+    ["$first", undefined], ["$second", undefined], ["$reply", "$second"],
+  ]);
+});
+
+test("sends a rich reply by event ID and rejects missing or changed targets", async () => {
+  const { client, room } = fixture();
+  let finish!: (response: { event_id: string }) => void;
+  const sent = new Promise<{ event_id: string }>(accept => { finish = accept; });
+  const send = vi.spyOn(client, "sendMessage").mockResolvedValue({ event_id: "$unexpected" });
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([
+    encryptedEvent("$first", peer), encryptedEvent("$second", peer),
+  ]);
+  await assert.rejects(sendMatrixText(client, room, "reply", "missing", undefined, "$missing"), /引用/);
+  send.mockReturnValue(sent);
+  const reply = sendMatrixText(client, room, "reply", transactionId, undefined, "$second");
+  assert.equal(send.mock.calls.length, 1);
+  assert.deepEqual(send.mock.calls[0], [roomId, {
+    msgtype: MsgType.Text, body: "reply", "com.agentstudio.reply_without_fallback.v1": true, "m.relates_to": { "m.in_reply_to": { event_id: "$second" } },
+  }, transactionId]);
+  await assert.rejects(sendMatrixText(client, room, "reply", transactionId, undefined, "$first"), /发送标识/);
+  finish({ event_id: "$reply" });
+  await reply;
+});
+
+test("hides legacy reply fallback independently of original-message visibility", () => {
+  const fallback = "> <@past:alpha.example> hidden from this reader\n> still hidden\n\nNew message";
+  const reply = encryptedEvent("$reply", own, {
+    body: fallback, "m.relates_to": { "m.in_reply_to": { event_id: "$missing" } },
+  });
+  const plain = encryptedEvent("$plain", own, { body: fallback });
+  assert.deepEqual(readEncryptedMatrixMessages([reply, plain]).map(item => item.text), ["New message", fallback]);
+});
+
+test("preserves a reply's authored blockquotes and distinguishes literal legacy-shaped text", () => {
+  const relation = { "m.in_reply_to": { event_id: "$original" } };
+  const blockquote = "> Author's literal first line\nSecond line";
+  const legacyShapedText = "> <@past:alpha.example> A quote the sender typed\n\nFollow-up";
+  const modern = encryptedEvent("$modern", own, { body: legacyShapedText, "m.relates_to": relation,
+    "com.agentstudio.reply_without_fallback.v1": true });
+  const plain = encryptedEvent("$blockquote", peer, { body: blockquote, "m.relates_to": relation });
+  assert.deepEqual(readEncryptedMatrixMessages([modern, plain]).map(item => item.text), [legacyShapedText, blockquote]);
+});
+
+test("revalidates a quote target before resending a failed original event", async () => {
+  const { client, room } = fixture();
+  const failed = encryptedEvent("~local", own, {
+    "m.relates_to": { "m.in_reply_to": { event_id: "$missing" } },
+  });
+  failed.setStatus(EventStatus.NOT_SENT);
+  vi.spyOn(room, "getEventForTxnId").mockReturnValue(failed);
+  const resend = vi.spyOn(client, "resendEvent").mockResolvedValue({ event_id: "$resent" });
+  await assert.rejects(sendMatrixText(client, room, text, transactionId, undefined, "$missing"), /引用/);
+  assert.equal(resend.mock.calls.length, 0);
+});
+
+test("a quoted message cannot recover an unrelated owned-Agent prompt by transaction ID", () => {
+  const { room } = fixture();
+  const confirmed = encryptedEvent("$confirmed", own, {
+    "m.relates_to": { "m.in_reply_to": { event_id: "$quoted" } },
+  });
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([confirmed]);
+  assert.equal(acknowledgedMatrixText(room, own, transactionId), undefined);
 });

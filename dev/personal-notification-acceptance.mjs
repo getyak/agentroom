@@ -75,6 +75,7 @@ try {
   await expect(enabled).toBeChecked();
   await page.getByTestId('personal-notification-test').click();
   expect((await log()).shown.filter(notice => !notice.target).length).toBe(2);
+  await page.screenshot({ path: join(output, 'notification-settings.png') });
   await page.getByTestId('personal-modal-close').click();
   check('packaged settings enable local OS delivery and submit a test notification');
 
@@ -93,6 +94,7 @@ try {
   await clickNotice(first.id, 'approval');
   await expect(page.getByTestId('personal-decision-approve')).toBeVisible();
   await expect(page.getByTestId('personal-decision')).toHaveAttribute('data-decision-id', notice.target.id);
+  await page.screenshot({ path: join(output, 'notification-opens-approval.png') });
   check('a background approval increments Dock attention and opens the exact current approval');
 
   await restart();
@@ -106,8 +108,10 @@ try {
   await clickNotice(first.id, 'approval');
   await expect(page.getByTestId('im-timeline')).toBeVisible();
   await expect(page.getByTestId('im-notification-notice')).toContainText('当前会话');
+  await page.screenshot({ path: join(output, 'notification-stale-fallback.png') });
   await clickNotice(first.id, 'result');
   await expect(page.getByTestId('im-message').filter({ hasText: 'Synthetic fixture result' })).toHaveAttribute('data-notification-focus', '');
+  await page.screenshot({ path: join(output, 'notification-focuses-reply.png') });
   check('restart preserves one approval alert, stale click resolves to the chat, and result click anchors the reply');
 
   await page.getByTestId('im-settings').click();

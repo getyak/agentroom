@@ -36,8 +36,10 @@ export function audienceForRun(thread, run) {
 }
 
 export function addReaction(message, reaction) {
-  message.reactions ||= [];
-  if (!message.reactions.some(existing => existing.contactId === reaction.contactId && existing.emoji === reaction.emoji)) message.reactions.push(reaction);
+  const reactions = message.reactions || [];
+  const same = reactions.findIndex(existing => existing.contactId === reaction.contactId && existing.emoji === reaction.emoji);
+  message.reactions = reactions.filter((existing, index) => existing.contactId !== reaction.contactId || index === same);
+  if (same === -1) message.reactions.push(reaction);
 }
 
 export function acknowledgeInput(thread, run) {

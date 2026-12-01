@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Clock3, FileText, Reply, SmilePlus } from "lucide-react";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { Avatar } from "./ContactAvatar";
@@ -21,6 +22,20 @@ function queuedRunLabel(run: Run, runs: Run[]) {
   return names.length === waitingOn.length ? `等待 ${names.join("、")} 完成` : "等待前序任务完成";
 }
 
+function groupStageLabel(run: Run, runs: readonly Run[]) {
+  if (!run.groupTask || run.groupTask.total <= 1) return;
+  const stages = new Map<number, number>();
+  for (const peer of runs) {
+    if (peer.messageId !== run.messageId || !peer.groupTask) continue;
+    const prerequisites = peer.groupTask.prerequisiteRunIds.length;
+    stages.set(prerequisites, (stages.get(prerequisites) ?? 0) + 1);
+  }
+  const depth = run.groupTask.prerequisiteRunIds.length;
+  const number = [...stages.keys()].sort((a, b) => a - b).indexOf(depth) + 1;
+  const simultaneous = (stages.get(depth) ?? 0) > 1;
+  return `第 ${number} 阶段${simultaneous ? " · 并行" : depth ? " · 接续前序结果" : ""}`;
+}
+
 function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
   return <section className="im-note-statistics" data-testid="im-note-statistics" aria-label="Tormie 笔记统计">
     <div className="im-note-statistics-count"><strong>{stats.count.toLocaleString("zh-CN")}</strong><span>条有效笔记</span></div>
@@ -34,7 +49,7 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
 
 export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, viewerId = "self", ownerControls = true, onOpenGroup }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
-  thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: () => void; onReply: (message: Message) => void;
+  thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
   onContact: (id: string) => void; onSource: (source: Attachment) => void;
   onRun: (run: Run, action: string) => void; onReaction: (message: Message, emoji: string, active: boolean) => void; onError: (error: string) => void; busy: string;
   onDecide?: (decision: Decision, choice: string) => void;
@@ -42,6 +57,34 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
   originalAction?: (decision: Decision) => (() => void) | undefined;
 }) {
   const allRows = conversationRows(thread).filter(row => !(thread.kind === "group" && row.type === "reply" && !row.run.groupTask && !row.messages.length && !row.run.progress?.text && !row.run.remoteReconnecting && pendingStatuses.includes(row.run.status))), rows = allRows.slice(-limit * 2);
+  const pendingJump = useRef<{ id: string; threadId: string; timeline: HTMLElement } | null>(null);
+  const locate = (timeline: HTMLElement, id: string) => {
+    const node = timeline.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(id)}"]`);
+    if (!node) return false;
+    node.dataset.replyFocus = "";
+    node.addEventListener("blur", () => delete node.dataset.replyFocus, { once: true });
+    node.focus({ preventScroll: true });
+    node.scrollIntoView({ block: "center" });
+    return true;
+  };
+  useLayoutEffect(() => {
+    const jump = pendingJump.current;
+    if (!jump) return;
+    pendingJump.current = null;
+    if (jump.threadId === thread.id && !locate(jump.timeline, jump.id)) onError("无法定位这条原消息。");
+  }, [limit, onError, thread.id]);
+
+  function jumpTo(timeline: HTMLElement | null, id: string) {
+    if (!timeline || locate(timeline, id)) return;
+    const index = allRows.findIndex(row => row.type === "message" ? row.message.id === id : row.messages.some(message => message.id === id));
+    if (index === -1) { onError("无法定位这条原消息。"); return; }
+    pendingJump.current = { id, threadId: thread.id, timeline };
+    onMore(Math.ceil((allRows.length - index) / 2));
+  }
+
+  const knownAgentIds = new Set(contacts.filter(contact => contact.kind === "agent").map(contact => contact.id));
+  const groupHasAgents = thread.kind === "group" && thread.memberIds?.some(id => knownAgentIds.has(id));
+  const dispatchedMessageIds = new Set(thread.runs.map(run => run.messageId));
   const recovery = (run: Run) => run.mode === "connection" && !run.externalTaskId && contacts.some(contact => contact.binding?.type === "connection" && contact.binding.connectionId === run.connectionId && contact.availability !== "ready")
     ? { action: "connection", label: "检查连接" } : runRecovery(run);
   const originalAvatar = (run: Run | undefined) => {
@@ -61,7 +104,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
       : run.status === "verifying" ? "正在保存回复"
       : running ? run.progress?.phase === "thinking" ? "正在思考" : run.progress?.text || run.progress?.phase === "writing" ? "正在回复" : "正在准备回复"
       : run.status === "completed" ? "已完成" : runLabel(run);
-    const label = [thread.kind === "group" && (contact?.name || (run.groupTask && "助手")), run.groupTask && run.groupTask.total > 1 && `第 ${run.groupTask.step} 步`, text].filter(Boolean).join(" · ");
+    const label = [thread.kind === "group" && (contact?.name || (run.groupTask && "助手")), groupStageLabel(run, thread.runs), text].filter(Boolean).join(" · ");
     const active = pendingStatuses.includes(run.status) || run.status === "needs_input";
     const managedACP = thread.kind === "direct" && run.executionSnapshot?.runtime?.protocol === "acp" && Boolean(run.contextDispatch);
     const canStop = (run.groupTask || managedACP) && active && !run.cancelPending && !run.stopUnconfirmed;
@@ -88,11 +131,17 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const reply = message.replyTo ? thread.messages.find(item => item.id === message.replyTo) : null;
     const incoming = message.contactId ? message.contactId !== viewerId : message.role !== "user", group = thread.kind === "group";
     const incomplete = preview && !["running", "verifying"].includes(run?.status || "");
+    const noDispatch = groupHasAgents && !incoming && message.role === "user" && !dispatchedMessageIds.has(message.id);
+    const stage = group && run ? groupStageLabel(run, thread.runs) : undefined;
     return <ChatBubble incoming={incoming} label={incoming ? `${sender?.name || "助手"}的回复` : "你的消息"}
       testId={preview ? "im-streaming-message" : "im-message"} contactId={message.contactId} messageId={message.id} group={group} streaming={preview}
       avatar={incoming && group && <button className="im-message-avatar" aria-label={`查看${sender?.name || "助手"}`} title={sender?.name || "助手"} data-testid="im-message-avatar" disabled={!sender} onClick={() => sender && onContact(sender.id)}><Avatar contact={sender ? { ...sender, id: message.contactId || sender.id } : undefined} size="small" /></button>} actions={!preview && <div className="im-message-actions" data-testid="im-message-actions"><button className="im-icon" aria-label="回复这条消息" data-testid="im-reply-message" onClick={() => onReply(message)}><Reply size={15} /></button><CopyMessageButton text={message.text} onError={onError} /><details className="im-reaction-picker"><summary className="im-icon" aria-label="回应这条消息" data-testid={`im-react-${message.id}`}><SmilePlus size={15} /></summary><div aria-label="选择回应表情">{["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"].map(emoji => <button type="button" key={emoji} data-testid={`im-react-choice-${message.id}-${emoji}`} aria-label={`回应 ${emoji}`} disabled={busy === message.id} onClick={event => { event.currentTarget.closest("details")?.removeAttribute("open"); onReaction(message, emoji, !(message.reactions || []).some(reaction => reaction.contactId === viewerId && reaction.emoji === emoji)); }}>{emoji}</button>)}</div></details></div>}>
         {group && <div className="group-message-sender">{message.contactId === viewerId ? "你" : sender?.name || "朋友"}<span>{sender?.kind === "agent" || message.role === "assistant" ? "AI" : message.contactId === "self" ? "主人" : "朋友"}</span></div>}
-        {reply && <div className="im-reply-quote"><span>{reply.contactId === viewerId ? "你" : reply.contactSnapshot?.name || contacts.find(c => c.id === reply.contactId)?.name || "朋友"}</span>{reply.text.slice(0, 120)}</div>}
+        {stage && <p className="im-field-hint group-task-stage" data-testid="im-group-task-stage">{stage}</p>}
+        {message.replyTo && (reply ? <button type="button" className="im-reply-quote im-reply-jump" data-testid="im-reply-quote"
+          data-reply-to={reply.id} onClick={event => jumpTo(event.currentTarget.closest<HTMLElement>(".im-timeline"), reply.id)}>
+          <span>{reply.contactId === viewerId ? "你" : reply.contactSnapshot?.name || contacts.find(c => c.id === reply.contactId)?.name || "朋友"}</span>{reply.text.slice(0, 120)}
+        </button> : <div className="im-reply-quote" data-testid="im-reply-quote-unavailable">原消息当前不可见</div>)}
         {message.noteStatistics
           ? <NoteStatisticsCard stats={message.noteStatistics} />
           : <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />}
@@ -104,11 +153,15 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
           const names = actors.map(reaction => reaction.contactId === viewerId ? "你" : reaction.contactSnapshot?.name || contacts.find(contact => contact.id === reaction.contactId)?.name || "助手").join("、");
           return <button type="button" key={emoji} aria-pressed={mine} aria-label={`${names} 回应 ${emoji}`} title={names} data-testid={`im-reaction-${message.id}-${emoji}`} disabled={busy === message.id} onClick={() => onReaction(message, emoji, !mine)}><span>{emoji}</span>{actors.length > 1 && <small>{actors.length}</small>}</button>;
         })}</div>}
-        {(incomplete || message.deliveryState === "local_only") && <p className="im-message-notice" role="status">{incomplete ? "未完成的回复" : "仅保存在本机"}</p>}
+        {(incomplete || message.deliveryState === "local_only" || noDispatch) && <p className="im-message-notice" role="status">
+          {incomplete ? "未完成的回复" : noDispatch
+            ? message.deliveryState === "local_only" ? "已保存，未派发给 Agent" : "未派发给 Agent"
+            : "仅保存在本机"}
+        </p>}
     </ChatBubble>;
   };
   return <>
-    {allRows.length > rows.length && <button className="im-load-more" data-testid="im-load-more" onClick={onMore}>查看更早的消息</button>}
+    {allRows.length > rows.length && <button className="im-load-more" data-testid="im-load-more" onClick={() => onMore()}>查看更早的消息</button>}
     {rows.map((row, i) => {
       const at = row.type === "message" ? row.message.createdAt : row.run.createdAt;
       const previous = rows[i - 1]; const previousAt = previous?.type === "message" ? previous.message.createdAt : previous?.run.createdAt;

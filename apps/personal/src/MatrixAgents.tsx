@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, LockKeyhole } from "lucide-react";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { Avatar } from "./ContactAvatar";
 import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
 import { Modal } from "./ConversationPanels";
+import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
@@ -145,7 +147,7 @@ export function MatrixApprovalCard({ request, agentName, pending, decide, showId
   const choices = request.workspaceChoices ?? [];
   const olderSelectedFiles = selectedFiles.filter(selected => !choices.some(file => file.path === selected.path && file.revision === selected.revision));
   return <article className="friends-card contact-agent-approval" data-testid="matrix-agent-approval">
-    {showIdentity ? <><strong>与 {agentName} 对话</strong><small>{request.requesterMxid} 发来聊天申请</small></> : <strong>对方的第一条消息</strong>}
+    {showIdentity ? <><strong>与 {agentName} 对话</strong><small>{request.requesterMxid} 发来聊天申请</small></> : <strong>待审批的消息</strong>}
     <div className="contact-approval-message"><RichText text={request.purpose} /></div>
     {!showIdentity && <small>回复仅发给申请设备。</small>}
     <label className="friends-field contact-approval-duration">允许期限 <select data-testid="matrix-agent-duration" disabled={pending} value={duration} onChange={event => setDuration(event.target.value as AgentCallDuration)}>
@@ -328,20 +330,25 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
   </Modal>;
 }
 
-export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
-  target: MatrixAgentTarget; groupTitle?: string; onBack(): void; onImported(contactId: string): void;
+export function MatrixAgentChat({ target, groupTitle, owner, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
+  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; onBack(): void; onImported(contactId: string): void;
 }) {
   const { roomId, publicationId, targetKey, groupRoomId } = target;
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true, targetKey, groupRoomId);
   const [purpose, setPurpose] = useState("");
+  const [profileAnchor, setProfileAnchor] = useState<HTMLButtonElement | null>(null);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const nearBottom = useRef(true);
   const attempt = useRef<Draft | undefined>(undefined);
   const timeline = useRef<HTMLDivElement>(null);
   const card = view?.cards.find(item => item.targetKey === targetKey);
   const avatar = card?.avatar ?? (view?.ready ? null : target.avatar);
-  const portrait = <Avatar contact={{ id: targetKey, kind: "agent", name: card?.name ?? target.name, color: avatar?.palette ?? "teal", avatar }} size="small" />;
+  const contact = { id: targetKey, kind: "agent" as const, name: card?.name ?? target.name, color: avatar?.palette ?? "teal", avatar };
+  const portrait = <Avatar contact={contact} size="small" />;
+  const ownerLabel = owner ? `${owner.name} 的 Agent` : "好友的 Agent";
+  const identityShared = !groupRoomId && Boolean(card?.identityFiles?.length || view?.identityOutbox.length);
   const calls = view?.outgoing.filter(call => call.targetKey === targetKey) ?? [];
   const last = calls.at(-1);
   const waiting = !groupRoomId && last && (last.state === "pending" || (last.state === null && !!last.sentAt));
@@ -365,10 +372,34 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label={groupRoomId ? "返回群聊" : "返回好友会话"} data-testid="matrix-agent-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
-      {!groupRoomId && (card?.identityFiles?.length || view?.identityOutbox.length) ? <button className="im-icon" type="button" aria-label={`查看 ${card?.name ?? target.name} 的身份`} data-testid="matrix-agent-identity-open"
-        onClick={() => setIdentityOpen(true)}>{portrait}</button> : portrait}
-      <span className="im-header-copy"><strong>{card?.name ?? target.name}</strong><small>{groupRoomId ? `${groupTitle ?? "群 Agent"} · 私密调用` : card ? "好友的 Agent" : "Agent 状态待确认"}</small></span>
+      <ConversationIdentity name={contact.name} portrait={portrait} testId="matrix-agent-profile-open"
+        status={groupRoomId ? `${groupTitle ?? "群 Agent"} · 私密调用` : ownerLabel}
+        className="matrix-contact-trigger" onOpen={setProfileAnchor} />
     </header>
+    {profileAnchor && <Modal title="Agent 资料" className="im-dialog matrix-contact-popover" anchor={profileAnchor} onClose={() => setProfileAnchor(null)}>
+      <div className="matrix-contact-card" data-testid="matrix-agent-profile">
+        <div className="matrix-profile-hero">
+          <ContactSummary contact={contact}>
+            <p dir="auto" data-testid="matrix-agent-profile-owner">{ownerLabel}</p>
+            {owner && <p className="matrix-agent-owner-id" dir="ltr" data-testid="matrix-agent-profile-owner-id">{owner.mxid}</p>}
+          </ContactSummary>
+          <button className="im-primary" type="button" data-testid="matrix-agent-profile-back" onClick={() => {
+            setProfileAnchor(null);
+            requestAnimationFrame(() => composerInput.current?.focus({ preventScroll: true }));
+          }}>返回对话</button>
+        </div>
+        <div className="matrix-agent-profile-access">
+          <strong>{card?.availability === "ready" ? card.capability === "read-only" ? "只读协作" : groupRoomId ? "可在群中调用" : "可申请对话" :
+            view?.ready ? "当前不可用" : "正在核对可用状态"}</strong>
+          {card?.availability === "ready" && !groupRoomId && <p>是否授权由主人决定，发出的问题可能需要再次审批。</p>}
+          {card && card.skills.length > 0 && <ul className="friends-directory-skills" aria-label="已公开技能">
+            {card.skills.map(skill => <li key={skill}>{skill}</li>)}
+          </ul>}
+          {identityShared && <button className="im-text-button" type="button" data-testid="matrix-agent-identity-open"
+            onClick={() => { setProfileAnchor(null); setIdentityOpen(true); }}>查看已分享的身份文件</button>}
+        </div>
+      </div>
+    </Modal>}
     {identityOpen && <IdentityEditor roomId={roomId} card={card} outbox={view?.identityOutbox ?? []} perform={perform} pending={pending} error={error}
       templateRuntimes={view?.templateRuntimes} act={act} onImported={onImported} onClose={() => setIdentityOpen(false)} />}
     <div className="im-timeline matrix-agent-timeline" ref={timeline} data-testid="matrix-agent-chat" aria-live="polite"
@@ -382,12 +413,15 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
         <ChatBubble incoming={false} label="你的消息" testId="im-message" messageId={call.id}>
           <RichText text={call.purpose} />
         </ChatBubble>
-        {call.state !== "succeeded" && <p className="matrix-agent-delivery" role="status">
-          {call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state === "pending" ? "等待对方审批" :
+        {call.state !== "succeeded" && <p className="matrix-agent-delivery" data-approval-state={call.state ?? undefined} role="status">
+          {call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state === "pending" ? "等待对方审批" : call.state === "denied" ? "对方已拒绝，Agent 未执行" :
             call.state ? statusLabels[call.state] : call.sentAt ? "已发出，等待对方设备接收" : "发送待确认"}
         </p>}
         {call.result && <ChatBubble incoming label={`${call.agentName} 的回复`} testId="im-message" messageId={`${call.id}-reply`} contactId={targetKey}
+          avatar={<button type="button" className="matrix-message-contact" data-testid="matrix-agent-message-profile"
+            aria-label={`查看 ${call.agentName} 的资料`} aria-haspopup="dialog" onClick={event => setProfileAnchor(event.currentTarget)}>{portrait}</button>}
           actions={<div className="im-message-actions"><CopyMessageButton text={call.result} onError={setCopyError} onCopied={() => setCopyError("")} /></div>}>
+          <strong className="matrix-agent-result-author" data-testid="matrix-agent-result-author">{call.agentName}</strong>
           <div data-testid="matrix-agent-result-text"><RichText text={call.result} /></div>
         </ChatBubble>}
         {view?.ready && call.canRetry !== false && (!call.state || retryableCallStates.includes(call.state)) && Date.now() - call.createdAt <= 86_400_000 &&
@@ -400,13 +434,10 @@ export function MatrixAgentChat({ target, groupTitle, act, bridge, onBack, onImp
       {(error || copyError) && <p className="im-error" role="alert">{error || copyError}</p>}
       {card?.availability === "ready" ? <>
         <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
-          <textarea aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? "写下第一个问题…" : "发送消息…"}
+          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? calls.length ? "写下要再次申请的问题…" : "写下第一个问题…" : "发送消息…"}
             data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={1} disabled={Boolean(waiting)}
-            onChange={event => setPurpose(event.target.value)} onKeyDown={event => {
-              if (event.key !== "Enter" || event.shiftKey || event.metaKey || event.altKey || event.ctrlKey ||
-                event.nativeEvent.isComposing || event.keyCode === 229) return;
-              event.preventDefault(); void send();
-            }} />
+            onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />
           <ChatSendButton testId="matrix-agent-call-submit" label={application ? "发送对话申请" : "发送消息"} disabled={!canSend} sending={pending} />
         </form>
       </> : <p className="im-composer-hint">{view?.ready ? "这个 Agent 当前不可用。" : "正在同步好友设备与 Agent 权限…"}</p>}

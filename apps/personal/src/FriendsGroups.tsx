@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, SmilePlus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendShareUrl } from "./friend-share-links";
 
@@ -133,6 +134,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const epoch = useRef(0);
   const pending = useRef<{ text: string; target: string; clientId: string }>(null);
   const timeline = useRef<HTMLDivElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
   const available = sourceAgents.filter(contact => !bindings.some(binding => binding.contactId === contact.id));
   const selectedAgent = available.find(contact => contact.id === local);
@@ -269,7 +271,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           <option value="">全体群友</option>{targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
           {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
         </select></label>
-        <div className="friends-row"><textarea aria-label="发送好友群消息" data-testid="friends-group-input" value={draft} maxLength={4000} rows={2} onChange={e => setDraft(e.target.value)} />
+        <div className="friends-row"><textarea ref={composerInput} aria-label="发送好友群消息" onKeyDown={submitComposerOnEnter} data-testid="friends-group-input" value={draft} maxLength={4000} rows={2} onChange={e => setDraft(e.target.value)} />
+          <ComposerEmojiButton input={composerInput} onChange={setDraft} />
           <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || targetUnavailable || !draft.trim()}><Send size={16} />发送</button></div>
       </form>
     </>}

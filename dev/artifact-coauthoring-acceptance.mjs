@@ -81,6 +81,13 @@ try {
   else {
     const discovered = (await request('/contacts')).contacts;
     for (const id of ['agent_codex', 'agent_pi']) { const contact = discovered.find(c => c.id === id); if (contact?.availability !== 'ready') throw new Error(`${id}: ${contact?.availability || 'not discovered'}`); }
+    const codexModel = real && process.env.AGENTROOM_EVAL_CODEX_MODEL;
+    if (codexModel && !resume) {
+      const codex = discovered.find(contact => contact.id === 'agent_codex');
+      await request('/contacts/agent_codex', { version: codex.version, clientId: crypto.randomUUID(),
+        configuration: { modelMode: 'fixed', provider: 'openai', model: codexModel, thinking: 'low' } });
+    }
+
     if (!real) {
       const rejected = await request('/chats', { kind: 'group', title: '拒绝不会执行', memberIds: ['agent_codex', 'agent_pi'], clientId: crypto.randomUUID() });
       await page.goto(`${page.url().split(/[?#]/)[0]}?thread=${rejected.id}`);

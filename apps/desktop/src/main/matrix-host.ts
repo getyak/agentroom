@@ -868,9 +868,14 @@ export class MatrixHost {
 
   request(input: unknown, parent?: BrowserWindow, isTrustedParent?: () => boolean): Promise<MatrixSnapshot> {
     let expectedAccount: string | undefined;
-    if (input && typeof input === "object" && !Array.isArray(input) && "expectedAccount" in input) {
-      const { expectedAccount: account, ...command } = input;
-      expectedAccount = readMxid(account);
+    let expectedDeviceId: string | undefined;
+    if (input && typeof input === "object" && !Array.isArray(input) && ("expectedAccount" in input || "expectedDeviceId" in input)) {
+      const { expectedAccount: account, expectedDeviceId: device, ...command } = input as Record<string, unknown>;
+      if (account !== undefined) expectedAccount = readMxid(account);
+      if (device !== undefined) {
+        if (!expectedAccount || typeof device !== "string" || !device.trim() || device.length > 255) throw new Error("无效的 Matrix 发送设备");
+        expectedDeviceId = device;
+      }
       input = command;
     }
     const command = readMatrixCommand(input);
@@ -892,6 +897,7 @@ export class MatrixHost {
         if (!this.online || epoch !== this.managedEpoch) throw new Error("AgentRoom 账号已变化，请重试");
       }
       await this.ensure(saved);
+      if (expectedDeviceId && this.agentAccount?.deviceId !== expectedDeviceId) throw new Error("请在原 Matrix 设备核对这条消息");
       const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent);
       if (!saved?.managedAccountKey) return snapshot;
       if (epoch !== this.managedEpoch || this.activeManagedKey !== saved.managedAccountKey) throw new Error("AgentRoom 账号已变化，请重试");

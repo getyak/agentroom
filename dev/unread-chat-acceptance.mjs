@@ -58,7 +58,13 @@ try {
  await page.getByTestId('im-filter-toggle').click(); await page.getByTestId('im-filter-all').click();
  await page.getByTestId('im-timeline').evaluate(node => { node.scrollTop = 0; node.dispatchEvent(new Event('scroll')); }); append('thr_history'); await refresh();
  await expect(page.getByTestId('im-unread-thr_history')).toHaveText('1'); expect(await readCount('thr_history')).toBe(1); await page.screenshot({ path: join(output, '02-reading-history.png') });
- await page.getByTestId('im-timeline').evaluate(node => { node.scrollTop = node.scrollHeight; node.dispatchEvent(new Event('scroll')); }); await expect.poll(() => readCount('thr_history')).toBe(0); pass('history scrolling preserves unread until returning to latest');
+ await page.getByTestId('im-new-results').click();
+ await expect(page.getByTestId('im-notification-notice')).toContainText('已定位到这条回复');
+ await expect(page.getByTestId('im-message').filter({ hasText: '这是刚收到的新回复。' }).last()).toHaveAttribute('data-notification-focus', '');
+ await expect.poll(() => readCount('thr_history')).toBe(0);
+ await expect(page.getByTestId('im-unread-thr_history')).toHaveCount(0);
+ await page.screenshot({ path: join(output, '03-new-message-read.png') });
+ pass('history scrolling preserves unread until the reader jumps to the anchored latest reply');
  await page.getByTestId('im-nav-contacts').click(); append('thr_history'); await refresh(); await expect(page.getByTestId('im-unread-total')).toHaveAttribute('aria-label', '107 条未读消息'); expect(await readCount('thr_history')).toBe(1); pass('other screens preserve unread');
  await page.getByTestId('im-nav-chats').click(); await expect.poll(() => readCount('thr_history')).toBe(0);
  await page.getByTestId('im-settings').click(); append('thr_history'); await page.evaluate(() => window.dispatchEvent(new Event('online'))); await expect(page.getByTestId('im-unread-thr_history')).toHaveText('1'); expect(await readCount('thr_history')).toBe(1);
