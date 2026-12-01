@@ -132,6 +132,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Relationship approval rows / detail | `im-approval-relationship-people`, `im-approval-relationship-groups`, `im-approval-relationship-agents`, `im-approval-relationship-detail` |
 | Relationship actions / failure | `im-approval-accept`, `im-approval-decline`, `im-approval-withdraw`, `im-approval-error`, `im-approval-agent-identity`, `im-approval-agent-outgoing` |
 | Approval filters | `im-filter-people`, `im-filter-groups`, `im-filter-agents`, `im-filter-operations`, `im-filter-outgoing`, `im-filter-history` |
+| Resolved incoming Matrix Agent call | `matrix-agent-approval-history` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
 | Matrix requester on a local tool decision | `im-approval-matrix-requester` |
@@ -143,6 +144,8 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Focus reading / reveal list | `im-focus-toggle` (`aria-expanded`, `aria-controls`) |
 
 The approval page combines incoming Friends and Matrix relationship requests, group invitations, verified Matrix Agent calls and collaboration reviews, local group creation proposals and capability requests, and AgentRoom-authorized actions such as forwarding or external MCP calls. The rail counts requests awaiting this owner's decision. Filters show incoming relationships, outgoing requests still waiting for the recipient, and available resolved history. Decisions keep their existing version, account, recipient, and scope checks. An accepted Matrix friendship can show selected Agent cards after verification, and calling an Agent requires a separate use authorization. Provider choices and runtime permission cards, including Grok Bot and ACP, stay in their source conversation and do not count in the approval rail.
+
+In History, resolved incoming Matrix Agent calls show the original request, the owner's decision and processing time, and the permission duration when available. The record remains visible after the original chat closes.
 
 Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 

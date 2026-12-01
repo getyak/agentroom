@@ -117,7 +117,9 @@ try {
       onChanged: () => () => {}, onCommand: () => () => {}, onMatrixChanged: () => () => {},
       matrix: async command => {
         window.syntheticMatrixCommands.push(command);
-        if (command.action === 'agent-decide') agentApprovals = [];
+        if (command.action === 'agent-decide') agentApprovals = agentApprovals.map(entry => ({ ...entry,
+          request: { ...entry.request, state: 'succeeded' },
+          decision: { action: 'allow', duration: command.decision, decidedAt: '2026-11-30T14:00:00.000Z' } }));
         if (command.action === 'accept') rooms = rooms.map(room => room.id === command.roomId ? { ...room, membership: 'join' } : room);
         return window.syntheticMatrixStatus();
       },
@@ -168,6 +170,18 @@ try {
     action: 'agent-decide', expectedAccount: '@owner:fixture.test', roomId: '!private:fixture.test',
     requestKey: 'synthetic-agent-call', version: 3, decision: 'week', workspaceFiles: []
   });
+  await page.getByTestId('im-filter-toggle').click();
+  await page.getByTestId('im-filter-history').click();
+  const agentHistory = page.getByTestId('im-approval-relationship-agents');
+  await expect(agentHistory).toContainText('已同意');
+  await agentHistory.click();
+  await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('整理本次会议记录');
+  await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('7 天');
+  await expect(page.getByTestId('matrix-agent-allow')).toHaveCount(0);
+  await expect(page.getByTestId('matrix-agent-deny')).toHaveCount(0);
+  check('approved friend Agent requests leave pending and open read-only in History');
+  await page.getByTestId('im-filter-toggle').click();
+  await page.getByTestId('im-filter-groups').click();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId('im-back').click();
   await page.getByTestId('im-approval-relationship-groups').click();

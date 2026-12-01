@@ -45,6 +45,7 @@ export type ImportedAgent = { contactId: string; name: string };
 export type AgentCallState = "pending" | "allowed" | "running" | "succeeded" | "failed" | "unknown" | "denied" | "expired" | "revoked";
 export type AgentCallReason = "scope-changed";
 export type AgentCallDuration = "once" | "day" | "week" | "month" | "long-lived";
+export type AgentCallDecision = { action: "allow" | "deny"; decidedAt: string; duration?: AgentCallDuration };
 export type FederatedOwnerRequest = {
   id: string; version: number; state: AgentCallState; reason?: AgentCallReason; requestId: string; requesterMxid: string;
   roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; updatedAt: string; expiresAt: string;
@@ -70,7 +71,7 @@ export type FederatedWorkspaceEdit = {
 };
 export type FederatedApproval = { channelRoomId: string; groupRoomId?: string; requesterMxid: string } & (
   | { kind: "outgoing-call"; call: FederatedOutgoingCall }
-  | { kind: "call"; agentName: string; request: FederatedOwnerRequest }
+  | { kind: "call"; agentName: string; request: FederatedOwnerRequest; decision?: AgentCallDecision }
   | { kind: "identity"; agentName: string; proposal: AgentIdentityRequest }
   | { kind: "artifact"; draft: FederatedArtifactDraft; agentId?: string }
   | { kind: "workspace"; draft: FederatedWorkspaceEdit }

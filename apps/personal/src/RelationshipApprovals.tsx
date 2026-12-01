@@ -3,7 +3,7 @@ import { Bot, UserPlus, Users } from "lucide-react";
 import { api } from "./api";
 import { OwnerPermissionReview } from "./ArtifactOwnerReview";
 import { ProposalCard } from "./CreationCard";
-import { MatrixApprovalCard, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
+import { MatrixApprovalCard, MatrixApprovalHistory, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
 import { MatrixInvitationCard, type MatrixAction } from "./MatrixConversations";
 import type { FriendsState } from "./Friends";
 import type { FederatedApproval } from "./federated-agent-contract";
@@ -90,8 +90,11 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
     const agentId = request.kind === "call" ? request.request.agentId : request.kind === "identity" ? request.proposal.agentId
       : request.kind === "workspace" ? request.draft.agentId : request.kind === "artifact" ? request.agentId : undefined;
     const outgoing = request.kind === "outgoing-call";
+    const decision = request.kind === "call" ? request.decision : undefined;
+    const state = decision ? "history" : outgoing ? "outgoing" : "incoming";
+    const status = decision ? (decision.action === "allow" ? "已同意" : "已拒绝") : outgoing ? "等待对方处理" : "待你处理";
     result.push({ id: `matrix-agent:${account}:${request.kind}:${id}`, account, source: "federated", request,
-      category: "agents", state: outgoing ? "outgoing" : "incoming", status: outgoing ? "等待对方处理" : "待你处理", title, description: `${request.requesterMxid} · ${conversation}`, agentId });
+      category: "agents", state, status, title, description: `${request.requesterMxid} · ${conversation}`, agentId });
   }
   return result;
 }
@@ -188,9 +191,12 @@ function FederatedReview({ entry, pending, act, respond }: {
   if (entry.kind === "outgoing-call") return <article className="friends-card" data-testid="im-approval-agent-outgoing">
     <strong>{entry.call.agentName}</strong><p className="matrix-agent-text">{entry.call.purpose}</p>
   </article>;
-  if (entry.kind === "call") return <MatrixApprovalCard showIdentity={false} request={entry.request} agentName={entry.agentName} pending={pending}
-    decide={(decision, workspaceFiles) => respond({ action: "agent-decide", ...where, requestKey: entry.request.id, version: entry.request.version, decision,
-      ...(decision !== "deny" ? { workspaceFiles } : {}) })} />;
+  if (entry.kind === "call") {
+    if (entry.decision) return <MatrixApprovalHistory request={entry.request} decision={entry.decision} />;
+    return <MatrixApprovalCard showIdentity={false} request={entry.request} agentName={entry.agentName} pending={pending}
+      decide={(decision, workspaceFiles) => respond({ action: "agent-decide", ...where, requestKey: entry.request.id, version: entry.request.version, decision,
+        ...(decision !== "deny" ? { workspaceFiles } : {}) })} />;
+  }
   if (entry.kind === "artifact") return <MatrixArtifactCard draft={entry.draft} pending={pending}
     review={decision => respond({ action: "agent-artifact-review", ...where, draftId: entry.draft.id, version: entry.draft.version, decision })} />;
   if (entry.kind === "workspace") return <MatrixWorkspaceEditCard key={entry.draft.version} draft={entry.draft} pending={pending}

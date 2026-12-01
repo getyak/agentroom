@@ -752,6 +752,10 @@ function Messenger() {
   });
   const selectedRelationship = shownRelationships.find(item => item.id === approvalId) ??
     (scopedApprovals.some(item => item.id === approvalId) ? undefined : shownRelationships[0]);
+  const selectedRelationshipRoomId = selectedRelationship?.source === "federated"
+    ? selectedRelationship.request.groupRoomId ?? selectedRelationship.request.channelRoomId : undefined;
+  const canOpenRelationshipRoom = selectedRelationshipRoomId && (selectedRelationship?.state !== "history" ||
+    matrix.snapshot?.rooms.some(room => room.id === selectedRelationshipRoomId && room.membership === "join"));
   const selectedApproval = selectedRelationship ? undefined : scopedApprovals.find(item => item.id === approvalId) ?? shownApprovals[0];
   const selectedApprovalContact = selectedApproval ? approvalContact(selectedApproval, contacts) : undefined;
   const replyMessage = thread?.messages.find(m => m.id === draft.replyTo);
@@ -878,8 +882,8 @@ function Messenger() {
           <div className="im-header-copy"><strong>{selectedRelationship.title}</strong></div>
           {(selectedRelationship.source === "proposal" || selectedRelationship.source === "permission") && <button className="im-text-button" data-testid="im-approval-open-chat"
             onClick={() => openThread(selectedRelationship.threadId)}>回到原聊天<ChevronRight size={16} /></button>}
-          {selectedRelationship.source === "federated" && <button className="im-text-button" data-testid="im-approval-open-chat"
-            onClick={() => openMatrixRoom(selectedRelationship.request.groupRoomId ?? selectedRelationship.request.channelRoomId)}>回到原聊天<ChevronRight size={16} /></button>}
+          {canOpenRelationshipRoom && <button className="im-text-button" data-testid="im-approval-open-chat"
+            onClick={() => openMatrixRoom(selectedRelationshipRoomId)}>回到原聊天<ChevronRight size={16} /></button>}
         </header>
         <RelationshipApprovalDetail key={selectedRelationship.id} entry={selectedRelationship} contacts={contacts} matrix={matrix.act}
           refresh={refreshRelationshipApprovals} openMatrixRoom={openMatrixRoom} onResolved={setApprovalNotice} />
