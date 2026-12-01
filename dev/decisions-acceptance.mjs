@@ -228,9 +228,11 @@ try {
   });
   assert.deepEqual(errors, []);
   check('one inbox accepts friends and group invitations and grants a specified Agent duration using the original commands');
+  await page.setViewportSize({ width: 1200, height: 850 });
   await page.evaluate(() => window.syntheticAddLateInvite());
   await page.getByTestId('im-nav-approvals').click();
   await page.getByTestId('im-search').fill('@late:fixture.test');
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId('im-approval-relationship-people').click();
   await page.getByTestId('im-approval-matrix-id-toggle').click();
   await expect(page.getByTestId('im-approval-matrix-id')).toContainText('@late:fixture.test');
