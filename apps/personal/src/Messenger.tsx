@@ -723,7 +723,12 @@ function Messenger() {
   const shownMatrixContacts = filter !== "agent" ? matrixContacts.filter(room => matches(`${matrixRoomName(room)} ${matrixSearch(room)}`)) : [];
   const selectedMatrixContact = contactSelection?.kind === "matrix" ? matrixContacts.find(room => room.peerMxid === contactSelection.id) : undefined;
   const activeMatrixRoom = allMatrixRooms.find(room => room.id === matrixRoomId);
-  const matrixAgentOwner = matrixAgent && matrixContacts.find(room => room.id === matrixAgent.roomId);
+  const matrixAgentChannel = matrixAgent && allMatrixRooms.find(room => room.id === matrixAgent.roomId &&
+    room.kind === "contact" && room.encrypted && room.membership === "join" && room.accepted && room.peerMembership !== "leave");
+  const matrixAgentOwner = matrixAgentChannel?.peerMxid ? {
+    name: matrixRoomName(matrixContacts.find(room => room.peerMxid === matrixAgentChannel.peerMxid) ?? matrixAgentChannel),
+    mxid: matrixAgentChannel.peerMxid,
+  } : undefined;
   const matrixContactIds = new Set(matrixContacts.map(room => room.peerMxid));
   const matrixProfile = screen === "chats" && matrixProfileTrigger && matrixProfileTrigger.roomId === activeMatrixRoom?.id ?
     matrixContacts.find(room => room.peerMxid === matrixProfileTrigger.peer) : undefined;
@@ -883,7 +888,7 @@ function Messenger() {
         <div className="im-approval-content"><ApprovalSource approval={selectedApproval} contact={selectedApprovalContact} canOpenContact={contacts.some(contact => contact.id === selectedApprovalContact?.id)} onContact={() => { setContactId(selectedApprovalContact!.id); setScreen("contacts"); setSearch(""); setFilter("all"); setMobileDetail(true); }} onChat={() => openApprovalChat(selectedApproval)} /><DecisionView onOpenChat={openThread} decision={selectedApproval} onOpenOriginal={originalAction(selectedApproval)} busy={busy === selectedApproval.id} onDecide={choice => void decide(selectedApproval, choice)} /><p className="im-approval-note">{selectedApproval.source?.matrix ? "操作状态和结果仅在本机审批中可见。" : "决定和回传状态会同步到原聊天，操作结果另行记录。"}</p></div>
       </> : screen === "chats" && matrixAgent ? <MatrixAgentChat key={JSON.stringify([matrixAgent.roomId, matrixAgent.targetKey, matrixAgent.groupRoomId])} target={matrixAgent}
         groupTitle={matrix.snapshot?.rooms.find(room => room.id === matrixAgent.groupRoomId)?.title}
-        owner={matrixAgentOwner ? { name: matrixRoomName(matrixAgentOwner), mxid: matrixAgentOwner.peerMxid } : undefined}
+        owner={matrixAgentOwner}
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={JSON.stringify([matrix.snapshot?.account?.mxid, matrixRoomId])} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} deviceId={matrix.snapshot?.account?.deviceId} identityReady={matrix.snapshot?.account?.identityReady}

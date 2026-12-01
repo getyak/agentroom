@@ -31,7 +31,7 @@ const draftOriginal = '回执中断后只发送一次 👍🏽\n确认草稿保�
 const draftNewer = '下一封消息仍在草稿里 🇨🇳';
 let draftEventId;
 const quoteSeedText = '有两位不同发送者的同文引用样例';
-const quoteReplyText = '这条回复引用另一位发送者的同文消息。';
+const quoteReplyText = '> 这是我写的第一行。\n这条回复引用另一位发送者的同文消息。';
 let testReactions = process.env.AGENTROOM_EVAL_REACTIONS === '1';
 const reactionSeed = 'Federated encrypted reply from Bob';
 const requestedAgentModel = process.env.AGENTROOM_EVAL_CODEX_MODEL;
@@ -346,6 +346,9 @@ async function verifyQuoteSend(page) {
 async function verifyQuoteReceived(page, account, senderMxid) {
   const duplicate = page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText });
   const quote = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText }).getByTestId('matrix-message-quote');
+  await assertMessage(page, '这是我写的第一行。');
+  const replyBody = page.getByTestId('matrix-message-text').filter({ hasText: quoteReplyText });
+  assert.equal(await replyBody.textContent(), quoteReplyText);
   await quote.waitFor();
   assert.equal(await duplicate.count(), 2);
   const targetId = await quote.getAttribute('data-reply-to');
@@ -382,6 +385,7 @@ async function verifyUnavailableQuote(page, screenshot) {
   const reply = page.getByTestId('matrix-message').filter({ has: text });
   await reply.getByTestId('matrix-message-quote-unavailable').waitFor({ timeout: 30_000 });
   assert.equal(await reply.getByTestId('matrix-message-quote').count(), 0);
+  assert.equal(await text.textContent(), quoteReplyText);
   await page.waitForFunction(seed => [...document.querySelectorAll('[data-testid="matrix-message-text"]')]
     .filter(element => element.textContent === seed).length === 1, quoteSeedText);
   assert(!(await reply.innerText()).includes(quoteSeedText));

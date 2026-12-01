@@ -30,7 +30,7 @@ homeserver 允许直接注册或提供单步骤 `m.login.dummy` 时，可以在�
 
 同一设备在同一房间用原发送标识重试时，客户端会等候正在发送的事件、重发 SDK 保留的失败事件，或直接使用已经同步的回执。时间线按 Matrix 事件 ID 合并本地回显和服务端事件。 [Matrix 发送事务标识](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers)
 
-加密好友和群聊的引用发送 Matrix 的 `m.in_reply_to.event_id`。它绑定当前房间已解密的消息，发送重试同时核对正文与引用标识。Matrix 服务器可见引用事件标识。收件端用当前可见的原消息展示作者和摘要，并移除旧版正文中的复制引用。找不到或无法解密原消息时只显示状态。 [Matrix 引用规范](https://spec.matrix.org/latest/client-server-api/#rich-replies)
+加密好友和群聊的引用发送 Matrix 的 `m.in_reply_to.event_id`。它绑定当前房间已解密的消息，发送重试同时核对正文与引用标识。Matrix 服务器可见引用事件标识。收件端用当前可见的原消息展示作者和摘要，并移除旧版正文中的复制引用。AgentRoom 写入 `com.agentstudio.reply_without_fallback.v1` 标记，保留用户自己输入的引文格式。找不到或无法解密原消息时只显示状态。 [Matrix 引用规范](https://spec.matrix.org/latest/client-server-api/#rich-replies)
 
 已确认的加密好友会话和已加入的加密群聊可对时间线中的已解密消息发送表情。回应使用 Matrix 的 `m.reaction` 和 `m.annotation` 跨服务器同步。选另一个表情会发送新的回应并撤回自己的旧回应，再选同一表情会撤回。客户端按发送者和表情合并重复事件，收到撤回后更新回应计数。消息正文继续由 Megolm 加密。Matrix 服务器可见回应的表情、发送者和所引用的消息 ID。 [Matrix 消息回应](https://spec.matrix.org/latest/client-server-api/#event-annotations-and-reactions)
 

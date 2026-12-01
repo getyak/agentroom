@@ -3,6 +3,7 @@ import { matrixReactionEmoji, type MatrixMessage, type MatrixOwnAgentPresentatio
 import { MATRIX_CONTACT_AGENT_PREVIEW, isMatrixMessageId, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 const agentReply = "com.agentstudio.own_agent.v1";
+const replyWithoutFallback = "com.agentstudio.reply_without_fallback.v1";
 const cleanName = (value: string) => value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "").trim().slice(0, 80);
 
 export function matrixDisplayName(mxid: string, profile?: string): string {
@@ -112,11 +113,11 @@ function matrixReplyTarget(event: MatrixEvent): string | undefined {
 }
 
 function removeRichReplyFallback(body: string) {
-  if (!body.startsWith("> ")) return body;
+  // Legacy plain-text fallbacks begin with a quoted author and end with a blank line.
   const lines = body.split("\n");
-  const first = lines.findIndex(line => !line.startsWith("> "));
-  if (first < 0) return "";
-  return lines.slice(lines[first] === "" ? first + 1 : first).join("\n");
+  if (!/^> (?:\* )?<@[^<>\s:]+:[^<>\s]+>(?: |\r?$)/.test(lines[0] ?? "")) return body;
+  const separator = lines.findIndex(line => !line.startsWith("> "));
+  return lines[separator]?.trim() === "" ? lines.slice(separator + 1).join("\n") : body;
 }
 
 export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation, replyTo?: string): Promise<void> {
@@ -154,7 +155,7 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
 
   const result = existing ? client.resendEvent(existing, room) : client.sendMessage(room.roomId, {
     msgtype: MsgType.Text, body: text, ...(stamp ? { [agentReply]: stamp } : {}),
-    ...(replyTo ? { "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } } : {}),
+    ...(replyTo ? { [replyWithoutFallback]: true, "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } } : {}),
   }, transactionId);
   active.set(key, { fingerprint, result });
   try { await result; }
@@ -285,7 +286,7 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
     const replyTo = matrixReplyTarget(event);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
     if (!previous || previous.text === null) {
-      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: (replyTo ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
+      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }
   const visible = [...messages.values()].slice(-100);
