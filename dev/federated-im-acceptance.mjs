@@ -296,13 +296,50 @@ async function reactionMessage(page) {
     row,
     trigger: row.getByTestId(`matrix-react-${id}`),
     chip: emoji => row.getByTestId(`matrix-reaction-${id}-${emoji}`),
-    choice: emoji => row.getByTestId(`matrix-react-choice-${id}-${emoji}`),
+    picker: page.getByTestId(`matrix-react-picker-${id}`),
+    choice: emoji => page.getByTestId(`matrix-react-choice-${id}-${emoji}`),
   };
+}
+
+async function verifyDirectMessageLayout(row, outgoing) {
+  const avatar = await row.getByTestId('im-avatar').boundingBox();
+  const bubble = await row.getByTestId('matrix-message-text').boundingBox();
+  const reply = await row.getByTestId('matrix-reply').boundingBox();
+  const reaction = await row.getByTestId(`matrix-react-${await row.getAttribute('data-message-id')}`).boundingBox();
+  const quoteNode = row.getByTestId('matrix-message-quote');
+  const quote = await quoteNode.count() ? await quoteNode.boundingBox() : null;
+  assert(avatar && bubble && reply && reaction, 'The portrait, bubble and controls have layout boxes');
+  if (quote) {
+    assert(avatar.y <= quote.y && quote.y < bubble.y, 'The portrait starts at the top of the quoted reply');
+  } else {
+    assert(Math.abs(avatar.y - bubble.y) <= 1, 'The portrait starts at the top of the bubble');
+  }
+  assert(reply.y >= bubble.y && reply.y + reply.height <= bubble.y + bubble.height,
+    'The desktop reply button fits beside the bubble');
+  assert(outgoing ? reply.x + reply.width <= bubble.x : reply.x >= bubble.x + bubble.width,
+    'The reply button sits on the side facing the center of the chat');
+  assert(Math.abs(reaction.x - reply.x - reply.width) <= 6, 'The reply and reaction buttons stay together');
 }
 
 async function setReaction(page, message, emoji, keyboard = false) {
   if (keyboard) {
     await message.trigger.focus();
+    await message.trigger.press('Enter');
+    await message.picker.waitFor();
+    const box = await message.picker.boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    assert(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= viewport.width && box.y + box.height <= viewport.height,
+      'The picker fits inside the viewport when anchored near the top of the timeline');
+    assert.deepEqual(await message.picker.evaluate(el => Promise.all([...el.querySelectorAll('img')].map(async image => {
+      await image.decode();
+      return image.naturalWidth > 0 && ['file:', 'data:'].includes(new URL(image.src).protocol);
+    }))), Array(7).fill(true), 'All seven icons render from the bundle');
+    await message.choice('👍').press('ArrowRight');
+    assert(await message.choice('❤️').evaluate(el => el === document.activeElement), 'Arrow keys move between reactions');
+    await page.keyboard.press('Escape');
+    await message.picker.waitFor({ state: 'hidden' });
+    await page.waitForFunction(testId => document.activeElement?.getAttribute('data-testid') === testId,
+      await message.trigger.getAttribute('data-testid'));
     await message.trigger.press('Enter');
     await message.choice(emoji).focus();
     await page.screenshot({ path: join(artifact, 'reaction-picker-keyboard.png') });
@@ -346,11 +383,13 @@ async function verifyQuoteSend(page) {
 
 async function verifyQuoteReceived(page, account, senderMxid) {
   const duplicate = page.getByTestId('matrix-message-text').filter({ hasText: quoteSeedText });
-  const quote = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText }).getByTestId('matrix-message-quote');
+  const quotedRow = page.getByTestId('matrix-message').filter({ hasText: quoteReplyText });
+  const quote = quotedRow.getByTestId('matrix-message-quote');
   await assertMessage(page, '这是我写的第一行。');
   const replyBody = page.getByTestId('matrix-message-text').filter({ hasText: quoteReplyText });
   assert.equal(await replyBody.textContent(), quoteReplyText);
   await quote.waitFor();
+  await verifyDirectMessageLayout(quotedRow, false);
   assert.equal(await duplicate.count(), 2);
   const targetId = await quote.getAttribute('data-reply-to');
   assert(targetId?.startsWith('$'));
@@ -534,11 +573,12 @@ async function exercise(stage, { a, b, evaluationId }) {
     await assertMessage(page, 'Federated encrypted reply from Bob');
     if (testReactions) {
       const message = await reactionMessage(page);
+      await verifyDirectMessageLayout(message.row, true);
       await page.getByTestId('matrix-composer').hover();
       await page.getByTestId('matrix-composer').focus();
-      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el.closest('details')).opacity), '0', 'Reaction picker should be concealed before hover');
+      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el).opacity), '0', 'Reaction picker should be concealed before hover');
       await message.row.hover();
-      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el.closest('details')).opacity), '1', 'Hover should reveal the reaction picker');
+      assert.equal(await message.trigger.evaluate(el => getComputedStyle(el).opacity), '1', 'Hover should reveal the reaction picker');
       await setReaction(page, message, '👍');
       await message.chip('👍').waitFor();
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'true');
@@ -574,6 +614,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     if (testComposer) await readEmojiMessage(page);
     if (testReactions) {
       const message = await reactionMessage(page);
+      await verifyDirectMessageLayout(message.row, false);
       await message.chip('👍').waitFor();
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'false');
       await setReaction(page, message, '👍', true);
@@ -583,7 +624,7 @@ async function exercise(stage, { a, b, evaluationId }) {
       await message.chip('❤️').waitFor();
       assert.equal(await message.chip('❤️').getAttribute('aria-pressed'), 'true');
       assert.equal(await message.chip('👍').getAttribute('aria-pressed'), 'false');
-      assert.equal((await message.chip('👍').innerText()).trim(), '👍');
+      assert.equal((await message.chip('👍').innerText()).trim(), '', 'A single reaction has no count');
       await page.screenshot({ path: join(artifact, 'reaction-replaced.png') });
     }
     await page.getByTestId('matrix-composer').fill('Federated encrypted reply after Alice restart');

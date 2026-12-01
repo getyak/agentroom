@@ -1,12 +1,10 @@
 .matrix-chat-message {
   display: flex;
-  align-items: flex-end;
+  align-items: flex-start;
   gap: 9px;
   margin-block: 0 14px;
 }
 .matrix-chat-message.mine { flex-direction: row-reverse; }
-.matrix-group-message { align-items: flex-start; }
-.matrix-group-message .im-avatar { flex-shrink: 0; }
 .matrix-chat-sender, .matrix-chat-time { color: var(--im-muted); line-height: 1.35; }
 .matrix-chat-sender { font-size: 12px; font-weight: 550; overflow-wrap: anywhere; }
 .matrix-group-sender { min-width: 0; }
@@ -35,6 +33,7 @@
   max-width: min(39rem, 78%);
 }
 .matrix-chat-message.mine .matrix-chat-message-body { justify-items: end; }
+.matrix-chat-message-line { display: grid; min-width: 0; max-width: 100%; gap: 4px; justify-items: inherit; }
 .matrix-chat-bubble {
   width: fit-content;
   min-width: 0;
@@ -54,15 +53,6 @@
   background: var(--im-outgoing);
   color: #fff;
 }
-.matrix-message-reactions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.mine .matrix-message-reactions { justify-content: flex-end; }
-.matrix-message-reactions > .im-reactions { margin-top: 0; }
-.matrix-reaction-picker > summary { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 4px; }
-.matrix-reaction-picker button[aria-pressed="true"] { background: var(--im-blue-soft); }
-.matrix-message-reactions .matrix-reaction-picker > div { inset-inline: 0 auto; }
-.mine .matrix-message-reactions .matrix-reaction-picker > div { inset-inline: auto 0; }
-.matrix-chat-message:first-child .matrix-reaction-picker > div,
-.friends-message:first-child .matrix-reaction-picker > div { inset-block: 100% auto; }
 .matrix-chat-agent-byline {
   display: flex;
   flex-wrap: wrap;
@@ -124,7 +114,7 @@
 .matrix-chat-context-option { display: flex; align-items: center; gap: 5px; color: var(--im-muted); font-size: 12px; }
 
 @media (hover: hover) and (pointer: fine) {
-  .matrix-chat-message:not(:hover):not(:focus-within) .matrix-reaction-picker:not([open]) {
+  .matrix-chat-message:not(:hover):not(:focus-within) .im-reaction-trigger:not([data-state="open"]) {
     opacity: 0;
     pointer-events: none;
   }
@@ -135,8 +125,15 @@
 .matrix-reply-action { width: 26px; height: 26px; padding: 4px; }
 .matrix-reply-quote { text-align: start; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; }
 .matrix-chat-message:focus-visible { outline: 2px solid var(--im-blue); outline-offset: 2px; }
+
+@media (min-width: 761px) and (hover: hover) and (pointer: fine) {
+  .matrix-chat-message-line { display: flex; align-items: flex-start; gap: 4px; }
+  .mine .matrix-chat-message-line { flex-direction: row-reverse; }
+  .matrix-chat-message-line .matrix-message-controls { flex: none; margin-block-start: 6px; }
+}
+
 @media (hover: hover) and (pointer: fine) {
-  .matrix-chat-message:not(:hover):not(:focus-within) .matrix-reply-action { opacity: 0; pointer-events: none; }
+  .matrix-chat-message:not(:hover):not(:focus-within):not(:has(.im-reaction-trigger[data-state="open"])) .matrix-reply-action { opacity: 0; pointer-events: none; }
 }
 
 .matrix-retry-send { flex: none; white-space: nowrap; }
@@ -154,5 +151,3 @@
 .matrix-agent-turn .matrix-agent-delivery[data-approval-state="denied"] { color: var(--im-ink); background: var(--im-well); }
 
 .matrix-chat-message[data-reply-focus] .matrix-chat-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
-.matrix-message-reactions .im-reactions button[aria-pressed="true"] { color: var(--im-ink); background: var(--im-blue-soft); border-color: var(--im-blue); }
-.matrix-message-reactions .im-reactions button:focus-visible { outline: 2px solid var(--im-ink); outline-offset: 2px; }
