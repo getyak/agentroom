@@ -49,7 +49,7 @@ try {
     app = await launchDesktopTest(_electron, { executablePath: packaged ? join(packaged, 'Contents/MacOS/AgentRoom') : desktop('electron'), args: packaged ? [] : [resolve('apps/desktop')], env, timeout: 30000 });
     page = await app.firstWindow(); await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ width: 1200, height: 820 }));
   } else {
-    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, staticDir: resolve('apps/personal/dist'), codexCommand: cli, localAgentDeps: { env: { ...process.env, CODEX_HOME: home }, commands: { pi: '/synthetic-missing-pi', claude: '/synthetic-missing-claude' } } });
+    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, staticDir: resolve(process.env.AGENTROOM_STATIC_DIR || 'apps/personal/dist'), codexCommand: cli, localAgentDeps: { env: { ...process.env, CODEX_HOME: home }, commands: { pi: '/synthetic-missing-pi', claude: '/synthetic-missing-claude' } } });
     await server.listen(); browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
     page = await browser.newPage({ viewport: { width: 1200, height: 820 } }); await page.goto(`http://127.0.0.1:${server.address().port}`);
   }
@@ -71,7 +71,7 @@ try {
   const messageId = observed.messages[0].id;
   await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toBeVisible();
   await expect(page.getByTestId(`im-read-${messageId}`)).toHaveCount(0);
-  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('👍');
+  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('');
   check('reaction and silence complete while a slow group member remains running; no queued reply slots');
   await page.screenshot({ path: join(output, 'concurrent-group.png') });
   await writeFile(release, 'release synthetic reader');
@@ -79,10 +79,10 @@ try {
   await expect(page.getByTestId('im-message-content').filter({ hasText: '我已经核对了这条消息' })).toHaveCount(1);
   await page.getByTestId(`im-reaction-${messageId}-👍`).click();
   await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveAttribute('aria-pressed', 'true');
-  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('👍2');
+  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('2');
   await page.getByTestId(`im-reaction-${messageId}-👍`).click();
   await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveAttribute('aria-pressed', 'false');
-  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('👍');
+  await expect(page.getByTestId(`im-reaction-${messageId}-👍`)).toHaveText('');
   await page.getByTestId(`im-react-${messageId}`).click();
   await page.getByTestId(`im-react-choice-${messageId}-🎉`).click();
   await expect(page.getByTestId(`im-reaction-${messageId}-🎉`)).toBeVisible();
@@ -103,8 +103,22 @@ try {
   await page.reload();
   await expect(page.getByTestId(`im-reaction-${messageId}-🎉`)).toBeVisible();
   await expect(page.getByTestId(`im-read-${messageId}`)).toHaveCount(0);
-  await expect(page.getByTestId(`im-reaction-${messageId}-🎉`)).toHaveText('🎉');
-  if (!native) await page.setViewportSize({ width: 460, height: 800 });
+  await expect(page.getByTestId(`im-reaction-${messageId}-🎉`)).toHaveText('');
+  if (!native) {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+    const trigger = page.getByTestId(`im-react-${messageId}`);
+    const picker = page.getByTestId(`im-react-picker-${messageId}`);
+    await trigger.focus();
+    await trigger.press('Enter');
+    await expect(picker).toBeVisible();
+    const box = await picker.boundingBox();
+    expect(box && box.x >= 0 && box.y >= 0 && box.x + box.width <= 390 && box.y + box.height <= 800).toBe(true);
+    await page.screenshot({ path: join(output, 'reaction-picker-dark-narrow.png') });
+    await page.keyboard.press('Escape');
+    await expect(picker).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  }
   await page.screenshot({ path: join(output, 'reactions-restored.png') });
   expect(errors).toEqual([]); check('reactions survive reload with single counts and read receipts hidden, with no renderer errors');
 } finally {
