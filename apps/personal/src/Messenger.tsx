@@ -38,6 +38,7 @@ import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { Friends } from "./Friends";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
+import { createMatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
 import { ApprovalRow, ApprovalSource } from "./ApprovalSource";
@@ -100,6 +101,7 @@ function Messenger() {
   const hasLabelFilter = Boolean(labels?.active.length);
   const matrix = useMatrix(desktop);
   const matrixAccount = matrix.snapshot?.account;
+  const matrixMediaDrafts = useMemo(createMatrixMediaDrafts, [matrixAccount?.mxid, matrixAccount?.deviceId]);
   const [matrixViewOwner, setMatrixViewOwner] = useState<string>();
   const [chosenMatrixRoom, setMatrixRoomId] = useState<string | null>(null);
   const [chosenMatrixAgent, setMatrixAgent] = useState<MatrixAgentTarget>();
@@ -983,7 +985,7 @@ function Messenger() {
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={JSON.stringify([matrix.snapshot?.account?.mxid, matrixRoomId])} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} deviceId={matrix.snapshot?.account?.deviceId} identityReady={matrix.snapshot?.account?.identityReady}
-        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer}
+        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer} mediaDrafts={matrixMediaDrafts}
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}

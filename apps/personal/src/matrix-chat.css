@@ -166,3 +166,19 @@
 .matrix-agent-turn .matrix-agent-delivery[data-approval-state="denied"] { color: var(--im-ink); background: var(--im-well); }
 
 .matrix-chat-message[data-reply-focus] .matrix-chat-bubble { outline: 2px solid var(--im-blue); outline-offset: 4px; }
+
+.matrix-media-composer { display: grid; gap: 5px; margin-bottom: 4px; }
+.matrix-media-tools { display: flex; align-items: center; gap: 4px; color: var(--im-muted); font-size: 12px; }
+.matrix-media-tools .im-icon { width: 29px; height: 29px; padding: 4px; }
+.matrix-media-draft, .matrix-media-file { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.matrix-media-draft { flex-wrap: wrap; padding: 8px 10px; border-radius: 12px; background: var(--im-well); }
+.matrix-media-draft > img { width: 42px; height: 42px; border-radius: 7px; object-fit: cover; }
+.matrix-media-draft > svg, .matrix-media-file > svg, .matrix-media-file > button, .matrix-media-draft > button { flex: none; }
+.matrix-media-label { display: grid; gap: 2px; min-width: 0; flex: 1 1 8rem; overflow-wrap: anywhere; }
+.matrix-media-label small { font-size: 11px; opacity: .8; }
+.matrix-media-label small:empty { display: none; }
+.matrix-media-message { display: grid; gap: 7px; min-width: min(16rem, 100%); }
+.matrix-media-message > img { display: block; max-width: min(100%, 340px); max-height: 280px; border-radius: 8px; }
+.matrix-media-message .im-icon, .matrix-media-message .im-text-button { color: inherit; }
+.matrix-media-message .im-text-button { justify-self: start; }
+.matrix-media-draft audio, .matrix-media-message audio { width: min(100%, 16rem); height: 36px; }

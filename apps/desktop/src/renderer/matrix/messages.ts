@@ -2,6 +2,8 @@ import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, Relati
 import { matrixReactionEmoji, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
 import { MATRIX_CONTACT_AGENT_PREVIEW, isMatrixMessageId, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
+import { readMatrixMedia } from "./media-crypto";
+
 const agentReply = "com.agentstudio.own_agent.v1";
 const replyWithoutFallback = "com.agentstudio.reply_without_fallback.v1";
 const cleanName = (value: string) => value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/gu, "").trim().slice(0, 80);
@@ -24,7 +26,7 @@ function agentPresentation(value: unknown): MatrixOwnAgentPresentation | undefin
 type TextClient = Pick<MatrixClient, "getUserId" | "sendMessage" | "resendEvent">;
 const sends = new WeakMap<TextClient, Map<string, { fingerprint: string; result: Promise<unknown> }>>();
 
-function eventForTransaction(room: Room, ownMxid: string | null, transactionId: string) {
+export function eventForTransaction(room: Room, ownMxid: string | null, transactionId: string) {
   return room.getEventForTxnId(transactionId) ?? room.getLiveTimeline().getEvents().find(event =>
     event.getSender() === ownMxid && event.getUnsigned().transaction_id === transactionId &&
     event.getWireType() === EventType.RoomMessageEncrypted);
@@ -93,8 +95,8 @@ export function matrixOwnAgentReceipt(room: Room, ownMxid: string, peerMxid: str
   const history: MatrixOwnAgentReceipt["history"] = [];
   const encoder = new TextEncoder();
   let remaining = 24_000;
-  for (const { id, sender, text, agent } of candidates.reverse()) {
-    if (!text?.trim() || (sender !== ownMxid && sender !== peerMxid)) continue;
+  for (const { id, sender, text, agent, media } of candidates.reverse()) {
+    if (media || !text?.trim() || (sender !== ownMxid && sender !== peerMxid)) continue;
     const speaker = sender === ownMxid ? "owner" : "peer";
     const message = { id, speaker, text, ...(agent ? { agentName: agent.name } : {}) } as const;
     const bytes = encoder.encode(JSON.stringify(message)).length;
@@ -280,13 +282,15 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
     const original = event.getOriginalContent();
     const replacement = replacements?.get(JSON.stringify([id, sender]));
     const content = replacements ? replacement?.getOriginalContent()["m.new_content"] ?? original : event.getContent();
-    if (event.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text || typeof content.body !== "string") continue;
+    if (event.getType() !== EventType.RoomMessage || typeof content.body !== "string") continue;
+    const media = readMatrixMedia(original)?.media;
+    if (media ? !acknowledgedEvent(event) : content.msgtype !== MsgType.Text) continue;
     const previous = messages.get(id);
-    const agent = agentPresentation(original[agentReply]);
+    const agent = media ? undefined : agentPresentation(original[agentReply]);
     const replyTo = matrixReplyTarget(event);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
     if (!previous || previous.text === null) {
-      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
+      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: media?.name ?? (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(media ? { media } : {}), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }
   const visible = [...messages.values()].slice(-100);

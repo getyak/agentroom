@@ -236,6 +236,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | 复制 Matrix 消息 | 已解密的 `matrix-message` 内使用 `im-message-copy`，反馈使用 `matrix-copy-status` |
 | Matrix 资料卡身份 | `matrix-contact-server`, `matrix-contact-copy`, `matrix-contact-copy-status` |
 | Matrix 草稿和发送恢复 | `matrix-send-recovery`, `matrix-retry-send`, `matrix-discard-retry`, `matrix-discard-confirm`, `matrix-discard-back`, `matrix-recovery-success` |
+| 聊天附件与语音 | `matrix-attach`, `matrix-media-input`, `matrix-record`, `matrix-record-stop`, `matrix-record-cancel`, `matrix-media-draft`, `matrix-media-remove`, `matrix-media-send`, `matrix-message-media`, `matrix-media-preview`, `matrix-media-save`, `matrix-media-image`, `matrix-media-audio` |
 | Matrix 引用与跳转 | `matrix-reply`, `matrix-composer-quote`, `matrix-cancel-reply`, `matrix-message-quote`, `matrix-message-quote-unavailable` |
 | 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-picker-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |
@@ -252,6 +253,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
 
 Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation.
+
+加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
 
 Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。已核验好友的档案直接列出 Agent，提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。核验加密身份和进阶共享授权在聊天详情里。好友 Agent 的首条消息进入主人审批，获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，输入 `@` 或点击输入栏的 `@` 可选择已添加的本机 Agent。Agent 会结合本条提及之前已解密且可见的近期消息来回答，并以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
 

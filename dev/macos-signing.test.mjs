@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { loadMacSigning, verifyMacSigning } from '../apps/desktop/macos-signing.mjs';
+import { loadMacSigning, macSigningOptions, verifyMacSigning } from '../apps/desktop/macos-signing.mjs';
 
 const identity = '1234567890ABCDEF1234567890ABCDEF12345678';
 const teamId = 'ABCDE12345';
@@ -93,6 +93,12 @@ test('distribution signing requires Hardened Runtime and a Developer ID Applicat
   const hardened = certificateSignature.replace('0x0(none)', '0x10000(runtime)');
   assert.throws(() => verifyMacSigning(config, hardened, entitlements, identity, true), /Developer ID/i);
   const developerID = hardened.replace('Apple Development:', 'Developer ID Application:');
-  assert.equal(verifyMacSigning(config, developerID, entitlements, identity, true).signed, 'certificate');
+  const microphone = 'com.apple.security.device.audio-input';
+  const distributionEntitlements = entitlements.replace('</dict>', `<key>${microphone}</key><true/></dict>`);
+  assert.throws(() => verifyMacSigning(config, developerID, entitlements, identity, true), /entitlement/i);
+  assert.equal(verifyMacSigning(config, developerID, distributionEntitlements, identity, true).signed, 'certificate');
+  const options = macSigningOptions(config, true);
+  assert.ok(options.optionsForFile('/Applications/AgentRoom.app').entitlements.includes(microphone));
+  assert.ok(!options.optionsForFile('/Applications/AgentRoom.app/Contents/Frameworks/AgentRoom Helper (Renderer).app').entitlements.includes(microphone));
   assert.throws(() => verifyMacSigning(config, developerID.replace('0x10000(runtime)', '0x0(none)'), entitlements, identity, true), /runtime/i);
 });

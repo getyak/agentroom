@@ -14,6 +14,8 @@ import {
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
 import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, setMatrixReaction, withScopedMatrixRecipients } from "./messages";
+import { readMatrixMedia } from "./media-crypto";
+import { downloadMatrixMedia, matrixMediaEvent, MatrixMediaError, sendMatrixMedia } from "./media";
 import { decryptMatrixKeyFile, encryptMatrixKeyFile } from "../../shared/matrix-key-file";
 
 interface RuntimePort {
@@ -116,16 +118,25 @@ function changed() {
   queueMicrotask(() => { pendingChanges = false; port.changed(); });
 }
 
+const mediaSends = new Map<string, { roomId: string; signal: AbortSignal; assertAllowed(): void }>();
+
 function serverFetch(origin: string): typeof fetch {
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin !== origin || !url.pathname.startsWith("/_matrix/")) throw new Error("Matrix 地址与当前账号不一致");
     // The SDK stops its fetch timeout once headers arrive. Keep the send deadline through the JSON acknowledgement.
     let signal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-    const roomSend = /^\/_matrix\/client\/[^/]+\/rooms\/[^/]+\/send\/([^/]+)\/([^/]+)$/.exec(url.pathname);
-    const guard = roomSend && previewSends.get(roomSend[2]!);
-    if (guard && roomSend[1] !== EventType.RoomMessageEncrypted) throw new Error("好友 Agent 预览需要端到端加密");
-    if (roomSend?.[1] === EventType.RoomMessageEncrypted) {
+    const roomSend = /^\/_matrix\/client\/[^/]+\/rooms\/([^/]+)\/send\/([^/]+)\/([^/]+)$/.exec(url.pathname);
+    const guard = roomSend && previewSends.get(roomSend[3]!);
+    const attachment = roomSend && mediaSends.get(roomSend[3]!);
+    if (attachment) {
+      if (roomSend[2] !== EventType.RoomMessageEncrypted ||
+          decodeURIComponent(roomSend[1]!) !== attachment.roomId) throw new MatrixMediaError("附件只能发送到原加密会话");
+      attachment.assertAllowed();
+      signal = signal ? AbortSignal.any([signal, attachment.signal]) : attachment.signal;
+    }
+    if (guard && roomSend[2] !== EventType.RoomMessageEncrypted) throw new Error("好友 Agent 预览需要端到端加密");
+    if (roomSend?.[2] === EventType.RoomMessageEncrypted) {
       const deadline = new AbortController();
       window.setTimeout(() => deadline.abort(), shortRequestDeadlineMs);
       signal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
@@ -743,7 +754,7 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const accepted = Boolean(contact && !fenced && encrypted && membership === "join" && receiptFor(room, participants));
   const contactHistoryAvailable = Boolean(contact && !removalPending && encrypted && membership === "join" && peerMembership === "leave" &&
     room.getLiveTimeline().getEvents().some(event => event.getWireType() === EventType.RoomMessageEncrypted && !event.isRedacted() &&
-      (event.isDecryptionFailure() || (event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Text))));
+      (event.isDecryptionFailure() || (event.getType() === EventType.RoomMessage && (event.getContent().msgtype === MsgType.Text || readMatrixMedia(event.getOriginalContent()))))));
   const draft = contact && own === participants.recipient && !accepted ? shareDraft(room.roomId) : undefined;
   const confirmedReceipt = accepted ? receipts.get(room.roomId)?.getId() : undefined;
   const contactVerification = accepted && peerMxid ? verification?.view(room.roomId, peerMxid) : undefined;
@@ -751,10 +762,13 @@ function roomSummary(room: Room): MatrixRoomSummary | undefined {
   const previewDraft = confirmedReceipt ? shareDraft(room.roomId) : undefined;
   const alias = peerMxid && account ? localStorage.getItem(contactAliasKey(account, peerMxid)) : null;
   const peer = peerMxid ? room.getMember(peerMxid) : undefined;
-  const last = accepted ? room.getLiveTimeline().getEvents().findLast(event =>
+  const last = encrypted && membership === "join" && (!contact || accepted) ? room.getLiveTimeline().getEvents().findLast(event =>
     event.getWireType() === EventType.RoomMessageEncrypted && !event.isRedacted() && !event.isDecryptionFailure() &&
-    event.getType() === EventType.RoomMessage && event.getContent().msgtype === MsgType.Text && typeof event.getContent().body === "string") : undefined;
-  const lastMessage: string | undefined = last?.getContent().body?.slice(0, 150);
+    event.getType() === EventType.RoomMessage && (event.getContent().msgtype === MsgType.Text
+      ? typeof event.getContent().body === "string" : Boolean(matrixMediaEvent(event)))) : undefined;
+  const lastMedia = last && matrixMediaEvent(last)?.media;
+  const lastMessage: string | undefined = lastMedia ? (lastMedia.kind === "image" ? "图片" : lastMedia.kind === "audio" ? "语音" : `文件 · ${lastMedia.name}`) :
+    last?.getContent().body?.slice(0, 150);
   return {
     id: room.roomId, membership, encrypted,
     title: peerMxid ? matrixDisplayName(peerMxid, peer?.rawDisplayName ?? peer?.name) : room.name || room.roomId,
@@ -805,6 +819,19 @@ function requireRoom(roomId: string): Room {
 }
 
 class MatrixActionError extends Error {}
+
+function mediaRequest(active: MatrixClient, signal: AbortSignal) {
+  const origin = active.getHomeserverUrl();
+  const fetchMedia = serverFetch(origin);
+  return (path: string, init: RequestInit) => {
+    signal.throwIfAborted();
+    const token = active.getAccessToken();
+    if (client !== active || !token) throw new MatrixMediaError("Matrix 账号已变化，请重试");
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetchMedia(new URL(path, origin).href, { ...init, headers, signal, cache: "no-store" });
+  };
+}
 
 function acceptanceKey(roomId: string) {
   return `${acceptancePrefix}${roomId}`;
@@ -1253,6 +1280,57 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       await sendMatrixText(client, room, command.text, command.transactionId, undefined, command.replyTo);
       return { snapshot: snapshot(room.roomId, true) };
     }
+    case "media-send": {
+      const active = client;
+      const room = requireRoom(command.roomId);
+      const assertAllowed = () => {
+        signal.throwIfAborted();
+        const summary = roomSummary(room);
+        if (active !== client || active.getRoom(room.roomId) !== room || !summary || !canSendMatrixText(summary)) {
+          throw new MatrixMediaError("等待加入加密会话并确认好友关系");
+        }
+      };
+      const owner = account.mxid;
+      const participants = contactParticipants(room);
+      const peer = participants ? verifiedContactPeer(active, room.roomId) : undefined;
+      if (participants && !peer) throw new MatrixMediaError("请先确认这位好友");
+      const guard = { roomId: room.roomId, signal, assertAllowed };
+      if (mediaSends.has(command.transactionId)) throw new MatrixMediaError("附件正在发送，请稍后重试");
+      mediaSends.set(command.transactionId, guard);
+      try {
+        await sendMatrixMedia(active, room, command.media, command.transactionId, mediaRequest(active, signal), assertAllowed,
+          peer ? send => withScopedMatrixRecipients(room, members => {
+            const users = new Set(members.map(member => member.userId));
+            return !signal.aborted && verifiedContactPeer(active, room.roomId) === peer &&
+              users.size === 2 && users.has(owner) && users.has(peer);
+          }, send) : undefined);
+        assertAllowed();
+        return { snapshot: snapshot(room.roomId, true) };
+      } finally { mediaSends.delete(command.transactionId); }
+    }
+    case "media-preview":
+    case "media-save": {
+      const active = client;
+      const room = requireRoom(command.roomId);
+      const resolve = () => {
+        signal.throwIfAborted();
+        const summary = roomSummary(room);
+        if (active !== client || active.getRoom(room.roomId) !== room || !summary?.encrypted || summary.membership !== "join" ||
+            (summary.kind === "contact" && !summary.accepted && !summary.contactHistoryAvailable)) {
+          throw new MatrixMediaError("此加密会话中的附件已不可用");
+        }
+        const attachment = matrixMediaEvent(room.findEventById(command.eventId));
+        if (!attachment) throw new MatrixMediaError("附件已不可用");
+        return attachment;
+      };
+      const attachment = resolve();
+      if (command.action === "media-preview" && attachment.media.mime === "application/octet-stream") {
+        throw new MatrixMediaError("此格式可保存到本机");
+      }
+      const mediaData = await downloadMatrixMedia(attachment, mediaRequest(active, signal));
+      if (resolve().file.url !== attachment.file.url) throw new MatrixMediaError("附件已变化，请重试");
+      return { snapshot: snapshot(room.roomId), mediaData };
+    }
     case "react": {
       const active = client;
       const room = requireRoom(command.roomId);
@@ -1299,7 +1377,7 @@ port.listen((id, command) => {
   if (command.action === "contact-preview-share" ||
       (command.action === "agent-device-send" && ["directory", "profile-card"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
-    port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError ? error.message
+    port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError || error instanceof MatrixMediaError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"
       : command.action === "register" ? "无法完成注册，请检查服务器设置，或试着用该账号登录"
       : "暂时无法完成 Matrix 操作，请重试" });
