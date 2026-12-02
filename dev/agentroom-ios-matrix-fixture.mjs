@@ -270,6 +270,9 @@ export async function openMatrixFixture(directory, python, allocatePort, {
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
         ...(federated && { federatedPeerUserId: desktop.userId }) },
+      existingDeviceReceipt() {
+        return { device: phone.client.getDeviceId(), token: phone.client.getAccessToken() };
+      },
       async acceptBrowserVerification(deviceId) {
         const crypto = requireBrowserVerification(deviceId);
         const request = await until(() => crypto.getVerificationRequestsToDeviceInProgress(phone.userId).find(item =>

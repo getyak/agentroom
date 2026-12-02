@@ -588,8 +588,39 @@ try {
   await expect.poll(() => fixture.hasPreviewDevice(coldDevice)).toBe(false);
   assert.equal(await next.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
   await expect(next.getByTestId('matrix-web-room')).toHaveCount(0);
-  assert.deepEqual(coldMatrixPaths, ['/_matrix/client/v3/logout']);
+  assert.deepEqual(coldMatrixPaths, ['/_matrix/client/v3/account/whoami', '/_matrix/client/v3/logout']);
   console.log('PASS a cold definitive denial retires the saved Matrix device without starting SDK traffic');
+
+  admissionFailure = 0;
+  await next.close();
+  const { device: protectedDevice, token: protectedToken } = fixture.existingDeviceReceipt();
+  assert.ok(protectedDevice && protectedToken, 'The independent fixture Matrix device must already be signed in');
+  const wrongDevice = await context.newPage();
+  const cleanupPaths = [];
+  wrongDevice.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() !== 'OPTIONS' && url.origin === homeserver) cleanupPaths.push(url.pathname);
+  });
+  await wrongDevice.route(url => url.pathname === '/_matrix/client/v3/login', route => route.fulfill({
+    json: { user_id: userId, device_id: route.request().postDataJSON().device_id, access_token: protectedToken },
+    headers: { 'Access-Control-Allow-Origin': appOrigin },
+  }), { times: 1 });
+  await wrongDevice.goto(appOrigin);
+  await wrongDevice.getByLabel('完整 Matrix ID').fill(userId);
+  await wrongDevice.getByLabel('Matrix 密码').fill(password);
+  await wrongDevice.getByTestId('matrix-web-login').press('Enter');
+  await expect(wrongDevice.getByText('Matrix 账号或设备已变化。')).toBeVisible();
+  await expect.poll(() => wrongDevice.evaluate(async () =>
+    (await navigator.locks.query()).held.every(lock => lock.name !== 'agentroom:matrix-web-device:v1'))).toBe(true);
+  assert.deepEqual(cleanupPaths, ['/_matrix/client/v3/login', '/_matrix/client/v3/account/whoami', '/_matrix/client/v3/account/whoami']);
+  assert.equal(await wrongDevice.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
+  await expect(wrongDevice.getByTestId('matrix-web-room')).toHaveCount(0);
+  const protectedIdentity = await fetch(homeserver + '/_matrix/client/v3/account/whoami', {
+    headers: { Authorization: 'Bearer ' + protectedToken },
+  });
+  assert.equal(protectedIdentity.status, 200);
+  assert.equal((await protectedIdentity.json()).device_id, protectedDevice);
+  console.log('PASS a mismatched login receipt cannot retire the real separately signed-in device');
 } finally {
   await browser?.close();
   await fixture?.close();

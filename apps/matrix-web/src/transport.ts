@@ -103,8 +103,8 @@ export async function authorizeFriends(policy: Policy, signal: AbortSignal, tran
   return { actorCode, sessionBinding };
 }
 
-export async function verifyMatrixIdentity(session: Session, signal: AbortSignal) {
-  const response = await matrixFetch(session.home, signal)(`${session.home}/_matrix/client/v3/account/whoami`, {
+export async function verifyMatrixIdentity(session: Session, signal: AbortSignal, transport: typeof fetch = fetch) {
+  const response = await matrixFetch(session.home, signal, transport)(`${session.home}/_matrix/client/v3/account/whoami`, {
     headers: { Authorization: `Bearer ${session.token}` }, cache: 'no-store', signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) throw new AuthorityFailure('无法确认 Matrix 设备。', [400, 401, 403, 404, 410].includes(response.status));
@@ -135,8 +135,10 @@ export async function loginMatrix(policy: Policy, binding: FriendsBinding, input
 
 export async function logoutMatrix(session: Session, transport: typeof fetch = fetch) {
   try {
-    // Cleanup must survive cancellation of the expired Friends lease and SDK.
-    const response = await matrixFetch(session.home, AbortSignal.timeout(4500), transport)(`${session.home}/_matrix/client/v3/logout`, {
+    // The expired Friends lease and SDK may already be cancelled, and a provisional token must prove its device.
+    const signal = AbortSignal.timeout(6500);
+    await verifyMatrixIdentity(session, signal, transport);
+    const response = await matrixFetch(session.home, signal, transport)(`${session.home}/_matrix/client/v3/logout`, {
       method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
       body: '{}', keepalive: true, cache: 'no-store',
     });

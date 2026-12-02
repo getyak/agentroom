@@ -85,25 +85,46 @@ test('an expired permit blocks authenticated traffic if the browser has not run 
 test('a revoked device can be retired only through its exact pinned logout with an independent signal', async () => {
   const stopped = new AbortController();
   stopped.abort();
-  let count = 0;
+  const requests = [];
   const transport = async (url, options) => {
-    count++;
-    assert.equal(url, session.home + '/_matrix/client/v3/logout');
-    assert.equal(options.method, 'POST');
+    requests.push(url);
     assert.equal(options.headers.Authorization, 'Bearer ' + session.token);
     assert.equal(options.redirect, 'error');
     assert.equal(options.credentials, 'omit');
-    assert.equal(options.keepalive, true);
+    assert.equal(options.cache, 'no-store');
     assert.equal(options.signal.aborted, false);
+    if (url.endsWith('/account/whoami')) {
+      assert.equal(options.method ?? 'GET', 'GET');
+      return Response.json({ user_id: session.mxid, device_id: session.device });
+    }
+    assert.equal(options.method, 'POST');
+    assert.equal(options.keepalive, true);
     return new Response(null, { status: 200 });
   };
   await assert.rejects(matrixFetch(session.home, stopped.signal, transport)(session.home + '/_matrix/client/v3/sync'));
-  assert.equal(count, 0);
+  assert.equal(requests.length, 0);
   assert.equal(await logoutMatrix(session, transport), true);
-  assert.equal(count, 1);
+  assert.deepEqual(requests, ['/account/whoami', '/logout'].map(path => session.home + '/_matrix/client/v3' + path));
   const signal = new AbortController().signal;
   await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 403 })), { definitive: true, revokeDevice: true });
   await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 503 })), { definitive: false, revokeDevice: false });
+});
+
+test('a provisional token cannot retire another account or device', async () => {
+  for (const response of [
+    Response.json({ user_id: session.mxid, device_id: 'EXISTING_DEVICE' }),
+    Response.json({ user_id: '@other:example.org', device_id: session.device }),
+    Response.json({ user_id: session.mxid }),
+    new Response(null, { status: 401 }),
+    new Response(null, { status: 503 }),
+  ]) {
+    const requests = [];
+    assert.equal(await logoutMatrix(session, async url => {
+      requests.push(url);
+      return response;
+    }), false);
+    assert.deepEqual(requests, [session.home + '/_matrix/client/v3/account/whoami']);
+  }
 });
 
 test('same-tab state binds credentials to known account, source and device scope', async () => {
