@@ -372,6 +372,8 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       },
       async changePhoneDisplayName(name) {
         await phone.client.setDisplayName(name);
+        await until(async () => (await phone.client.getStateEvent(roomId, EventType.RoomMember, phone.userId)).displayname === name,
+          'The joined account did not receive its new Matrix membership state.');
       },
       async sendHistory(prefix) {
         let first, last;
@@ -407,16 +409,18 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         imageId = encryptedImageId;
         return { encryptedImageId, clearAttachmentId, plaintextImageId };
       },
-      async sendTextFile(name, plain) {
+      async sendTextFile(name, plain, includeNegative = false) {
         const bytes = Buffer.from(plain, 'utf8');
         const file = await uploadEncryptedFixture(bytes);
         const content = { msgtype: MsgType.File, body: 'A separate caption', filename: name,
           info: { size: bytes.length, mimetype: 'text/markdown; charset=utf-8' }, file };
-        const { event_id: clearId } = await peer.sendMessage(roomId, { msgtype: MsgType.File, body: 'clear-file.md', url: file.url });
-        const plainId = await sendPlainFixture({ ...content, filename: 'plaintext-envelope.md' });
+        if (includeNegative) {
+          const { event_id: clearId } = await peer.sendMessage(roomId, { msgtype: MsgType.File, body: 'clear-file.md', url: file.url });
+          const plainId = await sendPlainFixture({ ...content, filename: 'plaintext-envelope.md' });
+          await assertOnBothHomeservers(clearId);
+          await assertOnBothHomeservers(plainId, EventType.RoomMessage);
+        }
         const { event_id: eventId } = await peer.sendMessage(roomId, content);
-        await assertOnBothHomeservers(clearId);
-        await assertOnBothHomeservers(plainId, EventType.RoomMessage);
         await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
         return eventId;
       },

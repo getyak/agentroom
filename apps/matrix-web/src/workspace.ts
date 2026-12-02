@@ -381,8 +381,8 @@ export class MatrixWorkspace {
       const deadline = permitDeadline(undefined, attachmentFinalProofMs);
       const finalSignal = AbortSignal.any([signal, AbortSignal.timeout(attachmentFinalProofMs)]);
       const permit = await verify(finalSignal, () => this.matchingPermit(wave, session, finalSignal));
-      // A delayed session response cannot reopen an attachment already withdrawn on Matrix.
-      await matrixEncryptedEventProof(session, anchor, finalSignal, guard);
+      // A delayed Friends response cannot outlive the Matrix event or room generation.
+      await matrixImageProof(session, anchor, finalSignal, guard);
       if (!deadline()) throw expiredPermit();
       guard();
       this.installPermit(permit, wave, signal);
