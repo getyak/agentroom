@@ -416,6 +416,7 @@ try {
   await expect(originalChat.getByTestId('agent-share-name')).toContainText(acceptedAgent.name);
   await expect(originalChat.getByTestId('agent-share-status')).toContainText('分享已到期');
   await expect(originalChat.getByTestId('agent-share-message-input')).toHaveCount(0);
+  await expect(originalChat.getByTestId('agent-share-empty-title')).toHaveText('暂无历史消息');
   await expiredPage.screenshot({ path: join(evidence, 'expired-agent-access.png') });
   console.log('PASS a received Agent card identifies its exact owner and expiry, then routes expired access to its original conversation');
 } finally {
