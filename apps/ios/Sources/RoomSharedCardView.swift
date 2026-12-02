@@ -3,75 +3,123 @@ import SwiftUI
 
 struct RoomContactAgentsView: View {
     let store: RoomStore
-    let ownerCode: String
+    let route: RoomContactRoute
     let openChat: (RoomChat) -> Void
 
     private struct Editor: Identifiable {
-        let id: UUID
+        let id = UUID()
         let preference: RoomContactPreference
     }
 
     @State private var editor: Editor?
 
     var body: some View {
-        let invitations = store.receivedAgentInvitations.filter { $0.owner.code == ownerCode }
-        let friend = store.friends.first { $0.id == ownerCode }
-        let owner = invitations.first?.owner ?? friend.map { RoomAccount(name: $0.name, code: $0.id) }
-        let preference = store.contactPreferences?[ownerCode]
-        let accountSessionID = store.accountSessionID
+        let profile = store.contactProfile(for: route)
+        let preference = store.contactPreferences?[route.code]
         List {
-            if let owner {
+            if let profile {
                 Section {
-                    RoomIdentityRow(name: preference?.alias.isEmpty == false ? preference?.alias ?? owner.name : owner.name,
-                                    detail: owner.code, kind: .person)
-                    if let preference, !preference.labels.isEmpty {
-                        Label(preference.labels.joined(separator: " · "), systemImage: "tag")
-                            .font(.subheadline)
+                    RoomIdentityRow(name: profile.person.name, detail: "", kind: .person,
+                                    status: String(localized: profile.relationship.title))
+                        .accessibilityIdentifier("room-contact-identity")
+                    field("Friends code", profile.person.code, selectable: true)
+                        .accessibilityIdentifier("room-contact-friend-code")
+                    if let hostname = profile.serviceHostname {
+                        field("Friends service", hostname, selectable: true)
+                            .accessibilityIdentifier("room-contact-service")
                     }
-                    if let preference, !preference.note.isEmpty {
-                        Text(preference.note).font(.subheadline).foregroundStyle(.secondary)
-                    }
-                    if let friend {
-                        Button("Message", systemImage: "bubble.left") {
+                    if profile.relationship.canMessage {
+                        Button {
                             Task {
-                                if let chat = await store.openFriend(friend) { openChat(chat) }
+                                if let chat = await store.openContactMessage(route) { openChat(chat) }
                             }
+                        } label: {
+                            Label("Message", systemImage: "bubble.left").frame(minHeight: 44)
                         }
                         .accessibilityIdentifier("room-agent-owner-message")
                     }
-                    if store.contactPreferences != nil {
-                        Button("Edit contact", systemImage: "person.crop.circle.badge.checkmark") {
-                            guard store.accountSessionID == accountSessionID else { return }
-                            editor = Editor(id: accountSessionID, preference: preference ?? .init(code: ownerCode))
-                        }
-                        .accessibilityIdentifier("room-edit-contact")
-                    }
                 }
                 .listRowBackground(RoomTheme.surface)
+                if store.contactPreferences != nil {
+                    privateDetails(preference)
+                }
+                let invitations = store.receivedAgentInvitations.filter { $0.owner.code == route.code }
                 if !invitations.isEmpty {
                     Section("Shared Agents") {
                         let pending = invitations.filter { $0.status == .pending }
                         let resolved = invitations.filter { $0.status != .pending }
                         ForEach(pending + resolved) { invitation in
-                            RoomReceivedAgentRow(store: store, invitation: invitation, openChat: openChat)
+                            RoomReceivedAgentRow(store: store, route: route, invitation: invitation, openChat: openChat)
                                 .listRowBackground(Color.clear)
                         }
                     }
                 }
             } else {
-                ContentUnavailableView("Agent invitations unavailable", systemImage: "sparkles")
+                ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
                     .listRowBackground(Color.clear)
             }
-            RoomReceivedAgentListControls(store: store)
+            if store.accountSessionID == route.sessionID {
+                RoomReceivedAgentListControls(store: store)
+            }
         }
         .roomList()
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await store.refreshReceivedAgents() }
+        .refreshable { await store.refreshContact(route) }
         .sheet(item: $editor) { draft in
-            RoomContactPreferencesEditor(store: store, preference: draft.preference, accountSessionID: draft.id)
+            RoomContactPreferencesEditor(store: store, preference: draft.preference,
+                                         accountSessionID: route.sessionID)
         }
+        .onChange(of: profile?.relationship) { _, _ in editor = nil }
+        .onChange(of: store.accountSessionID) { _, _ in editor = nil }
         .accessibilityIdentifier("room-agent-owner-detail")
+    }
+
+    private func privateDetails(_ preference: RoomContactPreference?) -> some View {
+        Section("Private contact details") {
+            if let preference {
+                if !preference.alias.isEmpty {
+                    field("Private alias", preference.alias).accessibilityIdentifier("room-contact-private-alias")
+                }
+                if !preference.note.isEmpty {
+                    field("Private note", preference.note).accessibilityIdentifier("room-contact-private-note")
+                }
+                if !preference.labels.isEmpty {
+                    field("Contact tags", preference.labels.joined(separator: " · "))
+                }
+            }
+            Button {
+                guard store.contactProfile(for: route) != nil, let preferences = store.contactPreferences else { return }
+                editor = Editor(preference: preferences[route.code] ?? .init(code: route.code))
+            } label: {
+                Label("Edit contact", systemImage: "person.crop.circle.badge.checkmark").frame(minHeight: 44)
+            }
+            .accessibilityIdentifier("room-edit-contact")
+        }
+        .listRowBackground(RoomTheme.surface)
+    }
+
+    private func field(_ title: LocalizedStringKey, _ value: String, selectable: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            if selectable {
+                Text(verbatim: value).font(.subheadline).textSelection(.enabled)
+            } else {
+                Text(verbatim: value).font(.subheadline)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private extension RoomContactProfile.Relationship {
+    var title: LocalizedStringResource {
+        switch self {
+        case .acceptedFriend: "Friend"
+        case .mutualContact: "Mutual follows"
+        case .shareOnly: "Agent invitations only"
+        }
     }
 }
 
@@ -104,7 +152,7 @@ private struct RoomContactPreferencesEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Contact name", text: $preference.alias)
+                    TextField("Private alias", text: $preference.alias)
                         .accessibilityIdentifier("room-contact-alias")
                     TextField("Private note", text: $preference.note, axis: .vertical)
                         .lineLimit(2...5)
@@ -221,6 +269,7 @@ struct RoomReceivedAgentListControls: View {
 
 private struct RoomReceivedAgentRow: View {
     let store: RoomStore
+    let route: RoomContactRoute
     let invitation: RoomReceivedAgentInvitation
     let openChat: (RoomChat) -> Void
 
@@ -258,16 +307,16 @@ private struct RoomReceivedAgentRow: View {
                 : AnyLayout(HStackLayout(spacing: 8))
             layout {
                 Button {
-                    Task { await store.answerReceivedAgent(invitation.id, decision: .accept) }
+                    Task { await store.answerReceivedAgent(invitation.id, from: route, decision: .accept) }
                 } label: {
-                    Text("Accept").frame(minHeight: 36)
+                    Text("Accept").frame(minHeight: 44)
                 }
                 .roomProminentButtonStyle()
                 .accessibilityIdentifier("room-received-agent-accept-\(invitation.id)")
                 Button {
-                    Task { await store.answerReceivedAgent(invitation.id, decision: .decline) }
+                    Task { await store.answerReceivedAgent(invitation.id, from: route, decision: .decline) }
                 } label: {
-                    Text("Decline").frame(minHeight: 36)
+                    Text("Decline").frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("room-received-agent-decline-\(invitation.id)")
@@ -275,10 +324,10 @@ private struct RoomReceivedAgentRow: View {
         } else if invitation.canOpenChat {
             Button {
                 Task {
-                    if let chat = await store.openReceivedAgent(invitation.id) { openChat(chat) }
+                    if let chat = await store.openReceivedAgent(invitation.id, from: route) { openChat(chat) }
                 }
             } label: {
-                Label("Open chat", systemImage: "bubble.left").frame(minHeight: 36)
+                Label("Open chat", systemImage: "bubble.left").frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
             .accessibilityIdentifier("room-received-agent-open-\(invitation.id)")
