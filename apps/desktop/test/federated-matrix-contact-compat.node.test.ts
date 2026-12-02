@@ -18,7 +18,10 @@ function notice({
   content = compatibilityNotice(proof), encrypted = true, redacted = false,
 } = {}) {
   const event = new MatrixEvent({ type: EventType.RoomMessage, event_id: eventId, room_id: roomId, sender,
-    content, unsigned: redacted ? { redacted_because: { type: EventType.RoomRedaction } } : {} });
+    content, unsigned: redacted ? { redacted_because: {
+      type: EventType.RoomRedaction, event_id: "$fixture-redaction", sender, origin_server_ts: 1,
+      content: {}, unsigned: {},
+    } } : {} });
   if (encrypted) {
     event.makeEncrypted(EventType.RoomMessageEncrypted,
       { algorithm: "m.megolm.v1.aes-sha2", ciphertext: "fixture" }, "curve-key", "signing-key");
