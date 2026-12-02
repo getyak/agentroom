@@ -72,7 +72,10 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist, histo
     pid_file: join(root, 'synapse.pid'), signing_key_path: join(root, 'signing.key'),
     media_store_path: join(root, 'media'), suppress_key_server_warning: true, trusted_key_servers: [],
     enable_registration: true, enable_registration_without_verification: true,
-    ...(historyBurst && { rc_message: { per_second: 100, burst_count: 100 } }),
+    ...(historyBurst && {
+      rc_message: { per_second: 100, burst_count: 100 },
+      caches: { sync_response_cache_duration: '0s' },
+    }),
     database: { name: 'sqlite3', args: { database: join(root, 'homeserver.sqlite') } },
     federation_domain_whitelist: peer ? [peer.serverName] : [],
     ip_range_blacklist: ipBlocklist,
