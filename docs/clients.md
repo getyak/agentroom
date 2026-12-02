@@ -12,6 +12,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Friends message history | `room-chat-load-older`, `room-chat-load-older-error` |
 | Friends direct photos | `room-friend-photo-picker`, `room-friend-photo-draft`, `room-friend-photo-remove`, `room-friend-photo-error`, `room-friend-photo-open-<messageId>`, `room-friend-photo-preview`, `room-friend-photo-retry`, `room-friend-photo-share` |
 | Friends message replies | `room-message-reply`, `room-reply-preview`, `room-cancel-reply`, `room-reply-quote` |
+| Friends message reactions | `room-friend-reactions-<messageId>`, `room-friend-reaction-choice-<emoji>`, `room-friend-reaction-remove`, `room-friend-reaction-retry` |
 | Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-agent-<id>`, `room-open-agent-chat` |
 | Owned Agent text files | `room-owned-text-attachment-picker`, `room-owned-text-attachment-draft`, `room-owned-text-attachment-remove-<index>`, `room-owned-text-attachment-status`, `room-owned-text-attachment-<messageId>-<index>` |
 | iPhone Agent sharing | `room-agent-share-audience-<audience>`, `room-agent-share-choose-friend`, `room-agent-share-friend-<code>`, `room-agent-share-email`, `room-agent-share-receipt-<audience>`, `room-agent-share-link`, `room-agent-share-active-<audience>-<id>`, `room-revoke-share-<id>`, `room-confirm-share-revoke`. Audience identifiers use `friend`, `email`, `public`, or `unknown` for a legacy active share |

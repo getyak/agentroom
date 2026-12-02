@@ -34,6 +34,7 @@ final class RoomStore {
     private(set) var noticeFocus: RoomPushNotice?
     private(set) var friendsTimelineGeneration = 0
     private(set) var supportsFriendReplies = false
+    private(set) var supportsFriendReactions = false
     private var supportsFriendImageWrites = false
     private var friendImageEligibility: [String: RoomFriendImageScope] = [:]
     private(set) var supportsSourceRetirement = false
@@ -95,6 +96,7 @@ final class RoomStore {
     private struct Receipt: Codable {
         let fingerprint: String
         let requestId: String
+        var reaction: RoomFriendReactionIntent? = nil
     }
 
     private struct CachedSharedCard {
@@ -217,7 +219,8 @@ final class RoomStore {
     @ObservationIgnored private var receivedAgentLastAttempt: Date?
     @ObservationIgnored private var registeredPushToken: String?
     @ObservationIgnored private var openingNotice: UUID?
-    @ObservationIgnored private var receipts: [String: Receipt] = [:]
+    private var receipts: [String: Receipt] = [:]
+    @ObservationIgnored private var friendReactionWrites: Set<String> = []
 
     init() {
         serviceAddress = UserDefaults.standard.string(forKey: "friends-origin")
@@ -373,6 +376,7 @@ final class RoomStore {
         providerLink = nil
         contactState = result
         supportsFriendReplies = result.messageReplies == true
+        supportsFriendReactions = result.messageReactions == true
         supportsFriendImageWrites = result.directImageWrites == true
         supportsSourceRetirement = result.mobileSourceRetirement == true
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
@@ -513,6 +517,7 @@ final class RoomStore {
                 stopAgentRunActivity()
             }
             supportsFriendReplies = state.messageReplies == true
+            supportsFriendReactions = state.messageReactions == true
             supportsFriendImageWrites = state.directImageWrites == true
             if !supportsFriendImageWrites { friendImageEligibility.removeAll() }
             supportsSourceRetirement = state.mobileSourceRetirement == true
@@ -1169,46 +1174,47 @@ final class RoomStore {
     }
 
     func friendsHistoryContext(in chat: RoomChat) -> RoomFriendsHistoryContext? {
-        guard session?.code == account?.profile.code, account != nil,
-              let history = friendsMessageHistory[chat.id] else { return nil }
-        let scope: RoomFriendsHistoryContext.Scope
+        guard let scope = friendsConversationScope(in: chat), let history = friendsMessageHistory[chat.id] else { return nil }
+        return history.context(chatID: chat.id, sessionID: accountSessionID, scope: scope)
+    }
+
+    private func friendsConversationScope(in chat: RoomChat) -> RoomFriendsHistoryContext.Scope? {
+        guard let session, session.code == account?.profile.code else { return nil }
         switch chat.kind {
         case .friend:
             guard friends.contains(where: { $0.id == chat.id }) else { return nil }
             if let relationship = contactState?.relationships?.first(where: { $0.person.code == chat.id && $0.state == "accepted" }) {
-                scope = .accepted(version: relationship.version)
-            } else {
-                guard contactState?.socialContacts?.contains(where: { $0.person.code == chat.id && $0.canMessage }) == true else { return nil }
-                scope = .mutualContact
+                return .accepted(version: relationship.version)
             }
+            return contactState?.socialContacts?.contains(where: { $0.person.code == chat.id && $0.canMessage }) == true
+                ? .mutualContact : nil
         case .group:
             guard let joined = groupAccess.scope(for: chat.id), groupDetails[chat.id]?.room.membership == "joined" else { return nil }
-            scope = .group(joined)
+            return .group(joined)
         case .agent: return nil
         }
-        return history.context(chatID: chat.id, sessionID: accountSessionID, scope: scope)
+    }
+
+    private func friendsMessagePage(before messageID: String, in chat: RoomChat, account current: AccountCredentials)
+        async throws -> (messages: [RoomMessage], cursor: String?) {
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let conversation = chat.kind == .group ? "groupId" : "code"
+        let fields = ["actorCode": current.profile.code, "beforeMessageId": messageID, conversation: chat.id]
+        if chat.kind == .group {
+            let result = try await service.action(FriendMessageHistoryPage<FriendGroupMessage>.self,
+                                                  "message-history", token: current.token, fields: fields)
+            let agents = groupDetails[chat.id]?.agents ?? []
+            return (result.messages.map { groupMessage($0, agents: agents, account: current) }, result.historyCursor)
+        }
+        let result = try await service.action(FriendMessageHistoryPage<FriendMessage>.self,
+                                              "message-history", token: current.token, fields: fields)
+        return (result.messages.map { friendMessage($0, chat: chat, account: current) }, result.historyCursor)
     }
 
     func loadOlderFriendsMessages(in chat: RoomChat, context: RoomFriendsHistoryContext) async throws {
         guard !Task.isCancelled, let current = account, friendsHistoryContext(in: chat) == context else { throw CancellationError() }
-        let service = FriendsTransport(http: http, origin: current.origin)
-        let conversation = chat.kind == .group ? "groupId" : "code"
-        let fields = ["actorCode": current.profile.code, "beforeMessageId": context.cursor, conversation: chat.id]
         do {
-            let cursor: String?
-            let page: [RoomMessage]
-            if chat.kind == .group {
-                let result = try await service.action(FriendMessageHistoryPage<FriendGroupMessage>.self,
-                                                      "message-history", token: current.token, fields: fields)
-                let agents = groupDetails[chat.id]?.agents ?? []
-                page = result.messages.map { groupMessage($0, agents: agents, account: current) }
-                cursor = result.historyCursor
-            } else {
-                let result = try await service.action(FriendMessageHistoryPage<FriendMessage>.self,
-                                                      "message-history", token: current.token, fields: fields)
-                page = result.messages.map { friendMessage($0, chat: chat, account: current) }
-                cursor = result.historyCursor
-            }
+            let (page, cursor) = try await friendsMessagePage(before: context.cursor, in: chat, account: current)
             guard !Task.isCancelled, account?.token == current.token, friendsHistoryContext(in: chat) == context,
                   var history = friendsMessageHistory[chat.id] else { throw CancellationError() }
             guard history.prepend(page, before: context.cursor, cursor: cursor) else {
@@ -1352,6 +1358,130 @@ final class RoomStore {
               acceptedFriends.contains(where: { $0.id == chat.id }),
               let relationship = contactState?.relationships?.first(where: { $0.person.code == chat.id && $0.state == "accepted" }) else { return nil }
         return RoomFriendImageScope(sessionID: accountSessionID, peer: chat.id, relationshipVersion: relationship.version)
+    }
+
+    func friendReactionContext(in chat: RoomChat) -> RoomFriendReactionContext? {
+        guard supportsFriendReactions, let session, let scope = friendsConversationScope(in: chat) else { return nil }
+        let destination: RoomFriendReactionDestination
+        let groupScope: UUID?
+        switch scope {
+        case .accepted(let version):
+            destination = .direct(peer: chat.id, acceptedVersion: version)
+            groupScope = nil
+        case .mutualContact:
+            destination = .direct(peer: chat.id, acceptedVersion: nil)
+            groupScope = nil
+        case .group(let joined):
+            destination = .group(id: chat.id)
+            groupScope = joined
+        }
+        return RoomFriendReactionContext(sessionID: accountSessionID, actorCode: session.code,
+                                         destination: destination, groupScope: groupScope)
+    }
+
+    func canReact(to messageID: String) -> Bool {
+        UUID(uuidString: messageID)?.uuidString.lowercased() == messageID
+    }
+
+    func hasUnconfirmedFriendReaction(_ messageID: String, in context: RoomFriendReactionContext) -> Bool {
+        guard let current = account, context.sessionID == accountSessionID else { return false }
+        let receipt = receipts[reactionReceiptKey(messageID, context)]
+        return receipt?.reaction?.actorCode == context.actorCode
+            && receipt?.reaction?.destination == context.destination
+            && receipt?.reaction?.messageID == messageID
+            && receipt?.fingerprint == reactionReceiptBinding(current)
+    }
+
+    func updateFriendReaction(_ choice: RoomFriendReactionChoice, to messageID: String,
+                              in chat: RoomChat, context: RoomFriendReactionContext) async {
+        guard !Task.isCancelled, let current = account, friendReactionContext(in: chat) == context,
+              canReact(to: messageID), messages[chat.id]?.contains(where: { $0.id == messageID }) == true else { return }
+        let key = reactionReceiptKey(messageID, context)
+        guard friendReactionWrites.insert(key).inserted else { return }
+        let binding = reactionReceiptBinding(current)
+        defer {
+            if accountSessionID == context.sessionID { friendReactionWrites.remove(key) }
+        }
+
+        let saved = receipts[key]
+        let intent: RoomFriendReactionIntent
+        let clientID: String
+        if hasUnconfirmedFriendReaction(messageID, in: context), let saved, let reaction = saved.reaction {
+            guard choice == .retry else { return }
+            intent = reaction
+            clientID = saved.requestId
+        } else {
+            let emoji: RoomFriendReactionEmoji?
+            switch choice {
+            case .select(let value): emoji = value
+            case .remove: emoji = nil
+            case .retry: return
+            }
+            intent = RoomFriendReactionIntent(actorCode: context.actorCode, destination: context.destination,
+                                              messageID: messageID, emoji: emoji)
+            clientID = UUID().uuidString.lowercased()
+            var next = receipts
+            next[key] = Receipt(fingerprint: binding, requestId: clientID, reaction: intent)
+            do {
+                // Persist the exact selection before dispatch so an uncertain result can be replayed.
+                try RoomKeychain.save(next, key: "receipts")
+                receipts = next
+            } catch {
+                errorMessage = error.localizedDescription
+                return
+            }
+        }
+
+        do {
+            let service = FriendsTransport(http: http, origin: current.origin)
+            try await service.react(intent, account: current, clientID: clientID)
+        } catch {
+            guard accountSessionID == context.sessionID, receipts[key]?.requestId == clientID else { return }
+            let status = (error as? RoomServerError)?.status
+            if RoomFriendReactionIntent.needsRetry(status: status) { return }
+            finishReceipt(key)
+            guard !Task.isCancelled, friendReactionContext(in: chat) == context else { return }
+            errorMessage = error.localizedDescription
+            if status == 401 || status == 403 {
+                await refreshFriendsState(current)
+            }
+            return
+        }
+        guard accountSessionID == context.sessionID, receipts[key]?.requestId == clientID else { return }
+        finishReceipt(key)
+        guard !Task.isCancelled, friendReactionContext(in: chat) == context else { return }
+        await refreshFriendReaction(messageID, in: chat, account: current, context: context)
+    }
+
+    private func refreshFriendReaction(_ messageID: String, in chat: RoomChat, account current: AccountCredentials,
+                                       context: RoomFriendReactionContext) async {
+        guard let anchor = friendsMessageHistory[chat.id]?.reactionReadAnchor(for: messageID) else {
+            await loadMessages(chat: chat)
+            return
+        }
+        do {
+            // The latest page leaves already loaded older rows intact. Read this row through its visible successor.
+            let (page, _) = try await friendsMessagePage(before: anchor, in: chat, account: current)
+            guard !Task.isCancelled, friendReactionContext(in: chat) == context,
+                  let fresh = page.first(where: { $0.id == messageID }),
+                  let index = messages[chat.id]?.firstIndex(where: { $0.id == messageID }),
+                  var history = friendsMessageHistory[chat.id],
+                  history.replaceOlderReactions(fresh.friendReactions, for: messageID) else { return }
+            friendsMessageHistory[chat.id] = history
+            messages[chat.id]?[index].friendReactions = fresh.friendReactions
+        } catch {
+            guard !Task.isCancelled, friendReactionContext(in: chat) == context else { return }
+            let status = (error as? RoomServerError)?.status
+            if status == 401 || status == 403 { await refreshFriendsState(current) }
+        }
+    }
+
+    private func reactionReceiptKey(_ messageID: String, _ context: RoomFriendReactionContext) -> String {
+        "friend-reaction/\(context.destination.action)/\(messageID)"
+    }
+
+    private func reactionReceiptBinding(_ account: AccountCredentials) -> String {
+        Self.fingerprint(account.origin.absoluteString + "\n" + account.token)
     }
 
     func canSendFriendImage(in chat: RoomChat, scope: RoomFriendImageScope) -> Bool {
@@ -2140,6 +2270,7 @@ final class RoomStore {
         deferredInviteURL = nil
         contactState = nil
         supportsFriendReplies = false
+        supportsFriendReactions = false
         supportsFriendImageWrites = false
         friendImageEligibility.removeAll()
         supportsSourceRetirement = false
@@ -2166,6 +2297,7 @@ final class RoomStore {
         retiredSourceIds = []
         messages = [:]
         receipts = [:]
+        friendReactionWrites.removeAll()
         onlineSources = []
         for key in ["account", "sources", "receipts", "shared-cards", "friend-read"] { RoomKeychain.remove(key) }
         rebuild()
@@ -2245,14 +2377,16 @@ final class RoomStore {
         let target = message.targetAgentId.map { id in agents.first { $0.id == id }?.name ?? String(localized: "Group Agent") }
         return RoomMessage(id: message.id, text: message.text, sender: message.name, isMine: !isAgent && message.from == account.profile.code,
                            time: message.createdAt, isAgent: isAgent, senderId: message.agentId ?? message.from,
-                           targetAgentName: target, agentJobState: message.jobState, replyTo: message.replyTo)
+                           targetAgentName: target, agentJobState: message.jobState, replyTo: message.replyTo,
+                           friendReactions: message.reactions ?? [])
     }
 
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
         let mine = message.from == account.profile.code
         return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
                            isMine: mine, time: message.createdAt, replyTo: message.replyTo,
-                           friendImage: message.image?.isSupported == true ? message.image : nil)
+                           friendImage: message.image?.isSupported == true ? message.image : nil,
+                           friendReactions: message.reactions ?? [])
     }
 
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {
