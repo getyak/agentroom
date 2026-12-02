@@ -57,7 +57,7 @@ Keep the `.xcresult` bundle in the managed artifact. The test attaches screensho
 
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
 
-Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the same encrypted event on both servers. The UI test checks the image type, filename and caption, hides an image with a clear attachment descriptor, and removes the image after redaction. The peer exercises Matrix JS SDK interoperability. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
+Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. Each fixture server allows federation with its exact peer and trusts only that peer's ephemeral TLS certificate. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the event type on both servers. The UI test checks the image filename and caption, hides both an encrypted event with a clear attachment and a plaintext event with an encrypted file descriptor, and removes the valid image after redaction. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
 
 ### Live Activity acceptance
 

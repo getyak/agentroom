@@ -44,6 +44,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct MatrixImageEvents: Decodable {
         let encryptedImageId: String
         let clearAttachmentId: String
+        let plaintextImageId: String
     }
 
     private struct LiveActivityContract: Decodable {
@@ -559,6 +560,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(app.staticTexts["federated-image.png"])
         wait(app.staticTexts["A caption from the Matrix peer."])
         XCTAssertFalse(identified("room-matrix-message-" + images.clearAttachmentId, in: app).exists)
+        XCTAssertFalse(identified("room-matrix-message-" + images.plaintextImageId, in: app).exists)
+        XCTAssertFalse(app.staticTexts["plaintext-outer.png"].exists)
         let redaction: Status = try await read("matrix-peer-redact-image", at: endpoint)
         XCTAssertTrue(redaction.ok)
         XCTAssertTrue(receivedImage.waitForNonExistence(timeout: 25))

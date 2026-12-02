@@ -1,5 +1,6 @@
 import { execFileSync, spawn } from 'node:child_process';
-import { createCipheriv, createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -21,22 +22,48 @@ async function until(read, reason, timeout = 18_000) {
   throw new Error(reason);
 }
 
-async function startHomeserver(root, python, allocatePort, federated, processes) {
-  const clientPort = await allocatePort();
-  let federationPort;
-  if (federated) {
-    do { federationPort = await allocatePort(); } while (federationPort === clientPort);
+async function planHomeserver(root, allocatePort, federated, usedPorts) {
+  async function reserve() {
+    for (let attempt = 0; attempt < 16; attempt++) {
+      const port = await allocatePort();
+      if (!usedPorts.has(port)) {
+        usedPorts.add(port);
+        return port;
+      }
+    }
+    throw new Error('Could not allocate distinct loopback Matrix fixture ports.');
   }
+  const clientPort = await reserve();
+  const federationPort = federated ? await reserve() : null;
   const serverName = federated ? '127.0.0.1:' + federationPort : 'matrix.iphone-fixture.test';
   const homeserver = 'http://127.0.0.1:' + clientPort;
-  const config = join(root, 'homeserver.yaml');
   await mkdir(root, { mode: 0o700 });
   const cert = join(root, 'tls.crt'), key = join(root, 'tls.key');
+  if (federated) {
+    const certConfig = join(root, 'tls.cnf');
+    await writeFile(certConfig, `[req]
+prompt = no
+distinguished_name = fixture
+x509_extensions = loopback
+[fixture]
+CN = 127.0.0.1
+[loopback]
+subjectAltName = IP:127.0.0.1
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
+`, { mode: 0o600 });
+    execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+      '-days', '1', '-config', certConfig, '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  }
+  return { root, clientPort, federationPort, serverName, homeserver, cert, key };
+}
+
+async function startHomeserver(plan, peer, python, processes) {
+  const { root, clientPort, federationPort, serverName, homeserver, cert, key } = plan;
+  const config = join(root, 'homeserver.yaml');
   const listeners = [{ type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false,
     resources: [{ names: ['client'] }] }];
-  if (federated) {
-    execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes',
-      '-days', '1', '-subj', '/CN=127.0.0.1', '-keyout', key, '-out', cert], { stdio: 'ignore' });
+  if (peer) {
     listeners.push({ type: 'http', port: federationPort, bind_addresses: ['127.0.0.1'], tls: true,
       resources: [{ names: ['federation'] }] });
   }
@@ -46,45 +73,75 @@ async function startHomeserver(root, python, allocatePort, federated, processes)
     media_store_path: join(root, 'media'), suppress_key_server_warning: true, trusted_key_servers: [],
     enable_registration: true, enable_registration_without_verification: true,
     database: { name: 'sqlite3', args: { database: join(root, 'homeserver.sqlite') } },
-    // These self-signed federation listeners and databases belong to the loopback fixture.
-    ...(federated && { tls_certificate_path: cert, tls_private_key_path: key,
-      federation_verify_certificates: false, ip_range_blacklist: [] }),
+    federation_domain_whitelist: peer ? [peer.serverName] : [],
+    ip_range_blacklist: ['0.0.0.0/0', '::/0'],
+    ...(peer && { tls_certificate_path: cert, tls_private_key_path: key,
+      federation_custom_ca_list: [peer.cert], ip_range_whitelist: ['127.0.0.1/32'] }),
     listeners,
   }), { mode: 0o600 });
   execFileSync(python, ['-m', 'synapse.app.homeserver', '--config-path', config, '--generate-keys'], {
     cwd: root, stdio: 'ignore',
   });
   const log = openSync(join(root, 'synapse.log'), 'wx', 0o600);
-  const child = spawn(python, ['-m', 'synapse.app.homeserver', '--config-path', config], {
-    cwd: root, stdio: ['ignore', log, log],
-  });
-  closeSync(log);
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (['http_proxy', 'https_proxy', 'all_proxy'].includes(key.toLowerCase())) delete env[key];
+  }
+  let child;
+  try {
+    child = spawn(python, ['-m', 'synapse.app.homeserver', '--config-path', config], {
+      cwd: root, env, stdio: ['ignore', log, log],
+    });
+  } finally { closeSync(log); }
   processes.push(child);
+  let startError;
+  child.once('error', error => { startError = error; });
   await until(async () => {
+    if (startError) throw startError;
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Isolated Matrix server exited.');
     const response = await fetch(homeserver + '/_matrix/client/versions', { signal: AbortSignal.timeout(1000) }).catch(() => null);
     return response?.ok;
   }, 'Isolated Matrix server did not become ready.');
-  return { homeserver, serverName };
+}
+
+async function stopHomeserver(child) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  const exited = once(child, 'exit');
+  const deadline = setTimeout(() => child.kill('SIGKILL'), 2500);
+  try {
+    child.kill('SIGTERM');
+    await exited;
+  } finally { clearTimeout(deadline); }
 }
 
 export async function openMatrixFixture(directory, python, allocatePort, { prepareBackup = false, federated = false } = {}) {
   const { ClientEvent, EventType, MsgType, createClient } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk')));
   const processes = [];
-  const synced = [];
-  async function close() {
-    for (const client of synced) client.stopClient();
-    await Promise.all(processes.map(async child => {
-      if (child.exitCode === null && child.signalCode === null) {
-        await new Promise(resolve => { child.once('exit', resolve); child.kill('SIGTERM'); });
+  const clients = [];
+  let closing;
+  function close() {
+    closing ??= (async () => {
+      try {
+        const stopped = await Promise.allSettled(clients.map(async client => {
+          try { client.stopClient(); }
+          finally { client.http.abort(); }
+        }));
+        const failure = stopped.find(result => result.status === 'rejected');
+        if (failure) throw failure.reason;
+      } finally {
+        await Promise.all(processes.map(stopHomeserver));
       }
-    }));
+    })();
+    return closing;
   }
   try {
-    const phoneHome = await startHomeserver(join(directory, 'matrix'), python, allocatePort, federated, processes);
+    const ports = new Set();
+    const phoneHome = await planHomeserver(join(directory, 'matrix'), allocatePort, federated, ports);
     const peerHome = federated
-      ? await startHomeserver(join(directory, 'matrix-peer'), python, allocatePort, true, processes)
+      ? await planHomeserver(join(directory, 'matrix-peer'), allocatePort, true, ports)
       : phoneHome;
+    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes);
+    if (federated) await startHomeserver(peerHome, phoneHome, python, processes);
     const { homeserver } = phoneHome;
     async function register(baseUrl, username, cryptoCallbacks) {
       const auth = createClient({ baseUrl, logger });
@@ -98,6 +155,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
       }
       const client = createClient({ baseUrl, logger, userId: account.user_id,
         deviceId: account.device_id, accessToken: account.access_token, cryptoCallbacks });
+      clients.push(client);
       return { userId: account.user_id, password, client };
     }
     let secretStorageKey;
@@ -109,12 +167,20 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     const peer = desktop.client;
     async function start(client) {
       await client.initRustCrypto({ useIndexedDB: false });
-      synced.push(client);
-      const sync = new Promise(resolve => client.on(ClientEvent.Sync, state => {
-        if (state === 'PREPARED' || state === 'SYNCING') resolve();
-      }));
-      await client.startClient({ initialSyncLimit: 20, disablePresence: true });
-      await Promise.race([sync, delay(15_000).then(() => { throw new Error('Isolated Matrix peer did not sync.'); })]);
+      const { promise: sync, resolve } = Promise.withResolvers();
+      const synced = state => { if (state === 'PREPARED' || state === 'SYNCING') resolve(); };
+      const deadline = new AbortController();
+      client.on(ClientEvent.Sync, synced);
+      try {
+        await client.startClient({ initialSyncLimit: 20, disablePresence: true });
+        await Promise.race([
+          sync,
+          delay(15_000, undefined, { signal: deadline.signal }).then(() => { throw new Error('Isolated Matrix peer did not sync.'); }),
+        ]);
+      } finally {
+        deadline.abort();
+        client.off(ClientEvent.Sync, synced);
+      }
     }
     await start(peer);
 
@@ -158,13 +224,13 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
       if (!recoveryKey) throw new Error('The isolated backup did not generate a recovery key.');
     }
 
-    async function assertEncryptedOnBothHomeservers(eventId) {
+    async function assertOnBothHomeservers(eventId, expectedType = EventType.RoomMessageEncrypted, matches = () => true) {
       for (const account of [peer, phone.client]) {
         await until(async () => {
           const event = await account.fetchRoomEvent(roomId, eventId).catch(() => null);
-          if (event && event.type !== EventType.RoomMessageEncrypted) throw new Error('Matrix peer event was not encrypted on the wire.');
+          if (event && (event.type !== expectedType || !matches(event.content))) throw new Error('The Matrix fixture event did not match its wire contract.');
           return Boolean(event);
-        }, 'Encrypted event did not reach both Matrix accounts.');
+        }, 'The Matrix fixture event did not reach both accounts.');
       }
     }
 
@@ -179,7 +245,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         }, 'The phone did not upload its Matrix encryption keys.');
         await peer.getCrypto().forceDiscardSession(roomId);
         const { event_id: eventId } = await peer.sendTextMessage(roomId, 'Encrypted message from desktop.');
-        await assertEncryptedOnBothHomeservers(eventId);
+        await assertOnBothHomeservers(eventId);
         return true;
       },
       async sendImages() {
@@ -192,17 +258,32 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         const { event_id: clearAttachmentId } = await peer.sendMessage(roomId, {
           msgtype: MsgType.Image, url, body: 'Image without encrypted file metadata',
         });
-        const { event_id: encryptedImageId } = await peer.sendMessage(roomId, {
+        const image = {
           msgtype: MsgType.Image, body: 'A caption from the Matrix peer.', filename: 'federated-image.png',
           info: { mimetype: 'image/png', size: png.length, w: 1, h: 1 },
           file: { url, v: 'v2', iv: iv.toString('base64').replace(/=+$/, ''),
             key: { kty: 'oct', alg: 'A256CTR', ext: true, key_ops: ['encrypt', 'decrypt'], k: key.toString('base64url') },
             hashes: { sha256: createHash('sha256').update(bytes).digest('base64').replace(/=+$/, '') } },
+        };
+        // The SDK automatically encrypts sendMessage in this room. Use the fixture's loopback client API for the wire negative.
+        const clearWireImage = { ...image, body: 'Plaintext outer image fixture', filename: 'plaintext-outer.png' };
+        const raw = await fetch(`${peerHome.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${randomUUID()}`, {
+          method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(5000),
+          headers: { Authorization: 'Bearer ' + peer.getAccessToken(), 'Content-Type': 'application/json' },
+          body: JSON.stringify(clearWireImage),
         });
-        await assertEncryptedOnBothHomeservers(clearAttachmentId);
-        await assertEncryptedOnBothHomeservers(encryptedImageId);
+        if (!raw.ok) throw new Error('The loopback Matrix peer rejected the plaintext image fixture.');
+        const { event_id: plaintextImageId } = await raw.json();
+        if (typeof plaintextImageId !== 'string' || !plaintextImageId.startsWith('$')) throw new Error('The plaintext image event has no Matrix event ID.');
+        const { event_id: encryptedImageId } = await peer.sendMessage(roomId, image);
+        await assertOnBothHomeservers(clearAttachmentId);
+        await assertOnBothHomeservers(plaintextImageId, EventType.RoomMessage, content =>
+          content?.msgtype === MsgType.Image && content?.filename === clearWireImage.filename &&
+          content?.file?.v === image.file.v && content?.file?.url === image.file.url &&
+          content?.file?.hashes?.sha256 === image.file.hashes.sha256);
+        await assertOnBothHomeservers(encryptedImageId);
         imageId = encryptedImageId;
-        return { encryptedImageId, clearAttachmentId };
+        return { encryptedImageId, clearAttachmentId, plaintextImageId };
       },
       async redactImage() {
         if (!imageId) return false;
@@ -219,7 +300,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
           }
           return false;
         }, 'The peer did not decrypt the phone message.');
-        await assertEncryptedOnBothHomeservers(eventId);
+        await assertOnBothHomeservers(eventId);
         return true;
       },
       close,
