@@ -634,6 +634,8 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
 
+`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。读取目录只提供发现能力，iPhone 访问来源仍使用原生 `mobile-source-list` 与独立配对授权。
+
 ### 临时组队
 
 在个人工作区从自己的普通私聊发起。MCP、原生个人服务会话和访客身份不参与自动派工。本机助手及已经连接的 A2A 联系人使用现有执行队列。
@@ -668,13 +670,13 @@ Paths below are relative to `/api/mobile/v1`.
 | Method | Path | Contract |
 | --- | --- | --- |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
-| GET | `/state` | Returns `{sourceId,sourceName,agents,threads,approvals}` scoped to this source |
+| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,agents,threads,approvals}` scoped to this source. An explicit `true` enables email as a share audience |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
-| POST | `/agents/:id/share` | `{clientId,recipient?,name?,description?}` returns `{url,cardId}`. A recipient code limits the card to that verified friend. The default description is empty |
-| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,recipient?}]}` for cards owned by the current Mac device |
+| POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?}` returns `{url,cardId}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Omitting `audience` uses the original friend-code or public-link behavior, supported by previous Mac versions. The default description is empty. Replaying the exact request for a revoked link returns `409 card_share_revoked` |
+| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
 | POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
 | DELETE | `/device` | Revokes the current phone credential |
 

@@ -340,10 +340,12 @@ struct RoomAgentDetailView: View {
                     RoomPrimaryButton(title: "Message", systemImage: "bubble.left") { startChat() }
                         .disabled(opening)
                         .accessibilityIdentifier("room-open-agent-chat")
-                    if !agent.isShared {
+                    if store.canShareAgent(agent) {
                         Button("Share Agent", systemImage: "square.and.arrow.up") { sheet = .share }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-share-agent")
+                    }
+                    if store.canManageShares(agent) {
                         Button("Manage sharing", systemImage: "person.2.badge.gearshape") { sheet = .manage }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-manage-shares")
@@ -498,88 +500,340 @@ struct RoomApprovalView: View {
     }
 }
 
+private extension RoomShareAudience {
+    var title: LocalizedStringResource {
+        switch self {
+        case .friend: "One friend"
+        case .email: "Verified email"
+        case .publicLink: "Anyone with the link"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .friend: "person"
+        case .email: "envelope"
+        case .publicLink: "link"
+        }
+    }
+
+    var accessDescription: LocalizedStringResource {
+        switch self {
+        case .friend: "Only the selected friend can start a chat after signing in."
+        case .email: "Only someone signed in with the matching verified email can start a chat."
+        case .publicLink: "Guests can open the card without signing in. You approve each guest’s first message."
+        }
+    }
+}
+
 private struct RoomShareAgentView: View {
     let store: RoomStore
     let agent: RoomAgent
 
     @Environment(\.dismiss) private var dismiss
-    @State private var recipientID = ""
-    @State private var name = ""
+    @State private var audience = RoomShareAudience.friend
+    @State private var friendID: String?
+    @State private var email = ""
+    @State private var name: String
     @State private var description = ""
-    @State private var generatedURL: URL?
+    @State private var share: RoomShare?
     @State private var generating = false
+    @State private var problem: String?
 
-    private var recipient: RoomFriend? {
-        store.friends.first { $0.id == recipientID }
+    init(store: RoomStore, agent: RoomAgent) {
+        self.store = store
+        self.agent = agent
+        _name = State(initialValue: agent.name)
+    }
+
+    private var selectedFriend: RoomFriend? {
+        store.acceptedFriends.first { $0.id == friendID }
+    }
+
+    private var target: RoomShareTarget? {
+        switch audience {
+        case .friend: selectedFriend.map(RoomShareTarget.friend)
+        case .email: store.supportsEmailSharing(agent) ? RoomShareTarget.normalizedEmail(email).map(RoomShareTarget.email) : nil
+        case .publicLink: .publicLink
+        }
+    }
+
+    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private var canCreate: Bool {
+        !generating && !store.busy && store.canShareAgent(agent) && target != nil &&
+            (1...64).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
     }
 
     var body: some View {
         NavigationStack {
             Form {
-                Section("Who can open the card") {
-                    Picker("Audience", selection: $recipientID) {
-                        Text("Anyone with the link").tag("")
-                        ForEach(store.friends, id: \.id) { friend in
-                            Text(friend.name).tag(friend.id)
-                        }
+                if let share {
+                    receiptSection(share)
+                } else {
+                    audienceSection
+                    recipientSection
+                    detailsSection
+                    if let problem {
+                        Text(problem)
+                            .foregroundStyle(.red)
+                            .listRowBackground(RoomTheme.surface)
                     }
-                }
-                .disabled(generatedURL != nil)
-                Section("Public details") {
-                    TextField("Agent name", text: $name)
-                        .accessibilityIdentifier("room-share-agent-name")
-                    TextField("Description", text: $description, axis: .vertical)
-                        .lineLimit(2...6)
-                        .accessibilityIdentifier("room-share-agent-description")
-                }
-                .disabled(generatedURL != nil)
-                Section {
-                    if let generatedURL {
-                        ShareLink(item: generatedURL, subject: Text(name)) {
-                            Label("Share link", systemImage: "square.and.arrow.up")
-                        }
-                        .accessibilityIdentifier("room-agent-share-link")
-                    } else {
-                        Button {
-                            createLink()
-                        } label: {
-                            if generating {
-                                ProgressView("Creating link")
-                            } else {
-                                Label("Create share link", systemImage: "link")
-                            }
-                        }
-                        .disabled(generating || name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (!recipientID.isEmpty && recipient == nil))
-                        .accessibilityIdentifier("room-create-agent-share")
+                    if generating {
+                        ProgressView("Creating link")
+                            .listRowBackground(RoomTheme.surface)
                     }
-                } footer: {
-                    Text("The recipient can request a separate conversation with the Agent. Private chats and workspace files stay in your workspace.")
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .scrollContentBackground(.hidden)
             .background(RoomTheme.page.ignoresSafeArea())
             .navigationTitle("Share Agent")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", role: .cancel) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", role: .cancel) { dismiss() }
+                        .disabled(generating)
+                }
+                if share == nil {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Create link", action: createLink)
+                            .disabled(!canCreate)
+                            .accessibilityIdentifier("room-create-agent-share")
+                    }
+                }
             }
         }
-        .task {
-            name = agent.name
-            description = agent.summary
+        .interactiveDismissDisabled(generating)
+    }
+
+    private var audienceSection: some View {
+        Section("Who can start a chat") {
+            ForEach(RoomShareAudience.allCases, id: \.self) { option in
+                Button {
+                    audience = option
+                    problem = nil
+                } label: {
+                    HStack(alignment: .top, spacing: 12) {
+                        Image(systemName: option.symbol)
+                            .foregroundStyle(RoomTheme.accent)
+                            .frame(width: 24)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(option.title).font(.headline)
+                            Text(option.accessDescription).font(.footnote).foregroundStyle(.secondary)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: audience == option ? "checkmark.circle.fill" : "circle")
+                            .foregroundStyle(audience == option ? RoomTheme.accent : Color.secondary)
+                            .accessibilityHidden(true)
+                    }
+                    .foregroundStyle(.primary)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .contentShape(.rect)
+                    .accessibilityElement(children: .combine)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(audience == option ? .isSelected : [])
+                .accessibilityIdentifier("room-agent-share-audience-\(option.rawValue)")
+            }
+            .listRowBackground(RoomTheme.surface)
+        }
+        .disabled(generating)
+    }
+
+    @ViewBuilder private var recipientSection: some View {
+        switch audience {
+        case .friend:
+            Section("Recipient") {
+                if store.acceptedFriends.isEmpty {
+                    let hint: LocalizedStringKey = store.supportsEmailSharing(agent)
+                        ? "You can share with a verified email before you add friends." : "No accepted friends"
+                    Text(hint)
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(RoomTheme.surface)
+                } else {
+                    NavigationLink {
+                        RoomShareFriendPicker(store: store, friendID: $friendID)
+                    } label: {
+                        if let selectedFriend {
+                            RoomIdentityRow(name: selectedFriend.name, detail: selectedFriend.id, kind: .person)
+                        } else {
+                            Label("Choose a friend", systemImage: "person.crop.circle")
+                        }
+                    }
+                    .listRowBackground(RoomTheme.surface)
+                    .accessibilityIdentifier("room-agent-share-choose-friend")
+                }
+            }
+            .disabled(generating)
+        case .email:
+            Section("Recipient") {
+                if store.supportsEmailSharing(agent) {
+                    TextField("Recipient email address", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .listRowBackground(RoomTheme.surface)
+                        .accessibilityIdentifier("room-agent-share-email")
+                } else {
+                    Text("Update the source Mac to share by email.")
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(RoomTheme.surface)
+                }
+            }
+            .disabled(generating)
+        case .publicLink:
+            EmptyView()
+        }
+    }
+
+    private var detailsSection: some View {
+        Section {
+            TextField("Agent name", text: $name)
+                .accessibilityIdentifier("room-share-agent-name")
+                .listRowBackground(RoomTheme.surface)
+            TextField("Description (optional)", text: $description, axis: .vertical)
+                .lineLimit(2...6)
+                .accessibilityIdentifier("room-share-agent-description")
+                .listRowBackground(RoomTheme.surface)
+        } header: {
+            Text("Card details")
+        } footer: {
+            if trimmedName.utf16.count > 64 || trimmedDescription.utf16.count > 400 {
+                Text("Use up to 64 characters for the name and 400 for the description.")
+            } else {
+                Text("Anyone with the link can see the Agent name, description, and your display name.")
+            }
+        }
+        .disabled(generating)
+    }
+
+    private func receiptSection(_ share: RoomShare) -> some View {
+        Section {
+            RoomShareAccessRow(share: share, friends: store.friends)
+                .accessibilityIdentifier("room-agent-share-receipt-\(share.audience ?? "")")
+                .listRowBackground(RoomTheme.surface)
+            ShareLink(item: share.url, subject: Text(trimmedName)) {
+                Label("Share link", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier("room-agent-share-link")
+            .listRowBackground(RoomTheme.surface)
+        } header: {
+            Text("Link created")
+        } footer: {
+            if let audience = share.resolvedAudience {
+                Text(audience.accessDescription)
+            }
         }
     }
 
     private func createLink() {
-        guard !generating else { return }
+        guard canCreate, let target else { return }
+        let displayName = trimmedName
+        let displayDescription = trimmedDescription
         generating = true
-        let selectedRecipient = recipient
-        let displayName = name
-        let displayDescription = description
+        problem = nil
         Task {
-            generatedURL = await store.shareAgent(agent, recipient: selectedRecipient, name: displayName, description: displayDescription)
+            share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription) {
+                problem = $0
+            }
             generating = false
         }
+    }
+}
+
+private struct RoomShareFriendPicker: View {
+    let store: RoomStore
+    @Binding var friendID: String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    private var results: [RoomFriend] {
+        guard !search.isEmpty else { return store.acceptedFriends }
+        return store.acceptedFriends.filter { $0.name.localizedStandardContains(search) || $0.id.localizedStandardContains(search) }
+    }
+
+    var body: some View {
+        List {
+            if results.isEmpty {
+                if search.isEmpty {
+                    Text("No accepted friends")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ContentUnavailableView.search(text: search)
+                        .listRowBackground(Color.clear)
+                }
+            }
+            ForEach(results) { friend in
+                Button {
+                    friendID = friend.id
+                    dismiss()
+                } label: {
+                    HStack {
+                        RoomIdentityRow(name: friend.name, detail: friend.id, kind: .person)
+                        if friendID == friend.id {
+                            Image(systemName: "checkmark")
+                                .foregroundStyle(RoomTheme.accent)
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(friendID == friend.id ? .isSelected : [])
+                .accessibilityIdentifier("room-agent-share-friend-\(friend.id)")
+                .listRowBackground(RoomTheme.surface)
+            }
+        }
+        .roomList()
+        .navigationTitle("Choose a friend")
+        .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $search, prompt: "Search friends")
+    }
+}
+
+private struct RoomShareAccessRow: View {
+    let share: RoomShare
+    let friends: [RoomFriend]
+
+    private var recipient: String? {
+        guard let recipient = share.recipient else { return nil }
+        switch share.resolvedAudience {
+        case .friend:
+            guard let friend = friends.first(where: { $0.id == recipient }) else { return recipient }
+            return "\(friend.name) · \(recipient)"
+        case .email:
+            return recipient
+        case .publicLink, nil:
+            return nil
+        }
+    }
+
+    var body: some View {
+        let audience = share.resolvedAudience
+        Label {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(audience?.title ?? "Share audience unavailable")
+                    .font(.headline)
+                if let recipient {
+                    Text(recipient)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                } else if audience == nil {
+                    Text("Check access on the source Mac.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } icon: {
+            Image(systemName: audience?.symbol ?? "questionmark.circle")
+                .foregroundStyle(RoomTheme.accent)
+                .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -591,28 +845,42 @@ private struct RoomManageSharesView: View {
     @State private var shares: [RoomShare]?
     @State private var toRevoke: RoomShare?
     @State private var revoking = false
+    @State private var loading = false
+    @State private var problem: String?
 
     var body: some View {
         NavigationStack {
             List {
+                if let problem {
+                    Text(problem)
+                        .foregroundStyle(.red)
+                        .listRowBackground(RoomTheme.surface)
+                    if shares == nil {
+                        Button("Try again") { Task { await reload() } }
+                            .listRowBackground(RoomTheme.surface)
+                    }
+                }
                 if let shares {
                     if shares.isEmpty {
                         RoomEmptyView(title: "No active shares", symbol: "link", detail: "Links you create for this Agent appear here.")
                             .listRowBackground(Color.clear)
                     } else {
-                        ForEach(shares, id: \.id) { share in
-                            VStack(alignment: .leading, spacing: 5) {
-                                Text(audience(share))
-                                    .font(.headline)
-                                ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                        ForEach(shares) { share in
+                            VStack(alignment: .leading, spacing: 8) {
+                                RoomShareAccessRow(share: share, friends: store.friends)
+                                    .accessibilityIdentifier("room-agent-share-active-\(share.resolvedAudience?.rawValue ?? "unknown")-\(share.id)")
+                                if share.resolvedAudience != nil {
+                                    ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                                }
                                 Button("Revoke", role: .destructive) { toRevoke = share }
-                                    .disabled(revoking)
+                                    .disabled(revoking || loading)
                                     .accessibilityIdentifier("room-revoke-share-\(share.id)")
                             }
                             .buttonStyle(.borderless)
+                            .listRowBackground(RoomTheme.surface)
                         }
                     }
-                } else {
+                } else if problem == nil {
                     RoomLoadingView(title: "Loading shares")
                         .listRowBackground(Color.clear)
                 }
@@ -621,32 +889,43 @@ private struct RoomManageSharesView: View {
             .navigationTitle("Sharing")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Done", role: .cancel) { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", role: .cancel) { dismiss() }
+                        .disabled(revoking)
+                }
             }
-            .task { shares = await store.listShares(agent) }
-            .refreshable { shares = await store.listShares(agent) }
+            .task { await reload() }
+            .refreshable { await reload() }
             .confirmationDialog("Revoke this share?", isPresented: Binding(
                 get: { toRevoke != nil },
                 set: { if !$0 { toRevoke = nil } }
             ), titleVisibility: .visible, presenting: toRevoke) { share in
                 Button("Revoke", role: .destructive) { revoke(share) }
+                    .accessibilityIdentifier("room-confirm-share-revoke")
                 Button("Cancel", role: .cancel) {}
             } message: { _ in
                 Text("The link stops granting access to this Agent.")
             }
         }
+        .interactiveDismissDisabled(revoking)
     }
 
-    private func audience(_ share: RoomShare) -> String {
-        guard let recipient = share.recipient else { return String(localized: "Anyone with the link") }
-        return store.friends.first(where: { $0.id == recipient })?.name ?? recipient
+    private func reload() async {
+        guard !loading, !revoking else { return }
+        loading = true
+        problem = nil
+        if let current = await store.listShares(agent, reportError: { problem = $0 }) {
+            shares = current
+        }
+        loading = false
     }
 
     private func revoke(_ share: RoomShare) {
-        guard !revoking else { return }
+        guard !loading, !revoking else { return }
         revoking = true
+        problem = nil
         Task {
-            if await store.revokeShare(share, agent: agent) {
+            if await store.revokeShare(share, agent: agent, reportError: { problem = $0 }) {
                 shares?.removeAll { $0.id == share.id }
             }
             revoking = false

@@ -39,6 +39,7 @@ const required = () => error(401, 'card_conversation_required', '请从名片开
 const denied = () => error(403, 'card_access_denied', '这次对话的授权已失效');
 const mismatch = () => error(403, 'card_recipient_mismatch', '当前账号不是这张名片的受邀者');
 const stale = () => error(409, 'card_request_changed', '对话申请已变化，请刷新后重试');
+const revokedShare = () => error(409, 'card_share_revoked', '上次分享已撤销，请创建新链接');
 const invalidHandoff = () => error(409, 'card_handoff_invalid', '打开 App 的授权已失效，请从原网页重试');
 const limited = () => error(429, 'card_rate_limited', '这张名片的使用量已达上限，请稍后重试');
 
@@ -390,8 +391,9 @@ export class AgentCardSharing {
       const old = this.db.prepare('SELECT * FROM agent_cards WHERE owner=? AND device=? AND client_id=?')
         .get(session.code, session.device, clientId);
       if (old) {
-        if (old.revoked || old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
+        if (old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
             old.audience !== audience || old.recipient !== recipient || this.profile(old.id) !== snapshot) throw stale();
+        if (old.revoked) throw revokedShare();
         return old;
       }
       const count = this.db.prepare('SELECT count(*) AS n FROM agent_cards WHERE owner=? AND device=? AND revoked=0')

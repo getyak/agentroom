@@ -182,6 +182,34 @@ test('card creation and its approval run with the Mac owner and access remains A
   assert.equal(f.cardCalls[2].expectedStatus, 'pending');
 });
 
+test('mobile Agent sharing requires a valid explicit audience and matching recipient', async t => {
+  const f = await fixture(t);
+  const path = '/agents/agent_a/share';
+  const attempt = fields => f.api(path, { clientId: randomUUID(), ...fields });
+  assert.equal((await attempt({ audience: 'email', recipient: 'reader@example.test' })).status, 401);
+  await f.pair();
+  for (const fields of [
+    { audience: null },
+    { audience: 'group', recipient: friendCode },
+    { audience: 'friend' },
+    { audience: 'friend', recipient: 'reader@example.test' },
+    { audience: 'email' },
+    { audience: 'email', recipient: friendCode },
+    { audience: 'public', recipient: friendCode },
+  ]) assert.equal((await attempt(fields)).status, 400);
+  assert.deepEqual(f.cardCalls, []);
+
+  const email = await attempt({ audience: 'email', recipient: ' Reader@Example.test ' });
+  assert.equal(email.status, 200);
+  assert.equal(f.cardCalls[0].audience, 'email');
+  assert.equal(f.cardCalls[0].recipient, 'reader@example.test');
+  assert.equal((await attempt({ audience: 'friend', recipient: friendCode })).status, 200);
+  assert.equal(f.cardCalls[1].recipient, friendCode);
+  assert.equal((await attempt({ audience: 'public' })).status, 200);
+  assert.equal(f.cardCalls[2].audience, 'public');
+  assert.equal(Object.hasOwn(f.cardCalls[2], 'recipient'), false);
+});
+
 test('approval and sharing require explicit source permission', async t => {
   const f = await fixture(t, { allowApprovals: false, allowSharing: false });
   await f.pair();
