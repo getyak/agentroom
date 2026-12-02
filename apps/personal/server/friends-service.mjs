@@ -49,7 +49,7 @@ const actionFields = {
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
   'owned-agent-sources': ['actorCode'],
-  'mobile-push-register': ['token'], 'mobile-push-unregister': [],
+  'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
@@ -631,6 +631,7 @@ class FriendDirectory {
         .run(low, high, code, peer, message.created_at);
       this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(message.id, low, high, code, clientId, text, message.created_at);
+      this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
       return { message: this.message(message) };
     });
@@ -689,6 +690,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock);
   const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
+  directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   let webAgentService;
@@ -827,9 +829,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (input && ['mobile-push-register', 'mobile-push-unregister', 'mobile-push-event'].includes(input.action)) {
         if (accountIdentity.browser || !session) throw mustLogin();
         checkRate(buckets, `mobile-push:${session.device}`, 120);
-        if (input.action === 'mobile-push-register') return json(response, 200, mobilePush.register(accountIdentity.token, input.token));
+        if (input.action === 'mobile-push-register') {
+          const result = directory.transaction(() => mobilePush.register(accountIdentity.token, input.token, input.groupMessages));
+          return json(response, 200, result);
+        }
         if (input.action === 'mobile-push-unregister') return json(response, 200, mobilePush.remove(accountIdentity.token));
-        return json(response, 200, mobilePush.sourceNotice(session.code, input));
+        const result = directory.transaction(() => mobilePush.sourceNotice(session.code, input));
+        mobilePush.kick();
+        return json(response, 200, result);
       }
       if (input && ['mobile-proof', 'mobile-proof-check', 'mobile-source-publish', 'mobile-source-list', 'mobile-source-remove'].includes(input.action)) {
         if (accountIdentity.browser || input.action !== 'mobile-proof-check' && !session) throw mustLogin();
@@ -1019,13 +1026,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
         case 'send':
           result = directory.send(code, input);
-          mobilePush.notify(peerCode(input.code), { kind: 'friend', noticeId: code, eventId: result.message.id });
+          mobilePush.kick();
           break;
         case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
         case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
-        case 'group-send': result = directory.groups.send(code, input); break;
+        case 'group-send':
+          result = directory.groups.send(code, input);
+          mobilePush.kick();
+          break;
         case 'group-react': result = directory.groups.react(code, input); break;
         case 'group-agent-add':
         case 'group-agent-remove':

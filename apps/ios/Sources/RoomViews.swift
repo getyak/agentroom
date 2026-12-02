@@ -48,7 +48,7 @@ struct RoomRootView: View {
             Task { await store.handleIncomingURL(url) }
         }
         .onChange(of: store.noticeFocus, initial: true) { _, notice in
-            if let notice { Task { await showNotice(notice) } }
+            if let notice { showNotice(notice) }
         }
         .alert("AgentRoom", isPresented: Binding(
             get: { store.errorMessage != nil },
@@ -158,20 +158,18 @@ struct RoomRootView: View {
         return nil
     }
 
-    private func showNotice(_ notice: RoomPushNotice) async {
+    private func showNotice(_ notice: RoomPushNotice) {
         guard store.session != nil else { return }
         sheet = nil
         switch notice.kind {
         case "approval":
             tab = .inbox
             approvalPath.removeAll()
-            if store.approval(for: notice) == nil { await store.refresh() }
-            if tab == .inbox, let approval = store.approval(for: notice) { approvalPath = [approval] }
-        case "friend":
+            if let approval = store.approval(for: notice) { approvalPath = [approval] }
+        case "friend", "group":
             tab = .chats
             chatPath.removeAll()
-            if store.chat(for: notice) == nil { await store.refresh() }
-            if tab == .chats, let chat = store.chat(for: notice) { showChat(chat) }
+            if let chat = store.chat(for: notice) { showChat(chat) }
         default:
             break
         }

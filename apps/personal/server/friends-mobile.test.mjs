@@ -3,8 +3,10 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
+import { digest } from './store.mjs';
 
 const sourceOrigin = 'https://workspace.example';
 const sourceId = 'sample-source';
@@ -15,13 +17,14 @@ async function fixture(t, push = null) {
   const codes = new Map();
   const notices = [];
   let clock = Date.now();
-  const service = await openFriendsService({
+  const start = () => openFriendsService({
     dataDir, clock: () => clock, sendCode: (email, code) => { codes.set(email, code); },
     sendPush: async (token, payload) => {
       notices.push({ token, payload });
-      return push ? push(notices.length) : 200;
+      return push ? push(notices.length, payload) : 200;
     },
   });
+  let service = await start();
   t.after(async () => { await service.close(); await rm(dataDir, { recursive: true, force: true }); });
 
   async function call(action, token, values = {}, { cookie, origin = service.origin } = {}) {
@@ -45,7 +48,23 @@ async function fixture(t, push = null) {
     return { token: result.sessionToken, code: result.profile.code, cookie: result.cookie };
   }
 
-  return { call, login, notices, now: () => clock, addTime: ms => { clock += ms; } };
+  async function restart() {
+    await service.close();
+    service = await start();
+  }
+
+  return { call, login, notices, restart, databasePath: join(dataDir, 'friends.sqlite'),
+    now: () => clock, addTime: ms => { clock += ms; } };
+}
+
+async function joinedGroup(call, sender, recipient) {
+  assert.equal((await call('request', sender.token, { code: recipient.code, version: 0 })).status, 200);
+  assert.equal((await call('respond', recipient.token, { code: sender.code, version: 1, decision: 'accept' })).status, 200);
+  const { room } = await call('group-create', sender.token, {
+    title: 'Friends group', people: [recipient.code], clientId: randomUUID(),
+  });
+  assert.equal((await call('group-answer', recipient.token, { groupId: room.id, decision: 'join' })).status, 200);
+  return room.id;
 }
 
 test('mobile proof is usable only to verify the named source and ends at logout or expiry', async t => {
@@ -173,6 +192,122 @@ test('mobile pushes contain no message content and deduplicate source and friend
   await call('auth-logout', friend.token);
   await call('send', owner.token, { ...message, clientId: randomUUID() });
   assert.equal(notices.length, 2);
+});
+
+test('a new Friends group message notifies each joined recipient device once with a scoped route', async t => {
+  const { call, login, notices, addTime, databasePath } = await fixture(t);
+  const sender = await login('sender');
+  const recipient = await login('recipient');
+  addTime(60_001);
+  const otherPhone = await login('recipient');
+  const invited = await login('invited');
+  addTime(60_001);
+  const olderPhone = await login('recipient');
+  assert.equal(otherPhone.code, recipient.code);
+  const phones = ['aa', 'ab', 'ac', 'ad'].map(value => value.repeat(32));
+  for (const [index, account] of [sender, recipient, otherPhone, invited].entries()) {
+    assert.equal((await call('mobile-push-register', account.token, { token: phones[index], groupMessages: 1 })).status, 200);
+  }
+  // A rolled-back server can still write the original two-column registration.
+  const db = new DatabaseSync(databasePath);
+  try {
+    db.prepare('INSERT INTO mobile_push_devices VALUES (?,?)').run(digest(olderPhone.token), 'ae'.repeat(32));
+  } finally { db.close(); }
+  for (const account of [recipient, invited]) {
+    assert.equal((await call('request', sender.token, { code: account.code, version: 0 })).status, 200);
+    assert.equal((await call('respond', account.token, { code: sender.code, version: 1, decision: 'accept' })).status, 200);
+  }
+  const title = 'Private room name';
+  const { room } = await call('group-create', sender.token, { title, people: [recipient.code, invited.code], clientId: randomUUID() });
+  const groupId = room.id;
+  assert.equal((await call('group-answer', recipient.token, { groupId, decision: 'join' })).status, 200);
+
+  const message = { groupId, text: 'Private body outside push', clientId: randomUUID() };
+  const first = await call('group-send', sender.token, message);
+  assert.equal(first.status, 200);
+  assert.equal((await call('group-send', sender.token, message)).message.id, first.message.id);
+  assert.equal((await call('group-view', recipient.token, { groupId })).messages[0].text, message.text);
+  assert.equal((await call('group-view', invited.token, { groupId })).status, 403);
+  assert.deepEqual(notices.map(notice => notice.token).sort(), [phones[1], phones[2]]);
+  for (const { payload } of notices) {
+    assert.deepEqual(payload, {
+      aps: { alert: { title: 'AgentRoom', body: '收到一条好友群消息' }, sound: 'default', 'thread-id': `group-${groupId}` },
+      kind: 'group', noticeId: groupId, recipientCode: recipient.code,
+    });
+  }
+  assert.equal((await call('group-answer', recipient.token, { groupId, decision: 'leave' })).status, 200);
+  assert.equal((await call('group-send', sender.token, { ...message, clientId: randomUUID() })).status, 200);
+  assert.equal(notices.length, 2);
+});
+
+test('a failed group push outbox write rolls back the message and its revision', async t => {
+  const { call, login, notices, databasePath } = await fixture(t);
+  const sender = await login('sender'), recipient = await login('recipient');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'af'.repeat(32), groupMessages: 1 })).status, 200);
+  const db = new DatabaseSync(databasePath);
+  t.after(() => db.close());
+  const revision = code => db.prepare('SELECT version FROM friend_revisions WHERE code=?').get(code).version;
+  const prior = revision(recipient.code);
+  db.exec(`CREATE TRIGGER fixture_outbox_failure BEFORE INSERT ON mobile_push_group_delivery
+    BEGIN SELECT RAISE(ABORT, 'fixture outbox write failed'); END`);
+  const input = { groupId, text: 'Commit together', clientId: randomUUID() };
+  assert.equal((await call('group-send', sender.token, input)).status, 500);
+  assert.deepEqual((await call('group-view', recipient.token, { groupId })).messages, []);
+  assert.equal(revision(recipient.code), prior);
+  assert.equal(notices.length, 0);
+
+  db.exec('DROP TRIGGER fixture_outbox_failure');
+  assert.equal((await call('group-send', sender.token, input)).status, 200);
+  assert.equal((await call('group-view', recipient.token, { groupId })).messages.length, 1);
+  assert.equal(revision(recipient.code), prior + 1);
+  assert.equal(notices.length, 1);
+});
+
+test('leaving a Friends group discards queued group pushes before transport delivery', { timeout: 5000 }, async t => {
+  const firstDelivery = Promise.withResolvers();
+  const directDelivery = Promise.withResolvers();
+  t.after(() => firstDelivery.resolve(200));
+  const { call, login, notices, addTime } = await fixture(t, (attempt, payload) => {
+    if (attempt === 1) return firstDelivery.promise;
+    if (payload.kind === 'friend') directDelivery.resolve();
+    return 200;
+  });
+  const sender = await login('sender'), recipient = await login('recipient');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'af'.repeat(32), groupMessages: 1 })).status, 200);
+  const input = { groupId, text: 'Group message', clientId: randomUUID() };
+  assert.equal((await call('group-send', sender.token, input)).status, 200);
+  assert.equal(notices.length, 1);
+  addTime(1);
+  assert.equal((await call('group-send', sender.token, { ...input, clientId: randomUUID() })).status, 200);
+  assert.equal((await call('group-answer', recipient.token, { groupId, decision: 'leave' })).status, 200);
+  addTime(1);
+  assert.equal((await call('send', sender.token, { code: recipient.code, text: 'DM is still allowed', clientId: randomUUID() })).status, 200);
+  firstDelivery.resolve(200);
+  await directDelivery.promise;
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['group', 'friend']);
+});
+
+test('a transient group push stays queued across a Friends service restart', { timeout: 5000 }, async t => {
+  const retried = Promise.withResolvers();
+  const { call, login, notices, restart, addTime } = await fixture(t, attempt => {
+    if (attempt === 1) return 503;
+    retried.resolve();
+    return 200;
+  });
+  const sender = await login('sender'), recipient = await login('recipient');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'af'.repeat(32), groupMessages: 1 })).status, 200);
+  const input = { groupId, text: 'Retry after restart', clientId: randomUUID() };
+  assert.equal((await call('group-send', sender.token, input)).status, 200);
+  assert.equal(notices.length, 1);
+  addTime(1001);
+  await restart();
+  await retried.promise;
+  assert.equal((await call('group-send', sender.token, input)).status, 200);
+  assert.equal(notices.length, 2);
+  assert.deepEqual(notices[0], notices[1]);
 });
 
 test('transient APNs errors retry an existing delivery without duplicating a successful event', async t => {
