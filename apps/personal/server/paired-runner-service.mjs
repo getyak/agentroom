@@ -25,6 +25,7 @@ const invalid = () => new APIError(400, 'runner_invalid', '请检查运行器请
 const unavailable = () => new APIError(404, 'runner_not_found', '找不到这个运行器或配对码');
 const unauthorized = () => new APIError(401, 'runner_unauthorized', '请登录 AgentRoom，或在本机重新配对');
 const conflict = () => new APIError(409, 'runner_conflict', '运行状态已改变，请刷新后重试');
+const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
 const iso = value => value === null ? null : new Date(value).toISOString();
 
 function string(value, limit, pattern) {
@@ -100,9 +101,11 @@ export class PairedRunnerService {
   }
 
   act(input, { session, authorization } = {}) {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(actions, input.action) ||
-        Object.keys(input).some(key => key !== 'action' && !actions[input.action].includes(key))) throw invalid();
+    if (!input || typeof input !== 'object' || Array.isArray(input) ||
+        typeof input.action !== 'string' || !Object.hasOwn(actions, input.action)) throw invalid();
     const action = input.action;
+    const fields = Object.hasOwn(browserFields, action) ? [...actions[action], 'actorCode'] : actions[action];
+    if (Object.keys(input).some(key => key !== 'action' && !fields.includes(key))) throw invalid();
     const time = this.clock();
     if (action === 'pair') {
       if (authorization) throw invalid();
@@ -114,19 +117,24 @@ export class PairedRunnerService {
       return this.transaction(() => {
         const runner = this.db.prepare('SELECT * FROM paired_runners WHERE token_hash=? AND revoked_at IS NULL').get(digest(match[1]));
         if (!runner) throw unauthorized();
-        if (action !== 'probe') this.expire(runner.id, time);
+        if (action !== 'probe') this.expire(runner, time);
         return this.worker(runner, input, time);
       });
     }
     if (authorization) throw new APIError(403, 'runner_wrong_role', '运行器凭据无法管理浏览器中的设备');
     if (!accountPattern.test(session?.code || '')) throw unauthorized();
+    if (input.actorCode !== undefined && input.actorCode !== session.code) throw loginChanged();
     return this.transaction(() => this.browser(session.code, input, time));
   }
 
-  expire(runnerId, now) {
-    this.db.prepare(`UPDATE paired_runner_turns SET status='failed', finished_at=?, failure_reason=CASE
+  expire(runner, now) {
+    const expired = this.db.prepare(`UPDATE paired_runner_turns SET status='failed', finished_at=?, failure_reason=CASE
       WHEN cancel_requested_at IS NOT NULL THEN 'stop_unconfirmed' WHEN status='queued' THEN 'queue_timeout' ELSE 'lease_expired' END
-      WHERE runner_id=? AND status IN ('queued', 'running') AND deadline<=?`).run(now, runnerId, now);
+      WHERE runner_id=? AND status IN ('queued', 'running') AND deadline<=? RETURNING failure_reason`).get(now, runner.id, now);
+    if (expired?.failure_reason === 'stop_unconfirmed') {
+      runner.runtime_status = 'stop_unconfirmed';
+      this.db.prepare('UPDATE paired_runners SET runtime_status=? WHERE id=?').run(runner.runtime_status, runner.id);
+    }
   }
 
   consumePair(input, now) {
@@ -162,7 +170,7 @@ export class PairedRunnerService {
     const runnerId = string(input.runnerId, 36, uuidPattern);
     const runner = this.db.prepare('SELECT * FROM paired_runners WHERE owner=? AND id=?').get(owner, runnerId);
     if (!runner) throw unavailable();
-    this.expire(runnerId, now);
+    this.expire(runner, now);
     if (input.action === 'chat') return this.chat(runner, input, now);
     if (input.action === 'cancel') {
       const jobId = string(input.jobId, 36, uuidPattern);

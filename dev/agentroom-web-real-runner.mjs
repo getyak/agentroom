@@ -158,8 +158,8 @@ try {
   await chat.getByTestId('runner-send').click();
   const messages = chat.getByTestId('runner-messages');
   await expect(messages).toContainText(/\b(four|4)\b/i, { timeout: 90_000 });
+  await expect(page).toHaveURL(/\?runner=/);
   await page.reload();
-  await runner.click();
   await expect(messages).toContainText(prompt);
   await expect(messages).toContainText(/\b(four|4)\b/i);
   assert.deepEqual(pageErrors, []);

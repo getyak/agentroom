@@ -1,18 +1,12 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Laptop, Terminal } from "lucide-react";
 import { ShareField } from "./FriendShare";
 import { RichText } from "./Markdown";
 
-type Runner = {
-  id: string;
-  name: string;
-  platform: "darwin" | "linux" | "wsl2";
-  harness: "codex" | "pi";
-  ready: boolean;
-  status: "waiting" | "ready" | "offline" | "stopped" | "configuration_changed" | "stop_unconfirmed" | "revoked";
-  lastSeenAt: string | null;
-  revoked: boolean;
-};
+import { RequestError } from "./api";
+import { webSessionChanged } from "./web-agent-api";
+import { pairedRunnerAction, pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
+
 type Turn = {
   id: string;
   text: string;
@@ -20,30 +14,11 @@ type Turn = {
   status: "queued" | "running" | "cancelling" | "completed" | "failed" | "cancelled";
   reason: string | null;
 };
-type Chat = { runner: Runner; turns: Turn[]; nextBefore: string | null; historyLoaded?: boolean };
+type Chat = { runner: PairedRunner; turns: Turn[]; nextBefore: string | null; historyLoaded?: boolean };
 type Pair = { code: string; expiresAt: string };
 type PendingSend = { clientId: string; text: string };
 type Draft = { text: string; pending: PendingSend | null };
 
-class RunnerRequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
-}
-
-async function runnerAction<T>(action: string, fields: Record<string, unknown> = {}, signal?: AbortSignal): Promise<T> {
-  const timeout = AbortSignal.timeout(8_000);
-  const response = await fetch("/api/agent-runner", {
-    method: "POST", credentials: "same-origin", redirect: "error", signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
-    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action, ...fields }),
-  });
-  const payload = await response.json().catch(() => null);
-  if (!response.ok || !payload) throw new RunnerRequestError(response.status, payload?.error?.message || "暂时无法连接本机运行器。");
-  return payload as T;
-}
-
-const harnessName = { codex: "Codex", pi: "Pi" };
-const platformName = { darwin: "Mac", linux: "Linux", wsl2: "Windows (WSL 2)" };
-const runnerStatus = { waiting: "等待首次启动", ready: "在线 · 就绪", offline: "离线", stopped: "已停止",
-  configuration_changed: "本机配置待检查", stop_unconfirmed: "本机进程停止未确认", revoked: "已撤销" };
 const failureReason: Record<string, string> = {
   execution_timeout: "本机 Agent 等待超时。", runner_stopped: "运行器停止，本次回复未完成。",
   queue_timeout: "运行器未在时限内领取消息。", lease_expired: "与运行器失去联系，本次回复未完成。",
@@ -51,11 +26,10 @@ const failureReason: Record<string, string> = {
 };
 const turnStatus = { queued: "正在等待本机领取。", running: "本机 Agent 正在回复。", cancelling: "正在等待本机确认停止。", cancelled: "已取消。" };
 const archivePath = "/downloads/agentroom-runner.tar.gz";
-const summary = (runner: Runner) => `${platformName[runner.platform]} · ${harnessName[runner.harness]} · ${runnerStatus[runner.status]}`;
-const message = (error: unknown) => error instanceof RunnerRequestError ? error.message : "暂时无法连接本机运行器。";
+const message = (error: unknown) => error instanceof RequestError ? error.message : "暂时无法连接本机运行器。";
 const shellArgument = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
-const readChat = (runnerId: string, signal?: AbortSignal, before?: string) =>
-  runnerAction<Chat>("chat", { runnerId, limit: 30, ...(before ? { before } : {}) }, signal);
+const readChat = (actorCode: string | undefined, runnerId: string, signal?: AbortSignal, before?: string) =>
+  pairedRunnerAction<Chat>(actorCode, "chat", { runnerId, limit: 30, ...(before ? { before } : {}) }, signal);
 const draftKey = (account: string, runnerId: string) => `agentroom.runner-draft.${account}.${runnerId}`;
 const defaultDraft: Draft = { text: "", pending: null };
 
@@ -77,20 +51,35 @@ function latestChat(previous: Chat | undefined, next: Chat | undefined) {
   return { ...next, turns: [...turns.values()], nextBefore: previous.nextBefore, historyLoaded: true };
 }
 
-export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: { initiallyExpanded?: boolean; accountScope?: string }) {
+type PairedRunnerPanelProps = {
+  initiallyExpanded?: boolean;
+  accountScope?: string;
+  conversationId?: string;
+  onOpenConversation?: (runnerId: string) => void;
+  onSessionChanged?: () => void;
+};
+
+export function PairedRunnerPanel(props: PairedRunnerPanelProps) {
+  return <RunnerPanel key={JSON.stringify([props.accountScope, props.conversationId])} {...props} />;
+}
+
+function RunnerPanel({ initiallyExpanded = false, accountScope, conversationId, onOpenConversation, onSessionChanged }: PairedRunnerPanelProps) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
-  const [runners, setRunners] = useState<Runner[]>([]);
-  const [selected, setSelected] = useState("");
+  const unfolded = Boolean(conversationId) || expanded;
+  const [runners, setRunners] = useState<PairedRunner[]>([]);
+  const [selected, setSelected] = useState(conversationId || "");
   const [chat, setChat] = useState<Chat>();
   const [pair, setPair] = useState<Pair>();
-  const [harness, setHarness] = useState<Runner["harness"]>("codex");
-  const [draft, setDraft] = useState("");
+  const [harness, setHarness] = useState<PairedRunner["harness"]>("codex");
+  const [initialDraft] = useState(() => conversationId ? storedDraft(accountScope, conversationId) : defaultDraft);
+  const [draft, setDraft] = useState(initialDraft.text);
+  const [sessionInvalid, setSessionInvalid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState("");
   const [notice, setNotice] = useState("");
-  const awaiting = useRef<PendingSend | null>(null);
+  const awaiting = useRef<PendingSend | null>(initialDraft.pending);
   const drafts = useRef(new Map<string, Draft>());
   const applying = useRef(false);
   const latest = useRef(0);
@@ -110,8 +99,18 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
     if (messages.current) messages.current.scrollTop = messages.current.scrollHeight;
   }, [headId, tailId, tailStatus]);
 
+  const sessionFailed = useCallback((error: unknown) => {
+    if (!webSessionChanged(error)) return;
+    latest.current++;
+    setSessionInvalid(true);
+    setChat(undefined);
+    setRunners([]);
+    setPair(undefined);
+    onSessionChanged?.();
+  }, [onSessionChanged]);
+
   useEffect(() => {
-    if (!expanded) return;
+    if (!unfolded || sessionInvalid) return;
     const controller = new AbortController();
     let timeout: number;
     const poll = async () => {
@@ -119,31 +118,34 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
       try {
         if (document.visibilityState === "hidden") return;
         const [state, current] = await Promise.all([
-          runnerAction<{ runners: Runner[] }>("state", {}, controller.signal),
-          selected ? readChat(selected, controller.signal) : undefined,
+          conversationId ? undefined : readPairedRunnerCatalog(accountScope, controller.signal),
+          selected ? readChat(accountScope, selected, controller.signal) : undefined,
         ]);
         if (controller.signal.aborted || request !== latest.current) return;
-        setRunners(state.runners);
+        if (state) setRunners(state);
         setChat(previous => latestChat(previous, current));
         setConnectionError("");
       } catch (error) {
-        if (!controller.signal.aborted && request === latest.current) setConnectionError(message(error));
+        if (!controller.signal.aborted && request === latest.current) {
+          setConnectionError(message(error));
+          sessionFailed(error);
+        }
       } finally {
         if (!controller.signal.aborted) timeout = window.setTimeout(() => void poll(), 4000);
       }
     };
     void poll();
     return () => { controller.abort(); window.clearTimeout(timeout); };
-  }, [expanded, selected]);
+  }, [accountScope, conversationId, selected, sessionFailed, sessionInvalid, unfolded]);
 
   async function apply(task: () => Promise<void>) {
-    if (applying.current) return;
+    if (applying.current || sessionInvalid) return;
     applying.current = true;
     setBusy(true);
     setError("");
     setNotice("");
     try { await task(); }
-    catch (error) { setError(message(error)); }
+    catch (error) { setError(message(error)); sessionFailed(error); }
     finally { applying.current = false; setBusy(false); }
   }
 
@@ -160,6 +162,10 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
   }
 
   function open(runnerId: string) {
+    if (onOpenConversation) {
+      onOpenConversation(runnerId);
+      return;
+    }
     if (runnerId === selected) return;
     latest.current++;
     const saved = drafts.current.get(runnerId) || storedDraft(accountScope, runnerId);
@@ -174,7 +180,7 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
 
   async function refresh(runnerId: string) {
     const request = ++latest.current;
-    const next = await readChat(runnerId);
+    const next = await readChat(accountScope, runnerId);
     if (request !== latest.current) return;
     setRunners(previous => previous.map(runner => runner.id === next.runner.id ? next.runner : runner));
     setChat(previous => latestChat(previous, next));
@@ -185,7 +191,7 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
     const { runner, nextBefore } = chat;
     void apply(async () => {
       setChat(previous => previous && { ...previous, historyLoaded: true });
-      const page = await readChat(runner.id, undefined, nextBefore);
+      const page = await readChat(accountScope, runner.id, undefined, nextBefore);
       const box = messages.current;
       if (box && page.turns.length) loadingScroll.current = { height: box.scrollHeight, top: box.scrollTop };
       setChat(previous => previous?.runner.id === runner.id ? {
@@ -201,12 +207,12 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
     saveDraft(runnerId, draft, input);
     void apply(async () => {
       try {
-        await runnerAction("send", { runnerId, ...input });
+        await pairedRunnerAction(accountScope, "send", { runnerId, ...input });
         awaiting.current = null;
         setDraft("");
         saveDraft(runnerId, "", null);
       } catch (error) {
-        if (error instanceof RunnerRequestError && error.status >= 400 && error.status < 500) {
+        if (error instanceof RequestError && error.status >= 400 && error.status < 500 && !webSessionChanged(error)) {
           awaiting.current = null;
           saveDraft(runnerId, draft, null);
         }
@@ -217,21 +223,18 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
   }
 
   const waiting = chat?.turns.some(turn => ["queued", "running", "cancelling"].includes(turn.status));
-  return <details open={expanded} className="friends-card" data-testid="runner-panel" onToggle={event => setExpanded(event.currentTarget.open)}>
-    <summary><Laptop size={16} aria-hidden="true" /> 本机 Agent</summary>
-    {expanded && <div className="friends-chat">
-      {(error || connectionError) && <div className="friends-error" role="alert" data-testid="runner-error">{error || connectionError}</div>}
+  const management = !sessionInvalid && !conversationId && <>
       <div className="friends-row friends-actions">
         <a className="friends-button" href={archivePath} download data-testid="runner-download">下载运行器</a>
         <button className="friends-button" type="button" disabled={busy}
-          data-testid="runner-pair-start" onClick={() => void apply(async () => setPair(await runnerAction<Pair>("start-pair")))}>
+          data-testid="runner-pair-start" onClick={() => void apply(async () => setPair(await pairedRunnerAction<Pair>(accountScope, "start-pair")))}>
           <Terminal size={15} aria-hidden="true" /> 连接本机 Agent
         </button>
       </div>
       {runners.length === 0 && <p className="friends-muted">在 Linux、Windows 的 WSL 2 或 Mac 上运行已配置的 Codex 或 Pi。需要 Node.js 22.13+。</p>}
       {pair && <div className="friends-card">
         <label className="friends-field">选择你已经在本机配置的助手
-          <select value={harness} data-testid="runner-harness" onChange={event => setHarness(event.target.value as Runner["harness"])}>
+          <select value={harness} data-testid="runner-harness" onChange={event => setHarness(event.target.value as PairedRunner["harness"])}>
             <option value="codex">Codex</option>
             <option value="pi">Pi</option>
           </select>
@@ -250,20 +253,25 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
       {runners.map(runner => <div className="friends-row" key={runner.id}>
         <button className="friends-person" type="button" disabled={busy} aria-pressed={selected === runner.id}
           data-testid={`runner-open-${runner.id}`} onClick={() => open(runner.id)}>
-          <strong>{runner.name}</strong><small>{summary(runner)}</small>
+          <strong>{runner.name}</strong><small>{pairedRunnerSummary(runner)}</small>
         </button>
       </div>)}
-      {selected && !chat && <small role="status">正在读取本机对话…</small>}
+  </>;
+  const content = unfolded && <div className="friends-chat">
+    {(error || connectionError) && <div className="friends-error" role="alert" data-testid="runner-error">{error || connectionError}</div>}
+    {management}
+    {!sessionInvalid && <>
+      {selected && !chat && !connectionError && <small role="status">正在读取本机对话…</small>}
       {chat && <section className="friends-chat" data-testid="runner-chat">
         <div className="friends-row">
-          <span><strong>{chat.runner.name}</strong><small>{summary(chat.runner)}</small>
+          <span><strong>{chat.runner.name}</strong><small>{pairedRunnerSummary(chat.runner)}</small>
             {chat.runner.lastSeenAt && <small>上次连接 <time dateTime={chat.runner.lastSeenAt}>{new Date(chat.runner.lastSeenAt).toLocaleString()}</time></small>}
           </span>
           {!chat.runner.revoked && !confirm && <button type="button" className="friends-text" disabled={busy} onClick={() => setConfirm(true)}>撤销配对</button>}
           {confirm && <div className="friends-actions">
             <button type="button" className="friends-button" disabled={busy} data-testid="runner-revoke"
               onClick={() => void apply(async () => {
-                await runnerAction("revoke", { runnerId: chat.runner.id });
+                await pairedRunnerAction(accountScope, "revoke", { runnerId: chat.runner.id });
                 awaiting.current = null;
                 setDraft("");
                 saveDraft(chat.runner.id, "", null);
@@ -282,7 +290,7 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
             {turn.status !== "failed" && turn.status !== "completed" && <small>{turnStatus[turn.status]}</small>}
             {!chat.runner.revoked && (turn.status === "queued" || turn.status === "running") && <button type="button" className="friends-text"
               disabled={busy} data-testid={`runner-cancel-${turn.id}`} onClick={() => void apply(async () => {
-                await runnerAction("cancel", { runnerId: chat.runner.id, jobId: turn.id });
+                await pairedRunnerAction(accountScope, "cancel", { runnerId: chat.runner.id, jobId: turn.id });
                 await refresh(chat.runner.id);
               })}>取消运行</button>}
           </div>)}
@@ -300,6 +308,11 @@ export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: {
           </div>
         </form>}
       </section>}
-    </div>}
+    </>}
+  </div>;
+  if (conversationId) return <div data-testid="runner-panel">{content}</div>;
+  return <details open={expanded} className="friends-card" data-testid="runner-panel" onToggle={event => setExpanded(event.currentTarget.open)}>
+    <summary><Laptop size={16} aria-hidden="true" /> 本机 Agent</summary>
+    {content}
   </details>;
 }

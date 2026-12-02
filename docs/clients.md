@@ -630,10 +630,14 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 ## 浏览器工作区
 
-好友服务同源的 `/` 和 `/app` 打开独立浏览器工作区。邮箱验证码表单沿用 `friends-account-*`。登录前显示 `web-sign-in`，验证后按原 URL 打开相应页面或 Agent 会话。`/friends` 继续接收已有分享链接。
+好友服务同源的 `/` 和 `/app` 打开独立浏览器工作区。邮箱验证码表单沿用 `friends-account-*`。登录前显示 `web-sign-in`，验证后按原 URL 打开相应页面或会话。会话 URL 的 `agent`、`person`、`group` 或 `runner` 参数恢复对应会话。`/friends` 继续接收已有分享链接。
 
-登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。窄屏打开会话后可用 `web-chat-back` 返回列表。联系人沿用好友搜索、邀请、名片、私信和好友群入口。本机 Agent 配对和会话位于 Agent 页。
+登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。好友私信使用 `web-friend-conversation`。`web-group-conversation` 通过 `data-group-id` 标识好友群，`data-status` 显示已加入或待接受邀请。群详情 `web-group-chat` 沿用好友群消息及授权提示。`web-runner-conversation` 通过 `data-runner-id` 标识本机 Agent，并以 `data-status` 显示运行器状态。`web-runner-chat` 沿用运行器对话、任务状态和取消操作。联系人页仍可查找好友、管理邀请、编辑名片和创建好友群，Agent 页仍可配对设备与进入其会话。
+
+在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
 
 远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息，`web-agent-search-toggle` 和 `web-agent-search` 在已加载的消息中查找。
 
 设置页使用 `friends-account-logout` 退出当前浏览器。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。
+
+远程会话的文本附件使用 `web-agent-attach` 和 `web-agent-file-input`。记录导出使用 `web-agent-export`，清空和确认使用 `web-agent-clear`、`web-agent-clear-confirm`。

@@ -47,9 +47,9 @@ export function FriendMessageReactions({ message, profile, name, submit }: {
   </>;
 }
 
-export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
+export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inviteOnly = false, onDecline }: {
   rooms: FriendRoomSummary[]; friends: FriendPerson[]; open: (id: string) => void; refresh: () => Promise<unknown>;
-  legacy?: boolean;
+  legacy?: boolean; inviteOnly?: boolean; onDecline?: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -75,8 +75,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
     });
   };
   return <section className="friends-list" aria-label={legacy ? "旧版好友群" : "好友群"} data-testid="friends-groups">
-    <header className="friends-row"><h3>{legacy ? "旧版好友群" : "好友群"}</h3>
-      <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : legacy ? "建立旧版群聊" : "新建群聊"}</button></header>
+    <header className="friends-row"><h3>{inviteOnly ? "群聊邀请" : legacy ? "旧版好友群" : "好友群"}</h3>
+      {!inviteOnly && <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : legacy ? "建立旧版群聊" : "新建群聊"}</button>}</header>
     {creating && <form className="friends-card" onSubmit={create}>
       <label className="friends-field">群名称<input required maxLength={80} value={title} onChange={e => setTitle(e.target.value)} data-testid="friends-group-title" /></label>
       <fieldset className="friends-options"><legend>邀请好友加入</legend>{friends.map(person => <label key={person.code}>
@@ -93,7 +93,10 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
         <span><strong>{room.title}</strong><small>好友邀请你加入</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} data-testid={`friends-group-join-${room.id}`}
           onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "join" }); open(room.id); })}>加入</button>
-          <button type="button" className="friends-text" disabled={busy} onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "decline" }); })}>拒绝</button></div>
+          <button type="button" className="friends-text" disabled={busy} onClick={() => void run(async () => {
+            await friendAction("group-answer", { groupId: room.id, decision: "decline" });
+            onDecline?.();
+          })}>拒绝</button></div>
       </>}
     </div>)}
   </section>;

@@ -21,6 +21,10 @@ test('the public workspace entry uses the Friends session and dispatches only gr
     for await (const chunk of req) chunks.push(chunk);
     const envelope = JSON.parse(Buffer.concat(chunks).toString('utf8'));
     requests.push({ ...envelope, auth: req.headers.authorization });
+    if (envelope.params?.message?.parts?.[0]?.text.includes('Lost dispatch receipt')) {
+      req.socket.destroy();
+      return;
+    }
     const result = { kind: 'message', messageId: 'reply-1', role: 'agent',
       parts: [{ kind: 'text', text: 'Verified reply' }] };
     res.writeHead(200, { 'content-type': 'application/json' });
@@ -97,4 +101,41 @@ test('the public workspace entry uses the Friends session and dispatches only gr
   assert.equal(requests[0].auth, 'Bearer test-upstream-token');
   assert.equal(requests[0].params.message.messageId, sent.body.jobId);
   assert.equal((await agentPost(owner, { action: 'chat', agentId: 'test-remote', before: reply.id })).body.turns.length, 0);
+
+  const agentId = 'test-remote';
+  const attachment = { name: 'brief.md', text: 'source from the picker' };
+  const withFile = { action: 'send', agentId, clientId: randomUUID(), text: 'Read this', files: [attachment] };
+  assert.equal((await agentPost(owner, { ...withFile, files: [{ ...attachment, name: '../brief.md' }] })).status, 400);
+  const fileTurn = (await agentPost(owner, withFile)).body.jobId;
+  assert.ok(fileTurn);
+  assert.equal((await agentPost(owner, { ...withFile, files: [{ ...attachment, text: 'different' }] })).status, 409);
+  const completedFile = await waitForTurn(fileTurn, 'completed');
+  assert.deepEqual(completedFile.files, [{ name: attachment.name, bytes: Buffer.byteLength(attachment.text) }]);
+  assert.match(requests.at(-1).params.message.parts[0].text, /source from the picker/);
+  assert.deepEqual((await agentPost(owner, { action: 'export', agentId })).body.turns.at(-1).files, [attachment]);
+
+  const lost = { action: 'send', agentId, clientId: randomUUID(), text: 'Lost dispatch receipt' };
+  const id = (await agentPost(owner, lost)).body.jobId;
+  const uncertain = await waitForTurn(id, 'unknown');
+  assert.equal(uncertain.needsReview, true);
+  assert.equal(uncertain.canRecheck, false);
+  assert.equal((await agentPost(owner, lost)).body.jobId, id);
+  assert.equal((await agentPost(owner, { ...lost, clientId: randomUUID() })).body.error.code, 'web_agent_result_unresolved');
+  assert.equal((await agentPost(owner, { action: 'clear-history', agentId })).status, 409);
+  assert.equal((await agentPost(owner, { action: 'acknowledge', agentId, jobId: id })).status, 200);
+  assert.equal((await agentPost(owner, { action: 'clear-history', agentId })).status, 200);
+  assert.equal((await agentPost(owner, { action: 'chat', agentId })).body.turns.length, 0);
+  assert.equal((await agentPost(owner, { action: 'export', agentId })).body.turns.length, 0);
+  assert.deepEqual((await agentPost(owner, withFile)).body, {jobId: fileTurn, cleared: true});
+  assert.equal(requests.length, 3);
+
+  async function waitForTurn(id, status) {
+    for (let tries = 0; tries < 50; tries++) {
+      const result = await agentPost(owner, { action: 'chat', agentId });
+      const turn = result.body.turns.find(value => value.id === id);
+      if (turn?.status === status) return turn;
+      await delay(40);
+    }
+    assert.fail(`Expected turn status ${status}`);
+  }
 });

@@ -48,6 +48,28 @@ test('pairing is verified-account owned, expiring, role-bound, and single use', 
   rejected(404, () => pair(expired));
 });
 
+test('stale browser account pins cannot replace a pairing code or operate the active account’s runners', t => {
+  const { pair, web, cli } = setup(t);
+  const active = web('start-pair', { actorCode: other.code }, other);
+  const rejectStale = (action, fields = {}) => assert.throws(
+    () => web(action, { ...fields, actorCode: owner.code }, other), { status: 409, code: 'friend_login_changed' },
+  );
+  rejectStale('start-pair');
+  const { runner, token } = pair(active.code);
+  cli('poll', {}, token);
+  const runnerId = runner.id;
+  const send = { runnerId, clientId: clientId(), text: 'Current account only' };
+  rejectStale('state');
+  rejectStale('chat', { runnerId });
+  rejectStale('send', send);
+  const { jobId } = web('send', { ...send, actorCode: other.code }, other);
+  rejectStale('cancel', { runnerId, jobId });
+  rejectStale('revoke', { runnerId });
+  assert.equal(cli('poll', {}, token).job.id, jobId);
+  assert.equal(web('chat', { runnerId }, other).turns.length, 1);
+  rejected(400, () => cli('poll', { actorCode: other.code }, token));
+});
+
 test('registration and diagnostic probes do not make an unstarted WSL2 runner available', t => {
   const { pair, web, cli, advance } = setup(t);
   const { runner, token } = pair(undefined, 'wsl2');
@@ -100,6 +122,30 @@ test('owner cancels a claimed run and waits for the worker to confirm stop', asy
   web('cancel', { runnerId: runner.id, jobId: queued.jobId });
   assert.equal(cli('poll', {}, token).job, null);
   assert.equal(web('chat', { runnerId: runner.id }).turns.at(-1).status, 'cancelled');
+});
+
+test('an expired cancellation fences new sends until a fresh worker poll', t => {
+  const { pair, web, cli, advance } = setup(t);
+  const { runner, token } = pair();
+  cli('poll', {}, token);
+  const runnerId = runner.id;
+  const { jobId } = web('send', { runnerId, clientId: clientId(), text: 'Original message' });
+  const lease = { jobId, claim: claimKey() };
+  cli('claim', lease, token);
+  web('cancel', { runnerId, jobId });
+  advance(119_000);
+  assert.deepEqual(cli('heartbeat', lease, token), { cancel: true });
+  advance(1001);
+  const next = { runnerId, clientId: clientId(), text: 'Next message' };
+  rejected(409, () => web('send', next));
+  const { runner: current, turns: [expired] } = web('chat', { runnerId });
+  assert.equal(expired.status, 'failed');
+  assert.equal(expired.reason, 'stop_unconfirmed');
+  assert.equal(current.status, 'stop_unconfirmed');
+  rejected(409, () => cli('finish', { ...lease, text: 'Must not be published' }, token));
+  assert.equal(cli('poll', {}, token).job, null);
+  assert.equal(web('state').runners[0].ready, true);
+  assert.ok(web('send', next).jobId);
 });
 
 test('history paginates across new turns with stable runner-owned cursors', t => {
@@ -357,8 +403,12 @@ test('extracted download discovers the local CLI and pairs, chats, and revokes a
   const auth = await post('/api/friends', 'auth-verify', { challengeId: authStart.challengeId, code: loginCode, name: 'Runner Owner' });
   assert.equal(auth.status, 200);
   const browser = { Cookie: auth.headers.get('set-cookie').split(';')[0] };
+  const actorCode = auth.body.profile.code;
   assert.equal((await post(api, 'start-pair', {}, { ...browser, Origin: 'https://wrong.example' })).status, 403);
-  const started = await post(api, 'start-pair', {}, browser);
+  const stale = await post(api, 'start-pair', { actorCode: actorCode === other.code ? owner.code : other.code }, browser);
+  assert.equal(stale.status, 409);
+  assert.equal(stale.body.error.code, 'friend_login_changed');
+  const started = await post(api, 'start-pair', { actorCode }, browser);
   assert.equal(started.status, 200);
   const discover = cli('doctor', '--harness', 'codex', '--json');
   let diagnostics = '';

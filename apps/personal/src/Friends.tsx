@@ -193,7 +193,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   initialProfile?: { actorCode: string; person: Person };
   profileHome?: { owner: Contact; startSignIn?: boolean; hasMatrix?: boolean; onAddFriend: () => void };
   focusAddFriend?: boolean;
-  webWorkspace?: { onOpenChat?: (person: Person) => void; onCloseChat?: () => void };
+  webWorkspace?: { groupId?: string; onOpenChat?: (person: Person) => void; onOpenGroup?: (groupId: string) => void; onCloseChat?: () => void };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
   matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
@@ -222,7 +222,9 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [editingProfile, setEditingProfile] = useState(false);
   const [openedRoom, setOpenedRoom] = useState<{ groupId: string; agentId?: string } | null>();
   const [continueInBrowser, setContinueInBrowser] = useState(false);
-  const room = openedRoom === undefined && shareTarget?.kind === "agent" ? shareTarget : openedRoom;
+  const room = webWorkspace?.groupId ? { groupId: webWorkspace.groupId, agentId: undefined }
+    : openedRoom === undefined && shareTarget?.kind === "agent" ? shareTarget : openedRoom;
+  const groupInvite = webWorkspace?.groupId && state?.rooms?.find(item => item.id === webWorkspace.groupId && item.membership === "invited");
   const inviteToken = shareTarget?.kind === "friend" ? shareTarget.token : undefined;
   const showShareEntry = browser && Boolean(shareTarget) && !continueInBrowser;
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
@@ -542,6 +544,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     if (webWorkspace?.onOpenChat) webWorkspace.onOpenChat(person);
     else setSelected(person);
   };
+  const openGroup = webWorkspace?.onOpenGroup ?? (groupId => setOpenedRoom({ groupId }));
   const candidateSocial = candidate && (socialContacts.find(item => item.person.code === candidate.person.code) ?? {
     person: candidate.person, following: false, followsYou: false, canMessage: false,
   });
@@ -659,12 +662,15 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     </>}
     {accountOnly && state?.profile && (signedInAccount ? profileCard :
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
-    {!accountOnly && state?.profile && (room ?
+    {!accountOnly && state?.profile && (groupInvite ? <>
+      <button type="button" className="friends-button" onClick={webWorkspace?.onCloseChat} data-testid="friends-group-back"><ArrowLeft size={16} />会话</button>
+      <FriendRooms rooms={[groupInvite]} friends={[]} open={openGroup} refresh={refresh} inviteOnly onDecline={webWorkspace?.onCloseChat} />
+    </> : room ?
       <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents} messageReactions={state.messageReactions}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
-        back={() => setOpenedRoom(null)} refreshState={refresh} />
+        back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
       : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.code}`} person={profileFriend} viewer={state.profile}
         revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
         labelTarget={state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
@@ -718,7 +724,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <span><strong>{item.person.name}</strong><small>{item.person.code}</small></span>
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
-      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={groupId => setOpenedRoom({ groupId })} refresh={refresh} legacy={Boolean(matrix)} />}
+      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={openGroup} refresh={refresh} legacy={Boolean(matrix)} />}
       {!!socialContacts.length && <section className="friends-list" aria-label="关注与关注者"><h3>关注与关注者</h3>
         {socialContacts.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-social-${item.person.code}`}>
           <button type="button" className="friends-person" onClick={() => setViewedProfile(item.person)}>

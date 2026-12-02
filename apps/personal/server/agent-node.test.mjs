@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { callStandardA2A } from './a2a-transport.mjs';
 import { createAgentNode } from './agent-node.mjs';
 import { LocalAgentError } from './local-agents.mjs';
 
@@ -46,6 +47,36 @@ test('manifest and tasks require bearer; browsers and unconfigured agents are re
   assert.ok(manifest.id.startsWith('node_')); assert.ok(!JSON.stringify(manifest).includes(token));
   assert.equal((await fetch(base + '/.well-known/agentroom-node.json', { headers: { authorization: `Bearer ${token}`, origin: 'https://evil.example' } })).status, 403);
   assert.equal((await call(base, 'message/send', payload('unknown-agent'), 'pi')).status, 404);
+});
+
+test('the standard A2A 0.3 client can submit a text task to Agent Node', async t => {
+  const { base } = await fixture(t);
+  const connection = { url: `${base}/agents/codex`, name: 'Agent Node',
+    a2aTransport: { protocolBinding: 'JSONRPC', protocolVersion: '0.3', tenant: '' } };
+  const vault = { authorization: () => ({ Authorization: `Bearer ${token}` }), redact: value => value, redactString: value => value };
+  const submitted = await callStandardA2A(connection, 'message/send', { message: payload('standard-a2a-client').message }, undefined, vault);
+  assert.equal(submitted.id, 'standard-a2a-client');
+  await completed(base, submitted.id);
+  const result = await callStandardA2A(connection, 'tasks/get', { id: submitted.id }, undefined, vault);
+  assert.equal(result.status.state, 'completed');
+  assert.equal(result.artifacts[0].parts[0].text, 'Remote answer');
+});
+
+test('Agent Node accepts nonblocking text output negotiation within its limits', async t => {
+  const { base } = await fixture(t);
+  const request = payload('output-modes-test');
+  assert.equal((await call(base, 'message/send', { ...request,
+    configuration: { blocking: false, acceptedOutputModes: ['text/plain'] } })).status, 200);
+  for (const configuration of [
+    { blocking: false, acceptedOutputModes: 'text/plain' },
+    { blocking: false, acceptedOutputModes: ['image/png'] },
+    { blocking: false, acceptedOutputModes: Array(21).fill('text/plain') },
+    { blocking: false, acceptedOutputModes: ['text/plain', 'x'.repeat(256)] },
+    { blocking: true, acceptedOutputModes: [] },
+    { blocking: false, acceptedOutputModes: [], historyLength: 0 },
+  ]) {
+    assert.equal((await call(base, 'message/send', { ...request, configuration })).status, 400);
+  }
 });
 
 test('same message persists once, changed replay conflicts, and another agent cannot read its result', async t => {

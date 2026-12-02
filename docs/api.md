@@ -577,6 +577,23 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
-网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
+网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 
 后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。
+
+## 浏览器工作区与远程 Agent
+
+Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-agents` 使用已验证的同源 Friends 浏览器会话，每个请求包含当前 `actorCode`。服务端按账号解析已配置的 A2A Agent。
+
+| Action | 参数 | 返回 |
+| --- | --- | --- |
+| `list` | 无 | `{agents}`，每个 Agent 只公开 `id`、`name` 和可选 `description` |
+| `chat` | `agentId, before?` | `{turns,hasMore,epoch}`，页内按时间从旧到新，`before` 用最旧消息的 ID |
+| `send` | `agentId, clientId, text, files?` | `{jobId,cleared?}`，相同 ID 与输入重用原回执；文本附件为 `{name,text}` |
+| `cancel` | `agentId, jobId` | 请求停止，结果使用 `chat` 读回 |
+| `recheck` | `agentId, jobId` | 对已知远程任务执行只读核查 |
+| `acknowledge` | `agentId, jobId` | 用户确认已从原服务核查，可以继续发送 |
+| `export` | `agentId, before?` | 同一分页结果，包含用户附件正文 |
+| `clear-history` | `agentId` | `{epoch}`，清除服务中的会话正文和附件，保留重试回执 |
+
+好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。

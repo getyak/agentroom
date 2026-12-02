@@ -29,15 +29,24 @@ async function jsonBody(request) {
   try { return JSON.parse(Buffer.concat(chunks)); } catch { throw new APIError(400, 'invalid_json', 'Invalid JSON'); }
 }
 
+function acceptsTextOutput(modes) {
+  if (modes === undefined) return true;
+  if (!Array.isArray(modes) || modes.length > 20 ||
+    modes.some(mode => typeof mode !== 'string' || !mode.trim() || mode.length > 255)) return false;
+  return modes.length === 0 || modes.some(mode => mode.toLowerCase() === 'text/plain');
+}
+
 function messageInput(params) {
   const message = params?.message;
+  const configuration = params?.configuration;
   if (!params || Object.keys(params).some(k => !['message', 'configuration'].includes(k)) ||
     !message || Object.keys(message).some(k => !['kind', 'role', 'messageId', 'parts'].includes(k)) ||
     message.kind !== 'message' || message.role !== 'user' ||
     typeof message.messageId !== 'string' || !/^[a-zA-Z0-9_-]{8,160}$/.test(message.messageId) ||
     !Array.isArray(message.parts) || !message.parts.length || message.parts.length > 20 ||
     message.parts.some(p => p?.kind !== 'text' || typeof p.text !== 'string' || !p.text.trim() || Object.keys(p).some(k => !['kind', 'text'].includes(k))) ||
-    params.configuration && (Object.keys(params.configuration).some(k => k !== 'blocking') || params.configuration.blocking !== false)) {
+    configuration && (Object.keys(configuration).some(k => !['blocking', 'acceptedOutputModes'].includes(k)) ||
+      configuration.blocking !== false || !acceptsTextOutput(configuration.acceptedOutputModes))) {
     throw new APIError(400, 'invalid_message', 'Expected a user text message with a stable messageId');
   }
   return message;

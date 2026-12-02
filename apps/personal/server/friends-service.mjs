@@ -730,7 +730,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           const session = accounts.session(readAccountToken(request, cookieKey(accountCookieName)));
           if (!session) throw mustLogin();
           checkRate(buckets, `web-agent:${session.code}`, 240);
-          const body = await readJSON(request, 24_000);
+          const body = await readJSON(request, 55_000);
           if (!accounts.session(readAccountToken(request, cookieKey(accountCookieName)))) throw mustLogin();
           if (body?.actorCode !== session.code) throw loginChanged();
           return json(response, 200, webAgentService.act(session.code, body));
