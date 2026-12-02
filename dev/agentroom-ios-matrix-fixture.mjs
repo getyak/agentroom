@@ -58,7 +58,7 @@ keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
   return { root, clientPort, federationPort, serverName, homeserver, cert, key };
 }
 
-async function startHomeserver(plan, peer, python, processes) {
+async function startHomeserver(plan, peer, python, processes, ipBlocklist) {
   const { root, clientPort, federationPort, serverName, homeserver, cert, key } = plan;
   const config = join(root, 'homeserver.yaml');
   const listeners = [{ type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false,
@@ -74,9 +74,9 @@ async function startHomeserver(plan, peer, python, processes) {
     enable_registration: true, enable_registration_without_verification: true,
     database: { name: 'sqlite3', args: { database: join(root, 'homeserver.sqlite') } },
     federation_domain_whitelist: peer ? [peer.serverName] : [],
-    ip_range_blacklist: ['0.0.0.0/0', '::/0'],
+    ip_range_blacklist: ipBlocklist,
     ...(peer && { tls_certificate_path: cert, tls_private_key_path: key,
-      federation_custom_ca_list: [peer.cert], ip_range_whitelist: ['127.0.0.1/32'] }),
+      federation_custom_ca_list: [peer.cert] }),
     listeners,
   }), { mode: 0o600 });
   execFileSync(python, ['-m', 'synapse.app.homeserver', '--config-path', config, '--generate-keys'], {
@@ -140,8 +140,16 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     const peerHome = federated
       ? await planHomeserver(join(directory, 'matrix-peer'), allocatePort, true, ports)
       : phoneHome;
-    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes);
-    if (federated) await startHomeserver(peerHome, phoneHome, python, processes);
+    // Synapse's literal-IP federation check uses the blocklist before resolving any hostname.
+    // Define the permitted loopback address by excluding it from the blocked IPv4 space.
+    const blockedIPv4 = federated ? JSON.parse(execFileSync(python, ['-c', [
+      'import ipaddress, json',
+      'outside = ipaddress.ip_network("0.0.0.0/0").address_exclude(ipaddress.ip_network("127.0.0.1/32"))',
+      'print(json.dumps(list(map(str, outside))))',
+    ].join('\n')], { encoding: 'utf8' })) : ['0.0.0.0/0'];
+    const ipBlocklist = [...blockedIPv4, '::/0'];
+    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes, ipBlocklist);
+    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist);
     const { homeserver } = phoneHome;
     async function register(baseUrl, username, cryptoCallbacks) {
       const auth = createClient({ baseUrl, logger });
