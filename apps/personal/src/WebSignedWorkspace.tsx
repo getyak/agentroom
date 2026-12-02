@@ -179,6 +179,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
           aria-current={route.view === id ? "page" : undefined} data-testid={`web-nav-${id}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <a className="web-account-link" href={routeHref({ view: "settings" })} aria-label={`${profile.name}，账号设置`}
+        data-testid="web-account-profile-link"
         onClick={event => intercept(event, { view: "settings" }, go)}><span aria-hidden="true">{Array.from(profile.name).slice(0, 1).join("") || "我"}</span><strong>{profile.name}</strong></a>
     </header>
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}

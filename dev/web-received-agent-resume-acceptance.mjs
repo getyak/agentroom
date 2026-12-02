@@ -163,6 +163,18 @@ try {
     await reader.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => false }));
     return reader;
   };
+  const legacyReader = await openReader();
+  await legacyReader.goto(exactUrl);
+  await expect(legacyReader.getByTestId('received-agent-resume-history')).toContainText(historyText);
+  await switcher.evaluate(() => {
+    const sender = new BroadcastChannel('agentroom-friends-browser-auth-v1');
+    sender.postMessage('changing');
+    sender.close();
+  });
+  await expect(legacyReader.getByTestId('received-agent-resume')).toContainText('当前无法查看这段原对话。');
+  await expect(legacyReader.getByTestId('received-agent-resume-history')).toHaveCount(0);
+  await legacyReader.close();
+  console.log('PASS a legacy one-way account notice still clears the exact original history');
   const visible = await openReader();
   await visible.goto(exactUrl);
   await expect(visible.getByTestId('received-agent-resume-history')).toContainText(historyText);

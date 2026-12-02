@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { api, friendsBrowserAuthChannel, RequestError } from "./api";
+import { api, RequestError } from "./api";
 import { friendError } from "./friend-api";
+import { subscribeLegacyBrowserFriendsAuth } from "./friends-browser-auth";
 import { desktopBridge } from "./native";
 import "./friends.css";
 
@@ -45,12 +46,11 @@ export function SentAgentRequests({ actorCode, revision, reloadVersion, onSessio
     const unlisten = desktop?.onChanged(event => {
       if (event?.friendsAccountChanged) clearAccount();
     });
-    const authChannel = !desktop && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(friendsBrowserAuthChannel) : undefined;
-    if (authChannel) authChannel.onmessage = event => {
-      if (event.data === "changing") clearAccount();
-      if (event.data === "changed") onSessionChanged?.();
-    };
-    return () => { controller.abort(); unlisten?.(); authChannel?.close(); };
+    const stopAuth = !desktop ? subscribeLegacyBrowserFriendsAuth(event => {
+      if (event === "changing") clearAccount();
+      else onSessionChanged?.();
+    }) : undefined;
+    return () => { controller.abort(); unlisten?.(); stopAuth?.(); };
   }, [actorCode, onSessionChanged]);
 
   useEffect(() => {

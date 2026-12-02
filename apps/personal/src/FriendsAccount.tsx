@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "./api";
 import type { FriendsState } from "./Friends";
 import { startBrowserFriendsWatch } from "./friends-account-live";
@@ -36,5 +36,8 @@ export function useFriendsAccount() {
   const account = useContext(FriendsAccountContext);
   if (!account) throw new Error("Friends account provider is missing");
   const snapshot = useSyncExternalStore(account.subscribe, account.getSnapshot);
-  return { ...snapshot, getSnapshot: account.getSnapshot, setState: account.setState, refresh: account.refresh };
+  const { browserAuthEpoch } = snapshot;
+  const setState = useCallback((update: Parameters<typeof account.setState>[0]) =>
+    account.setState(update, browserAuthEpoch), [account, browserAuthEpoch]);
+  return { ...snapshot, getSnapshot: account.getSnapshot, setState, refresh: account.refresh };
 }
