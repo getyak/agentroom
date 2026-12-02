@@ -93,6 +93,51 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendImage: RoomFriendImageDescriptor? = nil
 }
 
+struct RoomFriendsMessageHistory {
+    private(set) var latest: [RoomMessage] = []
+    private(set) var older: [RoomMessage] = []
+    private(set) var cursor: String?
+    private(set) var generation: Int?
+    private var loadedOlder = false
+
+    var messages: [RoomMessage] { older + latest }
+
+    mutating func replaceLatest(_ page: [RoomMessage], cursor next: String?, generation: Int) {
+        let verifiedCursor = next == page.first?.id ? next : nil
+        // Contiguous ID overlap bridges rows displaced from the latest window by new arrivals.
+        // A new group join cannot overlap the old window because both message and source IDs obey the join cutoff.
+        if loadedOlder, verifiedCursor != nil, let first = page.first,
+           let overlap = latest.firstIndex(where: { $0.id == first.id }),
+           latest[overlap...].map(\.id) == page.prefix(latest.count - overlap).map(\.id) {
+            older.append(contentsOf: latest[..<overlap])
+        } else {
+            older = []
+            loadedOlder = false
+            cursor = verifiedCursor
+        }
+        latest = page
+        self.generation = generation
+    }
+
+    mutating func prepend(_ page: [RoomMessage], before requested: String, cursor next: String?) -> Bool {
+        guard cursor == requested, (older.first ?? latest.first)?.id == requested else { return false }
+        let ids = Set(page.map(\.id))
+        guard ids.count == page.count, !(older + latest).contains(where: { ids.contains($0.id) }),
+              next == nil || next == page.first?.id else { return false }
+        older.insert(contentsOf: page, at: 0)
+        loadedOlder = true
+        cursor = next
+        return true
+    }
+}
+
+struct RoomFriendsHistoryContext: Equatable, Sendable {
+    let chatID: String
+    let sessionID: UUID
+    let generation: Int
+    let cursor: String
+}
+
 struct RoomInvitePreview: Hashable, Sendable {
     let name: String
     let detail: String
@@ -357,6 +402,12 @@ struct FriendGroupDetail: Decodable, Sendable {
     let people: [RoomAccount]
     let agents: [Agent]
     let messages: [FriendGroupMessage]
+    let historyCursor: String?
+}
+
+struct FriendMessageHistoryPage<Message: Decodable & Sendable>: Decodable, Sendable {
+    let messages: [Message]
+    let historyCursor: String?
 }
 
 struct FriendGroupMessage: Decodable, Sendable {

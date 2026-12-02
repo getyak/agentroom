@@ -120,6 +120,7 @@ final class RoomStore {
     private struct FriendMessages: Decodable {
         let messages: [FriendMessage]
         let directImageEligible: Bool?
+        let historyCursor: String?
     }
     private struct SentMessage: Decodable { let message: FriendMessage }
     private struct GroupReply: Decodable { let room: FriendGroupSummary }
@@ -182,6 +183,7 @@ final class RoomStore {
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
     @ObservationIgnored private var pendingFriendsRead: [String: UUID] = [:]
     @ObservationIgnored private var friendLoads: [String: UUID] = [:]
+    private var friendsMessageHistory: [String: RoomFriendsMessageHistory] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
     @ObservationIgnored private var groupRevision = 0
     @ObservationIgnored private var groupLoads: [String: UUID] = [:]
@@ -499,6 +501,7 @@ final class RoomStore {
             }
             if !didRestoreAccountCaches { restoreAccountSources(current, restoreLegacySharedCards: true) }
             session = profile
+            discardChangedFriendTimelines(from: contactState, to: state)
             contactState = state
             if state.liveActivityRegistration != true, agentRunActivities.route?.push != nil {
                 stopAgentRunActivity()
@@ -1082,6 +1085,8 @@ final class RoomStore {
 
     private func loadFriendMessages(_ chat: RoomChat, account current: AccountCredentials) async {
         let request = UUID()
+        let sessionID = accountSessionID
+        let generation = friendsTimelineGeneration
         let imageScope = friendImageScope(in: chat)
         friendLoads[chat.id] = request
         defer {
@@ -1090,25 +1095,100 @@ final class RoomStore {
         do {
             let result = try await FriendsTransport(http: http, origin: current.origin)
                 .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
-            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
+                  friendLoads[chat.id] == request, friendsTimelineGeneration == generation else { return }
             let canSendImage = supportsFriendImageWrites && result.directImageEligible == true && friendImageScope(in: chat) == imageScope
             friendImageEligibility[chat.id] = canSendImage ? imageScope : nil
-            messages[chat.id] = result.messages.map { friendMessage($0, chat: chat, account: current) }
+            retainFriendsLatest(result.messages.map { friendMessage($0, chat: chat, account: current) },
+                                chatID: chat.id, cursor: result.historyCursor, generation: generation)
             rebuild()
         } catch {
-            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
+                  friendLoads[chat.id] == request, friendsTimelineGeneration == generation else { return }
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
-                friendImageEligibility.removeValue(forKey: chat.id)
-                messages.removeValue(forKey: chat.id)
+                discardFriendTimeline(chat.id)
             }
+        }
+    }
+
+    private func retainFriendsLatest(_ page: [RoomMessage], chatID: String, cursor: String?, generation: Int) {
+        var history = friendsMessageHistory[chatID] ?? RoomFriendsMessageHistory()
+        history.replaceLatest(page, cursor: cursor, generation: generation)
+        friendsMessageHistory[chatID] = history
+        messages[chatID] = history.messages
+    }
+
+    func friendsReadTailID(in chat: RoomChat) -> String? {
+        guard canObserveFriendsRead(chat), let history = friendsMessageHistory[chat.id],
+              history.generation == friendsTimelineGeneration, let tail = history.latest.last?.id,
+              messages[chat.id]?.last?.id == tail else { return nil }
+        return tail
+    }
+
+    func friendsHistoryContext(in chat: RoomChat) -> RoomFriendsHistoryContext? {
+        guard session?.code == account?.profile.code, account != nil,
+              let history = friendsMessageHistory[chat.id], history.generation == friendsTimelineGeneration,
+              let cursor = history.cursor else { return nil }
+        switch chat.kind {
+        case .friend:
+            guard friends.contains(where: { $0.id == chat.id }) else { return nil }
+        case .group:
+            guard groupSummaries[chat.id]?.membership == "joined", groupDetails[chat.id]?.room.membership == "joined" else { return nil }
+        case .agent: return nil
+        }
+        return RoomFriendsHistoryContext(chatID: chat.id, sessionID: accountSessionID,
+                                         generation: friendsTimelineGeneration, cursor: cursor)
+    }
+
+    func loadOlderFriendsMessages(in chat: RoomChat, context: RoomFriendsHistoryContext) async throws {
+        guard !Task.isCancelled, let current = account, friendsHistoryContext(in: chat) == context else { throw CancellationError() }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let conversation = chat.kind == .group ? "groupId" : "code"
+        let fields = ["actorCode": current.profile.code, "beforeMessageId": context.cursor, conversation: chat.id]
+        do {
+            let cursor: String?
+            let page: [RoomMessage]
+            if chat.kind == .group {
+                let result = try await service.action(FriendMessageHistoryPage<FriendGroupMessage>.self,
+                                                      "message-history", token: current.token, fields: fields)
+                let agents = groupDetails[chat.id]?.agents ?? []
+                page = result.messages.map { groupMessage($0, agents: agents, account: current) }
+                cursor = result.historyCursor
+            } else {
+                let result = try await service.action(FriendMessageHistoryPage<FriendMessage>.self,
+                                                      "message-history", token: current.token, fields: fields)
+                page = result.messages.map { friendMessage($0, chat: chat, account: current) }
+                cursor = result.historyCursor
+            }
+            guard !Task.isCancelled, account?.token == current.token, friendsHistoryContext(in: chat) == context,
+                  var history = friendsMessageHistory[chat.id] else { throw CancellationError() }
+            guard history.prepend(page, before: context.cursor, cursor: cursor) else {
+                throw RoomServerError(status: 0, message: String(localized: "The older messages could not be verified."))
+            }
+            friendsMessageHistory[chat.id] = history
+            // Keep any independently acknowledged sends and keep the read marker bound to the latest response.
+            messages[chat.id, default: []].insert(contentsOf: page, at: 0)
+        } catch {
+            guard !Task.isCancelled, account?.token == current.token, friendsHistoryContext(in: chat) == context else { throw CancellationError() }
+            let status = (error as? RoomServerError)?.status
+            if status == 401 {
+                clearAccount()
+                errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
+            } else if status == 403 || status == 409 {
+                if chat.kind == .group { discardGroup(chat.id) }
+                else { discardFriendTimeline(chat.id) }
+                rebuild()
+                _ = await refreshFriendsState(current)
+            }
+            throw error
         }
     }
 
     func observeFriendsRead(_ chat: RoomChat, messageId: String, sessionID: UUID) async {
         guard !Task.isCancelled, sessionID == accountSessionID, let current = account,
               session?.code == current.profile.code, canObserveFriendsRead(chat),
-              messages[chat.id]?.last?.id == messageId else { return }
+              friendsReadTailID(in: chat) == messageId else { return }
         if !supportsPrivateReadPositions {
             guard friendRead[chat.id] != messageId else { return }
             friendRead[chat.id] = messageId
@@ -1157,6 +1237,8 @@ final class RoomStore {
         let fromNotification = notification != nil
         guard fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
         let request = UUID()
+        let sessionID = accountSessionID
+        let generation = friendsTimelineGeneration
         groupLoads[id] = request
         defer {
             if groupLoads[id] == request { groupLoads.removeValue(forKey: id) }
@@ -1165,20 +1247,27 @@ final class RoomStore {
             let service = FriendsTransport(http: http, origin: current.origin)
             let detail = try await service.action(FriendGroupDetail.self, "group-view", token: current.token,
                 fields: ["groupId": id, "actorCode": current.profile.code])
-            guard !Task.isCancelled, account?.token == current.token, groupLoads[id] == request,
-                  fromNotification || groupSummaries[id]?.membership == "joined",
-                  detail.room.id == id, detail.room.membership == "joined" else { return false }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
+                  groupLoads[id] == request, fromNotification || friendsTimelineGeneration == generation,
+                  fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
+            guard detail.room.id == id, detail.room.membership == "joined" else {
+                discardGroup(id)
+                rebuild()
+                return false
+            }
             if fromNotification && groupSummaries[id]?.membership != "joined" {
                 groupRevision += 1
                 groupSummaries[id] = detail.room
             }
             groupDetails[id] = detail
-            messages[id] = detail.messages.map { groupMessage($0, agents: detail.agents, account: current) }
+            retainFriendsLatest(detail.messages.map { groupMessage($0, agents: detail.agents, account: current) },
+                                chatID: id, cursor: detail.historyCursor, generation: generation)
             rebuild()
             return true
         } catch {
             let status = (error as? RoomServerError)?.status
-            if !Task.isCancelled, account?.token == current.token, groupLoads[id] == request {
+            if !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
+               groupLoads[id] == request, fromNotification || friendsTimelineGeneration == generation {
                 if [401, 403].contains(status ?? 0) {
                     discardGroup(id)
                     rebuild()
@@ -1916,6 +2005,7 @@ final class RoomStore {
         confirmedFriendsRead = [:]
         pendingFriendsRead = [:]
         friendLoads = [:]
+        friendsMessageHistory = [:]
         groupSummaries = [:]
         groupDetails = [:]
         groupLoads = [:]
@@ -1966,9 +2056,33 @@ final class RoomStore {
     private func discardGroup(_ id: String) {
         groupLoads.removeValue(forKey: id)
         groupDetails.removeValue(forKey: id)
+        friendsMessageHistory.removeValue(forKey: id)
         messages.removeValue(forKey: id)
         confirmedFriendsRead.removeValue(forKey: id)
         pendingFriendsRead.removeValue(forKey: id)
+    }
+
+    private func discardFriendTimeline(_ id: String) {
+        friendLoads.removeValue(forKey: id)
+        friendImageEligibility.removeValue(forKey: id)
+        friendsMessageHistory.removeValue(forKey: id)
+        messages.removeValue(forKey: id)
+        confirmedFriendsRead.removeValue(forKey: id)
+        pendingFriendsRead.removeValue(forKey: id)
+    }
+
+    private func discardChangedFriendTimelines(from previous: FriendState?, to current: FriendState) {
+        let versions: (FriendState?) -> [String: Int] = { state in
+            Dictionary((state?.relationships ?? []).filter { $0.state == "accepted" }.map { ($0.person.code, $0.version) },
+                       uniquingKeysWith: { _, latest in latest })
+        }
+        let old = versions(previous)
+        let active = versions(current)
+        let readable = Set(active.keys).union((current.socialContacts ?? []).filter(\.canMessage).map(\.person.code))
+        for id in Set(friends.map(\.id)).union(friendLoads.keys)
+            where !readable.contains(id) || old[id] != active[id] {
+            discardFriendTimeline(id)
+        }
     }
 
     private func groupMessage(_ message: FriendGroupMessage, agents: [FriendGroupDetail.Agent], account: AccountCredentials) -> RoomMessage {

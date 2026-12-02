@@ -1,0 +1,57 @@
+import Foundation
+
+@main
+struct RoomFriendsHistoryModelsTest {
+    static func main() throws {
+        let decoder = JSONDecoder()
+        let olderService = try decoder.decode(FriendMessageHistoryPage<FriendMessage>.self, from: Data(#"{"messages":[]}"#.utf8))
+        precondition(olderService.historyCursor == nil)
+        let direct = try decoder.decode(FriendMessageHistoryPage<FriendMessage>.self, from: Data(#"""
+            {"messages":[{"id":"older","from":"friend","text":"Photo","replyTo":"quote",
+             "image":{"contentType":"image/jpeg","width":20,"height":21,"bytes":100}}],"historyCursor":"older"}
+            """#.utf8))
+        precondition(direct.historyCursor == "older")
+        precondition(direct.messages.first?.replyTo == "quote" && direct.messages.first?.image?.isSupported == true)
+        let groupDetail = try decoder.decode(FriendGroupDetail.self, from: Data(#"""
+            {"room":{"id":"g","title":"Group","owner":"owner","membership":"joined"},"people":[],"agents":[],"messages":[]}
+            """#.utf8))
+        precondition(groupDetail.historyCursor == nil)
+        let group = try decoder.decode(FriendMessageHistoryPage<FriendGroupMessage>.self, from: Data(#"""
+            {"messages":[{"id":"older","from":"friend","name":"Friend","text":"Reply","replyTo":"quote"}]}
+            """#.utf8))
+        precondition(group.historyCursor == nil && group.messages.first?.replyTo == "quote")
+
+        func row(_ id: String) -> RoomMessage { RoomMessage(id: id, text: id, sender: "Friend", isMine: false, time: nil) }
+        var history = RoomFriendsMessageHistory()
+        history.replaceLatest([row("4"), row("5"), row("6")], cursor: "5", generation: 1)
+        precondition(history.cursor == nil)
+        history.replaceLatest([row("4"), row("5"), row("6")], cursor: "4", generation: 1)
+        precondition(!history.prepend([row("2")], before: "5", cursor: nil))
+        precondition(!history.prepend([row("2")], before: "4", cursor: "4"))
+        precondition(!history.prepend([row("2"), row("2")], before: "4", cursor: nil))
+        precondition(!history.prepend([row("4")], before: "4", cursor: nil))
+        precondition(history.prepend([row("2"), row("3")], before: "4", cursor: "2"))
+        precondition(history.generation == 1 && history.latest.last?.id == "6")
+        precondition(history.messages.map(\.id) == ["2", "3", "4", "5", "6"])
+
+        history.replaceLatest([row("5"), row("6"), row("7")], cursor: "5", generation: 2)
+        precondition(history.messages.map(\.id) == ["2", "3", "4", "5", "6", "7"])
+        precondition(history.cursor == "2" && history.generation == 2 && history.latest.last?.id == "7")
+        precondition(history.prepend([row("1")], before: "2", cursor: nil))
+        history.replaceLatest([row("6"), row("7"), row("8")], cursor: "6", generation: 3)
+        precondition(history.cursor == nil && history.messages.map(\.id) == ["1", "2", "3", "4", "5", "6", "7", "8"])
+
+        // The new group scope has no authorized IDs from its previous membership window.
+        history.replaceLatest([row("11"), row("12")], cursor: "11", generation: 4)
+        precondition(history.messages.map(\.id) == ["11", "12"] && history.cursor == "11")
+        precondition(!history.prepend([row("9")], before: "6", cursor: nil))
+        precondition(history.prepend([row("10")], before: "11", cursor: nil))
+        history.replaceLatest([row("11"), row("12")], cursor: nil, generation: 5)
+        precondition(history.messages.map(\.id) == ["11", "12"] && history.cursor == nil)
+
+        history.replaceLatest([row("11"), row("12"), row("13")], cursor: "11", generation: 6)
+        precondition(history.prepend([row("10")], before: "11", cursor: "10"))
+        history.replaceLatest([row("12"), row("14"), row("15")], cursor: "12", generation: 7)
+        precondition(history.messages.map(\.id) == ["12", "14", "15"] && history.cursor == "12")
+    }
+}
