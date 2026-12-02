@@ -12,6 +12,8 @@
 "Agent invitations only" = "仅有 Agent 邀请";
 "Search contacts or Agents" = "搜索联系人或 Agent";
 "Shared Agents" = "共享的 Agent";
+"Friend share" = "好友分享";
+"Email share" = "邮箱分享";
 "Shared Agents from %@" = "%@ 共享的 Agent";
 "Agent invitations" = "Agent 邀请";
 "Agent invitations unavailable" = "Agent 邀请已不可用";
