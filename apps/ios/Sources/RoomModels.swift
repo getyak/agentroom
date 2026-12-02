@@ -402,6 +402,11 @@ struct FriendState: Decodable, Sendable {
         let lastMessageAt: Date?
     }
 
+    enum DirectMessageAccess: Equatable, Sendable {
+        case accepted(version: Int)
+        case mutualFollow
+    }
+
     struct Invitation: Decodable, Sendable {
         let id: String
         let revealable: Bool?
@@ -428,6 +433,32 @@ struct FriendState: Decodable, Sendable {
 
     var supportsMobileInboxReadPositions: Bool { mobileInboxReadPositions == true }
     var supportsGroupReadPositions: Bool { supportsMobileInboxReadPositions && friendInbox != nil }
+
+    func directMessageAccess(for peer: String) -> DirectMessageAccess? {
+        if let relationship = relationships?.first(where: { $0.person.code == peer && $0.state == "accepted" }) {
+            return .accepted(version: relationship.version)
+        }
+        if socialContacts?.contains(where: { $0.person.code == peer && $0.canMessage }) == true { return .mutualFollow }
+        return nil
+    }
+}
+
+struct RoomDirectNoticeRequest: Sendable {
+    let presentationID: UUID
+    let actorCode: String
+    let peerCode: String
+    let access: FriendState.DirectMessageAccess
+
+    @MainActor
+    func read<Value: Sendable>(
+        whileCurrent: () -> Bool, using load: ([String: String]) async throws -> Value, confirm: () async -> Bool
+    ) async rethrows -> Value? {
+        guard !Task.isCancelled, whileCurrent() else { return nil }
+        let messages = try await load(["code": peerCode, "actorCode": actorCode])
+        guard !Task.isCancelled, whileCurrent(), await confirm() else { return nil }
+        guard !Task.isCancelled, whileCurrent() else { return nil }
+        return messages
+    }
 }
 
 struct FriendUnreadInbox: Decodable, Sendable {
