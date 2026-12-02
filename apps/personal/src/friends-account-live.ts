@@ -88,12 +88,24 @@ export function startBrowserFriendsWatch(account: Account) {
   };
   const unsubscribe = account.subscribe(reconcile);
   const pendingAuth = new Map<string, number>();
-  const settleAuth = (id: string) => {
-    window.clearTimeout(pendingAuth.get(id));
-    pendingAuth.delete(id);
+  const refreshAuth = () => {
     if (pendingAuth.size) return;
     account.setBrowserAuthPending(false);
     if (!document.hidden) void account.refresh({ fresh: true });
+  };
+  const settleAuth = (id: string) => {
+    const timer = pendingAuth.get(id);
+    if (timer === undefined) account.setBrowserAuthPending(true);
+    else {
+      window.clearTimeout(timer);
+      pendingAuth.delete(id);
+    }
+    refreshAuth();
+  };
+  const restored = (event: PageTransitionEvent) => {
+    if (!event.persisted) return;
+    account.setBrowserAuthPending(true);
+    refreshAuth();
   };
   const unsubscribeBrowserAuth = subscribeBrowserFriendsAuth(event => {
     if (event.phase === "settled") {
@@ -104,6 +116,7 @@ export function startBrowserFriendsWatch(account: Account) {
     }
   });
   document.addEventListener("visibilitychange", onVisibility);
+  window.addEventListener("pageshow", restored);
   reconcile();
   return () => {
     unsubscribe();
@@ -111,6 +124,7 @@ export function startBrowserFriendsWatch(account: Account) {
     for (const timer of pendingAuth.values()) window.clearTimeout(timer);
     account.setBrowserAuthPending(false);
     document.removeEventListener("visibilitychange", onVisibility);
+    window.removeEventListener("pageshow", restored);
     active?.controller.abort();
   };
 }

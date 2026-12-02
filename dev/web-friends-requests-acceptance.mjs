@@ -434,6 +434,12 @@ try {
   }
   const releaseLogout = Promise.withResolvers();
   let logoutHeld = false;
+  await authReaders[0].evaluate(() => {
+    const legacy = new BroadcastChannel('agentroom-friends-browser-auth-v1');
+    legacy.addEventListener('message', event => {
+      if (event.data === 'changing') document.body.dataset.legacyAuthNotice = 'received';
+    }, { once: true });
+  });
   await authSwitcher.route('**/api/friends', async route => {
     if (friendsPost(route.request())?.action !== 'auth-logout') return route.continue();
     logoutHeld = true;
@@ -444,6 +450,7 @@ try {
   try {
     await logout.click();
     await expect.poll(() => logoutHeld).toBe(true);
+    await expect.poll(() => authReaders[0].evaluate(() => document.body.dataset.legacyAuthNotice)).toBe('received');
     for (const reader of authReaders) {
       await expect(reader.getByTestId('web-sign-in')).toBeVisible();
       await expect(reader.getByTestId('web-workspace')).toHaveCount(0);
@@ -458,14 +465,21 @@ try {
   await signIn.getByTestId('friends-account-email').fill(other.email);
   await signIn.getByTestId('friends-account-start').click();
   await expect(signIn.getByTestId('friends-account-code')).toBeVisible();
-  await signIn.getByTestId('friends-account-code').fill(codes.get(other.email));
+  const sentCode = codes.get(other.email);
+  assert.match(sentCode, /^\d{6}$/);
+  const incorrectCode = sentCode === '000000' ? '111111' : '000000';
+  await signIn.getByTestId('friends-account-code').fill(incorrectCode);
+  await signIn.getByTestId('friends-account-verify').click();
+  await expect(signIn.getByTestId('friends-account-error')).toBeVisible();
+  await expect(signIn.getByTestId('friends-account-code')).toHaveValue(incorrectCode);
+  await signIn.getByTestId('friends-account-code').fill(sentCode);
   await signIn.getByTestId('friends-account-verify').click();
   for (const reader of authReaders) {
     await expect(reader.getByTestId('web-account-profile-link')).toContainText('Different Account');
   }
   assert.equal((await snapshot(afterExpiry.context)).profile.code, other.code);
   assert.equal((await snapshot(viewer.context)).profile.code, viewer.code);
-  console.log('PASS chats, contacts and requests hide the former account before logout completes and converge on the verified new account');
+  console.log('PASS whole-workspace account switch masks every peer, notifies legacy tabs, and keeps the initiating challenge after an incorrect code');
 } finally {
   await browser?.close();
   await service?.close();

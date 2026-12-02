@@ -6,6 +6,7 @@ import { Avatar } from "./ContactAvatar";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { SharedAgentProfile, sharedAgentPortrait } from "./SharedAgentProfile";
 import { RequestError } from "./api";
+import { subscribeLegacyBrowserFriendsAuth } from "./friends-browser-auth";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { readReceivedAgentConversation, readReceivedAgentResumeHash, type ReceivedAgentResume } from "./received-agent-resume";
 import "./agent-share-card.css";
@@ -15,9 +16,10 @@ export function ReceivedAgentResumePage({ conversationId }: { conversationId: st
 }
 
 function AccountResume({ conversationId }: { conversationId: string }) {
-  const { state, error, browserAuthPending } = useFriendsAccount();
+  const { state, error, browserAuthEpoch, browserAuthPending } = useFriendsAccount();
   if (state?.auth?.signedIn === true && state.profile && state.receivedAgentResume === true) {
-    return <ReadOnlyConversation key={state.profile.code} actorCode={state.profile.code} conversationId={conversationId} />;
+    return <ReadOnlyConversation key={`${state.profile.code}/${browserAuthEpoch}`} actorCode={state.profile.code}
+      browserAuthEpoch={browserAuthEpoch} conversationId={conversationId} />;
   }
   return <ResumeNotice loading={!state && !error && !browserAuthPending} />;
 }
@@ -36,7 +38,9 @@ function ResumeNotice({ loading }: { loading: boolean }) {
   </section>;
 }
 
-function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string; conversationId: string }) {
+function ReadOnlyConversation({ actorCode, browserAuthEpoch, conversationId }: {
+  actorCode: string; browserAuthEpoch: number; conversationId: string;
+}) {
   const { getSnapshot } = useFriendsAccount();
   const [snapshot, setSnapshot] = useState<ReceivedAgentResume>();
   const [loading, setLoading] = useState(true);
@@ -53,10 +57,11 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
     let timer: number | undefined;
     let lease: number | undefined;
     const inScope = () => {
-      const account = getSnapshot().state;
+      const { state: account, browserAuthEpoch: currentEpoch } = getSnapshot();
       return active && !terminal && !document.hidden && navigator.onLine &&
         readReceivedAgentResumeHash(location.hash) === conversationId &&
-        account?.auth?.signedIn === true && account.profile?.code === actorCode && account.receivedAgentResume === true;
+        currentEpoch === browserAuthEpoch && account?.auth?.signedIn === true &&
+        account.profile?.code === actorCode && account.receivedAgentResume === true;
     };
     const hide = () => {
       window.clearTimeout(lease);
@@ -98,6 +103,12 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
       clear();
       if (inScope()) { setLoading(true); void read(); }
     };
+    // Older Friends pages only send the original one-way change notice.
+    const stopLegacyAuth = subscribeLegacyBrowserFriendsAuth(() => {
+      terminal = true;
+      clear();
+      setLoading(false);
+    });
     document.addEventListener("visibilitychange", wake);
     document.addEventListener("freeze", clear);
     window.addEventListener("pagehide", clear);
@@ -110,6 +121,7 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
       current?.abort();
       window.clearTimeout(timer);
       window.clearTimeout(lease);
+      stopLegacyAuth?.();
       document.removeEventListener("visibilitychange", wake);
       document.removeEventListener("freeze", clear);
       window.removeEventListener("pagehide", clear);
@@ -117,7 +129,7 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
       window.removeEventListener("online", wake);
       window.removeEventListener("offline", clear);
     };
-  }, [actorCode, conversationId, getSnapshot]);
+  }, [actorCode, browserAuthEpoch, conversationId, getSnapshot]);
 
   const showing = Boolean(snapshot);
   useEffect(() => {

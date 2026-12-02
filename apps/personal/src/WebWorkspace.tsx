@@ -7,7 +7,7 @@ import { Brand } from "./WebBrand";
 const WebSignedWorkspace = lazy(() => import("./WebSignedWorkspace").then(module => ({ default: module.WebSignedWorkspace })));
 
 export function WebWorkspace() {
-  const { state, error, browserAuthPending, setState, refresh } = useFriendsAccount();
+  const { state, error, browserAuthEpoch, browserAuthPending, setState, refresh } = useFriendsAccount();
   const refreshAccount = useCallback(() => { void refresh({ fresh: true }); }, [refresh]);
   const sessionChanged = useCallback(() => {
     setState(null);
@@ -15,7 +15,7 @@ export function WebWorkspace() {
   }, [refreshAccount, setState]);
   const profile = state?.auth?.signedIn === true ? state.profile : null;
   if (profile && state) return <Suspense fallback={<main className="web-entry"><p role="status">正在打开工作区…</p></main>}>
-    <WebSignedWorkspace key={profile.code} state={state} profile={profile} onSessionChanged={sessionChanged} />
+    <WebSignedWorkspace key={`${profile.code}/${browserAuthEpoch}`} state={state} profile={profile} onSessionChanged={sessionChanged} />
   </Suspense>;
 
   return <main className="web-entry" data-testid="web-sign-in">
