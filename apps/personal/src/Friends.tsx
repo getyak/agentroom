@@ -55,6 +55,7 @@ export type FriendsState = {
   socialContacts?: SocialContact[];
   contactPreferences?: FriendContactPreference[];
   contactLabelOverrides?: boolean;
+  contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[] };
@@ -326,6 +327,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       ...current, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
       socialProfile: undefined, socialContacts: undefined, contactPreferences: undefined, contactLabelOverrides: undefined,
+      contactLabelsSet: undefined,
       messageReactions: undefined, emailDiscovery: undefined,
       auth: { ...current.auth, required: true, available: current.auth?.available ?? false, signedIn: false },
       sessionExpired: true,

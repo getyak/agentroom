@@ -205,6 +205,7 @@ struct FriendState: Decodable, Sendable {
     let socialContacts: [SocialContact]?
     let contactPreferences: [RoomContactPreference]?
     let contactLabelOverrides: Bool?
+    let contactLabelsSet: [String]?
     let invitation: Invitation?
     let managedMatrix: Bool?
     let rooms: [FriendGroupSummary]?

@@ -139,7 +139,7 @@ try {
   await preferences.getByTestId('friend-contact-preferences-edit').click();
   await oldTag.click();
   await preferences.getByTestId('friend-contact-preferences-save').click();
-  await expect(preferences.getByTestId('friend-contact-preferences-summary')).toBeVisible();
+  await expect(preferences.getByTestId('friend-contact-preferences-edit')).toBeVisible();
   await page.reload();
   await page.getByTestId('im-nav-contacts').click();
   await page.getByTestId('im-friends-open').click();

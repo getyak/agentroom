@@ -243,7 +243,7 @@ try {
     }
     const response = await route.fetch();
     if (!response.ok() || (!write && route.request().method() !== 'GET')) return route.fulfill({ response });
-    const { contactLabelOverrides, contactPreferences, contactPreference, ...legacy } = await response.json();
+    const { contactLabelOverrides, contactLabelsSet, labelsSet, contactPreferences, contactPreference, ...legacy } = await response.json();
     if (write) legacySave = true;
     return route.fulfill({ response, json: { ...legacy,
       ...(contactPreferences && { contactPreferences: contactPreferences.map(legacyPrefs) }),

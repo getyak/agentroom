@@ -109,7 +109,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 已验证账号还会收到自己的 `contactPreferences`。每条设置以对方的好友码为标识，新记录的版本从 0 开始。已互加好友、有关注关系的联系人和指定邮箱的 Agent 分享者可以添加分类。备注最多 500 字符，每位联系人最多 12 个标签。保存分类只更新当前账号的修订号。隐藏用于整理列表，已有好友与 Agent 调用权限继续按各自授权判断。
 
-当账号快照声明 `contactLabelOverrides:true` 时，客户端可发送 `labelsSet:true` 来替换或清空账号标签，发送 `labelsSet:false` 会保留已保存的标签。账号未保存标签时，Mac 在编辑联系人时带入本机标签。单独保存备注或备注名时，本机标签仍留在本机。旧客户端仍可通过原有字段保存与修改联系人资料。
+当账号快照声明 `contactLabelOverrides:true` 时，可用 `labelsSet:true` 替换或清空账号标签，用 `labelsSet:false` 保留已保存的标签。账号快照的 `contactLabelsSet` 和保存响应的顶层 `labelsSet` 表明哪些联系人使用账号标签。单独保存备注时，本机标签仍留在本机。旧客户端继续使用原有联系人记录和字段。
 
 只有已互加的验证好友可以从 `profile-view` 收到当前可见的 `presence` 及其剩余有效期 `presenceExpiresInMs`。状态隐藏或过期时，两项都会省略。
 

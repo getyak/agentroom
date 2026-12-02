@@ -143,6 +143,7 @@ final class RoomStore {
     private struct ContactPreferenceReply: Decodable {
         let contactPreference: RoomContactPreference
         let revision: Int
+        let labelsSet: Bool?
     }
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
 
@@ -1089,7 +1090,13 @@ final class RoomStore {
     private func applyContactPreferences(_ state: FriendState) {
         guard let preferences = state.contactPreferences, let revision = state.revision,
               revision >= contactPreferencesRevision else { return }
-        contactPreferences = Dictionary(preferences.map { ($0.code, $0) }, uniquingKeysWith: { _, latest in latest })
+        let explicit = Set(state.contactLabelsSet ?? [])
+        let hydrated = preferences.map { preference in
+            var value = preference
+            value.labelsSet = explicit.contains(value.code) || !value.labels.isEmpty
+            return (value.code, value)
+        }
+        contactPreferences = Dictionary(hydrated, uniquingKeysWith: { _, latest in latest })
         contactPreferencesRevision = revision
     }
 
@@ -1101,7 +1108,7 @@ final class RoomStore {
         let service = FriendsTransport(http: http, origin: current.origin)
         var flags = ["favorite": preference.favorite, "hidden": preference.hidden]
         if contactState?.contactLabelOverrides == true {
-            flags["labelsSet"] = preference.labelsSet ?? (!preference.labels.isEmpty)
+            flags["labelsSet"] = preference.labelsSet == true || !preference.labels.isEmpty
         }
         do {
             let result = try await service.action(ContactPreferenceReply.self, "contact-preferences-set", token: current.token,
@@ -1112,7 +1119,9 @@ final class RoomStore {
             guard accountSessionID == expectedSessionID, !Task.isCancelled,
                   result.contactPreference.code == preference.code else { throw CancellationError() }
             if (contactPreferences?[preference.code]?.version ?? 0) <= result.contactPreference.version {
-                contactPreferences?[preference.code] = result.contactPreference
+                var latest = result.contactPreference
+                latest.labelsSet = result.labelsSet == true || !latest.labels.isEmpty
+                contactPreferences?[preference.code] = latest
             }
             contactPreferencesRevision = max(contactPreferencesRevision, result.revision)
         } catch let problem as RoomServerError where problem.status == 409 {

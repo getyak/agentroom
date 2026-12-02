@@ -813,11 +813,12 @@ function Messenger() {
     if (item.canMessage) officialFriends.set(item.person.code, item.person);
   }
   const friendPreferences = new Map(friendsState?.contactPreferences?.map(value => [value.code, value]));
+  const friendLabelsSet = new Set(friendsState?.contactLabelsSet);
   const matchedFriends = (search || hasLabelFilter) && filter !== "agent" && friendsActorCode && friendsState?.auth?.signedIn
     ? [...officialFriends.values()].flatMap(friend => {
         const preferences = friendPreferences.get(friend.code);
         if (preferences?.hidden) return [];
-        const labelsSet = preferences?.labelsSet ?? Boolean(preferences?.labels.length);
+        const labelsSet = friendLabelsSet.has(friend.code) || Boolean(preferences?.labels.length);
         const target = labelsSet ? undefined : friendLabelTarget(friendsState.origin, friendsActorCode, friend.code);
         const name = preferences?.alias || friend.name;
         return withinLabels(target, preferences?.labels) &&
