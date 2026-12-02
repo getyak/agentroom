@@ -13,6 +13,7 @@ const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
 const dataDir = await mkdtemp(join(evidence || tmpdir(), 'agent-card-browser-'));
 const staticDir = resolve(process.env.AGENTROOM_AGENT_CARD_STATIC_DIR || 'apps/personal/dist');
 const realCodex = process.env.AGENTROOM_AGENT_CARD_REAL_CODEX === '1';
+const realModel = realCodex ? process.env.AGENTROOM_AGENT_CARD_REAL_MODEL : undefined;
 const codes = new Map();
 const pageErrors = [];
 const macUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
@@ -268,9 +269,11 @@ try {
   await workspaceRequest('/workspace/onboarding', { action: 'complete', name: '分享验收', clientId: randomUUID() });
   await workspaceRequest('/contacts');
   const workspaceAgent = await workspaceRequest('/contacts', { clientId: randomUUID(), kind: 'agent', name: '旅行 Codex',
-    handle: 'journey', binding: { type: 'local', localAgentId: 'codex' } });
+    handle: 'journey', binding: { type: 'local', localAgentId: 'codex' },
+    ...(realModel && { configuration: { modelMode: 'fixed', provider: 'openai', model: realModel, thinking: 'low' } }) });
   assert.equal(workspaceAgent.availability, 'ready', workspaceAgent.configurationError);
   if (realCodex) assert.notEqual(workspaceAgent.profile?.guestCompatible, false, 'The existing Codex profile must support isolated Guest execution.');
+  if (realModel) assert.equal(workspaceAgent.execution?.model, realModel);
   const creator = await newPage({ viewport: { width: 1280, height: 900 } });
   await creator.goto(workspaceOrigin);
   await creator.getByTestId('im-nav-contacts').click();
