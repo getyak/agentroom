@@ -43,6 +43,23 @@ struct RoomMatrixImagePreview: Identifiable {
     var generation: RoomMatrixPreviewStateEvent.Generation?
 }
 
+struct RoomMatrixTextFilePreview: Identifiable {
+    enum State { case loading, ready(name: String, text: String), unavailable }
+
+    let id = UUID()
+    let roomID: String
+    let messageID: String
+    let sender: String
+    let revision: Data
+    var state: State = .loading
+    var generation: RoomMatrixPreviewStateEvent.Generation?
+    var expiresAt: ContinuousClock.Instant?
+
+    func matches(_ message: RoomMatrixMessage) -> Bool {
+        message.id == messageID && message.sender == sender && message.textFileRevision == revision
+    }
+}
+
 @MainActor
 @Observable
 final class RoomMatrixTransport {
@@ -54,6 +71,7 @@ final class RoomMatrixTransport {
     private(set) var isLoadingEarlier = false
     private(set) var historyStartReached = false
     private(set) var imagePreview: RoomMatrixImagePreview?
+    private(set) var textFilePreview: RoomMatrixTextFilePreview?
     private(set) var contactInspection: RoomMatrixContactInspection?
     var errorMessage: String?
 
@@ -66,6 +84,8 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
     @ObservationIgnored private var imagePreviewTask: Task<Void, Never>?
+    @ObservationIgnored private var textFilePreviewTask: Task<Void, Never>?
+    @ObservationIgnored private var textFileLeaseTask: Task<Void, Never>?
     @ObservationIgnored private let http = RoomHTTP()
 
     private struct LoginReply: Decodable, Sendable {
@@ -337,6 +357,7 @@ final class RoomMatrixTransport {
               let room = selection.room, let timeline = selection.timeline,
               room.membership() == .joined, room.encryptionState() == .encrypted,
               messages[roomID]?.contains(where: { $0.id == message.id && $0.imageRevision == revision }) == true else { return }
+        closeTextFilePreview()
         closeImagePreview()
         let request = RoomMatrixImagePreview(roomID: roomID, messageID: message.id, revision: revision)
         let currentEpoch = epoch
@@ -346,7 +367,8 @@ final class RoomMatrixTransport {
             do {
                 let original = try await Self.attachment(for: request, sender: message.sender, timeline: timeline)
                 guard isCurrentImage(request, epoch: currentEpoch, selection: selection) else { return }
-                let proof = try await imageProof(request, sender: message.sender, session: session)
+                let proof = try await attachmentProof(roomID: request.roomID, messageID: request.messageID,
+                    sender: message.sender, session: session)
                 guard await Self.matchesMembership(proof.generation, room: room, account: session.account),
                       isCurrentImage(request, epoch: currentEpoch, selection: selection) else {
                     throw RoomMatrixPreviewError.unavailable
@@ -357,7 +379,8 @@ final class RoomMatrixTransport {
                 guard isCurrentImage(request, epoch: currentEpoch, selection: selection) else { return }
                 let image = try await original.preview(ciphertext)
                 guard isCurrentImage(request, epoch: currentEpoch, selection: selection) else { return }
-                let current = try await imageProof(request, sender: message.sender, session: session)
+                let current = try await attachmentProof(roomID: request.roomID, messageID: request.messageID,
+                    sender: message.sender, session: session)
                 let attachment = try await Self.attachment(for: request, sender: message.sender, timeline: timeline)
                 guard current.generation == proof.generation, current.wire.content == proof.wire.content, attachment == original,
                       await Self.matchesMembership(proof.generation, room: room, account: session.account),
@@ -376,6 +399,131 @@ final class RoomMatrixTransport {
         imagePreviewTask?.cancel()
         imagePreviewTask = nil
         imagePreview = nil
+    }
+
+    func openTextFilePreview(_ message: RoomMatrixMessage, roomID: String, owner: RoomMatrixOwner) {
+        guard self.owner == owner, let saved = session, saved.owner == owner, let revision = message.textFileRevision,
+              let selection = selectedTimeline, selection.roomId == roomID,
+              let room = selection.room, let timeline = selection.timeline,
+              room.membership() == .joined, room.encryptionState() == .encrypted,
+              rooms.contains(where: { $0.id == roomID && $0.kind == .standard }) else { return }
+        let request = RoomMatrixTextFilePreview(roomID: roomID, messageID: message.id, sender: message.sender, revision: revision)
+        guard messages[roomID]?.contains(where: request.matches) == true else { return }
+        closeImagePreview()
+        closeTextFilePreview()
+        textFilePreview = request
+        let currentEpoch = epoch
+        textFilePreviewTask = Task {
+            var isReady = false
+            @MainActor func current() -> Bool {
+                !Task.isCancelled && textFilePreview?.id == request.id && isCurrent(currentEpoch, selection: selection)
+                    && owner == self.owner && session?.owner == owner
+                    && session?.account == saved.account && session?.accessToken == saved.accessToken
+                    && room.membership() == .joined && room.encryptionState() == .encrypted
+                    && rooms.contains(where: { $0.id == roomID && $0.kind == .standard })
+                    && messages[roomID]?.contains(where: request.matches) == true
+            }
+            defer {
+                if textFilePreview?.id == request.id {
+                    textFilePreviewTask = nil
+                    if !current() { closeTextFilePreview() }
+                }
+            }
+
+            do {
+                let original = try await textFileAuthority(request, session: saved, room: room, timeline: timeline)
+                guard current() else { return }
+                textFilePreview?.generation = original.proof.generation
+                let ciphertext = try await http.downloadMatrixMedia(origin: saved.account.homeserver, path: original.file.path,
+                    token: saved.accessToken, maximum: original.file.maximumBytes)
+                guard current() else { return }
+                let plain = try await original.file.preview(ciphertext)
+                guard current() else { return }
+                let confirmed = try await textFileAuthority(request, session: saved, room: room, timeline: timeline, matching: original)
+                guard current() else { return }
+                textFilePreview?.state = .ready(name: original.file.name, text: plain)
+                isReady = true
+                var deadline = confirmed.deadline
+                renewTextFileLease(request, deadline: confirmed.deadline)
+                while current() {
+                    try await Task.sleep(for: .seconds(6))
+                    guard current() else { break }
+                    let refreshed = try await textFileAuthority(request, session: saved, room: room, timeline: timeline, matching: original)
+                    guard current() else { break }
+                    guard ContinuousClock.now < deadline else { throw RoomMatrixPreviewError.unavailable }
+                    deadline = refreshed.deadline
+                    renewTextFileLease(request, deadline: deadline)
+                }
+            } catch {
+                guard textFilePreview?.id == request.id, !Task.isCancelled else { return }
+                if isReady || !current() {
+                    closeTextFilePreview()
+                } else {
+                    textFilePreview?.state = .unavailable
+                }
+            }
+        }
+    }
+
+    func closeTextFilePreview() {
+        textFilePreviewTask?.cancel()
+        textFilePreviewTask = nil
+        textFileLeaseTask?.cancel()
+        textFileLeaseTask = nil
+        textFilePreview = nil
+    }
+
+    private func renewTextFileLease(_ preview: RoomMatrixTextFilePreview, deadline: ContinuousClock.Instant) {
+        textFilePreview?.expiresAt = deadline
+        textFileLeaseTask?.cancel()
+        textFileLeaseTask = Task { [weak self] in
+            do { try await ContinuousClock().sleep(until: deadline) }
+            catch { return }
+            guard !Task.isCancelled, let self, textFilePreview?.id == preview.id else { return }
+            closeTextFilePreview()
+        }
+    }
+
+    private struct TextFileAuthority {
+        let proof: AttachmentProof
+        let file: RoomMatrixEncryptedTextFile
+        let deadline: ContinuousClock.Instant
+    }
+
+    private func textFileAuthority(
+        _ preview: RoomMatrixTextFilePreview, session: MatrixSavedSession, room: Room, timeline: Timeline,
+        matching previous: TextFileAuthority? = nil
+    ) async throws -> TextFileAuthority {
+        let lease = RoomMatrixTextFileLease()
+        let identity = try await http.call(RoomMatrixPreviewIdentity.self, origin: session.account.homeserver,
+            path: "_matrix/client/v3/account/whoami", token: session.accessToken, maximumResponseBytes: 4096)
+        guard identity.userID == session.account.userId, identity.deviceID == session.account.deviceId else {
+            throw RoomMatrixPreviewError.unavailable
+        }
+        let event = try await timeline.getEventTimelineItemByEventId(eventId: preview.messageID)
+        guard event.isRemote, event.sender == preview.sender, case .eventId(let id) = event.eventOrTransactionId, id == preview.messageID,
+              event.editSendState == nil, event.redactionSendState == nil,
+              case .msgLike(let content) = event.content, case .message(let message) = content.kind, !message.isEdited,
+              event.lazyProvider.getShields(strict: true) != .red(code: .sentInClear),
+              case .file(let contentFile) = message.msgType, let file = RoomMatrixEncryptedTextFile(contentFile),
+              file.revision == preview.revision, previous.map({ $0.file == file }) != false
+        else { throw RoomMatrixPreviewError.unavailable }
+        let creation = try await room.stateEvents(eventType: .roomCreate)
+        let encryption = try await room.stateEvents(eventType: .roomEncryption)
+        let membership = try await room.stateEvents(eventType: .roomMember)
+        guard let createID = creation.first(where: { $0.stateKey.isEmpty })?.eventId,
+              let encryptionID = encryption.first(where: { $0.stateKey.isEmpty })?.eventId,
+              let memberID = membership.first(where: { $0.stateKey == session.account.userId })?.eventId
+        else { throw RoomMatrixPreviewError.unavailable }
+        let sdkGeneration = RoomMatrixPreviewStateEvent.Generation(creationID: createID, encryptionID: encryptionID, membershipID: memberID)
+        try Task.checkCancellation()
+        let wireStart = ContinuousClock.now
+        let proof = try await attachmentProof(roomID: preview.roomID, messageID: preview.messageID,
+            sender: preview.sender, session: session, requireOriginal: true)
+        guard lease.acceptsProof(startedAt: wireStart, now: .now), proof.generation == sdkGeneration,
+              previous.map({ $0.proof.generation == proof.generation && $0.proof.wire.content == proof.wire.content }) != false
+        else { throw RoomMatrixPreviewError.unavailable }
+        return TextFileAuthority(proof: proof, file: file, deadline: lease.expiry)
     }
 
     private func recheckImagePreviewSession(after failure: any Error, session saved: MatrixSavedSession, epoch currentEpoch: UUID) async {
@@ -416,17 +564,22 @@ final class RoomMatrixTransport {
         return events?.first(where: { $0.stateKey == account.userId })?.eventId == generation.membershipID
     }
 
-    private func imageProof(_ preview: RoomMatrixImagePreview, sender: String, session: MatrixSavedSession) async throws ->
-        (generation: RoomMatrixPreviewStateEvent.Generation, wire: RoomMatrixPreviewWireEvent) {
+    private typealias AttachmentProof = (generation: RoomMatrixPreviewStateEvent.Generation, wire: RoomMatrixPreviewWireEvent)
+
+    private func attachmentProof(roomID: String, messageID: String, sender: String, session: MatrixSavedSession,
+                                 requireOriginal: Bool = false) async throws -> AttachmentProof {
         let home = session.account.homeserver
         let path = "_matrix/client/v3/rooms"
         async let state = http.call([RoomMatrixPreviewStateEvent].self, origin: home, path: path, token: session.accessToken,
-                                    maximumResponseBytes: 1024 * 1024, pathComponents: [preview.roomID, "state"])
+                                    maximumResponseBytes: 1024 * 1024, pathComponents: [roomID, "state"])
         async let wire = http.call(RoomMatrixPreviewWireEvent.self, origin: home, path: path, token: session.accessToken,
-                                   maximumResponseBytes: 128 * 1024, pathComponents: [preview.roomID, "event", preview.messageID])
+                                   maximumResponseBytes: 128 * 1024, pathComponents: [roomID, "event", messageID])
         let (events, event) = try await (state, wire)
-        guard let generation = RoomMatrixPreviewStateEvent.generation(in: events, userID: session.account.userId),
-              event.matches(room: preview.roomID, event: preview.messageID, sender: sender) else {
+        let matches = requireOriginal
+            ? event.matchesOriginal(room: roomID, event: messageID, sender: sender)
+            : event.matches(room: roomID, event: messageID, sender: sender)
+        guard let generation = RoomMatrixPreviewStateEvent.generation(in: events, userID: session.account.userId,
+            requireOriginal: requireOriginal), matches else {
             throw RoomMatrixPreviewError.unavailable
         }
         return (generation, event)
@@ -617,6 +770,7 @@ final class RoomMatrixTransport {
                 } catch {
                     guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
                     self?.invalidateContactInspection()
+                    self?.closeTextFilePreview()
                     await self?.recheckImagePreviewSession(after: error, session: saved, epoch: currentEpoch)
                     guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
                     try? await Task.sleep(for: .seconds(backoffSeconds))
@@ -658,6 +812,12 @@ final class RoomMatrixTransport {
                       epoch == currentEpoch, imagePreview?.id == preview.id {
                 closeImagePreview()
             }
+            if let preview = textFilePreview, let generation = preview.generation,
+               let account, let room = selectedTimeline?.room,
+               (await Self.matchesMembership(generation, room: room, account: account)) == false,
+               epoch == currentEpoch, textFilePreview?.id == preview.id {
+                closeTextFilePreview()
+            }
             if let current = contactInspection {
                 let available = rooms.contains { $0.id == current.roomID && $0.kind == .contact }
                 var matches = available
@@ -676,6 +836,7 @@ final class RoomMatrixTransport {
 
     private func clearTimeline() {
         closeImagePreview()
+        closeTextFilePreview()
         selectedTimeline?.handle?.cancel()
         selectedTimeline = nil
         messages.removeAll()
@@ -693,6 +854,9 @@ final class RoomMatrixTransport {
         if let preview = imagePreview,
            !items.contains(where: { $0.id == preview.messageID && $0.imageRevision == preview.revision }) {
             closeImagePreview()
+        }
+        if let preview = textFilePreview, !items.contains(where: preview.matches) {
+            closeTextFilePreview()
         }
     }
 
@@ -822,6 +986,7 @@ private final class MatrixTimelineListener: TimelineListener {
         let body: RoomMatrixMessageBody?
         let state: RoomMatrixMessageState
         var imageRevision: Data?
+        var textFileRevision: Data?
         var replyTo: String?
         var isRemoteOriginal = false
         switch content.kind {
@@ -854,6 +1019,10 @@ private final class MatrixTimelineListener: TimelineListener {
                 let filename = displayText(image.filename, limit: 160, isReply: replyTo != nil)
                 let caption = displayText(image.caption, limit: 500, isReply: replyTo != nil)
                 body = .image(filename: filename, caption: caption == filename ? nil : caption)
+            case .file(let file):
+                guard isRemoteOriginal, let attachment = RoomMatrixEncryptedTextFile(file) else { return nil }
+                textFileRevision = attachment.revision
+                body = .textFile(name: attachment.name)
             default:
                 return nil
             }
@@ -870,7 +1039,8 @@ private final class MatrixTimelineListener: TimelineListener {
         }
         return RoomMatrixMessage(id: id, body: body, sender: event.sender, isMine: event.isOwn,
                                  time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state,
-                                 imageRevision: imageRevision, replyTo: replyTo, isRemoteOriginal: isRemoteOriginal)
+                                 imageRevision: imageRevision, replyTo: replyTo, isRemoteOriginal: isRemoteOriginal,
+                                 textFileRevision: textFileRevision)
     }
 
     private static func displayText(_ value: String?, limit: Int, isReply: Bool) -> String? {
@@ -878,6 +1048,12 @@ private final class MatrixTimelineListener: TimelineListener {
         let text = (isReply ? RoomMatrixReplyTargets.stripMediaFallback(value) : value)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : String(text.prefix(limit))
+    }
+}
+
+private extension RoomMatrixEncryptedTextFile {
+    init?(_ file: FileMessageContent) {
+        self.init(name: file.filename, sourceJSON: file.source.toJson(), size: file.info?.size, mimeType: file.info?.mimetype)
     }
 }
 

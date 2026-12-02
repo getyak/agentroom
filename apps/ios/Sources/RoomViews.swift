@@ -34,6 +34,7 @@ struct RoomRootView: View {
             await matrix.restore(owner: store.matrixOwner)
         }
         .onChange(of: store.accountSessionID) { _, _ in
+            matrix.closeTextFilePreview()
             sheet = nil
             chatPath.removeAll()
             approvalPath.removeAll()
@@ -44,7 +45,10 @@ struct RoomRootView: View {
             tab = .chats
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active { agentExcerptDraft = nil }
+            if phase != .active {
+                matrix.closeTextFilePreview()
+                agentExcerptDraft = nil
+            }
         }
         .onChange(of: agentExcerptDraft.map { isExcerptVisible($0.route) }) { _, current in
             if current == false { agentExcerptDraft = nil }

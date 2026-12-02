@@ -7,6 +7,7 @@ enum RoomMatrixMessageState: Equatable, Sendable {
 enum RoomMatrixMessageBody: Equatable, Sendable {
     case text(String)
     case image(filename: String?, caption: String?)
+    case textFile(name: String)
 }
 
 struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
@@ -19,6 +20,7 @@ struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
     let imageRevision: Data?
     let replyTo: String?
     let isRemoteOriginal: Bool
+    var textFileRevision: Data? = nil
 }
 
 struct RoomMatrixReplyTargets {

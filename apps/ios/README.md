@@ -81,6 +81,8 @@ Joined AgentRoom Matrix contact rooms appear in **Contact rooms**. Opening one u
 
 Encrypted image messages with a Matrix encrypted file descriptor appear as attachment rows with any filename and caption. Choose **Preview image** to open a supported JPEG or PNG. The iPhone fetches the encrypted bytes directly from its signed-in Matrix homeserver, verifies the checksum before decryption, and checks the current room membership and original event again before showing the image. The preview stays in memory and closes when the message is withdrawn, the conversation closes or the homeserver confirms loss of authorization. A temporary connection failure preserves the open preview. It accepts attachments up to 8 MiB and 16 million pixels.
 
+In a standard encrypted Matrix room, tap the filename on a supported `.txt` or `.md` attachment to preview it. The original message must still be visible and the encrypted file must declare a size from 1 byte to 64 KiB. The iPhone checks the current Matrix device, room membership and original event before fetching and again before showing the verified UTF-8 as plain text. While open, it rechecks access and closes on expired proof, a change to the event, leaving the room, switching accounts or putting the app in the background.
+
 In standard encrypted rooms, a reply can show a short excerpt from an eligible original message already loaded in that room. An eligible image appears as **Image attachment** in the quote. Tap the quote to jump to the original in the current timeline. If the original is missing, edited, withdrawn or ineligible, the reply shows **Quoted message unavailable**. The quote uses the original message's plain text. Resolving or opening it uses the loaded timeline, so the user can still choose **Load earlier messages** to retrieve older history. [Matrix rich replies](https://spec.matrix.org/latest/client-server-api/#rich-replies).
 
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
@@ -112,6 +114,8 @@ Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a s
 The standalone `Tests/RoomMatrixContactEvidenceTest.swift` check can be compiled on the host with `Sources/RoomMatrixContactEvidence.swift` using `swiftc -parse-as-library -swift-version 6`. It checks the membership, room policy and receipt data contract without requiring a simulator. End-to-end notice verification also needs the desktop publisher and a notice that meets the SDK's strict historical shield check on the receiving Matrix device.
 
 Compile `Tests/RoomMatrixRepliesTest.swift` with `Sources/RoomMatrixReplies.swift` using the same flags to check loaded and unavailable originals, duplicate IDs, bounded excerpts, and legacy image reply fallback removal.
+
+Compile `Tests/RoomMatrixTextFileTest.swift` with `Sources/RoomMatrixEncryptedTextFile.swift` and `Sources/RoomMatrixEncryptedImage.swift` using `swiftc -swift-version 6`. This checks exact encrypted event identity, bounded descriptors, checksum and UTF-8 failures, and proof expiry. A device acceptance run should also open a file from a federated peer and confirm that dropping the connection, redacting the event, or switching accounts clears the viewer.
 
 ### Live Activity acceptance
 
