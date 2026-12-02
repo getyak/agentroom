@@ -17,7 +17,9 @@ import { matrixReplyContent, withReplyQuotes } from './replies.ts';
 import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed,
   scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
 import { ImagePreview, ScopedPreview, type ImagePreviewView, type PreviewView } from './image-preview.ts';
-import type { MatrixImageContent, MatrixImageUpload } from './image-send.ts';
+import type { MatrixImageContent } from './image-send.ts';
+import type { MatrixMediaUpload } from './media-send.ts';
+import type { MatrixTextFileContent } from './text-file-send.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
 type ViewState = 'checking' | 'login' | 'connecting' | 'live' | 'paused' | 'locked' | 'ended';
@@ -38,7 +40,9 @@ const replyProofMs = 4_000;
 const attachmentFinalProofMs = 4_000;
 type TimelineFrontier = { recent: RecentFrontier; generation: RoomGeneration };
 type RoomHistory = { room: Room; generation: RoomGeneration; window: MatrixHistoryWindow; allowOlder: boolean };
-type RoomMessageDraft = { kind: 'text'; text: string; replyTo?: string } | { kind: 'image'; content: MatrixImageContent };
+export type AttachmentKind = 'image' | 'text-file';
+export type MatrixAttachmentContent = MatrixImageContent | MatrixTextFileContent;
+type RoomMessageDraft = { kind: 'text'; text: string; replyTo?: string } | { kind: 'attachment'; content: MatrixAttachmentContent };
 
 function sameGeneration(left: RoomGeneration, right: RoomGeneration | undefined) {
   return right !== undefined && left.creation === right.creation && left.encryption === right.encryption && left.membership === right.membership;
@@ -48,7 +52,7 @@ const powerLevels = (room: Room) => room.currentState.getStateEvents(EventType.R
 
 export class MatrixWorkspace {
   private readonly policy: Policy;
-  private readonly imageSending: boolean;
+  private readonly attachmentSending: Partial<Record<AttachmentKind, boolean>>;
   private readonly render: (view: WorkspaceView) => void;
   private readonly lifetime = new AbortController();
   private readonly dismissed = Promise.withResolvers<void>();
@@ -73,7 +77,7 @@ export class MatrixWorkspace {
   private history?: RoomHistory;
   private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
   private outbound?: OutboundPermit & { controller: AbortController; draftId: string };
-  private imageUpload?: { controller: AbortController; draftId: string };
+  private mediaUpload?: { controller: AbortController; draftId: string };
   private readonly unconfirmedSends = new Map<string, UnconfirmedRoomSend>();
   private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
@@ -89,10 +93,10 @@ export class MatrixWorkspace {
   private sas?: ShowSasCallbacks;
   private verificationBusy = false;
 
-  constructor(policy: Policy, render: (view: WorkspaceView) => void, imageSending = false) {
+  constructor(policy: Policy, render: (view: WorkspaceView) => void, attachmentSending: Partial<Record<AttachmentKind, boolean>> = {}) {
     this.policy = policy;
     this.render = render;
-    this.imageSending = imageSending;
+    this.attachmentSending = attachmentSending;
   }
 
   // The callback holds the lock through SDK cancellation and retirement of the current crypto scope.
@@ -256,7 +260,7 @@ export class MatrixWorkspace {
     }
     if (this.roomId !== id) {
       this.clearOutbound();
-      this.clearImageUpload();
+      this.clearMediaUpload();
       this.clearHistory();
       this.imagePreview.close();
       this.textFilePreview.close();
@@ -418,8 +422,8 @@ export class MatrixWorkspace {
     if (current()) return { client, session, wave, room, generation, current };
   }
 
-  imageSelectionScope(roomId: string) {
-    if (!this.imageSending) return;
+  attachmentSelectionScope(roomId: string, kind: AttachmentKind) {
+    if (!this.attachmentSending[kind]) return;
     const scope = this.roomWriteScope(roomId);
     if (!scope || !scope.room.currentState.maySendEvent(EventType.RoomMessageEncrypted, scope.session.mxid)) return;
     const power = powerLevels(scope.room);
@@ -427,10 +431,11 @@ export class MatrixWorkspace {
       scope.room.currentState.maySendEvent(EventType.RoomMessageEncrypted, scope.session.mxid);
   }
 
-  async sendImage(roomId: string, upload: MatrixImageUpload, draftId: string, draftStillActive: () => boolean) {
-    if (!this.imageSending) return false;
+  async sendAttachment(roomId: string, kind: AttachmentKind, upload: MatrixMediaUpload<MatrixAttachmentContent>, draftId: string,
+    draftStillActive: () => boolean) {
+    if (!this.attachmentSending[kind]) return false;
     const target = this.roomWriteScope(roomId);
-    if (!target || this.outbound || this.imageUpload || !draftStillActive()) return false;
+    if (!target || this.outbound || this.mediaUpload || !draftStillActive()) return false;
     const { session, wave, room, current, client } = target;
     const power = powerLevels(room);
     const active = () => current() && draftStillActive() && powerLevels(room) === power &&
@@ -440,28 +445,30 @@ export class MatrixWorkspace {
     const signal = AbortSignal.any([attempt.controller.signal, wave, AbortSignal.timeout(35_000)]);
     const guard = () => {
       signal.throwIfAborted();
-      if (!active() || this.imageUpload !== attempt) throw expiredPermit();
+      if (!active() || this.mediaUpload !== attempt) throw expiredPermit();
     };
     const crypto = client.getCrypto();
     if (!active() || !crypto) return false;
-    this.imageUpload = attempt;
-    let content: MatrixImageContent;
+    this.mediaUpload = attempt;
+    let content: MatrixAttachmentContent;
     try {
       if (!await withinSendScope(crypto.isEncryptionEnabledInRoom(roomId), signal)) return false;
       guard();
-      content = await withinSendScope(upload.complete(session, signal, () => this.authorizeRoomWrite(roomId, proof, signal, guard)), signal);
+      content = await withinSendScope(upload.complete(session, signal, () =>
+        this.authorizeRoomWrite(roomId, proof, signal, guard, undefined, kind === 'text-file')), signal);
       guard();
     } catch (error) {
       if (!signal.aborted && active() && error instanceof AuthorityFailure) this.authorizationError(error);
       throw error;
     } finally {
-      if (this.imageUpload === attempt) this.clearImageUpload();
+      if (this.mediaUpload === attempt) this.clearMediaUpload();
     }
-    return this.sendRoomMessage(roomId, { kind: 'image', content }, draftId, active);
+    if (content.msgtype !== (kind === 'image' ? 'm.image' : 'm.file')) return false;
+    return this.sendRoomMessage(roomId, { kind: 'attachment', content }, draftId, active);
   }
 
   private async authorizeRoomWrite(roomId: string, target: NonNullable<ReturnType<MatrixWorkspace['roomWriteScope']>>,
-    signal: AbortSignal, guard: () => void, reply?: EncryptedEventAnchor) {
+    signal: AbortSignal, guard: () => void, reply?: EncryptedEventAnchor, recheckRoom = false) {
     const { session, wave, generation } = target;
     guard();
     try { await matrixRoomProof(session, roomId, generation, signal, guard); }
@@ -471,12 +478,14 @@ export class MatrixWorkspace {
       throw error;
     }
     await verifyMatrixIdentity(session, signal);
-    const replyDeadline = reply ? permitDeadline(undefined, replyProofMs) : undefined;
-    const finalSignal = reply ? AbortSignal.any([signal, AbortSignal.timeout(replyProofMs)]) : signal;
+    const finalProofMs = reply ? replyProofMs : recheckRoom ? attachmentFinalProofMs : undefined;
+    const finalDeadline = finalProofMs && permitDeadline(undefined, finalProofMs);
+    const finalSignal = finalProofMs ? AbortSignal.any([signal, AbortSignal.timeout(finalProofMs)]) : signal;
     const permit = await this.matchingPermit(wave, session, finalSignal);
     // A slow Friends response must not let a previously verified original through after its redaction.
     if (reply) await matrixEncryptedEventProof(session, reply, finalSignal, guard);
-    if (replyDeadline?.() === 0) throw expiredPermit();
+    if (recheckRoom) await matrixRoomProof(session, roomId, generation, finalSignal, guard);
+    if (finalDeadline && !finalDeadline()) throw expiredPermit();
     guard();
     this.installPermit(permit, wave, signal);
   }
@@ -489,7 +498,7 @@ export class MatrixWorkspace {
 
   private async sendRoomMessage(roomId: string, draft: RoomMessageDraft, draftId: string, draftStillActive: () => boolean) {
     const target = this.roomWriteScope(roomId);
-    if (!target || this.outbound || this.imageUpload || !draftStillActive()) return false;
+    if (!target || this.outbound || this.mediaUpload || !draftStillActive()) return false;
     const { client, session, wave, room, generation, current } = target;
     if (!current()) return false;
     const replyTo = draft.kind === 'text' ? draft.replyTo : undefined;
@@ -502,16 +511,16 @@ export class MatrixWorkspace {
       const latest = selectedReply(room, reply.eventId, window.visible());
       return latest?.from === reply.from && latest?.ciphertext === reply.ciphertext;
     };
-    const proof = draft.kind === 'image' ? { ...target, generation: { ...generation, powerLevels: powerLevels(room) } } : target;
+    const proof = draft.kind === 'attachment' ? { ...target, generation: { ...generation, powerLevels: powerLevels(room) } } : target;
     const scope = JSON.stringify([
       session.friendsOrigin, session.actorCode, session.sessionBinding, session.home, session.device,
       roomId, generation.creation, generation.encryption, generation.membership,
-      ...(draft.kind === 'image' ? ['image', proof.generation.powerLevels ?? null] : []),
+      ...(draft.kind === 'attachment' ? [draft.content.msgtype, proof.generation.powerLevels ?? null] : []),
     ]);
     const fingerprint = draft.kind === 'text' ? await scopedRoomSendKey(reply
       ? [draftId, 'm.in_reply_to', reply.eventId, reply.from, reply.ciphertext] : [draftId], draft.text)
-      : await scopedRoomSendKey([draftId, 'm.image'], JSON.stringify(draft.content));
-    if (!current() || !draftStillActive() || !replyStillCurrent() || this.outbound || this.imageUpload) return false;
+      : await scopedRoomSendKey([draftId, draft.content.msgtype], JSON.stringify(draft.content));
+    if (!current() || !draftStillActive() || !replyStillCurrent() || this.outbound || this.mediaUpload) return false;
     const previous = this.unconfirmedSends.get(draftId);
     if (previous && !matchesSendDraft(previous, scope, fingerprint)) throw new RoomSendUnconfirmed(false);
     const transaction = previous?.transaction ?? 'agentroom-web-' + crypto.randomUUID();
@@ -533,7 +542,7 @@ export class MatrixWorkspace {
       },
       authorize: async () => {
         try {
-          await this.authorizeRoomWrite(roomId, proof, signal, guard, reply);
+          await this.authorizeRoomWrite(roomId, proof, signal, guard, reply, draft.kind === 'attachment' && draft.content.msgtype === 'm.file');
         } catch (error) {
           // The pinned SDK converts fetch rejections into ConnectionError.
           if (!signal.aborted && current() && this.outbound === attempt && error instanceof AuthorityFailure) {
@@ -587,7 +596,7 @@ export class MatrixWorkspace {
 
   discardSendDraft(draftId: string) {
     if (this.outbound?.draftId === draftId) this.clearOutbound();
-    if (this.imageUpload?.draftId === draftId) this.clearImageUpload();
+    if (this.mediaUpload?.draftId === draftId) this.clearMediaUpload();
     this.unconfirmedSends.delete(draftId);
   }
 
@@ -596,9 +605,9 @@ export class MatrixWorkspace {
     this.outbound = undefined;
   }
 
-  private clearImageUpload() {
-    this.imageUpload?.controller.abort();
-    this.imageUpload = undefined;
+  private clearMediaUpload() {
+    this.mediaUpload?.controller.abort();
+    this.mediaUpload = undefined;
   }
 
   disconnect() {
@@ -818,7 +827,7 @@ export class MatrixWorkspace {
 
   private quiesce() {
     this.clearOutbound();
-    this.clearImageUpload();
+    this.clearMediaUpload();
     this.clearHistory();
     this.visibleAuthority = false;
     this.imagePreview.close();

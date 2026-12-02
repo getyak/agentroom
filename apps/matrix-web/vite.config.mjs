@@ -5,7 +5,9 @@ export default defineConfig(({ mode }) => {
   const policy = matrixWebPolicy(process.env, mode === 'test');
   const csp = matrixWebCsp(policy);
   return {
-    define: { __MATRIX_WEB_POLICY__: JSON.stringify(policy), __MATRIX_WEB_IMAGE_SEND__: process.env.AGENTROOM_MATRIX_WEB_IMAGE_SEND === '1' },
+    define: { __MATRIX_WEB_POLICY__: JSON.stringify(policy),
+      __MATRIX_WEB_IMAGE_SEND__: process.env.AGENTROOM_MATRIX_WEB_IMAGE_SEND === '1',
+      __MATRIX_WEB_TEXT_FILE_SEND__: process.env.AGENTROOM_MATRIX_WEB_TEXT_FILE_SEND === '1' },
     build: { assetsInlineLimit: 0, target: 'es2023' },
     server: { host: '127.0.0.1', strictPort: true },
     plugins: [{

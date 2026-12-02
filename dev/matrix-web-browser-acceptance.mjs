@@ -11,6 +11,7 @@ import { openMatrixFixture } from './agentroom-ios-matrix-fixture.mjs';
 const artifact = process.env.DEV_ARTIFACT_DIR;
 const python = process.env.AGENTROOM_MATRIX_TEST_PYTHON;
 const imageSendEnabled = process.env.AGENTROOM_MATRIX_WEB_IMAGE_SEND === '1';
+const textFileSendEnabled = process.env.AGENTROOM_MATRIX_WEB_TEXT_FILE_SEND === '1';
 assert.ok(artifact && python, 'A managed artifact and isolated Synapse interpreter are required');
 await mkdir(artifact, { recursive: true, mode: 0o700 });
 const directory = await mkdtemp(join(artifact, 'browser-'));
@@ -569,6 +570,140 @@ try {
     await expect(page.getByTestId('matrix-web-pick-image')).toBeHidden();
   }
 
+  const pickTextFile = page.getByTestId('matrix-web-pick-text-file');
+  if (textFileSendEnabled) {
+    const draft = page.getByTestId('matrix-web-text-file-draft');
+    const draftText = draft.getByTestId('matrix-web-text-file-draft-content');
+    const status = draft.getByTestId('matrix-web-text-file-send-status');
+    const sendFile = draft.getByTestId('matrix-web-send-text-file');
+    const filename = '联邦发送示例.md';
+    const contents = '# 联邦文本附件\n<script>literalFixture()</script>\n保留换行';
+    const original = Buffer.from(contents);
+    const uploadPath = /\/_matrix\/media\/v3\/upload\/[^/]+\/[^/]+$/;
+    const mediaWrites = [];
+    const eventWrites = [];
+    const captureTextFile = request => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith('/media/v1/create') || uploadPath.test(url.pathname)) mediaWrites.push(request);
+      if (sendsToRoom.test(url.pathname)) eventWrites.push(request);
+    };
+    page.on('request', captureTextFile);
+    async function chooseFile(buffer, name = filename) {
+      const chooser = page.waitForEvent('filechooser');
+      await pickTextFile.press('Enter');
+      await (await chooser).setFiles({ name, mimeType: 'application/octet-stream', buffer });
+    }
+    await chooseFile(Buffer.from([0xff]), 'invalid.txt');
+    await expect(status).toContainText('UTF-8');
+    await expect(sendFile).toBeDisabled();
+    await draft.getByTestId('matrix-web-text-file-cancel').press('Escape');
+    await expect(pickTextFile).toBeFocused();
+    const ordinaryDraft = 'Synthetic ordinary draft remains after the attachment.';
+    await composerInput.fill(ordinaryDraft);
+    await chooseFile(original);
+    await expect(draftText).toBeVisible();
+    assert.equal(await draftText.textContent(), contents);
+    assert.equal(await draftText.evaluate(node => node.childElementCount), 0);
+    await expect(draft).toContainText(filename);
+    await expect(draft).toContainText('Encrypted acceptance room');
+    await expect(sendFile).toBeEnabled();
+    assert.deepEqual([mediaWrites.length, eventWrites.length], [0, 0]);
+    await page.screenshot({ path: join(directory, 'matrix-text-file-send-430.png') });
+
+    await page.route(uploadPath, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    }, { times: 1 });
+    await sendFile.press('Enter');
+    await expect(status).toContainText('可以重试');
+    assert.equal(eventWrites.length, 0);
+    let eventId;
+    await page.route(sendsToRoom, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      eventId = (await response.json()).event_id;
+      await route.abort('failed');
+    }, { times: 1 });
+    await sendFile.press('Enter');
+    await expect(status).toContainText('尚未确认');
+    assert.match(eventId, /^\$/);
+    assert.equal(await fixture.verifyWebTextFile(eventId, filename, original), true);
+    await sendFile.press('Enter');
+    await expect(draft).not.toBeVisible();
+    await expect(draftText).toBeEmpty();
+    await expect(pickTextFile).toBeFocused();
+    await expect(composerInput).toHaveValue(ordinaryDraft);
+    await composerInput.fill('');
+    assert.equal(mediaWrites.length, 3);
+    assert.equal(mediaWrites[0].postData(), null);
+    const [firstUpload, retryUpload] = mediaWrites.slice(1);
+    assert.equal(firstUpload.url(), retryUpload.url());
+    assert.equal(new URL(firstUpload.url()).origin, homeserver);
+    assert.equal(new URL(firstUpload.url()).search, '');
+    const headers = await firstUpload.allHeaders();
+    assert.equal(headers['content-type'], 'application/octet-stream');
+    assert.ok(headers.authorization.startsWith('Bearer '));
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.referer, undefined);
+    assert.deepEqual(firstUpload.postDataBuffer(), retryUpload.postDataBuffer());
+    assert.notDeepEqual(firstUpload.postDataBuffer(), original);
+    assert.equal(new Set(eventWrites.map(request => request.url())).size, 1);
+    assert.ok(eventWrites.every(request => {
+      const wire = request.postDataJSON();
+      return typeof wire.ciphertext === 'string' && !wire.file && !wire.filename && !wire.info && !wire.body;
+    }));
+    const sentRow = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${eventId}"]`));
+    await expect(sentRow.getByTestId('matrix-web-file-open')).toHaveCount(1);
+    console.log('PASS Web literal text file requires confirmation, recovers the same upload and event, and decrypts through the other homeserver');
+
+    await chooseFile(original, 'requires-current-room.txt');
+    await expect(sendFile).toBeEnabled();
+    const priorCounts = [mediaWrites.length, eventWrites.length];
+    const release = Promise.withResolvers();
+    let hasReadRoom = false;
+    let holdsFriends = false;
+    const seeRoom = async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      hasReadRoom = true;
+      await route.fulfill({ response });
+    };
+    const holdFriends = async route => {
+      if (route.request().method() !== 'POST' || !hasReadRoom || holdsFriends) return route.continue();
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      holdsFriends = true;
+      await release.promise;
+      await route.fulfill({ response });
+    };
+    await page.route(roomStateEndpoint, seeRoom);
+    await page.route(admissionPattern, holdFriends);
+    await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
+    try {
+      await sendFile.press('Enter');
+      await expect.poll(() => holdsFriends).toBe(true);
+      await fixture.changePhoneDisplayName('Synthetic account membership changed before file send');
+      release.resolve();
+      await expect(status).toContainText('可以重试');
+      assert.deepEqual([mediaWrites.length, eventWrites.length], priorCounts);
+      await draft.getByTestId('matrix-web-text-file-cancel').press('Escape');
+    } finally {
+      release.resolve();
+      await page.unroute(roomStateEndpoint, seeRoom);
+      await page.unroute(admissionPattern, holdFriends);
+      await page.evaluate(() => {
+        window.agentroomFixtureHoldSync = false;
+        dispatchEvent(new Event('agentroom-fixture-release-sync'));
+      });
+      page.off('request', captureTextFile);
+    }
+    await expect(draftText).toBeEmpty();
+    console.log('PASS changed Matrix membership after a held Friends decision prevents attachment reservation and message dispatch');
+  } else {
+    await expect(pickTextFile).toBeHidden();
+  }
+
   const receiveDownloads = mediaRequests.length;
   const { encryptedImageId, clearAttachmentId, plaintextImageId } = await fixture.sendImages();
   const openImage = id => timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${id}"]`))
@@ -611,7 +746,7 @@ try {
     .getByTestId('matrix-web-file-open');
   const beforeFile = mediaRequests.length;
   await expect(fileOpen).toHaveAccessibleName('查看加密文本文件 联邦示例.md', { timeout: 18_000 });
-  await expect(timeline.getByTestId('matrix-web-file-open').filter({ visible: true })).toHaveCount(1);
+  await expect(timeline.getByTestId('matrix-web-file-open').filter({ visible: true })).toHaveCount(textFileSendEnabled ? 2 : 1);
   assert.equal(mediaRequests.length, beforeFile);
   await expect(timeline).not.toContainText('A separate caption');
   await expect(timeline).not.toContainText('plaintext-envelope.md');

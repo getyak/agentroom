@@ -54,8 +54,12 @@
               <span id="reply-draft-label" role="status"></span>
               <button type="button" id="remove-reply" data-testid="matrix-web-remove-reply">移除引用</button>
             </div>
-            <button type="button" id="pick-image" data-testid="matrix-web-pick-image" hidden>添加图片</button>
-            <input type="file" id="image-file" data-testid="matrix-web-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+            <div class="attachment-actions">
+              <button type="button" id="pick-image" data-testid="matrix-web-pick-image" hidden>添加图片</button>
+              <input type="file" id="image-file" data-testid="matrix-web-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
+              <button type="button" id="pick-text-file" data-testid="matrix-web-pick-text-file" hidden>添加文本文件</button>
+              <input type="file" id="text-file-input" data-testid="matrix-web-text-file-input" accept=".txt,.md" hidden>
+            </div>
             <label class="sr-only" for="message">消息</label>
             <textarea id="message" rows="2" maxlength="10000" placeholder="输入加密消息" data-testid="matrix-web-message-input"></textarea>
             <button type="submit" class="primary" id="send" data-testid="matrix-web-send">发送</button>
@@ -78,7 +82,7 @@
         <p id="text-file-status" role="status" data-testid="matrix-web-file-status"></p>
         <pre id="text-file-content" tabindex="0" data-testid="matrix-web-file-content" hidden></pre>
       </dialog>
-      <dialog id="send-image-preview" class="send-image-preview" aria-labelledby="send-image-title" data-testid="matrix-web-image-draft">
+      <dialog id="send-image-preview" class="send-attachment-preview" aria-labelledby="send-image-title" data-testid="matrix-web-image-draft">
         <header>
           <h2 id="send-image-title">发送加密图片</h2>
           <button type="button" id="cancel-image" data-testid="matrix-web-image-cancel" autofocus>取消</button>
@@ -87,6 +91,17 @@
         <img id="send-image-content" alt="待发送图片" data-testid="matrix-web-image-draft-content" draggable="false" hidden>
         <p id="send-image-status" role="status" data-testid="matrix-web-image-send-status"></p>
         <button type="button" class="primary" id="send-image" data-testid="matrix-web-send-image" disabled>发送图片</button>
+      </dialog>
+      <dialog id="send-text-file-preview" class="send-attachment-preview" aria-labelledby="send-text-file-title" data-testid="matrix-web-text-file-draft">
+        <header>
+          <h2 id="send-text-file-title">发送加密文本文件</h2>
+          <button type="button" id="cancel-text-file" data-testid="matrix-web-text-file-cancel" autofocus>取消</button>
+        </header>
+        <p id="send-text-file-room" class="muted"></p>
+        <p id="send-text-file-name" dir="auto"></p>
+        <pre id="send-text-file-content" tabindex="0" data-testid="matrix-web-text-file-draft-content" hidden></pre>
+        <p id="send-text-file-status" role="status" data-testid="matrix-web-text-file-send-status"></p>
+        <button type="button" class="primary" id="send-text-file" data-testid="matrix-web-send-text-file" disabled>发送文本文件</button>
       </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>
