@@ -4,7 +4,15 @@
 
 ## 现状与交付顺序
 
-三端可在同一 Friends 服务使用同一验证账号，同步名片、关系、未读及文字私聊或群。Mac 已支持托管及自建 Matrix、加密好友房和联邦 Agent 调用。iPhone 可独立登录 Matrix，在已加入的标准加密房间读写文字、恢复历史，并识别验证过的加密图片类型。配对 Mac 可提供自有 Agent 聊天、审批以及指定运行的前台活动。Web 有 Friends 工作区和定向 Agent 邀请，也可使用获准的远程 Agent、配对运行器与工作区 Agent。已互加且验证身份的 Friends 私聊可按部署能力在三端发送 JPEG 图片。 [Friends](friends.md) · [联邦会话](../matrix-events.md) · [iPhone](../../apps/ios/README.md) · [Web 工作区](web-workspace.md)
+三端可在同一 Friends 服务使用同一验证账号，同步名片、关系、个人已读及文字私聊或群。Mac 和 iPhone 可连接 Friends 服务提供的同一个托管 Matrix 身份，每台设备保存各自的登录和加密密钥。独立 Web 工作区连接用户所选 Matrix 身份，使用自己的浏览器设备。用户从配对 Mac 继续自己的 Agent 会话及审批。 [Friends](friends.md) · [联邦会话](../matrix-events.md) · [iPhone](../../apps/ios/README.md) · [Web 工作区](web-workspace.md)
+
+| 已合入的路线 | 客户端范围与操作 |
+| --- | --- |
+| Friends 私聊和群 | Mac、iPhone、Web 支持文字、引用及表情回应。能力开启后，已互加和验证的私聊可在三端发送 JPEG。历史按可见范围分页，看到新消息后同步本人的已读位置。 |
+| 标准加密 Matrix 会话 | 独立 Web 和 iPhone 读写文字，按房间分页查看旧消息。引用定位已载入的原消息。JPEG 和 PNG 经明确点击查看，原消息撤回和权限失效关闭预览。Web 在当前会话用另一台可信设备进行短码核验。 |
+| Mac 的现有加密好友房 | 新接受方的 Mac 可发布兼容的加密通知。接受方的 iPhone 在同一账号下可核对通知与旧回执的确切关联，联系人房的完整时间线仍按后续阶段验收。 |
+| 配对 Mac 的自有 Agent | iPhone 可继续原会话，选取最多三份 UTF‑8 小文件，读写已获准的操作，并跟踪确切运行。Web 可按来源许可打开指定会话和获准的审批摘要。 |
+| 收到的 Agent 和用户审阅的转交 | 受众匹配的名片进入当前账号的请求和会话。iPhone 可将自己 Agent 的一段回复放进已获授权好友 Agent 的空白草稿，再由用户确认发送。 |
 
 | 顺序 | 交付范围 | 放行条件 |
 | --- | --- | --- |
@@ -41,7 +49,7 @@ Friends 前台在每个有效会话内合并订阅 `watch`，拿到新修订号�
 
 Friends 用服务器写入顺序保存每账号、每会话的个人已读边界。提交时校验成员权限和目标事件，只向前推进。客户端在最新正文进入前台可视区域后提交，搜索结果、旧历史和收到通知只改变展示。历史续读以当前可见消息 ID 分页，群另核对加入范围和 Agent 原消息的可见性。收到新页时以未移位的可见消息作锚点，滚回最新后再推进已读。快照在断线后出现断层时，从最新可信窗口向过去补取。Matrix 的个人已读沿用 `m.read.private`。 [Friends 修订号](friends.md#实时投递和好友群) · [Matrix 同步](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3sync) · [Matrix 私人已读](https://spec.matrix.org/latest/client-server-api/#private-read-receipts)
 
-时间线投影使用稳定消息 ID、作者身份、内容类型和服务端回执。先统一文本和引用，再按能力开放表情、媒体、Agent 名片及运行回执。引用和表情只指向当前会话的可见消息。媒体沿用来源的上传、下载和加密规则。扩展事件携带版本，旧端显示可读文本或「此消息类型暂不支持」，收到名片、提及和引用只产生展示。发送复用同一路线的幂等键，确认后用服务端事件 ID 合并本地回显。 [现有媒体与消息 API](../api.md#matrix-chat-attachments) · [Matrix 事务标识](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers) · [Matrix 消息事件](https://spec.matrix.org/latest/client-server-api/#mroommessage-msgtypes)
+时间线投影使用稳定消息 ID、作者身份、内容类型和服务端回执。文本、引用、表情、媒体、Agent 名片与运行回执各有可单独声明的能力。引用和表情只指向当前会话的可见消息。媒体沿用来源的上传、下载和加密规则。扩展事件携带版本，旧端显示可读文本或「此消息类型暂不支持」，收到名片、提及和引用只产生展示。发送复用同一路线的幂等键，确认后用服务端事件 ID 合并本地回显。 [现有媒体与消息 API](../api.md#matrix-chat-attachments) · [Matrix 事务标识](https://spec.matrix.org/latest/client-server-api/#transaction-identifiers) · [Matrix 消息事件](https://spec.matrix.org/latest/client-server-api/#mroommessage-msgtypes)
 
 | 内容扩展 | 发送、读取与降级 |
 | --- | --- |
@@ -58,13 +66,15 @@ Friends 用服务器写入顺序保存每账号、每会话的个人已读边界
 | --- | --- |
 | 真人私聊或群 | 用户选择的 Friends 或 Matrix 会话，按接收方关系或群成员身份验证。 |
 | 我的 Agent | 原工作区或获准远端执行节点，iPhone 使用配对来源。一次性请 Agent 帮写时，发送目标仍由用户确认。 |
-| 好友的 Agent | 明确选中名片和发布版本，首条请求进入来源方审批。群调用还要验证房间启用状态和当前成员证明，结果按授权回到对应会话。 |
+| 好友的 Agent | 明确选中名片和发布版本，分享启用首问审批时，接收方提交第一条消息后由来源所有者作决定。会话内已有授权按期限使用。群调用还要验证房间启用状态和当前成员证明，结果按授权回到对应会话。 |
 | Agent 回复自己的主人 | 结果进入引发它的原会话，与对应运行绑定。来源保管任务和投递回执。确切归属使主人可继续追问、核对历史或在其他获准设备打开。 |
 | Agent 向真人或另一个 Agent 发消息 | 原工作区显示发送对象、执行者和范围供主人确认。对方 Agent 路线另核对接收方发布和批准。授权只给具名方向、会话、作用域和时限。对方看到实际发起身份及其所属账号，运行结果保留双方对应的原会话引用。 |
 
 审批列表投影各来源的待处理、已发出和历史。详情展示发起身份、来源、时限、允许的文件版本或具名操作。批准绑定来源请求、版本和幂等键，经原权威写回。Agent 来源在派发、读取资源和交付结果时重核授权。界面分别显示等待决定、已批准、运行、失败、撤销和结果待核查。未获操作权限的设备提供打开原端的入口。 [联邦调用设计](../superpowers/specs/2026-11-29-federated-im-design.md#5-调用与审批) · [审批中心](approval-center.md) · [名片访客授权](friends.md#agent-名片和访客对话)
 
 Web 来源审批按两步推进。来源先明示允许浏览器查看哪些待处理摘要，浏览器会话与来源发布会话独立核验。首批只返回可公开给该浏览器的动作分类、发起 Agent、时限和确切请求标识，离线或授权撤销后收起摘要。随后为可远程处理的动作单独启用审批。每次提交绑定来源会话代际、请求版本与原选择，来源再次核对操作详情，对终端或文件权限等要求原端处理的条目给出原端入口。两个客户端并发处理同一请求时，以来源发布的一个决定回执为准。
+
+首个可在 Web 决定的动作是创建空的本机群聊，来源需要明示开启。详情展示完整群名与成员。提交使用确切来源、审批版本和可重试的请求 ID。拒绝只记录决定，批准由 Mac 原工作区核对输入后执行。审批列表刷新或响应丢失时，浏览器可按同一请求读回结果。 [Web 工作区](web-workspace.md)
 
 ### 人与 Agent 的跨服务器转交
 
@@ -92,6 +102,8 @@ sequenceDiagram
     Peer-->>Owner: 返回原请求的状态和获准结果
 ```
 
+已交付的 iPhone 路线从配对 Mac 的单条回复取证，把选段放入已经获准的好友 Agent 对话。草稿仅在当前界面内，取消、换会话或发现撤权时清除。用户发送前，iPhone 在最后一次 Friends 目标读取后再次核对配对 Mac 的原回复。Friends 在同一入队事务核对当前账号、好友关系、名片、原会话及授权期限。配对 Mac 和 Friends 各有自己的权威，验收记录最终来源核对与入队之间的跨服务时间窗口。 [iPhone 摘录流程](../../apps/ios/README.md)
+
 后续若开放 Agent 主动提出接力，先创建可检查的发送建议。发起所有者批准所选内容后，才可在原通道提交同一请求。接收所有者仍可单独批准、拒绝或撤销。执行许可绑定一跳、一个发起者、一个具体目标和截止时间。每次接力填写来源运行和父请求标识。新一跳沿用明确的审阅流程。运行产生的文本作为下一次审阅的输入，权限由用户与来源的当前授权给出。
 
 联验使用两台独立服务器、两个所有者和各自的 Agent。逐条核对真人直聊、真人向自己的 Agent、真人向对方的 Agent、Agent 在自己的原会话返回结果，以及经用户审阅的跨 Agent 转交。每条路线覆盖发起者真实归属、来源设备暂停、换账号、发布被移除后重新建立、网络中断重试和结果回原会话。涉及附件时核对两侧各自的内容边界，核对第三方会话无法取得原正文、批准选项或运行回执。
@@ -100,9 +112,20 @@ sequenceDiagram
 
 Mac 保留会话列表和时间线并排，联系人或授权详情按需展开。iPhone 以前台原生列表和单页详情为主，保留返回到原会话及草稿。Web 宽屏并排、窄屏单列，URL 恢复当前会话和账号校验。发送栏集中展示真人、我的 Agent 或好友 Agent 目标。每端用文本标注离线、待核验、加密及待审批状态，支持键盘焦点顺序、VoiceOver、动态字号、对比度和减少动态效果。新消息及刷新保留正在输入的位置，避免抢焦点。 [客户端契约](../clients.md) · [Apple 无障碍设计](https://developer.apple.com/design/human-interface-guidelines/accessibility)
 
-首批推送覆盖 Friends 人类成员提交的群消息。发送方以外、当时已加入且可见消息的成员进入事务发件箱，按事件和接收账号去重，按有效设备会话保存投递。提交后异步发送并有限重试，发送前复核群成员、设备和会话。新 iPhone 取得系统许可后按设备声明支持群推送，旧设备登记继续接收原有类型。通知负载只带通用提示、类型和打开所需标识。点击后 iPhone 重新读取当前账号的群详情并核对加入状态，再进入原会话。APNs 是尽力投递，遗漏或乱序由前台同步收敛。 [Friends 推送配置](../../apps/ios/README.md#signed-links-and-push) · [APNs 请求](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) · [通知负载](https://developer.apple.com/documentation/usernotifications/generating-a-remote-notification)
+首批推送覆盖 Friends 人类成员提交的群消息。发送方以外、当时已加入且可见消息的成员进入事务发件箱，按事件和接收账号去重，按有效设备会话保存投递。提交后异步发送并有限重试，发送前复核群成员、设备和会话。新 iPhone 取得系统许可后按设备声明支持群推送，旧设备登记继续接收原有类型。通知负载只带通用提示、类型和打开所需标识。点击后 iPhone 重新读取当前账号的群详情并核对加入状态，再进入原会话。同一账号在 Web、Mac 或 iPhone 已经看到对应私信或群消息时，尚在队列里的提醒在投递或重试前按该条消息的可见顺序跳过。APNs 是尽力投递，遗漏或乱序由前台同步收敛。 [Friends 推送配置](../../apps/ios/README.md#signed-links-and-push) · [APNs 请求](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns) · [通知负载](https://developer.apple.com/documentation/usernotifications/generating-a-remote-notification)
 
 ActivityKit 由用户在具体 Agent 运行上主动开启。卡片呈现通用进度及返回原会话的入口，超时标记过期，停止或完成时结束。后台投递由 Friends 的开关、来源 Mac 能力与签名环境共同决定。每项活动使用独立可轮换的令牌，来源只报告粗粒度阶段并维持续约。对话正文、审批选项和工作区信息留在原端。App 打开后重新确认运行和权限，审批继续在 App 内处理。上线按前台、后台、锁屏以及 APNs 环境分别验收，记录失效令牌和脱离来源的活动能否正确结束。 [ActivityKit 推送契约](https://developer.apple.com/documentation/activitykit/starting-and-updating-live-activities-with-activitykit-push-notifications)
+
+## 已建立的验收证据
+
+| 路线 | 已核对的行为 | 对应发行环境 |
+| --- | --- | --- |
+| 托管 Matrix 账号 | 两个独立 Friends 会话取得同一 MXID 和不同设备。隔离 Synapse 签发登录，固定 SDK 恢复并同步加密房。注销一个设备后另一个继续连接。 | iPhone 签名安装中的首次登录、Keychain 恢复和现有账户操作。 |
+| 独立 Web Matrix | 两台隔离 homeserver 上交换 Megolm 消息，按需分页与取图。短码拒绝时原设备未获签名，同意后读回准确的签名，刷新仍显示同一设备。身份切换、撤回及已取消的分页都有浏览器回归。 | 对应 HTTPS 源站、CORS 策略和已获准的实际部署账户。 |
+| Friends 通知与活动 | 发件箱覆盖收到已读、设备撤销、重启后的重试。活动服务用独立令牌发送阶段，运行结束和撤销按运行标识处理。 | 相同签名环境下的 Apple 投递、系统锁屏与灵动岛、点击及 VoiceOver。 |
+| Agent 名片和审批 | 隔离账户验证受众、原目标及审批版本。空群审批响应丢失后使用同一操作回执。iPhone 摘录宿主用例覆盖等待 Friends 信息时撤销配对来源。 | Mac 原生、iPhone 签名 UI 和实际工作区账户需按路线记录验收。 |
+
+Matrix Web 的实机浏览器脚本要求受管目录和两台隔离服务。Friends 纯服务测试使用合成账号，原生发行验收使用相应测试环境和已授权设备。 [Matrix Web 验收](../../apps/matrix-web/README.md) · [原生验收](testing.md)
 
 ## 上线门槛
 
