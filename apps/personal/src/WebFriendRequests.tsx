@@ -7,6 +7,9 @@ type Decision =
   | { action: "respond"; code: string; version: number; decision: "accept" | "decline" }
   | { action: "group-answer"; groupId: string; decision: "join" | "decline" };
 
+const friendKey = (code: string, version: number) => `friend:${code}:${version}`;
+const groupKey = (id: string) => `group:${id}`;
+
 export function WebFriendRequests({ actorCode, onSessionChanged }: {
   actorCode: string; onSessionChanged: () => void;
 }) {
@@ -14,6 +17,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState("");
   const [notice, setNotice] = useState("");
+  const [committed, setCommitted] = useState<ReadonlySet<string>>(() => new Set());
   const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => { void refresh(); }, [refresh]);
@@ -23,17 +27,22 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
     return current?.auth?.signedIn === true && current.profile?.code === actorCode;
   };
 
-  const decide = async ({ action, ...fields }: Decision) => {
+  const decide = async (decision: Decision) => {
     if (busy || !matchesAccount() || getSnapshot().state?.requestActors !== true) return;
+    const key = decision.action === "respond" ? friendKey(decision.code, decision.version) : groupKey(decision.groupId);
+    if (committed.has(key)) return;
+    const { action, ...fields } = decision;
     setBusy(true);
     setDecisionError("");
     setNotice("");
     try {
       await friendAction(action, { ...fields, actorCode });
       if (!matchesAccount()) return;
-      await refresh({ fresh: true });
+      setCommitted(current => new Set(current).add(key));
+      const fresh = await refresh({ fresh: true });
       if (!matchesAccount()) return;
-      setNotice(fields.decision === "decline" ? "已拒绝请求。" : "已接受请求。");
+      const result = fields.decision === "decline" ? "已拒绝请求。" : "已接受请求。";
+      setNotice(fresh ? result : `${result} 列表将重新同步。`);
       heading.current?.focus();
     } catch (error) {
       if (!matchesAccount()) return;
@@ -43,6 +52,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
       }
       setDecisionError(friendError(error));
       await refresh({ fresh: true });
+      if (matchesAccount()) heading.current?.focus();
     } finally {
       setBusy(false);
     }
@@ -50,8 +60,9 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
 
   if (!state || state.profile?.code !== actorCode || state.auth?.signedIn !== true) return null;
 
-  const requests = state.relationships.filter(item => item.state === "pending" && item.direction === "incoming");
-  const invitations = (state.rooms ?? []).filter(room => room.membership === "invited");
+  const requests = state.relationships.filter(item => item.state === "pending" && item.direction === "incoming" &&
+    !committed.has(friendKey(item.person.code, item.version)));
+  const invitations = (state.rooms ?? []).filter(room => room.membership === "invited" && !committed.has(groupKey(room.id)));
   const canDecide = state.requestActors === true;
 
   return <main className="web-page web-requests" data-testid="web-requests">
