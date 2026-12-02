@@ -1,14 +1,18 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowLeft, ArrowUp, Bot, Search, Square } from "lucide-react";
-import { api, key, RequestError } from "./api";
+import { key, RequestError } from "./api";
 import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
+import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
 
-export type WebAgent = { id: string; name: string; description?: string };
 type TurnStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "unknown";
-type Turn = { id: string; text: string; reply?: string | null; partial?: string | null; status: TurnStatus; createdAt: string; error?: string };
+type Turn = {
+  id: string; text: string; reply?: string | null; partial?: string | null; status: TurnStatus; createdAt: string;
+  error?: string; needsReview?: boolean; canRecheck?: boolean;
+};
 type History = { turns: Turn[]; hasMore: boolean };
 type SendAttempt = { clientId: string; text: string };
+type JobAction = "cancel" | "recheck" | "acknowledge";
 
 const statusLabel: Record<Exclude<TurnStatus, "completed">, string> = {
   queued: "等待执行",
@@ -20,13 +24,6 @@ const statusLabel: Record<Exclude<TurnStatus, "completed">, string> = {
 
 const active = ({ status }: Turn) => status === "queued" || status === "running";
 const requestError = (error: unknown) => error instanceof RequestError ? error.message : "连接中断，请重试。";
-
-export function webAgentAction<T>(actorCode: string, action: string, fields: Record<string, unknown> = {}, signal?: AbortSignal) {
-  return api<T>("/web-agents", { ...fields, action, actorCode }, "POST", signal);
-}
-
-export const webSessionChanged = (error: unknown) => error instanceof RequestError &&
-  (error.status === 401 || error.code === "friend_login_changed");
 
 function readStored(name: string) {
   try { return sessionStorage.getItem(name); } catch { return null; }
@@ -67,7 +64,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
   const [actionError, setActionError] = useState("");
   const [sending, setSending] = useState(false);
   const [syncingSend, setSyncingSend] = useState(false);
-  const [stopping, setStopping] = useState<string>();
+  const [jobAction, setJobAction] = useState<{ id: string; action: JobAction }>();
   const [atBottom, setAtBottom] = useState(true);
   const list = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
@@ -76,7 +73,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
   const olderRequest = useRef<AbortController>(null);
   const olderAnchor = useRef<{ element: HTMLElement; top: number }>(null);
   const requestInFlight = useRef(false);
-  const stopInFlight = useRef(false);
+  const jobActionInFlight = useRef(false);
 
   const updateDraft = (value: string) => {
     writeStored(draftKey, value);
@@ -197,6 +194,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
       if (webSessionChanged(error)) onSessionChanged();
       if (error instanceof RequestError && error.status >= 400 && error.status < 500 &&
           !webSessionChanged(error) && ![408, 429].includes(error.status)) updateAttempt(null);
+      if (error instanceof RequestError && error.status === 409) setRefresh(current => current + 1);
       setActionError(requestError(error));
     } finally {
       requestInFlight.current = false;
@@ -204,26 +202,27 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     }
   }
 
-  async function stop(jobId: string) {
-    if (stopInFlight.current) return;
-    stopInFlight.current = true;
-    setStopping(jobId);
+  async function updateJob(action: JobAction, id: string) {
+    if (jobActionInFlight.current) return;
+    jobActionInFlight.current = true;
+    setJobAction({ id, action });
     setActionError("");
     try {
-      await webAgentAction(actorCode, "cancel", { agentId: agent.id, jobId });
+      await webAgentAction(actorCode, action, { agentId: agent.id, jobId: id });
       setRefresh(current => current + 1);
     } catch (error) {
       if (webSessionChanged(error)) onSessionChanged();
       setActionError(requestError(error));
     } finally {
-      stopInFlight.current = false;
-      setStopping(undefined);
+      jobActionInFlight.current = false;
+      setJobAction(undefined);
     }
   }
 
   const term = query.trim().toLocaleLowerCase();
   const visible = term ? turns.filter(turn => `${turn.text}\n${turn.reply || turn.partial || ""}`.toLocaleLowerCase().includes(term)) : turns;
-  const waitForReply = !loaded || syncingSend || turns.some(active);
+  const needsReview = turns.some(turn => turn.needsReview);
+  const waitForReply = !loaded || syncingSend || needsReview || turns.some(active);
 
   return <section className="web-chat" data-testid="web-agent-chat" aria-label={`与 ${agent.name} 的会话`}>
     <header className="web-chat-header">
@@ -255,9 +254,17 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
           </div>}
           {turn.status !== "completed" && <div className="web-turn-status" data-testid="web-agent-status" data-status={turn.status}>
             <span>{turn.status === "unknown" && turn.error ? turn.error : statusLabel[turn.status]}{turn.status === "failed" && turn.error ? `。${turn.error}` : ""}</span>
-            {active(turn) && <button type="button" className="web-button" disabled={Boolean(stopping)} data-testid="web-agent-stop" onClick={() => void stop(turn.id)}>
-              <Square size={13} aria-hidden="true" />{stopping === turn.id ? "正在停止…" : turn.status === "running" ? "停止等待" : "停止"}
+            {active(turn) && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-stop" onClick={() => void updateJob("cancel", turn.id)}>
+              <Square size={13} aria-hidden="true" />{jobAction?.id === turn.id && jobAction.action === "cancel" ? "正在停止…" : turn.status === "running" ? "停止" : "取消排队"}
             </button>}
+            {turn.needsReview && <>
+              {turn.canRecheck && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-recheck" onClick={() => void updateJob("recheck", turn.id)}>
+                {jobAction?.id === turn.id && jobAction.action === "recheck" ? "正在核查…" : "核查结果"}
+              </button>}
+              <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-acknowledge" onClick={() => void updateJob("acknowledge", turn.id)}>
+                我已在远程服务核对
+              </button>
+            </>}
           </div>}
         </div>)}
       </div>
@@ -266,6 +273,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     <form className="web-composer" onSubmit={send}>
       {actionError && <p className="web-action-error" role="alert" data-testid="web-agent-error">{actionError}</p>}
       {syncingSend && <p className="web-attempt-hint" role="status">已发送，正在同步会话…</p>}
+      {needsReview && <p className="web-attempt-hint" role="status">核对上一轮结果后即可继续发送消息。</p>}
       {attempt && !sending && <p className="web-attempt-hint" role="status">未收到上次发送的确认。重试会使用原消息。</p>}
       <div className="web-composer-box">
         <textarea aria-label={`发消息给 ${agent.name}`} rows={2} maxLength={4000} placeholder={`发消息给 ${agent.name}`} data-testid="web-agent-input" value={draft}

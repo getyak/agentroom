@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { api, RequestError } from "./api";
-import { webSessionChanged } from "./WebAgentChat";
+import { webSessionChanged } from "./web-agent-api";
 
 type Session = { id: string; platform: "browser" | "desktop"; current: boolean; createdAt?: string; expiresAt: string };
 type SessionList = { sessions: Session[] };

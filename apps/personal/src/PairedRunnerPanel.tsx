@@ -22,6 +22,8 @@ type Turn = {
 };
 type Chat = { runner: Runner; turns: Turn[]; nextBefore: string | null; historyLoaded?: boolean };
 type Pair = { code: string; expiresAt: string };
+type PendingSend = { clientId: string; text: string };
+type Draft = { text: string; pending: PendingSend | null };
 
 class RunnerRequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
@@ -54,6 +56,19 @@ const message = (error: unknown) => error instanceof RunnerRequestError ? error.
 const shellArgument = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const readChat = (runnerId: string, signal?: AbortSignal, before?: string) =>
   runnerAction<Chat>("chat", { runnerId, limit: 30, ...(before ? { before } : {}) }, signal);
+const draftKey = (account: string, runnerId: string) => `agentroom.runner-draft.${account}.${runnerId}`;
+const defaultDraft: Draft = { text: "", pending: null };
+
+function storedDraft(account: string | undefined, runnerId: string): Draft {
+  if (!account) return defaultDraft;
+  try {
+    const value = JSON.parse(sessionStorage.getItem(draftKey(account, runnerId)) || "null");
+    if (typeof value?.text !== "string" || value.text.length > 4000) return defaultDraft;
+    const pending = value.pending;
+    return { text: value.text, pending: pending && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(pending.clientId) &&
+      pending.text === value.text.trim() && pending.text ? { clientId: pending.clientId, text: pending.text } : null };
+  } catch { return defaultDraft; }
+}
 
 function latestChat(previous: Chat | undefined, next: Chat | undefined) {
   if (!previous?.historyLoaded || previous.runner.id !== next?.runner.id) return next;
@@ -62,7 +77,7 @@ function latestChat(previous: Chat | undefined, next: Chat | undefined) {
   return { ...next, turns: [...turns.values()], nextBefore: previous.nextBefore, historyLoaded: true };
 }
 
-export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpanded?: boolean }) {
+export function PairedRunnerPanel({ initiallyExpanded = false, accountScope }: { initiallyExpanded?: boolean; accountScope?: string }) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const [runners, setRunners] = useState<Runner[]>([]);
   const [selected, setSelected] = useState("");
@@ -75,7 +90,8 @@ export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpa
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState("");
   const [notice, setNotice] = useState("");
-  const awaiting = useRef<{ clientId: string; text: string } | null>(null);
+  const awaiting = useRef<PendingSend | null>(null);
+  const drafts = useRef(new Map<string, Draft>());
   const applying = useRef(false);
   const latest = useRef(0);
   const messages = useRef<HTMLDivElement>(null);
@@ -131,14 +147,27 @@ export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpa
     finally { applying.current = false; setBusy(false); }
   }
 
+  function saveDraft(runnerId: string, text: string, pending: PendingSend | null) {
+    const value = { text, pending };
+    if (text || pending) drafts.current.set(runnerId, value);
+    else drafts.current.delete(runnerId);
+    if (!accountScope) return;
+    try {
+      const key = draftKey(accountScope, runnerId);
+      if (text || pending) sessionStorage.setItem(key, JSON.stringify(value));
+      else sessionStorage.removeItem(key);
+    } catch { /* The current tab can still use the in-memory draft. */ }
+  }
+
   function open(runnerId: string) {
     if (runnerId === selected) return;
     latest.current++;
-    awaiting.current = null;
+    const saved = drafts.current.get(runnerId) || storedDraft(accountScope, runnerId);
+    awaiting.current = saved.pending;
     loadingScroll.current = null;
     setSelected(runnerId);
     setChat(undefined);
-    setDraft("");
+    setDraft(saved.text);
     setConfirm(false);
     setError("");
   }
@@ -167,17 +196,23 @@ export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpa
 
   function send() {
     if (!chat || !draft.trim() && !awaiting.current) return;
+    const runnerId = chat.runner.id;
     const input = awaiting.current ||= { clientId: crypto.randomUUID(), text: draft.trim() };
+    saveDraft(runnerId, draft, input);
     void apply(async () => {
       try {
-        await runnerAction("send", { runnerId: chat.runner.id, ...input });
+        await runnerAction("send", { runnerId, ...input });
         awaiting.current = null;
         setDraft("");
+        saveDraft(runnerId, "", null);
       } catch (error) {
-        if (error instanceof RunnerRequestError && error.status >= 400 && error.status < 500) awaiting.current = null;
+        if (error instanceof RunnerRequestError && error.status >= 400 && error.status < 500) {
+          awaiting.current = null;
+          saveDraft(runnerId, draft, null);
+        }
         throw error;
       }
-      await refresh(chat.runner.id);
+      await refresh(runnerId);
     });
   }
 
@@ -229,6 +264,9 @@ export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpa
             <button type="button" className="friends-button" disabled={busy} data-testid="runner-revoke"
               onClick={() => void apply(async () => {
                 await runnerAction("revoke", { runnerId: chat.runner.id });
+                awaiting.current = null;
+                setDraft("");
+                saveDraft(chat.runner.id, "", null);
                 setConfirm(false);
                 await refresh(chat.runner.id);
               })}>确认撤销</button>
@@ -252,7 +290,7 @@ export function PairedRunnerPanel({ initiallyExpanded = false }: { initiallyExpa
         {!chat.runner.revoked && <form className="friends-chat" onSubmit={event => { event.preventDefault(); send(); }}>
           <label className="friends-field">发给 {chat.runner.name}
             <textarea rows={2} maxLength={4000} data-testid="runner-message" value={draft} readOnly={busy || Boolean(awaiting.current)}
-              onChange={event => setDraft(event.target.value)} />
+              onChange={event => { setDraft(event.target.value); saveDraft(chat.runner.id, event.target.value, null); }} />
           </label>
           <div className="friends-actions">
             <button type="submit" className="friends-button primary" data-testid="runner-send"

@@ -117,7 +117,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
             <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span><ArrowRight size={17} aria-hidden="true" />
           </a></li>)}</ul>}
         </section>
-        <section className="friends-panel web-runner-area" aria-label="本机 Agent"><PairedRunnerPanel initiallyExpanded /></section>
+        <section className="friends-panel web-runner-area" aria-label="本机 Agent"><PairedRunnerPanel initiallyExpanded accountScope={code} /></section>
       </div>
     </main>}
     {route.view === "settings" && <main className="web-page" data-testid="web-settings">

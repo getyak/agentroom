@@ -941,8 +941,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     origin, port: server.address().port,
     async close() {
       shutdown.abort();
-      await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-      await webAgentService.close();
+      const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await Promise.all([closed, webAgentService.close()]);
       directory.db.close();
     },
   };

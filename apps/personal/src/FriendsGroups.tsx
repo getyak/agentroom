@@ -4,6 +4,7 @@ import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
+import { friendAction, friendError } from "./friend-api";
 import { friendShareUrl } from "./friend-share-links";
 
 export type FriendPerson = { code: string; name: string };
@@ -13,9 +14,6 @@ export type FriendReaction = { from: string; emoji: string };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[] };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
 export type SourceAgent = { id: string; name: string };
-
-export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
-export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
 
 export function FriendMessageReactions({ message, profile, name, submit }: {
   message: { id: string; reactions?: FriendReaction[] }; profile: FriendPerson; name: (code: string) => string;

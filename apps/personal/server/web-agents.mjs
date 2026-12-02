@@ -10,9 +10,12 @@ const fields = {
   chat: ['agentId', 'before'],
   send: ['agentId', 'clientId', 'text'],
   cancel: ['agentId', 'jobId'],
+  acknowledge: ['agentId', 'jobId'],
+  recheck: ['agentId', 'jobId'],
 };
 const invalid = () => new APIError(400, 'web_agent_input', '请检查 Agent 请求');
 const unavailable = () => new APIError(404, 'web_agent_unavailable', '找不到这个 Agent 或会话记录');
+const unresolved = () => new APIError(409, 'web_agent_result_unresolved', '请先核查上一条远程任务的结果。');
 const conflict = () => new APIError(409, 'web_agent_conflict', '请求状态已改变，请刷新后重试');
 const dispatchLimit = 3;
 const pageSize = 35;
@@ -93,7 +96,7 @@ export class WebAgentService {
         id TEXT NOT NULL UNIQUE, owner TEXT NOT NULL REFERENCES people(code), agent TEXT NOT NULL,
         binding TEXT NOT NULL, client_id TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL,
         reply TEXT, partial TEXT, error TEXT, created INTEGER NOT NULL, deadline INTEGER NOT NULL,
-        task_id TEXT, retry_at INTEGER NOT NULL, lease_id TEXT, lease_until INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0,
+        task_id TEXT, retry_at INTEGER NOT NULL, lease_id TEXT, lease_until INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, reviewed_at INTEGER,
         UNIQUE(owner, agent, client_id)
       );
       CREATE INDEX IF NOT EXISTS web_agent_history ON web_agent_turns(owner, agent);
@@ -101,8 +104,12 @@ export class WebAgentService {
       CREATE UNIQUE INDEX IF NOT EXISTS web_agent_inflight ON web_agent_turns(owner, agent)
         WHERE status IN ('queued', 'running');
     `);
-    if (!this.db.prepare('PRAGMA table_info(web_agent_turns)').all().some(field => field.name === 'cancel_requested')) {
+    const columns = this.db.prepare('PRAGMA table_info(web_agent_turns)').all();
+    if (!columns.some(field => field.name === 'cancel_requested')) {
       this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN cancel_requested INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!columns.some(field => field.name === 'reviewed_at')) {
+      this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN reviewed_at INTEGER');
     }
     if (this.catalog.size) {
       this.timer = setInterval(() => this.tick(), 700);
@@ -118,7 +125,7 @@ export class WebAgentService {
   }
 
   act(owner, input) {
-    if (!input || typeof input !== 'object' || Array.isArray(input) || !Object.hasOwn(fields, input.action) ||
+    if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || !Object.hasOwn(fields, input.action) ||
         Object.keys(input).some(key => !['action', 'actorCode', ...fields[input.action]].includes(key))) throw invalid();
     if (input.action === 'list') {
       const agents = [...this.catalog.keys()].flatMap(id => {
@@ -130,12 +137,13 @@ export class WebAgentService {
     if (typeof input.agentId !== 'string' || !agentId.test(input.agentId)) throw invalid();
     const entry = this.agentFor(owner, input.agentId);
     if (!entry) throw unavailable();
-    if (input.action === 'chat') return this.chat(owner, input);
+    if (input.action === 'chat') return this.chat(owner, input, entry.binding);
     if (input.action === 'cancel') return this.cancel(owner, input);
+    if (input.action === 'acknowledge' || input.action === 'recheck') return this.review(owner, input, entry.binding);
     return this.send(owner, input, entry.binding);
   }
 
-  chat(owner, { agentId: agent, before }) {
+  chat(owner, { agentId: agent, before }, binding) {
     let beforeRow = Number.MAX_SAFE_INTEGER;
     if (before !== undefined) {
       if (typeof before !== 'string' || !jobId.test(before)) throw invalid();
@@ -143,13 +151,16 @@ export class WebAgentService {
       if (!cursor) throw unavailable();
       beforeRow = cursor.rowid;
     }
-    const rows = this.db.prepare(`SELECT id,question,status,reply,partial,error,created FROM web_agent_turns
+    const rows = this.db.prepare(`SELECT id,question,status,reply,partial,error,created,reviewed_at,task_id,binding FROM web_agent_turns
       WHERE owner=? AND agent=? AND rowid<? ORDER BY rowid DESC LIMIT ?`).all(owner, agent, beforeRow, pageSize + 1);
     return {
       hasMore: rows.length > pageSize,
       turns: rows.slice(0, pageSize).reverse().map(row => ({
         id: row.id, text: row.question, reply: row.reply, status: row.status, createdAt: new Date(row.created).toISOString(),
         ...(row.partial && { partial: row.partial }), ...(row.error && { error: row.error }),
+        ...(row.status === 'unknown' && row.reviewed_at === null && {
+          needsReview: true, canRecheck: Boolean(row.task_id && row.binding === binding),
+        }),
       })),
     };
   }
@@ -168,11 +179,14 @@ export class WebAgentService {
     const now = this.clock();
     const id = randomUUID();
     const result = this.db.prepare(`INSERT INTO web_agent_turns (id,owner,agent,binding,client_id,question,status,created,deadline,retry_at)
-      VALUES (?,?,?,?,?,?,'queued',?,?,?) ON CONFLICT DO NOTHING`).run(id, owner, agent, binding, clientId, text, now, now + runTime, now);
+      SELECT ?,?,?,?,?,?,'queued',?,?,? WHERE NOT EXISTS (
+        SELECT 1 FROM web_agent_turns WHERE owner=? AND agent=? AND status='unknown' AND reviewed_at IS NULL)
+      ON CONFLICT DO NOTHING`).run(id, owner, agent, binding, clientId, text, now, now + runTime, now, owner, agent);
     if (!result.changes) {
       const concurrent = this.db.prepare('SELECT id,question FROM web_agent_turns WHERE owner=? AND agent=? AND client_id=?')
         .get(owner, agent, clientId);
       if (concurrent?.question === text) return { jobId: concurrent.id };
+      if (this.db.prepare("SELECT 1 FROM web_agent_turns WHERE owner=? AND agent=? AND status='unknown' AND reviewed_at IS NULL LIMIT 1").get(owner, agent)) throw unresolved();
       throw conflict();
     }
     queueMicrotask(() => this.tick());
@@ -194,6 +208,25 @@ export class WebAgentService {
       }
       this.active.get(id)?.controller.abort();
     }
+    queueMicrotask(() => this.tick());
+    return {};
+  }
+
+  review(owner, { action, agentId: agent, jobId: id }, binding) {
+    if (typeof id !== 'string' || !jobId.test(id)) throw invalid();
+    const row = this.db.prepare('SELECT status,reviewed_at,task_id,binding FROM web_agent_turns WHERE owner=? AND agent=? AND id=?').get(owner, agent, id);
+    if (!row) throw unavailable();
+    if (row.status !== 'unknown' || row.reviewed_at !== null) return {};
+    const now = this.clock();
+    if (action === 'acknowledge') {
+      this.db.prepare("UPDATE web_agent_turns SET reviewed_at=? WHERE id=? AND status='unknown' AND reviewed_at IS NULL").run(now, id);
+      return {};
+    }
+    if (!row.task_id || row.binding !== binding) throw conflict();
+    const result = this.db.prepare(`UPDATE OR IGNORE web_agent_turns SET status='running',cancel_requested=0,
+      error=NULL,deadline=?,retry_at=?,lease_id=NULL,lease_until=NULL WHERE id=? AND status='unknown' AND reviewed_at IS NULL`)
+      .run(now + runTime, now, id);
+    if (!result.changes) throw conflict();
     queueMicrotask(() => this.tick());
     return {};
   }

@@ -73,6 +73,7 @@
 .web-entry-account .friends-button { min-height: 44px; }
 
 .web-workspace { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
+.web-view-loading { display: grid; place-items: center; padding: 12px; color: var(--web-muted); }
 .web-topbar {
   min-width: 0;
   min-height: 64px;
@@ -220,7 +221,7 @@
 .web-agent-reply .prose .table-hint { font-size: 12px; color: var(--web-muted); }
 .web-agent-reply .prose table { border-collapse: collapse; }
 .web-agent-reply .prose :is(td, th) { min-width: 84px; border: 1px solid var(--web-line); padding: 3px 7px; }
-.web-turn-status { display: flex; align-items: center; gap: 8px; color: var(--web-muted); font-size: 13px; }
+.web-turn-status { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--web-muted); font-size: 13px; }
 .web-turn-status[data-status="failed"], .web-action-error { color: var(--web-danger); }
 .web-turn-status .web-button { min-height: 32px; font-size: 13px; }
 .web-jump { align-self: center; margin: 4px 0; }

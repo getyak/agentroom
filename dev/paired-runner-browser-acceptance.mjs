@@ -63,6 +63,11 @@ try {
   await runner.click();
   const chat = panel.getByTestId('runner-chat');
   await chat.getByTestId('runner-message').fill(prompt);
+  await page.reload();
+  await expect(panel).toBeVisible();
+  await panel.evaluate(details => { details.open = true; });
+  await runner.click();
+  await expect(chat.getByTestId('runner-message')).toHaveValue(prompt);
   await chat.getByTestId('runner-send').click();
   await expect(chat.getByTestId(/^runner-reply-/)).toHaveText(reply);
   assert.equal(executions, 1);
