@@ -74,6 +74,8 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 托管网络接口为 `POST /api/friends/matrix-session`，接收 `{deviceId}` 和当前桌面 Friends 账号的 Bearer。个人桌面通过私有 utility 消息接收结果并存入系统加密存储。浏览器及普通 Friends IPC 无权取得 Matrix 设备凭据。
 
+独立 Matrix Web 可选启用只读受管账号资格检查。部署开关、会话要求、响应和后续签发门槛见 [Matrix Web 受管账号连接](./matrix-web-managed-connection.md)。
+
 ## 接口
 
 独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn,providers?}`。`available` 表示邮箱验证码可用。`providers` 包含已配置的 `apple` 或 `google`。支持邮箱查找时，已验证会话的 GET 和登录响应还会返回本人的 `emailDiscovery`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。

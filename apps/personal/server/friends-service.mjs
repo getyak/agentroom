@@ -23,6 +23,9 @@ import { PairedRunnerService } from './paired-runner-service.mjs';
 
 const API = '/api/friends';
 const matrixWebAdmission = '/api/friends/matrix-web/authorize';
+const matrixWebManagedEligibilityPath = '/api/friends/matrix-web/managed-eligibility';
+const matrixWebBindingHeader = 'X-AgentRoom-Matrix-Session';
+const matrixWebRecentSignIn = 5 * 60_000;
 export const directImagePath = '/api/friends/direct-image';
 const directImageLimit = 512 * 1024;
 export const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1024;
@@ -1023,7 +1026,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, liveActivityPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false, diningCatalogFile, matrixWebOrigin }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, liveActivityPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false, diningCatalogFile, matrixWebOrigin, matrixWebManagedEligibility = false }) {
   // Desktop uses the request helpers from this module without running the standalone service.
   const { WebAgentService } = await import('./web-agents.mjs');
   const imageCodec = directImageWrites ? await import('./friends-direct-image-codec.mjs') : null;
@@ -1058,6 +1061,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const mobilePush = new FriendsMobilePush(directory, sendPush, () => origin);
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
+  const managedEligibilityEnabled = matrixWebManagedEligibility === true && matrix?.homeserver.startsWith('https:');
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   let webAgentService, liveActivities;
   try {
@@ -1148,32 +1152,48 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (url.origin !== origin) throw forbidden();
       const realIp = proxyIpHeader && request.headers[proxyIpHeader];
       const ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
-      if (url.pathname === matrixWebAdmission && !url.search && !url.hash) {
-        if (!matrixWeb || !['OPTIONS', 'POST'].includes(request.method)) throw failure(404, 'not_found', '未找到这个页面');
+      const managedEligibility = url.pathname === matrixWebManagedEligibilityPath;
+      if ((url.pathname === matrixWebAdmission || managedEligibility) && !url.search && !url.hash) {
+        const method = managedEligibility ? 'GET' : 'POST';
+        if (!matrixWeb || !['OPTIONS', method].includes(request.method) ||
+            (managedEligibility && (!managedEligibilityEnabled || request.url !== matrixWebManagedEligibilityPath))) {
+          throw failure(404, 'not_found', '未找到这个页面');
+        }
         const fetchSite = request.headers['sec-fetch-site'];
-        if (request.headers.origin !== matrixWeb || (fetchSite !== undefined && fetchSite !== 'same-site') ||
+        if (request.headers.origin !== matrixWeb || ((managedEligibility || fetchSite !== undefined) && fetchSite !== 'same-site') ||
             request.headers.authorization !== undefined) throw forbidden();
         checkRate(buckets, `matrix-web-ip:${ip}`, 180);
         response.setHeader('Vary', 'Origin');
         response.setHeader('Access-Control-Allow-Origin', matrixWeb);
         response.setHeader('Access-Control-Allow-Credentials', 'true');
         if (request.method === 'OPTIONS') {
+          const allowedHeader = managedEligibility ? matrixWebBindingHeader : 'Content-Type';
           const headers = (request.headers['access-control-request-headers'] || '').toLowerCase().split(/\s*,\s*/).filter(Boolean);
-          if (request.headers['access-control-request-method'] !== 'POST' || headers.some(header => header !== 'content-type')) throw forbidden();
-          response.writeHead(204, { ...secureHeaders, 'Access-Control-Allow-Methods': 'POST',
-            'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '300' }).end();
+          if (request.headers['access-control-request-method'] !== method ||
+              (managedEligibility && headers.length !== 1) || headers.some(header => header !== allowedHeader.toLowerCase())) throw forbidden();
+          response.writeHead(204, { ...secureHeaders, 'Access-Control-Allow-Methods': method,
+            'Access-Control-Allow-Headers': allowedHeader, 'Access-Control-Max-Age': '300' }).end();
           return;
         }
-        if (request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw invalid();
+        if (!managedEligibility && request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw invalid();
         const identity = readAccountToken(request, `__Host-${accountCookieName}`);
         const initial = identity.browser && accounts.session(identity);
         if (!initial) throw mustLogin();
         checkRate(buckets, `matrix-web-session:${digest(identity.token)}`, 90);
+        const sessionBinding = digest(JSON.stringify(['matrix-web-session-v1', origin, matrixWeb, identity.token]));
+        if (managedEligibility) {
+          if (request.headers[matrixWebBindingHeader.toLowerCase()] !== sessionBinding) throw forbidden();
+          if (!matrix.isEnrolled(initial.code)) return json(response, 200, { eligible: false, reason: 'managed_account_required' });
+          const age = clock() - initial.createdAt;
+          if (!Number.isSafeInteger(initial.createdAt) || age < 0 || age >= matrixWebRecentSignIn) {
+            return json(response, 200, { eligible: false, reason: 'recent_sign_in_required' });
+          }
+          return json(response, 200, { eligible: true });
+        }
         const body = await readJSON(request, 128);
         if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) throw invalid();
         const session = accounts.session(identity);
         if (!session || session.code !== initial.code || session.device !== initial.device) throw mustLogin();
-        const sessionBinding = digest(JSON.stringify(['matrix-web-session-v1', origin, matrixWeb, identity.token]));
         return json(response, 200, { actorCode: session.code, sessionBinding });
       }
       if (providerLogin) {
@@ -1676,6 +1696,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     webAgents: webAgentsFromEnv(process.env),
     directImageWrites: process.env.AGENTROOM_FRIENDS_DIRECT_IMAGE_WRITES === '1',
     matrixWebOrigin: process.env.AGENTROOM_WEB_MATRIX_ORIGIN,
+    matrixWebManagedEligibility: process.env.AGENTROOM_WEB_MATRIX_MANAGED_ELIGIBILITY === '1',
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),

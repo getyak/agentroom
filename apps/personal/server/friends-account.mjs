@@ -163,7 +163,8 @@ export class FriendsAccounts {
 
   session(identity) {
     return identity.token && this.db.prepare(`
-      SELECT p.code,p.name,s.device_key AS device FROM friend_login_sessions s JOIN people p ON p.code=s.code
+      SELECT p.code,p.name,s.device_key AS device,s.created_at AS createdAt
+      FROM friend_login_sessions s JOIN people p ON p.code=s.code
       WHERE s.token_hash=? AND s.browser=? AND s.expires_at>?
     `).get(digest(identity.token), Number(identity.browser), this.directory.clock());
   }
