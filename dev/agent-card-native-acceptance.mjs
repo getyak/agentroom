@@ -130,6 +130,11 @@ try {
   const oldTag = preferences.getByTestId('friend-contact-label-remove-legacy');
   await oldTag.click();
   await preferences.getByTestId('friend-contact-preferences-save').click();
+  await expect(preferences.getByTestId('friend-contact-preferences-summary')).toBeVisible();
+  await page.reload();
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-friends-open').click();
+  await ownerGroup.getByTestId('received-agent-owner-preferences').click();
   await preferences.getByTestId('friend-contact-preferences-edit').click();
   await expect(oldTag).toHaveCount(0);
   await preferences.getByTestId('friend-contact-alias').fill('Native research partner');

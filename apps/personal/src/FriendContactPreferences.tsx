@@ -13,7 +13,7 @@ export type FriendContactPreference = {
   alias: string;
   note: string;
   labels: string[];
-  labelsSet: boolean;
+  labelsSet?: boolean;
   favorite: boolean;
   hidden: boolean;
 };
@@ -33,8 +33,10 @@ export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode:
   async function save(value: FriendContactPreference) {
     if (!isCurrent()) throw new Error("登录状态已改变，请刷新后重试");
     try {
+      const { labelsSet, ...contact } = value;
       const { contactPreference } = await friendAction<{ contactPreference: FriendContactPreference }>("contact-preferences-set", {
-        ...value, actorCode, ...(desktopBridge() && { expectedProfileCode: actorCode }),
+        ...contact, actorCode, ...(state.contactLabelOverrides && { labelsSet: labelsSet === true }),
+        ...(desktopBridge() && { expectedProfileCode: actorCode }),
       });
       setState(current => {
         if (current?.auth?.signedIn !== true || current.profile?.code !== actorCode) return current;

@@ -217,7 +217,10 @@ class FriendDirectory {
     `);
     const contactPreferenceColumns = this.db.prepare('PRAGMA table_info(friend_contact_preferences)').all();
     if (!contactPreferenceColumns.some(column => column.name === 'labels_set')) {
-      this.db.exec('ALTER TABLE friend_contact_preferences ADD COLUMN labels_set INTEGER NOT NULL DEFAULT 1');
+      this.transaction(() => {
+        this.db.exec(`ALTER TABLE friend_contact_preferences ADD COLUMN labels_set INTEGER NOT NULL DEFAULT 0;
+          UPDATE friend_contact_preferences SET labels_set=1 WHERE labels<>'[]';`);
+      });
     }
     this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('browser_key', ?)").run(randomBytes(32).toString('base64url'));
     this.browserKey = this.db.prepare("SELECT value FROM settings WHERE key='browser_key'").get().value;
@@ -321,12 +324,13 @@ class FriendDirectory {
   setContactPreferences(owner, input) {
     const peer = peerCode(input.code);
     if (peer === owner || !Number.isSafeInteger(input.version) || input.version < 0 ||
-        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' || typeof input.labelsSet !== 'boolean' ||
+        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' ||
+        input.labelsSet !== undefined && typeof input.labelsSet !== 'boolean' ||
         !Array.isArray(input.labels) || input.labels.length > 12) throw invalid();
     const alias = preferenceText(input.alias, 64);
     const note = preferenceText(input.note, 500);
     const labels = input.labels.map(readContactLabelName);
-    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length || labels.length && !input.labelsSet) throw invalid();
+    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length || labels.length && input.labelsSet === false) throw invalid();
     const encodedLabels = JSON.stringify(labels);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? AND peer=?').get(owner, peer);
@@ -336,7 +340,7 @@ class FriendDirectory {
             !this.agentCards?.hasEmailInvitationFrom(owner, peer)) throw missing();
       }
       const version = existing?.version ?? 0;
-      const labelsSet = input.labelsSet || Boolean(existing?.labels_set);
+      const labelsSet = input.labelsSet === true || labels.length > 0 || Boolean(existing?.labels_set);
       const unchanged = existing ? existing.alias === alias && existing.note === note && existing.labels === encodedLabels &&
         Boolean(existing.labels_set) === labelsSet && Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
         : !alias && !note && !labelsSet && !input.favorite && !input.hidden;
@@ -977,6 +981,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
           contactPreferences: directory.contactPreferences(person.code),
+          contactLabelOverrides: true,
         }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });

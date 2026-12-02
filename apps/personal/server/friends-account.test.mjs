@@ -80,6 +80,9 @@ test('private contact preferences follow the owner between sessions and can clas
   const stored = { ...preference, version: 1 };
   assert.deepEqual(first.contactPreference, stored);
   assert.equal((await mac.act(command)).revision, first.revision);
+  const { labelsSet: omittedByOlderClient, ...olderCommand } = command;
+  assert.equal(omittedByOlderClient, true);
+  assert.equal((await mac.act(olderCommand)).revision, first.revision);
   assert.deepEqual((await friend.state()).contactPreferences, []);
 
   f.advance(61_000);
@@ -87,6 +90,7 @@ test('private contact preferences follow the owner between sessions and can clas
   const verified = await f.raw('auth-verify', { challengeId: start.body.challengeId, code: f.outbox.get(ownerEmail) });
   const browser = { Cookie: verified.cookie.split(';')[0] };
   assert.deepEqual(verified.body.contactPreferences, [stored]);
+  assert.equal(verified.body.contactLabelOverrides, true);
   const { action, ...fields } = command;
   assert.equal((await f.raw(action, { ...fields, actorCode: peer.code }, browser)).status, 409);
   assert.equal((await f.raw(action, { ...fields, note: 'stale edit' }, browser)).status, 409);
@@ -104,10 +108,12 @@ test('private contact preferences follow the owner between sessions and can clas
   const clearLegacy = { code: owner.code, alias: '', note: '', labels: [], labelsSet: true, favorite: false, hidden: false };
   const cleared = await friend.act({ action, actorCode: peer.code, version: 0, ...clearLegacy });
   assert.deepEqual(cleared.contactPreference, { ...clearLegacy, version: 1 });
+  const clearOwnerTags = await f.raw(action, { ...receivedOwner, actorCode: owner.code, version: 1, labels: [] }, browser);
+  assert.equal(clearOwnerTags.status, 200);
   await f.restart(true);
   const restored = (await f.raw(undefined, {}, browser)).body.contactPreferences;
   assert.equal(restored.find(item => item.code === peer.code).hidden, true);
-  assert.equal(restored.find(item => item.code === agentOwner.code).alias, 'Agent 来源');
+  assert.deepEqual(restored.find(item => item.code === agentOwner.code), { ...receivedOwner, labels: [], version: 2 });
 });
 
 test('desktop distinguishes an expired local session from signing out', async t => {
