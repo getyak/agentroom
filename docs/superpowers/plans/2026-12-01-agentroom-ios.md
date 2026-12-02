@@ -27,7 +27,8 @@
 
 - [x] Implement Friends email challenge and verification with the existing native client identity handshake. Persist credentials in Keychain scoped to the service. Reuse the existing Friends profile, relationship, message and invite APIs.
 - [x] Bind the mobile catalog and connection to the signed-in account. Keep source permissions and credentials scoped to each device. Connect the mobile state to the live routes.
-- [ ] Preserve the transport distinction for Matrix and existing Friends conversations. Validate native Matrix device login, verification, room matching and encrypted history separately.
+- [x] Keep Matrix and Friends transport separate. The signed iOS 27.2 test verifies an independent Matrix device login, restoration from an existing key backup and a standard Megolm room round trip against a JavaScript SDK peer.
+- [ ] Add and validate iPhone device SAS and the AgentRoom encrypted contact receipt. Run the existing-account workflow against both real Macs.
 
 ## Task 3 · SwiftUI messenger
 
