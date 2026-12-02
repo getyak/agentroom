@@ -1,6 +1,6 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { parseEncryptedImage, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
-import { matrixReply, type ReplyQuote } from './replies.ts';
+import { parseEncryptedImage, type EncryptedEventAnchor, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
+import { matrixReply, replyExcerpt, type ReplyQuote } from './replies.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
@@ -74,4 +74,13 @@ export function selectedImage(room: Room, mxid: string, eventId: string, events 
   if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
   const image = imageEvent(event);
   return image && { ...image, roomId: room.roomId, generation };
+}
+
+export function selectedReply(room: Room, eventId: string, events: readonly MatrixEvent[]): EncryptedEventAnchor | undefined {
+  const originals = events.filter(candidate => candidate.getId() === eventId);
+  const event = originals.length === 1 ? originals[0] : undefined;
+  if (!event || event.getRoomId() !== room.roomId) return;
+  const row = messageRow(event), ciphertext = event.getWireContent().ciphertext;
+  if (!row || !replyExcerpt(row) || typeof ciphertext !== 'string' || !ciphertext || ciphertext.length > 128 * 1024) return;
+  return { roomId: room.roomId, eventId, from: row.from, ciphertext };
 }
