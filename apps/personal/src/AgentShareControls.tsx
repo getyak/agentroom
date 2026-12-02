@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowUpRight, Cable, Link2, RotateCw, ShieldCheck } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Avatar } from "./ContactAvatar";
+import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { ShareField } from "./FriendShare";
 import { desktopBridge } from "./native";
@@ -9,7 +10,7 @@ import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
 type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string };
-type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
@@ -135,7 +136,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <p>{contact.configurationError || "请先在本机配置可用于分享对话的模型。"}</p>
       <button type="button" className="im-secondary" onClick={openConfiguration}>打开模型设置</button>
     </div>}
-    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} onSignedIn={state => {
+    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} providers={account.auth?.providers} origin={account.origin} onSignedIn={state => {
       setLinksPending(true);
       setAccount(current => ({ ...state, origin: state.origin ?? current?.origin }));
       void loadCards().then(setCards, error => setError(describe(error))).finally(() => setLinksPending(false));

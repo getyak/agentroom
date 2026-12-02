@@ -6,7 +6,7 @@ import { errorText } from "../lib/errors";
 import { serverUrl, sessions } from "../lib/services";
 import { font, makeStyles, space, useColors } from "../lib/theme";
 
-export function SignInScreen({ notice }: { notice: string | null }) {
+export function SignInScreen({ notice, openFriends }: { notice: string | null; openFriends?: () => void }) {
   const s = useStyles();
   const c = useColors();
   const insets = useSafeAreaInsets();
@@ -108,6 +108,7 @@ export function SignInScreen({ notice }: { notice: string | null }) {
           )}
           <ErrorText testID="signin-error" text={error} />
         </View>
+        {openFriends && <Button title="使用 AgentRoom 账号" variant="link" testID="signin-open-friends" onPress={openFriends} />}
         <Text style={s.server}>Server: {serverUrl}</Text>
       </ScrollView>
     </KeyboardAvoidingView>

@@ -18,6 +18,17 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 
 New chat can create a Friends group and invite accepted friends. The invite appears in Inbox. Joining opens the existing server conversation and shows messages within its membership history. The group roster identifies the owner and available Agents. The composer starts with Everyone selected. A user can select an authorized Agent for one send, and a confirmed send returns the composer to Everyone.
 
+## AgentRoom account on macOS and iOS
+
+The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. iOS opens the account screen first on a fresh install and lets a retained Matrix session open the Friends directory through Settings. Both clients read the same Friends account using the same verified email. iOS shows accepted relationships and refreshes them on foreground or pull-to-refresh.
+
+| Surface | `data-testid` / `testID` |
+| --- | --- |
+| Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
+| iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
+| iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
+| iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
+
 ## Agent chat actions (GET-542)
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.

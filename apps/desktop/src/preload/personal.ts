@@ -67,6 +67,8 @@ const api: AgentStudioPersonal = {
     deliverNotification();
     return () => { if (receiveNotification === callback) receiveNotification = undefined; };
   },
+  openFriendsSignIn: state => ipcRenderer.invoke(PERSONAL_IPC.friendsSignIn, state),
+  cancelFriendsSignIn: state => ipcRenderer.invoke(PERSONAL_IPC.friendsSignInCancel, state),
   onFriendShare: (callback) => {
     receiveFriendShare = callback;
     if (queuedFriendShare) {

@@ -33,8 +33,8 @@ const accountCopy = {
   "signed-in": ["已登录", ""],
   "signed-out": ["未登录", "登录后可分享个人名片和添加好友。"],
   expired: ["登录已过期", "重新登录后可继续分享名片和添加好友。"],
-  "login-unavailable": ["登录暂不可用", "暂时无法发送验证码。本机资料和 Agent 仍可使用。"],
-  legacy: ["本机好友名片", "此好友服务尚未开通邮箱登录。"],
+  "login-unavailable": ["登录暂不可用", "账号登录暂不可用。本机资料和 Agent 仍可使用。"],
+  legacy: ["本机好友名片", "此好友服务尚未开通账号登录。"],
 } as const;
 
 export function ProfileHomeAccount({ owner, state, offline, startSignIn, hasMatrix, origin, busy, signIn, inviteControls, accountPrivacy, onRetry, onAddFriend, onSave, onSignOut, onNotice }: Props) {

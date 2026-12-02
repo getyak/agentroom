@@ -21,10 +21,11 @@ function normalizeEmail(value) {
 }
 
 export class FriendsAccounts {
-  constructor(directory, sendCode) {
+  constructor(directory, sendCode, providers = []) {
     this.directory = directory;
     this.db = directory.db;
     this.sendCode = sendCode;
+    this.providers = providers;
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS friend_accounts (
         email_key TEXT PRIMARY KEY, code TEXT NOT NULL UNIQUE REFERENCES people(code), legacy_device_hash TEXT
@@ -47,12 +48,13 @@ export class FriendsAccounts {
     if (!this.db.prepare('PRAGMA table_info(friend_accounts)').all().some(column => column.name === 'legacy_device_hash')) {
       this.db.exec('ALTER TABLE friend_accounts ADD COLUMN legacy_device_hash TEXT');
     }
-    if (sendCode) this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('account_login', 'required')").run();
+    if (sendCode || providers.length) this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('account_login', 'required')").run();
     this.required = Boolean(this.db.prepare("SELECT 1 FROM settings WHERE key='account_login'").get());
   }
 
   state(session) {
-    return { required: this.required, available: Boolean(this.sendCode), signedIn: Boolean(session) };
+    return { required: this.required, available: Boolean(this.sendCode), signedIn: Boolean(session),
+      ...(this.providers.length && { providers: this.providers }) };
   }
 
   mac(kind, ...values) {
@@ -108,36 +110,50 @@ export class FriendsAccounts {
     return { challengeId };
   }
 
-  verify(input, identity) {
-    const { challengeId, code, useExisting } = input;
-    if (useExisting !== undefined && useExisting !== true) throw new APIError(400, 'invalid_input', '请检查填写的内容');
+  verify(input, identity, confirmProvider) {
+    const { challengeId, code } = input;
     if (typeof challengeId !== 'string' || !secretPattern.test(challengeId) || typeof code !== 'string' || !codePattern.test(code)) throw invalidCode();
-    const now = this.directory.clock();
-    const result = this.directory.transaction(() => {
+    return this.claim(input, identity, now => {
       const challenge = this.db.prepare('SELECT * FROM friend_login_challenges WHERE id=? AND sent=1').get(challengeId);
       if (!challenge || challenge.proof !== this.proof(identity) || challenge.attempts >= 5 || challenge.created_at + codeLifetime <= now) return null;
       if (!timingSafeEqual(Buffer.from(challenge.mac, 'hex'), Buffer.from(this.mac('otp', challengeId, code), 'hex'))) {
         this.db.prepare('UPDATE friend_login_challenges SET attempts=attempts+1 WHERE id=?').run(challengeId);
         return null;
       }
+      return {
+        afterClaim: confirmProvider?.(challenge.email_key, now),
+        emailKey: challenge.email_key,
+        consume: () => this.db.prepare('UPDATE friend_login_challenges SET sent=0 WHERE id=?').run(challengeId),
+      };
+    }, invalidCode);
+  }
+
+  claim(input, identity, readProof, invalidProof) {
+    const { useExisting } = input;
+    if (useExisting !== undefined && useExisting !== true) throw new APIError(400, 'invalid_input', '请检查填写的内容');
+    const now = this.directory.clock();
+    const result = this.directory.transaction(() => {
+      const claim = readProof(now);
+      if (!claim) return null;
       const legacy = this.directory.account(identity.token);
-      const existing = this.db.prepare('SELECT code,legacy_device_hash FROM friend_accounts WHERE email_key=?').get(challenge.email_key);
+      const existing = this.db.prepare('SELECT code,legacy_device_hash FROM friend_accounts WHERE email_key=?').get(claim.emailKey);
       if (legacy && existing && legacy.code !== existing.code && !useExisting) return { conflict: true };
-      this.db.prepare('UPDATE friend_login_challenges SET sent=0 WHERE id=?').run(challengeId);
+      claim.consume();
       const device = identity.token ? digest(identity.token) : null;
       const legacyDevice = existing?.legacy_device_hash || (!existing && legacy ? device : null);
       const legacyLinked = Boolean(device && legacyDevice === device);
       const profile = existing ? this.directory.person(existing.code) : legacy || this.directory.createPerson(input.name ?? 'AgentRoom 用户', randomToken());
       if (!existing) {
-        this.db.prepare('INSERT INTO friend_accounts VALUES (?,?,?)').run(challenge.email_key, profile.code, legacyDevice);
+        this.db.prepare('INSERT INTO friend_accounts VALUES (?,?,?)').run(claim.emailKey, profile.code, legacyDevice);
         if (legacy) this.directory.claimLegacy(legacy.code, identity.token);
       }
+      claim.afterClaim?.();
       const token = randomToken();
       this.db.prepare('INSERT INTO friend_login_sessions VALUES (?,?,?,?,?)')
         .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000);
       return { profile, token, legacyLinked };
     });
-    if (!result) throw invalidCode();
+    if (!result) throw invalidProof();
     if (result.conflict) throw new APIError(409, 'friend_login_link_conflict', '这个邮箱已有好友名片。你可以登录该账号，或更换邮箱来绑定这台设备的旧名片。');
     return result;
   }

@@ -18,6 +18,8 @@ export const PERSONAL_IPC = {
   request: "agentstudio:personal:request",
   changed: "agentstudio:personal:changed",
   command: "agentstudio:personal:command",
+  friendsSignIn: "agentstudio:personal:friends-sign-in",
+  friendsSignInCancel: "agentstudio:personal:friends-sign-in-cancel",
   friendShare: "agentstudio:personal:friend-share",
   saveArtifact: "agentstudio:personal:save-artifact",
   artifactAction: "agentstudio:personal:artifact-action",
