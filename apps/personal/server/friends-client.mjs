@@ -6,7 +6,7 @@ import { validateBearerToken } from './vault.mjs';
 
 const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start', 'auth-provider-finish']);
 const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
-const receivedCardActions = new Set(['card-received', 'card-received-answer']);
+const receivedCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
@@ -117,8 +117,7 @@ export class FriendsClient {
   }
 
   async openReceivedCard({ actorCode, token, conversationId }) {
-    this.requireSessionActor(actorCode);
-    return this.act({ action: 'card-handoff', token, conversationId });
+    return this.act({ action: 'card-received-handoff', actorCode, token, conversationId });
   }
 
   async call(input, signal) {

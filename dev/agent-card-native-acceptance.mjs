@@ -74,6 +74,10 @@ try {
   await cardWindow.reload();
   await expect(cardWindow.getByTestId('agent-share-message-agent')).toContainText('Reply for the same conversation');
   console.log('PASS Electron open-url handler, isolated window, same conversation and reload');
+  const welcome = page.getByTestId('workspace-welcome');
+  await expect(welcome).toBeVisible();
+  await welcome.getByTestId('im-welcome-start').click();
+  await expect(page.getByTestId('im-nav-contacts')).toBeVisible();
 
   const recipient = 'native-card-recipient@example.test';
   const outsider = 'native-card-outsider@example.test';

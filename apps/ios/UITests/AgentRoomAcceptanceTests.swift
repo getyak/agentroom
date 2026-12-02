@@ -27,8 +27,18 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct Code: Decodable { let code: String? }
     private struct Status: Decodable { let ok: Bool }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
-    private struct ReceivedAgents: Decodable { let ownerCode: String; let accepted: String; let declined: String; let alternate: String }
-    private struct SharedChat: Decodable { let conversationId: String; let hasMessage: Bool }
+    private struct ReceivedAgents: Decodable {
+        let ownerCode: String
+        let accepted: String
+        let declined: String
+        let revocable: String
+        let alternate: String
+    }
+    private struct SharedChat: Decodable {
+        let conversationId: String
+        let revocableConversationId: String?
+        let hasMessage: Bool
+    }
 
     @MainActor
     func testFriendsAndSourceJourney() async throws {
@@ -65,6 +75,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         let received: ReceivedAgents = try await read("publish-received", at: endpoint)
         let sharedConversationId = try await runReceivedAgentsJourney(received, at: endpoint, in: app)
+        try await verifyRemoteCardRevocation(received, at: endpoint, in: app)
 
         tap(tab("Friends", in: app))
         tap(identified("room-my-qr", in: app))
@@ -204,6 +215,45 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Friends", in: app))
         back(in: app)
         return first.conversationId
+    }
+
+    @MainActor
+    private func verifyRemoteCardRevocation(_ received: ReceivedAgents, at endpoint: URL, in app: XCUIApplication) async throws {
+        tap(tab("Friends", in: app))
+        tap(identified("room-agent-owner-" + received.ownerCode, in: app))
+        tap(identified("room-received-agent-accept-" + received.revocable, in: app))
+        tap(identified("room-received-agent-open-" + received.revocable, in: app))
+        let saved: SharedChat = try await read("check-received", at: endpoint)
+        let revokedId = try XCTUnwrap(saved.revocableConversationId)
+        send("This preview belongs to the revoked conversation.", in: app)
+        wait(message("This preview belongs to the revoked conversation.", in: app))
+        back(in: app)
+
+        let revokedChat = identified("room-chat-shared/" + revokedId, in: app)
+        let retainedChat = identified("room-chat-shared/" + saved.conversationId, in: app)
+        let revokedAgent = identified("room-agent-shared/" + revokedId, in: app)
+        tap(tab("Agents", in: app))
+        wait(revokedAgent)
+        tap(tab("Chats", in: app))
+        wait(revokedChat)
+        let revoked: Status = try await read("revoke-received", at: endpoint)
+        XCTAssertTrue(revoked.ok)
+        XCTAssertTrue(revokedChat.waitForNonExistence(timeout: 25))
+        wait(retainedChat)
+        XCTAssertTrue(revokedChat.waitForNonExistence(timeout: 25))
+        tap(tab("Agents", in: app))
+        wait(identified("room-agent-shared/" + saved.conversationId, in: app))
+        XCTAssertFalse(revokedAgent.exists)
+
+        app.terminate()
+        app.launch()
+        wait(identified("room-chat-list", in: app))
+        XCTAssertFalse(revokedChat.exists)
+        wait(retainedChat)
+        XCTAssertFalse(revokedChat.exists)
+        tap(retainedChat)
+        wait(message("Continue this shared conversation.", in: app))
+        back(in: app)
     }
 
     @MainActor

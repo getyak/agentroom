@@ -309,6 +309,7 @@ struct RoomReceivedAgentPage: Decodable, Sendable {
     let revision: Int
     let invitations: [RoomReceivedAgentInvitation]
     let nextCursor: Cursor?
+    let validConversationIds: [String]?
 }
 
 struct RoomSharedCard: Codable, Sendable {

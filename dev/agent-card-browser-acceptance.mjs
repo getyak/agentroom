@@ -12,6 +12,7 @@ const { chromium, expect } = requireDesktop('@playwright/test');
 const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
 const dataDir = await mkdtemp(join(evidence || tmpdir(), 'agent-card-browser-'));
 const staticDir = resolve(process.env.AGENTROOM_AGENT_CARD_STATIC_DIR || 'apps/personal/dist');
+const realCodex = process.env.AGENTROOM_AGENT_CARD_REAL_CODEX === '1';
 const codes = new Map();
 const pageErrors = [];
 const macUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
@@ -232,21 +233,27 @@ try {
   console.log('PASS revocation clears the open browser conversation');
 
   const simulatedExecution = { agentId: 'codex', provider: 'openai', model: 'synthetic-model', thinking: 'medium' };
+  const approvalMarker = `AGENTROOM-${randomBytes(6).toString('hex')}`;
+  const approvalQuestion = realCodex
+    ? `Reply with this exact verification code and nothing else: ${approvalMarker}`
+    : '这条消息通过你的审批后，帮我查清行程。';
   workspace = await createPersonalServer({
     dataDir: join(dataDir, 'workspace'), port: 0, staticDir, friendsOrigin: service.origin,
-    discoverLocalAgents: async () => ({ agents: [{
-      id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
-      profile: { agentId: 'codex', defaults: simulatedExecution, models: [], providers: ['openai'], thinkingLevels: ['medium'],
-        modelThinkingLevels: {}, source: '合成模型', version: 'test', guestCompatible: true },
-    }] }),
-    agentCardBinding: async () => ({ backend: 'codex', execution: simulatedExecution, fingerprint: 'synthetic' }),
-    agentCardExecutor: {
-      async execute(context) {
-        assert.equal(context.task, '这条消息通过你的审批后，帮我查清行程。');
-        return { markdown: '已通过本机工作区回复。' };
+    ...(!realCodex && {
+      discoverLocalAgents: async () => ({ agents: [{
+        id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
+        profile: { agentId: 'codex', defaults: simulatedExecution, models: [], providers: ['openai'], thinkingLevels: ['medium'],
+          modelThinkingLevels: {}, source: '合成模型', version: 'test', guestCompatible: true },
+      }] }),
+      agentCardBinding: async () => ({ backend: 'codex', execution: simulatedExecution, fingerprint: 'synthetic' }),
+      agentCardExecutor: {
+        async execute(context) {
+          assert.equal(context.task, approvalQuestion);
+          return { markdown: '已通过本机工作区回复。' };
+        },
+        async close() {},
       },
-      async close() {},
-    },
+    }),
   });
   await workspace.listen();
   const workspaceOrigin = `http://127.0.0.1:${workspace.address().port}`;
@@ -263,6 +270,7 @@ try {
   const workspaceAgent = await workspaceRequest('/contacts', { clientId: randomUUID(), kind: 'agent', name: '旅行 Codex',
     handle: 'journey', binding: { type: 'local', localAgentId: 'codex' } });
   assert.equal(workspaceAgent.availability, 'ready', workspaceAgent.configurationError);
+  if (realCodex) assert.notEqual(workspaceAgent.profile?.guestCompatible, false, 'The existing Codex profile must support isolated Guest execution.');
   const creator = await newPage({ viewport: { width: 1280, height: 900 } });
   await creator.goto(workspaceOrigin);
   await creator.getByTestId('im-nav-contacts').click();
@@ -315,12 +323,13 @@ try {
   await expect(freshGuest.getByTestId('agent-share-name')).toHaveText('旅行 Codex');
   await freshGuest.getByTestId('agent-share-start').click();
   await freshGuest.getByTestId('agent-share-profile-open').click();
-  await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
+  if (realCodex) await expect(freshGuest.getByTestId('agent-shared-model')).toBeVisible();
+  else await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
   await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('在这里讨论你的周末路线。');
   if (evidence) await freshGuest.getByTestId('agent-shared-profile').screenshot({ path: join(evidence, 'visitor-agent-profile.png') });
   await freshGuest.getByTestId('personal-modal-close').click();
   await expect(freshGuest.getByTestId('agent-share-inbox')).toBeVisible();
-  await send(freshGuest, '这条消息通过你的审批后，帮我查清行程。');
+  await send(freshGuest, approvalQuestion);
   await expect(freshGuest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
   const { requests } = await workspaceRequest('/friends', { action: 'card-inbox' });
   assert.equal(requests.length, 1);
@@ -332,7 +341,26 @@ try {
   if (evidence) await creator.getByTestId('im-agent-visitor-approval').screenshot({ path: join(evidence, 'owner-approval.png') });
   await creator.getByTestId('im-agent-visitor-7d').click();
   await freshGuest.bringToFront();
-  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText('已通过本机工作区回复。', { timeout: 15000 });
+  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText(
+    realCodex ? approvalMarker : '已通过本机工作区回复。', { timeout: realCodex ? 120_000 : 15_000 });
+  if (realCodex) {
+    const email = 'real-received-agent@example.test';
+    const { card: ownShare } = await workspaceRequest('/friends', { action: 'card-create', audience: 'email', recipient: email,
+      clientId: randomUUID(), localAgentId: workspaceAgent.id, name: 'Real Codex invitation', description: 'Isolated acceptance' });
+    const verifiedRecipient = await newPage();
+    await verifiedRecipient.goto(contactsURL);
+    await signIn(verifiedRecipient, email);
+    const row = verifiedRecipient.getByTestId('received-agent-row')
+      .and(verifiedRecipient.locator(`[data-invitation-id="${ownShare.id}"]`));
+    await row.getByTestId('received-agent-accept').click();
+    await row.getByTestId('received-agent-open').click();
+    const marker = `RECEIVED-${randomBytes(6).toString('hex')}`;
+    await send(verifiedRecipient, `Reply with this exact verification code and nothing else: ${marker}`);
+    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker, { timeout: 120_000 });
+    await verifiedRecipient.reload();
+    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker);
+    console.log('PASS actual Codex inference through approved guest and received Agent conversations');
+  }
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
   assert.deepEqual(pageErrors, []);

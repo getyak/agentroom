@@ -153,7 +153,7 @@ test('desktop reads and answers received Agent invitations only for its verified
   assert.equal((await f.raw('card-open', { token, handoff })).status, 409);
 });
 
-for (const action of ['card-received', 'card-received-answer', 'card-handoff']) {
+for (const action of ['card-received', 'card-received-answer', 'card-received-handoff']) {
   test(`desktop discards a late ${action} result after the credential changes`, async t => {
     const f = await fixture(t);
     const received = Promise.withResolvers();
@@ -168,7 +168,7 @@ for (const action of ['card-received', 'card-received-answer', 'card-handoff']) 
     });
     const first = await login(client, f.outbox, 'received-session@example.test');
     const actorCode = first.profile.code;
-    const pending = Promise.resolve().then(() => action === 'card-handoff'
+    const pending = Promise.resolve().then(() => action === 'card-received-handoff'
       ? client.openReceivedCard({ actorCode, token: 'a'.repeat(43), conversationId: randomUUID() })
       : client.act({ action, actorCode, ...(action === 'card-received-answer' && { cardId: randomUUID(), decision: 'decline' }) }));
     const rejection = assert.rejects(pending, { code: 'friend_login_changed' });

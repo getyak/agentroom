@@ -5,7 +5,9 @@ import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 export const agentCardActions = {
   'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile'],
   'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId'],
-  'card-received': ['actorCode', 'before'], 'card-received-answer': ['actorCode', 'cardId', 'decision'],
+  'card-received': ['actorCode', 'before', 'verifyConversationIds'],
+  'card-received-answer': ['actorCode', 'cardId', 'decision'],
+  'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
   'card-handoff': ['token', 'conversationId'],
@@ -14,6 +16,7 @@ export const agentCardActions = {
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
 export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-handoff']);
+const receivedAgentCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
 
 const hour = 3600_000;
 const day = 24 * hour;
@@ -112,13 +115,13 @@ export class AgentCardSharing {
       CREATE INDEX IF NOT EXISTS agent_card_conversation_created ON agent_card_conversations(card_id,created_at);
       CREATE TABLE IF NOT EXISTS agent_card_sessions (
         token_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
-        expires_at INTEGER NOT NULL, handoff INTEGER NOT NULL DEFAULT 0
+        expires_at INTEGER NOT NULL, handoff INTEGER NOT NULL DEFAULT 0, account_session_hash TEXT
       );
       CREATE INDEX IF NOT EXISTS agent_card_session_expiry ON agent_card_sessions(expires_at);
       CREATE INDEX IF NOT EXISTS agent_card_session_conversation ON agent_card_sessions(conversation_id);
       CREATE TABLE IF NOT EXISTS agent_card_handoffs (
         token_hash TEXT PRIMARY KEY, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
-        expires_at INTEGER NOT NULL
+        expires_at INTEGER NOT NULL, account_session_hash TEXT
       );
       CREATE INDEX IF NOT EXISTS agent_card_handoff_expiry ON agent_card_handoffs(expires_at);
       CREATE INDEX IF NOT EXISTS agent_card_handoff_conversation ON agent_card_handoffs(conversation_id);
@@ -134,6 +137,11 @@ export class AgentCardSharing {
       );
       CREATE INDEX IF NOT EXISTS agent_card_active_jobs ON agent_card_jobs(conversation_id,status,deadline);
     `);
+    for (const table of ['agent_card_sessions', 'agent_card_handoffs']) {
+      if (!this.db.prepare(`PRAGMA table_info(${table})`).all().some(column => column.name === 'account_session_hash')) {
+        this.db.exec(`ALTER TABLE ${table} ADD COLUMN account_session_hash TEXT`);
+      }
+    }
   }
 
   act(input, ctx) {
@@ -166,14 +174,19 @@ export class AgentCardSharing {
       }
       if (action === 'card-view') return this.view(conversation);
       if (action === 'card-send') return this.send(card, conversation, input);
-      return this.handoff(conversation);
+      return this.handoff(conversation, conversation.account_session_hash);
     }
-    if (action === 'card-received' || action === 'card-received-answer') {
+    if (receivedAgentCardActions.has(action)) {
       if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
-      return action === 'card-received'
-        ? this.received(input, ctx.session, ctx.origin)
-        : this.answerReceived(input, ctx.session, ctx.origin);
+      if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
+      if (action === 'card-received-answer') return this.answerReceived(input, ctx.session, ctx.origin);
+      if (!ctx.accountSessionHash || ctx.browser) throw denied();
+      const card = this.card(input.token);
+      const conversation = this.conversation(validate(uuidPattern, input.conversationId));
+      if (card.audience === 'public' || card.owner === ctx.session.code || conversation?.card_id !== card.id ||
+          !this.validIdentity(card, conversation, ctx.session)) throw unavailable();
+      return this.handoff(conversation, ctx.accountSessionHash);
     }
     if (!ctx.session || ctx.browser) throw denied();
     const { session } = ctx;
@@ -286,6 +299,9 @@ export class AgentCardSharing {
           !Number.isSafeInteger(before.createdAt) || before.createdAt < 0) throw invalid();
       validate(uuidPattern, before.id);
     }
+    const verify = input.verifyConversationIds;
+    if (verify !== undefined && (!Array.isArray(verify) || verify.length > 80)) throw invalid();
+    const conversationIds = verify === undefined ? undefined : [...new Set(verify.map(id => validate(uuidPattern, id)))];
     return this.directory.transaction(() => {
       const rows = this.receivedRows(session.code, { before });
       const page = rows.slice(0, receivedPageSize);
@@ -293,9 +309,21 @@ export class AgentCardSharing {
       return {
         revision: this.directory.revision(session.code),
         invitations: page.map(card => this.receivedInvitation(card, origin)),
+        ...(conversationIds && { validConversationIds: this.validReceivedConversations(session, conversationIds) }),
         ...(rows.length > receivedPageSize && { nextCursor: { createdAt: last.created_at, id: last.id } }),
       };
     }, false);
+  }
+
+  validReceivedConversations(session, ids) {
+    if (!ids.length) return [];
+    const placeholders = ids.map(() => '?').join(',');
+    const rows = this.db.prepare(`SELECT card.*, c.id AS conversation_id
+      FROM agent_card_conversations c JOIN agent_cards card ON card.id=c.card_id
+      WHERE c.account=? AND card.revoked=0 AND card.audience<>'public' AND c.id IN (${placeholders})`)
+      .all(session.code, ...ids);
+    const valid = new Set(rows.filter(card => this.eligible(card, session)).map(card => card.conversation_id));
+    return ids.filter(id => valid.has(id));
   }
 
   answerReceived(input, session, origin) {
@@ -409,14 +437,18 @@ export class AgentCardSharing {
   conversation(id) { return this.db.prepare('SELECT * FROM agent_card_conversations WHERE id=?').get(id); }
 
   validIdentity(card, conversation, session, handoff = false) {
-    return conversation && (card.audience === 'public'
+    if (!conversation) return false;
+    if (conversation.account_session_hash && !this.db.prepare(`SELECT 1 FROM friend_login_sessions
+      WHERE token_hash=? AND code=? AND browser=0 AND expires_at>?`)
+      .get(conversation.account_session_hash, conversation.account, this.clock())) return false;
+    return card.audience === 'public'
       ? !conversation.account
-      : (session ? session.code === conversation.account : handoff) && this.eligible(card, { code: conversation.account }));
+      : (session ? session.code === conversation.account : handoff) && this.eligible(card, { code: conversation.account });
   }
 
   cookieConversation(card, session, credential) {
     if (!credential) return null;
-    const row = this.db.prepare(`SELECT c.*,s.handoff FROM agent_card_sessions s JOIN agent_card_conversations c ON c.id=s.conversation_id
+    const row = this.db.prepare(`SELECT c.*,s.handoff,s.account_session_hash FROM agent_card_sessions s JOIN agent_card_conversations c ON c.id=s.conversation_id
       WHERE s.token_hash=? AND s.expires_at>? AND c.card_id=?`).get(digest(credential), this.clock(), card.id);
     return this.validIdentity(card, row, session, row?.handoff === 1) ? row : null;
   }
@@ -468,7 +500,7 @@ export class AgentCardSharing {
       if (input.handoff !== undefined) {
         if (typeof input.handoff !== 'string' || !tokenPattern.test(input.handoff)) throw invalidHandoff();
         const key = digest(input.handoff);
-        const handoff = this.db.prepare(`SELECT c.* FROM agent_card_handoffs h JOIN agent_card_conversations c ON c.id=h.conversation_id
+        const handoff = this.db.prepare(`SELECT c.*,h.account_session_hash FROM agent_card_handoffs h JOIN agent_card_conversations c ON c.id=h.conversation_id
           WHERE h.token_hash=? AND h.expires_at>? AND c.card_id=?`).get(key, now, card.id);
         if (!this.validIdentity(card, handoff, session, true)) throw invalidHandoff();
         this.db.prepare('DELETE FROM agent_card_handoffs WHERE token_hash=?').run(key);
@@ -481,8 +513,9 @@ export class AgentCardSharing {
         SELECT token_hash FROM agent_card_sessions WHERE conversation_id=? ORDER BY expires_at DESC LIMIT -1 OFFSET 15
       )`).run(conversation.id);
       const key = randomToken();
-      this.db.prepare('INSERT INTO agent_card_sessions VALUES (?,?,?,?)')
-        .run(digest(key), conversation.id, now + conversationSeconds * 1000, Number(input.handoff !== undefined));
+      this.db.prepare(`INSERT INTO agent_card_sessions(token_hash,conversation_id,expires_at,handoff,account_session_hash)
+        VALUES (?,?,?,?,?)`).run(digest(key), conversation.id, now + conversationSeconds * 1000,
+        Number(input.handoff !== undefined), conversation.account_session_hash ?? null);
       return { conversation, key };
     });
     return { ...this.view(result.conversation), headers: { 'Set-Cookie': makeCookie(cookieName, result.key, conversationSeconds) } };
@@ -549,13 +582,15 @@ export class AgentCardSharing {
       busy: this.busy(conversation.id), messages };
   }
 
-  handoff(conversation) {
+  handoff(conversation, accountSessionHash = null) {
     const token = randomToken();
     this.directory.transaction(() => {
       const now = this.clock();
       this.db.prepare('DELETE FROM agent_card_handoffs WHERE expires_at<=?').run(now);
-      this.db.prepare('DELETE FROM agent_card_handoffs WHERE conversation_id=?').run(conversation.id);
-      this.db.prepare('INSERT INTO agent_card_handoffs VALUES (?,?,?)').run(digest(token), conversation.id, now + 120_000);
+      this.db.prepare('DELETE FROM agent_card_handoffs WHERE conversation_id=? AND account_session_hash IS ?')
+        .run(conversation.id, accountSessionHash);
+      this.db.prepare(`INSERT INTO agent_card_handoffs(token_hash,conversation_id,expires_at,account_session_hash)
+        VALUES (?,?,?,?)`).run(digest(token), conversation.id, now + 120_000, accountSessionHash);
     });
     return { handoff: token };
   }

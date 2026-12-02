@@ -126,11 +126,12 @@ control = createServer(async (request, response) => {
         receivedCards = {
           accepted: await share('Research Agent', emails.phone),
           declined: await share('Planner Agent', emails.phone),
+          revocable: await share('Audit Agent', emails.phone),
           alternate: await share('Alternate Agent', emails.alternate),
         };
       }
       return responseJSON(response, { ownerCode: cardOwner.profile.code, accepted: receivedCards.accepted.id,
-        declined: receivedCards.declined.id, alternate: receivedCards.alternate.id });
+        declined: receivedCards.declined.id, revocable: receivedCards.revocable.id, alternate: receivedCards.alternate.id });
     }
     if (command === 'check-received' && receivedCards) {
       const auth = { bearer: phone.sessionToken };
@@ -140,8 +141,13 @@ control = createServer(async (request, response) => {
       if (accepted?.status !== 'accepted' || declined?.status !== 'declined') return responseJSON(response, {}, 409);
       const { conversation, messages } = await friend({ action: 'card-view', token: receivedCards.accepted.token,
         conversationId: accepted.conversationId }, auth);
-      return responseJSON(response, { conversationId: conversation.id,
+      const revocable = invitations.find(item => item.id === receivedCards.revocable.id);
+      return responseJSON(response, { conversationId: conversation.id, revocableConversationId: revocable?.conversationId,
         hasMessage: messages.some(message => message.text === 'Continue this shared conversation.') });
+    }
+    if (command === 'revoke-received' && receivedCards) {
+      const { revoked } = await friend({ action: 'card-revoke', cardId: receivedCards.revocable.id }, { bearer: cardOwner.sessionToken });
+      return responseJSON(response, { ok: revoked });
     }
     if (command === 'check-login') {
       const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });

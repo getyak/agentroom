@@ -420,6 +420,45 @@ test('received Agent invitations page by timestamp and id across friend and emai
   assert.deepEqual([...firstPage.invitations, ...lastPage.invitations].map(({ id }) => id), ids.sort().reverse());
 });
 
+test('received-card windows remain bound to the verified native login', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner@example.test');
+  const desktop = await f.login('recipient@example.test');
+  f.advance(60_000);
+  const settings = await f.login('recipient@example.test', true);
+  const { card } = await f.create(owner.auth, { audience: 'email', recipient: 'recipient@example.test' });
+  const actorCode = desktop.profile.code;
+  const { invitation } = await f.ok('card-received-answer', { actorCode, cardId: card.id, decision: 'accept' }, desktop.auth);
+  const open = { actorCode, token: card.token, conversationId: invitation.conversationId };
+  const first = await f.ok('card-received-handoff', open, desktop.auth);
+  const window = await f.open(card, first);
+  assert.equal(window.conversation.id, invitation.conversationId);
+  const awaitingOpen = await f.ok('card-received-handoff', open, desktop.auth);
+  const { sessions } = await f.ok('auth-sessions', { actorCode }, settings.auth);
+  const other = sessions.find(session => !session.current);
+  assert.equal(other.platform, 'desktop');
+  await f.ok('auth-revoke-session', { actorCode, sessionId: other.id }, settings.auth);
+  const currentChat = { token: card.token, conversationId: invitation.conversationId };
+  assert.equal((await f.raw('card-view', currentChat, window.auth)).status, 401);
+  assert.equal((await f.raw('card-open', { token: card.token, ...awaitingOpen })).status, 409);
+  assert.equal((await f.ok('card-view', currentChat, settings.auth)).conversation.id, invitation.conversationId);
+});
+
+test('received-card conversation validation reports only the currently authorized account history', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner@example.test');
+  const recipient = await f.login('recipient@example.test');
+  const other = await f.login('other@example.test');
+  const { card } = await f.create(owner.auth, { audience: 'email', recipient: 'recipient@example.test' });
+  const { conversation } = await f.open(card, {}, recipient.auth);
+  const verifyConversationIds = [conversation.id, randomUUID()];
+  const verify = account => f.ok('card-received', { actorCode: account.profile.code, verifyConversationIds }, account.auth);
+  assert.deepEqual((await verify(recipient)).validConversationIds, [conversation.id]);
+  assert.deepEqual((await verify(other)).validConversationIds, []);
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.deepEqual((await verify(recipient)).validConversationIds, []);
+});
+
 test('anonymous quotas and pending requests stay scoped to each card', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner@example.test');

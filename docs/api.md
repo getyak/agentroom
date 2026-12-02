@@ -595,10 +595,13 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 | Action | 参数 | 返回 |
 | --- | --- | --- |
-| `card-received` | `actorCode, before?` | `{revision, invitations, nextCursor?}`，每页最多 40 条，下一页把 `nextCursor` 原样作为 `before` |
+| `card-received` | `actorCode, before?, verifyConversationIds?` | `{revision, invitations, nextCursor?, validConversationIds?}`。每页最多 40 条，下一页把 `nextCursor` 原样作为 `before`。传入最多 80 个待复核的原会话标识时，只返回当前账号仍有权访问的标识 |
 | `card-received-answer` | `actorCode, cardId, decision` | `{invitation}`，`decision` 为 `accept` 或 `decline` |
+| `card-received-handoff` | `actorCode, token, conversationId` | `{handoff}`，仅原生账号可打开已经有权访问的接收会话。窗口会话绑定到签发本次交接的账号登录 |
 
 邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
+
+桌面从收件列表打开对话时，主进程负责申请和交接，渲染进程无法取得交接凭据。退出登录、远程撤销该登录会话或登录到期后，未兑换的交接和已兑换的窗口权限均失效。其他仍有效的设备会话可以继续访问原对话。
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 

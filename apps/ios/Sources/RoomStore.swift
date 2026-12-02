@@ -83,6 +83,12 @@ final class RoomStore {
         let requestId: String
     }
 
+    private struct CachedSharedCard {
+        let card: RoomSharedCard
+        let version = UUID()
+        var verified: Bool
+    }
+
     private struct SavedSharedCards: Codable {
         let origin: URL
         let accountCode: String
@@ -132,6 +138,7 @@ final class RoomStore {
 
     private let http = RoomHTTP()
     @ObservationIgnored private var account: AccountCredentials?
+    @ObservationIgnored private var didRestoreAccountCaches = false
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
     @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
@@ -142,7 +149,10 @@ final class RoomStore {
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
     @ObservationIgnored private var groupRevision = 0
     @ObservationIgnored private var groupLoads: [String: UUID] = [:]
-    @ObservationIgnored private var sharedCards: [String: RoomSharedCard] = [:]
+    @ObservationIgnored private var sharedCards: [String: CachedSharedCard] = [:]
+    @ObservationIgnored private var sharedCardRevision: Int?
+    @ObservationIgnored private var sharedCardVerification: UUID?
+    @ObservationIgnored private var sharedCardsFallbackCheckedAt: Date?
     @ObservationIgnored private var sharedAccess: [String: String] = [:]
     @ObservationIgnored private var agentRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var threadRoutes: [String: SourceRoute] = [:]
@@ -350,7 +360,7 @@ final class RoomStore {
                 errorMessage = "Your account session expired. Sign in again to continue."
                 return
             }
-            if session == nil { restoreAccountSources(current, restoreLegacySharedCards: true) }
+            if !didRestoreAccountCaches { restoreAccountSources(current, restoreLegacySharedCards: true) }
             session = profile
             contactState = state
             if priorGroupRevision == groupRevision {
@@ -358,7 +368,13 @@ final class RoomStore {
                 let joined = Set(groupSummaries.values.filter { $0.membership == "joined" }.map(\.id))
                 for id in Set(groupDetails.keys).union(groupLoads.keys).subtracting(joined) { discardGroup(id) }
             }
+            if !observeSharedCardRevision(state.revision),
+               let verifiedAt = sharedCardsFallbackCheckedAt, Date().timeIntervalSince(verifiedAt) >= 60 {
+                invalidateSharedCards()
+            }
             rebuild()
+            await verifySharedCards(current, using: service)
+            guard account?.token == current.token, !Task.isCancelled else { return }
             let timeSinceAttempt = receivedAgentLastAttempt.map { Date().timeIntervalSince($0) } ?? .infinity
             if timeSinceAttempt >= 60 || (receivedAgentInvitationError == nil && state.revision != receivedAgentRevision) {
                 await loadReceivedAgents(current, more: false)
@@ -451,7 +467,10 @@ final class RoomStore {
     }
 
     func openAgent(_ agent: RoomAgent) async -> RoomChat? {
-        if let card = sharedCards[agent.id] { return sharedChat(card) }
+        if agent.isShared {
+            guard let cached = sharedCards[agent.id], cached.verified else { return nil }
+            return sharedChat(cached.card)
+        }
         guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else {
             errorMessage = "Pair this workspace from the Agent tab before starting a conversation."
             return nil
@@ -503,14 +522,12 @@ final class RoomStore {
             await loadGroupMessages(chat.id, account: current)
             return
         }
+        if chat.id.hasPrefix("shared/") {
+            await loadSharedMessages(chat.id, account: current)
+            return
+        }
         do {
-            if let card = sharedCards[chat.id] {
-                let result = try await FriendsTransport(http: http, origin: current.origin)
-                    .action(RoomSharedConversation.self, "card-view", token: current.token,
-                            fields: ["token": card.token, "conversationId": card.conversationId])
-                guard account?.token == current.token, sharedCards[chat.id]?.token == card.token else { return }
-                retainSharedMessages(result, card: card)
-            } else if chat.kind == .friend {
+            if chat.kind == .friend {
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
                     .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
                 guard self.account?.token == current.token else { return }
@@ -528,9 +545,7 @@ final class RoomStore {
         } catch {
             guard account?.token == current.token else { return }
             let status = (error as? RoomServerError)?.status
-            if sharedCards[chat.id] != nil, status == 403 || status == 404 {
-                discardSharedCard(chat.id, account: current)
-            } else if status == 401 || status == 403 {
+            if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
         }
@@ -563,6 +578,9 @@ final class RoomStore {
     func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let current = account, targetGroupAgentId == nil || chat.kind == .group else { return false }
+        let shared = sharedCards[chat.id].flatMap { $0.verified ? $0 : nil }
+        guard !chat.id.hasPrefix("shared/") || shared != nil else { return false }
+        let sharedRevision = sharedCardRevision
         let key = "message/" + chat.id
         return await perform(default: false, receiptKey: key) {
             if chat.kind == .group {
@@ -589,12 +607,16 @@ final class RoomStore {
                 return true
             }
             let receipt = try self.receipt(key, material: trimmed)
-            if let card = self.sharedCards[chat.id] {
+            if let shared {
+                let card = shared.card
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
                     .action(RoomSharedConversation.self, "card-send", token: current.token,
                             fields: ["token": card.token, "conversationId": card.conversationId, "clientId": receipt, "text": trimmed])
                 guard self.account?.token == current.token else { return false }
-                self.retainSharedMessages(result, card: card)
+                if self.isCurrentSharedCard(chat.id, version: shared.version, revision: sharedRevision),
+                   result.conversation.id == card.conversationId {
+                    self.retainSharedMessages(result, card: card)
+                }
             } else if chat.kind == .friend {
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
                     .action(SentMessage.self, "send", token: current.token,
@@ -798,6 +820,8 @@ final class RoomStore {
     func openSharedCard(_ preview: RoomSharedPreview) async -> RoomChat? {
         guard preview.canOpenNatively, let current = account,
               let token = Self.serviceLink(preview.url, origin: current.origin, field: "card") else { return nil }
+        let revision = sharedCardRevision
+        let previousVersion = sharedCards.values.first(where: { $0.card.token == token })?.version
         return await perform(default: nil) {
             let service = FriendsTransport(http: self.http, origin: current.origin)
             let result = try await service.action(RoomSharedConversation.self, "card-open",
@@ -805,7 +829,8 @@ final class RoomStore {
             guard self.account?.token == current.token else { return nil }
             let entry = RoomSharedCard(conversationId: result.conversation.id, token: token, name: preview.name,
                                       description: preview.description, ownerName: preview.ownerName)
-            return try self.retainSharedCard(result, card: entry, account: current)
+            return try await self.retainOpenedSharedCard(result, card: entry, account: current,
+                previousVersion: previousVersion, revision: revision)
         }
     }
 
@@ -856,6 +881,8 @@ final class RoomStore {
             receivedAgentRevision = page.revision
             receivedAgentPageCount = pageCount
             receivedAgentInvitationError = nil
+            if observeSharedCardRevision(page.revision) { rebuild() }
+            await verifySharedCards(current, using: service)
         } catch {
             guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
             receivedAgentInvitationError = String(localized: "Couldn’t load Agent invitations.")
@@ -893,6 +920,9 @@ final class RoomStore {
         defer {
             if account?.token == current.token { receivedAgentInvitationActions.remove(id) }
         }
+        let chatId = "shared/" + conversationId
+        let previousVersion = sharedCards[chatId]?.version
+        let revision = sharedCardRevision
         let service = FriendsTransport(http: http, origin: current.origin)
         do {
             guard let token = Self.serviceLink(url, origin: current.origin, field: "card") else { throw Self.receivedAgentChanged() }
@@ -902,11 +932,14 @@ final class RoomStore {
             guard result.conversation.id == conversationId else { throw Self.receivedAgentChanged() }
             let card = RoomSharedCard(conversationId: conversationId, token: token, name: invitation.agent.name,
                 description: invitation.agent.description, ownerName: invitation.owner.name)
-            return try retainSharedCard(result, card: card, account: current)
+            return try await retainOpenedSharedCard(result, card: card, account: current,
+                previousVersion: previousVersion, revision: revision)
         } catch {
             guard account?.token == current.token, !Task.isCancelled else { return nil }
-            if let status = (error as? RoomServerError)?.status, [403, 404].contains(status) {
-                discardSharedCard("shared/" + conversationId, account: current)
+            if Self.sharedCardUnavailable(error), let previousVersion,
+               isCurrentSharedCard(chatId, version: previousVersion, revision: revision) {
+                discardSharedCards([chatId], account: current)
+                rebuild()
             }
             errorMessage = String(localized: "Couldn’t open this shared conversation. Refresh and try again.")
             await loadReceivedAgents(current, more: false)
@@ -978,22 +1011,33 @@ final class RoomStore {
         let stored = RoomKeychain.data([SourceCredentials].self, key: "sources") ?? []
         sourceCredentials = stored.filter { $0.accountCode == current.profile.code && $0.accountOrigin == current.origin }
         receipts = RoomKeychain.data([String: Receipt].self, key: "receipts") ?? [:]
+        let savedCards: [String: RoomSharedCard]
+        var needsMigration = false
         if let cached = RoomKeychain.data(SavedSharedCards.self, key: "shared-cards"),
            cached.origin == current.origin, cached.accountCode == current.profile.code {
-            sharedCards = cached.cards
+            savedCards = cached.cards
         } else if restoreLegacySharedCards,
                   let legacy = RoomKeychain.data([String: RoomSharedCard].self, key: "shared-cards") {
-            sharedCards = legacy
-            try? saveSharedCards(legacy, account: current)
+            savedCards = legacy
+            needsMigration = true
         } else {
-            sharedCards = [:]
+            savedCards = [:]
             RoomKeychain.remove("shared-cards")
         }
+        sharedCards = savedCards.filter { id, card in
+            id == "shared/" + card.conversationId
+                && UUID(uuidString: card.conversationId)?.uuidString.lowercased() == card.conversationId
+        }.mapValues { CachedSharedCard(card: $0, verified: false) }
+        if savedCards.count != sharedCards.count || needsMigration {
+            try? saveSharedCards(sharedCards, account: current)
+        }
         friendRead = RoomKeychain.data([String: String].self, key: "friend-read") ?? [:]
+        didRestoreAccountCaches = true
     }
 
     private func clearAccount() {
         account = nil
+        didRestoreAccountCaches = false
         session = nil
         errorMessage = nil
         challenge = nil
@@ -1002,6 +1046,9 @@ final class RoomStore {
         incomingInvite = nil
         incomingSharedCard = nil
         sharedCards = [:]
+        sharedCardRevision = nil
+        sharedCardVerification = nil
+        sharedCardsFallbackCheckedAt = nil
         sharedAccess = [:]
         receivedAgentInvitations = []
         receivedAgentInvitationCursor = nil
@@ -1091,25 +1138,155 @@ final class RoomStore {
                         kind: .agent, time: last?.time, unreadCount: 0)
     }
 
-    private func saveSharedCards(_ cards: [String: RoomSharedCard], account: AccountCredentials) throws {
-        try RoomKeychain.save(SavedSharedCards(origin: account.origin, accountCode: account.profile.code, cards: cards),
+    private func saveSharedCards(_ cards: [String: CachedSharedCard], account: AccountCredentials) throws {
+        try RoomKeychain.save(SavedSharedCards(origin: account.origin, accountCode: account.profile.code, cards: cards.mapValues(\.card)),
                               key: "shared-cards")
     }
 
-    private func retainSharedCard(_ result: RoomSharedConversation, card: RoomSharedCard, account: AccountCredentials) throws -> RoomChat {
+    private func retainOpenedSharedCard(
+        _ result: RoomSharedConversation, card: RoomSharedCard, account current: AccountCredentials,
+        previousVersion: UUID?, revision: Int?
+    ) async throws -> RoomChat? {
+        let id = "shared/" + card.conversationId
+        let latestRevision = sharedCardRevision
+        let latestVersion = sharedCards[id]?.version
+        let opened: RoomSharedConversation
+        if latestRevision != revision || latestVersion != previousVersion {
+            opened = try await viewSharedCard(card, account: current)
+        } else {
+            opened = result
+        }
+        guard account?.token == current.token, !Task.isCancelled,
+              latestRevision == sharedCardRevision, latestVersion == sharedCards[id]?.version,
+              opened.conversation.id == card.conversationId else { return nil }
         var next = sharedCards
-        next[sharedChat(card).id] = card
-        try saveSharedCards(next, account: account)
+        next[id] = CachedSharedCard(card: card, verified: true)
+        try saveSharedCards(next, account: current)
+        if sharedCards.isEmpty { sharedCardsFallbackCheckedAt = Date() }
         sharedCards = next
-        retainSharedMessages(result, card: card)
+        retainSharedMessages(opened, card: card)
         return sharedChat(card)
     }
 
-    private func discardSharedCard(_ id: String, account: AccountCredentials) {
-        guard sharedCards.removeValue(forKey: id) != nil else { return }
+    private func discardSharedCards(_ ids: [String], account: AccountCredentials) {
+        guard !ids.isEmpty else { return }
+        for id in ids {
+            sharedCards.removeValue(forKey: id)
+            sharedAccess.removeValue(forKey: id)
+            messages.removeValue(forKey: id)
+        }
         try? saveSharedCards(sharedCards, account: account)
-        sharedAccess.removeValue(forKey: id)
-        messages.removeValue(forKey: id)
+    }
+
+    private static func sharedCardUnavailable(_ error: Error) -> Bool {
+        guard let status = (error as? RoomServerError)?.status else { return false }
+        return status == 403 || status == 404
+    }
+
+    private func isCurrentSharedCard(_ id: String, version: UUID, revision: Int?) -> Bool {
+        sharedCardRevision == revision && sharedCards[id]?.version == version && sharedCards[id]?.verified == true
+    }
+
+    private func loadSharedMessages(_ id: String, account current: AccountCredentials) async {
+        guard let cached = sharedCards[id], cached.verified else { return }
+        let revision = sharedCardRevision
+        let card = cached.card
+        do {
+            let result = try await viewSharedCard(card, account: current)
+            guard account?.token == current.token, !Task.isCancelled,
+                  isCurrentSharedCard(id, version: cached.version, revision: revision),
+                  result.conversation.id == card.conversationId else { return }
+            retainSharedMessages(result, card: card)
+        } catch {
+            guard account?.token == current.token, !Task.isCancelled,
+                  isCurrentSharedCard(id, version: cached.version, revision: revision), Self.sharedCardUnavailable(error) else { return }
+            discardSharedCards([id], account: current)
+            rebuild()
+        }
+    }
+
+    private func viewSharedCard(_ card: RoomSharedCard, account current: AccountCredentials) async throws -> RoomSharedConversation {
+        try await FriendsTransport(http: http, origin: current.origin)
+            .action(RoomSharedConversation.self, "card-view", token: current.token,
+                    fields: ["token": card.token, "conversationId": card.conversationId])
+    }
+
+    private func observeSharedCardRevision(_ revision: Int?) -> Bool {
+        guard let revision, sharedCardRevision.map({ $0 < revision }) ?? true else { return false }
+        sharedCardRevision = revision
+        invalidateSharedCards()
+        return true
+    }
+
+    private func invalidateSharedCards() {
+        for id in sharedCards.keys { sharedCards[id]?.verified = false }
+    }
+
+    private func verifySharedCards(_ current: AccountCredentials, using service: FriendsTransport) async {
+        guard account?.token == current.token, sharedCardVerification == nil,
+              sharedCards.values.contains(where: { !$0.verified }) else { return }
+        let cards = sharedCards.sorted { $0.key < $1.key }
+        let observedRevision = sharedCardRevision
+        let request = UUID()
+        sharedCardVerification = request
+        defer { if sharedCardVerification == request { sharedCardVerification = nil } }
+
+        var snapshotRevision: Int?
+        var legacy = false
+        var valid = Set<String>()
+        do {
+            for start in stride(from: 0, to: cards.count, by: 80) {
+                let chunk = cards[start..<min(start + 80, cards.count)]
+                let ids = chunk.map { $0.value.card.conversationId }
+                guard account?.token == current.token, !Task.isCancelled else { return }
+                if !legacy {
+                    let page: RoomReceivedAgentPage?
+                    do {
+                        page = try await service.receivedAgents(current, verifyConversationIds: ids)
+                    } catch let error as RoomServerError where [400, 404].contains(error.status) {
+                        page = nil
+                    }
+                    if let page, let confirmed = page.validConversationIds {
+                        guard account?.token == current.token, !Task.isCancelled else { return }
+                        if observeSharedCardRevision(page.revision) { rebuild() }
+                        guard (snapshotRevision == nil || snapshotRevision == page.revision),
+                              sharedCardRevision == page.revision, Set(confirmed).isSubset(of: Set(ids)) else { return }
+                        snapshotRevision = page.revision
+                        valid.formUnion(confirmed)
+                        continue
+                    }
+                    guard snapshotRevision == nil else { return }
+                    legacy = true
+                }
+                // Older servers can still authorize the individual private link.
+                for (_, cached) in chunk {
+                    guard account?.token == current.token, !Task.isCancelled else { return }
+                    do {
+                        let result = try await viewSharedCard(cached.card, account: current)
+                        guard result.conversation.id == cached.card.conversationId else { return }
+                        valid.insert(result.conversation.id)
+                    } catch where Self.sharedCardUnavailable(error) {}
+                }
+            }
+        } catch {
+            return
+        }
+        guard account?.token == current.token, !Task.isCancelled else { return }
+        guard sharedCardRevision == (snapshotRevision ?? observedRevision) else { return }
+        sharedCardsFallbackCheckedAt = legacy ? Date() : nil
+
+        var unauthorized: [String] = []
+        // A direct open may have authorized a newer version while this request was in flight.
+        for (id, cached) in cards where sharedCards[id]?.version == cached.version {
+            if valid.contains(cached.card.conversationId) {
+                if sharedCards[id]?.verified == false {
+                    sharedCards[id] = CachedSharedCard(card: cached.card, verified: true)
+                }
+            } else {
+                unauthorized.append(id)
+            }
+        }
+        discardSharedCards(unauthorized, account: current)
         rebuild()
     }
 
@@ -1242,7 +1419,8 @@ final class RoomStore {
                       source: published.name, status: "pairing required")
             }
         }
-        for (id, card) in sharedCards {
+        for (id, cached) in sharedCards where cached.verified {
+            let card = cached.card
             agents.append(.init(id: id, name: card.name, summary: card.description,
                                 source: card.ownerName ?? "Shared with you", status: sharedAccess[id] ?? "shared", isShared: true))
             rows.append(sharedChat(card))

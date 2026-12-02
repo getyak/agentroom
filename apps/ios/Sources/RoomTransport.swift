@@ -171,11 +171,14 @@ struct FriendsTransport: Sendable {
                                    numberFields: numbers, listFields: lists, objectFields: objects, includeOrigin: true)
     }
 
-    func receivedAgents(_ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil) async throws -> RoomReceivedAgentPage {
+    func receivedAgents(
+        _ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil, verifyConversationIds: [String]? = nil
+    ) async throws -> RoomReceivedAgentPage {
         var objects: [String: [String: any Sendable]] = [:]
         if let before { objects["before"] = ["createdAt": before.createdAt, "id": before.id] }
+        let lists = verifyConversationIds.map { ["verifyConversationIds": $0] } ?? [:]
         return try await action(RoomReceivedAgentPage.self, "card-received", token: account.token,
-                                fields: ["actorCode": account.profile.code], objects: objects)
+                                fields: ["actorCode": account.profile.code], lists: lists, objects: objects)
     }
 }
 
