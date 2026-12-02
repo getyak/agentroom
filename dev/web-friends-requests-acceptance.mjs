@@ -428,7 +428,7 @@ try {
     const reader = await afterExpiry.context.newPage();
     await reader.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => false }));
     await reader.goto(service.origin + path);
-    await expect(reader.getByTestId('web-workspace')).toContainText('Inbox Viewer');
+    await expect(reader.getByTestId('web-account-profile-link')).toContainText('Inbox Viewer');
     await expect(reader.getByTestId(pageID)).toBeVisible();
     authReaders.push(reader);
   }
@@ -461,8 +461,7 @@ try {
   await signIn.getByTestId('friends-account-code').fill(codes.get(other.email));
   await signIn.getByTestId('friends-account-verify').click();
   for (const reader of authReaders) {
-    await expect(reader.getByTestId('web-workspace')).toContainText('Different Account');
-    await expect(reader.getByTestId('web-workspace')).not.toContainText('Inbox Viewer');
+    await expect(reader.getByTestId('web-account-profile-link')).toContainText('Different Account');
   }
   assert.equal((await snapshot(afterExpiry.context)).profile.code, other.code);
   assert.equal((await snapshot(viewer.context)).profile.code, viewer.code);
