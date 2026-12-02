@@ -145,6 +145,7 @@ export class FriendsDining {
 
   state(plan) {
     if (open(plan) && plan.expires_at <= this.directory.clock()) return 'expired';
+    if (open(plan) && !this.area(plan.public_area, plan.currency)) return 'failed';
     if (plan.state === 'searching' && !this.groups.activeJob(plan.job_id)) return 'failed';
     return plan.state;
   }

@@ -167,3 +167,16 @@ test('catalog expiry before ranking publishes a lookup failure and clears the pr
   assert.doesNotMatch(JSON.stringify(group), /Shared Table/);
   assert.deepEqual(f.query('SELECT payload FROM friend_dining_inputs'), []);
 });
+
+test('an expired catalog closes intake and discards already submitted conditions on restart', async t => {
+  const f = await fixture(t, 5_000);
+  const { id: planId } = await f.begin();
+  assert.equal((await submit(f, f.a, planId, conditions[0])).status, 200);
+  f.advance(5_001);
+  assert.equal((await f.view(f.b)).dining.state, 'failed');
+  assert.equal((await submit(f, f.b, planId, conditions[1])).status, 409);
+  await f.restart();
+  assert.equal((await f.view(f.a)).dining.state, 'failed');
+  assert.deepEqual(f.query('SELECT payload FROM friend_dining_inputs'), []);
+  assert.deepEqual((await f.a.send('group-work', {})).jobs, []);
+});
