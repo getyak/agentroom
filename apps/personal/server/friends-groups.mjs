@@ -96,6 +96,21 @@ export class FriendGroups {
 
   summary(group, membership) { return { id: group.id, title: group.title, owner: group.owner, membership }; }
 
+  unreadIds(code) {
+    return this.db.prepare(`
+      SELECT member.group_id FROM friend_group_members member
+      LEFT JOIN friend_read_positions cursor ON cursor.reader=member.code AND cursor.scope='group' AND cursor.conversation=member.group_id
+      LEFT JOIN friend_group_messages seen ON seen.id=cursor.message_id AND seen.group_id=member.group_id
+        AND seen.seq>member.joined_after AND (seen.source_seq IS NULL OR seen.source_seq>member.joined_after)
+      WHERE member.code=? AND member.state='joined' AND EXISTS (
+        SELECT 1 FROM friend_group_messages incoming WHERE incoming.group_id=member.group_id
+          AND incoming.seq>max(member.joined_after,coalesce(seen.seq,0))
+          AND (incoming.source_seq IS NULL OR incoming.source_seq>member.joined_after)
+          AND (incoming.sender<>member.code OR incoming.agent_id IS NOT NULL)
+      ) ORDER BY member.group_id
+    `).all(code).map(row => row.group_id);
+  }
+
   member(code, groupId) {
     id(groupId, friendGroupID);
     return this.db.prepare(`

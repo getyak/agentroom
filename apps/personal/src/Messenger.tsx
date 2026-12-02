@@ -797,14 +797,6 @@ function Messenger() {
   useEffect(() => {
     if (friendDraft && !showFriendDraft) closeFriendDraft();
   }, [closeFriendDraft, friendDraft, showFriendDraft]);
-  const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats"
-    ? (friendsState.socialContacts ?? []).flatMap(({ person, canMessage, lastMessageAt }) => canMessage && lastMessageAt ? [{
-      id: JSON.stringify(["friends-social", friendsActorCode, person.code]), testId: `friends-social-chat-${person.code}`,
-      title: person.name, searchTerms: person.code, kind: "human", updatedAt: lastMessageAt,
-      fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === person.code,
-      onOpen: () => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
-    }] : [])
-    : [];
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
   const officialFriends = new Map<string, { code: string; name: string }>();
   for (const item of friendsState?.relationships || []) {
@@ -813,6 +805,17 @@ function Messenger() {
   for (const item of friendsState?.socialContacts || []) {
     if (item.canMessage) officialFriends.set(item.person.code, item.person);
   }
+  const directInbox = friendsState?.friendInbox?.direct ?? (friendsState?.socialContacts ?? []).flatMap(contact =>
+    contact.canMessage && contact.lastMessageAt ? [{ code: contact.person.code, lastMessageAt: contact.lastMessageAt, unread: false }] : []);
+  const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats" ? directInbox.flatMap(({ code, lastMessageAt, unread }) => {
+    const person = officialFriends.get(code);
+    if (!person) return [];
+    return [{ id: JSON.stringify(["friends-social", friendsActorCode, code]), testId: `friends-social-chat-${code}`,
+      title: person.name, searchTerms: code, kind: "human", updatedAt: lastMessageAt, unread,
+      fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === code,
+      onOpen: () => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
+    }];
+  }) : [];
   const friendPreferences = new Map(friendsState?.contactPreferences?.map(value => [value.code, value]));
   const friendLabelsSet = friendsState?.contactLabelsSet ? new Set(friendsState.contactLabelsSet) : undefined;
   const matchedFriends = (search || hasLabelFilter) && filter !== "agent" && friendsActorCode && friendsState?.auth?.signedIn
@@ -948,7 +951,10 @@ function Messenger() {
     <span className="workspace-mode-indicator" data-testid="workspace-mode" data-test-mode={desktop?.testMode || false} hidden={!desktop?.testMode} role="status">测试模式 · 独立资料</span>
     <a className="skip-link" data-testid="im-skip" href="#im-main">跳到聊天内容</a>
 
-    <NavigationRail ownerContact={ownerContact} screen={screen} owner={data?.workspace?.displayName || ownerContact?.name || "我"} pending={pendingCount} unread={(data?.threads || []).reduce((sum, item) => sum + (item.unreadCount || 0), 0)} onScreen={switchScreen} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
+    <NavigationRail ownerContact={ownerContact} screen={screen} owner={data?.workspace?.displayName || ownerContact?.name || "我"} pending={pendingCount}
+      unread={(data?.threads || []).reduce((sum, item) => sum + (item.unreadCount || 0), 0)}
+      friendsUnread={directInbox.some(item => item.unread)}
+      onScreen={switchScreen} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
       if (draftWarning) return false;
       if (!currentId.current || write(`draft.${currentId.current}`, draftRef.current)) return true;
       setDraftWarning(true);
