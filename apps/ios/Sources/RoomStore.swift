@@ -998,7 +998,7 @@ final class RoomStore {
         let service = FriendsTransport(http: http, origin: current.origin)
         var flags = ["favorite": preference.favorite, "hidden": preference.hidden]
         if contactState?.contactLabelOverrides == true {
-            flags["labelsSet"] = preference.labelsSet == true
+            flags["labelsSet"] = preference.labelsSet ?? (!preference.labels.isEmpty)
         }
         do {
             let result = try await service.action(ContactPreferenceReply.self, "contact-preferences-set", token: current.token,

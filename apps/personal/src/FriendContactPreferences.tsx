@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Plus, Star, X } from "lucide-react";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
+import type { FriendsState } from "./Friends";
 import { useFriendsAccount } from "./FriendsAccount";
 import { contactLabelNameKey, friendLabelTarget, useContactLabels } from "./ContactLabels";
 import { desktopBridge } from "./native";
@@ -22,52 +23,58 @@ export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode:
   const { state, getSnapshot, setState, refresh } = useFriendsAccount();
   const localLabels = useContactLabels();
   if (state?.profile?.code !== actorCode || !state.auth?.signedIn || !state.contactPreferences) return null;
+  const { origin } = state;
   const preference = state.contactPreferences.find(item => item.code === code);
-  const target = friendLabelTarget(state.origin, actorCode, code);
+  const target = friendLabelTarget(origin, actorCode, code);
   const assigned = target && localLabels?.snapshot.assignments[target];
   const legacyLabels = localLabels?.snapshot.labels.filter(label => assigned && assigned.includes(label.id)).map(label => label.name) ?? [];
-  const isCurrent = () => {
-    const { state } = getSnapshot();
-    return state?.auth?.signedIn === true && state.profile?.code === actorCode;
+  const isCurrent = (snapshot: FriendsState | null) => {
+    return snapshot?.auth?.signedIn === true && snapshot.profile?.code === actorCode && snapshot.origin === origin;
   };
-  async function save(value: FriendContactPreference) {
-    if (!isCurrent()) throw new Error("登录状态已改变，请刷新后重试");
+  async function save(value: FriendContactPreference, labelsEdited: boolean) {
+    const { state: current } = getSnapshot();
+    if (!current || !isCurrent(current)) throw new Error("登录状态已改变，请刷新后重试");
+    const { labels, labelsSet: _labelsSet, ...contact } = value;
+    const labelFields = current.contactLabelOverrides
+      ? { labels: labelsEdited ? labels : [], labelsSet: labelsEdited }
+      : { labels: labelsEdited ? labels : preference?.labels ?? [] };
     try {
-      const { labelsSet, ...contact } = value;
       const { contactPreference } = await friendAction<{ contactPreference: FriendContactPreference }>("contact-preferences-set", {
-        ...contact, actorCode, ...(state.contactLabelOverrides && { labelsSet: labelsSet === true }),
+        ...contact, ...labelFields, actorCode,
         ...(desktopBridge() && { expectedProfileCode: actorCode }),
       });
       setState(current => {
-        if (current?.auth?.signedIn !== true || current.profile?.code !== actorCode) return current;
+        if (!current || !isCurrent(current)) return current;
         const preferences = current.contactPreferences ?? [];
         const existing = preferences.find(item => item.code === code);
         if (existing && existing.version > contactPreference.version) return current;
         return { ...current, contactPreferences: [...preferences.filter(item => item.code !== code), contactPreference] };
       });
     } finally {
-      if (isCurrent()) void refresh({ fresh: true });
+      if (isCurrent(getSnapshot().state)) void refresh({ fresh: true });
     }
   }
-  return <FriendContactPreferences key={`${actorCode}:${code}`} code={code} value={preference} legacyLabels={legacyLabels} onSave={save} />;
+  return <FriendContactPreferences key={JSON.stringify([origin, actorCode, code])} code={code}
+    value={preference} legacyLabels={legacyLabels} onSave={save} />;
 }
 
 function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
   code: string;
   value?: FriendContactPreference;
   legacyLabels: string[];
-  onSave: (value: FriendContactPreference) => Promise<void>;
+  onSave: (value: FriendContactPreference, labelsEdited: boolean) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<FriendContactPreference>();
+  const [labelsEdited, setLabelsEdited] = useState(false);
   const [newLabel, setNewLabel] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   function edit() {
     const initial = value ?? { code, version: 0, alias: "", note: "", labels: [], labelsSet: false, favorite: false, hidden: false };
-    setDraft(!initial.labelsSet && legacyLabels.length
-      ? { ...initial, labels: legacyLabels.slice(0, 12), labelsSet: true }
-      : initial);
+    const labelsSet = initial.labelsSet ?? (initial.labels.length > 0);
+    setDraft({ ...initial, labels: labelsSet ? initial.labels : legacyLabels.slice(0, 12) });
+    setLabelsEdited(false);
     setNewLabel("");
     setError("");
   }
@@ -76,7 +83,8 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
     const name = newLabel.normalize("NFKC").trim();
     if (!draft || !name || [...name].length > 24 || draft.labels.length >= 12 ||
         draft.labels.some(label => contactLabelNameKey(label) === contactLabelNameKey(name))) return;
-    setDraft({ ...draft, labels: [...draft.labels, name], labelsSet: true });
+    setDraft({ ...draft, labels: [...draft.labels, name] });
+    setLabelsEdited(true);
     setNewLabel("");
   }
 
@@ -86,7 +94,7 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
     setSaving(true);
     setError("");
     try {
-      await onSave(draft);
+      await onSave(draft, labelsEdited);
       setDraft(undefined);
     } catch (error) {
       setError(error instanceof RequestError && error.code === "friend_state_changed"
@@ -110,7 +118,10 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
           onChange={event => setDraft({ ...draft, note: event.target.value })} data-testid="friend-contact-note" /></label>
         <div className="friends-actions" aria-label="标签">
           {draft.labels.map(label => <button type="button" className="friends-text" key={label}
-            onClick={() => setDraft({ ...draft, labels: draft.labels.filter(value => value !== label), labelsSet: true })}
+            onClick={() => {
+              setDraft({ ...draft, labels: draft.labels.filter(value => value !== label) });
+              setLabelsEdited(true);
+            }}
             data-testid={`friend-contact-label-remove-${contactLabelNameKey(label)}`}
             aria-label={`移除标签 ${label}`}><X size={13} aria-hidden="true" />{label}</button>)}
         </div>

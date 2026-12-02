@@ -817,7 +817,8 @@ function Messenger() {
     ? [...officialFriends.values()].flatMap(friend => {
         const preferences = friendPreferences.get(friend.code);
         if (preferences?.hidden) return [];
-        const target = preferences?.labelsSet ? undefined : friendLabelTarget(friendsState.origin, friendsActorCode, friend.code);
+        const labelsSet = preferences?.labelsSet ?? Boolean(preferences?.labels.length);
+        const target = labelsSet ? undefined : friendLabelTarget(friendsState.origin, friendsActorCode, friend.code);
         const name = preferences?.alias || friend.name;
         return withinLabels(target, preferences?.labels) &&
           matches(`${name} ${friend.name} ${friend.code} ${targetLabels(target)} ${preferences?.labels.join(" ") ?? ""}`)

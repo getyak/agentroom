@@ -329,9 +329,9 @@ class FriendDirectory {
         !Array.isArray(input.labels) || input.labels.length > 12) throw invalid();
     const alias = preferenceText(input.alias, 64);
     const note = preferenceText(input.note, 500);
-    const labels = input.labels.map(readContactLabelName);
-    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length || labels.length && input.labelsSet === false) throw invalid();
-    const encodedLabels = JSON.stringify(labels);
+    const requestedLabels = input.labels.map(readContactLabelName);
+    if (new Set(requestedLabels.map(label => label.toLowerCase())).size !== requestedLabels.length ||
+        input.labelsSet === false && requestedLabels.length) throw invalid();
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? AND peer=?').get(owner, peer);
       if (!existing) {
@@ -340,6 +340,8 @@ class FriendDirectory {
             !this.agentCards?.hasEmailInvitationFrom(owner, peer)) throw missing();
       }
       const version = existing?.version ?? 0;
+      const labels = input.labelsSet === false && existing ? JSON.parse(existing.labels) : requestedLabels;
+      const encodedLabels = JSON.stringify(labels);
       const labelsSet = input.labelsSet === true || labels.length > 0 || Boolean(existing?.labels_set);
       const unchanged = existing ? existing.alias === alias && existing.note === note && existing.labels === encodedLabels &&
         Boolean(existing.labels_set) === labelsSet && Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
