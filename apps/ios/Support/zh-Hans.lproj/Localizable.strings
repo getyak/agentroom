@@ -4,6 +4,12 @@
 "Friends" = "好友";
 "Contacts" = "联系人";
 "Contact" = "联系人";
+"Contact details" = "联系人详情";
+"Contact unavailable" = "联系人不可用";
+"Friend" = "好友";
+"Friends code" = "好友代码";
+"Mutual follows" = "互相关注";
+"Agent invitations only" = "仅有 Agent 邀请";
 "Search contacts or Agents" = "搜索联系人或 Agent";
 "Shared Agents" = "共享的 Agent";
 "Shared Agents from %@" = "%@ 共享的 Agent";
@@ -193,6 +199,9 @@
 "We couldn’t finish browser sign-in. Try again." = "登录验证未完成，请重试。";
 "Email verification isn’t available on this service." = "当前服务暂未开放邮箱验证。";
 "Contact name" = "备注名";
+"Private contact details" = "私人联系人资料";
+"Private alias" = "私人备注名";
+"Private alias: %@" = "私人备注名：%@";
 "Private note" = "私人笔记";
 "New tag" = "新标签";
 "Add tag" = "添加标签";

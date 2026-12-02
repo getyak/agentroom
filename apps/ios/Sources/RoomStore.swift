@@ -1069,9 +1069,31 @@ final class RoomStore {
     }
 
     func openFriend(_ friend: RoomFriend) async -> RoomChat? {
-        guard friends.contains(where: { $0.id == friend.id }) else { return nil }
-        return chats.first(where: { $0.id == friend.id })
-            ?? RoomChat(id: friend.id, title: friend.name, summary: "", kind: .friend, time: nil, unreadCount: 0)
+        guard let current = friends.first(where: { $0.id == friend.id }) else { return nil }
+        return chats.first(where: { $0.kind == .friend && $0.id == current.id })
+            ?? RoomChat(id: current.id, title: current.name, summary: "", kind: .friend, time: nil, unreadCount: 0)
+    }
+
+    func contactProfile(for route: RoomContactRoute) -> RoomContactProfile? {
+        guard accountSessionID == route.sessionID, let current = account, session?.code == current.profile.code else { return nil }
+        let accepted = acceptedFriends.first { $0.id == route.code }
+        return RoomContactProfile(code: route.code, connected: accepted ?? friends.first { $0.id == route.code },
+                                  accepted: accepted != nil,
+                                  invitationOwner: receivedAgentInvitations.first { $0.owner.code == route.code }?.owner,
+                                  origin: current.origin)
+    }
+
+    func openContactMessage(_ route: RoomContactRoute) async -> RoomChat? {
+        guard contactProfile(for: route)?.relationship.canMessage == true,
+              let friend = friends.first(where: { $0.id == route.code }) else { return nil }
+        return await openFriend(friend)
+    }
+
+    func refreshContact(_ route: RoomContactRoute) async {
+        guard !Task.isCancelled, accountSessionID == route.sessionID, let current = account else { return }
+        await refreshFriendsState(current)
+        guard !Task.isCancelled, accountSessionID == route.sessionID else { return }
+        await loadReceivedAgents(current, more: false)
     }
 
     func createGroup(title: String, people: Set<String>) async -> RoomChat? {
@@ -2156,17 +2178,18 @@ final class RoomStore {
         }
     }
 
-    func answerReceivedAgent(_ id: String, decision: RoomReceivedAgentInvitation.Decision) async {
-        guard let current = account, let invitation = receivedAgentInvitations.first(where: { $0.id == id }),
+    func answerReceivedAgent(_ id: String, from route: RoomContactRoute, decision: RoomReceivedAgentInvitation.Decision) async {
+        guard !Task.isCancelled, accountSessionID == route.sessionID, let current = account,
+              let invitation = receivedAgentInvitations.first(where: { $0.id == id && $0.owner.code == route.code }),
               invitation.status == .pending, receivedAgentInvitationActions.insert(id).inserted else { return }
         defer {
-            if account?.token == current.token { receivedAgentInvitationActions.remove(id) }
+            if accountSessionID == route.sessionID { receivedAgentInvitationActions.remove(id) }
         }
         let service = FriendsTransport(http: http, origin: current.origin)
         do {
             let answer = try await service.action(ReceivedAgentReply.self, "card-received-answer", token: current.token,
                 fields: ["actorCode": current.profile.code, "cardId": id, "decision": decision.rawValue])
-            guard account?.token == current.token else { return }
+            guard accountSessionID == route.sessionID else { return }
             guard answer.invitation.id == id, answer.invitation.owner.code == invitation.owner.code,
                   answer.invitation.status != .pending else { throw Self.receivedAgentChanged() }
             receivedAgentMutation += 1
@@ -2174,18 +2197,19 @@ final class RoomStore {
                 receivedAgentInvitations[index] = answer.invitation
             }
         } catch {
-            guard account?.token == current.token, !Task.isCancelled else { return }
+            guard accountSessionID == route.sessionID, !Task.isCancelled else { return }
             errorMessage = String(localized: "Couldn’t update this Agent invitation. Refresh and try again.")
             await loadReceivedAgents(current, more: false)
         }
     }
 
-    func openReceivedAgent(_ id: String) async -> RoomChat? {
-        guard let current = account, let invitation = receivedAgentInvitations.first(where: { $0.id == id }),
+    func openReceivedAgent(_ id: String, from route: RoomContactRoute) async -> RoomChat? {
+        guard !Task.isCancelled, accountSessionID == route.sessionID, let current = account,
+              let invitation = receivedAgentInvitations.first(where: { $0.id == id && $0.owner.code == route.code }),
               let conversationId = invitation.conversationId, let url = invitation.url,
               receivedAgentInvitationActions.insert(id).inserted else { return nil }
         defer {
-            if account?.token == current.token { receivedAgentInvitationActions.remove(id) }
+            if accountSessionID == route.sessionID { receivedAgentInvitationActions.remove(id) }
         }
         let chatId = "shared/" + conversationId
         let previousVersion = sharedCards[chatId]?.version
@@ -2195,14 +2219,17 @@ final class RoomStore {
             guard let token = Self.serviceLink(url, origin: current.origin, field: "card") else { throw Self.receivedAgentChanged() }
             let result = try await service.action(RoomSharedConversation.self, "card-view", token: current.token,
                 fields: ["token": token, "conversationId": conversationId])
-            guard account?.token == current.token, !Task.isCancelled else { return nil }
+            guard !Task.isCancelled, accountSessionID == route.sessionID,
+                  receivedAgentInvitations.contains(where: {
+                      $0.id == id && $0.owner.code == route.code && $0.conversationId == conversationId && $0.url == url
+                  }) else { return nil }
             guard result.conversation.id == conversationId else { throw Self.receivedAgentChanged() }
             let card = RoomSharedCard(conversationId: conversationId, token: token, name: invitation.agent.name,
-                description: invitation.agent.description, ownerName: invitation.owner.name)
+                description: invitation.agent.description, ownerName: contactProfile(for: route)?.person.name ?? invitation.owner.name)
             return try await retainOpenedSharedCard(result, card: card, account: current,
                 previousVersion: previousVersion, revision: revision)
         } catch {
-            guard account?.token == current.token, !Task.isCancelled else { return nil }
+            guard accountSessionID == route.sessionID, !Task.isCancelled else { return nil }
             if Self.sharedCardUnavailable(error), let previousVersion,
                isCurrentSharedCard(chatId, version: previousVersion, revision: revision) {
                 discardSharedCards([chatId], account: current)

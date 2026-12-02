@@ -54,6 +54,36 @@ struct RoomFriend: Identifiable, Hashable, Sendable {
     let summary: String
 }
 
+struct RoomContactRoute: Hashable {
+    let code: String
+    let sessionID: UUID
+}
+
+struct RoomContactProfile {
+    enum Relationship: Equatable {
+        case acceptedFriend, mutualContact, shareOnly
+
+        var canMessage: Bool { self != .shareOnly }
+    }
+
+    let person: RoomAccount
+    let relationship: Relationship
+    let serviceHostname: String?
+
+    init?(code: String, connected: RoomFriend?, accepted: Bool, invitationOwner: RoomAccount?, origin: URL) {
+        if let connected, connected.id == code {
+            person = RoomAccount(name: connected.name, code: connected.id)
+            relationship = accepted ? .acceptedFriend : .mutualContact
+        } else if let invitationOwner, invitationOwner.code == code {
+            person = invitationOwner
+            relationship = .shareOnly
+        } else {
+            return nil
+        }
+        serviceHostname = origin.host(percentEncoded: true)?.lowercased()
+    }
+}
+
 struct RoomContactPreference: Codable, Sendable {
     let code: String
     var version = 0

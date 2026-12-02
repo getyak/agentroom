@@ -6,9 +6,9 @@ struct RoomRootView: View {
 
     @State private var tab: RoomTab = .chats
     @State private var sheet: RoomSheet?
-    @State private var chatPath: [String] = []
+    @State private var chatPath: [RoomWorkspaceDestination] = []
     @State private var approvalPath: [RoomApproval] = []
-    @State private var friendPath: [String] = []
+    @State private var friendPath: [RoomWorkspaceDestination] = []
     @State private var openedChats: [String: RoomChat] = [:]
     @State private var drafts: [String: String] = [:]
     @State private var matrix = RoomMatrixTransport()
@@ -29,7 +29,7 @@ struct RoomRootView: View {
         .task(id: store.matrixOwner) {
             await matrix.restore(owner: store.matrixOwner)
         }
-        .onChange(of: store.session?.code) { _, _ in
+        .onChange(of: store.accountSessionID) { _, _ in
             sheet = nil
             chatPath.removeAll()
             approvalPath.removeAll()
@@ -76,15 +76,8 @@ struct RoomRootView: View {
                     .toolbar {
                         RoomHeaderActions(compose: { sheet = .compose }, scan: { sheet = .scan }, account: { sheet = .account })
                     }
-                    .navigationDestination(for: String.self) { id in
-                        if let chat = chatForDestination(id) {
-                            RoomChatView(store: store, chat: chat,
-                                isActiveChat: tab == .chats && chatPath.last == id,
-                                allowReadObservation: tab == .chats && chatPath.last == id && sheet == nil && store.errorMessage == nil,
-                                draft: draftBinding(for: id))
-                        } else {
-                            ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
-                        }
+                    .navigationDestination(for: RoomWorkspaceDestination.self) { destination in
+                        workspaceDestination(destination, in: .chats, path: $chatPath)
                     }
                 }
             }
@@ -122,8 +115,8 @@ struct RoomRootView: View {
                         .toolbar {
                             RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
                         }
-                        .navigationDestination(for: String.self) { ownerCode in
-                            RoomContactAgentsView(store: store, ownerCode: ownerCode, openChat: showChat)
+                        .navigationDestination(for: RoomWorkspaceDestination.self) { destination in
+                            workspaceDestination(destination, in: .friends, path: $friendPath)
                         }
                 }
             }
@@ -154,9 +147,51 @@ struct RoomRootView: View {
         }
     }
 
+    @ViewBuilder
+    private func workspaceDestination(_ destination: RoomWorkspaceDestination, in owner: RoomTab,
+                                      path: Binding<[RoomWorkspaceDestination]>) -> some View {
+        let isActive = tab == owner && path.wrappedValue.last == destination
+        switch destination {
+        case .chat(let id):
+            if let chat = chatForDestination(id) {
+                let contact = RoomContactRoute(code: id, sessionID: store.accountSessionID)
+                RoomChatView(store: store, chat: chat, isActiveChat: isActive,
+                             allowReadObservation: isActive && sheet == nil && store.errorMessage == nil,
+                             draft: draftBinding(for: id))
+                    .toolbar {
+                        if chat.kind == .friend, store.contactProfile(for: contact)?.relationship.canMessage == true {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Contact details", systemImage: "person.crop.circle") {
+                                    guard tab == owner, path.wrappedValue.last == destination,
+                                          store.contactProfile(for: contact)?.relationship.canMessage == true else { return }
+                                    follow(.contact(contact), in: path)
+                                }
+                                .accessibilityIdentifier("room-chat-contact")
+                            }
+                        }
+                    }
+            } else {
+                ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
+            }
+        case .contact(let route):
+            RoomContactAgentsView(store: store, route: route) { chat in
+                guard tab == owner, path.wrappedValue.last == destination,
+                      store.contactProfile(for: route) != nil else { return }
+                openedChats[chat.id] = chat
+                follow(.chat(chat.id), in: path)
+            }
+        }
+    }
+
+    private func follow(_ destination: RoomWorkspaceDestination, in path: Binding<[RoomWorkspaceDestination]>) {
+        // The contact's Message button (or the DM's Contact details) can return to the adjacent screen.
+        if path.wrappedValue.dropLast().last == destination { path.wrappedValue.removeLast() }
+        else { path.wrappedValue.append(destination) }
+    }
+
     private func showChat(_ chat: RoomChat) {
         openedChats[chat.id] = chat
-        chatPath = [chat.id]
+        chatPath = [.chat(chat.id)]
         sheet = nil
         tab = .chats
     }
@@ -190,6 +225,11 @@ struct RoomRootView: View {
             set: { drafts[id] = $0 }
         )
     }
+}
+
+private enum RoomWorkspaceDestination: Hashable {
+    case chat(String)
+    case contact(RoomContactRoute)
 }
 
 private enum RoomTab: Hashable {
@@ -355,7 +395,7 @@ private struct RoomChatList: View {
 
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
-        return NavigationLink(value: chat.id) {
+        return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
             RoomChatRow(chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .listRowBackground(Color.clear)
@@ -635,12 +675,12 @@ private struct RoomFriendsList: View {
         let id: String
         let name: String
         let friend: RoomFriend?
-        let invitations: [RoomReceivedAgentInvitation]
         let preference: RoomContactPreference?
     }
 
     private var contacts: [Contact] {
-        let friends = Dictionary(uniqueKeysWithValues: store.friends.map { ($0.id, $0) })
+        let friends = Dictionary((store.acceptedFriends + store.friends).map { ($0.id, $0) },
+                                 uniquingKeysWith: { current, _ in current })
         let invitations = Dictionary(grouping: store.receivedAgentInvitations, by: \.owner.code)
         return Set(friends.keys).union(invitations.keys).compactMap { id in
             let friend = friends[id]
@@ -651,7 +691,7 @@ private struct RoomFriendsList: View {
             guard search.isEmpty || name.localizedStandardContains(search) || alias?.localizedStandardContains(search) == true ||
                     id.localizedStandardContains(search) ||
                     shares.contains(where: { $0.agent.name.localizedStandardContains(search) }) else { return nil }
-            return Contact(id: id, name: alias ?? name, friend: friend, invitations: shares, preference: preference)
+            return Contact(id: id, name: name, friend: friend, preference: preference)
         }.sorted { lhs, rhs in
             let leftFavorite = lhs.preference?.favorite == true
             let rightFavorite = rhs.preference?.favorite == true
@@ -737,41 +777,45 @@ private struct RoomFriendsList: View {
             await store.refreshReceivedAgents()
             await store.refresh()
         }
-        .onChange(of: store.session?.code) {
+        .onChange(of: store.accountSessionID) {
             showHidden = false
             selectedLabel = nil
+            search = ""
         }
         .accessibilityIdentifier("room-friend-list")
     }
 
     @ViewBuilder
     private func contactRow(_ contact: Contact) -> some View {
+        let route = RoomContactRoute(code: contact.id, sessionID: store.accountSessionID)
+        let alias = contact.preference.flatMap { $0.alias.isEmpty ? nil : $0.alias }
+        let caption = alias.map { String(localized: "Private alias: \($0)") } ?? contact.id
         if let friend = contact.friend {
             HStack(spacing: 8) {
                 Button {
                     Task {
-                        if let chat = await store.openFriend(friend) { openChat(chat) }
+                        if let chat = await store.openContactMessage(route), store.accountSessionID == route.sessionID {
+                            openChat(chat)
+                        }
                     }
                 } label: {
-                    RoomIdentityRow(name: contact.name, detail: friend.summary, kind: .person)
+                    RoomIdentityRow(name: contact.name, detail: alias == nil ? friend.summary : caption, kind: .person)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("room-friend-\(friend.id)")
-                if !contact.invitations.isEmpty || store.contactPreferences != nil {
-                    NavigationLink(value: contact.id) {
-                        Image(systemName: contact.invitations.isEmpty ? "person.crop.circle" : "sparkles")
-                            .foregroundStyle(RoomTheme.accent)
-                            .frame(width: 44, height: 44)
-                            .background(RoomTheme.avatarSurface, in: .circle)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Contact details for \(contact.name)")
-                    .accessibilityIdentifier("room-agent-owner-\(contact.id)")
+                NavigationLink(value: RoomWorkspaceDestination.contact(route)) {
+                    Image(systemName: "person.crop.circle")
+                        .foregroundStyle(RoomTheme.accent)
+                        .frame(width: 44, height: 44)
+                        .background(RoomTheme.avatarSurface, in: .circle)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Contact details for \(contact.name)")
+                .accessibilityIdentifier("room-agent-owner-\(contact.id)")
             }
         } else {
-            NavigationLink(value: contact.id) {
-                RoomIdentityRow(name: contact.name, detail: contact.id, kind: .person, status: String(localized: "Shared Agents"))
+            NavigationLink(value: RoomWorkspaceDestination.contact(route)) {
+                RoomIdentityRow(name: contact.name, detail: caption, kind: .person, status: String(localized: "Shared Agents"))
             }
             .accessibilityIdentifier("room-agent-owner-\(contact.id)")
         }
