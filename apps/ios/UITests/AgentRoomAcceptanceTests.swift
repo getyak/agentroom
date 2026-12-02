@@ -133,6 +133,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(message("Desktop followed up while the chat was open.", in: app).waitForExistence(timeout: 8))
         back(in: app)
 
+        if fixture.inference != nil {
+            let prepared: Status = try await read("prepare-group-outsider", at: endpoint)
+            XCTAssertTrue(prepared.ok)
+        }
         tap(identified("room-compose", in: app))
         tap(app.buttons["room-group-create"])
         let title = app.textFields["room-group-title"]
@@ -140,6 +144,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         title.tap()
         title.typeText("iPhone acceptance group")
         tap(app.buttons["room-group-member-" + fixture.peerCode])
+        if fixture.inference != nil { tap(app.buttons["room-group-member-" + received.ownerCode]) }
         let createGroup = app.buttons["room-group-create-submit"]
         XCTAssertTrue(createGroup.isEnabled)
         tap(createGroup)
@@ -167,6 +172,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             wait(message("Confirmed on the Desktop Group Agent.", in: app))
         }
         capture("Group chat with Agent reply", in: app)
+        if fixture.inference != nil {
+            let audience: Status = try await read("check-group-audience-change", at: endpoint)
+            XCTAssertTrue(audience.ok)
+        }
         back(in: app)
 
         tap(tab("Agents", in: app))
@@ -239,6 +248,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(approval)
         wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
         capture("Pending Agent access approval", in: app)
+        if fixture.inference != nil {
+            let pending: Status = try await read("check-visitor-pending", at: endpoint)
+            XCTAssertTrue(pending.ok)
+        }
         tap(app.buttons["room-choice-once"])
         let confirm = app.sheets.buttons["room-confirm-choice"].firstMatch
         tap(confirm)
@@ -327,6 +340,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(open)
         wait(message(prompt, in: app))
         if let inference { wait(message(inference.reply, in: app)) }
+        capture("Reopened shared Agent chat", in: app)
         let resumed: SharedChat = try await read("check-received", at: endpoint)
         XCTAssertEqual(resumed.conversationId, first.conversationId)
         XCTAssertTrue(resumed.hasMessage)

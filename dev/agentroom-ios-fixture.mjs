@@ -51,7 +51,11 @@ async function call(origin, path, input, { bearer, cookie, originHeader } = {}) 
     body: JSON.stringify(input),
   });
   const result = await response.json();
-  if (!response.ok) throw new Error('Fixture action ' + input.action + ' failed with HTTP ' + response.status);
+  if (!response.ok) {
+    const error = new Error('Fixture action ' + input.action + ' failed with HTTP ' + response.status);
+    error.code = result.error?.code;
+    throw error;
+  }
   return { ...result, cookie: response.headers.get('set-cookie')?.split(';')[0] };
 }
 async function freePort() {
@@ -319,6 +323,13 @@ control = createServer(async (request, response) => {
         clientId: randomUUID() }, peerAuth);
       return responseJSON(response, { ok: true });
     }
+    if (command === 'prepare-group-outsider' && inference) {
+      const auth = { bearer: cardOwner.sessionToken };
+      const { relationship } = await friend({ action: 'request', code: phone.profile.code, version: 0 }, auth);
+      const accepted = await friend({ action: 'respond', code: cardOwner.profile.code, version: relationship.version,
+        decision: 'accept' }, { bearer: phone.sessionToken });
+      return responseJSON(response, { ok: accepted.relationship?.state === 'accepted' });
+    }
     if (command === 'accept-group') {
       const state = await fetch(friends.origin + '/api/friends', { headers: { Authorization: 'Bearer ' + peer.sessionToken } }).then(res => res.json());
       const room = state.rooms.find(room => room.title === 'iPhone acceptance group' && room.owner === phone.profile.code);
@@ -338,17 +349,40 @@ control = createServer(async (request, response) => {
     if (command === 'read-group') {
       if (!acceptedGroupId) return responseJSON(response, {}, 404);
       const detail = await friend({ action: 'group-view', groupId: acceptedGroupId }, peerAuth);
-      const work = await friend({ action: 'group-work' }, peerAuth);
-      return responseJSON(response, { ok: detail.messages.some(message => message.text === 'iPhone joined the conversation.') &&
-        !work.jobs.some(job => job.groupId === acceptedGroupId) });
+      const message = detail.messages.find(item => item.from === phone.profile.code && item.text === 'iPhone joined the conversation.');
+      return responseJSON(response, { ok: Boolean(message && !message.targetAgentId && !message.jobState) });
     }
     if (command === 'check-group-agent' && inference && acceptedGroupId) {
-      const { messages } = await friend({ action: 'group-view', groupId: acceptedGroupId }, peerAuth);
+      const { messages, agents } = await friend({ action: 'group-view', groupId: acceptedGroupId }, { bearer: phone.sessionToken });
+      const scope = agents.some(agent => agent.id === groupAgentId && agent.owner === peer.profile.code &&
+        agent.access === 'source' && agent.canCall === true);
       const trigger = messages.find(message => message.from === phone.profile.code && message.targetAgentId === groupAgentId &&
         message.text === inference.group.prompt && message.jobState === 'finished');
       const replies = messages.filter(message => message.from === peer.profile.code && message.agentId === groupAgentId &&
         matchesReply(message.text, inference.group));
-      return responseJSON(response, { ok: Boolean(trigger) && replies.length === 1 });
+      return responseJSON(response, { ok: scope && Boolean(trigger) && replies.length === 1 });
+    }
+    if (command === 'check-group-audience-change' && inference && acceptedGroupId) {
+      const outsider = { bearer: cardOwner.sessionToken };
+      const member = { bearer: phone.sessionToken };
+      await friend({ action: 'group-answer', groupId: acceptedGroupId, decision: 'join' }, outsider);
+      const [newDetail, memberDetail] = await Promise.all([outsider, member].map(auth =>
+        friend({ action: 'group-view', groupId: acceptedGroupId }, auth)));
+      const outsiderPrivate = !newDetail.agents.some(agent => agent.id === groupAgentId) &&
+        !newDetail.messages.some(message => message.agentId === groupAgentId);
+      const memberSuspended = memberDetail.agents.some(agent => agent.id === groupAgentId && agent.canCall === false);
+      async function deniesCall(auth) {
+        try {
+          await friend({ action: 'group-send', groupId: acceptedGroupId, targetAgentId: groupAgentId,
+            clientId: randomUUID(), text: 'This Agent should be unavailable for the changed audience.' }, auth);
+          return false;
+        } catch (error) {
+          if (error.code !== 'group_access_denied') throw error;
+          return true;
+        }
+      }
+      const denied = await Promise.all([outsider, member].map(deniesCall));
+      return responseJSON(response, { ok: outsiderPrivate && memberSuspended && denied.every(Boolean) });
     }
     if (command === 'finish-group-agent' && !inference) {
       if (!acceptedGroupId) return responseJSON(response, {}, 404);
@@ -371,6 +405,16 @@ control = createServer(async (request, response) => {
         text: visitorPrompt }, { cookie: opened.cookie, originHeader: true });
       visitorAccess = { token: card.token, conversationId: opened.conversation.id, cookie: opened.cookie };
       return responseJSON(response, { ok: true });
+    }
+    if (command === 'check-visitor-pending' && inference && visitorAccess) {
+      const { cookie, ...view } = visitorAccess;
+      const { access, busy, messages } = await friend({ action: 'card-view', ...view }, { cookie, originHeader: true });
+      const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });
+      try {
+        const { count } = db.prepare('SELECT count(*) AS count FROM agent_card_jobs WHERE conversation_id=?').get(view.conversationId);
+        return responseJSON(response, { ok: access === 'pending' && !busy && count === 0 && messages.length === 1 &&
+          messages[0].role === 'visitor' && messages[0].text === visitorPrompt });
+      } finally { db.close(); }
     }
     if (command === 'read-source') {
       const live = workspace.store.get('thread', thread.id);
