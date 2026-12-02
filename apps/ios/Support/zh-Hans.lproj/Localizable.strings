@@ -39,6 +39,13 @@
 "Encrypted chats" = "加密聊天";
 "No encrypted chats yet" = "暂无加密聊天";
 "Your joined encrypted rooms appear here after syncing." = "同步后，这里会显示已加入的加密会话。";
+"Contact rooms" = "联系人房间";
+"Matrix contact" = "Matrix 联系人";
+"Checking acceptance notice" = "正在核验接受通知";
+"Acceptance notice unavailable" = "暂时无法核验接受通知";
+"Check acceptance notice" = "核验接受通知";
+"The original encrypted notice and its referenced receipt are required." = "核验需要原始加密通知及其引用的回执。";
+"Acceptance notice checked" = "已核验接受通知";
 "Encrypted history" = "加密历史";
 "Recovery key" = "恢复密钥";
 "Restore history" = "恢复历史";

@@ -102,7 +102,7 @@ struct RoomMatrixRoomList: View {
                     .listRowBackground(Color.clear)
                     .listRowSeparator(.hidden)
             }
-            ForEach(rooms) { room in
+            ForEach(rooms.filter { $0.kind == .standard }) { room in
                 NavigationLink {
                     RoomMatrixChatView(matrix: matrix, owner: owner, room: room)
                 } label: {
@@ -111,11 +111,85 @@ struct RoomMatrixRoomList: View {
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("room-matrix-chat-\(room.id)")
             }
+            let contacts = rooms.filter { $0.kind == .contact }
+            if !contacts.isEmpty {
+                Section("Contact rooms") {
+                    ForEach(contacts) { room in
+                        NavigationLink {
+                            RoomMatrixContactView(matrix: matrix, owner: owner, room: room)
+                        } label: {
+                            Label(room.title, systemImage: "person.crop.circle")
+                        }
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("room-matrix-contact-\(room.id)")
+                    }
+                }
+            }
         }
         .roomList()
         .navigationTitle("Encrypted chats")
         .accessibilityIdentifier("room-matrix-room-list")
         .modifier(RoomMatrixErrorAlert(matrix: matrix))
+    }
+}
+
+private struct RoomMatrixContactView: View {
+    let matrix: RoomMatrixTransport
+    let owner: RoomMatrixOwner
+    let room: RoomMatrixRoom
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var check = UUID()
+
+    private var inspection: RoomMatrixContactInspection.State {
+        guard scenePhase == .active, isAvailable,
+              let inspection = matrix.contactInspection, inspection.roomID == room.id else { return .unavailable }
+        return inspection.state
+    }
+
+    private var isAvailable: Bool {
+        matrix.owner == owner && matrix.rooms.contains(where: { $0.id == room.id && $0.kind == .contact })
+    }
+
+    var body: some View {
+        Form {
+            switch inspection {
+            case .checking:
+                ProgressView("Checking acceptance notice")
+                    .accessibilityIdentifier("room-matrix-contact-checking")
+            case .unavailable:
+                Section {
+                    Label("Acceptance notice unavailable", systemImage: "person.crop.circle.badge.questionmark")
+                        .accessibilityIdentifier("room-matrix-contact-unavailable")
+                    if isAvailable {
+                        Button("Check acceptance notice") { check = UUID() }
+                            .accessibilityIdentifier("room-matrix-contact-retry")
+                    }
+                } footer: {
+                    Text("The original encrypted notice and its referenced receipt are required.")
+                }
+            case .checked(let peer):
+                Section("Acceptance notice checked") {
+                    LabeledContent {
+                        Text(verbatim: peer).textSelection(.enabled)
+                    } label: {
+                        Text("Matrix ID")
+                    }
+                    .accessibilityIdentifier("room-matrix-contact-checked")
+                }
+            }
+        }
+        .navigationTitle("Matrix contact")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .task(id: scenePhase == .active ? check : nil) {
+            guard scenePhase == .active else { return }
+            await matrix.inspectContact(roomID: room.id, owner: owner)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { matrix.closeContact(roomID: room.id, owner: owner) }
+        }
+        .onDisappear { matrix.closeContact(roomID: room.id, owner: owner) }
     }
 }
 
