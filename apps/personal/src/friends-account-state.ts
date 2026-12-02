@@ -1,16 +1,16 @@
 import type { FriendsState } from "./Friends";
 
-type Snapshot = { state: FriendsState | null; error: string };
+type Snapshot = { state: FriendsState | null; error: string; refreshCount: number };
 type StateUpdate = FriendsState | null | ((state: FriendsState | null) => FriendsState | null);
 
 export function createFriendsAccountState(load: () => Promise<FriendsState>) {
-  let snapshot: Snapshot = { state: null, error: "" };
+  let snapshot: Snapshot = { state: null, error: "", refreshCount: 0 };
   let version = 0;
   let pending: Promise<FriendsState | null> | undefined;
   const listeners = new Set<() => void>();
 
-  const publish = (state: FriendsState | null, error = "") => {
-    snapshot = { state, error };
+  const publish = (state: FriendsState | null, error = "", refreshCount = snapshot.refreshCount) => {
+    snapshot = { state, error, refreshCount };
     for (const listener of listeners) listener();
   };
   const withOrigin = (state: FriendsState | null) =>
@@ -36,7 +36,7 @@ export function createFriendsAccountState(load: () => Promise<FriendsState>) {
         state => {
           if (current !== version) return null;
           const next = withOrigin(state);
-          publish(next);
+          publish(next, "", snapshot.refreshCount + 1);
           return next;
         },
         error => {

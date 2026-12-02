@@ -1,16 +1,20 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api } from "./api";
 import type { FriendsState } from "./Friends";
+import { startBrowserFriendsWatch } from "./friends-account-live";
 import { createFriendsAccountState } from "./friends-account-state";
 import { desktopBridge } from "./native";
 
 const FriendsAccountContext = createContext<ReturnType<typeof createFriendsAccountState> | null>(null);
 
-export function FriendsAccountProvider({ children, keepFresh = false }: { children: ReactNode; keepFresh?: boolean }) {
+export function FriendsAccountProvider({ children, keepFresh = false, liveBrowser = false }: {
+  children: ReactNode; keepFresh?: boolean; liveBrowser?: boolean;
+}) {
   const [account] = useState(() => createFriendsAccountState(() => api<FriendsState>("/friends")));
 
   useEffect(() => {
     void account.refresh();
+    const stopWatch = liveBrowser ? startBrowserFriendsWatch(account) : undefined;
     const unsubscribe = keepFresh ? desktopBridge()?.onChanged(change => {
       if (change?.friendsAccountChanged) void account.refresh({ fresh: true });
     }) : undefined;
@@ -18,11 +22,12 @@ export function FriendsAccountProvider({ children, keepFresh = false }: { childr
     const timer = keepFresh ? window.setInterval(refresh, 10000) : undefined;
     window.addEventListener("focus", refresh);
     return () => {
+      stopWatch?.();
       unsubscribe?.();
       window.clearInterval(timer);
       window.removeEventListener("focus", refresh);
     };
-  }, [account, keepFresh]);
+  }, [account, keepFresh, liveBrowser]);
 
   return <FriendsAccountContext.Provider value={account}>{children}</FriendsAccountContext.Provider>;
 }
