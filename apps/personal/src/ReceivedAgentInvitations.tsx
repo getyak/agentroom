@@ -9,6 +9,7 @@ import { SyncedFriendContactPreferences } from "./FriendContactPreferences";
 import { contactLabelNameKey } from "./ContactLabels";
 import { answerReceivedAgent, receivedAgents, type ReceivedAgentInvitation, type ReceivedAgentPage, type ReceivedAgentStatus } from "./received-agent-api";
 import { nextReceivedAgentExpiry, receivedAgentAccess } from "./received-agent-access";
+import { receivedAgentResumeHref } from "./received-agent-resume";
 import "./received-agent-invitations.css";
 
 type Props = {
@@ -19,6 +20,7 @@ type Props = {
   reloadVersion?: number;
   onSessionChanged?: () => void;
   onOpen?: (url: string, invitation: ReceivedAgentInvitation) => void | Promise<void>;
+  receivedAgentResume?: true;
 };
 const statusLabel: Record<ReceivedAgentStatus, string> = {
   pending: "待接受", accepted: "访客聊天已开放", declined: "已拒绝",
@@ -30,7 +32,7 @@ export function ReceivedAgentInvitations(props: Props) {
   return <AccountInvitations key={JSON.stringify([props.actorCode, props.owner?.code, props.scope])} {...props} />;
 }
 
-function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadVersion, onSessionChanged }: Props) {
+function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadVersion, onSessionChanged, receivedAgentResume }: Props) {
   const { state } = useFriendsAccount();
   const [page, setPage] = useState<ReceivedAgentPage>();
   const [error, setError] = useState("");
@@ -219,7 +221,8 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
       {group.invitations.map(invitation => {
         const { id, agent, url } = invitation;
         const { status, action, expiresAt, shareExpired, waitsForFirstApproval } = receivedAgentAccess(invitation, accessTime);
-        const sameOriginLink = action && url && !onOpen && readFriendShareUrl(url, location.origin)?.kind === "card" ? url : undefined;
+        const sameOriginLink = action && url && !onOpen && readFriendShareUrl(url, location.origin)?.kind === "card"
+          ? receivedAgentResumeHref(invitation.conversationId, action, url, receivedAgentResume) : undefined;
         const actionLabel = action === "chat" ? "打开对话" : "查看访问权限";
         const actionTestId = action === "chat" ? "received-agent-open" : "received-agent-access";
         return <div className="friends-row received-agent-row" key={id}
