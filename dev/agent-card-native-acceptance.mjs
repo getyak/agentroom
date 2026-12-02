@@ -132,9 +132,10 @@ try {
   await preferences.getByTestId('friend-contact-alias').fill('Original Mac contact');
   await preferences.getByTestId('friend-contact-preferences-save').click();
   await expect(preferences.getByTestId('friend-contact-preferences-summary')).toContainText('Original Mac contact');
-  const aliasOnly = (await request({ path: '/api/friends', method: 'GET' })).body.contactPreferences
-    .find(item => item.code === owner.profile.code);
-  assert.equal(aliasOnly.labelsSet, false);
+  const classifiedAccount = (await request({ path: '/api/friends', method: 'GET' })).body;
+  const aliasOnly = classifiedAccount.contactPreferences.find(item => item.code === owner.profile.code);
+  assert.equal(Object.hasOwn(aliasOnly, 'labelsSet'), false);
+  assert.equal(classifiedAccount.contactLabelsSet.includes(owner.profile.code), false);
   assert.deepEqual(aliasOnly.labels, []);
   await preferences.getByTestId('friend-contact-preferences-edit').click();
   await oldTag.click();
