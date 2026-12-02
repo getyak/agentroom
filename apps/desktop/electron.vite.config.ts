@@ -15,7 +15,7 @@ const buildInfo = (() => {
 const sourceRevision = buildInfo.revision;
 const federatedRuntimeFiles = ["agent-call-permissions.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
 
-const friendsRuntimeFiles = ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-groups.mjs", "friends-dining.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"];
+const friendsRuntimeFiles = ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-groups.mjs", "friends-dining.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-approval.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"];
 
 // Main and preload are emitted as CommonJS (the package is not "type": "module"),
 // which the sandboxed preload requires. The renderer is bundled locally and
