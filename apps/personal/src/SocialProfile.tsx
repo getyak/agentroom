@@ -57,8 +57,8 @@ export function ProfileActions({ profile, busy, onFollow, onMessage }: {
   </div>;
 }
 
-export function SocialProfileCard({ profile, origin, actions, labels, preview = false }: {
-  profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode; preview?: boolean;
+export function SocialProfileCard({ profile, origin, actions, labels, identity, preview = false }: {
+  profile: SocialProfile; origin: string; actions?: ReactNode; labels?: ReactNode; identity?: ReactNode; preview?: boolean;
 }) {
   const { person, counts, bio, presence, agents } = profile;
   const badge = contactPresenceBadge(presence === "busy" ? "online" : presence);
@@ -79,6 +79,7 @@ export function SocialProfileCard({ profile, origin, actions, labels, preview = 
       <span className="social-person-avatar" aria-hidden="true">{initials}</span>
       <div className="social-person-copy">
         <h2>{person.name}</h2>
+        {identity}
         {bio && <p>{bio}</p>}
         {badge && profile !== expiredProfile && <small className="social-presence" data-presence={badge.state} data-testid="friends-profile-presence">
           {badge.label}

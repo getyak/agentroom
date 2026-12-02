@@ -673,6 +673,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
+Mac 和 Web 的 Friends 私聊通过 `friends-chat-contact` 打开当前联系人的同一张名片。`friends-peer-identity` 显示好友码、已知的服务主机名和当前关系。通过 `friends-peer-profile-back` 返回原私聊时保留草稿及键盘焦点。名片打开期间，私聊正文不可见，收到的消息保留未读。
+
 已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。启用的名称通过现有加密好友通道显示给已互加且身份已核验的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片消息独立于可调用 Agent 目录，关闭开关会同步新的名称列表。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏，避免保留已无法从该设备撤回的展示。
 
 ## 我与 Agent 管理
