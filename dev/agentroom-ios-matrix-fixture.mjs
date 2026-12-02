@@ -118,8 +118,11 @@ async function stopHomeserver(child) {
   } finally { clearTimeout(deadline); }
 }
 
-export async function openMatrixFixture(directory, python, allocatePort, { prepareBackup = false, federated = false, historyBurst = false } = {}) {
+export async function openMatrixFixture(directory, python, allocatePort, {
+  prepareBackup = false, prepareVerification = false, federated = false, historyBurst = false,
+} = {}) {
   const { ClientEvent, EventType, MsgType, createClient } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk')));
+  const { VerificationPhase } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk/lib/crypto-api/index.js')));
   const processes = [];
   const clients = [];
   let closing;
@@ -155,7 +158,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     await startHomeserver(phoneHome, federated ? peerHome : null, python, processes, ipBlocklist, historyBurst);
     if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, historyBurst);
     const { homeserver } = phoneHome;
-    async function register(baseUrl, username, cryptoCallbacks) {
+    async function register(baseUrl, username, cryptoCallbacks, verificationMethods) {
       const auth = createClient({ baseUrl, logger });
       const password = randomBytes(24).toString('base64url');
       const input = { username, password, initial_device_display_name: 'Isolated Matrix fixture' };
@@ -166,7 +169,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         account = await auth.registerRequest({ ...input, auth: { type: 'm.login.dummy', session: error.data.session } });
       }
       const client = createClient({ baseUrl, logger, userId: account.user_id,
-        deviceId: account.device_id, accessToken: account.access_token, cryptoCallbacks });
+        deviceId: account.device_id, accessToken: account.access_token, cryptoCallbacks, verificationMethods });
       clients.push(client);
       return { userId: account.user_id, password, client };
     }
@@ -174,7 +177,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     const phone = await register(homeserver, 'iphone', {
       cacheSecretStorageKey: (id, _info, key) => { secretStorageKey = [id, key]; },
       getSecretStorageKey: async ({ keys }) => secretStorageKey && keys[secretStorageKey[0]] ? secretStorageKey : null,
-    });
+    }, prepareVerification ? ['m.sas.v1'] : undefined);
     const desktop = await register(peerHome.homeserver, 'desktop');
     const peer = desktop.client;
     async function start(client) {
@@ -208,11 +211,21 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
       'Isolated peer did not see the joined phone account.');
 
     let recoveryKey;
+    if (prepareBackup || prepareVerification) {
+      await start(phone.client);
+      await phone.client.getCrypto().bootstrapCrossSigning({ authUploadDeviceSigningKeys: publish => publish(null) });
+    }
+    if (prepareVerification) {
+      await until(async () => {
+        const crypto = phone.client.getCrypto();
+        if (!await crypto.isCrossSigningReady()) return false;
+        const device = await crypto.getDeviceVerificationStatus(phone.userId, phone.client.getDeviceId());
+        return device?.signedByOwner && device.crossSigningVerified;
+      }, 'The original isolated Matrix device did not become cross-signed.');
+    }
     if (prepareBackup) {
       // Only this newly registered loopback account can create a fixture backup.
-      await start(phone.client);
       const crypto = phone.client.getCrypto();
-      await crypto.bootstrapCrossSigning({ authUploadDeviceSigningKeys: publish => publish(null) });
       const key = await crypto.createRecoveryKeyFromPassphrase();
       await crypto.bootstrapSecretStorage({ createSecretStorageKey: async () => key, setupNewKeyBackup: true });
       const version = await until(() => crypto.getActiveSessionBackupVersion(), 'Isolated backup did not activate.');
@@ -236,6 +249,13 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
       if (!recoveryKey) throw new Error('The isolated backup did not generate a recovery key.');
     }
 
+    function requireBrowserVerification(deviceId) {
+      if (!prepareVerification || !/^ARWEB_[a-f0-9]{32}$/.test(deviceId) || deviceId === phone.client.getDeviceId()) {
+        throw new Error('An exact isolated browser device is required for Matrix verification.');
+      }
+      return phone.client.getCrypto();
+    }
+
     async function assertOnBothHomeservers(eventId, expectedType = EventType.RoomMessageEncrypted, matches = () => true) {
       for (const account of [peer, phone.client]) {
         await until(async () => {
@@ -250,6 +270,44 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
         ...(federated && { federatedPeerUserId: desktop.userId }) },
+      async acceptBrowserVerification(deviceId) {
+        const crypto = requireBrowserVerification(deviceId);
+        const request = await until(() => crypto.getVerificationRequestsToDeviceInProgress(phone.userId).find(item =>
+          !item.initiatedByMe && item.otherUserId === phone.userId && item.otherDeviceId === deviceId &&
+          item.phase === VerificationPhase.Requested), 'The exact browser Matrix verification request did not arrive.');
+        await request.accept();
+        return {
+          deviceId: phone.client.getDeviceId(),
+          async comparison() {
+            const verifier = await until(() => request.phase === VerificationPhase.Started && request.verifier,
+              'The isolated Matrix SAS comparison did not start.');
+            void verifier.verify().catch(() => {});
+            const callbacks = await until(() => verifier.getShowSasCallbacks(), 'The isolated Matrix SAS was not available.');
+            const sas = callbacks.sas.emoji?.map(([symbol, name]) => `${symbol} ${name}`) ?? callbacks.sas.decimal?.map(String);
+            if (!sas || ![3, 7].includes(sas.length)) throw new Error('The isolated Matrix SAS format was unexpected.');
+            return {
+              // The driver compares the rendered values without logging either side.
+              matches: displayed => displayed.length === sas.length && sas.every((value, i) => value === displayed[i]),
+              confirm: () => callbacks.confirm(),
+              async finished(matches) {
+                const phase = await until(() => [VerificationPhase.Done, VerificationPhase.Cancelled].includes(request.phase) && request.phase,
+                  'The isolated Matrix verification did not reach a terminal phase.');
+                return matches ? phase === VerificationPhase.Done :
+                  phase === VerificationPhase.Cancelled && request.cancellationCode === 'm.mismatched_sas';
+              },
+            };
+          },
+        };
+      },
+      async browserCrossSigned(deviceId) {
+        const crypto = requireBrowserVerification(deviceId);
+        const device = await crypto.getDeviceVerificationStatus(phone.userId, deviceId);
+        if (!device?.signedByOwner || !device.crossSigningVerified) return false;
+        const keys = await phone.client.downloadKeysForUsers([phone.userId]);
+        const selfSigning = Object.keys(keys.self_signing_keys?.[phone.userId]?.keys ?? {});
+        const signature = keys.device_keys?.[phone.userId]?.[deviceId]?.signatures?.[phone.userId]?.[selfSigning[0]];
+        return selfSigning.length === 1 && typeof signature === 'string' && signature.length > 0;
+      },
       async send(expectedDeviceId) {
         await until(async () => {
           const { device_keys: keys } = await peer.downloadKeysForUsers([phone.userId]);

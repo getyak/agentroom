@@ -161,6 +161,7 @@ function showVerification(view: WorkspaceView) {
   const action = (value: Parameters<MatrixWorkspace['verify']>[0], label: string) => {
     const button = document.createElement('button');
     button.type = 'button';
+    button.dataset.testid = 'matrix-web-verification-' + value;
     button.textContent = label;
     button.addEventListener('click', () => { void controller?.verify(value); });
     verification.append(button);
@@ -168,6 +169,7 @@ function showVerification(view: WorkspaceView) {
   if (!request) { action('request', '用自己的 Matrix 设备核验'); return; }
   const help = document.createElement('p');
   help.setAttribute('role', 'status');
+  help.dataset.testid = 'matrix-web-verification-status';
   help.textContent = (request.device ? `设备 ${request.device} · ` : '') + ({ incoming: '收到核验请求', ready: '可以开始比较短码',
     comparing: '与另一台设备逐项比较短码', waiting: '正在等待另一台设备' })[request.phase];
   verification.append(help);
@@ -177,7 +179,10 @@ function showVerification(view: WorkspaceView) {
     const values = document.createElement('ul');
     values.className = 'sas';
     for (const code of request.emoji?.map(([symbol, name]) => `${symbol} ${name}`) ?? request.decimal?.map(String) ?? []) {
-      const item = document.createElement('li'); item.textContent = code; values.append(item);
+      const item = document.createElement('li');
+      item.dataset.testid = 'matrix-web-verification-sas-code';
+      item.textContent = code;
+      values.append(item);
     }
     verification.append(values);
     if (values.children.length) { action('match', '全部一致'); action('mismatch', '不一致'); }
