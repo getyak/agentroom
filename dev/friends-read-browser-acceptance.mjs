@@ -161,6 +161,7 @@ try {
   };
   await focus(page);
   await organize(page, direct(page), 'pinned');
+  await expect(page.getByTestId('web-chat-pinned-section').getByTestId('web-friend-conversation')).toBeVisible();
   await expect(rowOptions(page, direct(page)).getByTestId('web-chat-pinned')).toBeVisible();
   await organize(page, group(page), 'archived');
   await expect(group(page)).toHaveCount(0);
@@ -169,6 +170,9 @@ try {
   await expect(group(readerPage)).toHaveCount(0);
   await readerPage.getByTestId('web-chat-archive').click();
   await groupUnread(readerPage, true);
+  await readerPage.setViewportSize({ width: 390, height: 844 });
+  await readerPage.screenshot({ path: join(evidence, 'archived-group-390.png') });
+  await readerPage.setViewportSize({ width: 1180, height: 680 });
   await organize(readerPage, group(readerPage), 'archived');
   await expect(group(readerPage)).toHaveCount(0);
   await readerPage.getByTestId('web-chat-archive').click();

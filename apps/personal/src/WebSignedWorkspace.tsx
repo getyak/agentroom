@@ -242,9 +242,27 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
   ];
   const hasArchive = sections.some(section => section.rows.some(row => preferenceFor(row)?.archived));
   const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
-    archived === Boolean(preferenceFor(row)?.archived) && `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term))
-    .sort((first, second) => Number(Boolean(preferenceFor(second)?.pinned)) - Number(Boolean(preferenceFor(first)?.pinned))),
-  })).filter(section => section.rows.length > 0);
+    archived === Boolean(preferenceFor(row)?.archived) && `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)),
+  }));
+  const pinned = matches.flatMap(({ kind, rows }) => rows.filter(row => preferenceFor(row)?.pinned).map(row => ({ kind, row })));
+  const recent = matches.map(section => ({ ...section, rows: section.rows.filter(row => !preferenceFor(row)?.pinned) }))
+    .filter(section => section.rows.length > 0);
+
+  const renderRow = (kind: Destination, row: InboxRow) => {
+    const next: Route = { view: "chats", [kind]: row.id };
+    return <li key={kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={routeHref(next)} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
+      data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
+      data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
+      aria-label={row.unread ? `${row.name}，未读消息` : undefined}
+      aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
+      <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
+      <span><span className="web-inbox-title"><strong>{row.name}</strong>
+        {preferenceFor(row)?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
+        {row.unread && <span className="web-friends-unread-dot" data-testid="web-friends-unread" aria-hidden="true" />}
+        {Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
+        aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
+    </a>{row.preferenceKey && <WebConversationOptions organization={organization} conversation={row.preferenceKey} title={row.name} />}</li>;
+  };
 
   return <main className="web-conversations" data-detail={hasSelection || undefined} data-testid="web-conversations">
     <aside className="web-inbox" aria-label="会话列表">
@@ -263,23 +281,14 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         {(error || runnerError) && <div className="web-inline-status" role="alert">{[error, runnerError].filter(Boolean).join(" ")}
           <button type="button" className="web-button" onClick={onReload}>重试</button></div>}
         {organization.error && <p role="alert">{organization.error}</p>}
-        {!loadingAgents && !loadingRunners && !error && !runnerError && !matches.length &&
+        {!loadingAgents && !loadingRunners && !error && !runnerError && pinned.length === 0 && recent.length === 0 &&
           <p>{term ? "没有匹配的会话。" : archived ? "没有归档会话。" : "你可从 Agent 或联系人开始新会话。"}</p>}
-        {matches.map(({ kind, title, rows }) => <section key={kind}><h2>{title}</h2><ul>{rows.map(row => {
-          const next: Route = { view: "chats", [kind]: row.id };
-          return <li key={row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={routeHref(next)} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
-            data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
-            data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
-            aria-label={row.unread ? `${row.name}，未读消息` : undefined}
-            aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
-            <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
-            <span><span className="web-inbox-title"><strong>{row.name}</strong>
-              {preferenceFor(row)?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
-              {row.unread && <span className="web-friends-unread-dot" data-testid="web-friends-unread" aria-hidden="true" />}
-              {Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
-              aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
-          </a>{row.preferenceKey && <WebConversationOptions organization={organization} conversation={row.preferenceKey} title={row.name} />}</li>;
-        })}</ul></section>)}
+        {pinned.length > 0 && <section aria-label="置顶会话" data-testid="web-chat-pinned-section"><h2>置顶</h2>
+          <ul>{pinned.map(({ kind, row }) => renderRow(kind, row))}</ul>
+        </section>}
+        {recent.map(({ kind, title, rows }) => <section key={kind}><h2>{title}</h2>
+          <ul>{rows.map(row => renderRow(kind, row))}</ul>
+        </section>)}
       </div>
     </aside>
     <div className="web-conversation-detail">
