@@ -145,6 +145,23 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 启用 APNs 后，已入群成员可在支持群消息通知的 iPhone 上接收其他成员发送的消息提醒。消息、修订号和投递队列在同一事务提交。服务重试前再次检查设备会话与群成员资格。推送只带通用提示、群标识和接收账号标识。点开后由 iPhone 重新向 Friends 读取会话。旧版 iPhone 继续接收私信与来源审批通知。群 Agent 的执行回执仍在群聊内查看。 [跨端 Messenger 设计](cross-platform-messenger-design.md) · [iPhone 推送配置](../../apps/ios/README.md#signed-links-and-push)
 
+### 自有 Agent 运行活动的后台注册
+
+服务端试点默认关闭。配置现有 APNs 凭据和环境，并设置 `AGENTROOM_APNS_LIVE_ACTIVITIES=1`，已验证的原生会话才会收到 `liveActivityRegistration: true`。这个阶段提供 Friends 注册和投递接口。来源 Mac 需要接入确切私聊和运行的复核，iPhone 需要接入 ActivityKit 的每活动令牌，才能开启实际后台更新。
+
+原生客户端向 `POST /api/friends/live-activity` 发送 JSON 和当前登录 Bearer。每个动作都带当前账号的 `actorCode`。
+
+| `action` | 其他字段和授权 |
+| --- | --- |
+| `prepare` | iPhone 提交 `sourceId`，获得 `{registrationId, bindSecret, expiresAt}`。`expiresAt` 是 60 秒绑定截止时间，以 ISO 8601 返回。每个原生会话可保留一项活动，未绑定的预留可以被新请求替换。 |
+| `bind` | 发布该来源的 Mac 提交 `sourceId, registrationId, bindSecret, phoneProof`。手机证明必须属于预留时的原生会话和确切来源地址。绑定保留确切来源 Mac 的原生会话。相同绑定可在截止时间前重试。 |
+| `token` | 原 iPhone 会话提交 `registrationId, token, environment, version`。`environment` 必须与服务所用的 `sandbox` 或 `production` 一致。`version` 是正整数，独立于阶段版本。同一版本和同一令牌可重试。旧版本和已经轮换掉的令牌不能重新生效。 |
+| `sample` | 原 Mac 会话提交 `sourceId, registrationId, version, phase`。阶段只接受 `queued`、`running`、`waiting_for_input`、`verifying`、`stopping`、`unknown`、`completed`、`failed`、`blocked` 和 `cancelled`。版本必须递增，相同版本和阶段可重试。服务收到有效样本才延长 75 秒来源租约。终止后不会重新进入运行状态。 |
+| `stop` | 原 iPhone 会话提交 `registrationId` 即撤销注册，重复提交不会产生新投递。 |
+| `withdraw` | 原 Mac 会话提交 `sourceId, registrationId`。已登记令牌时用通用 `unknown` 结束活动；尚未登记令牌时移除注册。 |
+
+Friends 在 SQLite 仅保留最新待投递阶段。每次投递前再次核对手机会话、Mac 会话、来源和租约。服务最多保留活动 8 小时，待结束记录在一分钟内过期。会话撤销、来源移除或租约届满后，服务不再投递，活动按设备上已送达的过期时间显示等待更新。Apple 推送只含阶段和活动时序字段。运行、线程和配对标识由来源端保管，ActivityKit 令牌仅由 iPhone 和 Friends 持有。
+
 在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。要向一位好友共享，可创建只邀请这位好友的群。等好友加入后，在 Agent 的来源 Mac 打开群成员栏，从「共享我的 Agent」选择已添加且可聊天的联系人。确认时会列出所有当前成员的姓名和好友码。至少需要一位接收者，且发起人及群内所有当前成员都需使用验证账号。浏览器可以入群、收发文字和点名已授权的 Agent。
 
 也可以从一位可共享 Agent 的设置选择「分享 Agent」，进入目标好友群确认接收账号。确认后复制「Agent 分享链接」，也可从群成员栏再次显示。接收方打开链接时可选网页版、Mac App 或下载；使用已经授权的账号后，直接进入群对话并选中该 Agent。分享链接使用 URL 片段携带群与 Agent 标识，调用权限由现有群成员身份和来源授权决定。匿名访客只看到通用入口，未获授权或已失效的分享无法通过链接打开。
