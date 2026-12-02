@@ -83,6 +83,21 @@ test('the private mobile directory is scoped to the same account and pins source
   assert.deepEqual((await call('mobile-source-list', owner.token)).sources, []);
 });
 
+test('repeated publication of a source uses the original workspace device', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const source = await login('owner');
+  addTime(61_000);
+  const otherDevice = await login('owner');
+  assert.equal(otherDevice.code, source.code);
+  const published = { sourceId, sourceOrigin, sourceName: 'My Mac', agents: [] };
+  assert.equal((await call('mobile-source-publish', source.token, published)).status, 200);
+  assert.equal((await call('mobile-source-publish', otherDevice.token, { ...published, sourceName: 'Other Mac' })).status, 409);
+  assert.equal((await call('mobile-source-publish', source.token, { ...published, sourceName: 'Renamed Mac' })).status, 200);
+  const { sources } = await call('owned-agent-sources', otherDevice.token, { actorCode: source.code });
+  assert.equal(sources[0].name, 'Renamed Mac');
+  assert.equal(Object.hasOwn(sources[0], 'publisherDevice'), false);
+});
+
 test('only the pinned verified account can read the owned Agent catalog', async t => {
   const { call, login, now, addTime } = await fixture(t);
   const owner = await login('owner');

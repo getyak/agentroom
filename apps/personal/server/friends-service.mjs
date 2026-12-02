@@ -843,7 +843,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         }
         if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
         if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
-        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
+        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input, session.device));
         if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
         return json(response, 200, mobileSources.list(session.code, { includeOrigin: true }));
       }
