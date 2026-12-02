@@ -7,7 +7,7 @@
 .received-agent-card > .received-agent-row + .received-agent-row { border-top: 1px solid var(--friends-border, #dbe4dd); }
 .received-agent-card > .received-agent-row + .received-agent-row { padding-top: 6px; }
 .received-agent-row { flex-wrap: wrap; }
-.received-agent-row > .friends-button, .received-agent-row .friends-actions > button { box-sizing: border-box; min-height: 44px; }
+.received-agent-row > .friends-button, .received-agent-row .friends-actions > button { box-sizing: border-box; min-width: 44px; min-height: 44px; }
 .received-agent-identity { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .received-agent-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .received-agent-state { font-weight: 620; }
