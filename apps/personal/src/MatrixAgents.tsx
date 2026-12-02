@@ -8,7 +8,7 @@ import { Modal } from "./ConversationPanels";
 import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { ContactLabels } from "./ContactLabels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
-import { defaultFederatedAgentSelections, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
+import { defaultFederatedAgentSelections, type AgentCallDecision, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
   type FederatedRemoteAgentCard, type FederatedRoomAgents, type FederatedWorkspaceEdit, type SharedAgentIdentityFile } from "./federated-agent-contract";
 import type { MatrixAgentCommand, MatrixCommand } from "./matrix-contract";
@@ -138,6 +138,19 @@ export function MatrixFriendAgentProfile({ roomId, act, bridge }: AgentRoom) {
       <p className="friends-muted">这位好友还没有展示 Agent。</p> :
       <p className="friends-muted">正在等待好友身份和设备同步。</p>)}
   </details>;
+}
+
+export function MatrixApprovalHistory({ request, decision }: { request: FederatedOwnerRequest; decision: AgentCallDecision }) {
+  return <article className="friends-card contact-agent-approval" data-testid="matrix-agent-approval-history">
+    <strong>申请消息</strong>
+    <div className="contact-approval-message"><RichText text={request.purpose} /></div>
+    {decision.duration && <small>允许期限 · {durationLabels[decision.duration]}</small>}
+    <small>处理时间 · <time dateTime={decision.decidedAt}>{new Date(decision.decidedAt).toLocaleString()}</time></small>
+    {decision.action === "allow" && <small data-testid="matrix-agent-approval-execution">调用状态 · {request.state === "allowed" ? "等待执行" : statusLabels[request.state]}</small>}
+    {decision.workspaceFiles?.length ? <details><summary>已授权的文件版本</summary>
+      <ul>{decision.workspaceFiles.map(file => <li key={file.path}>{file.path} · 第 {file.revision} 版</li>)}</ul>
+    </details> : null}
+  </article>;
 }
 
 export function MatrixApprovalCard({ request, agentName, pending, decide, showIdentity = true }: {

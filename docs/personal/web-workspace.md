@@ -1,0 +1,38 @@
+# AgentRoom Web 工作区
+
+在配置了邮箱投递的 Friends 服务上打开 `/` 或 `/app`。用现有 AgentRoom 邮箱账号登录，查看好友、群聊、Agent 和登录会话。原有 `/friends` 入口和邀请链接继续可用。
+
+- **远程 Agent** 由部署者配置，只有被授予访问的已验证邮箱账号能看到。浏览器登录后即可发起 A2A 对话。
+- **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。解压后运行 `node runner.mjs doctor` 检查本机配置，再根据页面配对并启动。Linux、WSL 2 和 macOS 走同一套协议。参见[运行器安装与诊断](paired-runner.md)。
+- **登录会话** 在账号设置中可以查看并撤销其他 Web 或桌面 Friends 会话。Matrix 设备由其 homeserver 和客户端管理。
+
+## 服务端配置
+
+按 [Friends 服务部署](friends.md#启动服务) 构建静态文件并在同一 HTTPS 域名提供 Web 页面、动态接口和运行器下载。使用可持久化的私有目录。备份 `friends.sqlite` 时使用 SQLite 一致性备份机制。为远程 Agent 设置 `AGENTROOM_WEB_AGENTS_FILE`，指向服务用户独占的配置文件（在 Linux 上权限为 `0600`）。
+
+```json
+[
+  {
+    "id": "my-agent",
+    "name": "我的远程 Agent",
+    "description": "由我自己托管",
+    "url": "https://agents.example.org/assistant",
+    "protocolVersion": "0.3",
+    "emails": ["owner@example.org"]
+  }
+]
+```
+
+可配置 JSON-RPC 0.3 或 1.0，默认 0.3。远端需要鉴权时在私有文件中配置可选的 `token`，它作为 Bearer 由服务端发送。改变凭据、协议或端点后，历史仍属于原账号。旧绑定的待核查任务需要由用户在原服务核对。可在同一主机上用 HTTP 回环接口连接独立的 AgentRoom 硬件节点。其他端点使用 HTTPS。浏览器提交 Agent ID，具体目标和权限由服务端解析。
+
+## 对话与数据
+
+- 远程会话按账号与 Agent 隔离。提交后的运行状态由服务持久保管，刷新浏览器可恢复原记录。相同请求 ID 和输入复用回执。工具和外部写入权限由远程 Agent 所有者在远程运行环境管理。
+- 浏览器可选择最多三个文本附件发送到具体远程 Agent，每个不超过 8 KiB，合计不超过 16 KiB。已选文件在发送前以名称显示。代码、文件和历史对模型均为用户提供的内容。
+- 活跃任务可请求停止。A2A 服务确认取消后才显示已停止。派发回执丢失时状态为待核查，已有任务 ID 的记录可以只读核查。用户在原服务确认后可解除待核查状态对下一次派发的限制。
+- 远程会话可以导出 JSON，也可以确认清空本服务保存的正文、回复和附件。用于防止误重发的回执继续保留。远程提供方及已有备份的保留期限分别由其自身管理。
+- 普通 Friends 对话和网页 Agent 对话的内容存储在 Friends 服务。运行器的模型凭据和选定工作目录留在运行设备。加密 Matrix 历史和私人桌面工作区使用各自的数据存储。
+
+## 验收
+
+`dev/agentroom-web-real-runner.sh` 在隔离 Linux 或 WSL 2 上测试打包运行器及 A2A 接口。它验证一次性验证码业务流程，并启动实际 llama.cpp、Qwen 和 Pi。正式邮件投递需在隔离服务上另用真实测试邮箱验证。宿主、模型、版本和真实邮箱送达分别记录。

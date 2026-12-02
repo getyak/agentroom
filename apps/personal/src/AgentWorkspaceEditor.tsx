@@ -8,7 +8,11 @@ const standingFiles = ["AGENTS.md", "SOUL.md", "IDENTITY.md", "USER.md", "MEMORY
 const defaultPath = "SOUL.md";
 const describeError = (error: unknown) => error instanceof Error ? error.message : "暂时无法连接工作区。";
 
-export function AgentWorkspaceEditor({ contactId }: { contactId: string }) {
+export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: {
+  contactId: string;
+  onFileChanged?: (path: string) => void;
+  updatedSoul?: WorkspaceFile;
+}) {
   const endpoint = `/contacts/${contactId}/workspace`;
   const [files, setFiles] = useState<WorkspaceFile[]>([]);
   const [path, setPath] = useState(defaultPath);
@@ -39,10 +43,12 @@ export function AgentWorkspaceEditor({ contactId }: { contactId: string }) {
   function receiveFile(saved: WorkspaceFile) {
     setFiles(previous => [...previous.filter(item => item.path !== saved.path), saved]);
     if (currentEditor.current.path === saved.path) setDraft(saved.text);
+    onFileChanged?.(saved.path);
   }
 
   function receiveProposalFile(saved: WorkspaceFile) {
     if (currentEditor.current.path === saved.path && currentEditor.current.changed) {
+      onFileChanged?.(saved.path);
       setConflict(true);
       setError("资料已通过提案更新，当前草稿已保留。");
       return;
@@ -62,6 +68,17 @@ export function AgentWorkspaceEditor({ contactId }: { contactId: string }) {
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { mounted.current = false; cancelled = true; };
   }, [endpoint]);
+
+  useEffect(() => {
+    if (!loaded || !updatedSoul || (files.find(item => item.path === defaultPath)?.revision ?? 0) >= updatedSoul.revision) return;
+    if (currentEditor.current.path === defaultPath && currentEditor.current.changed) {
+      setConflict(true);
+      setError("SOUL.md 已在身份面板更新，当前草稿已保留。");
+      return;
+    }
+    setFiles(previous => [...previous.filter(item => item.path !== defaultPath), updatedSoul]);
+    if (currentEditor.current.path === defaultPath) setDraft(updatedSoul.text);
+  }, [files, loaded, updatedSoul]);
 
   async function reload() {
     if (busy.current) return;

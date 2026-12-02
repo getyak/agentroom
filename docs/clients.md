@@ -138,13 +138,16 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Emoji insertion / individual choice | `im-composer-emoji`, `im-composer-emoji-<emoji>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |
 | Record voice / stop / cancel / attachment preview and download | `im-record`, `im-record-stop`, `im-record-cancel`, `im-attachment-image`, `im-attachment-audio`, `im-attachment-save`, `im-message-attachment` |
-| Approvals / return | `im-pending-bar`, `im-approval-open-chat`, `im-approval-receipt` |
+| Approvals / return | `im-pending-bar`, `im-approval-open-chat`, `im-approval-receipt`, `im-approval-receipt-history` |
 | Relationship approval rows / detail | `im-approval-relationship-people`, `im-approval-relationship-groups`, `im-approval-relationship-agents`, `im-approval-relationship-detail` |
 | Relationship actions / failure | `im-approval-accept`, `im-approval-decline`, `im-approval-withdraw`, `im-approval-error`, `im-approval-agent-identity`, `im-approval-agent-outgoing` |
-| Approval filters | `im-filter-people`, `im-filter-groups`, `im-filter-agents`, `im-filter-operations`, `im-filter-outgoing`, `im-filter-history` |
+| Approval modes and count | `im-approval-modes`, `im-approval-pending`, `im-filter-outgoing`, `im-filter-history`, `im-approval-count` |
+| Approval category and empty state | `im-filter-people`, `im-filter-groups`, `im-filter-agents`, `im-filter-operations`, `im-approval-empty` |
+| Resolved incoming Matrix Agent call | `matrix-agent-approval-history`, `matrix-agent-approval-execution` |
 | Approval source / contact / original chat | `im-approval-source`, `im-approval-contact`, `im-approval-source-chat` |
 | Approval sender in each row and detail | `im-approval-sender-name` (scope to the row or source section) |
 | Matrix requester on a local tool decision | `im-approval-matrix-requester` |
+| Matrix identity on relationship approvals | `im-approval-matrix-id`, `im-approval-matrix-id-toggle` |
 | Related request / expand and collapse | `im-approval-request-text`, `im-approval-request-toggle` |
 | History / scratch / mode / recovery | `im-new-notes`, `im-send-options-toggle`, `im-task-mode`, `im-task-connection`, `im-send-recovery` |
 | Results / records / artifacts | `im-results`, `im-conversation-details`, `im-artifact`, `im-execution-record` |
@@ -152,7 +155,9 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | List scroll surface | `im-list-scroll` (a fresh surface when switching sections) |
 | Focus reading / reveal list | `im-focus-toggle` (`aria-expanded`, `aria-controls`) |
 
-The approval page combines incoming Friends and Matrix relationship requests, group invitations, verified Matrix Agent calls and collaboration reviews, local group creation proposals and capability requests, and AgentRoom-authorized actions such as forwarding or external MCP calls. The rail counts requests awaiting this owner's decision. Filters show incoming relationships, outgoing requests still waiting for the recipient, and available resolved history. Decisions keep their existing version, account, recipient, and scope checks. An accepted Matrix friendship can show selected Agent cards after verification, and calling an Agent requires a separate use authorization. Provider choices and runtime permission cards, including Grok Bot and ACP, stay in their source conversation and do not count in the approval rail.
+The approval page combines Friends and Matrix relationship requests, verified Agent calls and collaboration reviews, visitor requests, local group proposals and capabilities, and workspace operation authorizations. Pending, Sent, and History have visible controls. Search and category filtering apply within each mode. Rows use source-provided timestamps and a stable selection key. The rail counts only requests awaiting the owner's choice. The receipt opens the exact resolved record once it is available. Provider choices and runtime permission cards remain in their source conversation. See [approval center design](personal/approval-center.md).
+
+In History, resolved incoming Matrix Agent calls show the original request, the owner's decision and processing time, and the permission duration when available. The record remains visible after the original chat closes.
 
 Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 
@@ -508,6 +513,8 @@ The quiet `im-chat-info` header displays the peer/group and status (`im-header-s
 | Owner direct chat workspace file picker | `im-workspace-pick`, `im-workspace-versions`, `im-workspace-version` |
 | Federated friend Agent cards and sharing selections | `federated-agent-cards`, `federated-agent-card`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select` |
 | Per-member profile | `im-member-profile-<contactId>` |
+| Optional Soul editor | `im-agent-soul-open`, `im-agent-soul-editor`, `im-agent-soul-text`, `im-agent-soul-file`, `im-agent-soul-example`, `im-agent-soul-import`, `im-agent-soul-import-pi`, `im-agent-soul-save`, `im-agent-soul-clear`, `im-agent-soul-cancel`, `im-agent-soul-back`, `im-agent-soul-reload`, `im-agent-soul-error`, `im-agent-soul-preview`, `im-agent-soul-notice` |
+| Open run plans | `im-agent-runs-open` |
 | Goal / status / control state | `im-agent-goal`, `im-agent-goal-status`, `im-agent-control`, `im-agent-state` |
 | Schedule fields | `im-agent-schedule-enabled`, `im-agent-schedule-mode`, `im-agent-schedule-time`, `im-agent-schedule-timezone`, `im-agent-schedule-interval`, `im-agent-schedule-limit` |
 | Capability / timing | `im-agent-unsupported`, `im-agent-autonomous-hint`, `im-agent-next-run`, `im-agent-last-reason` |
@@ -630,4 +637,20 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 - 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
 - 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
-- 运行器配对 `runner-panel`、`runner-pair-start`、`runner-pair-code`，查看和发送 `runner-open-<id>`、`runner-chat`、`runner-message`、`runner-send`、`runner-revoke`。
+- 运行器配对 `runner-panel`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 、`runner-ask-revoke` 和 `runner-revoke`。
+
+## 浏览器工作区
+
+好友服务同源的 `/` 和 `/app` 打开独立浏览器工作区。邮箱验证码表单沿用 `friends-account-*`。登录前显示 `web-sign-in`，验证后按原 URL 打开相应页面或会话。会话 URL 的 `agent`、`person`、`group` 或 `runner` 参数恢复对应会话。`/friends` 继续接收已有分享链接。
+
+登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。好友私信使用 `web-friend-conversation`。`web-group-conversation` 通过 `data-group-id` 标识好友群，`data-status` 显示已加入或待接受邀请。群详情 `web-group-chat` 沿用好友群消息及授权提示。`web-runner-conversation` 通过 `data-runner-id` 标识本机 Agent，并以 `data-status` 显示运行器状态。`web-runner-chat` 沿用运行器对话、任务状态和取消操作。联系人页仍可查找好友、管理邀请、编辑名片和创建好友群，Agent 页仍可配对设备与进入其会话。
+
+在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
+
+远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息。`web-agent-search-toggle` 和 `web-agent-search` 搜索完整聊天记录，匹配项在 `web-agent-search-results` 中以 `web-agent-search-turn` 展示，`web-agent-search-more` 加载更早的匹配项。
+
+`web-agent-unread` 统计远程 Agent 的未读终态结果。浏览器获得焦点并在会话时间线中实际显示对应回复或终态提示后，才会提交逐条已读回执。查看搜索结果保留原来的未读状态。
+
+设置页使用 `friends-account-logout` 退出当前浏览器。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。
+
+远程会话的文本附件使用 `web-agent-attach` 和 `web-agent-file-input`。记录导出使用 `web-agent-export`，单条完成的回复用 `web-agent-download-reply` 下载 Markdown。清空和确认使用 `web-agent-clear`、`web-agent-clear-confirm`。

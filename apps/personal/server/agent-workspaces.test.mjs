@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { createPersonalServer } from './index.mjs';
 import { AgentScheduler } from './agent-scheduler.mjs';
 import { Messenger } from './messenger.mjs';
-import { threadContext } from './runtime.mjs';
+import { conversationPrompt, threadContext } from './runtime.mjs';
 import { PersonalStore } from './store.mjs';
 
 function fixture(t, { bindingIdentity = async agentId => `fixture-credential:${agentId}` } = {}) {
@@ -224,6 +224,56 @@ test('a queued heartbeat will not use replaced credentials and the old policy ca
   assert.equal(await f.workspaces.tickHeartbeats(new Date('2026-11-29T00:30:00Z'), enqueue), 0);
   assert.equal(f.workspaces.lifecycle('agent-a').heartbeat.enabled, false);
   assert.equal(f.store.require('thread', receipt.threadId).runs.length, 1);
+});
+
+test('a goal is task input only and the Soul revision defines this Agent’s private identity', t => {
+  const f = fixture(t);
+  const contact = f.store.require('contact', 'agent-a');
+  f.store.put('contact', { ...contact, instructions: 'Legacy persona' });
+  const scheduler = new AgentScheduler(f.store, f.messenger, {
+    validateInput: input => ({ ...input, attachments: [], memoryIds: [] }),
+  });
+  const { scheduler: schedule } = scheduler.get('agent-a');
+  scheduler.save('agent-a', { version: 0, goal: { text: 'Secret goal fixture', status: 'active' }, scheduler: schedule });
+
+  const original = f.send('agent-a');
+  assert.equal(f.context(original).agentIdentity.instructions, 'Legacy persona');
+  assert.equal(f.context(original).agentIdentity.goal, undefined);
+  save(f, 'agent-a', 'SOUL.md', '# Research partner');
+  const updated = f.context(f.send('agent-a'));
+  assert.equal(updated.agentIdentity.instructions, '');
+  assert.equal(updated.agentWorkspace.files.find(file => file.path === 'SOUL.md').text, '# Research partner');
+  assert.equal(f.context(original).agentIdentity.instructions, 'Legacy persona');
+  assert.equal(f.context(f.send('agent-b')).agentWorkspace, undefined);
+  f.store.updateThread(original.id, thread => {
+    for (const run of thread.runs) run.status = 'completed';
+  });
+  const receipt = scheduler.runNow('agent-a', { version: 1 });
+  const goal = f.context(f.store.require('thread', receipt.threadId));
+  assert.equal(goal.agentIdentity.instructions, '# Research partner');
+  assert.equal(goal.goal.text, 'Secret goal fixture');
+  assert.equal(goal.agentWorkspace, undefined);
+
+  save(f, 'agent-a', 'SOUL.md', '', 1);
+  const cleared = f.context(f.send('agent-a'));
+  assert.equal(cleared.agentIdentity.instructions, 'Legacy persona');
+  assert.equal(cleared.agentWorkspace, undefined);
+  assert.equal(f.context(f.send('agent-a', { guest: true })).agentWorkspace, undefined);
+});
+
+test('the built-in guide can save an optional Soul before binding a backend', t => {
+  const f = fixture(t);
+  const guide = { ...f.store.require('contact', 'agent-a'), id: 'guide', handle: 'roo', systemRole: 'guide',
+    instructions: 'Built-in guide role', binding: null };
+  f.store.put('contact', guide);
+  assert.equal(f.workspaces.readSoul(guide.id), null);
+  save(f, guide.id, 'SOUL.md', 'Prefer concise answers');
+  assert.throws(() => save(f, guide.id, 'MEMORY.md', 'Not a guide setting'), { code: 'workspace_agent_unavailable' });
+  f.store.put('contact', { ...guide, binding: { type: 'local', localAgentId: 'codex' } });
+  const thread = f.send(guide.id), context = f.context(thread);
+  assert.equal(context.agentIdentity.instructions, 'Built-in guide role');
+  assert.equal(context.agentWorkspace.files[0].text, 'Prefer concise answers');
+  assert.match(conversationPrompt(f.store, thread, thread.runs.at(-1), false, undefined, context), /reply-style preferences while carrying out the built-in guide responsibilities/);
 });
 
 test('the original goal scheduler preserves its existing context without loading workspace files', t => {

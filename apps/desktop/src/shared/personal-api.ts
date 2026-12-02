@@ -63,7 +63,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     new RegExp(`^/api/contacts/${opaqueId}$`),
     new RegExp(`^/api/contacts/${opaqueId}/(control|usage|workspace)$`),
     new RegExp(`^/api/contacts/${opaqueId}/workspace/proposals$`),
-    new RegExp(`^/api/contacts/${opaqueId}/workspace/(index|lifecycle)$`),
+    new RegExp(`^/api/contacts/${opaqueId}/workspace/(index|lifecycle|soul)$`),
     /^\/api\/host\/discovery$/,
     new RegExp(`^/api/(threads|artifacts)/${opaqueId}$`),
     new RegExp(`^/api/connections/${opaqueId}/tools$`),

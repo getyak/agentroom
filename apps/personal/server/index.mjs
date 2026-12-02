@@ -571,6 +571,9 @@ export async function createPersonalServer(options = {}) {
         }
       }
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
+      if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/soul$/))) {
+        return json(response, 200, { file: messenger.workspaces.readSoul(match[1]) });
+      }
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {
         const contactId = match[1];
         if (method === 'GET') return json(response, 200, messenger.workspaces.get(contactId));

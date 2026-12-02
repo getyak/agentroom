@@ -90,7 +90,10 @@ tailscale serve --https=19443 off
 
 认证后的 `GET /.well-known/agentroom-node.json` 返回 `agentroom-node/1`、稳定
 node ID、显示名称和助手列表。每个助手使用同源 `/agents/{codex|claude|pi}`
-JSON-RPC，支持 A2A `message/send` 和 `tasks/get`；任务读取受助手 ID 约束。
+JSON-RPC，支持 A2A `message/send`、`tasks/get` 和 `tasks/cancel`。查询和取消都受原助手 ID 约束。
+`tasks/get` 可以在 `working` 状态返回内存中的正文进度。进度不会写入任务记录，完成后以正式结果为准。
+排队任务可以立即取消。执行中的任务要等本机确认停止，才返回 `canceled`。若回复已先完成，返回原结果。
+停止未确认时，节点返回 `unknown` 并暂停后续执行，直到运营者核查。
 它是当前个人工作区的独立入口，不是旧 Matrix bridge 的 Agent Protocol v0。
 
 参考 [Raft 源码研究](research/raft-observation.md) 中的稳定身份、能力与身份分离、

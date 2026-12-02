@@ -1,0 +1,272 @@
+import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, Bot, Laptop, MessageCircle, Search, Settings2, Users } from "lucide-react";
+import type { FriendsState } from "./Friends";
+import type { FriendRoomSummary } from "./FriendsGroups";
+import type { Person } from "./SocialProfile";
+import { WebAccountSessions } from "./WebAccountSessions";
+import { Brand } from "./WebBrand";
+import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
+import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
+
+const Friends = lazy(() => import("./Friends").then(module => ({ default: module.Friends })));
+const PairedRunnerPanel = lazy(() => import("./PairedRunnerPanel").then(module => ({ default: module.PairedRunnerPanel })));
+const WebAgentChat = lazy(() => import("./WebAgentChat").then(module => ({ default: module.WebAgentChat })));
+
+const navigation = [
+  { id: "chats", label: "会话", icon: MessageCircle },
+  { id: "contacts", label: "联系人", icon: Users },
+  { id: "agents", label: "Agent", icon: Bot },
+  { id: "settings", label: "设置", icon: Settings2 },
+] as const;
+
+type View = (typeof navigation)[number]["id"];
+const destinationKinds = ["agent", "runner", "group", "person"] as const;
+type Destination = (typeof destinationKinds)[number];
+type Route = { view: View } & Partial<Record<Destination, string>>;
+type Catalog = { agents: WebAgent[] };
+const newChats: Route = { view: "chats" };
+
+function readRoute(): Route {
+  const params = new URLSearchParams(location.search);
+  const view = params.get("view");
+  if (view === "agents" || view === "contacts" || view === "settings") return { view };
+  for (const kind of destinationKinds) {
+    const id = params.get(kind);
+    if (id) return { view: "chats", [kind]: id };
+  }
+  return newChats;
+}
+
+function routeHref(route: Route) {
+  const params = new URLSearchParams();
+  if (route.view !== "chats") params.set("view", route.view);
+  else {
+    const kind = destinationKinds.find(kind => route[kind]);
+    if (kind) params.set(kind, route[kind]!);
+  }
+  return params.size ? `/app?${params}` : "/app";
+}
+
+function intercept(event: MouseEvent<HTMLAnchorElement>, route: Route, go: (route: Route) => void) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || event.button !== 0) return;
+  event.preventDefault();
+  go(route);
+}
+
+export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
+  state: FriendsState; profile: Person; onSessionChanged: () => void;
+}) {
+  const [route, setRoute] = useState(readRoute);
+  useEffect(() => {
+    const move = () => setRoute(readRoute());
+    window.addEventListener("popstate", move);
+    return () => window.removeEventListener("popstate", move);
+  }, []);
+
+  const go = (next: Route) => {
+    const href = routeHref(next);
+    if (`${location.pathname}${location.search}` !== href) history.pushState(null, "", href);
+    setRoute(next);
+  };
+
+  const [catalog, setCatalog] = useState<Catalog>();
+  const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
+  const [runners, setRunners] = useState<PairedRunner[]>();
+  const [runnerError, setRunnerError] = useState("");
+  const { code } = profile;
+  const reload = () => setRevision(current => current + 1);
+  const onRead = useCallback(() => setCatalogVersion(current => current + 1), []);
+  const inboxOpen = route.view === "chats";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let inFlight = false;
+    const refresh = async (initial = false) => {
+      if (controller.signal.aborted || (!initial && document.hidden) || inFlight) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      try {
+        const result = await webAgentAction<Catalog>(code, "list", {}, controller.signal);
+        if (!controller.signal.aborted) { setCatalog(result); setError(""); }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (webSessionChanged(error)) { setCatalog(undefined); onSessionChanged(); }
+        setError("暂时无法读取远程 Agent。");
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted && inboxOpen) timer = window.setTimeout(() => void refresh(), 8000);
+      }
+    };
+    const wake = () => { if (inboxOpen) void refresh(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    void refresh(true);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [catalogVersion, code, inboxOpen, onSessionChanged, revision]);
+
+  useEffect(() => {
+    if (!inboxOpen) return;
+    const controller = new AbortController();
+    let timer: number | undefined;
+    let inFlight = false;
+    const refresh = async (initial = false) => {
+      if (controller.signal.aborted || (!initial && document.hidden) || inFlight) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      try {
+        const result = await readPairedRunnerCatalog(code, controller.signal);
+        if (!controller.signal.aborted) { setRunners(result); setRunnerError(""); }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (webSessionChanged(error)) { onSessionChanged(); return; }
+        setRunnerError("暂时无法读取本机 Agent。");
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted) timer = window.setTimeout(() => void refresh(), 12000);
+      }
+    };
+    const wake = () => { void refresh(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    void refresh(true);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [code, inboxOpen, onSessionChanged, revision]);
+
+  const agents = catalog?.agents ?? [];
+  const people = [...new Map([
+    ...(state.socialContacts ?? []).filter(contact => contact.canMessage).map(contact => [contact.person.code, contact.person] as const),
+    ...state.relationships.filter(relationship => relationship.state === "accepted").map(relationship => [relationship.person.code, relationship.person] as const),
+  ]).values()];
+
+  return <div className="web-workspace" data-testid="web-workspace">
+    <header className="web-topbar">
+      <a className="web-home" href="/app" aria-label="AgentRoom 首页" onClick={event => intercept(event, newChats, go)}><Brand /></a>
+      <nav aria-label="工作区导航" className="web-nav">
+        {navigation.map(({ id, label, icon: Icon }) => <a key={id} href={routeHref({ view: id })} onClick={event => intercept(event, { view: id }, go)}
+          aria-current={route.view === id ? "page" : undefined} data-testid={`web-nav-${id}`}><Icon size={18} aria-hidden="true" />{label}</a>)}
+      </nav>
+      <a className="web-account-link" href={routeHref({ view: "settings" })} aria-label={`${profile.name}，账号设置`}
+        onClick={event => intercept(event, { view: "settings" }, go)}><span aria-hidden="true">{Array.from(profile.name).slice(0, 1).join("") || "我"}</span><strong>{profile.name}</strong></a>
+    </header>
+    <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
+      agents={agents} people={people} rooms={state.rooms ?? []} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
+      error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
+    {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
+      <div className="web-page-inner"><header className="web-page-header"><h1>联系人</h1></header>
+        <Friends browser webWorkspace={{ onOpenChat: person => go({ view: "chats", person: person.code }), onOpenGroup: group => go({ view: "chats", group }) }} />
+      </div>
+    </main>}
+    {route.view === "agents" && <main className="web-page" data-testid="web-agents">
+      <div className="web-page-inner">
+        <header className="web-page-header"><h1>Agent</h1></header>
+        <section className="web-agent-catalog" aria-label="远程 Agent">
+          <header><h2>远程 Agent</h2><button type="button" className="web-button" onClick={reload}>刷新</button></header>
+          {error && <p className="web-action-error" role="alert">{error}</p>}
+          {!catalog && !error && <p role="status">正在读取 Agent…</p>}
+          {catalog && !agents.length && <p>当前账号没有可用的远程 Agent。</p>}
+          {!!agents.length && <ul>{agents.map(agent => <li key={agent.id}><a href={routeHref({ view: "chats", agent: agent.id })}
+            data-testid="web-agent-open" data-agent-id={agent.id} onClick={event => intercept(event, { view: "chats", agent: agent.id }, go)}>
+            <span className="web-identity"><Bot size={20} aria-hidden="true" /></span>
+            <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span><ArrowRight size={17} aria-hidden="true" />
+          </a></li>)}</ul>}
+        </section>
+        <section className="friends-panel web-runner-area" aria-label="本机 Agent"><PairedRunnerPanel initiallyExpanded accountScope={code}
+          onOpenConversation={runner => go({ view: "chats", runner })} onSessionChanged={onSessionChanged} /></section>
+      </div>
+    </main>}
+    {route.view === "settings" && <main className="web-page" data-testid="web-settings">
+      <div className="web-page-inner"><header className="web-page-header"><h1>账号设置</h1></header>
+        <Friends browser accountOnly shareProfile webWorkspace={{}} />
+        <WebAccountSessions actorCode={code} onSessionChanged={onSessionChanged} />
+      </div>
+    </main>}</Suspense>
+  </div>;
+}
+
+type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; symbol: ReactNode };
+
+function ConversationWorkspace({ route, profile, agents, people, rooms, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
+  route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
+  loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
+  onReload: () => void; onRead: () => void; onSessionChanged: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const term = query.trim().toLocaleLowerCase();
+  const agent = agents.find(agent => agent.id === route.agent);
+  const person = people.find(person => person.code === route.person);
+  const hasSelection = destinationKinds.some(kind => route[kind]);
+  const back = () => go(newChats);
+  const openGroup = (group: string) => go({ view: "chats", group });
+  const sections: { kind: Destination; title: string; rows: InboxRow[] }[] = [
+    { kind: "agent", title: "远程 Agent", rows: agents.map(agent => ({ ...agent, symbol: <Bot size={19} aria-hidden="true" /> })) },
+    { kind: "runner", title: "本机 Agent", rows: runners.map(runner => ({ id: runner.id, name: runner.name, description: pairedRunnerSummary(runner),
+      status: runner.status, symbol: <Laptop size={19} aria-hidden="true" /> })) },
+    { kind: "group", title: "好友群", rows: rooms.map(room => ({ id: room.id, name: room.title,
+      description: room.membership === "invited" ? "待接受邀请" : undefined, status: room.membership, symbol: <Users size={19} aria-hidden="true" /> })) },
+    { kind: "person", title: "联系人", rows: people.map(person => ({ id: person.code, name: person.name, symbol: Array.from(person.name)[0] })) },
+  ];
+  const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
+    `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)) })).filter(section => section.rows.length > 0);
+
+  return <main className="web-conversations" data-detail={hasSelection || undefined} data-testid="web-conversations">
+    <aside className="web-inbox" aria-label="会话列表">
+      <header className="web-inbox-header">
+        <h1>会话</h1>
+        <label className="web-search"><Search size={17} aria-hidden="true" />
+          <input type="search" aria-label="搜索会话" placeholder="搜索会话" data-testid="web-conversation-search" value={query} onChange={event => setQuery(event.target.value)} />
+        </label>
+      </header>
+      <div className="web-inbox-items">
+        {(loadingAgents || loadingRunners) && <p role="status">正在读取 Agent…</p>}
+        {(error || runnerError) && <div className="web-inline-status" role="alert">{[error, runnerError].filter(Boolean).join(" ")}
+          <button type="button" className="web-button" onClick={onReload}>重试</button></div>}
+        {!loadingAgents && !loadingRunners && !error && !runnerError && !matches.length &&
+          <p>{term ? "没有匹配的会话。" : "你可从 Agent 或联系人开始新会话。"}</p>}
+        {matches.map(({ kind, title, rows }) => <section key={kind}><h2>{title}</h2><ul>{rows.map(row => {
+          const next: Route = { view: "chats", [kind]: row.id };
+          return <li key={row.id}><a href={routeHref(next)} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
+            data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
+            data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
+            aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
+            <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
+            <span><span className="web-inbox-title"><strong>{row.name}</strong>{Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
+              aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
+          </a></li>;
+        })}</ul></section>)}
+      </div>
+    </aside>
+    <div className="web-conversation-detail">
+      {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
+        person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
+        route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
+          webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :
+        route.runner ? <section className="web-conversation-pane web-runner-chat" aria-label="本机 Agent 会话" data-testid="web-runner-chat">
+          <button type="button" className="web-button" aria-label="返回会话列表" data-testid="web-chat-back" onClick={back}><ArrowLeft size={16} aria-hidden="true" />会话</button>
+          <div className="friends-panel"><PairedRunnerPanel key={route.runner} accountScope={profile.code} conversationId={route.runner} onSessionChanged={onSessionChanged} /></div>
+        </section> :
+        hasSelection ? <div className="web-empty">
+          <p role="status">{route.agent && loadingAgents ? "正在读取 Agent…" : route.agent && error ? error : "这个会话当前不可用。"}</p>
+          {route.agent && error && <button type="button" className="web-button" onClick={onReload}>重试</button>}
+          <button type="button" className="web-button" onClick={back}>返回会话列表</button>
+        </div> : <div className="web-empty">
+          <div className="web-empty-icon"><MessageCircle size={28} aria-hidden="true" /></div>
+          <h2>开始一段会话</h2>
+          <p>从列表选择会话，或查看可用的 Agent。</p>
+          <a className="web-button web-primary" href={routeHref({ view: "agents" })} onClick={event => intercept(event, { view: "agents" }, go)}>查看 Agent <ArrowRight size={16} aria-hidden="true" /></a>
+        </div>}
+    </div>
+  </main>;
+}
