@@ -9,6 +9,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Apple and Google login | `room-login-apple`, `room-login-google`, `room-login-email-option` |
 | Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
 | Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-message-composer`, `room-message-send` |
+| Friends message replies | `room-message-reply`, `room-reply-preview`, `room-cancel-reply`, `room-reply-quote` |
 | Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-agent-<id>`, `room-open-agent-chat` |
 | iPhone Agent sharing | `room-agent-share-audience-<audience>`, `room-agent-share-choose-friend`, `room-agent-share-friend-<code>`, `room-agent-share-email`, `room-agent-share-receipt-<audience>`, `room-agent-share-link`, `room-agent-share-active-<audience>-<id>`, `room-revoke-share-<id>`, `room-confirm-share-revoke`. Audience identifiers use `friend`, `email`, `public`, or `unknown` for a legacy active share |
 | Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-start-scanner`, `room-pick-friend-code-photo` |
@@ -252,6 +253,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
 | Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
+| Replies in Friends direct messages and groups | `friends-reply-message`, `friends-reply-preview`, `friends-cancel-reply`, `friends-reply-quote` (message rows expose `data-friend-message-id`) |
 | Social profile and following | `friends-social-profile`, `friends-following-count`, `friends-follower-count`, `friends-follow`, `friends-social-<code>`, `friends-social-message`, `friends-social-chat-<code>` |
 | Profile editing and Agent showcase | `friends-profile-edit`, `friends-profile-editor`, `friends-profile-save`, `friends-featured-add`, `friends-profile-featured-agent`, `friends-profile-agent-link`, `friends-profile-presence` |
 | Friend groups | `friends-groups`, `friends-group-new`, `friends-group-title`, `friends-group-pick-<code>`, `friends-group-create`, `friends-group-join-<id>`, `friends-group-open-<id>`, `friends-group-chat`, `friends-group-back` |
@@ -689,6 +691,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。好友私信使用 `web-friend-conversation`。`web-group-conversation` 通过 `data-group-id` 标识好友群，`data-status` 显示已加入或待接受邀请。群详情 `web-group-chat` 沿用好友群消息及授权提示。`web-runner-conversation` 通过 `data-runner-id` 标识本机 Agent，并以 `data-status` 显示运行器状态。`web-runner-chat` 沿用运行器对话、任务状态和取消操作。联系人页仍可查找好友、管理邀请、编辑名片和创建好友群，Agent 页仍可配对设备与进入其会话。
 
 Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web-owned-agent-source` 通过 `data-source-id` 标识工作区并显示最近发布时间。该工作区中的 `web-owned-agent` 通过 `data-agent-id` 标识 Agent，`data-status` 为发布时记录的状态。页面可见时定期读取当前账号的目录，`web-owned-agent-sources-refresh` 可以即时刷新。
+
+已授权 Web 的来源提供 `web-owned-agent-open`。对话使用 `web-owned-workspace-chat` 和 `data-thread-id`，消息使用 `web-owned-chat-message`，输入和发送使用 `web-owned-chat-input`、`web-owned-chat-send`。
 
 在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
 

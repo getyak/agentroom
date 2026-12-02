@@ -99,6 +99,7 @@ jobs:
           mkdir -p output/playwright/agent-card output/playwright/paired-runner
           AGENTROOM_EVIDENCE_DIR=output/playwright/agent-card node dev/agent-card-browser-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR=output/playwright/paired-runner node dev/paired-runner-browser-acceptance.mjs
+          AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friends-replies" node dev/friends-reply-browser-acceptance.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

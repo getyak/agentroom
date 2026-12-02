@@ -10,6 +10,7 @@ import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
+import { OwnedWorkspaceRelay, ownedWorkspaceRelayActions } from './owned-workspace-relay.mjs';
 import { FriendsMobilePush, mobilePushFromEnv } from './friends-mobile-push.mjs';
 import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
   providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
@@ -35,7 +36,7 @@ const accountCookieName = 'agentroom_account';
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
-  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
+  preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   watch: ['revision'],
@@ -56,6 +57,7 @@ const actionFields = {
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
+  ...ownedWorkspaceRelayActions,
 };
 const failure = (status, code, message) => new APIError(status, code, message);
 const invalid = () => failure(400, 'invalid_input', '请检查填写的内容');
@@ -198,6 +200,7 @@ class FriendDirectory {
       CREATE TABLE IF NOT EXISTS messages (
         seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, low TEXT NOT NULL, high TEXT NOT NULL,
         sender TEXT NOT NULL, client_id TEXT NOT NULL, text TEXT NOT NULL, created_at INTEGER NOT NULL,
+        reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL,
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
@@ -215,6 +218,9 @@ class FriendDirectory {
         PRIMARY KEY(actor,client_id)
       );
     `);
+    if (!this.db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'reply_to')) {
+      this.db.exec('ALTER TABLE messages ADD COLUMN reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL');
+    }
     const contactPreferenceColumns = this.db.prepare('PRAGMA table_info(friend_contact_preferences)').all();
     if (!contactPreferenceColumns.some(column => column.name === 'labels_set')) {
       this.transaction(() => {
@@ -621,7 +627,8 @@ class FriendDirectory {
   }
 
   message(row) {
-    return { id: row.id, from: row.sender, text: row.text, createdAt: new Date(row.created_at).toISOString() };
+    return { id: row.id, from: row.sender, text: row.text, createdAt: new Date(row.created_at).toISOString(),
+      ...(row.reply_to && { replyTo: row.reply_to }) };
   }
 
   messagePair(code, peer) {
@@ -735,19 +742,23 @@ class FriendDirectory {
 
   send(code, input) {
     const peer = peerCode(input.code), text = validString(input.text, 4000), clientId = receiptKey(input.clientId);
+    const replyTo = input.replyTo ?? null;
     return this.transaction(() => {
       const [low, high] = this.messagePair(code, peer);
       const old = this.db.prepare('SELECT * FROM messages WHERE sender=? AND client_id=?').get(code, clientId);
       if (old) {
-        if (old.low !== low || old.high !== high || old.text !== text) throw conflict();
+        if (old.low !== low || old.high !== high || old.text !== text || old.reply_to !== replyTo) throw conflict();
         return { message: this.message(old) };
       }
-      const message = { id: randomUUID(), sender: code, text, created_at: this.clock() };
+      if (replyTo && !this.db.prepare('SELECT 1 FROM messages WHERE id=? AND low=? AND high=?').get(replyTo, low, high)) {
+        throw forbidden();
+      }
+      const message = { id: randomUUID(), sender: code, text, created_at: this.clock(), reply_to: replyTo };
       // Keep the existing message foreign key while allowing a DM to precede a friend request.
       this.db.prepare("INSERT OR IGNORE INTO relationships VALUES (?,?,?,?,'social','follow',0,?)")
         .run(low, high, code, peer, message.created_at);
-      this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
-        .run(message.id, low, high, code, clientId, text, message.created_at);
+      this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+        .run(message.id, low, high, code, clientId, text, message.created_at, replyTo);
       this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
       return { message: this.message(message) };
@@ -806,6 +817,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock);
+  const ownedWorkspaceRelay = new OwnedWorkspaceRelay(directory);
   const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
@@ -932,11 +944,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input && Object.hasOwn(ownedWorkspaceRelayActions, input.action)) {
+        if (!session) throw mustLogin();
+        checkRate(buckets, `owned-workspace:${session.device}`, 180);
+        return json(response, 200, ownedWorkspaceRelay.act(input, session, accountIdentity.browser, accountIdentity.token));
+      }
       if (input?.action === 'owned-agent-sources') {
         if (!session) throw mustLogin();
         checkRate(buckets, `owned-agent-sources:${session.device}`, 120);
         if (input.actorCode !== session.code) throw loginChanged();
-        return json(response, 200, mobileSources.list(session.code));
+        return json(response, 200, { sources: ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources) });
       }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();
@@ -967,7 +984,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         }
         if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
         if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
-        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
+        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input, session.device));
         if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
         return json(response, 200, mobileSources.list(session.code, { includeOrigin: true }));
       }
@@ -980,6 +997,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        messageReplies: true,
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),
         ...(currentSession && person && {
@@ -1087,13 +1105,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
       const reacting = input.action === 'react' || input.action === 'group-react';
+      const replying = (input.action === 'send' || input.action === 'group-send') && input.replyTo !== undefined;
       if (reacting && !session) throw mustLogin();
-      if ((input.actorCode !== undefined || reacting || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
+      if ((input.actorCode !== undefined || reacting || replying || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
           input.actorCode !== code) throw conflict();
       if (reacting) {
         if (typeof input.messageId !== 'string' || !messagePattern.test(input.messageId) || (input.emoji !== null && !reactionEmoji.has(input.emoji))) throw invalid();
         receiptKey(input.clientId);
       }
+      if (replying && (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);

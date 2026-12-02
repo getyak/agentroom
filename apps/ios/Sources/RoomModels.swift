@@ -87,6 +87,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var senderId: String? = nil
     var targetAgentName: String? = nil
     var agentJobState: String? = nil
+    var replyTo: String? = nil
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
@@ -208,6 +209,7 @@ struct FriendState: Decodable, Sendable {
     let contactLabelsSet: [String]?
     let invitation: Invitation?
     let managedMatrix: Bool?
+    let messageReplies: Bool?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 }
@@ -242,6 +244,7 @@ struct FriendGroupMessage: Decodable, Sendable {
     let agentId: String?
     let targetAgentId: String?
     let jobState: String?
+    let replyTo: String?
 }
 
 struct FriendInbox: Decodable, Sendable {
@@ -260,6 +263,7 @@ struct FriendMessage: Decodable, Sendable {
     let from: String
     let text: String
     let createdAt: Date?
+    let replyTo: String?
 }
 
 struct SourceState: Decodable, Sendable {

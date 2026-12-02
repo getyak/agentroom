@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNod
 import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
+import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
@@ -52,6 +53,7 @@ export type FriendsState = {
   sessionExpired?: boolean;
   profileNameEditing?: boolean;
   messageReactions?: boolean;
+  messageReplies?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
   contactPreferences?: FriendContactPreference[];
@@ -59,7 +61,7 @@ export type FriendsState = {
   contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
-type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[] };
+type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string; foundByEmail?: boolean };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
@@ -129,17 +131,19 @@ function registrationKey(browser: boolean) {
 
 type FriendChatDraft = { text: string; canSend: () => boolean };
 
-function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, onBack, handoff }: {
+function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, onBack, handoff }: {
   profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
-  accountRefreshes?: boolean; messageReactions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; onBack: () => void; handoff?: FriendChatDraft;
 }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState(handoff?.text ?? "");
-  const actorCode = social || handoff ? profile.code : undefined;
+  const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
+  const actorCode = social || handoff || messageReplies ? profile.code : undefined;
   const tooLong = draft.trim().length > 4000;
+  const replyUnavailable = Boolean(replyTarget && !messageReplies);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const pending = useRef<{ clientId: string; text: string } | null>(null);
+  const pending = useRef<{ clientId: string; text: string; replyTo?: string } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
@@ -151,7 +155,11 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       if (version === generation.current) { setMessages(result.messages); setError(""); }
     } catch (error) {
       if (version === generation.current) {
-        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) setMessages([]);
+        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
+          setMessages([]);
+          setReplyTarget(null);
+          pending.current = null;
+        }
         setError(errorText(error));
       }
     }
@@ -168,12 +176,15 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || tooLong || busy) return;
+    if (!text || tooLong || busy || replyUnavailable) return;
     if (handoff && !handoff.canSend()) {
       setError("好友关系或账号已变化，请重新选择。");
       return;
     }
-    if (!pending.current || pending.current.text !== text) pending.current = { text, clientId: key() };
+    const replyTo = messageReplies ? replyTarget?.id : undefined;
+    if (pending.current?.text !== text || pending.current.replyTo !== replyTo) {
+      pending.current = { text, clientId: key(), ...(replyTo && { replyTo }) };
+    }
     setBusy(true);
     setError("");
     try {
@@ -184,6 +195,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       generation.current++;
       setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
       setDraft(current => current.trim() === text ? "" : current);
+      setReplyTarget(current => current?.id === replyTo ? null : current);
       pending.current = null;
       void refresh();
     } catch (error) { setError(errorText(error)); }
@@ -194,21 +206,35 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
       <div><strong>{friend.name}</strong><small>{friend.code}</small></div></header>
     <div className="friends-messages" role="log" aria-label="好友消息" ref={list}>
-      {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`} key={message.id} data-testid="friends-message">
+      {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`}
+        key={message.id} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
+        {message.replyTo && <FriendReplyQuote target={messages.find(item => item.id === message.replyTo)}
+          onJump={id => jumpToFriendMessage(list.current, id)} />}
         <span><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
-        {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
-          submit={async (emoji, clientId) => {
-            await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
-            await refresh();
+        <div className="friends-message-tools">
+          {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
+            setReplyTarget(message);
+            composerInput.current?.focus();
           }} />}
+          {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
+            submit={async (emoji, clientId) => {
+              await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
+              await refresh();
+            }} />}
+        </div>
       </div>) : <p className="friends-muted">还没有消息。</p>}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
     {tooLong && <p role="status" className="friends-muted">好友消息最多 4000 字，请删减草稿后发送。</p>}
+    {replyTarget && <FriendReplyPreview target={replyTarget} disabled={busy} onCancel={() => {
+      setReplyTarget(null);
+      composerInput.current?.focus();
+    }} />}
+    {replyUnavailable && <p role="status" className="friends-muted">当前服务无法发送引用。可等服务恢复，或取消引用后发送。</p>}
     <form className="friends-row" onSubmit={send}>
       <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
       <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-      <button type="submit" className="friends-button primary" disabled={busy || tooLong || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
+      <button type="submit" className="friends-button primary" disabled={busy || tooLong || replyUnavailable || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
     </form>
   </section>;
 }
@@ -233,7 +259,7 @@ export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; te
 
   if (invalid || !profile) return null;
   if (recipient) return <FriendChat key={recipient.code} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
-    revision={state?.revision} refreshCount={0} onBack={onClose}
+    revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies}
     handoff={{ text, canSend: () => canUseRecipient(recipient.code) }} />;
   return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
     {recipients.length ? recipients.map(person => <div className="friends-row" key={person.code}>
@@ -750,7 +776,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       <FriendRooms rooms={[groupInvite]} friends={[]} open={openGroup} refresh={refresh} inviteOnly onDecline={webWorkspace?.onCloseChat} />
     </> : room ?
       <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
-        revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents} messageReactions={state.messageReactions}
+        revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
@@ -764,7 +791,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-        messageReactions={state.messageReactions} onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies}
+        onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
       {!matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>

@@ -9,7 +9,7 @@ import { digest } from '../apps/personal/server/store.mjs';
 
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium, expect } = requireDesktop('@playwright/test');
-const { AGENTROOM_EVIDENCE_DIR, AGENTROOM_AGENT_CARD_STATIC_DIR } = process.env;
+const { AGENTROOM_EVIDENCE_DIR, AGENTROOM_AGENT_CARD_STATIC_DIR, AGENTROOM_OWNED_WORKSPACE_REAL_MODEL: model } = process.env;
 if (!AGENTROOM_EVIDENCE_DIR || !AGENTROOM_AGENT_CARD_STATIC_DIR) {
   throw new Error('Set the guarded evidence and built web directories');
 }
@@ -18,6 +18,11 @@ const codes = new Map();
 const ownerEmail = 'owned-directory-owner@example.test';
 const strangerEmail = 'owned-directory-other@example.test';
 const sourceOrigin = 'https://owned-directory-source.example.test';
+const engine = model ? 'codex' : 'pi';
+const agentId = 'agent_' + engine;
+const macMarker = 'Mac-' + randomBytes(6).toString('hex');
+const webMarker = 'Web-' + randomBytes(6).toString('hex');
+const question = marker => 'Reply with this exact code and nothing else: ' + marker;
 const token = () => randomBytes(32).toString('base64url');
 let clock = Date.now();
 let friends;
@@ -31,7 +36,7 @@ async function post(url, data, headers = {}) {
     body: JSON.stringify(data),
   });
   const result = await response.json();
-  assert.equal(response.status, 200, `${data.action ?? url} ${result.error?.code ?? ''}`);
+  assert.ok(response.ok, `${data.action ?? url} ${result.error?.code ?? response.status}`);
   return result;
 }
 
@@ -50,12 +55,15 @@ try {
 
   workspace = await createPersonalServer({
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
-    discoverLocalAgents: async () => ({ agents: [{
-      id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true },
-    }] }),
+    ...(!model && {
+      discoverLocalAgents: async () => ({ agents: [{
+        id: engine, name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true },
+      }] }),
+      executeLocalAgent: async () => ({ markdown: 'Isolated Agent reply' }),
+    }),
     mobileCompanion: {
       port: 0, publicOrigin: sourceOrigin, ownerCode: owner.profile.code, pairingCodeHash: digest(token()),
-      sourceName: '我的 Mac mini', agentIds: ['agent_pi'],
+      sourceName: '我的 Mac mini', agentIds: [agentId], allowWebChats: true,
     },
   });
   const macAddress = await workspace.listen();
@@ -63,12 +71,12 @@ try {
   const macStart = await desktop('/friends', { action: 'auth-start', email: ownerEmail });
   const mac = await desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(ownerEmail) });
   assert.equal(mac.profile.code, owner.profile.code);
-  const { contacts: [agent] } = await desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() });
+  const { contacts: [agent] } = await desktop('/contacts/local', { agentIds: [engine], clientId: randomUUID() });
 
   const readCatalog = () => friendAction('owned-agent-sources', { actorCode: owner.profile.code }, owner.sessionToken);
-  await expect.poll(async () => (await readCatalog()).sources[0]?.agents.map(agent => agent.id)).toEqual(['agent_pi']);
+  await expect.poll(async () => (await readCatalog()).sources[0]?.agents.map(agent => agent.id)).toEqual([agentId]);
   const { sources: [source] } = await readCatalog();
-  assert.deepEqual(Object.keys(source).sort(), ['agents', 'id', 'name', 'updatedAt']);
+  assert.deepEqual(Object.keys(source).filter(key => key !== 'webChat').sort(), ['agents', 'id', 'name', 'updatedAt']);
 
   clock += 61_000;
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
@@ -93,13 +101,37 @@ try {
   const sourceRow = catalog.getByTestId('web-owned-agent-source');
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
   await expect(sourceRow).toContainText('我的 Mac mini');
-  await expect(sourceRow.getByTestId('web-owned-agent')).toHaveAttribute('data-agent-id', 'agent_pi');
+  await expect(sourceRow.getByTestId('web-owned-agent')).toHaveAttribute('data-agent-id', agentId);
   await expect(sourceRow.getByTestId('web-owned-agent')).toContainText(source.agents[0].name);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await desktop('/contacts/' + agent.id, { version: agent.version, name: '研究 Agent', clientId: randomUUID() });
+  await desktop('/contacts/' + agent.id, { version: agent.version, name: '研究 Agent', clientId: randomUUID(),
+    ...(model && { configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' } }),
+  });
   await expect(sourceRow.getByTestId('web-owned-agent')).toContainText('研究 Agent', { timeout: 17_000 });
+  const original = await desktop('/chats', { kind: 'direct', memberIds: [agentId], clientId: randomUUID() });
+  await desktop('/threads/' + original.id + '/messages', { clientId: randomUUID(), text: question(macMarker) });
+  await sourceRow.getByTestId('web-owned-agent-open').click();
+  await expect(page).toHaveURL(/workspace=/);
+  const conversationUrl = page.url();
+  const chat = page.getByTestId('web-owned-workspace-chat');
+  await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+  const replies = chat.getByTestId('web-owned-chat-message').and(page.locator('[data-author="assistant"]'));
+  if (model) await expect(replies.first()).toContainText(macMarker, { timeout: 120_000 });
+  await expect(chat.getByTestId('web-owned-chat-message').filter({ hasText: question(macMarker) })).toHaveCount(1);
+  await chat.getByTestId('web-owned-chat-input').fill(question(webMarker));
+  await chat.getByTestId('web-owned-chat-send').click();
+  await expect(replies).toHaveCount(2, { timeout: 120_000 });
+  if (model) await expect(replies.last()).toContainText(webMarker);
+  const snapshot = await (await fetch(`http://127.0.0.1:${macAddress.port}/api/threads/${original.id}`)).json();
+  assert.equal(snapshot.messages.filter(item => item.role === 'user' && item.text === question(webMarker)).length, 1);
   await page.reload();
+  await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+  await expect(replies).toHaveCount(2);
+  await page.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-chat-390.png') });
+  await page.getByTestId('web-nav-agents').click();
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
+  console.log(model ? 'PASS real Codex replies on Mac and Web in the original thread after reload' :
+    'PASS Mac and Web send and read the original private conversation after reload');
 
   await page.getByTestId('web-nav-settings').click();
   await page.getByTestId('friends-account-logout').click();
@@ -108,6 +140,9 @@ try {
   await signIn(strangerEmail);
   await expect(catalog).toContainText('当前账号没有已发布的工作区');
   await expect(sourceRow).toHaveCount(0);
+  await page.goto(conversationUrl);
+  await expect(chat.getByTestId('web-owned-chat-message')).toHaveCount(0);
+  await expect(chat).toContainText('这个工作区或 Agent 当前不可用');
 
   await page.getByTestId('web-nav-settings').click();
   await page.getByTestId('friends-account-logout').click();
