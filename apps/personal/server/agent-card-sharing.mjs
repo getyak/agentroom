@@ -223,6 +223,13 @@ export class AgentCardSharing {
       WHERE low=? AND high=? AND state='accepted'`).get(recipient, ...[owner, recipient].sort()));
   }
 
+  hasEmailInvitationFrom(recipient, owner) {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM agent_cards a JOIN friend_accounts f ON f.email_key=a.recipient
+      WHERE a.owner=? AND f.code=? AND a.audience='email' AND a.revoked=0 LIMIT 1
+    `).get(owner, recipient));
+  }
+
   create(input, session, origin) {
     const clientId = validate(receiptPattern, input.clientId);
     const localAgentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);

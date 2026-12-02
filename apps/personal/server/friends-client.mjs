@@ -113,7 +113,7 @@ export class FriendsClient {
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
       (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
     if (sessionRef && usesProvider) throw loginChanged();
-    const checksSession = !input || ['lookup-email', 'set-email-discovery', 'auth-logout'].includes(input.action);
+    const checksSession = !input || ['lookup-email', 'set-email-discovery', 'contact-preferences-set', 'auth-logout'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };
