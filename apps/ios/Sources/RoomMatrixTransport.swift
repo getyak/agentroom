@@ -49,7 +49,7 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var owner: RoomMatrixOwner?
     @ObservationIgnored private var session: MatrixSavedSession?
     @ObservationIgnored private var client: Client?
-    @ObservationIgnored private var syncHandle: TaskHandle?
+    @ObservationIgnored private var syncTask: Task<Void, Never>?
     @ObservationIgnored private var roomRefresh: Task<Void, Never>?
     @ObservationIgnored private var needsRoomRefresh = false
     @ObservationIgnored private var epoch = UUID()
@@ -307,8 +307,8 @@ final class RoomMatrixTransport {
 
     private func detach(owner: RoomMatrixOwner?) {
         epoch = UUID()
-        syncHandle?.cancel()
-        syncHandle = nil
+        syncTask?.cancel()
+        syncTask = nil
         roomRefresh?.cancel()
         roomRefresh = nil
         needsRoomRefresh = false
@@ -328,11 +328,27 @@ final class RoomMatrixTransport {
         session = saved
         account = saved.account
         hasSavedAccount = true
-        let listener = MatrixSyncListener { [weak self] in
-            Task { @MainActor in self?.scheduleRoomRefresh(epoch: currentEpoch) }
-        }
-        syncHandle = client.syncV2(settings: .init(fullState: true), listener: listener)
         scheduleRoomRefresh(epoch: currentEpoch)
+        syncTask = Task { [weak self] in
+            var fullState = true
+            var backoffSeconds = 1
+            while !Task.isCancelled, self?.epoch == currentEpoch {
+                do {
+                    // The SDK persists and reuses its own incrementing sync token.
+                    // The FFI continuous loop ends on an error, so retry one-shot long polls here.
+                    _ = try await client.syncOnceV2(settings: .init(timeoutMs: 30_000, fullState: fullState))
+                    guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
+                    fullState = false
+                    backoffSeconds = 1
+                    self?.scheduleRoomRefresh(epoch: currentEpoch)
+                    try await Task.sleep(for: .milliseconds(250))
+                } catch {
+                    guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
+                    try? await Task.sleep(for: .seconds(backoffSeconds))
+                    backoffSeconds = min(backoffSeconds * 2, 30)
+                }
+            }
+        }
     }
 
     private func scheduleRoomRefresh(epoch currentEpoch: UUID) {
@@ -453,14 +469,6 @@ private final class MatrixOpenTimeline {
     var snapshotVersion: UInt64 = 0
 
     init(roomId: String) { self.roomId = roomId }
-}
-
-private final class MatrixSyncListener: SyncListenerV2 {
-    private let update: @Sendable () -> Void
-
-    init(update: @escaping @Sendable () -> Void) { self.update = update }
-
-    func onUpdate(response: SyncResponseV2) { update() }
 }
 
 private final class MatrixTimelineListener: TimelineListener {
