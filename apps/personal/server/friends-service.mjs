@@ -47,7 +47,7 @@ const actionFields = {
   'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
-  'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'favorite', 'hidden'],
+  'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'labelsSet', 'favorite', 'hidden'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
@@ -100,7 +100,7 @@ function preferenceText(value, limit) {
 }
 function projectContactPreference(row) {
   return { code: row.peer, alias: row.alias, note: row.note, labels: JSON.parse(row.labels),
-    favorite: Boolean(row.favorite), hidden: Boolean(row.hidden), version: row.version };
+    labelsSet: Boolean(row.labels_set), favorite: Boolean(row.favorite), hidden: Boolean(row.hidden), version: row.version };
 }
 function peerCode(value) {
   const code = validString(value, 40).toUpperCase().replaceAll('-', '');
@@ -170,7 +170,7 @@ class FriendDirectory {
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
       CREATE TABLE IF NOT EXISTS friend_contact_preferences (
         owner TEXT NOT NULL REFERENCES people(code), peer TEXT NOT NULL REFERENCES people(code),
-        alias TEXT NOT NULL, note TEXT NOT NULL, labels TEXT NOT NULL,
+        alias TEXT NOT NULL, note TEXT NOT NULL, labels TEXT NOT NULL, labels_set INTEGER NOT NULL DEFAULT 0,
         favorite INTEGER NOT NULL, hidden INTEGER NOT NULL, version INTEGER NOT NULL,
         PRIMARY KEY(owner,peer), CHECK(owner<>peer)
       );
@@ -215,6 +215,10 @@ class FriendDirectory {
         PRIMARY KEY(actor,client_id)
       );
     `);
+    const contactPreferenceColumns = this.db.prepare('PRAGMA table_info(friend_contact_preferences)').all();
+    if (!contactPreferenceColumns.some(column => column.name === 'labels_set')) {
+      this.db.exec('ALTER TABLE friend_contact_preferences ADD COLUMN labels_set INTEGER NOT NULL DEFAULT 1');
+    }
     this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('browser_key', ?)").run(randomBytes(32).toString('base64url'));
     this.browserKey = this.db.prepare("SELECT value FROM settings WHERE key='browser_key'").get().value;
     this.groups = new FriendGroups(this);
@@ -317,12 +321,12 @@ class FriendDirectory {
   setContactPreferences(owner, input) {
     const peer = peerCode(input.code);
     if (peer === owner || !Number.isSafeInteger(input.version) || input.version < 0 ||
-        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' ||
+        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' || typeof input.labelsSet !== 'boolean' ||
         !Array.isArray(input.labels) || input.labels.length > 12) throw invalid();
     const alias = preferenceText(input.alias, 64);
     const note = preferenceText(input.note, 500);
     const labels = input.labels.map(readContactLabelName);
-    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length) throw invalid();
+    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length || labels.length && !input.labelsSet) throw invalid();
     const encodedLabels = JSON.stringify(labels);
     return this.transaction(() => {
       const existing = this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? AND peer=?').get(owner, peer);
@@ -332,23 +336,24 @@ class FriendDirectory {
             !this.agentCards?.hasEmailInvitationFrom(owner, peer)) throw missing();
       }
       const version = existing?.version ?? 0;
+      const labelsSet = input.labelsSet || Boolean(existing?.labels_set);
       const unchanged = existing ? existing.alias === alias && existing.note === note && existing.labels === encodedLabels &&
-        Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
-        : !alias && !note && !labels.length && !input.favorite && !input.hidden;
+        Boolean(existing.labels_set) === labelsSet && Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
+        : !alias && !note && !labelsSet && !input.favorite && !input.hidden;
       if (input.version !== version && !(unchanged && version === input.version + 1)) throw conflict();
       if (unchanged) return {
-        contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version },
+        contactPreference: { code: peer, alias, note, labels, labelsSet, favorite: input.favorite, hidden: input.hidden, version },
         revision: this.revision(owner),
       };
       const next = version + 1;
       this.db.prepare(`
-        INSERT INTO friend_contact_preferences(owner,peer,alias,note,labels,favorite,hidden,version)
-          VALUES (?,?,?,?,?,?,?,?)
+        INSERT INTO friend_contact_preferences(owner,peer,alias,note,labels,labels_set,favorite,hidden,version)
+          VALUES (?,?,?,?,?,?,?,?,?)
         ON CONFLICT(owner,peer) DO UPDATE SET alias=excluded.alias,note=excluded.note,labels=excluded.labels,
-          favorite=excluded.favorite,hidden=excluded.hidden,version=excluded.version
-      `).run(owner, peer, alias, note, encodedLabels, Number(input.favorite), Number(input.hidden), next);
+          labels_set=excluded.labels_set,favorite=excluded.favorite,hidden=excluded.hidden,version=excluded.version
+      `).run(owner, peer, alias, note, encodedLabels, Number(labelsSet), Number(input.favorite), Number(input.hidden), next);
       this.bump(owner);
-      return { contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version: next },
+      return { contactPreference: { code: peer, alias, note, labels, labelsSet, favorite: input.favorite, hidden: input.hidden, version: next },
         revision: this.revision(owner) };
     });
   }

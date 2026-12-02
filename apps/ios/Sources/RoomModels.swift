@@ -41,6 +41,7 @@ struct RoomContactPreference: Codable, Sendable {
     var alias = ""
     var note = ""
     var labels: [String] = []
+    var labelsSet = false
     var favorite = false
     var hidden = false
 

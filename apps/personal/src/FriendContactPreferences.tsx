@@ -13,6 +13,7 @@ export type FriendContactPreference = {
   alias: string;
   note: string;
   labels: string[];
+  labelsSet: boolean;
   favorite: boolean;
   hidden: boolean;
 };
@@ -61,7 +62,10 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
   const [error, setError] = useState("");
 
   function edit() {
-    setDraft(value ?? { code, version: 0, alias: "", note: "", labels: legacyLabels.slice(0, 12), favorite: false, hidden: false });
+    const initial = value ?? { code, version: 0, alias: "", note: "", labels: [], labelsSet: false, favorite: false, hidden: false };
+    setDraft(!initial.labelsSet && legacyLabels.length
+      ? { ...initial, labels: legacyLabels.slice(0, 12), labelsSet: true }
+      : initial);
     setNewLabel("");
     setError("");
   }
@@ -70,7 +74,7 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
     const name = newLabel.normalize("NFKC").trim();
     if (!draft || !name || [...name].length > 24 || draft.labels.length >= 12 ||
         draft.labels.some(label => contactLabelNameKey(label) === contactLabelNameKey(name))) return;
-    setDraft({ ...draft, labels: [...draft.labels, name] });
+    setDraft({ ...draft, labels: [...draft.labels, name], labelsSet: true });
     setNewLabel("");
   }
 
@@ -104,7 +108,8 @@ function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
           onChange={event => setDraft({ ...draft, note: event.target.value })} data-testid="friend-contact-note" /></label>
         <div className="friends-actions" aria-label="标签">
           {draft.labels.map(label => <button type="button" className="friends-text" key={label}
-            onClick={() => setDraft({ ...draft, labels: draft.labels.filter(value => value !== label) })}
+            onClick={() => setDraft({ ...draft, labels: draft.labels.filter(value => value !== label), labelsSet: true })}
+            data-testid={`friend-contact-label-remove-${contactLabelNameKey(label)}`}
             aria-label={`移除标签 ${label}`}><X size={13} aria-hidden="true" />{label}</button>)}
         </div>
         <div className="friends-row">

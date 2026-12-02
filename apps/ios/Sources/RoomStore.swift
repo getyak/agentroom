@@ -999,7 +999,8 @@ final class RoomStore {
         do {
             let result = try await service.action(ContactPreferenceReply.self, "contact-preferences-set", token: current.token,
                 fields: ["actorCode": current.profile.code, "code": preference.code, "alias": preference.alias, "note": preference.note],
-                numbers: ["version": preference.version], flags: ["favorite": preference.favorite, "hidden": preference.hidden],
+                numbers: ["version": preference.version],
+                flags: ["favorite": preference.favorite, "hidden": preference.hidden, "labelsSet": preference.labelsSet],
                 lists: ["labels": preference.labels])
             guard accountSessionID == expectedSessionID, !Task.isCancelled,
                   result.contactPreference.code == preference.code else { throw CancellationError() }

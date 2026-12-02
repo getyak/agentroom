@@ -115,9 +115,23 @@ try {
   await signIntoFriends(recipient, 'Native card recipient');
   const ownerGroup = invitations.getByTestId('received-agent-owner');
   await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
+  const localAccount = (await request({ path: '/api/friends', method: 'GET' })).body;
+  const legacyLabel = await request({ path: '/api/contact-labels', method: 'POST', body: {
+    action: 'assign', target: JSON.stringify(['friends', localAccount.origin, localAccount.profile.code, owner.profile.code]), name: 'Legacy',
+  } });
+  assert.equal(legacyLabel.status, 200);
+  await page.reload();
+  await page.getByTestId('im-nav-contacts').click();
+  await page.getByTestId('im-friends-open').click();
+  await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
   await ownerGroup.getByTestId('received-agent-owner-preferences').click();
   const preferences = ownerGroup.getByTestId('friend-contact-preferences');
   await preferences.getByTestId('friend-contact-preferences-edit').click();
+  const oldTag = preferences.getByTestId('friend-contact-label-remove-legacy');
+  await oldTag.click();
+  await preferences.getByTestId('friend-contact-preferences-save').click();
+  await preferences.getByTestId('friend-contact-preferences-edit').click();
+  await expect(oldTag).toHaveCount(0);
   await preferences.getByTestId('friend-contact-alias').fill('Native research partner');
   await preferences.getByTestId('friend-contact-note').fill('Confirm the next draft');
   await preferences.getByTestId('friend-contact-label').fill('Research');

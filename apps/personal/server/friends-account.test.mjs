@@ -73,7 +73,7 @@ test('private contact preferences follow the owner between sessions and can clas
 
   const preference = {
     code: peer.code, alias: '林同学', note: '下周确认资料', labels: ['研究', '朋友'],
-    favorite: true, hidden: false,
+    labelsSet: true, favorite: true, hidden: false,
   };
   const command = { action: 'contact-preferences-set', actorCode: owner.code, version: 0, ...preference };
   const first = await mac.act(command);
@@ -91,7 +91,7 @@ test('private contact preferences follow the owner between sessions and can clas
   assert.equal((await f.raw(action, { ...fields, actorCode: peer.code }, browser)).status, 409);
   assert.equal((await f.raw(action, { ...fields, note: 'stale edit' }, browser)).status, 409);
 
-  const receivedOwner = { code: agentOwner.code, alias: 'Agent 来源', note: '', labels: ['研究'], favorite: false, hidden: true };
+  const receivedOwner = { code: agentOwner.code, alias: 'Agent 来源', note: '', labels: ['研究'], labelsSet: true, favorite: false, hidden: true };
   assert.equal((await f.raw(action, { ...receivedOwner, actorCode: owner.code, version: 0 }, browser)).status, 404);
   await inviter.act({ action: 'card-create', audience: 'email', recipient: ownerEmail, clientId: randomUUID(),
     localAgentId: 'agent_pi', name: 'Research Agent' });
@@ -101,6 +101,9 @@ test('private contact preferences follow the owner between sessions and can clas
   assert.deepEqual(hidden.body.contactPreference, { ...stored, version: 2, hidden: true });
   assert.deepEqual((await inviter.state()).contactPreferences, []);
   assert.equal((await friend.state()).relationships.find(item => item.person.code === owner.code).state, 'accepted');
+  const clearLegacy = { code: owner.code, alias: '', note: '', labels: [], labelsSet: true, favorite: false, hidden: false };
+  const cleared = await friend.act({ action, actorCode: peer.code, version: 0, ...clearLegacy });
+  assert.deepEqual(cleared.contactPreference, { ...clearLegacy, version: 1 });
   await f.restart(true);
   const restored = (await f.raw(undefined, {}, browser)).body.contactPreferences;
   assert.equal(restored.find(item => item.code === peer.code).hidden, true);
