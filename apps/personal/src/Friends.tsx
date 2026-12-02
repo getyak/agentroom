@@ -43,6 +43,7 @@ type Relationship = {
 type Invitation = { id: string; expiresAt: string; claims: number; revealable?: boolean };
 type ProfileAgent = { id: string; name: string };
 export type FriendsState = {
+  cardSentRequests?: boolean;
   enabled: boolean;
   profile: Person | null;
   relationships: Relationship[];

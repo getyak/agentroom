@@ -47,6 +47,7 @@ import { createMatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
 import { ApprovalSource } from "./ApprovalSource";
+import { SentAgentRequests } from "./SentAgentRequests";
 import { ApprovalInboxRow, approvalEmptyText, ApprovalModes } from "./ApprovalInbox";
 import { approvalInboxItems, approvalOperationKey, filterApprovalInbox, isWorkspaceApproval, unresolvedApproval, type ApprovalMode } from "./approval-inbox";
 import { relationshipApprovals, RelationshipApprovalDetail, type CollaborationApprovals } from "./RelationshipApprovals";
@@ -1059,6 +1060,8 @@ function Messenger() {
         {screen === "contacts" && agentGroup("setup", "待配置", setup)}
         {screen === "approvals" && shownApprovals.map(item => <ApprovalInboxRow key={item.key} entry={item}
           selected={selectedInboxItem?.key === item.key} select={() => { clearApprovalSelection(); setApprovalKey(item.key); setMobileDetail(true); }} />)}
+        {screen === "approvals" && approvalMode === "outgoing" && friendsActorCode && friendsState?.cardSentRequests &&
+          <SentAgentRequests key={friendsActorCode} actorCode={friendsActorCode} revision={friendsState.revision} />}
         {!loading && screen === "approvals" && shownApprovals.length === 0 &&
           <div className="im-list-empty" data-testid="im-approval-empty">{approvalEmptyText(approvalMode, filter !== "all" || Boolean(search.trim()))}</div>}
         {!loading && screen === "contacts" && people.length + shownMatrixContacts.length + matchedFriends.length + taggedMatrixAgents.size === 0 &&

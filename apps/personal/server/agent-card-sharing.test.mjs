@@ -154,6 +154,85 @@ test('a share deadline stops new claims and late delivery while an authorized re
   assert.doesNotThrow(() => checkFriendsRelease(database, ''));
 });
 
+test('sent approvals preserve receipts across later requests and stay scoped to the requesting account', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('outgoing-owner@example.test');
+  const peer = await f.login('outgoing-peer@example.test', true);
+  const foreign = await f.login('outgoing-foreign@example.test');
+  const { card } = await f.create(owner.auth, {
+    audience: 'email', recipient: 'outgoing-peer@example.test', requireApproval: true, name: 'Field Notes',
+  });
+  const chat = await f.open(card, {}, peer.auth);
+  const fields = { token: card.token, conversationId: chat.conversation.id };
+  const send = (text) => f.ok('card-send', { ...fields, clientId: randomUUID(), text }, chat.auth);
+  const actorCode = peer.profile.code;
+  const list = (filter = {}) => f.ok('card-sent-requests', { actorCode, ...filter }, peer.auth);
+  const first = await send('The first question');
+  const firstId = first.pendingRequestId;
+  assert.equal((await list()).requests[0].requestId, firstId);
+  assert.equal((await f.raw('card-sent-requests', { actorCode }, foreign.auth)).status, 409);
+  assert.deepEqual((await f.ok('card-sent-requests', { actorCode: foreign.profile.code }, foreign.auth)).requests, []);
+  assert.equal((await f.raw('card-sent-request-open', { actorCode: foreign.profile.code, requestId: firstId }, foreign.auth)).status, 404);
+  const destination = await f.ok('card-sent-request-open', { actorCode, requestId: firstId }, peer.auth);
+  assert.equal(destination.conversationId, fields.conversationId);
+  assert.match(destination.url, /#card=/);
+
+  const approved = { conversationId: fields.conversationId, requestId: firstId, decision: 'once' };
+  await f.ok('card-decide', approved, owner.auth);
+  const prior = (await list()).requests[0];
+  assert.equal(prior.status, 'approved');
+  assert.equal(prior.decidedAt, f.now);
+  assert.equal(prior.expiresAt, f.now + 3600_000);
+  f.advance(3600_001);
+  const second = await send('A replacement question');
+  await f.ok('card-sent-request-withdraw', { actorCode, requestId: second.pendingRequestId }, peer.auth);
+  await f.restart();
+  const readback = await list({ query: 'field notes' });
+  assert.deepEqual(readback.requests.map(r => [r.requestId,r.status]), [[second.pendingRequestId, 'withdrawn'], [firstId, 'approved']]);
+  assert.equal(readback.requests[1].expiresAt, prior.expiresAt);
+  assert.deepEqual((await list({ status: 'withdrawn' })).requests.map(r => r.requestId), [second.pendingRequestId]);
+  assert.deepEqual((await list({ query: 'unrelated' })).requests, []);
+
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.equal((await list()).requests[0].canOpen, false);
+  assert.equal((await f.raw('card-sent-request-open', { actorCode, requestId: firstId }, peer.auth)).status, 404);
+});
+
+test('identifiable prior approvals survive a replacement and older pages retain their cursor', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('legacy-outgoing-owner@example.test');
+  const peer = await f.login('legacy-outgoing-peer@example.test');
+  const { card } = await f.create(owner.auth, {
+    audience: 'email', recipient: 'legacy-outgoing-peer@example.test', requireApproval: true,
+  });
+  const chat = await f.open(card, {}, peer.auth);
+  const fields = { token: card.token, conversationId: chat.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'Existing request' }, peer.auth);
+  await f.ok('card-decide', { ...fields, token: undefined, requestId: sent.pendingRequestId, decision: 'once' }, owner.auth);
+  const old = new DatabaseSync(f.databasePath);
+  try {
+    old.prepare('UPDATE agent_card_messages SET approval_status=NULL,approval_at=NULL,approval_expires_at=NULL WHERE id=?')
+      .run(sent.pendingRequestId);
+  } finally { old.close(); }
+  await f.restart();
+  f.advance(3600_001);
+  const requestIds = [];
+  for (let i = 0; i < 40; i++) {
+    if (i === 25) await f.restart();
+    const reply = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'Request ' + i }, peer.auth);
+    requestIds.push(reply.pendingRequestId);
+    await f.ok('card-sent-request-withdraw', { actorCode: peer.profile.code, requestId: reply.pendingRequestId }, peer.auth);
+  }
+  const query = { actorCode: peer.profile.code };
+  const page = await f.ok('card-sent-requests', query, peer.auth);
+  assert.deepEqual(new Set(page.requests.map(item => item.requestId)), new Set(requestIds));
+  assert.ok(page.nextCursor);
+  const earlier = await f.ok('card-sent-requests', { ...query, before: page.nextCursor }, peer.auth);
+  assert.deepEqual(earlier.requests.map(item => [item.requestId,item.status]), [[sent.pendingRequestId, 'approved']]);
+  assert.ok(earlier.requests[0].expiresAt);
+  assert.equal(earlier.requests[0].decidedAt, undefined);
+});
+
 test('a visitor can withdraw the exact pending approval and retry in the same shared conversation', async t => {
   const f = await fixture(t);
   const owner = await f.login('withdraw-owner@example.test');

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SentAgentRequests } from "./SentAgentRequests";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
@@ -117,6 +118,8 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
           })}
         </section>}
         <ReceivedAgentInvitations actorCode={actorCode} revision={state.revision} scope="pending" reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
+        {state.cardSentRequests && <SentAgentRequests key={actorCode} actorCode={actorCode} revision={state.revision}
+          reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />}
         <WebOwnedApprovalPreviews key={actorCode} actorCode={actorCode} reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
       </div>
     </div>

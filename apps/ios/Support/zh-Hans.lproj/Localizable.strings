@@ -335,3 +335,14 @@
 
 "Withdraw request" = "撤回申请";
 "Request withdrawn" = "申请已撤回";
+
+"Sent Agent requests" = "我发出的 Agent 申请";
+"Request approved" = "申请已批准";
+"Request expired" = "申请已过期";
+"No matching requests" = "没有符合条件的申请";
+"Agent or sender" = "Agent 或分享者";
+"Back to latest" = "返回最新";
+"Show earlier requests" = "查看更早的申请";
+"Access until %@" = "授权至 %@";
+"Open original conversation" = "打开原会话";
+"Conversation access ended" = "原会话的访问已结束";
