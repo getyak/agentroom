@@ -230,3 +230,8 @@
 "The image response is too large." = "收到的照片数据超出大小限制。";
 "This photo couldn’t be read." = "无法读取这张照片。";
 "This photo is too large. Choose a smaller photo." = "照片过大，请选择较小的照片。";
+"Preview image" = "预览图片";
+"Opening image" = "正在打开图片";
+"Encrypted image" = "加密图片";
+"Image unavailable" = "图片无法预览";
+"Image" = "图片";

@@ -257,7 +257,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         return true;
       },
       async sendImages() {
-        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64');
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMQmLABiBhQKABPBQfhkHwF3wAAAABJRU5ErkJggg==', 'base64');
         const key = randomBytes(32);
         const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
         const cipher = createCipheriv('aes-256-ctr', key, iv);
@@ -268,7 +268,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         });
         const image = {
           msgtype: MsgType.Image, body: 'A caption from the Matrix peer.', filename: 'federated-image.png',
-          info: { mimetype: 'image/png', size: png.length, w: 1, h: 1 },
+          info: { mimetype: 'image/png', size: png.length, w: 2, h: 3 },
           file: { url, v: 'v2', iv: iv.toString('base64').replace(/=+$/, ''),
             key: { kty: 'oct', alg: 'A256CTR', ext: true, key_ops: ['encrypt', 'decrypt'], k: key.toString('base64url') },
             hashes: { sha256: createHash('sha256').update(bytes).digest('base64').replace(/=+$/, '') } },
@@ -297,6 +297,23 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         if (!imageId) return false;
         const redaction = await peer.redactEvent(roomId, imageId);
         return Boolean(redaction.event_id);
+      },
+      async revokePreviewDevice() {
+        const { devices } = await phone.client.getDevices();
+        const previews = devices.filter(device => /^AGENTROOMIOS[A-F0-9]{32}$/.test(device.device_id)
+          && device.device_id !== phone.client.getDeviceId());
+        if (previews.length !== 1) throw new Error('Expected one isolated AgentRoom iPhone device.');
+        const { device_id: deviceId } = previews[0];
+        try {
+          await phone.client.deleteDevice(deviceId);
+        } catch (error) {
+          if (error.httpStatus !== 401 || typeof error.data?.session !== 'string') throw error;
+          await phone.client.deleteDevice(deviceId, {
+            type: 'm.login.password', identifier: { type: 'm.id.user', user: phone.userId },
+            password: phone.password, session: error.data.session,
+          });
+        }
+        return !(await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
       },
       async verify() {
         const eventId = await until(async () => {

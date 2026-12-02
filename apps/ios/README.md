@@ -51,7 +51,7 @@ Private workspaces are intended for an authorized Tailnet or equivalent private 
 
 The app keeps Friends messaging and Matrix encrypted conversations under their respective accounts. In Account → Matrix, enter the existing password-enabled Matrix homeserver and full Matrix ID. The iPhone signs in as its own Matrix device and uses an encrypted local SDK store. Chats → Encrypted Chats shows joined standard Megolm rooms. Restore History uses an existing homeserver key backup and its recovery key. Desktop AgentRoom contact rooms require their separate encrypted acceptance receipt, and old room-key file import and device verification remain desktop workflows.
 
-Encrypted image messages with a Matrix encrypted file descriptor appear as attachment rows with any filename and caption. The row indicates that preview is unavailable on iPhone.
+Encrypted image messages with a Matrix encrypted file descriptor appear as attachment rows with any filename and caption. Choose **Preview image** to open a supported JPEG or PNG. The iPhone fetches the encrypted bytes directly from its signed-in Matrix homeserver, verifies the checksum before decryption, and checks the current room membership and original event again before showing the image. The preview stays in memory and closes when the message is withdrawn, the conversation closes or the homeserver confirms loss of authorization. A temporary connection failure preserves the open preview. It accepts attachments up to 8 MiB and 16 million pixels.
 
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
 
@@ -65,7 +65,7 @@ Keep the `.xcresult` bundle in the managed artifact. The test attaches screensho
 
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
 
-Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. Each fixture server allows federation with its exact peer and trusts only that peer's ephemeral TLS certificate. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the event type on both servers. The UI test checks the image filename and caption, hides both an encrypted event with a clear attachment and a plaintext event with an encrypted file descriptor, and removes the valid image after redaction. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
+Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. Each fixture server allows federation with its exact peer and trusts only that peer's ephemeral TLS certificate. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the event type on both servers. The UI test checks the image filename and caption, explicitly previews the image, and confirms redaction removes both the attachment and its open preview. A second image renders before the fixture revokes only the iPhone's Matrix device, which closes the active preview. The test also checks that a clear attachment and a plaintext event with an encrypted file descriptor stay hidden. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
 
 ### Live Activity acceptance
 
