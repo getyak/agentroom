@@ -198,6 +198,10 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     </main>}
     {route.view === "settings" && <main className="web-page" data-testid="web-settings">
       <div className="web-page-inner"><header className="web-page-header"><h1>账号设置</h1></header>
+        {state.matrixWebOrigin && <section className="web-session-list">
+          <header><h2>加密会话</h2><a className="web-button" href={state.matrixWebOrigin} target="_blank" rel="noopener noreferrer"
+            data-testid="web-matrix-open">打开 Matrix <ArrowRight size={15} aria-hidden="true" /></a></header>
+        </section>}
         <Friends browser accountOnly shareProfile webWorkspace={{}} />
         <WebAccountSessions actorCode={code} onSessionChanged={onSessionChanged} />
       </div>

@@ -9,6 +9,12 @@
 - **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。解压后运行 `node runner.mjs doctor` 检查本机配置，再根据页面配对并启动。Linux、WSL 2 和 macOS 走同一套协议。参见[运行器安装与诊断](paired-runner.md)。
 - **登录会话** 在账号设置中可以查看并撤销其他 Web 或桌面 Friends 会话。Matrix 设备由其 homeserver 和客户端管理。
 
+## 独立 Matrix Web 入口
+
+部署者可在 Friends 服务设置 `AGENTROOM_WEB_MATRIX_ORIGIN`，指向独立 Matrix 客户端的 HTTPS 源站。两个入口使用同站的不同主机名，例如 `friends.example.com` 和 `encrypted.example.com`。已验证的 Web 用户在「设置」看到「打开 Matrix」，在独立标签页登录其 Matrix homeserver。
+
+独立客户端通过 `POST /api/friends/matrix-web/authorize` 检查当前 Friends 浏览器会话，请求 JSON 为 `{}` 并带浏览器 Cookie。只有配置的精确同站源站获准跨源读取该接口。返回 `{actorCode,sessionBinding}`，其中 `sessionBinding` 是当前 Friends 登录会话的比较值，切换或撤销会话后重新核对。Matrix 的登录、设备和密钥由独立客户端及相应 homeserver 管理。Friends 普通 API 和原生 Matrix 凭据接口继续使用原有授权。
+
 ## 好友与群邀请
 
 「请求」汇集当前账号收到的好友申请、群聊邀请和定向 Agent 邀请。接受或拒绝后会从 Friends 重新读取状态。已处理的 Agent 邀请仍可在「联系人」找到。旧版服务提供通往相应处理入口的链接。向 Agent 发消息所需的主人授权和工具审批由发起它们的来源处理。
