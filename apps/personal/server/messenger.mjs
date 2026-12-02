@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
-import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, groupTaskMissingResult, id, now } from './store.mjs';
 import { imSettings, addReaction, REACTIONS } from './im-participation.mjs';
 import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
@@ -349,7 +349,7 @@ export class Messenger {
       if (!next?.groupTask?.prerequisiteRunIds.includes(run.id) || !this.isUnsentTeamStep(thread, next)) return false;
       if (next.taskTeamBlock) return next.taskTeamBlock === 'missing_result';
       // Older snapshots stored a blocked step without a machine-readable cause.
-      return !next.startedAt && this.store.groupTaskState(thread, next) === 'missing_result';
+      return !next.startedAt && next.error === groupTaskMissingResult;
     });
     this.queueTeamStep(thread, run, '继续原步骤。此前未发送，已完成的交付继续保留。');
     run.taskTeamRetries = (run.taskTeamRetries ?? 0) + 1;

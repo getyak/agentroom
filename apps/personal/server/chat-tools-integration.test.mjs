@@ -271,7 +271,7 @@ test('a later A2A step receives only the approved preceding result and selected 
   }
 });
 
-for (const legacy of [false, true]) test(`a task team resumes an unsent follow-up after restart (legacy snapshot: ${legacy})`, async t => {
+for (const snapshot of ['current', 'legacy', 'legacy with previously paused participant']) test(`a task team resumes an unsent follow-up after restart (${snapshot})`, async t => {
   const localCalls = [], remoteCalls = [];
   const reminders = new Map();
   const f = await fixture(t, {
@@ -315,7 +315,11 @@ for (const legacy of [false, true]) test(`a task team resumes an unsent follow-u
   const saved = partial.artifacts.find(artifact => artifact.runId === partial.runs[0].id);
   assert.ok(saved?.verifiedAt);
   assert.equal(partial.runs[2].taskTeamBlock, 'missing_result');
-  if (legacy) f.app.store.updateThread(partial.id, thread => { delete thread.runs[2].taskTeamBlock; });
+  const paused = snapshot === 'legacy with previously paused participant';
+  if (snapshot !== 'current') f.app.store.updateThread(partial.id, thread => {
+    delete thread.runs[2].taskTeamBlock;
+    if (paused) thread.runs[2].error = '伙伴已离开群聊、重新加入或暂停回应，这一步没有执行。';
+  });
 
   await f.restart();
   const binding = f.app.store.require('connection', f.actor.binding.connectionId);
@@ -329,15 +333,16 @@ for (const legacy of [false, true]) test(`a task team resumes an unsent follow-u
   const repeated = await f.api(`/threads/${partial.id}/retry`, retry);
   assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
   assert.equal((await f.api(`/threads/${partial.id}/retry`, retry)).status, 200);
-  const recovered = await f.wait(partial.id, thread => thread.runs.every(run => run.status === 'completed'));
+  const recovered = await f.wait(partial.id, thread =>
+    thread.runs[1].status === 'completed' && thread.runs[2].status === (paused ? 'blocked' : 'completed'));
   assert.deepEqual(recovered.runs.map(run => run.id), partial.runs.map(run => run.id));
   assert.deepEqual(recovered.artifacts.filter(artifact => artifact.runId === partial.runs[0].id), [saved]);
-  assert.deepEqual(localCalls, ['save', 'review']);
+  assert.deepEqual(localCalls, paused ? ['save'] : ['save', 'review']);
   assert.equal(remoteCalls.length, 1);
   assert.equal(reminders.size, 1);
   assert.equal((await f.api(`/threads/${partial.id}/retry`, { ...retry, clientId: key() })).status, 409);
   const closed = await f.api(`/chats/${partial.id}/finish-task-team`, { clientId: key() });
-  assert.equal(closed.body.taskTeam.outcome, 'completed');
+  assert.equal(closed.body.taskTeam.outcome, paused ? 'partial' : 'completed');
 });
 
 test('an uninvited Agent cannot discover another task team', async t => {
