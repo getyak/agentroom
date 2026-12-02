@@ -7,7 +7,7 @@ export function getProfileAccountStatus(state?: FriendsState | null, unavailable
   if (!state.enabled) return "unconfigured";
   if (state.auth?.signedIn && state.profile) return "signed-in";
   if (!state.auth?.required) return "legacy";
-  if (!state.auth.available) return "login-unavailable";
+  if (!state.auth.available && !state.auth.providers?.length) return "login-unavailable";
   return state.sessionExpired ? "expired" : "signed-out";
 }
 

@@ -9,6 +9,7 @@ import { api, key, RequestError } from "./api";
 import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
 import { friendError } from "./FriendsGroups";
 import { RichText } from "./Markdown";
+import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import "./styles.css";
 import "./messenger.css";
@@ -22,6 +23,7 @@ type CardPreview = {
   canResume: boolean;
   signedIn: boolean;
   authAvailable: boolean;
+  authProviders?: FriendsProvider[];
   macDownloadUrl?: string;
 };
 type CardMessage = {
@@ -351,8 +353,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       <p className="friends-muted" role="status">当前账号不在邀请范围内。请使用收到邀请的账号。</p>
       <button type="button" className="friends-button" disabled={busy} data-testid="agent-share-switch-account" onClick={switchAccount}>切换账号</button>
     </div> : <>
-      <p className="friends-muted">使用收到邀请的邮箱验证后，即可开始对话。</p>
-      <FriendsSignIn available={preview.authAvailable} ownerName="" onSignedIn={afterSignIn} />
+      <p className="friends-muted">使用收到邀请的邮箱登录后，即可开始对话。</p>
+      <FriendsSignIn available={preview.authAvailable} providers={preview.authProviders} ownerName="" onSignedIn={afterSignIn} />
     </>}
 
     {!appWindow && <footer className="agent-share-footer">{desktopActions}</footer>}

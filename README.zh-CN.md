@@ -67,7 +67,7 @@ pnpm dev:desktop
 | `apps/desktop` | 原生生命周期、可信 IPC、自有 utility、专用连接器和预览窗口 |
 | `apps/personal` | 共享聊天界面与个人工作区引擎 |
 | `packages/brand` | 产品及服务素材，附来源说明 |
-| `packages/core`、`server`、`apps/mobile` | 保留的 Matrix 与客户端路线，见[兼容入口](docs/legacy-matrix.md) |
+| `packages/core`、`server`、`apps/mobile` | [iOS 好友登录](apps/mobile/README.md)和[兼容 Matrix 客户端](docs/legacy-matrix.md) |
 | `dev`、`e2e` | 开发工具、隔离验收，以及原 Matrix 端到端测试 |
 
 ## 了解设计

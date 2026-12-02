@@ -2,11 +2,11 @@
 
 在桌面聊天顶部点对方名字，或在「联系人」里选中已添加的 Matrix 好友，即可保存或清除备注名。备注会显示在会话列表、聊天标题和联系人列表中。可以用备注、原名或 Matrix ID 搜索。备注保存在当前设备的应用资料中，按自己的 Matrix 账号区分，仅自己可见。
 
-桌面「设置 → 账号」、「我」和「加好友」共用 AgentRoom 账号状态。应用启动时恢复本机的会话。好友页使用已加载的账号和好友状态，后台刷新时仍可输入搜索内容。暂时断网会保留当前账号和输入，退出或会话失效后才重新显示登录。用户可在好友页完成邮箱验证，并继续原本的搜索或邀请。
+桌面「设置 → 账号」、「我」和「加好友」共用 AgentRoom 账号状态。应用启动时恢复本机的会话。好友页使用已加载的账号和好友状态，后台刷新时仍可输入搜索内容。暂时断网会保留当前账号和输入，退出或会话失效后才重新显示登录。用户可在好友页完成登录，并继续原本的搜索或邀请。
 
-首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。同一邮箱登录另一台 Mac 或网页版时读取同一个账号。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
+首次登录会自动拥有好友码。当前设备已有旧名片时，会优先绑定原名片，保留好友码、好友关系、群和消息。AgentRoom 按标准化后的已验证邮箱识别唯一账号。在 Mac、iPhone 或网页版用 Apple、Google 或邮箱验证码登录同一个邮箱，会读取同一张名片及好友关系。Apple 的「隐藏邮件地址」会提供独立邮箱。已有账号时，可共享与旧账号一致的邮箱，或用旧账号原来的方式登录。Apple 自有邮箱和中继地址，以及 Gmail 和对应的 Workspace 邮箱，可以直接登录。使用提供方以外的邮箱时，先用验证码确认同一个地址，之后可以继续通过已绑定的方式直接登录。若邮箱已绑定别的名片，可以明确选择登录该账号并保留当前设备的旧名片。
 
-首次进入工作区时，可以用邮箱验证码登录 AgentRoom，也可以直接在本机开始。「我」显示账号状态和当前名片，可分享名片、添加好友或切换访客与 AgentRoom 好友视角预览。会话失效时可重新登录，服务断开时可重试。本机资料可继续使用。连接加密聊天后，Matrix 状态和账号详情仍可在「我」查看。
+首次进入 Mac 工作区时，可以登录 AgentRoom，也可以直接在本机开始。iOS 登录后显示同一好友服务中的已添加好友，回到前台或下拉时刷新。iOS 的 Matrix 服务器入口可从登录页打开。「我」显示账号状态和当前名片，可分享名片、添加好友或切换访客与 AgentRoom 好友视角预览。会话失效时可重新登录，服务断开时可重试。本机资料可继续使用。连接加密聊天后，Matrix 状态和账号详情仍可在「我」查看。
 
 点击好友码或旁边的复制按钮即可复制。对方可以在「加好友」粘贴完整好友码查找你、关注你或发好友申请。同名的人有不同的好友码。接收者可以接受或拒绝好友申请，申请人可以撤回。
 
@@ -22,7 +22,7 @@
 
 从「我 → 分享我的名片」或「联系人 → 好友」复制邀请链接。朋友打开后可在网页继续，或在 Mac 上打开 AgentRoom。页面也提供 Mac 下载和复制链接；安装后回到原链接打开 App。朋友登录后可提交申请。申请会显示「通过你的邀请链接」。一条链接可分享给多人，7 天内最多接收 20 份新申请。更换或撤销会使前一链接失效，已提交的申请保留。同一链接也可粘贴到好友的搜索框。Mac 深链接需要支持该功能的桌面版，且桌面设置的好友服务与分享链接的服务地址一致。已有群聊的免注册邀请继续在群设置中管理。
 
-桌面登录会话保存在本机加密 vault，浏览器使用同源凭据 Cookie。退出登录撤销当前登录会话，桌面还会断开绑定的托管 Matrix 设备。同一个账号在不同设备上保有独立会话。本机资料与 Codex 登录属于各自的工作区和设备。好友服务存储名片、关系和明文消息。建立好友关系不会共享群、历史工作区、Agent 或工具权限。
+桌面登录会话保存在本机加密 vault，iOS 将独立会话保存在 Keychain，浏览器使用同源凭据 Cookie。退出登录撤销当前登录会话，桌面还会断开绑定的托管 Matrix 设备。同一个账号在不同设备上保有独立会话。本机资料与 Codex 登录属于各自的工作区和设备。好友服务存储名片、关系和明文消息。建立好友关系不会共享群、历史工作区、Agent 或工具权限。
 
 桌面「联系人 → 好友」也显示 [Matrix 加密好友与邀请](../matrix-events.md#个人模式的联邦会话)。同一输入接受旧好友码、原有邀请链接、完整 Matrix ID 和 Matrix 用户分享链接。启用托管后，两个已开通托管账号且没有旧关系记录的用户可通过好友码发起加密申请。原有好友、私聊、群聊、邀请和 Agent 共享继续在 Friends 服务中运行。网页版好友和旧邀请保留原有流程。
 
@@ -39,15 +39,26 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 默认端口为 18753，可用 `AGENTROOM_FRIENDS_PORT` 修改。默认静态目录为个人 Web 构建的 `apps/personal/dist`，可用 `AGENTROOM_FRIENDS_STATIC_DIR` 覆盖。默认数据库位置为仓库的 `.local/friends`，长期部署应设独立持久目录并备份 SQLite。只在回环端口由受控反向代理接入且该代理会覆盖访客 IP 头时设置 `AGENTROOM_FRIENDS_TRUST_PROXY=1`。默认读取 `X-Real-IP`。由 Cloudflare Tunnel 直接接入时，可以设置 `AGENTROOM_FRIENDS_PROXY_IP_HEADER=cf-connecting-ip`。
 
-正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务未配置邮件时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
+正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件或 Apple、Google 后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务在未配置任何登录方式时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
 
 桌面 App 默认连接 AgentRoom 官方好友服务 `https://agentroom-friends.roamorrow.com`。桌面工作区打开后会自动读取好友状态，未登录时发送匿名状态请求。打开好友页即可登录或管理好友。自建服务可在启动桌面 App 时用 `AGENTROOM_FRIENDS_URL` 覆盖，或在构建时为该安装包预设地址。配套的辅助 Web 服务也使用同一地址。本机开发可以在两边使用 `http://127.0.0.1:18753`。
 
 好友服务可设置 `AGENTROOM_FRIENDS_MAC_DOWNLOAD_URL`，让邀请页指向对应的 Mac 安装包，地址需要公开 HTTPS。未配置时显示 GitHub Releases。
 
+### 启用 Apple 和 Google 登录
+
+在现有 HTTPS 好友服务上配置以下变量。服务在账号状态中只公布已配置的方式，客户端不包含 OAuth 密钥。
+
+| 登录方式 | Friends 服务配置 | 提供方登记的回调 |
+| --- | --- | --- |
+| Apple | `AGENTROOM_FRIENDS_APPLE_SERVICES_ID`、`AGENTROOM_FRIENDS_APPLE_TEAM_ID`、`AGENTROOM_FRIENDS_APPLE_KEY_ID`、`AGENTROOM_FRIENDS_APPLE_PRIVATE_KEY` | `https://<好友域名>/auth/friends/callback/apple` |
+| Google | `AGENTROOM_FRIENDS_GOOGLE_CLIENT_ID`、`AGENTROOM_FRIENDS_GOOGLE_CLIENT_SECRET` | `https://<好友域名>/auth/friends/callback/google` |
+
+Apple 使用与启用 Sign in with Apple 的主 App ID 关联的 Services ID，登记好友服务域名和回调。私钥使用 Apple 发放的 PKCS#8 `.p8` 内容，支持实际换行或 `\n`。Google 使用 Web application 类型的 OAuth 客户端。反向代理放行两个回调，Apple 使用 POST，Google 使用 GET，并从请求日志中排除 OAuth 回调参数。iOS 在 Apple 可用时提供 Google 登录。 [Apple 配置](https://developer.apple.com/help/account/capabilities/configure-sign-in-with-apple-for-the-web/) [Google OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect) [Google 邮箱归属](https://developers.google.com/identity/sign-in/web/backend-auth)
+
 ### 启用默认托管 Matrix
 
-在 Friends 服务端配置以下三项，并启用邮箱登录。使用为 AgentRoom 配置的 Synapse homeserver。桌面通过自己的 Friends 会话取得普通 Matrix 设备凭据。
+在 Friends 服务端配置以下三项，并启用账号登录。使用为 AgentRoom 配置的 Synapse homeserver。桌面通过自己的 Friends 会话取得普通 Matrix 设备凭据。
 
 | Friends 服务配置 | 值 |
 | --- | --- |
@@ -61,12 +72,14 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 ## 接口
 
-独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn}`。支持邮箱查找时，已验证会话的 GET 和登录响应还会返回本人的 `emailDiscovery`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
+独立服务和桌面固定 IPC 共用 `GET /api/friends`、`POST /api/friends`。GET 返回 `{enabled,profile,relationships,invitation}`。启用账号后会附带 `auth {required,available,signedIn,providers?}`。`available` 表示邮箱验证码可用。`providers` 包含已配置的 `apple` 或 `google`。支持邮箱查找时，已验证会话的 GET 和登录响应还会返回本人的 `emailDiscovery`。若启用了账号且未登录，好友读写请求要求登录，邀请预览仍可公开访问。登录后只返回与调用者有关的关系、自己的邀请码状态和公开名片。桌面代理不会返回 Bearer，网页 Cookie 设为 HttpOnly、SameSite=Strict，HTTPS 另设 Secure 和 `__Host-` 前缀。
 
 | POST action | 参数 |
 | --- | --- |
 | `auth-start` | `email`，返回 `challengeId` |
-| `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话 |
+| `auth-verify` | `challengeId, code, name?, useExisting?`，验证邮箱并建立会话。首次用外部邮箱绑定提供方时附加 `providerReceipt, providerVerifier` |
+| `auth-provider-start` | `provider, client, verifierHash`，返回短期登录页及 `state` |
+| `auth-provider-finish` | `receipt, verifier, name?, useExisting?`，兑换一次性回执并建立同样的账号会话 |
 | `auth-logout` | 撤销当前会话，可用 `actorCode` 核对显示的已验证账号 |
 | `register` | `name, clientId`，仅用于未启用账号登录的旧服务 |
 | `lookup` | `code` |

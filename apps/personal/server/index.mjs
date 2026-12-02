@@ -146,7 +146,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
   build.serverFiles['a2a-presence.mjs'] = digest(await readFile(new URL('./a2a-presence.mjs', import.meta.url), 'utf8'));
   build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));

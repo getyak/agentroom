@@ -139,7 +139,7 @@ export class AgentCardSharing {
         const eligible = this.eligible(card, ctx.session) || Boolean(conversation);
         return { card: this.publicCard(card, eligible), eligible, canResume: Boolean(conversation),
           authRequired: card.audience !== 'public' && !eligible, signedIn: Boolean(ctx.session),
-          authAvailable: Boolean(this.accounts.sendCode), ...(ctx.macDownloadUrl && { macDownloadUrl: ctx.macDownloadUrl }) };
+          authAvailable: Boolean(this.accounts.sendCode), ...(this.accounts.providers.length && { authProviders: this.accounts.providers }), ...(ctx.macDownloadUrl && { macDownloadUrl: ctx.macDownloadUrl }) };
       }
       if (action === 'card-open') return this.open(card, input, ctx.session, credential, cookie, ctx.cookie);
       const conversation = this.resume(card, ctx.session, credential);

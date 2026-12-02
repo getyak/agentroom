@@ -8,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
+  providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
@@ -34,7 +36,8 @@ const actionFields = {
   'profile-view': ['code', 'actorCode'],
   'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
-  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': ['actorCode'],
+  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting', 'providerReceipt', 'providerVerifier'], 'auth-logout': ['actorCode'],
+  'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
   ...friendGroupActions,
   ...agentCardActions,
@@ -633,7 +636,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, providers, providerFetch }) {
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -642,19 +645,44 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     throw new Error('Invalid trusted proxy IP header');
   }
   const matrixConfig = readManagedMatrixConfig(managedMatrix);
+  let origin = publicOrigin && friendsOrigin(publicOrigin);
+  const providerConfigs = await configureFriendsProviders(providers, providerFetch);
+  if (providerConfigs.size && !origin?.startsWith('https:')) throw new Error('Friends identity providers require a public HTTPS origin');
   const directory = new FriendDirectory(dataDir, clock);
-  const accounts = new FriendsAccounts(directory, sendCode);
+  const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
+  const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   const agentCards = new AgentCardSharing(directory, accounts);
   directory.agentCards = agentCards;
   const buckets = new Map();
   const shutdown = new AbortController();
-  let origin = publicOrigin && friendsOrigin(publicOrigin);
   const server = createServer({ requestTimeout: 15000, headersTimeout: 8000 }, async (request, response) => {
     try {
       const url = new URL(request.url, origin);
-      if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
+      if (url.origin !== origin) throw forbidden();
+      const realIp = proxyIpHeader && request.headers[proxyIpHeader];
+      const ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
+      if (providerLogin) {
+        const provider = url.pathname.slice(providerCallbackPath.length);
+        const callback = url.pathname.startsWith(providerCallbackPath) &&
+          (provider === 'apple' && request.method === 'POST' || provider === 'google' && request.method === 'GET');
+        if (callback) {
+          checkRate(buckets, `provider-callback:${ip}`, 120);
+          const params = await providerCallbackParams(request, url);
+          const result = await providerLogin.callback(provider, params, origin);
+          if (!response.destroyed) writeProviderReturn(response, result, secureHeaders);
+          return;
+        }
+        if (request.method === 'GET' && !url.search && url.pathname.startsWith(providerStartPath)) {
+          checkRate(buckets, `provider-redirect:${ip}`, 120);
+          const location = providerLogin.authorization(url.pathname.slice(providerStartPath.length), origin);
+          response.writeHead(302, { ...secureHeaders, Location: location });
+          response.end();
+          return;
+        }
+      }
+      if (request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       const runner = url.pathname === runnerAPI && request.method === 'POST';
       const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
@@ -663,10 +691,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
       let input;
-      let ip;
       if (request.method === 'POST') {
-        const realIp = proxyIpHeader && request.headers[proxyIpHeader];
-        ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
         if (!matrixSession && (runner || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
         if (matrixSession) {
@@ -749,10 +774,21 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (!response.destroyed) return json(response, 200, started);
         return;
       }
-      if (input.action === 'auth-verify') {
+      if (input.action === 'auth-provider-start') {
+        if (session) throw conflict();
+        if (!providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        checkRate(buckets, `provider-start:${ip}`, 24);
+        return json(response, 200, providerLogin.start(input, identity, origin));
+      }
+      if (input.action === 'auth-verify' || input.action === 'auth-provider-finish') {
         if (!accounts.required || session) throw conflict();
-        checkRate(buckets, `email-verify:${ip}`, 40);
-        const verified = accounts.verify(input, identity);
+        const isProvider = input.action === 'auth-provider-finish';
+        if (isProvider && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        checkRate(buckets, `${isProvider ? 'provider' : 'email'}-verify:${ip}`, 40);
+        const linking = !isProvider && ('providerReceipt' in input || 'providerVerifier' in input);
+        if (linking && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        const verified = isProvider ? providerLogin.finish(input, identity) : accounts.verify(input, identity,
+          linking ? (emailKey, now) => providerLogin.confirmEmail(input, identity, emailKey, now) : undefined);
         return json(response, 200, {
           ...state(verified.profile, true),
           ...(!identity.browser && { sessionToken: verified.token, legacyLinked: verified.legacyLinked }),
@@ -914,6 +950,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
+    providers: friendsProvidersFromEnv(process.env),
     managedMatrix: managedMatrixFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),

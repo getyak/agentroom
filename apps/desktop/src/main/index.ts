@@ -1,3 +1,4 @@
+import type { FriendsProviderResult } from "@agentstudio/personal/desktop-contract";
 // Electron main process for AgentRoom Desktop (macOS first).
 //
 // Security: the renderer runs with contextIsolation, sandbox and no Node
@@ -303,6 +304,29 @@ function deliverFriendShare() {
   queuedFriendShare = null;
 }
 
+const friendsSignInToken = /^[A-Za-z0-9_-]{43}$/;
+let friendsSignIn: { state: string; finish: (result: FriendsProviderResult | null) => void } | undefined;
+
+function handleFriendsSignInLink(value: string) {
+  let url: URL;
+  try { url = new URL(value); } catch { return false; }
+  if (url.protocol !== "agentroom:" || url.host !== "friends-auth") return false;
+  const state = url.searchParams.get("state");
+  if (!friendsSignIn || state !== friendsSignIn.state || url.username || url.password || url.pathname || url.hash ||
+      url.searchParams.getAll("state").length !== 1) return true;
+  const receipt = url.searchParams.get("receipt");
+  const status = url.searchParams.get("status");
+  const fields = Array.from(url.searchParams).length;
+  if (receipt && friendsSignInToken.test(receipt) && (fields === 2 && !status || fields === 3 && status === "email-required")) {
+    friendsSignIn.finish({ state, receipt, ...(status === "email-required" && { status }) });
+  } else if (fields === 2 && (status === "cancelled" || status === "email-required" || status === "failed")) {
+    friendsSignIn.finish({ state, status });
+  }
+  else return true;
+  focusWindow();
+  return true;
+}
+
 function focusWindow() {
   if (!automation.visible) return;
   if (!mainWindow) createWindow();
@@ -436,6 +460,25 @@ function registerIpc() {
 }
 
 function registerPersonalIpc() {
+  ipcMain.handle(PERSONAL_IPC.friendsSignIn, async (event, state: unknown) => {
+    if (!fromPersonal(event) || switchingWorkspace || typeof state !== "string" || !friendsSignInToken.test(state)) throw new Error("forbidden");
+    const origin = new URL(friendsServiceUrl);
+    if (origin.protocol !== "https:" || origin.username || origin.password || !automation.visible) return null;
+    friendsSignIn?.finish(null);
+    return new Promise<FriendsProviderResult | null>(resolve => {
+      const finish = (result: FriendsProviderResult | null) => {
+        clearTimeout(timer);
+        if (friendsSignIn?.finish === finish) friendsSignIn = undefined;
+        resolve(result);
+      };
+      const timer = setTimeout(() => finish(null), 10 * 60_000);
+      friendsSignIn = { state, finish };
+      void shell.openExternal(new URL(`/auth/friends/start/${state}`, origin).href).catch(() => finish({ state, status: "failed" }));
+    });
+  });
+  ipcMain.handle(PERSONAL_IPC.friendsSignInCancel, (event, state: unknown) => {
+    if (fromPersonal(event) && friendsSignIn && friendsSignIn.state === state) friendsSignIn.finish(null);
+  });
   ipcMain.handle(PERSONAL_IPC.notifications, (event, command: unknown) => {
     if (!fromPersonal(event) || !personalNotifications || switchingWorkspace || quitting) throw new Error("forbidden");
     return personalNotifications.command(command);
@@ -821,6 +864,7 @@ if (!gotLock) {
   // Share links and provider sign-in callbacks are delivered here on macOS.
   app.on("open-url", (e, url) => {
     e.preventDefault();
+    if (personalMode && handleFriendsSignInLink(url)) return;
     const share = personalMode && readDesktopFriendShareUrl(url, friendsServiceUrl);
     if (share && share.kind === "card") { openAgentCardWindow(share); return; }
     if (share) {

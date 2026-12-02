@@ -3,6 +3,10 @@
 import type { MatrixBridge } from "./matrix-contract";
 import type { FriendShareTarget } from "./friend-share-links";
 
+export type FriendsProviderResult = { state: string } & (
+  { receipt: string; status?: "email-required" } | { status: "cancelled" | "email-required" | "failed" }
+);
+
 export type DesktopCommand = "new" | "search" | "settings";
 export type DesktopMethod = "GET" | "POST" | "DELETE";
 export type PersonalServiceId = "grokbot" | "muse" | "dots" | "cue";
@@ -67,6 +71,8 @@ export interface PersonalDesktopBridge extends Partial<MatrixBridge> {
   onChanged(listener: (event?: { agentCardInbox?: boolean; friendsAccountChanged?: boolean; openAgentCardApprovals?: boolean }) => void): () => void;
   notifications?(command: PersonalNotificationCommand): Promise<PersonalNotificationPreferences>;
   onNotificationOpen?(listener: (target: PersonalNotificationTarget) => void): () => void;
+  openFriendsSignIn?(state: string): Promise<FriendsProviderResult | null>;
+  cancelFriendsSignIn?(state: string): Promise<void>;
   onFriendShare?(listener: (target: FriendShareTarget) => void): () => void;
   onCommand(listener: (command: DesktopCommand) => void): () => void;
   saveArtifact(id: string): Promise<{
