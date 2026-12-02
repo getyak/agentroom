@@ -352,13 +352,19 @@ control = createServer(async (request, response) => {
         hasMessage: messages.some(message => message.role === 'visitor' && message.text === sharedPrompt) });
     }
     if (command === 'approve-shared-request' && inference && receivedCards) {
-      const auth = { bearer: cardOwner.sessionToken };
       const { conversation } = await receivedConversation('awaiting_approval');
-      const { requests } = await friend({ action: 'card-inbox' }, auth);
+      const { requests } = await workspaceAction(cardWorkspace, '/friends', { action: 'card-inbox' });
       const request = requests.find(item => item.id === conversation.id && item.status === 'pending' && item.text === sharedPrompt);
-      const { jobs } = await friend({ action: 'card-work' }, auth);
-      if (!request || jobs.some(item => item.cardId === receivedCards.accepted.id)) return responseJSON(response, { ok: false });
-      await friend({ action: 'card-decide', conversationId: conversation.id, requestId: request.requestId, decision: '7d' }, auth);
+      const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });
+      try {
+        const work = db.prepare('SELECT 1 FROM agent_card_jobs WHERE conversation_id = ?').get(conversation.id);
+        if (!request || work) return responseJSON(response, { ok: false });
+      } finally {
+        db.close();
+      }
+      await workspaceAction(cardWorkspace, '/friends', {
+        action: 'card-decide', conversationId: conversation.id, requestId: request.requestId, decision: '7d',
+      });
       return responseJSON(response, { ok: true });
     }
     if (command === 'check-shared-reply' && inference && receivedCards) {
