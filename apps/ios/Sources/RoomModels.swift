@@ -108,6 +108,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var replyTo: String? = nil
     var trackableRun: RoomAgentRunStatus? = nil
     var friendImage: RoomFriendImageDescriptor? = nil
+    var textAttachments: [RoomOwnedTextAttachmentSummary] = []
 }
 
 struct RoomFriendsMessageHistory {
@@ -419,6 +420,11 @@ struct FriendState: Decodable, Sendable {
         let lastMessageAt: Date?
     }
 
+    enum DirectMessageAccess: Equatable, Sendable {
+        case accepted(version: Int)
+        case mutualFollow
+    }
+
     struct Invitation: Decodable, Sendable {
         let id: String
         let revealable: Bool?
@@ -447,6 +453,32 @@ struct FriendState: Decodable, Sendable {
 
     var supportsMobileInboxReadPositions: Bool { mobileInboxReadPositions == true }
     var supportsGroupReadPositions: Bool { supportsMobileInboxReadPositions && friendInbox != nil }
+
+    func directMessageAccess(for peer: String) -> DirectMessageAccess? {
+        if let relationship = relationships?.first(where: { $0.person.code == peer && $0.state == "accepted" }) {
+            return .accepted(version: relationship.version)
+        }
+        if socialContacts?.contains(where: { $0.person.code == peer && $0.canMessage }) == true { return .mutualFollow }
+        return nil
+    }
+}
+
+struct RoomDirectNoticeRequest: Sendable {
+    let presentationID: UUID
+    let actorCode: String
+    let peerCode: String
+    let access: FriendState.DirectMessageAccess
+
+    @MainActor
+    func read<Value: Sendable>(
+        whileCurrent: () -> Bool, using load: ([String: String]) async throws -> Value, confirm: () async -> Bool
+    ) async rethrows -> Value? {
+        guard !Task.isCancelled, whileCurrent() else { return nil }
+        let messages = try await load(["code": peerCode, "actorCode": actorCode])
+        guard !Task.isCancelled, whileCurrent(), await confirm() else { return nil }
+        guard !Task.isCancelled, whileCurrent() else { return nil }
+        return messages
+    }
 }
 
 struct FriendUnreadInbox: Decodable, Sendable {
@@ -575,6 +607,19 @@ struct SourceState: Decodable, Sendable {
             let role: String
             let text: String
             let createdAt: Date?
+            let textAttachments: [RoomOwnedTextAttachmentSummary]
+
+            private enum CodingKeys: String, CodingKey { case id, role, text, createdAt, textAttachments }
+
+            init(from decoder: any Decoder) throws {
+                let value = try decoder.container(keyedBy: CodingKeys.self)
+                id = try value.decode(String.self, forKey: .id)
+                role = try value.decode(String.self, forKey: .role)
+                text = try value.decode(String.self, forKey: .text)
+                createdAt = try value.decodeIfPresent(Date.self, forKey: .createdAt)
+                let attachments = try? value.decode([RoomOwnedTextAttachmentSummary].self, forKey: .textAttachments)
+                textAttachments = Array((attachments ?? []).prefix(20).filter(\.isValid))
+            }
         }
 
         let id: String
@@ -616,6 +661,7 @@ struct SourceState: Decodable, Sendable {
     let explicitShareAudience: Bool?
     let liveActivityBinding: Bool?
     let indexedThreadIds: [String]?
+    let textAttachments: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]

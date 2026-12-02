@@ -16,10 +16,13 @@ const deliveryTables = ['mobile_push_delivery', 'mobile_push_group_delivery'];
 const queuedDeliveries = deliveryTables.map((table, index) => `SELECT ${index} AS queue, * FROM ${table}`).join(' UNION ALL ');
 
 export class FriendsMobilePush {
-  constructor(db, clock, send) {
+  constructor(directory, send, origin) {
+    const db = directory.db;
     this.db = db;
-    this.clock = clock;
+    this.directory = directory;
+    this.clock = directory.clock;
     this.send = send;
+    this.origin = origin;
     this.closed = false;
     db.exec(`
       CREATE TABLE IF NOT EXISTS mobile_push_devices (
@@ -45,7 +48,6 @@ export class FriendsMobilePush {
         CREATE INDEX IF NOT EXISTS ${table}_due ON ${table}(next_at);
       `).join('')}
     `);
-    this.kick();
   }
 
   get enabled() { return typeof this.send === 'function'; }
@@ -75,9 +77,10 @@ export class FriendsMobilePush {
     return { ok: true };
   }
 
-  sourceNotice(owner, { sourceId, noticeId, kind }) {
+  sourceNotice({ code: owner, device }, { sourceId, noticeId, kind }) {
     if (!idPattern.test(sourceId || '') || !idPattern.test(noticeId || '') || kind !== 'approval') throw invalid();
-    if (!this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId)) throw invalid();
+    const source = this.db.prepare('SELECT publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if (!source || source.publisher_device && source.publisher_device !== device) throw invalid();
     this.enqueue(owner, { kind, sourceId, noticeId, eventId: `${sourceId}/${noticeId}` });
     return { ok: true };
   }
@@ -101,7 +104,7 @@ export class FriendsMobilePush {
     const threadId = approval ? 'approvals' : group ? `group-${noticeId}` : 'friend-messages';
     const payload = {
       aps: { alert: { title: 'AgentRoom', body }, sound: 'default', 'thread-id': threadId },
-      kind, noticeId, ...(sourceId && { sourceId }), ...(group && { recipientCode: owner }),
+      kind, noticeId, ...(sourceId && { sourceId }), recipientCode: owner, recipientService: digest(this.origin()),
     };
     const table = deliveryTables[Number(group)];
     const insert = this.db.prepare(`INSERT INTO ${table} (receipt,session_hash,token,payload,next_at) VALUES (?,?,?,?,?)`);
@@ -131,6 +134,7 @@ export class FriendsMobilePush {
     const clock = this.clock();
     const due = this.db.prepare(`SELECT * FROM (${queuedDeliveries}) WHERE next_at<=? ORDER BY next_at LIMIT 20`).all(clock);
     const remove = deliveryTables.map(table => this.db.prepare(`DELETE FROM ${table} WHERE receipt=? AND token=?`));
+    const seal = deliveryTables.map(table => this.db.prepare(`UPDATE ${table} SET payload=? WHERE receipt=? AND token=?`));
     const retryDelivery = deliveryTables.map(table => this.db.prepare(
       `UPDATE ${table} SET next_at=?,attempt=attempt+1 WHERE receipt=? AND token=?`));
     const registration = this.db.prepare(`
@@ -151,10 +155,17 @@ export class FriendsMobilePush {
         continue;
       }
       const payload = JSON.parse(row.payload);
-      if ((payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) ||
-          (payload.kind === 'approval' && !publishedSource.get(device.code, payload.sourceId))) {
+      if ((payload.recipientCode !== undefined && payload.recipientCode !== device.code) ||
+          (payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) ||
+          (payload.kind === 'approval' && !publishedSource.get(device.code, payload.sourceId)) ||
+          (payload.kind === 'friend' && !this.canReceiveDirect(device.code, payload.noticeId))) {
         remove[row.queue].run(row.receipt, row.token);
         continue;
+      }
+      if (!payload.recipientService || !payload.recipientCode) {
+        payload.recipientCode = device.code;
+        payload.recipientService = digest(this.origin());
+        seal[row.queue].run(JSON.stringify(payload), row.receipt, row.token);
       }
       let status;
       try { status = await this.send(row.token, payload); } catch { /* Keep the durable job for retry. */ }
@@ -167,6 +178,12 @@ export class FriendsMobilePush {
       if (status === 410) this.db.prepare('DELETE FROM mobile_push_devices WHERE token=? AND session_hash=?').run(row.token, row.session_hash);
       remove[row.queue].run(row.receipt, row.token);
     }
+  }
+
+  canReceiveDirect(recipient, peer) {
+    try { this.directory.messagePair(recipient, peer); }
+    catch (error) { if (error instanceof APIError && [403, 404].includes(error.status)) return false; throw error; }
+    return true;
   }
 
   close() {

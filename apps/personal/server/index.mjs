@@ -1019,7 +1019,8 @@ export async function createPersonalServer(options = {}) {
           const input = acceptedLocalInput(body, detected);
           store.appendRun(thread, input); return store.put('thread', thread);
         });
-        notify({ threadId }); worker.kick(); return json(response, 200, result);
+        notify({ threadId }); worker.kick();
+        return json(response, 200, result.ownedMessageId ? store.require('thread', threadId) : result);
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/(retry|reconcile|cancel)$/))) {
         const threadId = match[1], action = match[2], body = await readJSON(request);

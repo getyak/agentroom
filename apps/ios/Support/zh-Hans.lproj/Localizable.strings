@@ -246,3 +246,16 @@
 "Encrypted image" = "加密图片";
 "Image unavailable" = "图片无法预览";
 "Image" = "图片";
+"Attach text files" = "添加文本文件";
+"Choose nonempty UTF-8 files with valid names." = "请选择文件名有效且内容非空的 UTF-8 文件。";
+"Choose up to 3 text files, 8 KB per file and 16 KB total." = "最多添加 3 个文本文件，每个不超过 8 KB，合计不超过 16 KB。";
+"Couldn’t read these text files." = "无法读取所选文本文件。";
+"Discard attachment retry" = "放弃重试附件";
+"Discard attachment retry?" = "要放弃重试附件吗？";
+"Discard files" = "移除文件";
+"Reading text files…" = "正在读取文本文件…";
+"Remove %@" = "移除 %@";
+"Retry message with attachments" = "重试发送含附件的消息";
+"The attachment send couldn’t be confirmed. Retry the same message." = "无法确认附件是否已发送，请重试同一条消息。";
+"The previous send may already have reached the Agent." = "Agent 可能已经收到之前的消息。";
+"The workspace can’t send attachments right now." = "工作区暂时无法发送附件。";

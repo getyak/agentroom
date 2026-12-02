@@ -70,6 +70,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:], flagFields: [String: Bool] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
+        objectListFields: [String: [[String: String]]] = [:],
         includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil,
         pathComponents: [String] = []
     ) async throws -> Value {
@@ -87,6 +88,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             for (key, value) in flagFields { data[key] = value }
             for (key, value) in listFields { data[key] = value }
             for (key, value) in objectFields { data[key] = value }
+            for (key, value) in objectListFields { data[key] = value }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
         }
         let (data, response) = if let maximumResponseBytes {
@@ -270,12 +272,16 @@ struct SourceTransport: Sendable {
     let account: AccountCredentials
     let source: SourceCredentials
 
+    func proof() async throws -> SourceProof {
+        try await FriendsTransport(http: http, origin: account.origin)
+            .action(SourceProof.self, "mobile-proof", token: account.token, fields: ["sourceOrigin": source.url.absoluteString])
+    }
+
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, _ path: String, body: [String: String]? = nil, numbers: [String: Int] = [:],
         method: String? = nil
     ) async throws -> Value {
-        let proof = try await FriendsTransport(http: http, origin: account.origin)
-            .action(SourceProof.self, "mobile-proof", token: account.token, fields: ["sourceOrigin": source.url.absoluteString])
+        let proof = try await proof()
         return try await http.call(type, origin: source.url, path: "api/mobile/v1/" + path, token: proof.proof,
                                    deviceToken: source.deviceToken, body: body, numberFields: numbers, method: method)
     }

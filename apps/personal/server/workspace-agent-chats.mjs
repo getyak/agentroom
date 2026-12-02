@@ -45,9 +45,15 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
 
   function send(threadId, command) {
     requireThread(threadId);
-    store.idempotent('threads:' + threadId + ':messages', command.clientId, command, () => appendMessage(requireThread(threadId), command));
+    const attached = Boolean(command.attachments?.length);
+    const ownerMessageId = thread => thread.messages.findLast(message => message.role === 'user' && message.contactId === 'self')?.id;
+    const receipt = store.idempotent('threads:' + threadId + ':messages', command.clientId, command, () => {
+      const accepted = appendMessage(requireThread(threadId), command);
+      return attached ? { ownedMessageId: ownerMessageId(accepted) } : accepted;
+    });
     onThreadChanged(threadId, true);
-    return threadDetail(requireThread(threadId));
+    const detail = threadDetail(requireThread(threadId));
+    return attached ? { ...detail, ownedMessageId: receipt.ownedMessageId ?? ownerMessageId(receipt) } : detail;
   }
 
   function run(request) {

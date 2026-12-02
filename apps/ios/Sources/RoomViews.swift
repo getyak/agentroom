@@ -54,7 +54,7 @@ struct RoomRootView: View {
             }
         }
         .onChange(of: store.noticeFocus, initial: true) { _, notice in
-            if let notice { showNotice(notice) }
+            if let notice, store.claimNoticeFocus(notice) { showNotice(notice) }
         }
         .alert("AgentRoom", isPresented: Binding(
             get: { store.errorMessage != nil },
