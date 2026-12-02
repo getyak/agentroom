@@ -16,6 +16,7 @@ export const agentCardActions = {
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
 export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-handoff']);
+export const agentCardShareExpirationVersion = 1;
 const receivedAgentCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
 
 const hour = 3600_000;
@@ -531,7 +532,7 @@ export class AgentCardSharing {
   }
 
   open(card, input, session, credential, cookieName, makeCookie) {
-    this.directory.transaction(() => this.pruneIdle(card.id));
+    if (!this.shareExpired(card)) this.directory.transaction(() => this.pruneIdle(card.id));
     if (input.handoff === undefined) {
       const scoped = this.cookieConversation(card, session, credential);
       if (scoped) return this.view(card, scoped);
@@ -563,8 +564,7 @@ export class AgentCardSharing {
     return { ...this.view(card, result.conversation), headers: { 'Set-Cookie': makeCookie(cookieName, result.key, conversationSeconds) } };
   }
 
-  access(conversation) {
-    const now = this.clock();
+  access(conversation, now = this.clock()) {
     if (conversation.access === 'allowed' && conversation.expires_at <= now ||
         conversation.access === 'pending' && conversation.updated_at + pendingLifetime <= now) return 'unrequested';
     return conversation.access;
@@ -602,7 +602,7 @@ export class AgentCardSharing {
   }
 
   setMessage(id, status) {
-    this.db.prepare('UPDATE agent_card_messages SET status=? WHERE id=?').run(status, id);
+    this.db.prepare('UPDATE agent_card_messages SET status=? WHERE id=? AND status IS NOT ?').run(status, id, status);
   }
 
   busy(id) {
@@ -611,12 +611,13 @@ export class AgentCardSharing {
   }
 
   view(card, conversation) {
+    const shareExpired = this.shareExpired(card);
     conversation = this.directory.transaction(() => {
-      this.expirePending(conversation.card_id);
+      if (!shareExpired) this.expirePending(conversation.card_id);
+      else if (conversation.access === 'pending') this.setMessage(conversation.request_id, 'failed');
       this.expireJobs(conversation.id);
       return this.conversation(conversation.id);
     });
-    const shareExpired = this.shareExpired(card);
     const access = shareExpired ? 'denied' : this.access(conversation);
     const messages = this.db.prepare('SELECT id, role, text, status, created_at AS createdAt FROM agent_card_messages WHERE conversation_id=? ORDER BY seq')
       .all(conversation.id);
@@ -659,7 +660,7 @@ export class AgentCardSharing {
       this.expirePending(card.id);
       this.expireJobs(conversation.id);
       const current = this.conversation(conversation.id);
-      const access = this.access(current);
+      const access = this.access(current, now);
       if (access === 'denied') throw denied();
       if (access === 'pending' || this.busy(conversation.id)) throw error(409, 'card_busy', '请等上一条消息处理完再发送');
       const conversationUsage = this.db.prepare("SELECT count(*) AS n FROM agent_card_messages WHERE conversation_id=? AND role='visitor'")
@@ -692,16 +693,17 @@ export class AgentCardSharing {
     return this.db.prepare(`WITH visible AS (
       SELECT c.id,c.request_id AS requestId,c.card_id AS cardId,a.name AS agentName,
         a.local_agent_id AS localAgentId,c.nickname,m.text,m.created_at AS requestedAt,c.decision,c.expires_at AS expiresAt,c.updated_at,
-        CASE WHEN a.share_open_until<=? OR c.access='allowed' AND c.expires_at<=? THEN 'expired' ELSE c.access END AS status
+        CASE WHEN a.share_open_until<=:now OR c.access='allowed' AND c.expires_at<=:now THEN 'expired' ELSE c.access END AS status
       FROM agent_card_conversations c JOIN agent_cards a ON c.card_id=a.id JOIN agent_card_messages m ON m.id=c.request_id
-      WHERE a.owner=? AND a.device=? AND a.revoked=0 AND NOT (c.access='pending' AND c.updated_at<=?)
-        AND (c.access IN ('pending','denied') OR c.decision IS NOT NULL OR c.expires_at>?)
+      WHERE a.owner=:owner AND a.device=:device AND a.revoked=0
+        AND (a.share_open_until<=:now OR NOT (c.access='pending' AND c.updated_at<=:pendingCutoff))
+        AND (c.access IN ('pending','denied') OR c.decision IS NOT NULL OR c.expires_at>:now)
     ), ranked AS (
       SELECT *,row_number() OVER (PARTITION BY cardId,(status='pending'),(status='allowed') ORDER BY updated_at DESC,id) AS position
       FROM visible
     ) SELECT id,requestId,cardId,agentName,localAgentId,nickname,text,status,expiresAt,requestedAt,decision FROM ranked
       ORDER BY (status='pending') DESC,(status='allowed') DESC,position,updated_at DESC,id LIMIT 80`)
-      .all(now, now, session.code, session.device, now - pendingLifetime, now);
+      .all({ now, owner: session.code, device: session.device, pendingCutoff: now - pendingLifetime });
   }
 
   decide(input, session, authorizeSource) {
@@ -714,14 +716,14 @@ export class AgentCardSharing {
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
       if (!card) throw unavailable();
-      if (this.shareExpired(card)) throw shareEnded();
       const conversation = this.conversation(id);
+      const now = this.clock();
+      if (this.shareExpired(card, now)) throw shareEnded();
       if (conversation.request_id !== requestId) throw stale();
       if (conversation.decision === decision) return;
-      const access = this.access(conversation);
+      const access = this.access(conversation, now);
       if (expectedStatus !== undefined && access !== expectedStatus) throw stale();
       if (access !== 'pending' && !(access === 'allowed' && decision === 'deny')) throw stale();
-      const now = this.clock();
       const expires = decision === 'deny' ? null : Math.min(now + scopes[decision], card.share_open_until ?? Infinity);
       this.db.prepare('UPDATE agent_card_conversations SET access=?,decision=?,expires_at=?,updated_at=? WHERE id=?')
         .run(decision === 'deny' ? 'denied' : 'allowed', decision, expires, now, id);
@@ -768,7 +770,8 @@ export class AgentCardSharing {
   }
 
   assertActive(job) {
-    if (job.deadline <= this.clock() || this.shareExpired(job) || this.access(job) !== 'allowed' || !['queued', 'running'].includes(job.status)) throw denied();
+    const now = this.clock();
+    if (job.deadline <= now || this.shareExpired(job, now) || this.access(job, now) !== 'allowed' || !['queued', 'running'].includes(job.status)) throw denied();
   }
 
   claim(input, session) {

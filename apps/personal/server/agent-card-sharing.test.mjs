@@ -1,13 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
 import { AgentCardHost } from './agent-card-host.mjs';
 import { APIError, PersonalStore } from './store.mjs';
+import { checkFriendsRelease } from '../../../dev/check-friends-release.mjs';
 
 async function fixture(t) {
   const temp = await mkdtemp(join(tmpdir(), 'agentroom-agent-cards-'));
@@ -95,6 +96,7 @@ test('a share deadline stops new claims and late delivery while an authorized re
   const clientId = randomUUID();
   const { card } = await f.create(owner.auth, { ...email, clientId });
   const { card: unopened } = await f.create(owner.auth, email);
+  const { card: publicLink } = await f.create(owner.auth, { shareDuration: '1d' });
   const deadline = f.now + 86_400_000;
   assert.equal(card.expiresAt, deadline);
   assert.equal((await f.create(owner.auth, { ...email, clientId })).card.expiresAt, deadline);
@@ -109,11 +111,21 @@ test('a share deadline stops new claims and late delivery while an authorized re
   await f.ok('card-claim', { jobId: settled, claim: settledClaim }, owner.auth);
   await f.ok('card-finish', { jobId: settled, claim: settledClaim, text: 'Retained reply' }, owner.auth);
   f.advance(86_400_000 - 1);
+  const guest = await f.open(publicLink);
+  const submitted = await f.ok('card-send', { token: publicLink.token, conversationId: guest.conversation.id,
+    text: 'Awaiting approval at cutoff', clientId: randomUUID() }, guest.auth);
+  const pending = { conversationId: guest.conversation.id, requestId: submitted.messages[0].id, decision: '7d', expectedStatus: 'pending' };
   const late = (await send('Late run')).messages.at(-1).id;
   const lateClaim = randomBytes(32).toString('base64url');
   const claim = await f.ok('card-claim', { jobId: late, claim: lateClaim }, owner.auth);
   assert.equal(claim.context.deadline, deadline);
   f.advance(1);
+  assert.equal((await f.raw('card-decide', pending, owner.auth)).status, 403);
+  const guestReadback = await f.ok('card-view', { token: publicLink.token }, guest.auth);
+  assert.equal(guestReadback.shareExpired, true);
+  assert.equal(guestReadback.messages[0].status, 'failed');
+  const expiredRequest = (await f.ok('card-inbox', {}, owner.auth)).requests.find(item => item.requestId === pending.requestId);
+  assert.equal(expiredRequest.status, 'expired');
   assert.equal((await f.raw('card-open', { token: unopened.token }, recipient.auth)).status, 404);
   assert.equal((await f.raw('card-preview', { token: card.token }, other.auth)).status, 404);
   assert.equal((await f.raw('card-received-answer', { actorCode: recipient.profile.code, cardId: unopened.id, decision: 'accept' }, recipient.auth)).status, 404);
@@ -131,8 +143,15 @@ test('a share deadline stops new claims and late delivery while an authorized re
   assert.equal(incoming.status, 'expired');
   assert.equal(incoming.conversationId, opened.conversation.id);
   assert.equal((await f.ok('card-list', {}, owner.auth)).cards.find(item => item.id === card.id).expired, true);
+  const database = new DatabaseSync(f.databasePath, { readOnly: true });
+  t.after(() => database.close());
+  const currentRuntime = await readFile(new URL('./agent-card-sharing.mjs', import.meta.url), 'utf8');
+  assert.throws(() => checkFriendsRelease(database, ''), /unrevoked timed shares/);
+  assert.doesNotThrow(() => checkFriendsRelease(database, currentRuntime));
   await f.ok('card-revoke', { cardId: card.id }, owner.auth);
   assert.equal((await f.raw('card-view', fields, view.auth)).status, 404);
+  for (const issued of [unopened, publicLink]) await f.ok('card-revoke', { cardId: issued.id }, owner.auth);
+  assert.doesNotThrow(() => checkFriendsRelease(database, ''));
 });
 
 test('a person can feature only an active public Agent conversation link they own', async t => {
