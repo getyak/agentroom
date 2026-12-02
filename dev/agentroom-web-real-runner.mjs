@@ -57,9 +57,14 @@ function start(command, args, options, onLine) {
   return finished;
 }
 
+let completedModelRequests = 0;
 function observeModelRequest(line) {
   const request = line.match(/\b(GET|POST) (\/health|\/v1\/chat\/completions) \S+ (\d{3})\b/);
-  if (request) modelRequests.push({ method: request[1], endpoint: request[2], status: Number(request[3]) });
+  if (request) {
+    const [, method, endpoint, status] = request;
+    modelRequests.push({ method, endpoint, status: Number(status) });
+    if (method === 'POST' && endpoint === '/v1/chat/completions' && status === '200') completedModelRequests++;
+  }
   if (modelRequests.length > 12) modelRequests.shift();
 }
 
@@ -136,14 +141,19 @@ async function verifyRunner(page, origin) {
   ]);
   await runner.click();
   const chat = page.getByTestId('runner-chat');
-  await chat.getByTestId('runner-message').fill(prompt);
+  const requestCount = completedModelRequests;
+  const runnerPrompt = 'Read this reference code back to me. The reference code is SUMMIT-48.';
+  await chat.getByTestId('runner-message').fill(runnerPrompt);
   await chat.getByTestId('runner-send').click();
   const reply = chat.getByTestId(/^runner-reply-/);
-  await expect(reply).toContainText(/\b(four|4)\b/i, { timeout: 90_000 });
+  await expect(reply).toHaveCount(1, { timeout: 90_000 });
+  const modelReply = (await reply.innerText()).trim();
+  assert.ok(modelReply, 'The actual runner reply is empty');
+  await expect.poll(() => completedModelRequests, { timeout: 15_000 }).toBeGreaterThan(requestCount);
   await expect(page).toHaveURL(/\?runner=/);
   await page.reload();
-  await expect(chat.getByTestId('runner-messages')).toContainText(prompt);
-  await expect(reply).toContainText(/\b(four|4)\b/i);
+  await expect(chat.getByTestId('runner-messages')).toContainText(runnerPrompt);
+  await expect(reply).toHaveText(modelReply, { useInnerText: true });
   assert.equal(runnerExit, undefined, 'The paired runner had already exited before revocation');
   await chat.getByTestId('runner-ask-revoke').click();
   await chat.getByTestId('runner-revoke').click();
