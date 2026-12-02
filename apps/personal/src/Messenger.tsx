@@ -35,7 +35,8 @@ import { ConversationIdentity } from "./MessengerIdentity";
 import { ConversationDetails } from "./ConversationDetails";
 import { GroupCollaboration } from "./GroupCollaboration";
 import type { GroupInviteFriend } from "./GroupInvitationMessage";
-import { Friends } from "./Friends";
+import { FriendDraftHandoff, Friends } from "./Friends";
+import { friendDraftScope } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { createMatrixMediaDrafts } from "./MatrixMedia";
@@ -184,6 +185,7 @@ function Messenger() {
   const [contactEditorKind, setContactEditorKind] = useState<"agent" | "human">("agent");
   const [contactEditor, setContactEditor] = useState<Contact | "new" | null>(null);
   const [friendsOpen, setFriendsOpen] = useState<boolean | "add">(false);
+  const [friendDraft, setFriendDraft] = useState<{ scope: string; threadId: string; text: string }>();
   const [friendsChat, setFriendsChat] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendsContact, setFriendsContact] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
@@ -782,6 +784,14 @@ function Messenger() {
     }),
   ] : [];
   const friendsActorCode = friendsState?.profile?.code;
+  const draftScope = friendsError ? undefined : friendDraftScope(friendsState);
+  const showFriendDraft = Boolean(friendDraft && friendDraft.scope === draftScope &&
+    friendDraft.threadId === thread?.id && friendDraft.threadId === selected && screen === "chats" &&
+    !friendsOpen && !matrixRoomId && !matrixAgent && !preferences && !meOpen && !newChat && !localPicker);
+  const closeFriendDraft = useCallback(() => setFriendDraft(undefined), []);
+  useEffect(() => {
+    if (friendDraft && !showFriendDraft) closeFriendDraft();
+  }, [closeFriendDraft, friendDraft, showFriendDraft]);
   const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats"
     ? (friendsState.socialContacts ?? []).flatMap(({ person, canMessage, lastMessageAt }) => canMessage && lastMessageAt ? [{
       id: JSON.stringify(["friends-social", friendsActorCode, person.code]), testId: `friends-social-chat-${person.code}`,
@@ -1094,7 +1104,11 @@ function Messenger() {
         {notificationNotice && <p className="im-notification-notice" data-testid="im-notification-notice" role="status">{notificationNotice}</p>}
         <div className="im-timeline" ref={timeline} data-testid="im-timeline" onScroll={e => { const node = e.currentTarget; nearBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100; if (nearBottom.current) setNewMessages(false); }}>
           {thread && thread.messages.length === 0 && thread.decisions.length === 0 && <div className="im-conversation-start"><Avatar contact={directContact} group={thread.kind === "group"} members={groupAvatarMembers(thread.memberIds, contacts)} size="large" /><h2>{thread.kind === "group" ? "伙伴到齐，开始聊吧。" : `和 ${directContact?.name || thread.title} 聊聊`}</h2><p>{thread.kind === "group" ? "成员会结合自己的角色选择回应；也可以 @ 指定一位伙伴。" : directContact?.instructions || directContact?.description || "发一条消息，开始这段对话。"}</p></div>}
-          {thread && <ConversationTimeline onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={minimum => setMessageLimit(value => Math.max(value + 80, minimum ?? 0))} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
+          {thread && <ConversationTimeline onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages}
+            onDraftToFriend={draftScope && directContact?.kind === "agent" ? text => {
+              cancelNotificationRouting();
+              setFriendDraft({ scope: draftScope, threadId: thread.id, text });
+            } : undefined} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={minimum => setMessageLimit(value => Math.max(value + 80, minimum ?? 0))} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}
           {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到阿屋的对话与配置<ChevronRight size={16}/></button>}
@@ -1153,6 +1167,9 @@ function Messenger() {
         onOpen={async peer => { await startChat(peer, true); setLocalPicker(null); setPreferences(false); }}
         onConnect={() => { setLocalPicker(null); setPreferences(true); }}
       />
+    </Modal>}
+    {friendDraft && showFriendDraft && <Modal title="作为草稿发给好友" className="im-dialog im-friends-dialog im-friends-center" onClose={closeFriendDraft}>
+      <FriendDraftHandoff scope={friendDraft.scope} text={friendDraft.text} onClose={closeFriendDraft} />
     </Modal>}
     {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
       onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
