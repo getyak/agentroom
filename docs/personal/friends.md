@@ -87,6 +87,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `lookup` | `code` |
 | `lookup-email` | `email, actorCode`，只允许已验证账号按完整邮箱查找。无可添加结果统一返回 `{person: null}` |
 | `set-email-discovery` | `enabled, actorCode`，修改当前已验证账号的发现许可，返回 `{emailDiscovery}` |
+| `contact-preferences-set` | `actorCode, code, version, alias, note, labels, favorite, hidden`，保存当前验证账号对该联系人的私人分类，返回 `{contactPreference,revision}` |
 | `profile-agents` | `code`，仅验证账号本人或已互加好友可读取，只返回展示名称 |
 | `profile-agent-visibility` | `agentId, visible, name?`，验证账号修改自己的名片。Mac 通过本机联系人取展示名并生成独立标识 |
 | `request` | `code, version, actorCode?` |
@@ -100,18 +101,29 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `join` | `token, version`，提交待接受申请 |
 | `messages` | `code, actorCode?` |
 | `send` | `code, text, clientId, actorCode?`，相同标识和正文重试返回原消息 |
+| `read-position` | `actorCode, code 或 groupId, messageId?`，查询或推进自己的已读位置 |
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
 | `group-react` | `groupId, actorCode, messageId, emoji, clientId`，设置好友群消息回应 |
 
 新好友关系的 `version` 为 0，已有关系的版本来自 GET 或查找结果。每次读写私信时重新核对好友或互关权限。`actorCode` 与当前会话账号一致。登录后的 GET 和登录响应附带本人的 `socialProfile` 与 `socialContacts`，并用 `profileNameEditing` 告知客户端是否支持编辑昵称。桌面代理确认本机旧会话已失效后，会用 `sessionExpired` 提供重新登录状态。好友模块使用独立 SQLite 数据库，不将正文送入本机 Agent 上下文。
 
+已验证账号还会收到自己的 `contactPreferences`。每条设置以对方的好友码为标识，新记录的版本从 0 开始。已互加好友、有关注关系的联系人和指定邮箱的 Agent 分享者可以添加分类。备注最多 500 字符，每位联系人最多 12 个标签。保存分类只更新当前账号的修订号。隐藏用于整理列表，已有好友与 Agent 调用权限继续按各自授权判断。
+
 只有已互加的验证好友可以从 `profile-view` 收到当前可见的 `presence` 及其剩余有效期 `presenceExpiresInMs`。状态隐藏或过期时，两项都会省略。
 
 支持表情回应的服务向已登录账号返回 `messageReactions: true`。`emoji` 可取 👍、❤️、😂、🎉、🤔、👀、✅ 或 `null`，其中 `null` 移除自己的回应。`messages` 和 `group-view` 在相关消息上返回 `reactions: [{from, emoji}]`。同一个 `clientId` 重试原操作不会改变已提交的结果。服务对每次提交重新核对身份和消息可见性，只更新能读取该消息的会话成员的订阅版本。群聊按加入时间和消息来源的可见范围判定权限。
 
+### 私有已读位置
+
+好友服务用已登录状态中的 `readPositions: true` 声明此接口。验证账号提供本人的 `actorCode`，并指定一个私聊对方的名片码 `code` 或一个 `groupId`。省略 `messageId` 时查询当前已读位置，提供可见消息的 ID 时推进位置。返回 `{messageId}`，此前没有有效位置时为 `null`。服务按数据库中的消息顺序比较，重复或较早的请求返回当前值。位置推进与本人的订阅修订号一起提交。
+
+读取和推进均核对当前私聊权限或群成员身份。群消息及其来源都必须在本次加入后可见。其他成员只能读取自己的位置。读取和推进合计每个登录凭据每分钟最多 90 次，发送消息和处理申请有自己的账号额度。此阶段提供服务端接口，客户端启用同步前继续沿用各自的已读状态。
+
 ## 实时投递和好友群
 
 好友面板打开后，客户端长轮询当前账号的修订号。申请、接受、私信和群消息写入数据库时，在同一事务中推进有关账号的修订号。服务端立即唤醒等待方，十秒无变化时返回心跳，重连会读回快照。旧服务继续使用原刷新方式。离线消息保存在服务端；当前版本在打开好友面板时接收实时更新。
+
+启用 APNs 后，已入群成员可在支持群消息通知的 iPhone 上接收其他成员发送的消息提醒。消息、修订号和投递队列在同一事务提交。服务重试前再次检查设备会话与群成员资格。推送只带通用提示、群标识和接收账号标识。点开后由 iPhone 重新向 Friends 读取会话。旧版 iPhone 继续接收私信与来源审批通知。群 Agent 的执行回执仍在群聊内查看。 [跨端 Messenger 设计](cross-platform-messenger-design.md) · [iPhone 推送配置](../../apps/ios/README.md#signed-links-and-push)
 
 在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。要向一位好友共享，可创建只邀请这位好友的群。等好友加入后，在 Agent 的来源 Mac 打开群成员栏，从「共享我的 Agent」选择已添加且可聊天的联系人。确认时会列出所有当前成员的姓名和好友码。至少需要一位接收者，且发起人及群内所有当前成员都需使用验证账号。浏览器可以入群、收发文字和点名已授权的 Agent。
 

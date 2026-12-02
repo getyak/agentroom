@@ -9,6 +9,7 @@ import UserNotifications
 @Observable
 final class RoomStore {
     private(set) var session: RoomAccount?
+    private(set) var accountSessionID = UUID()
     private(set) var busy = false
     var errorMessage: String?
     private(set) var serviceAddress: String
@@ -21,6 +22,7 @@ final class RoomStore {
     private(set) var chats: [RoomChat] = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
+    private(set) var contactPreferences: [String: RoomContactPreference]?
     private(set) var acceptedFriends: [RoomFriend] = []
     var groupInvitees: [RoomFriend] { acceptedFriends }
     private(set) var groupDetails: [String: FriendGroupDetail] = [:]
@@ -136,16 +138,23 @@ final class RoomStore {
     }
     private struct AgentShareReply: Decodable { let url: URL; let cardId: String }
     private struct ReceivedAgentReply: Decodable { let invitation: RoomReceivedAgentInvitation }
+    private struct ContactPreferenceReply: Decodable {
+        let contactPreference: RoomContactPreference
+        let revision: Int
+    }
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
 
     private let http = RoomHTTP()
-    @ObservationIgnored private var account: AccountCredentials?
+    @ObservationIgnored private var account: AccountCredentials? {
+        didSet { accountSessionID = UUID() }
+    }
     @ObservationIgnored private var didRestoreAccountCaches = false
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
     @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
     @ObservationIgnored private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
+    @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
@@ -171,6 +180,7 @@ final class RoomStore {
     @ObservationIgnored private var receivedAgentMutation = 0
     @ObservationIgnored private var receivedAgentLastAttempt: Date?
     @ObservationIgnored private var registeredPushToken: String?
+    @ObservationIgnored private var openingNotice: UUID?
     @ObservationIgnored private var receipts: [String: Receipt] = [:]
 
     init() {
@@ -313,6 +323,7 @@ final class RoomStore {
         challenge = nil
         providerLink = nil
         contactState = result
+        applyContactPreferences(result)
         restoreAccountSources(credentials)
         rebuild()
     }
@@ -351,20 +362,22 @@ final class RoomStore {
         }
     }
 
-    private func refreshState(_ current: AccountCredentials) async {
+    @discardableResult
+    private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupRevision
         do {
             let state = try await service.state(current.token)
-            guard account?.token == current.token else { return }
+            guard account?.token == current.token else { return nil }
             guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
-                return
+                return nil
             }
             if !didRestoreAccountCaches { restoreAccountSources(current, restoreLegacySharedCards: true) }
             session = profile
             contactState = state
+            applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
                 groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
                 let joined = Set(groupSummaries.values.filter { $0.membership == "joined" }.map(\.id))
@@ -375,23 +388,33 @@ final class RoomStore {
                 markSharedCardsForVerification()
             }
             rebuild()
-            await verifySharedCards(current, using: service)
-            guard account?.token == current.token, !Task.isCancelled else { return }
-            let timeSinceAttempt = receivedAgentLastAttempt.map { Date().timeIntervalSince($0) } ?? .infinity
-            if timeSinceAttempt >= 60 || (receivedAgentInvitationError == nil && state.revision != receivedAgentRevision) {
-                await loadReceivedAgents(current, more: false)
-            }
+            return state
         } catch {
-            guard account?.token == current.token else { return }
+            guard account?.token == current.token else { return nil }
             if (error as? RoomServerError)?.status == 401 {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
-                return
+                return nil
             }
             if session == nil {
                 // Keep the verified credential for a later retry, with no cached private data.
                 session = current.profile
                 errorMessage = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
+    private func refreshState(_ current: AccountCredentials) async {
+        let state = await refreshFriendsState(current)
+        guard account?.token == current.token else { return }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        if let state {
+            await verifySharedCards(current, using: service)
+            guard account?.token == current.token, !Task.isCancelled else { return }
+            let timeSinceAttempt = receivedAgentLastAttempt.map { Date().timeIntervalSince($0) } ?? .infinity
+            if timeSinceAttempt >= 60 || (receivedAgentInvitationError == nil && state.revision != receivedAgentRevision) {
+                await loadReceivedAgents(current, more: false)
             }
         }
         guard account?.token == current.token else { return }
@@ -553,8 +576,12 @@ final class RoomStore {
         }
     }
 
-    private func loadGroupMessages(_ id: String, account current: AccountCredentials) async {
-        guard groupSummaries[id]?.membership == "joined" else { return }
+    @discardableResult
+    private func loadGroupMessages(
+        _ id: String, account current: AccountCredentials, notification: UUID? = nil
+    ) async -> Bool {
+        let fromNotification = notification != nil
+        guard fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
         let request = UUID()
         groupLoads[id] = request
         defer {
@@ -564,16 +591,27 @@ final class RoomStore {
             let service = FriendsTransport(http: http, origin: current.origin)
             let detail = try await service.action(FriendGroupDetail.self, "group-view", token: current.token,
                 fields: ["groupId": id, "actorCode": current.profile.code])
-            guard account?.token == current.token, groupLoads[id] == request, groupSummaries[id]?.membership == "joined",
-                  detail.room.id == id, detail.room.membership == "joined" else { return }
+            guard account?.token == current.token, groupLoads[id] == request,
+                  fromNotification || groupSummaries[id]?.membership == "joined",
+                  detail.room.id == id, detail.room.membership == "joined" else { return false }
+            if fromNotification && groupSummaries[id]?.membership != "joined" {
+                groupRevision += 1
+                groupSummaries[id] = detail.room
+            }
             groupDetails[id] = detail
             messages[id] = detail.messages.map { groupMessage($0, agents: detail.agents, account: current) }
             rebuild()
+            return true
         } catch {
             let status = (error as? RoomServerError)?.status
-            guard account?.token == current.token, groupLoads[id] == request, [401, 403].contains(status ?? 0) else { return }
-            discardGroup(id)
-            rebuild()
+            if account?.token == current.token, groupLoads[id] == request {
+                if [401, 403].contains(status ?? 0) {
+                    discardGroup(id)
+                    rebuild()
+                }
+                if let notification, openingNotice == notification { errorMessage = error.localizedDescription }
+            }
+            return false
         }
     }
 
@@ -945,6 +983,38 @@ final class RoomStore {
         }
     }
 
+    private func applyContactPreferences(_ state: FriendState) {
+        guard let preferences = state.contactPreferences, let revision = state.revision,
+              revision >= contactPreferencesRevision else { return }
+        contactPreferences = Dictionary(preferences.map { ($0.code, $0) }, uniquingKeysWith: { _, latest in latest })
+        contactPreferencesRevision = revision
+    }
+
+    func saveContactPreference(_ preference: RoomContactPreference, expectedSessionID: UUID) async throws {
+        guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
+        guard let current = account, contactPreferences != nil else {
+            throw RoomServerError(status: 401, message: String(localized: "Sign in again to edit this contact."))
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let result = try await service.action(ContactPreferenceReply.self, "contact-preferences-set", token: current.token,
+                fields: ["actorCode": current.profile.code, "code": preference.code, "alias": preference.alias, "note": preference.note],
+                numbers: ["version": preference.version], flags: ["favorite": preference.favorite, "hidden": preference.hidden],
+                lists: ["labels": preference.labels])
+            guard accountSessionID == expectedSessionID, !Task.isCancelled,
+                  result.contactPreference.code == preference.code else { throw CancellationError() }
+            if (contactPreferences?[preference.code]?.version ?? 0) <= result.contactPreference.version {
+                contactPreferences?[preference.code] = result.contactPreference
+            }
+            contactPreferencesRevision = max(contactPreferencesRevision, result.revision)
+        } catch let problem as RoomServerError where problem.status == 409 {
+            guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
+            await refresh()
+            guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
+            throw RoomServerError(status: 409, message: String(localized: "This contact changed on another device. Reopen the editor to update it."))
+        }
+    }
+
     func answerReceivedAgent(_ id: String, decision: RoomReceivedAgentInvitation.Decision) async {
         guard let current = account, let invitation = receivedAgentInvitations.first(where: { $0.id == id }),
               invitation.status == .pending, receivedAgentInvitationActions.insert(id).inserted else { return }
@@ -1030,16 +1100,33 @@ final class RoomStore {
         guard let current = account, Self.pushConfigured, registeredPushToken != token else { return }
         let service = FriendsTransport(http: http, origin: current.origin)
         do {
-            _ = try await service.action(Success.self, "mobile-push-register", token: current.token, fields: ["token": token])
+            do {
+                _ = try await service.action(Success.self, "mobile-push-register", token: current.token,
+                                             fields: ["token": token], numbers: ["groupMessages": 1])
+            } catch let error as RoomServerError where error.status == 400 && error.code == "invalid_input"
+                && account?.token == current.token {
+                // Older Friends servers accept only the device token.
+                _ = try await service.action(Success.self, "mobile-push-register", token: current.token, fields: ["token": token])
+            }
             if account?.token == current.token { registeredPushToken = token }
-        } catch { errorMessage = error.localizedDescription }
+        } catch {
+            if account?.token == current.token { errorMessage = error.localizedDescription }
+        }
     }
 
     func openNotice(_ notice: RoomPushNotice) async {
-        guard account != nil, ["friend", "approval"].contains(notice.kind) else { return }
-        await refresh()
-        noticeFocus = nil
-        await Task.yield()
+        guard let current = account, ["friend", "group", "approval"].contains(notice.kind),
+              notice.kind != "group" || notice.recipientCode == current.profile.code else { return }
+        openingNotice = notice.presentationId
+        if notice.kind == "group" {
+            if session == nil { await refreshFriendsState(current) }
+            guard account?.token == current.token, session?.code == current.profile.code,
+                  await loadGroupMessages(notice.id, account: current, notification: notice.presentationId) else { return }
+        } else {
+            await refresh()
+        }
+        guard !Task.isCancelled, openingNotice == notice.presentationId,
+              account?.token == current.token, session?.code == current.profile.code else { return }
         noticeFocus = notice
     }
 
@@ -1049,8 +1136,8 @@ final class RoomStore {
     }
 
     func chat(for notice: RoomPushNotice) -> RoomChat? {
-        guard notice.kind == "friend" else { return nil }
-        return chats.first { $0.kind == .friend && $0.id == notice.id }
+        let kind: RoomChatKind = notice.kind == "group" ? .group : .friend
+        return chats.first { $0.kind == kind && $0.id == notice.id }
     }
 
     private static var pushConfigured: Bool {
@@ -1120,6 +1207,8 @@ final class RoomStore {
         refreshID = nil
         deferredInviteURL = nil
         contactState = nil
+        contactPreferences = nil
+        contactPreferencesRevision = 0
         friendPreviews = [:]
         friendRead = [:]
         groupSummaries = [:]

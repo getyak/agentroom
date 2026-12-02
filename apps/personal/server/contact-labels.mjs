@@ -1,5 +1,6 @@
 import { APIError, id } from './store.mjs';
 import { friendsOrigin } from './friends-service.mjs';
+import { readContactLabelName } from './contact-label-name.mjs';
 
 const kind = 'contact_label_state';
 const stateId = 'workspace';
@@ -43,14 +44,6 @@ function readTarget(value) {
     default: throw invalidTarget();
   }
   return { key: JSON.stringify(tuple), contactId: scope === 'contact' ? first : undefined };
-}
-
-function readName(value) {
-  const name = typeof value === 'string' && value.length <= 256 ? value.normalize('NFKC').trim() : '';
-  if (!name || [...name].length > 24 || !name.isWellFormed() || /\p{Cc}/u.test(name)) {
-    throw new APIError(400, 'contact_label_name_invalid', '标签名称须为 1–24 个字符，且不能包含控制字符');
-  }
-  return name;
 }
 
 function snapshot({ revision, labels, assignments }) {
@@ -109,7 +102,7 @@ export function changeContactLabels(store, body) {
     throw new APIError(400, 'contact_label_action_invalid', '标签操作参数无效');
   }
   const target = fields.includes('target') ? readTarget(body.target) : undefined;
-  const name = fields.includes('name') ? readName(body.name) : undefined;
+  const name = fields.includes('name') ? readContactLabelName(body.name) : undefined;
   if (fields.includes('labelId') && (typeof labelId !== 'string' || !labelIdPattern.test(labelId))) {
     throw new APIError(400, 'contact_label_id_invalid', '请选择一个有效的标签');
   }

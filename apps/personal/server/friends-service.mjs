@@ -6,6 +6,7 @@ import { dirname, extname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
+import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
@@ -37,6 +38,7 @@ const actionFields = {
   respond: ['code', 'version', 'decision'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
+  'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
@@ -46,11 +48,12 @@ const actionFields = {
   'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
+  'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'favorite', 'hidden'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
   'owned-agent-sources': ['actorCode'],
-  'mobile-push-register': ['token'], 'mobile-push-unregister': [],
+  'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
@@ -91,6 +94,15 @@ function validString(value, limit) {
 function profileText(value, limit) {
   if (typeof value !== 'string' || value.length > limit) throw invalid();
   return value.trim();
+}
+function preferenceText(value, limit) {
+  const text = profileText(value, limit);
+  if (!text.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) throw invalid();
+  return text.normalize('NFC');
+}
+function projectContactPreference(row) {
+  return { code: row.peer, alias: row.alias, note: row.note, labels: JSON.parse(row.labels),
+    favorite: Boolean(row.favorite), hidden: Boolean(row.hidden), version: row.version };
 }
 function peerCode(value) {
   const code = validString(value, 40).toUpperCase().replaceAll('-', '');
@@ -158,6 +170,12 @@ class FriendDirectory {
         version INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(low, high)
       );
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
+      CREATE TABLE IF NOT EXISTS friend_contact_preferences (
+        owner TEXT NOT NULL REFERENCES people(code), peer TEXT NOT NULL REFERENCES people(code),
+        alias TEXT NOT NULL, note TEXT NOT NULL, labels TEXT NOT NULL,
+        favorite INTEGER NOT NULL, hidden INTEGER NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(owner,peer), CHECK(owner<>peer)
+      );
       CREATE TABLE IF NOT EXISTS friend_follows (
         follower TEXT NOT NULL REFERENCES people(code), followed TEXT NOT NULL REFERENCES people(code),
         PRIMARY KEY(follower, followed), CHECK(follower<>followed)
@@ -185,6 +203,11 @@ class FriendDirectory {
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
+      CREATE TABLE IF NOT EXISTS friend_read_positions (
+        reader TEXT NOT NULL REFERENCES people(code),
+        scope TEXT NOT NULL CHECK(scope IN ('direct','group')), conversation TEXT NOT NULL,
+        message_id TEXT NOT NULL, PRIMARY KEY(reader, scope, conversation)
+      );
       CREATE TABLE IF NOT EXISTS friend_message_reactions (
         message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
         actor TEXT NOT NULL REFERENCES people(code), emoji TEXT NOT NULL, PRIMARY KEY(message_id,actor)
@@ -287,6 +310,49 @@ class FriendDirectory {
   relationship(row, code, person = this.person(row.low === code ? row.high : row.low)) {
     return { person, direction: row.sender === code ? 'outgoing' : 'incoming',
       state: row.state, source: row.source, version: row.version, updatedAt: new Date(row.updated_at).toISOString() };
+  }
+
+  contactPreferences(owner) {
+    return this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? ORDER BY peer').all(owner).map(projectContactPreference);
+  }
+
+  setContactPreferences(owner, input) {
+    const peer = peerCode(input.code);
+    if (peer === owner || !Number.isSafeInteger(input.version) || input.version < 0 ||
+        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' ||
+        !Array.isArray(input.labels) || input.labels.length > 12) throw invalid();
+    const alias = preferenceText(input.alias, 64);
+    const note = preferenceText(input.note, 500);
+    const labels = input.labels.map(readContactLabelName);
+    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length) throw invalid();
+    const encodedLabels = JSON.stringify(labels);
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? AND peer=?').get(owner, peer);
+      if (!existing) {
+        const follows = this.followState(owner, peer);
+        if (this.row(owner, peer)?.state !== 'accepted' && !follows.following && !follows.followsYou &&
+            !this.agentCards?.hasEmailInvitationFrom(owner, peer)) throw missing();
+      }
+      const version = existing?.version ?? 0;
+      const unchanged = existing ? existing.alias === alias && existing.note === note && existing.labels === encodedLabels &&
+        Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
+        : !alias && !note && !labels.length && !input.favorite && !input.hidden;
+      if (input.version !== version && !(unchanged && version === input.version + 1)) throw conflict();
+      if (unchanged) return {
+        contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version },
+        revision: this.revision(owner),
+      };
+      const next = version + 1;
+      this.db.prepare(`
+        INSERT INTO friend_contact_preferences(owner,peer,alias,note,labels,favorite,hidden,version)
+          VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(owner,peer) DO UPDATE SET alias=excluded.alias,note=excluded.note,labels=excluded.labels,
+          favorite=excluded.favorite,hidden=excluded.hidden,version=excluded.version
+      `).run(owner, peer, alias, note, encodedLabels, Number(input.favorite), Number(input.hidden), next);
+      this.bump(owner);
+      return { contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version: next },
+        revision: this.revision(owner) };
+    });
   }
 
   state(profile, sharedAccount = false) {
@@ -579,6 +645,40 @@ class FriendDirectory {
     }, false);
   }
 
+  readPosition(code, input) {
+    const direct = Object.hasOwn(input, 'code');
+    const { messageId } = input;
+    if (direct === Object.hasOwn(input, 'groupId') || (messageId !== undefined &&
+        (typeof messageId !== 'string' || !messagePattern.test(messageId)))) throw invalid();
+    return this.transaction(() => {
+      const conversation = direct ? peerCode(input.code) : input.groupId;
+      const scope = direct ? 'direct' : 'group';
+      let findVisible;
+      if (direct) {
+        const [low, high] = this.messagePair(code, conversation);
+        const lookup = this.db.prepare('SELECT id,seq FROM messages WHERE id=? AND low=? AND high=?');
+        findVisible = id => lookup.get(id, low, high);
+      } else {
+        const group = this.groups.joined(code, conversation);
+        findVisible = id => this.groups.visibleMessage(group, id);
+      }
+      const saved = this.db.prepare(`
+        SELECT message_id FROM friend_read_positions WHERE reader=? AND scope=? AND conversation=?
+      `).get(code, scope, conversation);
+      const current = saved && findVisible(saved.message_id);
+      if (messageId === undefined) return { messageId: current?.id ?? null };
+      const target = findVisible(messageId);
+      if (!target) throw forbidden();
+      if (current && target.seq <= current.seq) return { messageId: current.id };
+      this.db.prepare(`
+        INSERT INTO friend_read_positions(reader,scope,conversation,message_id) VALUES (?,?,?,?)
+        ON CONFLICT(reader,scope,conversation) DO UPDATE SET message_id=excluded.message_id
+      `).run(code, scope, conversation, target.id);
+      this.bump(code);
+      return { messageId: target.id };
+    }, messageId !== undefined);
+  }
+
   attachReactions(scope, messages) {
     if (!messages.length) return;
     const byId = new Map(messages.map(message => [message.id, message]));
@@ -633,6 +733,7 @@ class FriendDirectory {
         .run(low, high, code, peer, message.created_at);
       this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)')
         .run(message.id, low, high, code, clientId, text, message.created_at);
+      this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
       return { message: this.message(message) };
     });
@@ -692,6 +793,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const mobileSources = new FriendsMobileSources(directory.db, clock);
   const ownedWorkspaceRelay = new OwnedWorkspaceRelay(directory);
   const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
+  directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   let webAgentService;
@@ -835,9 +937,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (input && ['mobile-push-register', 'mobile-push-unregister', 'mobile-push-event'].includes(input.action)) {
         if (accountIdentity.browser || !session) throw mustLogin();
         checkRate(buckets, `mobile-push:${session.device}`, 120);
-        if (input.action === 'mobile-push-register') return json(response, 200, mobilePush.register(accountIdentity.token, input.token));
+        if (input.action === 'mobile-push-register') {
+          const result = directory.transaction(() => mobilePush.register(accountIdentity.token, input.token, input.groupMessages));
+          return json(response, 200, result);
+        }
         if (input.action === 'mobile-push-unregister') return json(response, 200, mobilePush.remove(accountIdentity.token));
-        return json(response, 200, mobilePush.sourceNotice(session.code, input));
+        const result = directory.transaction(() => mobilePush.sourceNotice(session.code, input));
+        mobilePush.kick();
+        return json(response, 200, result);
       }
       if (input && ['mobile-proof', 'mobile-proof-check', 'mobile-source-publish', 'mobile-source-list', 'mobile-source-remove'].includes(input.action)) {
         if (accountIdentity.browser || input.action !== 'mobile-proof-check' && !session) throw mustLogin();
@@ -869,8 +976,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(currentSession && person && {
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
+          readPositions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
+          contactPreferences: directory.contactPreferences(person.code),
         }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
@@ -880,8 +989,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      if ((emailDiscoveryAction || sessionAction) && !session) throw mustLogin();
-      const actorPinned = emailDiscoveryAction || sessionAction ||
+      const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position'].includes(input.action);
+      if (accountAction && !session) throw mustLogin();
+      const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
@@ -976,10 +1086,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
+      else if (input.action === 'read-position') checkRate(buckets, `read-position:${digest(identity.token)}`, 90);
       else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
       let result;
       switch (input.action) {
+        case 'contact-preferences-set': result = directory.setContactPreferences(code, input); break;
         case 'watch': {
           if (session) directory.touchProfile(code);
           const closed = new AbortController();
@@ -1025,15 +1137,19 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
+        case 'read-position': result = directory.readPosition(code, input); break;
         case 'send':
           result = directory.send(code, input);
-          mobilePush.notify(peerCode(input.code), { kind: 'friend', noticeId: code, eventId: result.message.id });
+          mobilePush.kick();
           break;
         case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
         case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
-        case 'group-send': result = directory.groups.send(code, input); break;
+        case 'group-send':
+          result = directory.groups.send(code, input);
+          mobilePush.kick();
+          break;
         case 'group-react': result = directory.groups.react(code, input); break;
         case 'group-agent-add':
         case 'group-agent-remove':

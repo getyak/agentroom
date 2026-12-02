@@ -275,13 +275,17 @@ export class FriendGroups {
     }, false);
   }
 
+  visibleMessage(group, messageId) {
+    return this.db.prepare(`
+      SELECT id,seq,source_seq FROM friend_group_messages
+      WHERE id=? AND group_id=? AND seq>? AND (source_seq IS NULL OR source_seq>?)
+    `).get(messageId, group.id, group.joined_after, group.joined_after);
+  }
+
   react(code, input) {
     return this.directory.transaction(() => {
       const group = this.joined(code, input.groupId);
-      const message = this.db.prepare(`
-        SELECT seq,source_seq FROM friend_group_messages
-        WHERE id=? AND group_id=? AND seq>? AND (source_seq IS NULL OR source_seq>?)
-      `).get(input.messageId, group.id, group.joined_after, group.joined_after);
+      const message = this.visibleMessage(group, input.messageId);
       if (!message) throw forbidden();
       if (this.directory.setReaction('group', code, input)) {
         const audience = this.db.prepare(`
@@ -322,6 +326,11 @@ export class FriendGroups {
       if (agent) this.db.prepare(`
         INSERT INTO friend_group_jobs(id,group_id,agent_id,trigger_id,owner,state,created_at) VALUES (?,?,?,?,?,'queued',?)
       `).run(randomUUID(), group.id, agent.id, messageId, agent.owner, stamp);
+      if (this.directory.mobilePush.enabled) {
+        for (const recipient of this.audience(group.id, code)) {
+          this.directory.mobilePush.enqueue(recipient, { kind: 'group', noticeId: group.id, eventId: messageId });
+        }
+      }
       this.bump(group.id);
       return { message: this.rowMessage({ id: messageId, sender: code, author_name: this.directory.person(code).name, text, created_at: stamp, target_agent_id: target }) };
     });

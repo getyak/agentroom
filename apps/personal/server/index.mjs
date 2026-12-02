@@ -157,7 +157,9 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['agent-workspaces.mjs'] = digest(await readFile(new URL('./agent-workspaces.mjs', import.meta.url), 'utf8'));
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
   build.serverFiles['a2a-presence.mjs'] = digest(await readFile(new URL('./a2a-presence.mjs', import.meta.url), 'utf8'));
-  build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
+  for (const file of ['contact-labels.mjs', 'contact-label-name.mjs']) {
+    build.serverFiles[file] = digest(await readFile(new URL('./' + file, import.meta.url), 'utf8'));
+  }
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-relay.mjs', 'friends-mobile-push.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
@@ -500,7 +502,7 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery']
+                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');

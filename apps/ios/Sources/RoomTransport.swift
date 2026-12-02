@@ -68,7 +68,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
-        body: [String: String]? = nil, numberFields: [String: Int] = [:],
+        body: [String: String]? = nil, numberFields: [String: Int] = [:], flagFields: [String: Bool] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
         includeOrigin: Bool = false, method: String? = nil
     ) async throws -> Value {
@@ -82,6 +82,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             if includeOrigin { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
             var data: [String: Any] = body
             for (key, value) in numberFields { data[key] = value }
+            for (key, value) in flagFields { data[key] = value }
             for (key, value) in listFields { data[key] = value }
             for (key, value) in objectFields { data[key] = value }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
@@ -172,13 +173,13 @@ struct FriendsTransport: Sendable {
 
     func action<Response: Decodable & Sendable>(
         _ type: Response.Type, _ action: String, token: String? = nil,
-        fields: [String: String] = [:], numbers: [String: Int] = [:], lists: [String: [String]] = [:],
+        fields: [String: String] = [:], numbers: [String: Int] = [:], flags: [String: Bool] = [:], lists: [String: [String]] = [:],
         objects: [String: [String: any Sendable]] = [:]
     ) async throws -> Response {
         var body = fields
         body["action"] = action
         return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body,
-                                   numberFields: numbers, listFields: lists, objectFields: objects, includeOrigin: true)
+                                   numberFields: numbers, flagFields: flags, listFields: lists, objectFields: objects, includeOrigin: true)
     }
 
     func receivedAgents(
