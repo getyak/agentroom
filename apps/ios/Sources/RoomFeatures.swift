@@ -13,6 +13,8 @@ struct RoomChatView: View {
     @State private var attemptedLoad = false
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
+    @State private var replyTarget: RoomMessage?
+    @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
         let phase: ScenePhase
@@ -37,7 +39,8 @@ struct RoomChatView: View {
                         emptyChat
                     }
                     ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        messageRow(message, previous: index > 0 ? messages[index - 1] : nil)
+                        messageRow(message, previous: index > 0 ? messages[index - 1] : nil, scroll: scroll)
+                            .id(message.id)
                     }
                     ForEach(pending, id: \.id) { approval in
                         NavigationLink {
@@ -84,6 +87,9 @@ struct RoomChatView: View {
             if let groupDetail { RoomGroupRoster(detail: groupDetail) }
         }
         .refreshable { await store.loadMessages(chat: chat) }
+        .onChange(of: store.messages[chat.id] == nil) { _, unavailable in
+            if unavailable { replyTarget = nil }
+        }
         .task(id: TimelineLoad(phase: scenePhase,
                                friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
             guard scenePhase == .active else { return }
@@ -128,7 +134,7 @@ struct RoomChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ message: RoomMessage, previous: RoomMessage?) -> some View {
+    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
         let startsGroup = previous?.isMine != message.isMine || previous?.sender != message.sender ||
             previous?.senderId != message.senderId || previous?.isAgent != message.isAgent
         if let time = message.time,
@@ -139,7 +145,16 @@ struct RoomChatView: View {
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
         }
-        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine)
+        let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
+        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, quote: quote,
+            onJump: {
+                if let quote {
+                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
+                }
+            }, onReply: store.supportsFriendReplies && chat.kind != .agent && !sending ? {
+                replyTarget = message
+                composerFocused = true
+            } : nil)
             .accessibilityIdentifier("room-message-\(message.id)")
     }
 
@@ -149,6 +164,32 @@ struct RoomChatView: View {
                 RoomGroupAgentPicker(detail: groupDetail, target: $groupTarget)
                     .disabled(sending)
             }
+            if let replyTarget {
+                HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Replying").font(.caption.weight(.medium))
+                        RoomReplyExcerpt(text: replyTarget.text)
+                        if !store.supportsFriendReplies {
+                            Text("Replies are unavailable on this server. Remove the quote to send.")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        self.replyTarget = nil
+                        composerFocused = true
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending)
+                    .accessibilityLabel("Remove quote")
+                    .accessibilityIdentifier("room-cancel-reply")
+                }
+                .padding(.horizontal, 19)
+                .accessibilityIdentifier("room-reply-preview")
+            }
             messageComposer
         }
     }
@@ -156,6 +197,7 @@ struct RoomChatView: View {
     private var messageComposer: some View {
         HStack(alignment: .bottom, spacing: 10) {
             TextField("Message", text: $draft, axis: .vertical)
+                .focused($composerFocused)
                 .font(.body)
                 .lineLimit(1...6)
                 .padding(.leading, 14)
@@ -191,6 +233,7 @@ struct RoomChatView: View {
     private var canSend: Bool {
         let targetAvailable = groupTarget.map { store.canTargetGroupAgent($0, in: chat.id) } ?? true
         return !sending && targetAvailable && store.messages[chat.id] != nil &&
+            (replyTarget == nil || store.supportsFriendReplies) &&
             !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
@@ -199,20 +242,40 @@ struct RoomChatView: View {
         sending = true
         let outgoing = draft
         let target = groupTarget
+        let quote = replyTarget?.id
         Task {
-            let sent = await store.sendMessage(chat: chat, text: outgoing, targetGroupAgentId: target)
+            let sent = await store.sendMessage(chat: chat, text: outgoing, targetGroupAgentId: target, replyTo: quote)
             if sent {
                 if draft == outgoing { draft = "" }
                 if groupTarget == target { groupTarget = nil }
+                if replyTarget?.id == quote { replyTarget = nil }
             }
             sending = false
         }
     }
 }
 
+private struct RoomReplyExcerpt: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .lineLimit(2)
+            .multilineTextAlignment(.leading)
+            .padding(.leading, 7)
+            .overlay(alignment: .leading) {
+                Capsule().fill(RoomTheme.accent).frame(width: 2)
+            }
+    }
+}
+
 private struct RoomMessageBubble: View {
     let message: RoomMessage
     let showsSender: Bool
+    let quote: RoomMessage?
+    let onJump: () -> Void
+    let onReply: (() -> Void)?
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
 
@@ -240,7 +303,7 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(RoomTheme.accent)
                         .accessibilityLabel("Sent to \(target)")
                 }
-                rendered
+                bubbleContent
                     .font(.body)
                     .multilineTextAlignment(.leading)
                     .textSelection(.enabled)
@@ -248,6 +311,10 @@ private struct RoomMessageBubble: View {
                     .padding(.vertical, 9)
                     .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
                     .contextMenu {
+                        if let onReply {
+                            Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
+                                .accessibilityIdentifier("room-message-reply")
+                        }
                         Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
                         if let time = message.time {
                             Text(time.formatted(date: .abbreviated, time: .shortened))
@@ -257,11 +324,31 @@ private struct RoomMessageBubble: View {
                     groupJobLabel(job)
                 }
             }
-            .accessibilityElement(children: .combine)
+            .accessibilityElement(children: message.replyTo == nil ? .combine : .contain)
+            .accessibilityActions {
+                if let onReply { Button("Reply", action: onReply) }
+            }
             .accessibilityHint(message.time?.formatted(date: .omitted, time: .shortened) ?? "")
             if !message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var bubbleContent: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            if let quote {
+                Button(action: onJump) { RoomReplyExcerpt(text: quote.text) }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("Go to the quoted message")
+                    .accessibilityIdentifier("room-reply-quote")
+            } else if message.replyTo != nil {
+                Text("Replied to an earlier message")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-reply-quote")
+            }
+            rendered
+        }
     }
 
     @ViewBuilder
