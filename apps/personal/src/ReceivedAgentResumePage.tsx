@@ -104,7 +104,8 @@ function ReadOnlyConversation({ actorCode, browserAuthEpoch, conversationId }: {
       if (inScope()) { setLoading(true); void read(); }
     };
     // Older Friends pages only send the original one-way change notice.
-    const stopLegacyAuth = subscribeLegacyBrowserFriendsAuth(() => {
+    const stopLegacyAuth = subscribeLegacyBrowserFriendsAuth(event => {
+      if (event !== "changing") return;
       terminal = true;
       clear();
       setLoading(false);

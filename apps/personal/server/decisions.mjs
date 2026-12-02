@@ -106,7 +106,7 @@ export class Decisions {
     });
   }
 
-  respond(decisionId, command, actor) {
+  respond(decisionId, command, actor, checkPending) {
     if (actor?.type !== 'owner') fail('not_approver', '只有本工作区的本人入口可以处理这项决定', 403);
     const result = this.store.idempotent(`decisions:${decisionId}`, command.clientId, command, () => {
       const thread = this.store.list('thread').find(item => item.decisions.some(decision => decision.id === decisionId));
@@ -128,6 +128,8 @@ export class Decisions {
       }
       if (command.action !== undefined) fail('bad_request', '不支持这个决定操作', 400);
       if (decision.state !== 'pending') fail('already_decided', '这条确认已经处理');
+      // Validate caller-specific review evidence only for a new decision write.
+      checkPending?.(thread, decision);
       if (decision.kind === 'acp_permission') {
         if (command.grantDuration && command.grantDuration !== 'once') fail('invalid_grant', '助手权限只适用于当前一轮', 400);
         const live = this.acpPending.get(decisionId);

@@ -109,9 +109,13 @@ export class FriendsManagedMatrix {
     return Boolean(this.findEnrollment.get(this.serverName, code));
   }
 
+  userId(code) {
+    return `@${this.localpart(code)}:${this.serverName}`;
+  }
+
   lookup(viewer, peer) {
     if (this.isEnrolled(viewer) && this.isEnrolled(peer)) {
-      return `@${this.localpart(peer)}:${this.serverName}`;
+      return this.userId(peer);
     }
   }
 

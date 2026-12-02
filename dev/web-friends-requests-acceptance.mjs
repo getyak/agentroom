@@ -437,8 +437,9 @@ try {
   await authReaders[0].evaluate(() => {
     const legacy = new BroadcastChannel('agentroom-friends-browser-auth-v1');
     legacy.addEventListener('message', event => {
-      if (event.data === 'changing') document.body.dataset.legacyAuthNotice = 'received';
-    }, { once: true });
+      if (event.data === 'changing') document.body.dataset.legacyAuthStarted = 'received';
+      if (event.data === 'changed') document.body.dataset.legacyAuthCompleted = 'received';
+    });
   });
   await authSwitcher.route('**/api/friends', async route => {
     if (friendsPost(route.request())?.action !== 'auth-logout') return route.continue();
@@ -471,7 +472,8 @@ try {
   await signIn.getByTestId('friends-account-verify').click();
   await expect(signIn.getByTestId('friends-account-error')).toBeVisible();
   await expect(signIn.getByTestId('friends-account-code')).toHaveValue(incorrectCode);
-  await expect.poll(() => authReaders[0].evaluate(() => document.body.dataset.legacyAuthNotice)).toBe('received');
+  await expect.poll(() => authReaders[0].evaluate(() =>
+    [document.body.dataset.legacyAuthStarted, document.body.dataset.legacyAuthCompleted])).toEqual(['received', 'received']);
   await signIn.getByTestId('friends-account-code').fill(sentCode);
   await signIn.getByTestId('friends-account-verify').click();
   for (const reader of authReaders) {

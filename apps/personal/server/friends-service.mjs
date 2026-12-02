@@ -17,6 +17,7 @@ import { FriendsLiveActivities, liveActivityPath } from './friends-live-activiti
 import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
   providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
+import { FriendsManagedWebReservations } from './friends-managed-web-reservations.mjs';
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
@@ -24,8 +25,15 @@ import { PairedRunnerService } from './paired-runner-service.mjs';
 const API = '/api/friends';
 const matrixWebAdmission = '/api/friends/matrix-web/authorize';
 const matrixWebManagedEligibilityPath = '/api/friends/matrix-web/managed-eligibility';
+const matrixWebManagedReservationPath = '/api/friends/matrix-web/managed-reservation';
 const matrixWebBindingHeader = 'X-AgentRoom-Matrix-Session';
 const matrixWebRecentSignIn = 5 * 60_000;
+const matrixWebAttemptId = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
+
+function matrixWebRecentlySignedIn(session, now) {
+  const age = now - session.createdAt;
+  return Number.isSafeInteger(session.createdAt) && age >= 0 && age < matrixWebRecentSignIn;
+}
 export const directImagePath = '/api/friends/direct-image';
 const directImageLimit = 512 * 1024;
 export const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1024;
@@ -1062,6 +1070,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const managedEligibilityEnabled = matrixWebManagedEligibility === true && matrix?.homeserver.startsWith('https:');
+  const matrixWebReservations = matrixWeb && managedEligibilityEnabled ? new FriendsManagedWebReservations(directory.db) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   let webAgentService, liveActivities;
   try {
@@ -1153,26 +1162,31 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const realIp = proxyIpHeader && request.headers[proxyIpHeader];
       const ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
       const managedEligibility = url.pathname === matrixWebManagedEligibilityPath;
-      if ((url.pathname === matrixWebAdmission || managedEligibility) && !url.search && !url.hash) {
+      const managedReservation = url.pathname === matrixWebManagedReservationPath;
+      const managed = managedEligibility || managedReservation;
+      if ((url.pathname === matrixWebAdmission || managed) && !url.search && !url.hash) {
         const method = managedEligibility ? 'GET' : 'POST';
         if (!matrixWeb || !['OPTIONS', method].includes(request.method) ||
-            (managedEligibility && (!managedEligibilityEnabled || request.url !== matrixWebManagedEligibilityPath))) {
+            (managed && (!matrixWebReservations || request.url !== url.pathname))) {
           throw failure(404, 'not_found', '未找到这个页面');
         }
         const fetchSite = request.headers['sec-fetch-site'];
-        if (request.headers.origin !== matrixWeb || ((managedEligibility || fetchSite !== undefined) && fetchSite !== 'same-site') ||
+        if (request.headers.origin !== matrixWeb || ((managed || fetchSite !== undefined) && fetchSite !== 'same-site') ||
             request.headers.authorization !== undefined) throw forbidden();
         checkRate(buckets, `matrix-web-ip:${ip}`, 180);
         response.setHeader('Vary', 'Origin');
         response.setHeader('Access-Control-Allow-Origin', matrixWeb);
         response.setHeader('Access-Control-Allow-Credentials', 'true');
         if (request.method === 'OPTIONS') {
-          const allowedHeader = managedEligibility ? matrixWebBindingHeader : 'Content-Type';
+          const allowedHeaders = managedReservation ? ['Content-Type', matrixWebBindingHeader]
+            : [managedEligibility ? matrixWebBindingHeader : 'Content-Type'];
+          const permitted = allowedHeaders.map(header => header.toLowerCase());
           const headers = (request.headers['access-control-request-headers'] || '').toLowerCase().split(/\s*,\s*/).filter(Boolean);
           if (request.headers['access-control-request-method'] !== method ||
-              (managedEligibility && headers.length !== 1) || headers.some(header => header !== allowedHeader.toLowerCase())) throw forbidden();
+              (managed && (headers.length !== permitted.length || new Set(headers).size !== headers.length)) ||
+              headers.some(header => !permitted.includes(header))) throw forbidden();
           response.writeHead(204, { ...secureHeaders, 'Access-Control-Allow-Methods': method,
-            'Access-Control-Allow-Headers': allowedHeader, 'Access-Control-Max-Age': '300' }).end();
+            'Access-Control-Allow-Headers': allowedHeaders.join(', '), 'Access-Control-Max-Age': '300' }).end();
           return;
         }
         if (!managedEligibility && request.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') throw invalid();
@@ -1181,14 +1195,39 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (!initial) throw mustLogin();
         checkRate(buckets, `matrix-web-session:${digest(identity.token)}`, 90);
         const sessionBinding = digest(JSON.stringify(['matrix-web-session-v1', origin, matrixWeb, identity.token]));
+        if (managed && request.headers[matrixWebBindingHeader.toLowerCase()] !== sessionBinding) throw forbidden();
         if (managedEligibility) {
-          if (request.headers[matrixWebBindingHeader.toLowerCase()] !== sessionBinding) throw forbidden();
           if (!matrix.isEnrolled(initial.code)) return json(response, 200, { eligible: false, reason: 'managed_account_required' });
-          const age = clock() - initial.createdAt;
-          if (!Number.isSafeInteger(initial.createdAt) || age < 0 || age >= matrixWebRecentSignIn) {
+          if (!matrixWebRecentlySignedIn(initial, clock())) {
             return json(response, 200, { eligible: false, reason: 'recent_sign_in_required' });
           }
           return json(response, 200, { eligible: true });
+        }
+        if (managedReservation) {
+          const body = await readJSON(request, 512);
+          if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length !== 2 ||
+              !['reserve', 'cancel'].includes(body.action) || typeof body.attemptId !== 'string' ||
+              !matrixWebAttemptId.test(body.attemptId)) throw invalid();
+          if (response.destroyed) return;
+          const result = directory.transaction(() => {
+            const session = accounts.session(identity);
+            if (!session || session.code !== initial.code || session.device !== initial.device) throw mustLogin();
+            const now = clock();
+            if (!matrixWebRecentlySignedIn(session, now) || !matrix.isEnrolled(session.code)) throw forbidden();
+            return matrixWebReservations.act(body, {
+              accountScope: accounts.mac('matrix-web-reservation-account-v1', session.code),
+              sessionScope: accounts.mac('matrix-web-reservation-session-v1', JSON.stringify([session.code, session.device, sessionBinding])),
+              cookieExpiresAt: session.expiresAt,
+              recentUntil: session.createdAt + matrixWebRecentSignIn,
+              homeserver: matrix.homeserver,
+              mxid: matrix.userId(session.code),
+            }, now);
+          });
+          if (result === 'denied') throw forbidden();
+          if (result === 'inactive') throw failure(409, 'managed_reservation_inactive', '连接请求已取消或已过期');
+          if (result === 'busy') throw failure(409, 'managed_reservation_busy', '此浏览器已有待处理的连接请求');
+          if (result === 'limit') throw failure(429, 'managed_reservation_limit', '已达到连接请求上限');
+          return json(response, 200, result);
         }
         const body = await readJSON(request, 128);
         if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).length) throw invalid();
@@ -1404,6 +1443,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
         cardShareApproval: true,
+        cardSentRequests: true,
         cardShareExpiration: true,
         messageReplies: true,
         ...(matrix && { managedMatrix: true }),

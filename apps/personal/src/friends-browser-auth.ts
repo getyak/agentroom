@@ -1,5 +1,6 @@
 const operationID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type AuthEvent = { phase: "changing" | "settled"; id: string };
+type LegacyAuthEvent = "changing" | "changed";
 
 function documentChannel(name: string) {
   let channel: BroadcastChannel | undefined;
@@ -13,18 +14,21 @@ function documentChannel(name: string) {
 const transitionChannel = documentChannel("agentroom-friends-browser-auth-v2");
 const legacyChannel = documentChannel("agentroom-friends-browser-auth-v1");
 
-function post(channel: BroadcastChannel | undefined, message: string | AuthEvent) {
+function post(channel: BroadcastChannel | undefined, message: LegacyAuthEvent | AuthEvent) {
   try { channel?.postMessage(message); }
   catch { /* The current browser session remains the authority. */ }
 }
 
 export function beginBrowserFriendsAuth() {
   const id = globalThis.crypto?.randomUUID?.();
-  post(legacyChannel(), "changing");
+  const legacy = legacyChannel();
+  post(legacy, "changing");
   const channel = id && transitionChannel();
-  if (!channel) return;
-  post(channel, { phase: "changing", id });
-  return () => post(channel, { phase: "settled", id });
+  if (channel) post(channel, { phase: "changing", id });
+  return () => {
+    if (channel) post(channel, { phase: "settled", id });
+    post(legacy, "changed");
+  };
 }
 
 export function subscribeBrowserFriendsAuth(receive: (event: AuthEvent) => void) {
@@ -39,10 +43,10 @@ export function subscribeBrowserFriendsAuth(receive: (event: AuthEvent) => void)
   return () => channel.removeEventListener("message", message);
 }
 
-export function subscribeLegacyBrowserFriendsAuth(hide: () => void) {
+export function subscribeLegacyBrowserFriendsAuth(receive: (event: LegacyAuthEvent) => void) {
   const channel = legacyChannel();
   if (!channel) return;
-  const message = ({ data }: MessageEvent) => { if (data === "changing") hide(); };
+  const message = ({ data }: MessageEvent) => { if (data === "changing" || data === "changed") receive(data); };
   channel.addEventListener("message", message);
   return () => channel.removeEventListener("message", message);
 }

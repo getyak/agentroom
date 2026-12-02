@@ -532,7 +532,7 @@ export async function createPersonalServer(options = {}) {
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke',
-            'card-received', 'card-received-answer'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
+            'card-received', 'card-received-answer', 'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
           const result = body.action === 'card-create' ? await agentCardHost.create(body) : expectedProfileCode === undefined ? await friends.act(body) : await friends.actForProfile(body, expectedProfileCode);
           if (['card-decide', 'card-revoke'].includes(body.action)) {
             agentCardHost.kick();

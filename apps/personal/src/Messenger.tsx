@@ -47,6 +47,7 @@ import { createMatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
 import { ApprovalSource } from "./ApprovalSource";
+import { SentAgentRequests } from "./SentAgentRequests";
 import { ApprovalInboxRow, approvalEmptyText, ApprovalModes } from "./ApprovalInbox";
 import { approvalInboxItems, approvalOperationKey, filterApprovalInbox, isWorkspaceApproval, unresolvedApproval, type ApprovalMode } from "./approval-inbox";
 import { relationshipApprovals, RelationshipApprovalDetail, type CollaborationApprovals } from "./RelationshipApprovals";
@@ -932,6 +933,7 @@ function Messenger() {
   currentApprovalView.current = approvalView;
   const scopedPending = approvalAgentId ? actionableApprovals.filter(item => item.agentId === approvalAgentId).length : pendingCount;
   const shownApprovals = filterApprovalInbox(scopedInbox, approvalMode, filter, search);
+  const outgoingRequestsActor = approvalMode === "outgoing" && friendsState?.cardSentRequests ? friendsActorCode : undefined;
   const receiptItem = approvalNotice && scopedInbox.find(item => item.key === approvalNotice.key);
   const selectedInboxItem = shownApprovals.find(item => item.key === approvalKey) ??
     (receiptItem && receiptItem.key === approvalKey ? receiptItem : shownApprovals[0]);
@@ -1059,7 +1061,9 @@ function Messenger() {
         {screen === "contacts" && agentGroup("setup", "待配置", setup)}
         {screen === "approvals" && shownApprovals.map(item => <ApprovalInboxRow key={item.key} entry={item}
           selected={selectedInboxItem?.key === item.key} select={() => { clearApprovalSelection(); setApprovalKey(item.key); setMobileDetail(true); }} />)}
-        {!loading && screen === "approvals" && shownApprovals.length === 0 &&
+        {screen === "approvals" && outgoingRequestsActor &&
+          <SentAgentRequests key={outgoingRequestsActor} actorCode={outgoingRequestsActor} revision={friendsState?.revision} />}
+        {!loading && screen === "approvals" && !outgoingRequestsActor && shownApprovals.length === 0 &&
           <div className="im-list-empty" data-testid="im-approval-empty">{approvalEmptyText(approvalMode, filter !== "all" || Boolean(search.trim()))}</div>}
         {!loading && screen === "contacts" && people.length + shownMatrixContacts.length + matchedFriends.length + taggedMatrixAgents.size === 0 &&
           <div className="im-list-empty"><span>{search || hasLabelFilter ? "没有找到匹配的内容" : "还没有这类联系人"}</span>
