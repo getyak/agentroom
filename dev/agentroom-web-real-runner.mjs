@@ -74,9 +74,12 @@ async function verifyModel() {
 }
 
 async function inspectDirectPi() {
-  const result = await exec('pi', ['--mode', 'json', '--print', '--no-session', '--no-tools', '--no-extensions', '--no-skills',
+  const command = exec('pi', ['--mode', 'json', '--print', '--no-session', '--no-tools', '--no-extensions', '--no-skills',
     '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--provider', 'local-qwen',
-    '--model', model, '--thinking', 'off', prompt], { env: runnerEnv, cwd: work, timeout: 60_000 }).catch(error => error);
+    '--model', model, '--thinking', 'off'], { env: runnerEnv, cwd: work, timeout: 60_000 });
+  command.child.stdin.on('error', () => {});
+  command.child.stdin.end(prompt);
+  const result = await command.catch(error => error);
   const messages = String(result.stdout ?? '').split('\n').flatMap(line => {
     try {
       const event = JSON.parse(line);
@@ -84,7 +87,7 @@ async function inspectDirectPi() {
     } catch { return []; }
   });
   const message = messages.at(-1);
-  console.log('Direct Pi diagnostic', JSON.stringify({ exit: result.code ?? 0,
+  console.log('Direct Pi diagnostic', JSON.stringify({ exit: result instanceof Error ? result.code ?? null : 0, signal: result.signal ?? null,
     stopReason: ['stop', 'length', 'error', 'aborted', 'toolUse'].includes(message?.stopReason) ? message.stopReason : null,
     providerStatus: message?.errorMessage?.match(/\b(400|401|403|404|429|500|503)\b/)?.[1],
     replyPresent: message?.content?.some(part => part.type === 'text' && part.text?.trim()) ?? false,
@@ -185,7 +188,7 @@ const pageErrors = [];
 try {
   const modelProcess = start(modelServer, [
     '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
-    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', '128',
+    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', '128', '--log-verbosity', '4',
   ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } }, observeModelRequest);
   await Promise.race([
     expect.poll(async () => {
