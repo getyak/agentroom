@@ -126,6 +126,7 @@ final class RoomStore {
         let fingerprint: String
         let requestId: String
         var reaction: RoomFriendReactionIntent? = nil
+        var sourceApproval: RoomSourceApprovalSubmission? = nil
     }
 
     private struct CachedSharedCard {
@@ -2185,7 +2186,7 @@ final class RoomStore {
         let choice = consent.choice.id
         let key = "decision/\(approval.id)/\(approval.version ?? -1)"
         var changed = false
-        let completed = await perform(default: false, receiptKey: key, reportError: { message in
+        let completed = await perform(default: false, reportError: { message in
             if !changed, self.accountSessionID == consent.sessionID, !Task.isCancelled { self.errorMessage = message }
         }) {
             do {
@@ -2210,8 +2211,9 @@ final class RoomStore {
                     let service = FriendsTransport(http: self.http, origin: current.origin)
                     _ = try await service.action(Success.self, "respond", token: current.token,
                         fields: ["code": code, "decision": choice], numbers: ["version": version])
-                case .source(let sourceID, _, _, let requestID):
-                    guard let version = approval.version, let transport = self.source(sourceID) else { throw Self.staleApproval() }
+                case .source(let sourceID, _, _, _):
+                    guard let submission = consent.sourceSubmission(accountOrigin: current.origin, accountCode: current.profile.code),
+                          let transport = self.source(sourceID) else { throw Self.staleApproval() }
                     let proof = try await transport.proof()
                     try Task.checkCancellation()
                     guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport) else { throw Self.staleApproval() }
@@ -2220,10 +2222,24 @@ final class RoomStore {
                     try Task.checkCancellation()
                     guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport), consent.matchesSourceSnapshot(snapshot)
                     else { throw Self.staleApproval() }
-                    let receipt = try self.receipt(key, material: "\(version)/\(choice)")
-                    let result = try await self.http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/decisions",
-                        token: proof.proof, deviceToken: transport.source.deviceToken,
-                        body: ["choice": choice, "clientId": receipt], numberFields: ["version": version], pathComponents: [requestID])
+                    let hadReceipt = self.receipts[key] != nil
+                    let receipt = try self.sourceApprovalReceipt(key, reviewed: submission)
+                    guard let pending = receipt.sourceApproval else { throw Self.staleApproval() }
+                    let result: SourceThread
+                    do {
+                        result = try await self.http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/decisions",
+                            token: proof.proof, deviceToken: transport.source.deviceToken, body: pending.fields(clientID: receipt.requestId),
+                            numberFields: ["version": pending.version], pathComponents: [pending.binding.requestID])
+                    } catch let error as RoomServerError {
+                        let reviewedDetailsChanged = error.status == 409 && error.code == "mobile_approval_consent_changed"
+                        let firstAttemptRejected = !hadReceipt && (400...499).contains(error.status) && error.status != 408 && error.status != 429
+                        if (reviewedDetailsChanged || firstAttemptRejected),
+                           self.accountSessionID == consent.sessionID, self.isCurrentSource(transport),
+                           self.receipts[key]?.requestId == receipt.requestId, self.receipts[key]?.sourceApproval == pending {
+                            self.finishReceipt(key)
+                        }
+                        throw error
+                    }
                     guard self.isCurrentSource(transport) else { return false }
                     if let thread = result.thread { _ = self.retain(thread, sourceId: sourceID) }
                     self.finishReceipt(key)
@@ -3253,6 +3269,27 @@ final class RoomStore {
 
     private static func fingerprint(_ material: String) -> String {
         SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func sourceApprovalReceipt(_ key: String, reviewed: RoomSourceApprovalSubmission) throws -> Receipt {
+        let value: Receipt
+        if let saved = receipts[key] {
+            // Older receipts already attempted the original body without a digest.
+            let pending = saved.sourceApproval ?? reviewed.legacyRetry
+            guard saved.fingerprint == Self.fingerprint(pending.receiptMaterial), saved.reaction == nil,
+                  pending.retry(matching: reviewed) != nil else {
+                throw RoomServerError(status: 0, message: String(localized: "The previous request is unconfirmed. Retry the same request first."))
+            }
+            if saved.sourceApproval != nil { return saved }
+            value = Receipt(fingerprint: saved.fingerprint, requestId: saved.requestId, sourceApproval: pending)
+        } else {
+            value = Receipt(fingerprint: Self.fingerprint(reviewed.receiptMaterial), requestId: UUID().uuidString, sourceApproval: reviewed)
+        }
+        var next = receipts
+        next[key] = value
+        try RoomKeychain.save(next, key: "receipts")
+        receipts = next
+        return value
     }
 
     private func receipt(_ key: String, material: String) throws -> String {
