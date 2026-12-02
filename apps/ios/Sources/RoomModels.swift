@@ -41,6 +41,7 @@ struct RoomContactPreference: Codable, Sendable {
     var alias = ""
     var note = ""
     var labels: [String] = []
+    var labelsSet: Bool?
     var favorite = false
     var hidden = false
 
@@ -203,6 +204,7 @@ struct FriendState: Decodable, Sendable {
     let relationships: [Relationship]?
     let socialContacts: [SocialContact]?
     let contactPreferences: [RoomContactPreference]?
+    let contactLabelOverrides: Bool?
     let invitation: Invitation?
     let managedMatrix: Bool?
     let rooms: [FriendGroupSummary]?

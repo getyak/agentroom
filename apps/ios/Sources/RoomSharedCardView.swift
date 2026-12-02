@@ -116,7 +116,10 @@ private struct RoomContactPreferencesEditor: View {
                         HStack {
                             Text(item)
                             Spacer(minLength: 12)
-                            Button(role: .destructive) { preference.labels.removeAll { $0 == item } } label: {
+                            Button(role: .destructive) {
+                                preference.labels.removeAll { $0 == item }
+                                preference.labelsSet = true
+                            } label: {
                                 Image(systemName: "minus.circle")
                             }
                             .accessibilityLabel("Remove tag \(item)")
@@ -171,6 +174,7 @@ private struct RoomContactPreferencesEditor: View {
     private func addLabel() {
         guard canAddLabel else { return }
         preference.labels.append(label)
+        preference.labelsSet = true
         newLabel = ""
     }
 

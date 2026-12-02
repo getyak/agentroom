@@ -1099,10 +1099,15 @@ final class RoomStore {
             throw RoomServerError(status: 401, message: String(localized: "Sign in again to edit this contact."))
         }
         let service = FriendsTransport(http: http, origin: current.origin)
+        var flags = ["favorite": preference.favorite, "hidden": preference.hidden]
+        if contactState?.contactLabelOverrides == true {
+            flags["labelsSet"] = preference.labelsSet ?? (!preference.labels.isEmpty)
+        }
         do {
             let result = try await service.action(ContactPreferenceReply.self, "contact-preferences-set", token: current.token,
                 fields: ["actorCode": current.profile.code, "code": preference.code, "alias": preference.alias, "note": preference.note],
-                numbers: ["version": preference.version], flags: ["favorite": preference.favorite, "hidden": preference.hidden],
+                numbers: ["version": preference.version],
+                flags: flags,
                 lists: ["labels": preference.labels])
             guard accountSessionID == expectedSessionID, !Task.isCancelled,
                   result.contactPreference.code == preference.code else { throw CancellationError() }
