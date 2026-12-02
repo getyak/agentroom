@@ -29,7 +29,7 @@ function processAbsent(pid) {
 }
 
 export class AgentCardHost {
-  constructor(store, friends, messenger, { deps, executor, resolveBinding, notify } = {}) {
+  constructor(store, friends, messenger, { deps, executor, resolveBinding, notify, runAgent = executeLocalAgent } = {}) {
     this.store = store;
     this.friends = friends;
     this.notify = notify;
@@ -62,10 +62,15 @@ export class AgentCardHost {
       authorize: job => {
         if (job.id !== this.activeRun?.id || !this.activeRun.authorized()) throw revoked();
       },
+      authorizeContextRead: job => {
+        const active = this.activeRun;
+        if (active?.id !== job.id) throw revoked();
+        return active.revalidate();
+      },
       execute: params => {
         const active = this.activeRun;
         if (active?.id !== basename(params.workspace)) throw revoked();
-        return executeLocalAgent({ ...params, beforeDispatch: active.beforeDispatch,
+        return runAgent({ ...params, beforeDispatch: active.beforeDispatch,
           onProcess: ({ pid }) => this.store.put(receipts, { ...this.store.get(receipts, active.id), processId: pid }) });
       },
     });
@@ -205,12 +210,23 @@ export class AgentCardHost {
       const controller = new AbortController();
       const deadline = AbortSignal.timeout(Math.min(120000, Math.max(1, context.deadline - Date.now())));
       const workSignal = AbortSignal.any([signal, controller.signal, deadline]);
+      const revalidate = async () => {
+        workSignal.throwIfAborted();
+        try {
+          await claim(workSignal);
+          if (!authorized()) throw sessionChanged();
+        } catch (error) {
+          controller.abort(error);
+          throw error;
+        }
+        workSignal.throwIfAborted();
+      };
       let checking = false;
       const check = setInterval(async () => {
         if (checking) return;
         checking = true;
-        try { await claim(workSignal); }
-        catch (error) { controller.abort(error); }
+        try { await revalidate(); }
+        catch { /* The work signal carries the access failure. */ }
         finally { checking = false; }
       }, 5000);
       check.unref();
@@ -219,14 +235,12 @@ export class AgentCardHost {
         const selected = await binding();
         const beforeDispatch = async () => {
           workSignal.throwIfAborted();
-          await claim(workSignal);
           await binding();
-          workSignal.throwIfAborted();
-          if (!authorized()) throw sessionChanged();
+          await revalidate();
           this.store.assertExecutorReady(selected.backend);
           receipt = this.store.put(receipts, { ...receipt, state: 'running', backend: selected.backend });
         };
-        this.activeRun = { id: receipt.id, authorized: () => authorized() && !workSignal.aborted, beforeDispatch };
+        this.activeRun = { id: receipt.id, authorized: () => authorized() && !workSignal.aborted, beforeDispatch, revalidate };
         if (this.synthetic) await beforeDispatch();
         const reply = await this.executor.execute({
           agentName: context.agentName, description: context.description, title: 'AgentRoom shared conversation',

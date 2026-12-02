@@ -38,11 +38,12 @@ export function createPlayExecutor(store, options = {}) {
       const canRequestMCP = Boolean(options.scopedMCP && context.externalToolsAvailable);
       const available = [...tools, ...(options.draftArtifact ? [federatedDraftTool] : []), ...(canReadWorkspace ? [approvedWorkspaceTool] : []),
         ...(canProposeEdit ? [workspaceEditTool] : []), ...(canRequestMCP ? federatedMCPTools : [])];
-      const session = broker.open({ roomId: job.roomId, jobId: job.id }, available, (identity, name, args, callId) => {
+      const session = broker.open({ roomId: job.roomId, jobId: job.id }, available, async (identity, name, args, callId) => {
         if (name === federatedDraftTool.name) return options.draftArtifact(job, args);
         if (name === WORKSPACE_READ_TOOL.name) return options.readWorkspaceFile(job, args);
         if (name === workspaceEditTool.name) return options.proposeWorkspaceEdit(job, args);
         if (name === 'mcp_search' || name === 'mcp_request') return options.scopedMCP(job, name, args, callId, identity.signal);
+        await options.authorizeContextRead?.(job);
         return structuredClone(context);
       }, {
         validate: (_identity, name, args) => {
