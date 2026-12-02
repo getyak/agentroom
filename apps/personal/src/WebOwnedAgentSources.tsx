@@ -22,18 +22,42 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged }: { actorCod
 
   useEffect(() => {
     const controller = new AbortController();
+    let timer: number | undefined;
+    let inFlight = false;
     const current = () => {
       const { state } = getSnapshot();
       return !controller.signal.aborted && state?.auth?.signedIn === true && state.profile?.code === actorCode;
     };
-    void readOwnedAgentSources(actorCode, controller.signal).then(result => {
-      if (current()) setSources(result);
-    }).catch(error => {
-      if (!current()) return;
-      if (webSessionChanged(error)) onSessionChanged();
-      else setFailed(true);
-    });
-    return () => controller.abort();
+    const read = async (initial = false) => {
+      if (inFlight || !current() || (!initial && document.hidden)) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      try {
+        const result = await readOwnedAgentSources(actorCode, controller.signal);
+        if (!current()) return;
+        setSources(result);
+        setFailed(false);
+      } catch (error) {
+        if (!current()) return;
+        if (webSessionChanged(error)) {
+          setSources(undefined);
+          onSessionChanged();
+        } else setFailed(true);
+      } finally {
+        inFlight = false;
+        if (current()) timer = window.setTimeout(wake, 12000);
+      }
+    };
+    const wake = () => { void read(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    void read(true);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
   }, [actorCode, getSnapshot, onSessionChanged, revision]);
 
   function refresh() {

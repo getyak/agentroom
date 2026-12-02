@@ -683,7 +683,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。好友私信使用 `web-friend-conversation`。`web-group-conversation` 通过 `data-group-id` 标识好友群，`data-status` 显示已加入或待接受邀请。群详情 `web-group-chat` 沿用好友群消息及授权提示。`web-runner-conversation` 通过 `data-runner-id` 标识本机 Agent，并以 `data-status` 显示运行器状态。`web-runner-chat` 沿用运行器对话、任务状态和取消操作。联系人页仍可查找好友、管理邀请、编辑名片和创建好友群，Agent 页仍可配对设备与进入其会话。
 
-Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web-owned-agent-source` 通过 `data-source-id` 标识工作区并显示最近发布时间。该工作区中的 `web-owned-agent` 通过 `data-agent-id` 标识 Agent，`data-status` 为发布时记录的状态。`web-owned-agent-sources-refresh` 重新读取当前账号的目录。
+Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web-owned-agent-source` 通过 `data-source-id` 标识工作区并显示最近发布时间。该工作区中的 `web-owned-agent` 通过 `data-agent-id` 标识 Agent，`data-status` 为发布时记录的状态。页面可见时定期读取当前账号的目录，`web-owned-agent-sources-refresh` 可以即时刷新。
 
 在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
 

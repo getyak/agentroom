@@ -115,11 +115,16 @@ try {
   clock += 61_000;
   await signIn(ownerEmail);
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
+  await Promise.all([
+    page.waitForResponse(response => response.url() === endpoint && response.ok() &&
+      response.request().method() === 'POST' && response.request().postDataJSON()?.action === 'owned-agent-sources'),
+    catalog.getByTestId('web-owned-agent-sources-refresh').click(),
+  ]);
+  await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
   await workspace.close();
   workspace = undefined;
   await friendAction('mobile-source-remove', { sourceId: source.id }, owner.sessionToken);
-  await catalog.getByTestId('web-owned-agent-sources-refresh').click();
-  await expect(catalog).toContainText('当前账号没有已发布的工作区');
+  await expect(catalog).toContainText('当前账号没有已发布的工作区', { timeout: 15_000 });
   await expect(sourceRow).toHaveCount(0);
   assert.deepEqual(sourceRequests, []);
   assert.deepEqual(pageErrors, []);
