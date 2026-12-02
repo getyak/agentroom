@@ -136,7 +136,7 @@ export function FriendDining({ groupId, actorCode, owner, plan, areas, agents, r
     : { searching: "聚餐 · 正在查找餐厅", finished: "聚餐 · 已返回结果", cancelled: "聚餐 · 已取消",
       expired: "聚餐 · 已过期", failed: "聚餐 · 查找失败" }[plan.state];
   return <details className="friends-card" data-testid="friends-dining" open={pending || undefined}>
-    <summary>{summary}</summary>
+    <summary data-testid="friends-dining-toggle">{summary}</summary>
     {plan && <small className="friends-muted">{plan.publicArea} · {plan.currency}</small>}
     {owner && !pending && agents.length > 0 && areas.length > 0 && <form onSubmit={start} className="friends-dining-form">
       <label className="friends-field">公开查找范围<select required value={area} onChange={event => setArea(event.target.value)}
@@ -163,7 +163,7 @@ export function FriendDining({ groupId, actorCode, owner, plan, areas, agents, r
       <div className="friends-actions">
         <button type="button" onClick={locate} disabled={locating || busy} className="friends-button" data-testid="friends-dining-locate">
           {locating ? "正在读取位置…" : "使用当前位置"}</button>
-        {position && !coordinateText && <small role="status">已选位置</small>}
+        {position && !coordinateText && <small role="status" data-testid="friends-dining-location-ready">已选位置</small>}
       </div>
       <label className="friends-field">或粘贴地图坐标（纬度, 经度）<input placeholder="纬度, 经度" maxLength={48}
         value={coordinateText} onChange={event => setCoordinateText(event.target.value)} data-testid="friends-dining-coordinates" /></label>
