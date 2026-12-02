@@ -277,9 +277,9 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
   };
 
   return <main className="web-conversations" data-detail={hasSelection || undefined} data-testid="web-conversations">
-    <aside className="web-inbox" aria-label="会话列表">
+    <aside className="web-inbox" aria-label={archived ? "已归档会话" : "会话列表"}>
       <header className="web-inbox-header">
-        <h1>会话</h1>
+        <h1>{archived ? "已归档" : "会话"}</h1>
         <label className="web-search"><Search size={17} aria-hidden="true" />
           <input type="search" aria-label="搜索会话" placeholder="搜索会话" data-testid="web-conversation-search" value={query} onChange={event => setQuery(event.target.value)} />
         </label>

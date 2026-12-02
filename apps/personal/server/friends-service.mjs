@@ -844,7 +844,10 @@ class FriendDirectory {
     if (typeof key !== 'string' || !/^(?:(?:direct|group|shared)\/[A-Za-z0-9_-]{1,128}|workspace\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})$/.test(key)) throw invalid();
     const [scope, id] = key.split('/');
     switch (scope) {
-      case 'direct': this.messagePair(owner, peerCode(id)); return;
+      case 'direct':
+        if (peerCode(id) !== id) throw invalid();
+        this.messagePair(owner, id);
+        return;
       case 'group': this.groups.joined(owner, id); return;
       case 'shared':
         if (this.agentCards.validReceivedConversations({ code: owner }, [id]).length) return;
