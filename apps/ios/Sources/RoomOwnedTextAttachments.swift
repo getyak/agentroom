@@ -122,6 +122,24 @@ struct RoomOwnedTextAttachmentSend: Equatable, Sendable {
     }
 }
 
+struct RoomOwnedTextAttachmentResponse: Decodable, Sendable {
+    private struct SentMessage: Decodable, Sendable {
+        let clientId: String
+        let messageId: String
+        let textAttachments: [RoomOwnedTextAttachmentSummary]
+    }
+
+    private let thread: SourceState.Thread?
+    private let sentMessage: SentMessage?
+
+    func confirmedThread(for request: RoomOwnedTextAttachmentSend, threadID: String) -> SourceState.Thread? {
+        guard let thread, thread.id == threadID, let sentMessage, sentMessage.clientId == request.clientId,
+              !sentMessage.messageId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              sentMessage.textAttachments == request.files.map(\.summary) else { return nil }
+        return thread
+    }
+}
+
 struct RoomOwnedTextAttachmentDraft {
     private(set) var files: [RoomOwnedTextAttachment] = []
     private(set) var pending: RoomOwnedTextAttachmentSend?

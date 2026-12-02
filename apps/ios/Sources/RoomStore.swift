@@ -1440,18 +1440,15 @@ final class RoomStore {
         guard isCurrentSource(transport), canSendOwnedTextAttachments(in: chat, scope: scope) else {
             throw RoomOwnedTextAttachmentError.unavailable
         }
-        let result = try await http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/threads",
+        let result = try await http.call(RoomOwnedTextAttachmentResponse.self, origin: transport.source.url, path: "api/mobile/v1/threads",
             token: proof.proof, deviceToken: transport.source.deviceToken,
             body: ["text": request.text, "clientId": request.clientId], objectListFields: ["attachments": request.attachmentFields],
             pathComponents: [scope.threadID, "messages"])
         try Task.checkCancellation()
         guard isCurrentSource(transport), ownedTextAttachmentScope(in: chat) == scope else { throw CancellationError() }
-        let expectedAttachments = request.files.map(\.summary)
-        guard let thread = result.thread, thread.id == scope.threadID,
-              thread.messages?.contains(where: { message in
-                  ["owner", "user", "human"].contains(message.role) && message.text == request.text
-                      && message.textAttachments == expectedAttachments
-              }) == true else { throw RoomOwnedTextAttachmentError.unconfirmed }
+        guard let thread = result.confirmedThread(for: request, threadID: scope.threadID) else {
+            throw RoomOwnedTextAttachmentError.unconfirmed
+        }
         _ = retain(thread, sourceId: scope.sourceID)
     }
 

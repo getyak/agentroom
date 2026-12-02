@@ -37,7 +37,7 @@ Tap **Open photo** to fetch a historical photo. Before presenting it, the app ch
 
 In an owned Agent conversation on a paired Mac that supports text attachments, choose **Attach text files**. Add a message and up to three nonempty UTF-8 files, with each file up to 8 KiB and 16 KiB total. The conversation shows the names and sizes. File contents travel directly to the paired Mac with the message, and the composer keeps selected contents in memory for the open conversation.
 
-When a send can't be confirmed, **Retry message with attachments** resends the original message and files with the same request ID. When the source pauses attachments, the draft stays in place until retry or explicit removal. Older Mac sources keep the ordinary text composer.
+When a send can't be confirmed, **Retry message with attachments** resends the original message and files with the same request ID. The source receipt confirms that request even after the message has moved beyond the recent timeline. When the source pauses attachments, the draft stays in place until retry or explicit removal. Older Mac sources keep the ordinary text composer.
 
 ## Track an Agent run
 

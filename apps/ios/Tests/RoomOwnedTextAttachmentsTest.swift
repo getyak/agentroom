@@ -52,5 +52,38 @@ struct RoomOwnedTextAttachmentsTest {
             {"id":"new","role":"user","text":"Still visible","textAttachments":{"name":"invalid"}}
             """#.utf8))
         precondition(badMetadata.textAttachments.isEmpty && badMetadata.text == "Still visible")
+        try verifyExactReceipt(files: [file, maximum])
+    }
+
+    private static func verifyExactReceipt(files: [RoomOwnedTextAttachment]) throws {
+        var draft = RoomOwnedTextAttachmentDraft()
+        try draft.add(files)
+        guard let request = draft.request(text: "Summarize these files") else { preconditionFailure("Expected a pending send") }
+        let summaries = files.map { ["name": $0.name, "byteSize": $0.summary.byteSize] }
+        func response(clientId: String = request.clientId, messageId: String = "older-message",
+                      textAttachments: [[String: Any]] = summaries, threadId: String = "expected-thread",
+                      includeReceipt: Bool = true) throws -> RoomOwnedTextAttachmentResponse {
+            var visibleMessages: [[String: Any]] = (0..<100).map { ["id": "newer-\($0)", "role": "user", "text": "Later message"] }
+            visibleMessages[0]["text"] = request.text
+            visibleMessages[0]["textAttachments"] = summaries
+            let thread: [String: Any] = ["id": threadId, "agentId": "selected-agent", "title": "Agent", "messages": visibleMessages]
+            var result: [String: Any] = ["thread": thread]
+            if includeReceipt {
+                result["sentMessage"] = ["clientId": clientId, "messageId": messageId, "textAttachments": textAttachments]
+            }
+            return try JSONDecoder().decode(RoomOwnedTextAttachmentResponse.self, from: JSONSerialization.data(withJSONObject: result))
+        }
+        let archived = try response().confirmedThread(for: request, threadID: "expected-thread")
+        precondition(archived?.messages?.count == 100 && archived?.messages?.contains { $0.id == "older-message" } == false)
+        let mismatches = try [
+            response(clientId: "another-request"),
+            response(messageId: "   "),
+            response(textAttachments: summaries.reversed()),
+            response(textAttachments: [["name": files[0].name, "byteSize": 1], summaries[1]]),
+            response(threadId: "another-thread"),
+            response(includeReceipt: false),
+        ]
+        precondition(mismatches.allSatisfy { $0.confirmedThread(for: request, threadID: "expected-thread") == nil })
+        precondition(draft.request(text: "Different input after timeout") == request)
     }
 }
