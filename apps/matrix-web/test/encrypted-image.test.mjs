@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseEncryptedImage, inspectImage, decryptMatrixImage, downloadMatrixImage, matrixImageProof } from '../src/encrypted-image.ts';
+import { parseEncryptedImage, inspectImage, decryptMatrixImage, downloadMatrixImage, matrixImageProof, matrixRoomProof } from '../src/encrypted-image.ts';
 import { imageEvent, messageRow, selectedImage } from '../src/rooms.ts';
 import { ImagePreview } from '../src/image-preview.ts';
 
@@ -144,6 +144,20 @@ test('compares authoritative room and event proof to the exact captured local re
   await assert.rejects(matrixImageProof(session, selected, signal, () => {}, reply(state, { ...wire, content: { ...wire.content, ciphertext: 'different' } })));
   const membershipChanged = state.map(event => event.type === 'm.room.member' ? { ...event, event_id: '$rejoined' } : event);
   await assert.rejects(matrixImageProof(session, selected, signal, () => {}, reply(membershipChanged, wire)));
+});
+
+test('outgoing image proof requires the exact power-level event when one was captured', async () => {
+  const { generation } = selectedImage(room([projected()]), session.mxid, eventId);
+  const signal = new AbortController().signal;
+  const proof = (powerLevels, ...power) => matrixRoomProof(session, roomId, { ...generation, powerLevels }, signal, () => {},
+    async () => Response.json([...state, ...power]));
+  const power = { type: 'm.room.power_levels', state_key: '', event_id: '$current-power', content: { events_default: 0 } };
+  await proof(power.event_id, power);
+  await proof(null);
+  await assert.rejects(proof('$old-power', power));
+  await assert.rejects(proof(null, power));
+  await assert.rejects(proof(power.event_id));
+  await assert.rejects(proof(power.event_id, { ...power, unsigned: { redacted_because: {} } }));
 });
 
 test('revocation closes the current preview, prevents late URL creation and revokes displayed URLs', async () => {

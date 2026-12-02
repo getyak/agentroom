@@ -1,4 +1,4 @@
-import { ClientEvent, createClient, EventStatus, HttpApiEvent, MatrixEventEvent, MatrixScheduler, RoomEvent, RoomStateEvent,
+import { ClientEvent, createClient, EventStatus, EventType, HttpApiEvent, MatrixEventEvent, MatrixScheduler, RoomEvent, RoomStateEvent,
   type EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
@@ -14,6 +14,7 @@ import { withReplyQuotes } from './replies.ts';
 import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed,
   scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
+import type { MatrixImageContent, MatrixImageUpload } from './image-send.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
 type ViewState = 'checking' | 'login' | 'connecting' | 'live' | 'paused' | 'locked' | 'ended';
@@ -31,13 +32,17 @@ const retryDelay = 6000;
 const sasMethod = 'm.sas.v1';
 type TimelineFrontier = { recent: RecentFrontier; generation: RoomGeneration };
 type RoomHistory = { room: Room; generation: RoomGeneration; window: MatrixHistoryWindow; allowOlder: boolean };
+type RoomMessageDraft = { kind: 'text'; text: string } | { kind: 'image'; content: MatrixImageContent };
 
 function sameGeneration(left: RoomGeneration, right: RoomGeneration | undefined) {
   return right !== undefined && left.creation === right.creation && left.encryption === right.encryption && left.membership === right.membership;
 }
 
+const powerLevels = (room: Room) => room.currentState.getStateEvents(EventType.RoomPowerLevels, '')?.getId() ?? null;
+
 export class MatrixWorkspace {
   private readonly policy: Policy;
+  private readonly imageSending: boolean;
   private readonly render: (view: WorkspaceView) => void;
   private readonly lifetime = new AbortController();
   private readonly dismissed = Promise.withResolvers<void>();
@@ -62,6 +67,7 @@ export class MatrixWorkspace {
   private history?: RoomHistory;
   private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
   private outbound?: OutboundPermit & { controller: AbortController; draftId: string };
+  private imageUpload?: { controller: AbortController; draftId: string };
   private readonly unconfirmedSends = new Map<string, UnconfirmedRoomSend>();
   private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
@@ -76,9 +82,10 @@ export class MatrixWorkspace {
   private sas?: ShowSasCallbacks;
   private verificationBusy = false;
 
-  constructor(policy: Policy, render: (view: WorkspaceView) => void) {
+  constructor(policy: Policy, render: (view: WorkspaceView) => void, imageSending = false) {
     this.policy = policy;
     this.render = render;
+    this.imageSending = imageSending;
   }
 
   // The callback holds the lock through SDK cancellation and retirement of the current crypto scope.
@@ -242,6 +249,7 @@ export class MatrixWorkspace {
     }
     if (this.roomId !== id) {
       this.clearOutbound();
+      this.clearImageUpload();
       this.clearHistory();
       this.imagePreview.close();
     }
@@ -367,22 +375,95 @@ export class MatrixWorkspace {
 
   closeImage() { this.imagePreview.close(); }
 
-  async send(roomId: string, input: string, draftId: string, draftStillActive: () => boolean) {
+  private roomWriteScope(roomId: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
     const room = client?.getRoom(roomId);
     const generation = room && session && joinedStandardRoom(room, session.mxid);
-    const text = input.trim();
-    if (this.outbound || !client || !session || !room || !generation || !text || text.length > 10_000) return false;
+    if (!client || !session || !room || !generation) return;
     const current = () => this.current === 'live' && this.synchronized && this.hasAuthority() && this.isForeground(wave) &&
       this.roomId === roomId && this.client === client && this.session === session && client.getRoom(roomId) === room &&
       sameGeneration(generation, joinedStandardRoom(room, session.mxid));
+    if (current()) return { client, session, wave, room, generation, current };
+  }
+
+  imageSelectionScope(roomId: string) {
+    if (!this.imageSending) return;
+    const scope = this.roomWriteScope(roomId);
+    if (!scope || !scope.room.currentState.maySendEvent(EventType.RoomMessageEncrypted, scope.session.mxid)) return;
+    const power = powerLevels(scope.room);
+    return () => scope.current() && powerLevels(scope.room) === power &&
+      scope.room.currentState.maySendEvent(EventType.RoomMessageEncrypted, scope.session.mxid);
+  }
+
+  async sendImage(roomId: string, upload: MatrixImageUpload, draftId: string, draftStillActive: () => boolean) {
+    if (!this.imageSending) return false;
+    const target = this.roomWriteScope(roomId);
+    if (!target || this.outbound || this.imageUpload || !draftStillActive()) return false;
+    const { session, wave, room, current, client } = target;
+    const power = powerLevels(room);
+    const active = () => current() && draftStillActive() && powerLevels(room) === power &&
+      room.currentState.maySendEvent(EventType.RoomMessageEncrypted, session.mxid);
+    const proof = { ...target, generation: { ...target.generation, powerLevels: power } };
+    const attempt = { controller: new AbortController(), draftId };
+    const signal = AbortSignal.any([attempt.controller.signal, wave, AbortSignal.timeout(35_000)]);
+    const guard = () => {
+      signal.throwIfAborted();
+      if (!active() || this.imageUpload !== attempt) throw expiredPermit();
+    };
+    const crypto = client.getCrypto();
+    if (!active() || !crypto) return false;
+    this.imageUpload = attempt;
+    let content: MatrixImageContent;
+    try {
+      if (!await withinSendScope(crypto.isEncryptionEnabledInRoom(roomId), signal)) return false;
+      guard();
+      content = await withinSendScope(upload.complete(session, signal, () => this.authorizeRoomWrite(roomId, proof, signal, guard)), signal);
+      guard();
+    } catch (error) {
+      if (!signal.aborted && active() && error instanceof AuthorityFailure) this.authorizationError(error);
+      throw error;
+    } finally {
+      if (this.imageUpload === attempt) this.clearImageUpload();
+    }
+    return this.sendRoomMessage(roomId, { kind: 'image', content }, draftId, active);
+  }
+
+  private async authorizeRoomWrite(roomId: string, target: NonNullable<ReturnType<MatrixWorkspace['roomWriteScope']>>,
+    signal: AbortSignal, guard: () => void) {
+    const { session, wave, generation } = target;
+    guard();
+    try { await matrixRoomProof(session, roomId, generation, signal, guard); }
+    catch (error) {
+      guard();
+      await verifyMatrixIdentity(session, signal);
+      throw error;
+    }
+    await verifyMatrixIdentity(session, signal);
+    const permit = await this.matchingPermit(wave, session, signal);
+    guard();
+    this.installPermit(permit, wave, signal);
+  }
+
+  async send(roomId: string, input: string, draftId: string, draftStillActive: () => boolean) {
+    const text = input.trim();
+    if (!text || text.length > 10_000) return false;
+    return this.sendRoomMessage(roomId, { kind: 'text', text }, draftId, draftStillActive);
+  }
+
+  private async sendRoomMessage(roomId: string, draft: RoomMessageDraft, draftId: string, draftStillActive: () => boolean) {
+    const target = this.roomWriteScope(roomId);
+    if (!target || this.outbound || this.imageUpload || !draftStillActive()) return false;
+    const { client, session, wave, room, generation, current } = target;
     if (!current()) return false;
+    const proof = draft.kind === 'image' ? { ...target, generation: { ...generation, powerLevels: powerLevels(room) } } : target;
     const scope = JSON.stringify([
       session.friendsOrigin, session.actorCode, session.sessionBinding, session.home, session.device,
       roomId, generation.creation, generation.encryption, generation.membership,
+      ...(draft.kind === 'image' ? ['image', proof.generation.powerLevels ?? null] : []),
     ]);
-    const fingerprint = await scopedRoomSendKey([draftId], text);
-    if (!current() || !draftStillActive() || this.outbound) return false;
+    const fingerprint = draft.kind === 'text' ? await scopedRoomSendKey([draftId], draft.text)
+      : await scopedRoomSendKey([draftId, 'm.image'], JSON.stringify(draft.content));
+    if (!current() || !draftStillActive() || this.outbound || this.imageUpload) return false;
     const previous = this.unconfirmedSends.get(draftId);
     if (previous && !matchesSendDraft(previous, scope, fingerprint)) throw new RoomSendUnconfirmed(false);
     const transaction = previous?.transaction ?? 'agentroom-web-' + crypto.randomUUID();
@@ -404,17 +485,7 @@ export class MatrixWorkspace {
       },
       authorize: async () => {
         try {
-          guard();
-          try { await matrixRoomProof(session, roomId, generation, signal, guard); }
-          catch (error) {
-            guard();
-            await verifyMatrixIdentity(session, signal);
-            throw error;
-          }
-          await verifyMatrixIdentity(session, signal);
-          const permit = await this.matchingPermit(wave, session, signal);
-          guard();
-          this.installPermit(permit, wave, signal);
+          await this.authorizeRoomWrite(roomId, proof, signal, guard);
         } catch (error) {
           // The pinned SDK converts fetch rejections into ConnectionError.
           if (!signal.aborted && current() && this.outbound === attempt && error instanceof AuthorityFailure) {
@@ -449,7 +520,9 @@ export class MatrixWorkspace {
         }
         if (cached.status !== EventStatus.NOT_SENT) throw new RoomSendUnconfirmed();
       }
-      const work = cached ? client.resendEvent(cached, room) : client.sendTextMessage(roomId, text, transaction);
+      const work = cached ? client.resendEvent(cached, room) : draft.kind === 'text'
+        ? client.sendTextMessage(roomId, draft.text, transaction)
+        : client.sendEvent(roomId, EventType.RoomMessage, structuredClone(draft.content), transaction);
       const receipt = await withinSendScope(work, signal);
       if (!confirmedRoomSend(receipt)) throw new RoomSendUnconfirmed();
       return confirm();
@@ -465,12 +538,18 @@ export class MatrixWorkspace {
 
   discardSendDraft(draftId: string) {
     if (this.outbound?.draftId === draftId) this.clearOutbound();
+    if (this.imageUpload?.draftId === draftId) this.clearImageUpload();
     this.unconfirmedSends.delete(draftId);
   }
 
   private clearOutbound() {
     this.outbound?.controller.abort();
     this.outbound = undefined;
+  }
+
+  private clearImageUpload() {
+    this.imageUpload?.controller.abort();
+    this.imageUpload = undefined;
   }
 
   disconnect() {
@@ -689,6 +768,7 @@ export class MatrixWorkspace {
 
   private quiesce() {
     this.clearOutbound();
+    this.clearImageUpload();
     this.clearHistory();
     this.visibleAuthority = false;
     this.imagePreview.close();

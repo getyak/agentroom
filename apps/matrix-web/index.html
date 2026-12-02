@@ -50,6 +50,8 @@
           <div id="timeline" class="timeline" role="log" aria-label="加密消息" aria-live="polite" data-testid="matrix-web-timeline"></div>
           <p id="chat-note" class="chat-note" data-testid="matrix-web-chat-note" role="status"></p>
           <form id="composer" class="composer" hidden>
+            <button type="button" id="pick-image" data-testid="matrix-web-pick-image" hidden>添加图片</button>
+            <input type="file" id="image-file" data-testid="matrix-web-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
             <label class="sr-only" for="message">消息</label>
             <textarea id="message" rows="2" maxlength="10000" placeholder="输入加密消息" data-testid="matrix-web-message-input"></textarea>
             <button type="submit" class="primary" id="send" data-testid="matrix-web-send">发送</button>
@@ -63,6 +65,16 @@
         </header>
         <p id="image-status" role="status" data-testid="matrix-web-image-status"></p>
         <img id="image-content" alt="加密图片预览" data-testid="matrix-web-image-content" draggable="false" hidden>
+      </dialog>
+      <dialog id="send-image-preview" class="send-image-preview" aria-labelledby="send-image-title" data-testid="matrix-web-image-draft">
+        <header>
+          <h2 id="send-image-title">发送加密图片</h2>
+          <button type="button" id="cancel-image" data-testid="matrix-web-image-cancel" autofocus>取消</button>
+        </header>
+        <p id="send-image-room" class="muted"></p>
+        <img id="send-image-content" alt="待发送图片" data-testid="matrix-web-image-draft-content" draggable="false" hidden>
+        <p id="send-image-status" role="status" data-testid="matrix-web-image-send-status"></p>
+        <button type="button" class="primary" id="send-image" data-testid="matrix-web-send-image" disabled>发送图片</button>
       </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>
