@@ -1,18 +1,20 @@
+import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { BrowserWindow } from "electron";
 import { afterEach, expect, it, vi } from "vitest";
 import { MatrixHost } from "../src/main/matrix-host";
 import { MATRIX_IPC, type MatrixRuntimeCommand, type MatrixRuntimeResult } from "../src/shared/federated-matrix";
 import type { FederatedAuthoritySnapshot } from "../src/shared/matrix-agent-authority";
 
-const electron = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: null as EventEmitter | null, fetch: vi.fn(), restoreFailure: undefined as string | undefined }));
+const electron = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: null as EventEmitter | null, fetch: vi.fn(), showOpenDialog: vi.fn(), restoreFailure: undefined as string | undefined }));
 vi.mock("electron", () => {
   const ipcMain = new EventEmitter();
   electron.ipc = ipcMain;
   return {
-    ipcMain, net: { fetch: electron.fetch }, BrowserWindow: class { constructor() { return new FakeWindow(); } },
+    ipcMain, dialog: { showOpenDialog: electron.showOpenDialog }, net: { fetch: electron.fetch }, BrowserWindow: class { constructor() { return new FakeWindow(); } },
     safeStorage: { isEncryptionAvailable: () => true,
       encryptString: (value: string) => Buffer.from(Buffer.from(value).toString("base64")),
       decryptString: (value: Buffer) => Buffer.from(value.toString(), "base64").toString() },
@@ -67,6 +69,7 @@ afterEach(async () => {
   for (const cleanup of cleanups.splice(0)) await cleanup();
   electron.windows.length = 0;
   electron.fetch.mockReset();
+  electron.showOpenDialog.mockReset();
   electron.restoreFailure = undefined;
   vi.useRealTimers();
 });
@@ -263,6 +266,56 @@ async function fixture(replaceAgentAuthority: (proof: FederatedAuthoritySnapshot
   const pending = win.commands.find(command => command.action === "agent-authority")!;
   return { host, win, pending, reply };
 }
+
+it("requires a fresh trusted native selection before saving an exact completed Agent result", async () => {
+  const scope = { ownerMxid: owner.ownerMxid, roomId: "!contact", peerMxid: "@peer:fixture.test" };
+  const command = { action: "agent-project-save", roomId: scope.roomId, requestId: "request-project-save", targetKey: "a".repeat(64), expectedAccount: owner.ownerMxid };
+  const result = "## Completed checklist";
+  const receipt = { projectId: "project", projectName: "Project", filename: "result.md", sha256: createHash("sha256").update(result).digest("hex"), savedAt: 1 };
+  let saved = false;
+  const utility = vi.fn(async ({ action }: { action: string }) => {
+    if (action === "device-project-save") { saved = true; return receipt; }
+    if (action === "device-view") return { outgoing: [{ id: command.requestId, state: "succeeded", result, ...(saved && { projectSave: receipt }) }] };
+    return undefined;
+  });
+  const { host, win, pending, reply } = await fixture(async () => {}, utility as unknown as ConstructorParameters<typeof MatrixHost>[5]);
+  reply(pending.id);
+  await vi.advanceTimersByTimeAsync(0);
+  const snapshot = { ...signedIn, account: { mxid: owner.ownerMxid, homeserver: "https://fixture.test" },
+    rooms: [{ id: scope.roomId, title: "Peer", kind: "contact" as const, membership: "join" as const, encrypted: true,
+      accepted: true, peerMxid: scope.peerMxid, updatedAt: 0 }] };
+  let trusted = true;
+  const start = () => host.request(command, win as unknown as BrowserWindow, () => trusted);
+  const answerTimeline = async () => {
+    await vi.advanceTimersByTimeAsync(0);
+    const timeline = win.commands.findLast(item => item.action === "timeline")!;
+    win.result(timeline.id, { snapshot });
+  };
+
+  electron.showOpenDialog.mockResolvedValueOnce({ canceled: true, filePaths: [] });
+  const cancelled = start();
+  await answerTimeline();
+  await expect(cancelled).resolves.toMatchObject({ agents: { outgoing: [{ result }] } });
+  expect(saved).toBe(false);
+
+  electron.showOpenDialog.mockImplementationOnce(async () => {
+    trusted = false;
+    return { canceled: true, filePaths: [] };
+  });
+  const stale = expect(start()).rejects.toThrow("账号或工作区已变化");
+  await answerTimeline();
+  await stale;
+  expect(saved).toBe(false);
+
+  trusted = true;
+  electron.showOpenDialog.mockResolvedValueOnce({ canceled: false, filePaths: ["/chosen-project"] });
+  const save = start();
+  await answerTimeline();
+  await expect(save).resolves.toMatchObject({ agents: { outgoing: [{ projectSave: receipt }] } });
+  expect(utility).toHaveBeenCalledWith({ action: "device-project-save", owner, scope, requestId: command.requestId,
+    targetKey: command.targetKey, expectedResultHash: receipt.sha256, directory: "/chosen-project" });
+  expect(utility.mock.calls.filter(([value]) => value.action === "device-project-save")).toHaveLength(1);
+});
 
 it("drops a proof scanned before a room-policy change", async () => {
   const replace = vi.fn(async () => {});

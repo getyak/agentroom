@@ -7,7 +7,7 @@ import type { readReceivedAgentCard } from "./received-agent-card";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
-import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentIdentityState, AgentTemplateImport, CallerProjectSave, FederatedAgentCandidate, FederatedAgentConversation, FederatedAgentDirectorySnapshot, FederatedAgentSelection,
   FederatedApproval, FederatedArtifactDraft, FederatedFriendScope, FederatedGroupAgents, FederatedInvitationSelection, FederatedOwnerGrant, FederatedOwnerRequest, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "../../../personal/src/federated-agent-contract";
 import type { AgentDeviceAck, AgentDeviceIncoming, AgentDeviceReceipt, AgentDeviceSend } from "../shared/matrix-agent-device";
 import type { FederatedAuthoritySnapshot, FederatedSourceOwner } from "../shared/matrix-agent-authority";
@@ -46,6 +46,8 @@ export type FederatedAgentCommand =
     | { action: "group-agent-view"; roomId: string }
     | { action: "import-agent-template"; scope: FederatedFriendScope; input: AgentTemplateImport }
     | { action: "prepare-device-call"; scope: FederatedFriendScope; input: { requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string } }
+    | { action: "register-caller-project"; directory: string }
+    | { action: "device-project-save"; scope: FederatedFriendScope; requestId: string; targetKey: string; directory: string; expectedResultHash: string }
     | { action: "device-call-sent"; scope: FederatedFriendScope; requestId: string }
     | { action: "prepare-device-identity"; scope: FederatedFriendScope; input: { targetKey: string; proposal: AgentIdentityProposalInput } }
     | { action: "device-identity-sent"; scope: FederatedFriendScope; proposalId: string }
@@ -70,6 +72,8 @@ export type FederatedReply = {
   "group-agent-view": FederatedGroupAgents;
   "import-agent-template": ImportedAgent;
   "apply-invitation-directory": FederatedAgentDirectorySnapshot;
+  "register-caller-project": { accepted: true };
+  "device-project-save": CallerProjectSave;
   "prepare-device-call": AgentDeviceSend | null; "device-call-sent": { accepted: true };
   "prepare-device-identity": AgentDeviceSend | null; "device-identity-sent": { accepted: true };
   "device-identity-review": { state: AgentIdentityState };
@@ -86,7 +90,10 @@ export type FederatedReply = {
 };
 
 export class FederatedAgentBridgeError extends Error {
-  constructor(readonly status: number, readonly code: string) { super("联邦 Agent 操作未确认，请刷新后重试"); }
+  constructor(readonly status: number, readonly code: string) {
+    super(code === "project_scope" ? "请选择你在当前账号下登记的项目目录" :
+      code === "project_export_changed" ? "原保存请求或项目文件已变化，请核对后重试" : "联邦 Agent 操作未确认，请刷新后重试");
+  }
 }
 
 type OwnedChild = Pick<UtilityProcess, "on" | "once" | "removeListener" | "postMessage" | "kill" | "pid">;

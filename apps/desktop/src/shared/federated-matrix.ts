@@ -293,6 +293,9 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
       return { action, ...readAgentConversation(raw), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
     }
+    case "agent-project-save":
+      checkKeys("roomId", "requestId", "targetKey");
+      return { action, roomId: readRoomId(raw.roomId), requestId: agentIdentifier(raw.requestId), targetKey: readAgentTargetKey(raw.targetKey) };
     case "agent-identity-propose": {
       checkKeys("roomId", "targetKey", "proposal");
       const proposal = readAgentIdentityProposal(raw.proposal);

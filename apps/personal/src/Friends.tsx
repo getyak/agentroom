@@ -10,6 +10,7 @@ import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction as act, friendError as errorText } from "./friend-api";
+import { friendDraftRecipients, friendDraftScope } from "./friend-draft-handoff";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { desktopBridge } from "./native";
 import { ProfileHomeAccount } from "./ProfileHomeAccount";
@@ -120,9 +121,16 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-function FriendChat({ profile, friend, social, revision, refreshCount, messageReactions, onBack }: { profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number; messageReactions?: boolean; onBack: () => void }) {
+type FriendChatDraft = { text: string; canSend: () => boolean };
+
+function FriendChat({ profile, friend, social, revision, refreshCount, messageReactions, onBack, handoff }: {
+  profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
+  messageReactions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+}) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
-  const [draft, setDraft] = useState("");
+  const [draft, setDraft] = useState(handoff?.text ?? "");
+  const actorCode = social || handoff ? profile.code : undefined;
+  const tooLong = draft.trim().length > 4000;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<{ clientId: string; text: string } | null>(null);
@@ -133,7 +141,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code, ...(social && { actorCode: profile.code }) });
+      const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
       if (version === generation.current) { setMessages(result.messages); setError(""); }
     } catch (error) {
       if (version === generation.current) {
@@ -141,7 +149,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
         setError(errorText(error));
       }
     }
-  }, [friend.code, profile.code, social]);
+  }, [actorCode, friend.code]);
 
   useEffect(() => {
     void refresh();
@@ -154,12 +162,19 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || busy) return;
+    if (!text || tooLong || busy) return;
+    if (handoff && !handoff.canSend()) {
+      setError("好友关系或账号已变化，请重新选择。");
+      return;
+    }
     if (!pending.current || pending.current.text !== text) pending.current = { text, clientId: key() };
     setBusy(true);
     setError("");
     try {
-      const { message } = await act<{ message: FriendMessage }>("send", { code: friend.code, ...pending.current, ...(social && { actorCode: profile.code }) });
+      const { message } = await act<{ message: FriendMessage }>("send", {
+        code: friend.code, ...pending.current, ...(actorCode && { actorCode }),
+        ...(handoff && { expectedProfileCode: profile.code }),
+      });
       generation.current++;
       setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
       setDraft(current => current.trim() === text ? "" : current);
@@ -183,11 +198,44 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
       </div>) : <p className="friends-muted">还没有消息。</p>}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
+    {tooLong && <p role="status" className="friends-muted">好友消息最多 4000 字，请删减草稿后发送。</p>}
     <form className="friends-row" onSubmit={send}>
       <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
       <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-      <button type="submit" className="friends-button primary" disabled={busy || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
+      <button type="submit" className="friends-button primary" disabled={busy || tooLong || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
     </form>
+  </section>;
+}
+
+export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; text: string; onClose: () => void }) {
+  const { state, error, getSnapshot } = useFriendsAccount();
+  const [recipientCode, setRecipientCode] = useState<string>();
+  const profile = state?.profile;
+  const current = !error && friendDraftScope(state) === scope;
+  const recipients = current ? friendDraftRecipients(state) : [];
+  const recipient = recipients.find(person => person.code === recipientCode);
+  const canUseRecipient = (code: string) => {
+    const snapshot = getSnapshot();
+    return !snapshot.error && friendDraftScope(snapshot.state) === scope &&
+      friendDraftRecipients(snapshot.state).some(person => person.code === code);
+  };
+
+  const invalid = !current || Boolean(recipientCode && !recipient);
+  useEffect(() => {
+    if (invalid) onClose();
+  }, [invalid, onClose]);
+
+  if (invalid || !profile) return null;
+  if (recipient) return <FriendChat key={recipient.code} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
+    revision={state?.revision} refreshCount={0} onBack={onClose}
+    handoff={{ text, canSend: () => canUseRecipient(recipient.code) }} />;
+  return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
+    {recipients.length ? recipients.map(person => <div className="friends-row" key={person.code}>
+      <button type="button" className="friends-person" data-testid={`friends-draft-select-${person.code}`}
+        onClick={() => { if (canUseRecipient(person.code)) setRecipientCode(person.code); }}>
+        <strong>{person.name}</strong><small>{person.code}</small>
+      </button>
+    </div>) : <p className="friends-muted">当前没有可以发私信的好友。</p>}
   </section>;
 }
 
