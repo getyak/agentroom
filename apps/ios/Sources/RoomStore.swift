@@ -1148,20 +1148,23 @@ final class RoomStore {
 
     func friendsHistoryContext(in chat: RoomChat) -> RoomFriendsHistoryContext? {
         guard session?.code == account?.profile.code, account != nil,
-              let history = friendsMessageHistory[chat.id], history.generation == friendsTimelineGeneration,
-              let cursor = history.cursor else { return nil }
-        let groupScope: UUID?
+              let history = friendsMessageHistory[chat.id] else { return nil }
+        let scope: RoomFriendsHistoryContext.Scope
         switch chat.kind {
         case .friend:
             guard friends.contains(where: { $0.id == chat.id }) else { return nil }
-            groupScope = nil
+            if let relationship = contactState?.relationships?.first(where: { $0.person.code == chat.id && $0.state == "accepted" }) {
+                scope = .accepted(version: relationship.version)
+            } else {
+                guard contactState?.socialContacts?.contains(where: { $0.person.code == chat.id && $0.canMessage }) == true else { return nil }
+                scope = .mutualContact
+            }
         case .group:
-            guard let scope = groupAccess.scope(for: chat.id), groupDetails[chat.id]?.room.membership == "joined" else { return nil }
-            groupScope = scope
+            guard let joined = groupAccess.scope(for: chat.id), groupDetails[chat.id]?.room.membership == "joined" else { return nil }
+            scope = .group(joined)
         case .agent: return nil
         }
-        return RoomFriendsHistoryContext(chatID: chat.id, sessionID: accountSessionID,
-                                         generation: friendsTimelineGeneration, cursor: cursor, groupScope: groupScope)
+        return history.context(chatID: chat.id, sessionID: accountSessionID, scope: scope)
     }
 
     func loadOlderFriendsMessages(in chat: RoomChat, context: RoomFriendsHistoryContext) async throws {

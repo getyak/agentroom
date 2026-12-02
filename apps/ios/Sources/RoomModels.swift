@@ -99,22 +99,31 @@ struct RoomFriendsMessageHistory {
     private(set) var cursor: String?
     private(set) var generation: Int?
     private var loadedOlder = false
+    private var paginationGeneration = UUID()
 
     var messages: [RoomMessage] { older + latest }
 
+    func context(chatID: String, sessionID: UUID, scope: RoomFriendsHistoryContext.Scope) -> RoomFriendsHistoryContext? {
+        guard let cursor else { return nil }
+        return .init(chatID: chatID, sessionID: sessionID, generation: paginationGeneration, cursor: cursor, scope: scope)
+    }
+
     mutating func replaceLatest(_ page: [RoomMessage], cursor next: String?, generation: Int) {
         let verifiedCursor = next == page.first?.id ? next : nil
+        let previousCursor = cursor
+        let overlap = page.first.flatMap { first in latest.firstIndex { $0.id == first.id } }.flatMap { index in
+            latest[index...].map(\.id) == page.prefix(latest.count - index).map(\.id) ? index : nil
+        }
         // Contiguous ID overlap bridges rows displaced from the latest window by new arrivals.
         // A new group join cannot overlap the old window because both message and source IDs obey the join cutoff.
-        if loadedOlder, verifiedCursor != nil, let first = page.first,
-           let overlap = latest.firstIndex(where: { $0.id == first.id }),
-           latest[overlap...].map(\.id) == page.prefix(latest.count - overlap).map(\.id) {
+        if loadedOlder, verifiedCursor != nil, let overlap {
             older.append(contentsOf: latest[..<overlap])
         } else {
             older = []
             loadedOlder = false
             cursor = verifiedCursor
         }
+        if overlap == nil || cursor != previousCursor { paginationGeneration = UUID() }
         latest = page
         self.generation = generation
     }
@@ -127,16 +136,28 @@ struct RoomFriendsMessageHistory {
         older.insert(contentsOf: page, at: 0)
         loadedOlder = true
         cursor = next
+        paginationGeneration = UUID()
         return true
     }
 }
 
 struct RoomFriendsHistoryContext: Equatable, Sendable {
+    enum Scope: Equatable, Sendable {
+        case accepted(version: Int)
+        case mutualContact
+        case group(UUID)
+    }
+
     let chatID: String
     let sessionID: UUID
-    let generation: Int
+    let generation: UUID
     let cursor: String
-    let groupScope: UUID?
+    let scope: Scope
+
+    var groupScope: UUID? {
+        if case .group(let scope) = scope { return scope }
+        return nil
+    }
 }
 
 struct RoomFriendsGroupAccess {

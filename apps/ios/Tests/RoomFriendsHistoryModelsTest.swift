@@ -54,7 +54,39 @@ struct RoomFriendsHistoryModelsTest {
         history.replaceLatest([row("12"), row("14"), row("15")], cursor: "12", generation: 7)
         precondition(history.messages.map(\.id) == ["12", "14", "15"] && history.cursor == "12")
 
+        verifyPaginationSurvivesUnrelatedRefresh()
         verifyGroupAccessAfterDenial()
+    }
+
+    private static func verifyPaginationSurvivesUnrelatedRefresh() {
+        func row(_ id: String) -> RoomMessage { RoomMessage(id: id, text: id, sender: "Friend", isMine: false, time: nil) }
+        var history = RoomFriendsMessageHistory()
+        let session = UUID()
+        let route = RoomFriendsHistoryContext.Scope.accepted(version: 3)
+        let latest = [row("4"), row("5"), row("6")]
+        history.replaceLatest(latest, cursor: "4", generation: 1)
+        let pending = history.context(chatID: "friend", sessionID: session, scope: route)
+        precondition(pending != nil)
+
+        // Unrelated refreshes and a compatible latest response leave the exact older request valid.
+        history.replaceLatest(latest + [row("7")], cursor: "4", generation: 2)
+        precondition(history.generation == 2 && history.context(chatID: "friend", sessionID: session, scope: route) == pending)
+        precondition(history.context(chatID: "friend", sessionID: UUID(), scope: route) != pending)
+        precondition(history.context(chatID: "friend", sessionID: session, scope: .accepted(version: 4)) != pending)
+        precondition(history.context(chatID: "friend", sessionID: session, scope: .mutualContact) != pending)
+        precondition(history.context(chatID: "other", sessionID: session, scope: route) != pending)
+        precondition(history.prepend([row("2"), row("3")], before: "4", cursor: "2"))
+        precondition(history.context(chatID: "friend", sessionID: session, scope: route) != pending)
+        let continued = history.context(chatID: "friend", sessionID: session, scope: route)
+        history.replaceLatest([row("5"), row("6"), row("7"), row("8")], cursor: "5", generation: 3)
+        precondition(history.context(chatID: "friend", sessionID: session, scope: route) == continued)
+
+        // An incompatible latest window can reuse a cursor without accepting an earlier request.
+        history.replaceLatest([row("14"), row("15")], cursor: "14", generation: 4)
+        history.replaceLatest(latest, cursor: "4", generation: 5)
+        precondition(history.context(chatID: "friend", sessionID: session, scope: route) != pending)
+        let group = history.context(chatID: "group", sessionID: session, scope: .group(UUID()))
+        precondition(history.context(chatID: "group", sessionID: session, scope: .group(UUID())) != group)
     }
 
     private static func verifyGroupAccessAfterDenial() {
