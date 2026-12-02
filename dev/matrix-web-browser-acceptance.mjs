@@ -120,7 +120,7 @@ try {
   const wireWrites = [];
   const sendsToRoom = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\//;
   page.on('request', request => {
-    if (sendsToRoom.test(new URL(request.url()).pathname)) {
+    if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) {
       wireWrites.push({ event: new URL(request.url()).pathname.split('/').at(-2), fields: Object.keys(request.postDataJSON()).sort() });
     }
   });
@@ -153,6 +153,21 @@ try {
   assert.equal(wireWrites.length, 0);
 
   const outbound = 'Encrypted message from Web.';
+  const limited = 'A synthetic draft the server refused to accept.';
+  const throttleWrite = route => route.request().method() !== 'PUT' ? route.continue() : route.fulfill({
+    status: 429, headers: { 'Retry-After': '120', 'Access-Control-Allow-Origin': '*' },
+    json: { errcode: 'M_LIMIT_EXCEEDED', error: 'Synthetic limit', retry_after_ms: 120_000 },
+  });
+  await page.route(sendsToRoom, throttleWrite);
+  await composerInput.fill(limited);
+  await send.press('Enter');
+  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留', { timeout: 3500 });
+  await expect(composerInput).toHaveValue(limited);
+  await expect(send).toBeEnabled();
+  assert.equal(wireWrites.length, 1);
+  wireWrites.length = 0;
+  await page.unroute(sendsToRoom, throttleWrite);
+
   await composerInput.fill(outbound);
   await expect(send).toHaveCSS('white-space', 'nowrap');
   assert.ok((await send.boundingBox())?.height >= 44);
@@ -399,6 +414,37 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS off-policy connections are blocked and Friends rebinding retires established and newly issued Matrix devices');
 
+  await next.getByRole('button', { name: '重新核对' }).click();
+  await expect(next.getByTestId('matrix-web-login')).toBeVisible();
+  await next.getByLabel('完整 Matrix ID').fill(userId);
+  await next.getByLabel('Matrix 密码').fill(password);
+  await next.getByTestId('matrix-web-login').press('Enter');
+  await next.getByText('设备与安全').click();
+  const deniedDevice = await next.getByTestId('matrix-web-device').textContent();
+  assert.match(deniedDevice, /^ARWEB_[a-f0-9]{32}$/);
+  await next.getByTestId('matrix-web-room').press('Enter');
+  const writesAfterDenial = [];
+  next.on('request', request => {
+    if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) writesAfterDenial.push(true);
+  });
+  let finalProofRead = false;
+  await next.route(roomStateEndpoint, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    finalProofRead = true;
+    admissionFailure = 403;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await next.getByTestId('matrix-web-message-input').fill('Synthetic draft after definitive Friends denial.');
+  await next.getByTestId('matrix-web-send').press('Enter');
+  await expect(next.getByTestId('matrix-web-access-status')).toHaveText('无法确认 Friends 浏览器会话。', { timeout: 3500 });
+  assert.equal(finalProofRead, true);
+  assert.deepEqual(writesAfterDenial, []);
+  await expect(next.getByTestId('matrix-web-room')).toHaveCount(0);
+  await expect.poll(() => fixture.hasPreviewDevice(deniedDevice)).toBe(false);
+  console.log('PASS final Friends denial hides the workspace and stops the scoped write without waiting for SDK retries');
+
+  admissionFailure = 0;
   await next.getByRole('button', { name: '重新核对' }).click();
   await expect(next.getByTestId('matrix-web-login')).toBeVisible();
   await next.getByLabel('完整 Matrix ID').fill(userId);

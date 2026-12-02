@@ -1,4 +1,4 @@
-import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, RoomEvent, RoomStateEvent,
+import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, MatrixScheduler, RoomEvent, RoomStateEvent,
   type EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
@@ -11,7 +11,7 @@ import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof, matrixRoomProof, type RoomGeneration } from './encrypted-image.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { withReplyQuotes } from './replies.ts';
-import { matrixEncryptedSendPath, protectMatrixRoomMessages, type OutboundPermit } from './outbound.ts';
+import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, withinSendScope, type OutboundPermit } from './outbound.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -384,21 +384,31 @@ export class MatrixWorkspace {
     const attempt = {
       path: matrixEncryptedSendPath(roomId, transaction), device: session.device, controller, signal,
       authorize: async () => {
-        guard();
-        await matrixRoomProof(session, roomId, generation, signal, guard);
-        await verifyMatrixIdentity(session, signal);
-        const permit = await this.matchingPermit(wave, session, signal);
-        guard();
-        this.installPermit(permit, wave, signal);
+        try {
+          guard();
+          await matrixRoomProof(session, roomId, generation, signal, guard);
+          await verifyMatrixIdentity(session, signal);
+          const permit = await this.matchingPermit(wave, session, signal);
+          guard();
+          this.installPermit(permit, wave, signal);
+        } catch (error) {
+          // The pinned SDK converts fetch rejections into ConnectionError.
+          if (!signal.aborted && current() && this.outbound === attempt && error instanceof AuthorityFailure) {
+            this.authorizationError(error);
+          }
+          throw error;
+        }
       },
     };
     this.outbound = attempt;
     try {
       await this.checkSession(session, wave, signal);
       guard();
-      if (!await client.getCrypto()?.isEncryptionEnabledInRoom(roomId)) return false;
+      const crypto = client.getCrypto();
+      if (!crypto || !await withinSendScope(crypto.isEncryptionEnabledInRoom(roomId), signal)) return false;
       guard();
-      await client.sendTextMessage(roomId, text, transaction);
+      const receipt = await withinSendScope(client.sendTextMessage(roomId, text, transaction), signal);
+      if (!confirmedRoomSend(receipt)) throw new Error('Matrix did not confirm the room event.');
       return current();
     } catch (error) {
       if (!signal.aborted && current() && error instanceof AuthorityFailure) this.authorizationError(error);
@@ -525,7 +535,9 @@ export class MatrixWorkspace {
     const network = protectMatrixRoomMessages(fetchScoped, () => this.outbound);
     const client = createClient({ baseUrl: session.home, userId: session.mxid, deviceId: session.device,
       accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), network, requirePermit), logger,
-      useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod] });
+      useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod],
+      // A selected room and user action scope never persists through background SDK retries.
+      scheduler: new MatrixScheduler(() => -1, () => null) });
     this.client = this.cleanupClient = client;
     try {
       await client.initRustCrypto({ useIndexedDB: true, cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(session.key) });

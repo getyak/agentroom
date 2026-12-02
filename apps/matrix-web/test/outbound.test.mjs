@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { matrixEncryptedSendPath, protectMatrixRoomMessages } from '../src/outbound.ts';
+import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, withinSendScope } from '../src/outbound.ts';
 
 const home = 'https://matrix.fixture.test';
 const room = '!fixture:matrix.fixture.test';
@@ -61,4 +61,22 @@ test('ordinary Matrix sync and device traffic retain the existing transport', as
   const allowed = ['/_matrix/client/v3/sync', '/_matrix/client/v3/sendToDevice/m.key.verification.start/fixture'];
   for (const url of allowed) await transport(home + url);
   assert.deepEqual(paths, allowed);
+});
+
+
+test('an attempted send does not hold the composer while an SDK promise settles late', async () => {
+  const work = Promise.withResolvers();
+  const controller = new AbortController();
+  const result = withinSendScope(work.promise, controller.signal);
+  controller.abort();
+  await assert.rejects(result, { name: 'AbortError' });
+  work.reject(new Error('Late SDK operation'));
+  assert.equal(await withinSendScope(Promise.resolve(true), new AbortController().signal), true);
+});
+
+test('only an actual Matrix event ID confirms a room send', () => {
+  assert.equal(confirmedRoomSend({ event_id: '$valid-fixture' }), true);
+  for (const receipt of [{}, undefined, { event_id: 'not-an-event' }, { event_id: '$' }, { event_id: '$broken\n' }]) {
+    assert.equal(confirmedRoomSend(receipt), false);
+  }
 });

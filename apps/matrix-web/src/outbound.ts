@@ -40,3 +40,19 @@ export function protectMatrixRoomMessages(transport: typeof fetch, readPermit: (
     return transport(input, { ...init, signal });
   };
 }
+
+export async function withinSendScope<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  let cancel: (() => void) | undefined;
+  const aborted = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  });
+  try { return await Promise.race([work, aborted]); }
+  finally { if (cancel) signal.removeEventListener('abort', cancel); }
+}
+
+export function confirmedRoomSend(receipt: unknown): boolean {
+  if (!receipt || typeof receipt !== 'object' || !('event_id' in receipt)) return false;
+  return typeof receipt.event_id === 'string' && /^\$[^\s\x00-\x20\x7f]{1,254}$/.test(receipt.event_id);
+}
