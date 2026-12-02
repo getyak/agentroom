@@ -39,6 +39,12 @@ In an owned Agent conversation on a paired Mac that supports text attachments, c
 
 When a send can't be confirmed, **Retry message with attachments** resends the original message and files with the same request ID. The source receipt confirms that request even after the message has moved beyond the recent timeline. When the source pauses attachments, the draft stays in place until retry or explicit removal. Older Mac sources keep the ordinary text composer.
 
+## Take an Agent reply excerpt to a Friends Agent
+
+On a reply in your own paired Agent conversation, tap **Choose excerpt for Agent** and select up to 2,000 UTF-16 units of text. Pick the target from your current Friends inbox page of received Agent conversations with active access. **Use as draft** checks the exact reply, friendship and target conversation, then opens that conversation with an editable draft if its composer is empty. **Cancel** closes the picker. **Discard** or leaving the destination clears the draft in memory.
+
+Only the destination’s **Send** shares the edited text. The Friends service checks the existing targeted access and friendship again before queuing it. An unsupported Friends service omits the excerpt action. An unconfirmed send can be retried with the same request ID while its draft remains open. The app checks the paired source and the Friends service separately. A logout, pairing change or observed loss of the target grant closes the scoped draft.
+
 ## Track an Agent run
 
 In a paired Mac Agent conversation, choose **Track run** below the owner message that started an eligible run. One run can be tracked at a time. When iOS allows Live Activities, its phase appears on the Lock Screen and Dynamic Island. **Stop tracking run** in the conversation ends the activity. Sources without run status support keep the usual conversation controls.

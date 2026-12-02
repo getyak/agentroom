@@ -48,6 +48,7 @@ final class RoomStore {
     private(set) var receivedAgentInvitationLoad: UUID?
     private(set) var receivedAgentInvitationActions: Set<String> = []
     private(set) var receivedAgentInvitationCursor: RoomReceivedAgentPage.Cursor?
+    private var rejectedAgentExcerpt: UUID?
     private(set) var receivedChatCursor: RoomReceivedAgentPage.Cursor?
     private(set) var loadingMoreReceivedChats = false
     private var startingAgentRunActivity: UUID?
@@ -1674,6 +1675,87 @@ final class RoomStore {
             && sourceStates[scope.sourceID]?.textAttachments == true
     }
 
+    func agentExcerptOrigin(chat: RoomChat, message: RoomMessage) -> RoomAgentExcerptOrigin? {
+        guard contactState?.agentExcerptDrafts == true, let source = ownedTextAttachmentScope(in: chat),
+              onlineSources.contains(source.sourceID), let agentID = message.ownedAgentReplyID, !message.isMine,
+              message.text.utf8.count <= RoomAgentExcerptDraft.maximumSourceBytes,
+              !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              messages[chat.id]?.contains(message) == true else { return nil }
+        return .init(sessionID: source.sessionID, sourceID: source.sourceID, sourceURL: source.sourceURL,
+                     deviceDigest: source.deviceDigest, threadID: source.threadID, agentID: agentID,
+                     messageID: message.id, contentDigest: Self.fingerprint(message.text))
+    }
+
+    func isCurrentAgentExcerptOrigin(_ origin: RoomAgentExcerptOrigin) -> Bool {
+        currentAgentExcerptOrigin(origin) == origin
+    }
+
+    private func currentAgentExcerptOrigin(_ origin: RoomAgentExcerptOrigin) -> RoomAgentExcerptOrigin? {
+        guard origin.sessionID == accountSessionID, let chat = chats.first(where: { $0.id == origin.chatID }),
+              let message = messages[chat.id]?.first(where: { $0.id == origin.messageID }) else { return nil }
+        return agentExcerptOrigin(chat: chat, message: message)
+    }
+
+    var agentExcerptOptions: [RoomAgentExcerptOption] {
+        guard contactState?.agentExcerptDrafts == true else { return [] }
+        return (contactState?.receivedConversations?.invitations ?? []).compactMap { invitation in
+            guard let target = agentExcerptTarget(invitation), receipts["message/" + target.chatID] == nil else { return nil }
+            let ownerName = acceptedFriends.first { $0.id == target.ownerCode }?.name ?? invitation.owner.name
+            return RoomAgentExcerptOption(target: target, agentName: invitation.agent.name, ownerName: ownerName)
+        }
+    }
+
+    private func agentExcerptTarget(_ invitation: RoomReceivedAgentInvitation) -> RoomAgentExcerptTarget? {
+        guard let current = account, session?.code == current.profile.code,
+              contactState?.profile?.code == current.profile.code, contactState?.auth?.signedIn == true,
+              invitation.status == .accepted, let conversationID = invitation.conversationId,
+              let expiresAt = invitation.expiresAt,
+              min(expiresAt, invitation.shareExpiresAt ?? expiresAt) > Date(),
+              let url = invitation.url, let token = Self.serviceLink(url, origin: current.origin, field: "card"),
+              let existing = sharedCards["shared/" + conversationID], existing.canRead,
+              existing.card.conversationId == conversationID, existing.card.token == token,
+              sharedAccess["shared/" + conversationID].map({ $0 == "allowed" }) != false,
+              case .accepted(let version) = contactState?.directMessageAccess(for: invitation.owner.code) else { return nil }
+        return .init(cardID: invitation.id, cardDigest: Self.fingerprint(token), ownerCode: invitation.owner.code,
+                     conversationID: conversationID, relationshipVersion: version, expiresAt: expiresAt,
+                     shareExpiresAt: invitation.shareExpiresAt)
+    }
+
+    func isCurrentAgentExcerptRoute(_ route: RoomAgentExcerptRoute) -> Bool {
+        guard rejectedAgentExcerpt != route.id,
+              let invitation = contactState?.receivedConversations?.invitations.first(where: { $0.id == route.target.cardID }) else { return false }
+        return route.matches(origin: currentAgentExcerptOrigin(route.origin), target: agentExcerptTarget(invitation))
+    }
+
+    func verifyAgentExcerptRoute(_ route: RoomAgentExcerptRoute) async throws {
+        let target = route.target
+        let origin = route.origin
+        let changed = RoomServerError(status: 403, message: String(localized: "This excerpt or Agent conversation is no longer available."))
+        do {
+            guard isCurrentAgentExcerptRoute(route), let account, let source = source(origin.sourceID),
+                  let card = sharedCards[target.chatID]?.card else { throw changed }
+            let service = FriendsTransport(http: http, origin: account.origin)
+            async let loaded = source.call(SourceThread.self, "threads/\(origin.threadID)")
+            async let friends = service.state(account.token)
+            let guest = try await viewSharedCard(card, account: account)
+            let (reply, state) = try await (loaded, friends)
+            try Task.checkCancellation()
+            guard isCurrentAgentExcerptRoute(route), isCurrentSource(source),
+                  reply.thread?.id == origin.threadID, reply.thread?.agentId == origin.agentID,
+                  reply.thread?.messages?.contains(where: {
+                      $0.id == origin.messageID && $0.role == "assistant" && Self.fingerprint($0.text) == origin.contentDigest
+                  }) == true,
+                  state.agentExcerptDrafts == true, state.auth?.signedIn == true, state.profile?.code == account.profile.code,
+                  state.directMessageAccess(for: target.ownerCode) == .accepted(version: target.relationshipVersion),
+                  guest.conversation.id == target.conversationID, guest.access == "allowed", guest.shareExpired != true,
+                  guest.expiresAt == target.expiresAt
+            else { throw changed }
+        } catch let error as RoomServerError where [401, 403, 404, 409].contains(error.status) {
+            if accountSessionID == origin.sessionID, !Task.isCancelled { rejectedAgentExcerpt = route.id }
+            throw changed
+        }
+    }
+
     func sendOwnedTextAttachments(_ request: RoomOwnedTextAttachmentSend, chat: RoomChat,
                                   scope: RoomOwnedTextAttachmentScope) async throws {
         try Task.checkCancellation()
@@ -1700,6 +1782,39 @@ final class RoomStore {
             throw RoomOwnedTextAttachmentError.unconfirmed
         }
         _ = retain(thread, sourceId: scope.sourceID)
+    }
+
+    func sendAgentExcerpt(_ submission: RoomAgentExcerptSubmission, isActive: () -> Bool) async -> Bool {
+        let route = submission.route
+        let text = submission.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isActive(), (1...RoomAgentExcerptDraft.maximumDraftLength).contains(text.utf16.count),
+              let current = account, let card = sharedCards[route.target.chatID]?.card else { return false }
+        return await perform(default: false, reportError: { message in
+            if !Task.isCancelled, self.accountSessionID == route.origin.sessionID { self.errorMessage = message }
+        }) {
+            try await self.verifyAgentExcerptRoute(route)
+            try Task.checkCancellation()
+            guard isActive(), self.isCurrentAgentExcerptRoute(route), self.account?.token == current.token else { return false }
+            let result: RoomSharedConversation
+            do {
+                result = try await FriendsTransport(http: self.http, origin: current.origin)
+                    .action(RoomSharedConversation.self, "card-send", token: current.token,
+                            fields: ["token": card.token, "conversationId": route.target.conversationID,
+                                     "clientId": submission.clientID, "text": text],
+                            objects: ["excerptScope": route.target.sendFields(actorCode: current.profile.code)])
+            } catch let failure as RoomServerError {
+                if [400, 401, 403, 404].contains(failure.status), self.accountSessionID == route.origin.sessionID {
+                    self.rejectedAgentExcerpt = route.id
+                }
+                throw failure
+            }
+            guard self.accountSessionID == route.origin.sessionID, self.account?.token == current.token,
+                  result.conversation.id == card.conversationId else { return false }
+            if isActive(), !Task.isCancelled, self.isCurrentAgentExcerptRoute(route) {
+                self.retainSharedMessages(result, card: card)
+            }
+            return true
+        }
     }
 
     func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil, replyTo: String? = nil) async -> Bool {
@@ -2825,7 +2940,8 @@ final class RoomStore {
                 let mine = ["owner", "user", "human"].contains(item.role)
                 return RoomMessage(id: item.id, text: item.text, sender: mine ? session?.name ?? "You" : thread.title,
                                    isMine: mine, time: item.createdAt, trackableRun: mine ? runsByMessage[item.id] : nil,
-                                   textAttachments: item.textAttachments)
+                                   textAttachments: item.textAttachments,
+                                   ownedAgentReplyID: item.role == "assistant" ? thread.agentId : nil)
             }
         }
         if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = chat }

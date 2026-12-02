@@ -26,8 +26,8 @@ async function fixture(t) {
   async function raw(action, fields = {}, authorization = {}) {
     const url = `http://127.0.0.1:${service.port}/api/friends`;
     const res = await fetch(url, {
-      method: 'POST', headers: { Origin: service.origin, 'Content-Type': 'application/json', ...authorization },
-      body: JSON.stringify({ action, ...fields }),
+      method: action ? 'POST' : 'GET', headers: { Origin: service.origin, 'Content-Type': 'application/json', ...authorization },
+      body: action ? JSON.stringify({ action, ...fields }) : undefined,
     });
     return { status: res.status, body: await res.json(), cookie: res.headers.get('set-cookie') };
   }
@@ -348,6 +348,72 @@ test('email and friend invitations require a matching verified account and allow
   await f.ok('respond', { code: guest.profile.code, version: otherRequest.relationship.version, decision: 'accept' }, owner.auth);
   assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs.map(job => job.cardId), [email.id]);
   assert.equal((await f.ok('card-view', { token: friend.token }, friendChat.auth)).messages[0].status, 'denied');
+});
+
+test('an Agent excerpt is sent only to the exact active Friend grant and cannot request admission', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('excerpt-owner@example.test');
+  const guest = await f.login('excerpt-guest@example.test');
+  f.advance(60_000);
+  const browser = await f.login('excerpt-guest@example.test', true);
+  const { card } = await f.create(owner.auth, { audience: 'email', recipient: 'excerpt-guest@example.test' });
+  const view = await f.open(card, {}, guest.auth);
+  const { relationship } = await f.ok('request', { code: guest.profile.code, version: 0 }, owner.auth);
+  const accepted = (await f.ok('respond', { code: owner.profile.code, version: relationship.version, decision: 'accept' }, guest.auth)).relationship;
+  const chat = { token: card.token, conversationId: view.conversation.id };
+  const seed = new DatabaseSync(f.databasePath);
+  try {
+    seed.prepare('UPDATE agent_card_conversations SET expires_at=? WHERE id=?').run(f.now - 1, view.conversation.id);
+  } finally { seed.close(); }
+  const text = 'Synthetic excerpt';
+  const clientId = randomUUID();
+  const scope = { actorCode: guest.profile.code, relationshipVersion: accepted.version, expiresAt: f.now + 3_600_000 };
+  const send = changes => f.raw('card-send', { ...chat, text, clientId, excerptScope: { ...scope, ...changes } }, guest.auth);
+  const read = () => f.ok('card-view', chat, guest.auth);
+  assert.equal((await f.ok(null, {}, guest.auth)).agentExcerptDrafts, true);
+  assert.equal((await f.ok(null, {}, browser.auth)).agentExcerptDrafts, undefined);
+  assert.equal((await send()).status, 403);
+  assert.equal((await read()).access, 'unrequested');
+  assert.deepEqual((await read()).messages, []);
+  assert.deepEqual((await f.ok('card-inbox', {}, owner.auth)).requests, []);
+  await f.ok('card-send', { ...chat, clientId: randomUUID(), text: 'Ordinary access request' }, guest.auth);
+  const [request] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  await f.ok('card-decide', { conversationId: request.id, requestId: request.requestId, decision: 'once' }, owner.auth);
+  const [job] = (await f.ok('card-work', {}, owner.auth)).jobs;
+  const claimed = { jobId: job.id, claim: randomBytes(32).toString('base64url') };
+  await f.ok('card-claim', claimed, owner.auth);
+  await f.ok('card-finish', { ...claimed, text: 'Synthetic response' }, owner.auth);
+  assert.equal((await read()).expiresAt, scope.expiresAt);
+  assert.equal((await send({ actorCode: owner.profile.code })).status, 403);
+  assert.equal((await send({ relationshipVersion: accepted.version - 1 })).status, 403);
+  assert.equal((await send({ expiresAt: scope.expiresAt + 1 })).status, 403);
+  assert.equal((await f.raw('card-send', { ...chat, text, clientId, excerptScope: scope }, browser.auth)).status, 403);
+  assert.equal((await f.raw('card-send', { ...chat, conversationId: randomUUID(), text, clientId, excerptScope: scope }, guest.auth)).status, 409);
+  assert.equal((await send()).status, 200);
+  assert.equal((await send()).status, 200);
+  assert.equal((await read()).messages.filter(row => row.text === text).length, 1);
+  const expiry = new DatabaseSync(f.databasePath);
+  try {
+    const update = expiry.prepare('UPDATE agent_cards SET share_open_until=? WHERE id=?');
+    update.run(f.now, card.id);
+    assert.equal((await read()).shareExpired, true);
+    assert.equal((await send()).status, 403);
+    await f.ok('card-send', { ...chat, clientId, text }, guest.auth);
+    update.run(null, card.id);
+  } finally { expiry.close(); }
+  await f.ok('respond', { code: owner.profile.code, version: accepted.version, decision: 'remove' }, guest.auth);
+  assert.equal((await send()).status, 403);
+  assert.equal((await read()).access, 'allowed');
+  const reopened = (await f.ok('request', { code: owner.profile.code, version: accepted.version + 1 }, guest.auth)).relationship;
+  const renewed = (await f.ok('respond', { code: guest.profile.code, version: reopened.version, decision: 'accept' }, owner.auth)).relationship;
+  assert.equal((await send()).status, 403);
+  f.advance(3_600_001);
+  assert.equal((await f.raw('card-send', { ...chat, text: 'Expired excerpt', clientId: randomUUID(),
+    excerptScope: { ...scope, relationshipVersion: renewed.version } }, guest.auth)).status, 403);
+  const expired = await read();
+  assert.equal(expired.access, 'unrequested');
+  assert.equal(expired.messages.some(row => row.text === 'Expired excerpt'), false);
+  assert.equal((await f.ok('card-inbox', {}, owner.auth)).requests.some(row => row.status === 'pending'), false);
 });
 
 test('a targeted share appears without a link and opens one conversation across native and browser sessions', async t => {

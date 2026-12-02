@@ -142,6 +142,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendImage: RoomFriendImageDescriptor? = nil
     var textAttachments: [RoomOwnedTextAttachmentSummary] = []
     var friendReactions: [RoomFriendReaction] = []
+    var ownedAgentReplyID: String? = nil
 }
 
 enum RoomFriendReactionEmoji: String, CaseIterable, Codable, Sendable {
@@ -583,6 +584,7 @@ struct FriendState: Decodable, Sendable {
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?
+    let agentExcerptDrafts: Bool?
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
     let liveActivityRegistration: Bool?
@@ -856,6 +858,8 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let conversationId: String?
     let conversationUpdatedAt: Date?
     let url: URL?
+    let expiresAt: Date?
+    let shareExpiresAt: Date?
 
     var canOpenChat: Bool { url != nil && conversationId != nil }
 }
@@ -894,4 +898,5 @@ struct RoomSharedConversation: Decodable, Sendable {
     let access: String
     let shareExpired: Bool?
     let messages: [Message]
+    let expiresAt: Date?
 }
