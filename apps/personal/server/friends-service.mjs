@@ -1405,7 +1405,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
       const accountAction = emailDiscoveryAction || sessionAction || Object.hasOwn(diningActions, input.action) ||
-        ['contact-preferences-set', 'read-position', 'message-history', 'conversation-preferences-set'].includes(input.action);
+        ['contact-preferences-set', 'read-position', 'message-history', 'conversation-preferences-set', 'group-share-excerpt'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
@@ -1581,6 +1581,11 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-view': result = directory.groups.view(code, input.groupId, Boolean(session)); break;
         case 'group-send':
           result = directory.groups.send(code, input);
+          mobilePush.kick();
+          break;
+        case 'group-share-excerpt':
+          if (identity.browser) throw forbidden();
+          result = directory.groups.send(code, input, true);
           mobilePush.kick();
           break;
         case 'group-react': result = directory.groups.react(code, input); break;

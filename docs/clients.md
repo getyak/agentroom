@@ -555,6 +555,7 @@ The quiet `im-chat-info` header displays the peer/group and status (`im-header-s
 | Owner Agent workspace and editor | `im-agent-workspace-open`, `im-agent-workspace`, `im-agent-workspace-file`, `im-agent-workspace-text`, `im-agent-workspace-save`, `im-agent-workspace-reset`, `im-agent-workspace-reload` |
 | Owner Agent Matrix visibility | `im-agent-federated-visibility` |
 | Owner workspace custom files and triggers | `im-agent-workspace-path`, `im-agent-workspace-add`, `im-agent-workspace-lifecycle`, `im-agent-workspace-bootstrap`, `im-agent-workspace-heartbeat-minutes`, `im-agent-workspace-heartbeat` |
+| Owner memory selection and Friends group review | `im-agent-workspace-share`, `im-workspace-excerpt`, `im-workspace-excerpt-preview`, `im-workspace-excerpt-room`, `im-workspace-excerpt-audience`, `im-workspace-excerpt-confirm`, `im-workspace-excerpt-refresh`, `im-workspace-excerpt-error` |
 | Owner workspace proposals | `im-agent-workspace-proposal`, `im-agent-workspace-proposal-approve`, `im-agent-workspace-proposal-reject` |
 | Owner direct chat workspace file picker | `im-workspace-pick`, `im-workspace-versions`, `im-workspace-version` |
 | Federated friend Agent cards and sharing selections | `federated-agent-cards`, `federated-agent-card`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select` |

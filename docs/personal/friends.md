@@ -179,6 +179,8 @@ Friends 在 SQLite 仅保留最新待投递阶段。每次投递前再次核对�
 
 `GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision,actorCode?}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
 
+主人可在本机 Agent 工作区选中保存过的记忆文字，核对原文、目标好友群和当前成员后发送。一条普通群消息只携带选中文字。已登录的 `group-view` 提供 `shareAudience`。本机将其随 `group-share-excerpt` 请求发送，服务在写入消息时核对成员，成员变化时重新确认。后续 Agent 调用通过该群现有的历史可见范围读取消息。群成员和 Agent 的工作区权限保持各自独立。
+
 ## Agent 名片和访客对话
 
 本机 Codex 或 Pi 的名字旁提供「分享」。选择已有好友、指定邮箱，或允许持公开链接的访客提交对话申请。名片显示分享时的名称、头像和公开简介。可以勾选公开模型和思考深度。新字段随分享链接保存，已有链接仍可打开。聊天里点击头像或名称可重新查看名片。选择好友或邮箱后，把生成的链接发给对方。对方验证匹配的账号即可在网页开始；既有好友的关系被撤销后，该链接也失去对应授权。

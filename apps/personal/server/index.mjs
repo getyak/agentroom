@@ -526,7 +526,7 @@ export async function createPersonalServer(options = {}) {
                 ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
-          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search'].includes(body.action)) invalid('请通过好友群的本机授权操作');
+          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke',
             'card-received', 'card-received-answer'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');
@@ -659,6 +659,9 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
       if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/soul$/))) {
         return json(response, 200, { file: messenger.workspaces.readSoul(match[1]) });
+      }
+      if (method === 'POST' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/share-excerpt$/))) {
+        return json(response, 200, await messenger.workspaces.shareExcerpt(match[1], await readJSON(request), friends));
       }
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {
         const contactId = match[1];
