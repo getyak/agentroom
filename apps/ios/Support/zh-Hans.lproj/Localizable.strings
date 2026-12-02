@@ -33,6 +33,10 @@
 "HTTPS homeserver address" = "主服务器 HTTPS 地址";
 "Matrix password" = "Matrix 密码";
 "Connect Matrix" = "连接 Matrix";
+"AgentRoom account" = "AgentRoom 账号";
+"Connect AgentRoom Matrix" = "连接 AgentRoom Matrix";
+"Add this iPhone as its own device on the Matrix account provided by your Friends service." = "在好友服务提供的 Matrix 账号中，将这台 iPhone 添加为独立设备。";
+"Couldn’t connect AgentRoom Matrix. Refresh your Friends account and try again." = "无法连接 AgentRoom Matrix。请刷新好友账号后重试。";
 "Disconnect Matrix" = "断开 Matrix";
 "Disconnect this Matrix device?" = "断开这台设备的 Matrix 连接？";
 "Use the Matrix account from your Mac to add this iPhone as a new device." = "使用 Mac 上的 Matrix 账号，把这台 iPhone 添加为新设备。";
