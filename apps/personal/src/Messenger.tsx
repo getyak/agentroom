@@ -819,7 +819,7 @@ function Messenger() {
   const indexedDirect = new Map(directInbox.map(item => [item.code, item]));
   for (const code of officialFriends.keys()) {
     const preference = conversationOrganization.preferences?.get(`direct/${code}`);
-    if (!indexedDirect.has(code) && (preference?.pinned || preference?.archived)) {
+    if (!indexedDirect.has(code) && (preference?.pinned || preference?.archived || preference?.muted)) {
       indexedDirect.set(code, { code, lastMessageAt: 0, unread: false });
     }
   }

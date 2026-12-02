@@ -651,6 +651,84 @@ test('a failed group push outbox write rolls back the message and its revision',
   assert.equal(notices.length, 1);
 });
 
+test('account conversation mute syncs privately and keeps direct and group messages unread', async t => {
+  const { call, login, notices, origin, addTime } = await fixture(t);
+  const sender = await login('sender'), recipient = await login('recipient');
+  addTime(60_001);
+  const web = await login('recipient', true);
+  const stranger = await login('stranger');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'b3'.repeat(32), groupMessages: 1 })).status, 200);
+  const snapshot = async auth => (await fetch(origin() + '/api/friends', { headers: auth })).json();
+  const webState = () => snapshot({ Cookie: web.cookie });
+  const nativeState = account => snapshot({ Authorization: 'Bearer ' + account.token });
+  const update = (key, version, value) => call('conversation-preferences-set', null,
+    { actorCode: recipient.code, key, version, field: 'muted', value }, { cookie: web.cookie });
+  const directKey = 'direct/' + sender.code;
+  const groupKey = 'group/' + groupId;
+  assert.equal((await update(directKey, 0, true)).status, 200);
+  assert.equal((await update(groupKey, 0, true)).status, 200);
+  assert.equal((await webState()).conversationMute, true);
+  assert.deepEqual((await nativeState(recipient)).conversationPreferences.map(row => [row.key, row.muted]),
+    [[directKey, true], [groupKey, true]]);
+  assert.deepEqual((await nativeState(sender)).conversationPreferences, []);
+  assert.equal((await call('conversation-preferences-set', stranger.token, {
+    actorCode: stranger.code, key: groupKey, version: 0, field: 'muted', value: true,
+  })).status, 403);
+
+  const send = (action, fields) => call(action, sender.token, { ...fields, text: 'Incoming', clientId: randomUUID() });
+  const direct = await send('send', { code: recipient.code });
+  const group = await send('group-send', { groupId });
+  assert.equal(direct.status, 200);
+  assert.equal(group.status, 200);
+  const inbox = (await webState()).friendInbox;
+  assert.equal(inbox.direct.find(row => row.code === sender.code)?.unread, true);
+  assert.deepEqual(inbox.groupUnread, [groupId]);
+  assert.deepEqual(notices, []);
+
+  assert.equal((await update(directKey, 0, false)).status, 409);
+  const pinned = await call('conversation-preferences-set', recipient.token, {
+    actorCode: recipient.code, key: directKey, version: 1, field: 'pinned', value: true,
+  });
+  assert.deepEqual(pinned.preference, { key: directKey, version: 2, pinned: true, archived: false, muted: true });
+  assert.equal((await update(directKey, 2, false)).status, 200);
+  assert.equal((await send('send', { code: recipient.code })).status, 200);
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend']);
+});
+
+test('muting and unmuting a group drops its queued alerts while another push is in flight', { timeout: 10_000 }, async t => {
+  const inFlight = Promise.withResolvers(), delivered = Promise.withResolvers();
+  let directDeliveries = 0;
+  t.after(() => inFlight.resolve(200));
+  const { call, login, notices, addTime } = await fixture(t, (attempt, payload) => {
+    if (attempt === 1) return inFlight.promise;
+    if (payload.kind === 'friend' && ++directDeliveries === 2) delivered.resolve();
+    return 200;
+  });
+  const sender = await login('sender'), recipient = await login('recipient');
+  addTime(60_001);
+  const second = await login('recipient');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'b4'.repeat(32), groupMessages: 1 })).status, 200);
+  assert.equal((await call('mobile-push-register', second.token, { token: 'b5'.repeat(32), groupMessages: 1 })).status, 200);
+  const sendGroup = () => call('group-send', sender.token, { groupId, text: 'Durable message', clientId: randomUUID() });
+  assert.equal((await sendGroup()).status, 200);
+  assert.equal(notices.length, 1);
+  addTime(1);
+  assert.equal((await sendGroup()).status, 200);
+  const mute = (version, value) => call('conversation-preferences-set', recipient.token, {
+    actorCode: recipient.code, key: 'group/' + groupId, version, field: 'muted', value,
+  });
+  assert.equal((await mute(0, true)).status, 200);
+  assert.equal((await mute(1, false)).status, 200);
+  addTime(1);
+  assert.equal((await call('send', sender.token, { code: recipient.code, text: 'Direct alert', clientId: randomUUID() })).status, 200);
+  inFlight.resolve(200);
+  await delivered.promise;
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['group', 'friend', 'friend']);
+  assert.equal((await call('group-view', recipient.token, { groupId })).messages.length, 2);
+});
+
 test('leaving a Friends group discards queued group pushes before transport delivery', { timeout: 5000 }, async t => {
   const firstDelivery = Promise.withResolvers();
   const directDelivery = Promise.withResolvers();

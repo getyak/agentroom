@@ -396,7 +396,7 @@ private struct RoomChatList: View {
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
         return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-            RoomChatRow(chat: chat, pinned: preference?.pinned == true)
+            RoomChatRow(chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .listRowBackground(Color.clear)
         .accessibilityIdentifier("room-chat-\(chat.id)")
@@ -404,12 +404,16 @@ private struct RoomChatList: View {
             if let preference, !store.organizationPending(for: chat) { pinChat(chat, preference: preference) }
         }
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if let preference, !store.organizationPending(for: chat) { archiveChat(chat, preference: preference) }
+            if let preference, !store.organizationPending(for: chat) {
+                archiveChat(chat, preference: preference)
+                if store.canMute(chat) { muteChat(chat, preference: preference) }
+            }
         }
         .contextMenu {
             if let preference, !store.organizationPending(for: chat) {
                 pinChat(chat, preference: preference)
                 archiveChat(chat, preference: preference)
+                if store.canMute(chat) { muteChat(chat, preference: preference) }
             }
         }
     }
@@ -432,6 +436,17 @@ private struct RoomChatList: View {
         }
         .tint(.secondary)
         .accessibilityIdentifier("room-chat-archive-action")
+    }
+
+    private func muteChat(_ chat: RoomChat, preference: RoomConversationPreference) -> some View {
+        let muted = preference.muted == true
+        return Button {
+            Task { await store.organize(chat, field: .muted, value: !muted) }
+        } label: {
+            Label(LocalizedStringKey(muted ? "Unmute chat" : "Mute chat"), systemImage: muted ? "bell" : "bell.slash")
+        }
+        .tint(RoomTheme.accent)
+        .accessibilityIdentifier("room-chat-mute")
     }
 
     @ViewBuilder
@@ -459,6 +474,7 @@ private struct RoomChatList: View {
 private struct RoomChatRow: View {
     let chat: RoomChat
     var pinned = false
+    var muted = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 13) {
@@ -482,13 +498,19 @@ private struct RoomChatRow: View {
                         .foregroundStyle(chat.unreadCount > 0 ? RoomTheme.accent : .secondary)
                         .lineLimit(1)
                 }
-                if chat.unreadCount > 0 || pinned {
+                if chat.unreadCount > 0 || pinned || muted {
                     HStack(spacing: 6) {
                         if pinned {
                             Image(systemName: "pin.fill")
                                 .font(.caption2)
                                 .foregroundStyle(.secondary)
                                 .accessibilityLabel("Pinned")
+                        }
+                        if muted {
+                            Image(systemName: "bell.slash.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Muted")
                         }
                         if chat.unreadCount > 0 {
                             Circle()

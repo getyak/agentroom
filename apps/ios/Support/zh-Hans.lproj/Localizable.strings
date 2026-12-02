@@ -265,6 +265,9 @@
 "Pin" = "置顶";
 "Unpin" = "取消置顶";
 "Pinned" = "已置顶";
+"Mute chat" = "静音";
+"Unmute chat" = "取消静音";
+"Muted" = "已静音";
 "No archived chats" = "没有归档会话";
 "Archived conversations will appear here." = "归档后的会话会出现在这里。";
 "More shared chats" = "更多共享会话";

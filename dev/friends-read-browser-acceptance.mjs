@@ -160,6 +160,26 @@ try {
     await row.getByTestId(`web-chat-organization-${field}`).click();
   };
   await focus(page);
+  await organize(page, direct(page), 'muted');
+  await organize(page, group(page), 'muted');
+  await focus(readerPage);
+  for (const chat of [direct(readerPage), group(readerPage)]) {
+    await expect(chat.getByTestId('web-chat-muted')).toBeVisible();
+    await expect(chat.getByTestId('web-friends-unread')).toBeVisible();
+    await expect(chat).toHaveAccessibleName(/未读消息，已静音$/);
+  }
+  await readerPage.setViewportSize({ width: 390, height: 844 });
+  await readerPage.screenshot({ path: join(evidence, 'muted-inbox-390.png') });
+  await readerPage.setViewportSize({ width: 1180, height: 680 });
+  await organize(readerPage, direct(readerPage), 'muted');
+  await organize(readerPage, group(readerPage), 'muted');
+  await focus(page);
+  await expect(page.getByTestId('web-chat-muted')).toHaveCount(0);
+  await directUnread(page, true);
+  await groupUnread(page, true);
+  console.log('PASS two signed-in browser sessions sync chat mute and unmute while preserving unread state');
+
+  await focus(page);
   await organize(page, direct(page), 'pinned');
   await expect(page.getByTestId('web-chat-pinned-section').getByTestId('web-friend-conversation')).toBeVisible();
   await expect(rowOptions(page, direct(page)).getByTestId('web-chat-pinned')).toBeVisible();
@@ -333,7 +353,11 @@ try {
   const currentWindow = [];
   for (let index = 0; index < 105; index++) {
     const text = `Durable history ${index + 1}\nA second line for viewport anchoring`;
-    currentWindow.push(index % 2 ? (await act(owner.context, 'send', { code: peer.code, clientId: randomUUID(), text })).message : await sendDM(text));
+    const input = { clientId: randomUUID(), text };
+    // Use the verified native peer's request quota for its side of the history seed.
+    const sent = index % 2 ? await act(owner.context, 'send', { ...input, code: peer.code })
+      : await nativePeer('send', { ...input, code: owner.code });
+    currentWindow.push(sent.message);
   }
   await page.goto(service.origin + '/app');
   await focus(page);

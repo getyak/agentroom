@@ -712,7 +712,9 @@ Mac 和 Web 的已验证好友私信在服务允许时显示 `friends-image-inpu
 
 好友私信和群聊的未读圆点使用 `web-friends-unread`。Mac 已有私信行使用 `im-friends-unread`，好友面板的群使用 `friends-group-unread`。每个圆点从当前账号的已读位置导出，会话行的可访问名称同步表明未读状态。
 
-Web 会话列表行使用 `web-conversation-row`。整理入口使用 `web-chat-organization-menu`，两个动作分别使用 `web-chat-organization-pinned` 和 `web-chat-organization-archived`。归档入口为 `web-chat-archive`。Mac 侧使用 `im-chat-archive` 和右键菜单中的 `im-menu-archive`。iPhone 侧使用 `room-chat-archive`、`room-chat-pin` 和 `room-chat-archive-action`。
+Web 会话列表行使用 `web-conversation-row`。整理入口使用 `web-chat-organization-menu`，动作包括 `web-chat-organization-pinned` 和 `web-chat-organization-archived`。归档入口为 `web-chat-archive`。Mac 侧使用 `im-chat-archive` 和右键菜单中的 `im-menu-archive`。iPhone 侧使用 `room-chat-archive`、`room-chat-pin` 和 `room-chat-archive-action`。
+
+好友私聊和群聊使用 `web-chat-organization-muted`、`im-menu-mute` 或 `room-chat-mute` 切换静音。在 Web 和 Mac 上，静音图标分别使用 `web-chat-muted` 和 `im-chat-muted`。会话仍保留未读圆点，可访问名称包含静音状态。
 
 已接收的 Agent 对话在会话列表使用 `web-shared-conversation`、`im-received-chat-<conversationId>` 或 `room-chat-shared/<conversationId>`。各端通过 `web-shared-conversations-more`、`im-shared-conversations-more` 或 `room-shared-chats-more` 续页。归档中的链接继续打开原授权会话。
 

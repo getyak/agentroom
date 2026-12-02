@@ -67,6 +67,7 @@ export type FriendsState = {
   directImageWrites?: boolean;
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
   conversationPreferences?: ConversationPreference[];
+  conversationMute?: boolean;
   conversationPreferenceSources?: string[];
   receivedConversations?: ReceivedAgentPage;
   ownedAgentThreads?: OwnedThreadPage;

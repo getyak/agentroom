@@ -21,6 +21,7 @@ final class RoomStore {
     private static let signInToken = /^[A-Za-z0-9_-]{43}$/
     private(set) var chats: [RoomChat] = []
     private var conversationPreferences: [String: RoomConversationPreference]?
+    private var supportsConversationMute = false
     private var pendingConversationPreferences: Set<String> = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
@@ -2090,6 +2091,7 @@ final class RoomStore {
         conversationPreferences = state.conversationPreferences.map {
             Dictionary($0.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
         }
+        supportsConversationMute = state.conversationMute == true
         conversationPreferencesRevision = revision
     }
 
@@ -2101,7 +2103,11 @@ final class RoomStore {
             if let saved = preferences[key] { return saved }
             guard sourceStates[route.sourceId]?.indexedThreadIds?.contains(route.value) == true else { return nil }
         }
-        return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false)
+        return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false, muted: nil)
+    }
+
+    func canMute(_ chat: RoomChat) -> Bool {
+        supportsConversationMute && (chat.kind == .friend || chat.kind == .group)
     }
 
     func organizationPending(for chat: RoomChat) -> Bool {
@@ -2114,6 +2120,7 @@ final class RoomStore {
 
     func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool) async {
         guard let current = account, let previous = organization(of: chat),
+              field != .muted || canMute(chat),
               chats.contains(where: { $0.id == chat.id }),
               pendingConversationPreferences.insert(previous.key).inserted else { return }
         let sessionID = accountSessionID
@@ -2421,6 +2428,7 @@ final class RoomStore {
         contactPreferences = nil
         contactPreferencesRevision = 0
         conversationPreferences = nil
+        supportsConversationMute = false
         conversationPreferencesRevision = 0
         pendingConversationPreferences.removeAll()
         friendPreviews = [:]

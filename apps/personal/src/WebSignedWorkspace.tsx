@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { Archive, ArrowLeft, ArrowRight, Bot, Inbox, Laptop, MessageCircle, Pin, Search, Settings2, Users } from "lucide-react";
+import { Archive, ArrowLeft, ArrowRight, BellOff, Bot, Inbox, Laptop, MessageCircle, Pin, Search, Settings2, Users } from "lucide-react";
 import type { FriendsState } from "./Friends";
 import type { FriendRoomSummary } from "./FriendsGroups";
 import type { Person } from "./SocialProfile";
@@ -285,15 +285,17 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     const next: Route | undefined = kind === "shared" ? undefined : row.route ?? { view: "chats", [kind]: row.id };
     const active = kind === "workspace" ? route.workspace === next?.workspace && route.thread === row.id
       : kind !== "shared" && route[kind] === row.id;
+    const preference = preferenceFor(row);
     return <li key={row.preferenceKey ?? kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={next ? routeHref(next) : row.href} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
       data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
       data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
       data-thread-id={kind === "workspace" ? row.id : undefined}
-      aria-label={row.unread ? `${row.name}，未读消息` : undefined}
+      aria-label={row.unread || preference?.muted ? `${row.name}${row.unread ? "，未读消息" : ""}${preference?.muted ? "，已静音" : ""}` : undefined}
       aria-current={active ? "page" : undefined} onClick={next ? event => intercept(event, next, go) : undefined}>
       <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
       <span><span className="web-inbox-title"><strong>{row.name}</strong>
-        {preferenceFor(row)?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
+        {preference?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
+        {preference?.muted && <BellOff size={13} aria-hidden="true" data-testid="web-chat-muted" />}
         {row.unread && <span className="web-friends-unread-dot" data-testid="web-friends-unread" aria-hidden="true" />}
         {Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
         aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
