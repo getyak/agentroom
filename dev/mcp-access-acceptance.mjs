@@ -167,11 +167,24 @@ try {
   await expect(page.getByTestId(`personal-nango-removal-receipt-${connection.id}`)).toContainText('远端会话撤销尚未确认');
   assert.equal((await api('/connections')).connections.some(item => item.id === connection.id), false);
   check('local removal reports unconfirmed remote revocation without hiding its receipt');
-  await page.getByTestId('personal-nango-recovery-refresh').click();
+  const recoveryRefresh = page.getByTestId('personal-nango-recovery-refresh');
+  await recoveryRefresh.click();
   const recoveries = (await api('/integrations/nango/recovery')).records;
-  assert.ok(recoveries.length > 0);
+  assert.equal(recoveries.length, 2);
   const revocationsBeforeRetire = revocations.length;
-  for (const record of recoveries) await page.getByTestId(`personal-nango-recovery-retire-${record.id}`).click();
+  for (const record of recoveries) {
+    const retire = page.getByTestId(`personal-nango-recovery-retire-${record.id}`);
+    const route = `/api/integrations/nango/recovery/${encodeURIComponent(record.id)}/retire`;
+    const [receipt] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname === route),
+      retire.click(),
+    ]);
+    assert.equal(receipt.status(), 200, `Retirement response for ${record.id}`);
+    const { id, retired } = await receipt.json();
+    assert.deepEqual({ id, retired }, { id: record.id, retired: true });
+    await expect(page.getByTestId(`personal-nango-recovery-record-${record.id}`)).toHaveCount(0);
+    await expect(recoveryRefresh).toBeEnabled();
+  }
   await expect.poll(async () => (await api('/integrations/nango/recovery')).records.length).toBe(0);
   assert.equal(revocations.length, revocationsBeforeRetire);
   check('owner retirement clears recovery records locally without replaying remote calls');
