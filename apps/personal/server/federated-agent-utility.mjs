@@ -416,11 +416,13 @@ export class FederatedAgentUtility {
     const call = this.store.get(outgoingCalls, digest(canonical([scopeKey, event.requestId])));
     if (!call || canonical(call.device) !== canonical(device) || call.publicationId !== event.publicationId) throw changed();
     const previous = call.receipt;
-    if (previous && (event.requestVersion <= previous.requestVersion || (previous.state === 'revoked' && event.state !== 'revoked'))) {
+    const accessEnded = event.state === 'revoked' || event.state === 'expired';
+    if (previous && (event.requestVersion <= previous.requestVersion ||
+        (previous.state === 'revoked' && event.state !== 'revoked') || (previous.state === 'expired' && !accessEnded))) {
       return { accepted: true };
     }
     // An acknowledgement can be lost after this device has committed the reply.
-    const received = event.state === 'revoked' && previous?.state === 'succeeded' ? previous.result : undefined;
+    const received = accessEnded && previous?.state === 'succeeded' ? previous.result : undefined;
     this.store.put(outgoingCalls, { ...call, receipt: event, ...(received && { receivedResult: received }) });
     return { accepted: true };
   }

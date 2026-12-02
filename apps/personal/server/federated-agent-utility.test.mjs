@@ -1020,6 +1020,12 @@ test('durable device calls retry with a scoped transport ID and only apply versi
   assert.equal(view.outgoing[0].state, 'succeeded');
   assert.equal(view.outgoing[0].result, 'Answer');
   assert.deepEqual(view.cards[0].skills, ['Writing']);
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 5, state: 'expired', result: undefined } });
+  const expired = (await f.command({ action: 'device-view', scope })).outgoing[0];
+  assert.equal(expired.state, 'expired');
+  assert.equal(expired.result, 'Answer');
+  await f.packet({ kind: 'receipt', event: { ...event, requestVersion: 6, result: 'LATE_RESULT' } });
+  assert.deepEqual((await f.command({ action: 'device-view', scope })).outgoing[0], expired);
   await f.packet({ kind: 'directory', directory: { ...directory, revision: 2, cards: [] } });
   await f.packet({ kind: 'directory', directory });
   assert.deepEqual((await f.command({ action: 'device-view', scope })).cards, []);

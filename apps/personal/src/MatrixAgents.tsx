@@ -28,9 +28,10 @@ type AgentRoom = { roomId: string; act: MatrixAction; bridge?: PersonalDesktopBr
 export type MatrixAgentTarget = Omit<FederatedAgentConversation, "updatedAt">;
 
 function callDeliveryText(call: FederatedOutgoingCall) {
-  if (call.state === "revoked") {
-    const authorization = call.reason === "scope-changed" ? "授权范围已变化，请重新申请。" : "授权已撤销。";
-    return authorization + (call.result ? "已收到的回复仍可查看。" : "这次没有收到回复。");
+  if (call.state === "revoked" || call.state === "expired") {
+    const status = call.state === "expired" ? "这次调用已过期。" :
+      call.reason === "scope-changed" ? "授权范围已变化，请重新申请。" : "授权已撤销。";
+    return status + (call.result ? "已收到的回复仍可查看。" : "这次没有收到回复。");
   }
   if (call.state === "pending") return "等待对方审批";
   if (call.state === "denied") return "对方已拒绝，Agent 未执行";
