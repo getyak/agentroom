@@ -6,6 +6,7 @@ import { resolveExecution } from './agent-profiles.mjs';
 import { canonical } from './decisions.mjs';
 import { FederatedAgentDirectory, readFederatedAgentDirectory, shareableIdentityPaths, validIdentityText } from './federated-agent-directory.mjs';
 import { APIError, digest } from './store.mjs';
+import { callerProjectReceipt, registerCallerProjectOwner, saveCallerProjectResult, selectedCallerProject } from './caller-project-result.mjs';
 
 const runtimeBindings = 'federated_agent_runtime_binding';
 const peerDirectories = 'federated_agent_peer_cards';
@@ -648,9 +649,16 @@ export class FederatedAgentUtility {
     });
     const outgoing = this.store.list(outgoingCalls).filter(call => call.scopeKey === scopeKey && call.group?.roomId === groupRoomId &&
       (!selectedTarget || targetKey(call.publicationId, call.device) === selectedTarget)).slice(0, 100)
-      .map(call => ({ ...outgoingView(call, this.clock()), ...(call.group ? { canRetry: group?.state === 'verified' &&
-        group.members.get(owner.ownerMxid) === call.group.requesterJoinEventId && group.members.get(channel.peerMxid) === call.group.ownerJoinEventId &&
-        group.publications.get(canonical([channel.peerMxid, call.groupAgentId]))?.eventId === call.group.enableEventId && sameDevice(channel, call.device) } : {}) })).reverse();
+      .map(call => {
+        const view = outgoingView(call, this.clock());
+        if (view.result) view.result = this.store.vault.redactString(view.result);
+        const projectSave = callerProjectReceipt(this.store, call.id);
+        if (projectSave) view.projectSave = projectSave;
+        if (call.group) view.canRetry = group?.state === 'verified' &&
+          group.members.get(owner.ownerMxid) === call.group.requesterJoinEventId && group.members.get(channel.peerMxid) === call.group.ownerJoinEventId &&
+          group.publications.get(canonical([channel.peerMxid, call.groupAgentId]))?.eventId === call.group.enableEventId && sameDevice(channel, call.device);
+        return view;
+      }).reverse();
     const identityOutbox = groupRoomId ? [] : this.store.list(outgoingIdentity).filter(entry => entry.scopeKey === scopeKey &&
       (!selectedTarget || entry.targetKey === selectedTarget)).slice(0, 30).map(entry => ({ ...entry.proposal, targetKey: entry.targetKey,
         sentAt: entry.sentAt, state: entry.receipt?.state ?? (this.clock() - entry.createdAt > 86_400_000 ? 'expired' : null) }));
@@ -782,6 +790,26 @@ export class FederatedAgentUtility {
     return { accepted: true };
   }
 
+  async #saveProject(owner, scope, command) {
+    const { requestId, targetKey: target, directory, expectedResultHash } = command;
+    if (!localRequestId(requestId) || typeof target !== 'string' || !/^[a-f0-9]{64}$/.test(target) ||
+        typeof expectedResultHash !== 'string' || !/^[a-f0-9]{64}$/.test(expectedResultHash)) throw invalid();
+    const currentCall = () => {
+      this.#owner(owner);
+      const { channel, scopeKey } = this.#deviceScope(owner, scope);
+      const call = this.store.get(outgoingCalls, digest(canonical([scopeKey, requestId])));
+      const text = this.store.vault.redactString(call?.receipt?.result ?? '');
+      if (!call || call.group || !sameDevice(channel, call.device) || targetKey(call.publicationId, call.device) !== target ||
+          call.receipt?.state !== 'succeeded' || !text.trim() || text.includes('\0') || digest(text) !== expectedResultHash) throw changed();
+      return { call, text };
+    };
+    const original = currentCall();
+    const project = await selectedCallerProject(this.store, directory);
+    const { call, text } = currentCall();
+    if (call.receipt.requestVersion !== original.call.receipt.requestVersion || text !== original.text) throw changed();
+    return saveCallerProjectResult(this.store, { project, callId: call.id, callerMxid: owner.ownerMxid, sourceMxid: scope.peerMxid, text });
+  }
+
   async command(command) {
     if (!this.application || !command || typeof command.action !== 'string') throw invalid();
     const { action } = command;
@@ -868,6 +896,12 @@ export class FederatedAgentUtility {
       return result;
     }
     if (action === 'device-call-sent') return this.#markCallSent(owner, command.scope, command.requestId);
+    if (action === 'register-caller-project') {
+      const project = await selectedCallerProject(this.store, command.directory);
+      this.#owner(owner);
+      return registerCallerProjectOwner(this.store, project, owner.ownerMxid);
+    }
+    if (action === 'device-project-save') return this.#saveProject(owner, command.scope, command);
     if (action === 'device-artifact-review') {
       const { channel } = this.#deviceScope(owner, command.scope);
       if (!this.host.artifactDrafts) throw changed();

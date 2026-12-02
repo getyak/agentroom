@@ -123,6 +123,68 @@ try {
   await expect(page.getByTestId('im-attachment-save')).toBeVisible();
   await page.keyboard.press('Escape');
   check('a regular Agent chat sends and previews a binary attachment');
+  if (!native) {
+    const owner = { code: 'AR-1111-1111-1111', name: '合成主人' };
+    const sameNamed = [
+      { code: 'AR-2222-2222-2222', name: '小林' },
+      { code: 'AR-3333-3333-3333', name: '小林' },
+    ];
+    let profile = owner;
+    const sent = [];
+    const friendsRoute = '**/api/friends';
+    await page.route(friendsRoute, async route => {
+      if (route.request().method() === 'GET') {
+        return route.fulfill({ json: { enabled: true, origin: 'https://friends.example.invalid', profile,
+          auth: { required: true, available: true, signedIn: true }, revision: 1, invitation: null,
+          relationships: sameNamed.map(person => ({ person, state: 'accepted', source: 'code', direction: 'incoming', version: 1 })) } });
+      }
+      const request = route.request().postDataJSON();
+      if (request.action === 'messages') return route.fulfill({ json: { messages: sent
+        .filter(item => item.request.code === request.code && item.request.actorCode === request.actorCode)
+        .map(item => item.message) } });
+      if (request.action === 'send') {
+        const message = { id: 'fixture-delivery', from: profile.code, text: request.text, createdAt: new Date().toISOString() };
+        sent.push({ request, message });
+        return route.fulfill({ json: { message } });
+      }
+      return route.fulfill({ status: 400, json: { error: { message: 'Unexpected fixture action' } } });
+    });
+    try {
+      const reply = (await request(`/threads/${directId}`)).messages.find(message => message.role === 'assistant');
+      const action = page.getByTestId('im-draft-to-friend');
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(action).toHaveCount(1, { timeout: 15000 });
+      await page.getByTestId('im-message').last().hover();
+      await action.click();
+      await expect(page.getByTestId('friends-draft-recipients').getByRole('button')).toHaveCount(2);
+      await expect(page.getByTestId('friends-message-input')).toHaveCount(0);
+      expect(sent).toHaveLength(0);
+
+      const recipient = sameNamed[1];
+      await page.getByTestId(`friends-draft-select-${recipient.code}`).click();
+      await expect(page.getByTestId('friends-message-input')).toHaveValue(reply.text);
+      expect(sent).toHaveLength(0);
+      await page.getByTestId('friends-send').click();
+      await expect(page.getByTestId('friends-message')).toContainText(reply.text.split('\n')[0]);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
+        code: recipient.code, text: reply.text.trim(), clientId: expect.any(String) });
+
+      await page.keyboard.press('Escape');
+      await page.getByTestId('im-message').last().hover();
+      await action.click();
+      await page.getByTestId(`friends-draft-select-${sameNamed[0].code}`).click();
+      await expect(page.getByTestId('friends-message-input')).toHaveValue(reply.text);
+      profile = { code: 'AR-4444-4444-4444', name: '另一个账号' };
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByTestId('friends-message-input')).toHaveCount(0, { timeout: 15000 });
+      expect(sent).toHaveLength(1);
+      check('an Agent reply becomes an in-memory draft for the chosen same-name friend and sends only on confirmation');
+    } finally {
+      await page.unroute(friendsRoute);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    }
+  }
   await page.getByTestId('im-message-input').fill('这份草稿刷新之后还在。');
   await page.reload(); await expect(page.getByTestId('im-message-input')).toHaveValue('这份草稿刷新之后还在。');
   await page.getByTestId('im-message-input').fill('');

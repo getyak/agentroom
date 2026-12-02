@@ -12,6 +12,12 @@ Groups explicitly include the owner and requesting Agent. Invitations add adopte
 
 A2A/native-service chats receive `agentroomTools:{tools,protocol}` and bounded `toolResults` in their request. A provider may return only `{"action":"tool_call","name":"list_contacts","arguments":{},"callId":"stable-id"}` to request one host-mediated round. At most eight rounds are allowed. A write result is an approval request, not execution. Remote calls receive no local tool bearer token or callback endpoint. Each continuation persists a distinct `dispatchMessageId`, original task receipt and result transcript. Unknown delivery is reconciled against that exact round, never resent. Completed-but-unsent continuations can resume after restart. Result history is capped at 40,000 characters; requests exceeding the existing native 100,000-character limit are rejected before dispatch.
 
+## Saving a friend's Agent reply to a local project
+
+The caller can preview and include one local UTF-8 `.txt` or `.md` checklist in the direct request. The visible filename and text are sent in the existing approved request body. The question, checklist and formatting together fit the existing 2,000-character limit. The Agent owner can see the text when deciding a pending request. Encrypted Matrix room attachments continue to use their existing separate transport.
+
+A completed reply in a verified direct Matrix Agent conversation can be saved from the caller's desktop. The caller first registers the folder through the local project's native directory chooser while signed into their Matrix account. Previous read-only registrations can be reselected to authorize saving. The caller then chooses one of their registered folders from the result action. The renderer supplies only the request and Agent identifiers. The private desktop command pins the caller account, the verified source device, and the received text digest. The caller's utility saves a new Markdown file and verifies its contents before publishing a local receipt. Repeating the same operation returns that receipt if the file is still intact. A changed destination, a foreign workspace, or a conflicting file requires review. Agent project tools retain their read-only scope.
+
 ## Nango and chat-scoped MCP tools (GET-538)
 
 | Route | Owner input / result |

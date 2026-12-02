@@ -507,9 +507,10 @@ function registerPersonalIpc() {
     const action = (input as { action?: unknown } | null)?.action;
     nativeOperations++;
     try {
-      const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export" || action === "media-save"
+      const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export" || action === "media-save" || action === "agent-project-save"
         ? BrowserWindow.fromWebContents(event.sender) : null;
-      const isTrustedParent = action === "connect-managed" ? () => Boolean(parent && !parent.isDestroyed() && !switchingWorkspace && !quitting && fromPersonal(event)) : undefined;
+      const isTrustedParent = action === "connect-managed" || action === "agent-project-save"
+        ? () => Boolean(parent && !parent.isDestroyed() && !switchingWorkspace && !quitting && fromPersonal(event)) : undefined;
       return await matrixHost.request(input, parent ?? undefined, isTrustedParent);
     }
     finally { nativeOperations--; }
@@ -518,10 +519,17 @@ function registerPersonalIpc() {
     if (!fromPersonal(event) || !personalHost || switchingWorkspace || quitting) throw new Error("forbidden");
     nativeOperations++;
     try {
+      const host = personalHost, matrix = matrixHost;
+      const projectOwner = matrix?.callerProjectOwner();
+      const sameContext = () => fromPersonal(event) && !switchingWorkspace && !quitting && host === personalHost &&
+        matrix === matrixHost && Boolean(matrix?.callerProjectOwner(projectOwner)) === Boolean(projectOwner);
       const result = await dialog.showOpenDialog(mainWindow!, { title: "选择阿屋可以读取的项目目录", properties: ["openDirectory"] });
       if (result.canceled || !result.filePaths[0]) return { cancelled: true };
-      const reply = await personalHost.registerProject(result.filePaths[0]);
+      if (!sameContext()) throw new Error("账号或工作区已变化，请重新选择项目");
+      const reply = await host.registerProject(result.filePaths[0]);
       if (reply.status >= 400) throw new Error((reply.body as { error?: { message?: string } })?.error?.message || "项目目录尚未保存");
+      if (!sameContext()) throw new Error("账号或工作区已变化，请重新选择项目");
+      if (projectOwner) await matrix?.bindCallerProject(projectOwner, result.filePaths[0]);
       return { cancelled: false };
     } finally { nativeOperations--; }
   });
