@@ -85,9 +85,24 @@ export class FriendsMobilePush {
     return { ok: true };
   }
 
+  conversationMuted(owner, kind, noticeId) {
+    if (kind !== 'friend' && kind !== 'group') return false;
+    const scope = kind === 'friend' ? 'direct' : 'group';
+    return Boolean(this.db.prepare('SELECT muted FROM friend_conversation_preferences WHERE owner=? AND key=?')
+      .get(owner, `${scope}/${noticeId}`)?.muted);
+  }
+
+  discardConversation(owner, scope, id) {
+    const group = scope === 'group';
+    const table = deliveryTables[Number(group)];
+    this.db.prepare(`DELETE FROM ${table} WHERE session_hash IN (SELECT token_hash FROM friend_login_sessions WHERE code=?)
+      AND json_extract(payload, '$.kind')=? AND json_extract(payload, '$.noticeId')=?`)
+      .run(owner, group ? 'group' : 'friend', id);
+  }
+
   // The caller commits this outbox entry with the change it describes, then kicks delivery.
   enqueue(owner, { kind, noticeId, sourceId, eventId }) {
-    if (!this.enabled || this.closed) return;
+    if (!this.enabled || this.closed || this.conversationMuted(owner, kind, noticeId)) return;
     const now = this.clock();
     const group = kind === 'group';
     const devices = this.db.prepare(`
@@ -134,6 +149,7 @@ export class FriendsMobilePush {
     const clock = this.clock();
     const due = this.db.prepare(`SELECT * FROM (${queuedDeliveries}) WHERE next_at<=? ORDER BY next_at LIMIT 20`).all(clock);
     const remove = deliveryTables.map(table => this.db.prepare(`DELETE FROM ${table} WHERE receipt=? AND token=?`));
+    const pending = deliveryTables.map(table => this.db.prepare(`SELECT 1 FROM ${table} WHERE receipt=? AND token=?`));
     const seal = deliveryTables.map(table => this.db.prepare(`UPDATE ${table} SET payload=? WHERE receipt=? AND token=?`));
     const retryDelivery = deliveryTables.map(table => this.db.prepare(
       `UPDATE ${table} SET next_at=?,attempt=attempt+1 WHERE receipt=? AND token=?`));
@@ -149,6 +165,7 @@ export class FriendsMobilePush {
     const publishedSource = this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?');
     for (const row of due) {
       if (this.closed) return;
+      if (!pending[row.queue].get(row.receipt, row.token)) continue;
       const device = registration.get(row.session_hash, row.token, this.clock());
       if (!device) {
         remove[row.queue].run(row.receipt, row.token);
@@ -156,6 +173,7 @@ export class FriendsMobilePush {
       }
       const payload = JSON.parse(row.payload);
       if ((payload.recipientCode !== undefined && payload.recipientCode !== device.code) ||
+          this.conversationMuted(device.code, payload.kind, payload.noticeId) ||
           (payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) ||
           (payload.kind === 'approval' && !publishedSource.get(device.code, payload.sourceId)) ||
           (payload.kind === 'friend' && !this.canReceiveDirect(device.code, payload.noticeId))) {

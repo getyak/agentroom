@@ -157,7 +157,7 @@ test('conversation preferences sync across verified sessions without exposing or
   const key = 'direct/' + peer.code;
   const update = (session, fields) => session.call('conversation-preferences-set', { actorCode: session.code, key, ...fields });
   const initial = await phone.revision(), peerBefore = await peer.revision();
-  const pinned = { key, version: 1, pinned: true, archived: false };
+  const pinned = { key, version: 1, pinned: true, archived: false, muted: false };
   assert.equal((await update(phone, { key: key.toLowerCase(), version: 0, field: 'pinned', value: true })).status, 400);
   const result = await update(phone, { version: 0, field: 'pinned', value: true });
   assert.equal(result.status, 200);

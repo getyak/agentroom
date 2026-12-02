@@ -3,8 +3,8 @@ import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
 
-export type ConversationPreference = { key: string; version: number; pinned: boolean; archived: boolean };
-export type ConversationPreferenceField = "pinned" | "archived";
+export type ConversationPreference = { key: string; version: number; pinned: boolean; archived: boolean; muted?: boolean };
+export type ConversationPreferenceField = "pinned" | "archived" | "muted";
 
 export function useConversationPreferences(actorCode: string | undefined) {
   const { state, getSnapshot, refresh } = useFriendsAccount();
@@ -13,9 +13,14 @@ export function useConversationPreferences(actorCode: string | undefined) {
   const [failure, setFailure] = useState<{ actor: string; message: string }>();
   const values = state?.profile?.code === actorCode && state?.auth?.signedIn ? state.conversationPreferences : undefined;
   const preferences = values && new Map(values.map(value => [value.key, value]));
+  const workspaceIds = new Set(state?.conversationPreferenceSources);
+  const available = (key?: string): key is string => Boolean(preferences && key &&
+    (!key.startsWith("workspace/") || workspaceIds.has(key.split("/")[1]!)));
+  const canMute = (key?: string) => state?.conversationMute === true && available(key) &&
+    (key.startsWith("direct/") || key.startsWith("group/"));
 
   const update = async (key: string, field: ConversationPreferenceField, value: boolean) => {
-    if (!actorCode || !preferences || pendingKeys.current.has(key)) return false;
+    if (!actorCode || !preferences || pendingKeys.current.has(key) || (field === "muted" && !canMute(key))) return false;
     const active = () => getSnapshot().state?.profile?.code === actorCode;
     if (!active()) return false;
     pendingKeys.current.add(key);
@@ -40,10 +45,7 @@ export function useConversationPreferences(actorCode: string | undefined) {
     }
   };
 
-  const workspaceIds = new Set(state?.conversationPreferenceSources);
-  const available = (key?: string): key is string => Boolean(preferences && key &&
-    (!key.startsWith("workspace/") || workspaceIds.has(key.split("/")[1]!)));
-  return { actorCode, preferences, available, pending, update, error: failure?.actor === actorCode ? failure?.message : undefined };
+  return { actorCode, preferences, available, canMute, pending, update, error: failure?.actor === actorCode ? failure?.message : undefined };
 }
 
 export type ConversationOrganization = ReturnType<typeof useConversationPreferences>;

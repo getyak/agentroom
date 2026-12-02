@@ -670,7 +670,9 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 ## 私人会话整理
 
-签入后的 Friends 状态包含 `conversationPreferences` 和当前账号可用的 `conversationPreferenceSources`。`conversation-preferences-set` 接收 `{actorCode,key,version,field,value}`，其中 `field` 为 `pinned` 或 `archived`，`value` 为布尔值。新会话的版本为 0。返回 `{preference,revision}`，`preference` 含会话键、版本、置顶及归档状态。同一个值的重复请求可读回当前回执。旧版本提交不同的值时返回 409。
+签入后的 Friends 状态包含 `conversationPreferences` 和当前账号可用的 `conversationPreferenceSources`。`conversation-preferences-set` 接收 `{actorCode,key,version,field,value}`，`value` 为布尔值。新会话的版本为 0。返回 `{preference,revision}`，`preference` 含会话键、版本、`pinned`、`archived` 和 `muted`。同一个值的重复请求可读回当前回执。旧版本提交不同的值时返回 409。
+
+服务通过 `conversationMute: true` 声明 `muted` 写入能力。当前可静音范围是好友私信和已加入的好友群。设置按账号保存并仅修订本账号的快照。静音阻止该会话的后续通知入队，并移除等候投递的通知。已交给推送服务的通知继续由推送服务处理。消息与未读位置仍正常同步。取消静音后由新的消息触发通知。
 
 会话键形式为 `direct/<好友码>`、`group/<群 ID>`、`shared/<接收对话 ID>` 或 `workspace/<来源 ID>/<原会话 ID>`。操作复用当前私聊关系、已加入群成员、定向 Agent 接收者和由发布 Mac 登记的原线程权限。整理状态由当前账号持有，变更仅推进该账号的修订号。归档和恢复保留原会话、置顶和未读状态。来源退役后快照收起相应设置。
 

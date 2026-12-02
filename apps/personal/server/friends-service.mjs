@@ -283,6 +283,7 @@ class FriendDirectory {
         key TEXT NOT NULL, version INTEGER NOT NULL,
         pinned INTEGER NOT NULL CHECK(pinned IN (0,1)),
         archived INTEGER NOT NULL CHECK(archived IN (0,1)),
+        muted INTEGER NOT NULL DEFAULT 0 CHECK(muted IN (0,1)),
         PRIMARY KEY(owner,key)
       );
       CREATE TABLE IF NOT EXISTS friend_message_reactions (
@@ -296,6 +297,9 @@ class FriendDirectory {
     `);
     if (!this.db.prepare('PRAGMA table_info(messages)').all().some(column => column.name === 'reply_to')) {
       this.db.exec('ALTER TABLE messages ADD COLUMN reply_to TEXT REFERENCES messages(id) ON DELETE SET NULL');
+    }
+    if (!this.db.prepare('PRAGMA table_info(friend_conversation_preferences)').all().some(column => column.name === 'muted')) {
+      this.db.exec('ALTER TABLE friend_conversation_preferences ADD COLUMN muted INTEGER NOT NULL DEFAULT 0 CHECK(muted IN (0,1))');
     }
     const contactPreferenceColumns = this.db.prepare('PRAGMA table_info(friend_contact_preferences)').all();
     if (!contactPreferenceColumns.some(column => column.name === 'labels_set')) {
@@ -865,15 +869,15 @@ class FriendDirectory {
   }
 
   conversationPreferences(owner) {
-    const rows = this.db.prepare('SELECT key,version,pinned,archived FROM friend_conversation_preferences WHERE owner=? ORDER BY key').all(owner);
-    return rows.flatMap(({ key, version, pinned, archived }) => {
+    const rows = this.db.prepare('SELECT key,version,pinned,archived,muted FROM friend_conversation_preferences WHERE owner=? ORDER BY key').all(owner);
+    return rows.flatMap(({ key, version, pinned, archived, muted }) => {
       try {
         this.requireConversationPreferenceAccess(owner, key);
       } catch (error) {
         if (error instanceof APIError && [403, 404].includes(error.status)) return [];
         throw error;
       }
-      return [{ key, version, pinned: Boolean(pinned), archived: Boolean(archived) }];
+      return [{ key, version, pinned: Boolean(pinned), archived: Boolean(archived), muted: Boolean(muted) }];
     });
   }
 
@@ -883,20 +887,23 @@ class FriendDirectory {
   }
 
   setConversationPreference(owner, { key, version, field, value }) {
-    if (!Number.isSafeInteger(version) || version < 0 || !['pinned', 'archived'].includes(field) || typeof value !== 'boolean') throw invalid();
+    if (!Number.isSafeInteger(version) || version < 0 || !['pinned', 'archived', 'muted'].includes(field) || typeof value !== 'boolean') throw invalid();
     return this.transaction(() => {
       this.requireConversationPreferenceAccess(owner, key);
-      const current = this.db.prepare('SELECT version,pinned,archived FROM friend_conversation_preferences WHERE owner=? AND key=?')
+      const [scope, id] = key.split('/');
+      if (field === 'muted' && !['direct', 'group'].includes(scope)) throw invalid();
+      const current = this.db.prepare('SELECT version,pinned,archived,muted FROM friend_conversation_preferences WHERE owner=? AND key=?')
         .get(owner, key);
-      const preference = { key, version: current?.version ?? 0, pinned: Boolean(current?.pinned), archived: Boolean(current?.archived) };
+      const preference = { key, version: current?.version ?? 0, pinned: Boolean(current?.pinned), archived: Boolean(current?.archived), muted: Boolean(current?.muted) };
       if (preference[field] === value) return { preference, revision: this.revision(owner) };
       if (version !== preference.version) throw conflict();
       preference[field] = value;
       preference.version += 1;
       this.db.prepare(`
-        INSERT INTO friend_conversation_preferences(owner,key,version,pinned,archived) VALUES (?,?,?,?,?)
-        ON CONFLICT(owner,key) DO UPDATE SET version=excluded.version,pinned=excluded.pinned,archived=excluded.archived
-      `).run(owner, key, preference.version, Number(preference.pinned), Number(preference.archived));
+        INSERT INTO friend_conversation_preferences(owner,key,version,pinned,archived,muted) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(owner,key) DO UPDATE SET version=excluded.version,pinned=excluded.pinned,archived=excluded.archived,muted=excluded.muted
+      `).run(owner, key, preference.version, Number(preference.pinned), Number(preference.archived), Number(preference.muted));
+      if (field === 'muted' && value) this.mobilePush.discardConversation(owner, scope, id);
       this.bump(owner);
       return { preference, revision: this.revision(owner) };
     });
@@ -1379,7 +1386,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           requestActors: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),
-          conversationPreferences: directory.conversationPreferences(person.code),
+          conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
           ...(accountIdentity.browser && { ownedAgentThreads: mobileSources.readThreadIndex(person.code,
             ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Check, FolderOpen, LockKeyhole, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Bell, BellOff, Check, FolderOpen, LockKeyhole, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { Avatar, groupAvatarMembers, type AvatarContact } from "./ContactAvatar";
 import { movePin, normalizePins, togglePin } from "./conversation-pins";
 import { conversationTime } from "./conversation-time";
@@ -188,6 +188,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   const showMenu = (id: string, trigger: HTMLElement, x: number, y: number) => setMenu({ id, trigger, x: Math.max(8, Math.min(x, innerWidth - 196)), y: Math.max(8, Math.min(y, innerHeight - (notifications && local.some(chat => chat.id === id) ? 230 : 148))) });
   const renderRow = (chat: ConversationEntry, pinnedRow: boolean) => {
     const attention = attentionLabel(chat);
+    const muted = preference(chat)?.muted === true;
     const date = new Date(chat.updatedAt);
     const timestamp = chat.updatedAt > 0 && Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
     return <div className="im-chat-item" key={chat.id} onContextMenu={e => {
@@ -197,7 +198,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     }}>
       <button type="button" ref={node => { if (node) rows.current.set(chat.id, node); else rows.current.delete(chat.id); }}
         className={`im-chat-row ${chat.selected ? "selected" : ""}`} data-testid={chat.testId}
-        aria-label={`${chat.title}${chat.encrypted ? "，端到端加密" : ""}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : chat.unread ? "，未读消息" : ""}${attention ? `，${attention}` : ""}`}
+        aria-label={`${chat.title}${chat.encrypted ? "，端到端加密" : ""}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : chat.unread ? "，未读消息" : ""}${muted ? "，已静音" : ""}${attention ? `，${attention}` : ""}`}
         aria-current={chat.selected || undefined} onClick={chat.onOpen} onKeyDown={e => {
           if (pinnedRow && !syncedKey(chat) && e.altKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
             e.preventDefault();
@@ -214,6 +215,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
           <UnreadBadge count={chat.unreadCount} testId={`im-unread-${chat.id}`} /></span>
         <span className="im-row-copy">
           <span className="im-row-title"><strong>{chat.title}</strong>
+            {muted && <span className="im-muted" data-testid="im-chat-muted"><BellOff size={12} aria-hidden="true" /></span>}
             {chat.unread && <span className="friends-unread-dot" data-testid="im-friends-unread" aria-hidden="true" />}
             {chat.encrypted && <span title="端到端加密" className="im-muted"><LockKeyhole size={12} aria-hidden="true" /></span>}
             {timestamp && <time dateTime={timestamp} title={date.toLocaleString("zh-CN")}>{conversationTime(timestamp)}</time>}
@@ -264,6 +266,10 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     {menuKey && organization && <button role="menuitem" data-testid="im-menu-archive" disabled={awaitingRegistration(menuChat) || organization.pending.has(menuKey)}
       onClick={() => { void organization.update(menuKey, "archived", !preference(menuChat)?.archived); closeMenu(true); }}>
       {preference(menuChat)?.archived ? <><ArchiveRestore size={16} />恢复会话</> : <><Archive size={16} />归档会话</>}
+    </button>}
+    {menuKey && organization?.canMute(menuKey) && <button role="menuitem" data-testid="im-menu-mute" disabled={organization.pending.has(menuKey)}
+      onClick={() => { void organization.update(menuKey, "muted", !preference(menuChat)?.muted); closeMenu(true); }}>
+      {preference(menuChat)?.muted ? <><Bell size={16} />取消静音</> : <><BellOff size={16} />静音</>}
     </button>}
     {!menuKey && pinnedOnDevice.has(menu.id) && <><button role="menuitem" data-testid="im-pin-earlier" disabled={pinned.find(chat => !syncedKey(chat))?.id === menu.id} onClick={() => { move(menu.id, -1); closeMenu(true); }}><ArrowUp size={16} />向上移动</button><button role="menuitem" data-testid="im-pin-later" disabled={pinned.findLast(chat => !syncedKey(chat))?.id === menu.id} onClick={() => { move(menu.id, 1); closeMenu(true); }}><ArrowDown size={16} />向下移动</button></>}{notifications && local.some(chat => chat.id === menu.id) && <div role="group" aria-label="通知" className="im-notification-menu">
       {conversationNotificationModes.map(([mode, label]) => <button key={mode} type="button" role="menuitemradio"
