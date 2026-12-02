@@ -615,6 +615,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
+`cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。
+
 网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 
 后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。
@@ -716,7 +718,7 @@ Paths below are relative to `/api/mobile/v1`.
 | POST | `/threads/:id/messages` | `{text,clientId,attachments?}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
 | POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?}` returns `{url,cardId}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Omitting `audience` uses the original friend-code or public-link behavior, supported by previous Mac versions. The default description is empty. Replaying the exact request for a revoked link returns `409 card_share_revoked` |
-| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
+| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?,expiresAt?,expired?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
 | POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
 | DELETE | `/device` | Revokes the current phone credential |
 

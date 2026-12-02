@@ -86,6 +86,55 @@ test('expired approvals cannot hide an active visitor authorization from the own
   assert(requests.slice(1).every(item => item.status === 'expired'));
 });
 
+test('a share deadline stops new claims and late delivery while an authorized recipient can reopen prior messages', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('expiry-owner@example.test');
+  const recipient = await f.login('expiry-recipient@example.test', true);
+  const other = await f.login('expiry-other@example.test', true);
+  const email = { audience: 'email', recipient: 'expiry-recipient@example.test', shareDuration: '1d' };
+  const clientId = randomUUID();
+  const { card } = await f.create(owner.auth, { ...email, clientId });
+  const { card: unopened } = await f.create(owner.auth, email);
+  const deadline = f.now + 86_400_000;
+  assert.equal(card.expiresAt, deadline);
+  assert.equal((await f.create(owner.auth, { ...email, clientId })).card.expiresAt, deadline);
+  assert.equal((await f.raw('card-create', { localAgentId: 'local_codex', clientId, name: 'Codex', description: '聊聊书', ...email,
+    shareDuration: '7d' }, owner.auth)).status, 409);
+  const opened = await f.open(card, {}, recipient.auth);
+  assert.equal(opened.expiresAt, deadline);
+  const fields = { token: card.token, conversationId: opened.conversation.id };
+  const send = text => f.ok('card-send', { ...fields, text, clientId: randomUUID() }, opened.auth);
+  const settled = (await send('First message')).messages.at(-1).id;
+  const settledClaim = randomBytes(32).toString('base64url');
+  await f.ok('card-claim', { jobId: settled, claim: settledClaim }, owner.auth);
+  await f.ok('card-finish', { jobId: settled, claim: settledClaim, text: 'Retained reply' }, owner.auth);
+  f.advance(86_400_000 - 1);
+  const late = (await send('Late run')).messages.at(-1).id;
+  const lateClaim = randomBytes(32).toString('base64url');
+  const claim = await f.ok('card-claim', { jobId: late, claim: lateClaim }, owner.auth);
+  assert.equal(claim.context.deadline, deadline);
+  f.advance(1);
+  assert.equal((await f.raw('card-open', { token: unopened.token }, recipient.auth)).status, 404);
+  assert.equal((await f.raw('card-preview', { token: card.token }, other.auth)).status, 404);
+  assert.equal((await f.raw('card-received-answer', { actorCode: recipient.profile.code, cardId: unopened.id, decision: 'accept' }, recipient.auth)).status, 404);
+  assert.deepEqual((await f.ok('card-received', { actorCode: recipient.profile.code, scope: 'pending' }, recipient.auth)).invitations, []);
+  const view = await f.open(card, {}, recipient.auth);
+  assert.equal(view.conversation.id, opened.conversation.id);
+  assert.equal(view.shareExpired, true);
+  assert.equal(view.access, 'denied');
+  assert.ok(view.messages.some(row => row.text === 'Retained reply'));
+  assert.equal(view.messages.at(-1).status, 'failed');
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs, []);
+  assert.equal((await f.raw('card-finish', { jobId: late, claim: lateClaim, text: 'Never delivered' }, owner.auth)).status, 403);
+  assert.equal((await f.raw('card-send', { ...fields, text: 'After expiry', clientId: randomUUID() }, view.auth)).status, 403);
+  const incoming = (await f.ok('card-received', { actorCode: recipient.profile.code, scope: 'conversations' }, recipient.auth)).invitations[0];
+  assert.equal(incoming.status, 'expired');
+  assert.equal(incoming.conversationId, opened.conversation.id);
+  assert.equal((await f.ok('card-list', {}, owner.auth)).cards.find(item => item.id === card.id).expired, true);
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.equal((await f.raw('card-view', fields, view.auth)).status, 404);
+});
+
 test('a person can feature only an active public Agent conversation link they own', async t => {
   const f = await fixture(t);
   const owner = await f.login('showcase-owner@example.test');

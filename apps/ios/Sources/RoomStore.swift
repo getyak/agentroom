@@ -164,7 +164,7 @@ final class RoomStore {
         let eligible: Bool
         let declined: Bool?
     }
-    private struct AgentShareReply: Decodable { let url: URL; let cardId: String }
+    private struct AgentShareReply: Decodable { let url: URL; let cardId: String; let expiresAt: Date?; let expired: Bool? }
     private struct ReceivedAgentReply: Decodable { let invitation: RoomReceivedAgentInvitation }
     private struct ContactPreferenceReply: Decodable {
         let contactPreference: RoomContactPreference
@@ -212,7 +212,7 @@ final class RoomStore {
     @ObservationIgnored private var receivedChatPageRevision: Int?
     @ObservationIgnored private var sharedCardVerification: UUID?
     @ObservationIgnored private var sharedCardsFallbackCheckedAt: Date?
-    @ObservationIgnored private var sharedAccess: [String: String] = [:]
+    private var sharedAccess: [String: String] = [:]
     @ObservationIgnored private var agentRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var threadRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var decisionRoutes: [String: DecisionRoute] = [:]
@@ -1685,7 +1685,7 @@ final class RoomStore {
         guard !trimmed.isEmpty, let current = account, targetGroupAgentId == nil || chat.kind == .group else { return false }
         guard replyTo == nil || (supportsFriendReplies && chat.kind != .agent) else { return false }
         let shared = sharedCards[chat.id].flatMap { $0.canRead ? $0 : nil }
-        guard !chat.id.hasPrefix("shared/") || shared != nil else { return false }
+        guard !chat.id.hasPrefix("shared/") || (shared != nil && !isExpiredSharedChat(chat)) else { return false }
         let sharedRevision = sharedCardRevision
         let key = (replyTo == nil ? "message/" : "message-reply/") + chat.id
         return await perform(default: false, receiptKey: key) {
@@ -1843,13 +1843,19 @@ final class RoomStore {
         agents.first { $0.id == agent.id }?.explicitShareAudience == true
     }
 
+    func supportsShareExpiration(_ agent: RoomAgent) -> Bool {
+        contactState?.cardShareExpiration == true && agents.first { $0.id == agent.id }?.shareExpiration == true
+    }
+
+    func isExpiredSharedChat(_ chat: RoomChat) -> Bool { sharedAccess[chat.id] == "expired" }
+
     func canManageShares(_ agent: RoomAgent) -> Bool {
         // A binding change can prevent new links while existing links remain revocable.
         agents.contains { $0.id == agent.id } && agentRoutes[agent.id] != nil
     }
 
     func shareAgent(
-        _ agent: RoomAgent, target: RoomShareTarget, name: String, description: String,
+        _ agent: RoomAgent, target: RoomShareTarget, name: String, description: String, shareDuration: String? = nil,
         reportError: @escaping (String) -> Void
     ) async -> RoomShare? {
         let audience = target.audience
@@ -1857,7 +1863,7 @@ final class RoomStore {
         let legacyKey = "share/" + agent.id
         let legacyMaterial = [recipient ?? "", name, description].joined(separator: "\u{1f}")
         // Replay an unfinished receipt from before explicit audiences when the submitted fields match.
-        let legacyMatch = audience != .email && receipts[legacyKey]?.fingerprint == Self.fingerprint(legacyMaterial)
+        let legacyMatch = shareDuration == nil && audience != .email && receipts[legacyKey]?.fingerprint == Self.fingerprint(legacyMaterial)
         let key = legacyMatch ? legacyKey : legacyKey + "/" + audience.rawValue + "/" + Self.fingerprint(recipient ?? "")
         return await perform(default: nil, receiptKey: key, reportError: reportError) {
             guard self.canShareAgent(agent) else {
@@ -1868,6 +1874,9 @@ final class RoomStore {
                 throw RoomServerError(status: 400, message: String(localized: "Choose a current friend."))
             }
             let explicitAudience = self.supportsEmailSharing(agent)
+            if shareDuration != nil && !self.supportsShareExpiration(agent) {
+                throw RoomServerError(status: 0, message: String(localized: "Link expiration is unavailable on the source Mac."))
+            }
             if case .email(let email) = target {
                 guard explicitAudience else {
                     throw RoomServerError(status: 0, message: String(localized: "Update the source Mac to share by email."))
@@ -1876,13 +1885,14 @@ final class RoomStore {
                     throw RoomServerError(status: 400, message: String(localized: "Enter a valid email address."))
                 }
             }
-            let material = legacyMatch ? legacyMaterial : String(
-                decoding: try JSONEncoder().encode([audience.rawValue, recipient ?? "", name, description]), as: UTF8.self
-            )
+            var shareFields = [audience.rawValue, recipient ?? "", name, description]
+            if let shareDuration { shareFields.append(shareDuration) }
+            let material = legacyMatch ? legacyMaterial : String(decoding: try JSONEncoder().encode(shareFields), as: UTF8.self)
             var body = ["name": name, "description": description, "clientId": try self.receipt(key, material: material)]
             // Older sources deterministically map a friend code to a friend link and omission to a public link.
             if explicitAudience { body["audience"] = audience.rawValue }
             body["recipient"] = recipient
+            body["shareDuration"] = shareDuration
             let response: AgentShareReply
             do {
                 response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
@@ -1896,7 +1906,8 @@ final class RoomStore {
                 throw RoomServerError(status: 0, message: String(localized: "Could not verify the share link. Retry the same request."))
             }
             self.finishReceipt(key)
-            return RoomShare(id: response.cardId, url: response.url, recipient: recipient, audience: audience.rawValue)
+            return RoomShare(id: response.cardId, url: response.url, recipient: recipient, audience: audience.rawValue,
+                             expiresAt: response.expiresAt, expired: response.expired)
         }
     }
 
@@ -2764,7 +2775,9 @@ final class RoomStore {
 
     private func retainSharedMessages(_ result: RoomSharedConversation, card: RoomSharedCard) {
         let key = sharedChat(card).id
-        sharedAccess[key] = result.access
+        if result.shareExpired == true || sharedAccess[key] != "expired" {
+            sharedAccess[key] = result.shareExpired == true ? "expired" : result.access
+        }
         messages[key] = result.messages.map { message in
             RoomMessage(id: message.id, text: message.text, sender: message.role == "visitor" ? session?.name ?? "You" : card.name,
                         isMine: message.role == "visitor", time: message.createdAt)
@@ -2882,7 +2895,8 @@ final class RoomStore {
                     return RoomAgent(id: id, name: agent.name, summary: agent.description,
                                      source: state.sourceName, status: online ? agent.status : "offline",
                                      canShare: online && agent.canShare == true,
-                                     explicitShareAudience: state.explicitShareAudience == true)
+                                     explicitShareAudience: state.explicitShareAudience == true,
+                                     shareExpiration: state.shareExpiration == true)
                 }
                 rows += state.threads.map { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)

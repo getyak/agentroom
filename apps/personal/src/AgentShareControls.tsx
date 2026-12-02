@@ -9,8 +9,8 @@ import { desktopBridge } from "./native";
 import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
-type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string };
-type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean };
+type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; cardShareExpiration?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
@@ -42,6 +42,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const [name, setName] = useState(contact.name);
   const [description, setDescription] = useState("");
   const [includeModel, setIncludeModel] = useState(false);
+  const [shareDuration, setShareDuration] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -99,7 +100,8 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     void run(async () => {
       const recipient = audience === "friend" ? friend : audience === "email" ? email.trim() : undefined;
       const fields = { localAgentId: contact.id, name: name.trim(), description: description.trim(), audience,
-        ...(recipient && { recipient }), ...(account?.cardProfiles && { includeModel }) };
+        ...(recipient && { recipient }), ...(account?.cardProfiles && { includeModel }),
+        ...(account?.cardShareExpiration && shareDuration && { shareDuration }) };
       const fingerprint = JSON.stringify(fields);
       if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, clientId: key() };
       const { card, url } = await action<{ card: Card; url: string }>("card-create", { ...fields, clientId: pending.current.clientId });
@@ -155,6 +157,11 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       {audience === "email" && <label className="friends-field">朋友的邮箱<input type="email" value={email} required maxLength={254} onChange={event => setEmail(event.target.value)} data-testid="im-agent-sharing-email-input" /></label>}
       <label className="friends-field">名片名称<input value={name} required maxLength={64} onChange={event => setName(event.target.value)} data-testid="im-agent-sharing-name" /></label>
       <label className="friends-field">名片简介（选填）<textarea value={description} maxLength={300} rows={2} placeholder="朋友可以找它聊些什么？" onChange={event => setDescription(event.target.value)} data-testid="im-agent-sharing-description" /></label>
+      {account.cardShareExpiration && <label className="friends-field">链接有效期
+        <select value={shareDuration} onChange={event => setShareDuration(event.target.value)} data-testid="im-agent-share-duration">
+          <option value="">不限</option><option value="1d">1 天</option><option value="7d">7 天</option><option value="30d">30 天</option>
+        </select>
+      </label>}
       {account.cardProfiles && <fieldset><legend className="sr-only">名片资料</legend>
         <label><input type="checkbox" checked={includeModel} onChange={event => setIncludeModel(event.target.checked)} data-testid="im-agent-sharing-model" />显示当前模型和思考深度</label>
       </fieldset>}
@@ -164,7 +171,11 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     {cards.length > 0 && <section className="im-agent-sharing-links">
       <div className="im-agent-sharing-links-heading"><h3>分享链接</h3>{notice && <p role="status">{notice}</p>}</div>
       {cards.map(card => <div key={card.id} className="friends-card" ref={card.id === createdId ? createdLink : undefined} data-recent={card.id === createdId}>
-        <ShareField label={`${card.name} · ${audiences[card.audience]}`} value={card.url} testId={`im-agent-sharing-link-${card.id}`} onCopied={setNotice} />
+        {card.expired ? <strong>{card.name} · {audiences[card.audience]}</strong>
+          : <ShareField label={`${card.name} · ${audiences[card.audience]}`} value={card.url} testId={`im-agent-sharing-link-${card.id}`} onCopied={setNotice} />}
+        {card.expiresAt && <p className="friends-muted" data-testid="im-agent-share-expiration">
+          {card.expired ? "已到期" : "到期时间"} · {new Date(card.expiresAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
+        </p>}
         {confirmation === card.id ? <div className="friends-actions"><p>撤销后，访客无法继续通过这条链接聊天。</p>
           <button type="button" className="friends-button" disabled={busy} onClick={() => void run(async () => {
             await action("card-revoke", { cardId: card.id });

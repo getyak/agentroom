@@ -107,6 +107,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const state = await ok(mobile('/state'));
   assert.equal(state.sourceId, sourceId);
   assert.equal(state.explicitShareAudience, true);
+  assert.equal(state.shareExpiration, true);
   assert.equal(state.textAttachments, true);
   assert.deepEqual(state.agents.map(agent => agent.id), ['agent_pi']);
   assert.deepEqual(state.threads.map(thread => thread.id), [initial.id]);
@@ -172,16 +173,19 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
 
   const recipientEmail = 'mobile-share-recipient@example.test';
   const recipient = await login(recipientEmail, 'Fixture Recipient');
-  const input = { clientId: randomUUID(), audience: 'email', recipient: recipientEmail };
+  const input = { clientId: randomUUID(), audience: 'email', recipient: recipientEmail, shareDuration: '7d' };
   const restricted = await ok(mobile('/agents/agent_pi/share', input));
+  assert.equal(restricted.expiresAt, clock + 7 * 86_400_000);
+  assert.equal(restricted.expired, false);
   assert.deepEqual(await ok(mobile('/agents/agent_pi/share', input)), restricted);
   const { cards: [restrictedCard] } = await ok(desktop('/friends', { action: 'card-list' }));
   assert.equal(restricted.cardId, restrictedCard.id);
   assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares,
-    [{ id: restricted.cardId, url: restricted.url, audience: 'email' }]);
+    [{ id: restricted.cardId, url: restricted.url, audience: 'email', expiresAt: restricted.expiresAt, expired: false }]);
   assert.equal((await friendsAction('card-open', { token: restrictedCard.token }, phone.sessionToken)).status, 403);
   const recipientChat = await ok(friendsAction('card-open', { token: restrictedCard.token }, recipient.sessionToken));
   assert.equal(recipientChat.access, 'allowed');
+  assert.equal(recipientChat.expiresAt, restricted.expiresAt);
 
   await ok(mobile('/agents/agent_pi/shares/' + restricted.cardId + '/revoke', {}));
   const replay = await mobile('/agents/agent_pi/share', input);

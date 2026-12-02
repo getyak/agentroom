@@ -268,6 +268,16 @@
 "Mute chat" = "静音";
 "Unmute chat" = "取消静音";
 "Muted" = "已静音";
+"This share expired. You can still read the conversation." = "分享已到期，你仍可查看已有对话。";
+"Link expires" = "链接有效期";
+"No deadline" = "不限";
+"1 day" = "1 天";
+"7 days" = "7 天";
+"30 days" = "30 天";
+"After expiration, recipients can still read existing conversations." = "链接到期后，接收者仍可查看已有对话。";
+"Link expired on %@" = "已到期 · %@";
+"Link expires on %@" = "到期时间 · %@";
+"Link expiration is unavailable on the source Mac." = "来源 Mac 暂不支持链接有效期。";
 "No archived chats" = "没有归档会话";
 "Archived conversations will appear here." = "归档后的会话会出现在这里。";
 "More shared chats" = "更多共享会话";

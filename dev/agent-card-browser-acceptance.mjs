@@ -20,11 +20,13 @@ const macUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKi
 let service;
 let workspace;
 let browser;
+let timeOffset = 0;
 
 try {
   service = await openFriendsService({
     dataDir,
     staticDir,
+    clock: () => Date.now() + timeOffset,
     sendCode: async (email, code) => { codes.set(email, code); },
   });
 
@@ -360,11 +362,13 @@ try {
   await creator.getByTestId('im-agent-sharing-public').check();
   await creator.getByTestId('im-agent-sharing-model').check();
   await creator.getByTestId('im-agent-sharing-description').fill('在这里讨论你的周末路线。');
+  await creator.getByTestId('im-agent-share-duration').selectOption('1d');
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-share-form.png') });
   await creator.setViewportSize({ width: 390, height: 700 });
   await creator.getByTestId('im-agent-sharing-create').click();
   const savedLink = creator.getByTestId(/^im-agent-sharing-link-[a-f0-9-]{36}$/);
   await expect(savedLink).toBeInViewport();
+  await expect(creator.getByTestId('im-agent-share-expiration')).toContainText('到期时间');
   const url = await savedLink.inputValue();
   const copy = creator.getByTestId(/^im-agent-sharing-link-[a-f0-9-]{36}-copy$/);
   await creator.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -423,6 +427,30 @@ try {
   }
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
+
+  timeOffset += 86_400_000;
+  await freshGuest.bringToFront();
+  await expect(freshGuest.getByTestId('agent-share-status')).toContainText('分享已到期');
+  await expect(freshGuest.getByTestId('agent-share-message-input')).toHaveCount(0);
+  await freshGuest.reload();
+  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText(realCodex ? approvalMarker : '已通过本机工作区回复。');
+  if (evidence) await freshGuest.screenshot({ path: join(evidence, 'share-expired-history.png') });
+  const newGuest = await newPage();
+  await newGuest.goto(url);
+  await expect(newGuest.getByTestId('agent-share-error')).toContainText('名片已失效');
+  await expect(newGuest.getByTestId('agent-share-start')).toHaveCount(0);
+  const expiredToken = new URLSearchParams(new URL(url).hash.slice(1)).get('card');
+  const handoffReply = await freshGuest.request.post(endpoint, { headers: { Origin: service.origin },
+    data: { action: 'card-handoff', token: expiredToken } });
+  assert.equal(handoffReply.status(), 200);
+  const { handoff: expiredHandoff } = await handoffReply.json();
+  const expiredAppWindow = await newPage({ userAgent: `${macUserAgent} AgentRoomCardWindow/1` });
+  await expiredAppWindow.goto(`${url}&handoff=${expiredHandoff}`);
+  await expect(expiredAppWindow.getByTestId('agent-share-message-agent'))
+    .toContainText(realCodex ? approvalMarker : '已通过本机工作区回复。');
+  await expect(expiredAppWindow.getByTestId('agent-share-status')).toContainText('分享已到期');
+  await expect(expiredAppWindow).toHaveURL(url);
+  console.log('PASS a timed share retains its original authorized history while an expired URL cannot start another conversation');
   assert.deepEqual(pageErrors, []);
   console.log('PASS owner name-side share, all five decision controls, desktop-style approvals and source worker relay');
 } finally {
