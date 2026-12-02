@@ -5,12 +5,12 @@ export type Permit = Awaited<ReturnType<typeof requestPermit>>;
 
 const browserClock = { wall: () => Date.now(), tick: () => performance.now() };
 
-export function permitDeadline(clock = browserClock) {
+export function permitDeadline(clock = browserClock, maximum = maximumPermitMs) {
   // Time spent waiting for the server cannot increase the permit. Take the earliest
   // expiry so a sleep or wall-clock change cannot extend it on its own.
-  const wall = clock.wall() + maximumPermitMs;
-  const tick = clock.tick() + maximumPermitMs;
-  let remaining = maximumPermitMs;
+  const wall = clock.wall() + maximum;
+  const tick = clock.tick() + maximum;
+  let remaining = maximum;
   return () => {
     remaining = Math.max(0, Math.min(remaining, wall - clock.wall(), tick - clock.tick()));
     return remaining;

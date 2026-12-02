@@ -101,7 +101,7 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('Isolated Matrix server exited.');
     const response = await fetch(homeserver + '/_matrix/client/versions', { signal: AbortSignal.timeout(1000) }).catch(() => null);
     return response?.ok;
-  }, 'Isolated Matrix server did not become ready.');
+  }, 'Isolated Matrix server did not become ready.', 60_000);
 }
 
 async function stopHomeserver(child) {
