@@ -34,6 +34,17 @@ describe("personal IPC capabilities", () => {
     }
   });
 
+  it("permits only the fixed, bounded Friends image operation", () => {
+    const path = "/api/friends/direct-image";
+    const body = { action: "read-direct-image", actorCode: "AR-ABCD-1234-EF00", code: "AR-EF00-1234-ABCD", messageId: "a" };
+    expect(readPersonalRequest({ path, method: "POST", body })).toEqual({ path, method: "POST", body });
+    for (const other of [path + "?friend=other", path + "/download", "https://other.example" + path]) {
+      expect(() => readPersonalRequest({ path: other, method: "POST", body })).toThrow();
+    }
+    expect(() => readPersonalRequest({ path, method: "GET" })).toThrow();
+    expect(() => readPersonalRequest({ path, method: "POST", body: { ...body, base64: "A".repeat(735_000) } })).toThrow(/too large/);
+  });
+
   it("permits scoped MCP settings and Nango sessions without arbitrary proxy or secret routes", () => {
     expect(readPersonalRequest({ path: "/api/mcp/access", method: "GET" }).path).toBe("/api/mcp/access");
     expect(readPersonalRequest({ path: "/api/integrations/nango/recovery", method: "GET" }).path).toBe("/api/integrations/nango/recovery");

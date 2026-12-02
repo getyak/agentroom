@@ -125,7 +125,7 @@ Web 请求页从账号快照读取好友申请和群聊邀请。支持账号绑�
 
 `POST /api/friends/direct-image` 接受同源的浏览器 Cookie 或已验证的原生 Bearer 登录。`send-direct-image` 提供当前账号的 `actorCode`、好友码 `code`、稳定的 `clientId` 和标准 Base64 JPEG `base64`，可附上 `caption` 与当前私聊中的 `replyTo`。每次只接收一张图，源文件最多 512 KiB、400 万像素。服务重新编码为最长边 1600 像素的 JPEG，移除原有元数据。存储默认每个发送账号最多 64 MiB，全服务最多 1 GiB。
 
-成功返回带 `image: {contentType, width, height, bytes}` 的普通消息。时间线只返回描述，旧客户端可显示「[图片]」和说明。`read-direct-image` 提供 `actorCode`、`code` 和确切 `messageId`，返回不允许缓存的 `{image, base64}`。每次读取重新核对双方账号、当前好友关系和原消息。图片、消息、修订和私信推送一起提交，推送沿用通用提醒。相同请求重试返回原消息 ID。
+成功返回带 `image: {contentType, width, height, bytes}` 的普通消息。可发送图片的双方在 `messages` 响应中收到 `directImageEligible: true`。时间线只返回描述，旧客户端可显示「[图片]」和说明。`read-direct-image` 提供 `actorCode`、`code` 和确切 `messageId`，返回不允许缓存的 `{image, base64}`。每次读取重新核对双方账号、当前好友关系和原消息。图片、消息、修订和私信推送一起提交，推送沿用通用提醒。相同请求重试返回原消息 ID。
 
 ### 私有已读位置
 

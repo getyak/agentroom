@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
+import { FriendsClient } from './friends-client.mjs';
+import { PersonalStore } from './store.mjs';
 
 const friendsPath = '/api/friends';
 const imagePath = '/api/friends/direct-image';
@@ -336,4 +338,38 @@ test('account and service quota rejection leaves the timeline, revisions and pus
   const retried = sent(await f.call(imagePath, sender.auth, next));
   assert.notEqual(retried.id, original.id);
   assert.equal(f.pushCount(), pushCount + 1);
+});
+
+test('the desktop proxy pins the exact local credential before sending and after receiving image bytes', async t => {
+  const f = await fixture(t, { writes: true });
+  const sender = await f.login('sender');
+  const receiver = await f.login('receiver');
+  const another = await f.login('another');
+  await befriend(sender, receiver);
+  const workspace = await mkdtemp(join(tmpdir(), 'agentroom-direct-image-desktop-'));
+  const store = new PersonalStore(workspace);
+  t.after(async () => { store.close(); await rm(workspace, { recursive: true, force: true }); });
+  const upstreamReady = Promise.withResolvers(), release = Promise.withResolvers();
+  let delayed = false;
+  const proxy = new FriendsClient(store, { origin: f.origin, fetch: async (url, request) => {
+    const result = await fetch(url, request);
+    assert.equal(new URL(url).pathname, imagePath);
+    if (delayed) { upstreamReady.resolve(); await release.promise; }
+    return result;
+  } });
+  proxy.setSession(sender.auth.Authorization.slice(7), sender.code);
+  const { message } = await proxy.directImage(sendImage(sender, receiver));
+  const read = readImage(sender, receiver, message.id);
+  const first = await proxy.directImage(read);
+  assert.ok(first.base64);
+  assert.deepEqual(first.image, message.image);
+
+  delayed = true;
+  const late = proxy.directImage(read);
+  const rejected = assert.rejects(late, { status: 409 });
+  await upstreamReady.promise;
+  proxy.setSession(another.auth.Authorization.slice(7), another.code);
+  release.resolve();
+  await rejected;
+  await assert.rejects(proxy.directImage(read), { status: 409 });
 });

@@ -1,4 +1,5 @@
 import { matrixMediaLimit } from "../../../personal/src/matrix-contract";
+import { friendImageBodyLimit } from "../../../personal/src/friend-image-contract";
 import type { PersonalDesktopBridge, DesktopCommand } from "@agentstudio/personal/desktop-contract";
 import type { NativeIntegrationRequest } from "@agentstudio/personal/desktop-contract";
 export type { PersonalDesktopBridge as AgentStudioPersonal, DesktopMethod } from "@agentstudio/personal/desktop-contract";
@@ -74,7 +75,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
   POST: [
     chatAttachmentUpload,
     /^\/api\/friends$/,
-    /^\/api\/friends\/(watch|group-codex)$/,
+    /^\/api\/friends\/(watch|group-codex|direct-image)$/,
     /^\/api\/assistants\/(refresh|install)$/,
     new RegExp(`^/api/mcp/access/${opaqueId}$`),
     new RegExp(`^/api/mcp/access/${opaqueId}/agent/${opaqueId}$`),
@@ -146,7 +147,9 @@ export function readPersonalRequest(value: unknown): PersonalRequest {
   if (!routes[method].some((route) => route.test(input.path as string))) throw new Error("Personal route is not allowed");
   if (method === "POST") {
     if (!input.body || typeof input.body !== "object" || Array.isArray(input.body)) throw new Error("A JSON object is required");
-    if (new TextEncoder().encode(JSON.stringify(input.body)).byteLength > (chatAttachmentUpload.test(input.path) ? Math.ceil(matrixMediaLimit / 3) * 4 + 4096 : 2_000_000)) throw new Error("Personal request is too large");
+    const maxBytes = chatAttachmentUpload.test(input.path) ? Math.ceil(matrixMediaLimit / 3) * 4 + 4096
+      : input.path === "/api/friends/direct-image" ? friendImageBodyLimit : 2_000_000;
+    if (new TextEncoder().encode(JSON.stringify(input.body)).byteLength > maxBytes) throw new Error("Personal request is too large");
   } else if (input.body !== undefined) throw new Error("This personal method does not accept a body");
   return { path: input.path, method, ...(input.body === undefined ? {} : { body: input.body }) };
 }

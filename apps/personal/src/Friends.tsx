@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { ArrowLeft, Check, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
+import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
@@ -24,6 +24,8 @@ import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
 import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
 import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
+import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
+import type { FriendImageDescriptor } from "./friend-image-contract";
 import "./friends.css";
 
 type Relationship = {
@@ -56,6 +58,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   readPositions?: boolean;
+  directImageWrites?: boolean;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
@@ -64,7 +67,7 @@ export type FriendsState = {
   contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
-type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string };
+type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string; image?: FriendImageDescriptor };
 type Candidate = { person: Person; socialProfile?: SocialProfile; relationship?: Relationship | null; self?: boolean; token?: string; managedMatrixId?: string; foundByEmail?: boolean };
 type Decision = "accept" | "decline" | "withdraw" | "remove";
 
@@ -133,20 +136,33 @@ function registrationKey(browser: boolean) {
 }
 
 type FriendChatDraft = { text: string; canSend: () => boolean };
+type FriendChatMedia = {
+  relationshipVersion: number; canWrite: boolean; isCurrent: () => boolean;
+  verifyAccess: (signal: AbortSignal) => Promise<boolean>;
+};
 
-function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff }: {
+function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff, media }: {
   profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
   accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  media?: FriendChatMedia;
 }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState(handoff?.text ?? "");
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
+  const [image, setImage] = useState<string>();
+  const [imageEligible, setImageEligible] = useState(false);
+  const [imageError, setImageError] = useState("");
+  const [preparingImage, setPreparingImage] = useState(false);
   const actorCode = social || handoff || messageReplies ? profile.code : undefined;
-  const tooLong = draft.trim().length > 4000;
+  const tooLong = draft.trim().length > (image ? 3990 : 4000);
   const replyUnavailable = Boolean(replyTarget && !messageReplies);
+  const canSendImage = Boolean(media?.canWrite && imageEligible);
+  const imageUnavailable = Boolean(image && !canSendImage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const pending = useRef<{ clientId: string; text: string; replyTo?: string } | null>(null);
+  const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string } | null>(null);
+  const active = useRef(true);
+  const upload = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
@@ -154,15 +170,28 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const last = messages.at(-1);
   useFriendReadPosition(readPositions ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
+  useEffect(() => {
+    active.current = true;
+    return () => { active.current = false; upload.current?.abort(); };
+  }, []);
+
+  useEffect(() => {
+    upload.current?.abort();
+    if (pending.current?.image) pending.current = null;
+    setImage(undefined);
+    setImageError("");
+  }, [media?.relationshipVersion]);
+
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = await act<{ messages: FriendMessage[] }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
-      if (version === generation.current) { setMessages(result.messages); setError(""); }
+      const result = await act<{ messages: FriendMessage[]; directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
+      if (version === generation.current) { setMessages(result.messages); setImageEligible(result.directImageEligible === true); setError(""); }
     } catch (error) {
       if (version === generation.current) {
         if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
           setMessages([]);
+          setImageEligible(false);
           setReplyTarget(null);
           pending.current = null;
         }
@@ -181,35 +210,69 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight;
   }, [last?.id]);
 
+  const selectImage = async (file: File) => {
+    if (preparingImage || busy || !canSendImage || !media?.isCurrent()) return;
+    setPreparingImage(true);
+    setImageError("");
+    try {
+      const base64 = await prepareFriendImage(file);
+      if (active.current && media.isCurrent()) setImage(base64);
+    } catch (error) {
+      if (active.current && media.isCurrent()) setImageError(errorText(error));
+    } finally { if (active.current) setPreparingImage(false); }
+  };
+
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if (!text || tooLong || busy || replyUnavailable) return;
+    if ((!text && !image) || tooLong || busy || preparingImage || replyUnavailable || imageUnavailable) return;
     if (handoff && !handoff.canSend()) {
       setError("好友关系或账号已变化，请重新选择。");
       return;
     }
+    if (image && !media?.isCurrent()) return;
     const replyTo = messageReplies ? replyTarget?.id : undefined;
-    if (pending.current?.text !== text || pending.current.replyTo !== replyTo) {
-      pending.current = { text, clientId: key(), ...(replyTo && { replyTo }) };
+    if (pending.current?.text !== text || pending.current.replyTo !== replyTo || pending.current.image !== image) {
+      pending.current = { text, clientId: key(), replyTo, image };
     }
+    const clientId = pending.current.clientId;
     setBusy(true);
     setError("");
+    setImageError("");
     try {
-      const { message } = await act<{ message: FriendMessage }>("send", {
-        code: friend.code, ...pending.current, ...(actorCode && { actorCode }),
-        ...(handoff && { expectedProfileCode: profile.code }),
-      });
+      const target = { code: friend.code, clientId, ...(replyTo && { replyTo }) };
+      let result;
+      if (image) {
+        const controller = new AbortController();
+        upload.current = controller;
+        result = await api<{ message: FriendMessage }>("/friends/direct-image", {
+          ...target, action: "send-direct-image", actorCode: profile.code, caption: text, base64: image,
+        }, "POST", controller.signal);
+        if (controller.signal.aborted || !media?.isCurrent()) return;
+      } else {
+        result = await act<{ message: FriendMessage }>("send", {
+          ...target, text, ...(actorCode && { actorCode }), ...(handoff && { expectedProfileCode: profile.code }),
+        });
+      }
+      if (!active.current) return;
+      const { message } = result;
       generation.current++;
       follow.current = true;
       if (list.current) list.current.scrollTop = list.current.scrollHeight;
       setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
       setDraft(current => current.trim() === text ? "" : current);
       setReplyTarget(current => current?.id === replyTo ? null : current);
+      if (image) setImage(undefined);
       pending.current = null;
       void refresh();
-    } catch (error) { setError(errorText(error)); }
-    finally { setBusy(false); }
+    } catch (error) {
+      if (image) {
+        if (!upload.current?.signal.aborted && media?.isCurrent()) setImageError(errorText(error));
+      } else setError(errorText(error));
+    } finally {
+      upload.current = null;
+      if (active.current) setBusy(false);
+    }
   };
 
   return <section className="friends-chat" data-testid="friends-chat">
@@ -223,7 +286,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
         key={message.id} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
         {message.replyTo && <FriendReplyQuote target={messages.find(item => item.id === message.replyTo)}
           onJump={id => jumpToFriendMessage(list.current, id)} />}
-        <span data-friend-message-body><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
+        <span data-friend-message-body>{message.image ? message.text : <GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} />}</span>
+        {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
+          code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
+        <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
         <div className="friends-message-tools">
           {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
             setReplyTarget(message);
@@ -238,16 +304,33 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       </div>) : <p className="friends-muted">还没有消息。</p>}
     </div>
     {error && <p role="alert" className="friends-error">{error}</p>}
-    {tooLong && <p role="status" className="friends-muted">好友消息最多 4000 字，请删减草稿后发送。</p>}
+    {imageError && <p role="alert" className="friends-error">{imageError}</p>}
+    {tooLong && <p role="status" className="friends-muted">{image ? "图片说明最多 3990 字。" : "好友消息最多 4000 字，请删减草稿后发送。"}</p>}
     {replyTarget && <FriendReplyPreview target={replyTarget} disabled={busy} onCancel={() => {
       setReplyTarget(null);
       composerInput.current?.focus();
     }} />}
     {replyUnavailable && <p role="status" className="friends-muted">当前服务无法发送引用。可等服务恢复，或取消引用后发送。</p>}
+    {image && media && <FriendImageDraft base64={image} disabled={busy || preparingImage} onRemove={() => {
+      setImage(undefined);
+      setImageError("");
+      composerInput.current?.focus();
+    }} />}
+    {preparingImage && <p role="status" className="friends-muted">正在准备图片…</p>}
+    {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
     <form className="friends-row" onSubmit={send}>
       <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
+      {canSendImage && <label className="friends-button friends-image-picker">
+        <ImagePlus size={16} aria-hidden="true" /><span>选图</span>
+        <input type="file" aria-label="选择好友图片" accept="image/jpeg,image/png" data-testid="friends-image-input" disabled={busy || preparingImage}
+          onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void selectImage(file);
+          }} />
+      </label>}
       <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-      <button type="submit" className="friends-button primary" disabled={busy || tooLong || replyUnavailable || !draft.trim()} data-testid="friends-send"><Send size={16} />发送</button>
+      <button type="submit" className="friends-button primary" disabled={busy || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} data-testid="friends-send"><Send size={16} />发送</button>
     </form>
   </section>;
 }
@@ -649,6 +732,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const selectedFriend = selected && (accepted.some(item => item.person.code === selected.code) ||
     socialContacts.some(item => item.person.code === selected.code && item.canMessage)) ? selected : null;
   useEffect(() => { if (selected && !selectedFriend) setSelected(null); }, [selected, selectedFriend]);
+  const imageRelationship = accepted.find(item => item.person.code === selectedFriend?.code);
+  const mayOpenImage = (snapshot: FriendsState | null) => Boolean(imageRelationship && snapshot?.auth?.signedIn &&
+    accountKey(snapshot) === accountKey(state) && snapshot.relationships.some(item => item.person.code === imageRelationship.person.code &&
+      item.state === "accepted" && item.version === imageRelationship.version));
   const profileFriend = viewedProfile && (socialEnabled || accepted.some(item => item.person.code === viewedProfile.code)) ? viewedProfile : null;
   const origin = state?.origin || location.origin;
   const receivedInvitations = (owner?: Person) => {
@@ -802,9 +889,15 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
           ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
         receivedInvitations={receivedInvitations(profileFriend)}
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
-      : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
+      : selectedFriend ? <FriendChat key={JSON.stringify([accountKey(state), selectedFriend.code])} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
         messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
+        media={state.auth?.signedIn && imageRelationship ? {
+          relationshipVersion: imageRelationship.version,
+          canWrite: state.directImageWrites === true,
+          isCurrent: () => mayOpenImage(getSnapshot().state),
+          verifyAccess: async signal => mayOpenImage(await api<FriendsState>("/friends", undefined, "GET", signal)),
+        } : undefined}
         onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
       {!matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
