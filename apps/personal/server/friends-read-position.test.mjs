@@ -59,7 +59,7 @@ async function befriend(first, second) {
 
 test('DM read positions are private to one account and older retries leave its shared revision alone', async t => {
   const login = await fixture(t);
-  const phone = await login('reader'), web = await login('reader', true), peer = await login('peer');
+  const phone = await login('reader'), web = await login('reader', true), secondPhone = await login('reader'), peer = await login('peer');
   const accepted = await befriend(phone, peer);
   const { message: earlier } = await peer.act('send', { code: phone.code, text: 'First', clientId: randomUUID() });
   const { message: later } = await peer.act('send', { code: phone.code, text: 'Second', clientId: randomUUID() });
@@ -73,6 +73,12 @@ test('DM read positions are private to one account and older retries leave its s
   assert.deepEqual(await watched, { revision: before + 1 });
   assert.deepEqual(await web.read({ code: peer.code, messageId: earlier.id }), { messageId: later.id });
   assert.deepEqual(await phone.read({ code: peer.code }), { messageId: later.id });
+  const fromPhone = (await phone.act('mobile-inbox')).entries.find(entry => entry.code === peer.code);
+  const fromSecondPhone = (await secondPhone.act('mobile-inbox')).entries.find(entry => entry.code === peer.code);
+  const fromPeer = (await peer.act('mobile-inbox')).entries.find(entry => entry.code === phone.code);
+  assert.equal(fromPhone.readMessageId, later.id);
+  assert.equal(fromSecondPhone.readMessageId, later.id);
+  assert.equal(fromPeer.readMessageId, undefined);
   assert.equal(await phone.revision(), before + 1);
   assert.deepEqual(await peer.read({ code: phone.code }), { messageId: null });
   assert.equal(await peer.revision(), peerBefore);

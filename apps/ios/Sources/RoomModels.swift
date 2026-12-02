@@ -210,6 +210,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let managedMatrix: Bool?
     let messageReplies: Bool?
+    let readPositions: Bool?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 }
@@ -254,6 +255,7 @@ struct FriendInbox: Decodable, Sendable {
         let from: String
         let text: String
         let createdAt: Date?
+        let readMessageId: String?
     }
     let entries: [Entry]
 }

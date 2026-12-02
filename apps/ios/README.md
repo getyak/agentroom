@@ -21,6 +21,8 @@ On iPhone, Apple and Google open the system authentication session. Using the sa
 
 While the app is active, Friends changes wake an account-scoped request and refresh the account, chat previews and the open Friends conversation. Older servers and interrupted connections use periodic refresh. A paired workspace refreshes independently over its own connection.
 
+For Friends direct messages, the current account’s read position advances when the bottom of the conversation is visible in the active app. The inbox uses the account’s synced read position when the service supports it. Older services use the iPhone’s local read state.
+
 With a Friends server that supports replies, press and hold a direct or group message and choose Reply. The composer shows the quote before sending. Tap a loaded quote to return to its message.
 
 Private workspaces are intended for an authorized Tailnet or equivalent private HTTPS network. Debug builds can use loopback HTTP for isolated simulator tests. AgentRoom credentials and the mobile device token are saved in Keychain. The source receives an origin-specific short-lived proof alongside its own paired-device token.

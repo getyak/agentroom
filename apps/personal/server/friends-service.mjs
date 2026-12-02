@@ -648,13 +648,18 @@ class FriendDirectory {
         JOIN friend_follows reverse ON reverse.follower=following.followed AND reverse.followed=following.follower
           WHERE following.follower=?
       )
-      SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at
+      SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at,
+        seen.id AS read_message_id
       FROM contacts JOIN messages message ON message.seq = (
         SELECT max(seq) FROM messages WHERE low=min(?, contacts.peer) AND high=max(?, contacts.peer)
       )
+      LEFT JOIN friend_read_positions position ON position.reader=? AND position.scope='direct'
+        AND position.conversation=contacts.peer
+      LEFT JOIN messages seen ON seen.id=position.message_id AND seen.low=message.low AND seen.high=message.high
       ORDER BY message.seq DESC
-    `).all(code, code, code, code, code, code);
-    return { entries: rows.map(row => ({ code: row.peer, ...this.message(row) })) };
+    `).all(code, code, code, code, code, code, code);
+    return { entries: rows.map(row => ({ code: row.peer, ...this.message(row),
+      ...(row.read_message_id && { readMessageId: row.read_message_id }) })) };
   }
 
   messages(code, peer, verified) {

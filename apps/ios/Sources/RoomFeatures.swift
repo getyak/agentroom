@@ -4,12 +4,14 @@ import UIKit
 struct RoomChatView: View {
     let store: RoomStore
     let chat: RoomChat
+    let allowReadObservation: Bool
     @Binding var draft: String
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sending = false
     @State private var nearBottom = true
+    @State private var visibleTailID: String?
     @State private var attemptedLoad = false
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
@@ -19,6 +21,19 @@ struct RoomChatView: View {
     private struct TimelineLoad: Equatable {
         let phase: ScenePhase
         let friendsGeneration: Int?
+    }
+
+    private struct VisibleRead: Equatable {
+        let messageId: String
+        let generation: Int
+        let synchronizes: Bool
+    }
+
+    private var visibleRead: VisibleRead? {
+        guard allowReadObservation, scenePhase == .active, chat.kind == .friend,
+              let last = messages.last, visibleTailID == last.id else { return nil }
+        return VisibleRead(messageId: last.id, generation: store.friendsTimelineGeneration,
+                           synchronizes: store.supportsPrivateReadPositions)
     }
 
     private var groupDetail: FriendGroupDetail? { store.groupDetails[chat.id] }
@@ -32,6 +47,7 @@ struct RoomChatView: View {
     }
 
     var body: some View {
+        let tailID = messages.last?.id
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -53,9 +69,16 @@ struct RoomChatView: View {
                         .buttonStyle(.plain)
                         .accessibilityIdentifier("room-chat-approval-\(approval.id)")
                     }
-                    Color.clear.frame(height: 1)
+                    ZStack {
+                        Color.clear.frame(height: 1)
+                            .onScrollVisibilityChange(threshold: 0.5) { visible in
+                                guard messages.last?.id == tailID else { return }
+                                nearBottom = visible
+                                visibleTailID = visible ? tailID : nil
+                            }
+                            .id(tailID)
+                    }
                         .id("timeline-bottom")
-                        .onScrollVisibilityChange(threshold: 0.5) { nearBottom = $0 }
                         .accessibilityHidden(true)
                 }
                 .padding(.horizontal, 17)
@@ -87,6 +110,10 @@ struct RoomChatView: View {
             if let groupDetail { RoomGroupRoster(detail: groupDetail) }
         }
         .refreshable { await store.loadMessages(chat: chat) }
+        .task(id: visibleRead) {
+            guard let visibleRead else { return }
+            await store.observeFriendRead(chat, messageId: visibleRead.messageId)
+        }
         .onChange(of: store.messages[chat.id] == nil) { _, unavailable in
             if unavailable { replyTarget = nil }
         }
