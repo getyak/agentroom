@@ -482,6 +482,76 @@ test('owned Web approval previews require exact publisher, session, epoch and fr
   assert.equal((await publish([agent])).status, 403);
 });
 
+test('owned Web room approvals require a private reviewed action and a bounded publisher authorization', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('web-room-owner');
+  addTime(61_000);
+  const otherMac = await login('web-room-owner');
+  addTime(61_000);
+  const web = await login('web-room-owner', true);
+  addTime(61_000);
+  const otherBrowser = await login('web-room-owner', true);
+  const outsider = await login('web-room-outsider', true);
+  const scope = { actorCode: mac.code, sourceId };
+  const native = (operation, fields, device = mac) => call('owned-workspace-' + operation, device.token, { ...scope, ...fields });
+  const browser = (operation, fields, device = web) => call('owned-workspace-' + operation, null, { ...scope, ...fields }, device);
+  const agent = id => ({ id, name: id, description: '', status: 'ready' });
+  assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Mac',
+    agents: [agent('agent_pi'), agent('agent_codex')] })).status, 200);
+  const source = { epoch: 1, claim: randomToken() };
+  const heartbeat = { ...source, approvalPreview: true, approvalDecisions: true };
+  const detail = { operation: 'approval-detail', agentId: 'agent_pi', threadId: 'thread_owned', decisionId: 'dec_owned', clientId: randomUUID() };
+  const review = { id: detail.decisionId, agentId: detail.agentId, threadId: detail.threadId, version: 1, kind: 'create-local-group',
+    title: '本机协作', members: [{ id: 'agent_codex', name: 'Codex' }, { id: 'agent_pi', name: 'Pi' }, { id: 'self', name: '本人' }] };
+  assert.equal((await native('claim', { ...source, approvalPreview: true })).status, 200);
+  assert.equal((await browser('submit', detail)).status, 404);
+  assert.equal((await native('claim', heartbeat, otherMac)).status, 404);
+  assert.equal((await native('claim', heartbeat)).status, 200);
+  assert.equal((await browser('submit', detail, outsider)).status, 409);
+  assert.equal((await browser('submit', { ...detail, actorCode: outsider.code }, outsider)).status, 404);
+  const { requestId: reviewRequestId } = await browser('submit', detail);
+  assert.ok(reviewRequestId);
+  assert.deepEqual((await native('claim', heartbeat)).request, { id: reviewRequestId, ...detail });
+  const detailResult = { approvalDetail: { ...review, preview: '/private/path' }, reviewTag: 'a'.repeat(64) };
+  assert.equal((await native('finish', { ...source, requestId: reviewRequestId, result: { ...detailResult,
+    approvalDetail: { ...review, members: [...review.members, { id: 'friend', name: 'Friend' }] } } })).status, 400);
+  assert.equal((await native('finish', { ...source, requestId: reviewRequestId, result: detailResult })).status, 200);
+  assert.deepEqual(await browser('result', { requestId: reviewRequestId }), { status: 200, state: 'complete', approvalDetail: review });
+  assert.equal((await browser('result', { requestId: reviewRequestId }, otherBrowser)).status, 404);
+  const answer = { operation: 'approval-answer', reviewRequestId, version: 1, choice: 'approve', clientId: randomUUID() };
+  assert.equal((await browser('submit', answer, otherBrowser)).status, 404);
+  assert.equal((await browser('submit', { ...answer, grantDuration: 'conversation_exact' })).status, 400);
+  assert.equal((await browser('submit', { ...answer, version: 2 })).status, 409);
+  const { requestId } = await browser('submit', answer);
+  assert.ok(requestId);
+  assert.equal((await browser('submit', answer)).requestId, requestId);
+  assert.equal((await browser('submit', { ...answer, choice: 'reject' })).status, 409);
+  assert.equal((await native('claim', heartbeat)).request.id, requestId);
+  const gate = () => native('authorize-answer', { ...source, requestId });
+  const receipt = { approvalReceipt: { state: 'recorded', choice: 'approve', version: 2, decidedAt: '2026-01-04T00:00:00.000Z' } };
+  assert.equal((await native('finish', { ...source, requestId, result: receipt })).status, 400);
+  const initial = await gate();
+  assert.equal(initial.status, 200);
+  assert.ok(initial.validForMs > 0 && initial.validForMs <= 5000);
+  addTime(500);
+  assert.equal((await gate()).validForMs, initial.validForMs - 500);
+  assert.equal((await native('authorize-answer', { ...source, claim: randomToken(), requestId })).status, 404);
+  addTime(initial.validForMs);
+  assert.equal((await gate()).status, 404);
+  assert.equal((await native('finish', { ...source, requestId, result: receipt })).status, 200);
+  assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', ...receipt });
+  const timedOut = await browser('submit', { ...answer, clientId: randomUUID() });
+  addTime(15_001);
+  assert.equal((await native('claim', heartbeat)).request.id, timedOut.requestId);
+  assert.equal((await native('authorize-answer', { ...source, requestId: timedOut.requestId })).status, 404);
+  const unavailable = { approvalReceipt: { state: 'unavailable' } };
+  assert.equal((await native('finish', { ...source, requestId: timedOut.requestId, result: unavailable })).status, 200);
+  const pending = await browser('submit', { ...answer, clientId: randomUUID() });
+  assert.equal((await native('claim', heartbeat)).request.id, pending.requestId);
+  assert.equal((await call('auth-logout', null, { actorCode: mac.code }, web)).status, 200);
+  assert.equal((await native('authorize-answer', { ...source, requestId: pending.requestId })).status, 404);
+});
+
 test('stalled approval previews across 20 sources preserve interactive workspace capacity', async t => {
   const { call, login, addTime } = await fixture(t);
   const mac = await login('workspace-budget');

@@ -10,6 +10,8 @@ import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
 import { createPersonalServer } from './index.mjs';
 import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
+import { ChatTools } from './chat-tools.mjs';
+import { Messenger } from './messenger.mjs';
 import { digest } from './store.mjs';
 
 const token = () => randomBytes(32).toString('base64url');
@@ -292,6 +294,8 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const email = 'web-workspace-owner@example.test';
   let clock = Date.now();
   let missWithdrawal = false;
+  let missApprovalAuthorization = false;
+  const approvalAuthorizations = [];
   let friends, app;
   t.after(async () => {
     try { await app?.close(); } finally {
@@ -312,23 +316,34 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const options = {
     dataDir: join(directory, 'mac'), port: 0, friendsOrigin: friends.origin,
     friendsFetch: async (url, options) => {
-      if (missWithdrawal && options?.body && JSON.parse(options.body).action === 'owned-workspace-withdraw') {
+      const command = options?.body && JSON.parse(options.body);
+      if (missWithdrawal && command?.action === 'owned-workspace-withdraw') {
         throw new Error('The source stopped before acknowledging withdrawal');
       }
-      return fetch(url, options);
+      const response = await fetch(url, options);
+      if (command?.action === 'owned-workspace-authorize-answer') {
+        approvalAuthorizations.push({ requestId: command.requestId, claim: command.claim, status: response.status });
+        if (missApprovalAuthorization && response.ok) {
+          missApprovalAuthorization = false;
+          await response.arrayBuffer();
+          throw new Error('The authorization reply was lost after commit');
+        }
+      }
+      return response;
     },
-    discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
-      execution: { supported: true } }] }),
+    discoverLocalAgents: async () => ({ agents: ['pi', 'codex'].map(id => ({ id, name: id === 'pi' ? 'Pi' : 'Codex', installed: true,
+      auth: { status: 'configured' }, execution: { supported: true } })) }),
     executeLocalAgent: async () => ({ markdown: 'Reply in the original workspace' }),
     mobileCompanion: { port: 0, publicOrigin: 'https://web-workspace.example.test', ownerCode: source.profile.code,
-      pairingCodeHash: digest(token()), sourceName: 'Mac workspace', agentIds: ['agent_pi'], allowWebChats: true, allowWebApprovalPreview: true },
+      pairingCodeHash: digest(token()), sourceName: 'Mac workspace', agentIds: ['agent_pi', 'agent_codex'], allowApprovals: true,
+      allowWebChats: true, allowWebApprovalPreview: true, allowWebApprovalDecisions: true },
   };
   app = await createPersonalServer(options);
   const local = await app.listen();
   const desktop = (path, body) => request('http://127.0.0.1:' + local.port + '/api' + path, body);
   const macStart = await ok(desktop('/friends', { action: 'auth-start', email }));
   await ok(desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(email) }));
-  await ok(desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() }));
+  await ok(desktop('/contacts/local', { agentIds: ['pi', 'codex'], clientId: randomUUID() }));
   const original = await ok(desktop('/chats', { kind: 'direct', memberIds: ['agent_pi'], clientId: randomUUID() }));
   await ok(desktop('/threads/' + original.id + '/messages', { clientId: randomUUID(), text: 'Message from the Mac' }));
 
@@ -344,12 +359,13 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const sourceId = observed.body.sources[0].id;
   const scope = { actorCode, sourceId };
   const execute = async operation => {
-    const admitted = await eventually(() => action('owned-workspace-submit', { ...scope, agentId: 'agent_pi', ...operation }, settings),
+    const agent = operation.operation === 'approval-answer' ? {} : { agentId: 'agent_pi' };
+    const admitted = await eventually(() => action('owned-workspace-submit', { ...scope, ...agent, ...operation }, settings),
       reply => reply.status === 200);
     const { requestId } = admitted.body;
     const result = await eventually(() => action('owned-workspace-result', { ...scope, requestId }, settings),
       reply => reply.body.state === 'complete');
-    return result.body;
+    return { ...result.body, requestId };
   };
   const viewed = await execute({ operation: 'open', clientId: randomUUID() });
   assert.equal(viewed.thread.id, original.id);
@@ -382,6 +398,40 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   assert.equal('trackedRuns' in history.thread, false);
   assert.deepEqual(history.thread.messages.map(message => message.text), current.body.messages
     .filter(message => ['user', 'assistant'].includes(message.role)).map(message => message.text));
+  const tools = new ChatTools(app.store, new Messenger(app.store));
+  const runId = 'run_web_local_room';
+  app.store.updateThread(original.id, thread => {
+    thread.runs.push({ id: runId, mode: 'codex', localAgentId: 'pi', contactId: 'agent_pi', status: 'running',
+      messageId: thread.messages.find(message => message.role === 'user').id, participantMemberships: structuredClone(thread.members) });
+  });
+  const room = title => tools.call({ threadId: original.id, runId }, 'create_room', { name: title, memberIds: ['agent_codex'] }, randomUUID());
+  const accepted = room('本机协作');
+  const nativeWinner = room('本机先处理');
+  app.store.updateThread(original.id, thread => { thread.runs.find(run => run.id === runId).status = 'completed'; });
+  await tools.close();
+  const catalog = await ok(action('owned-agent-sources', { actorCode }, settings));
+  assert.deepEqual(catalog.sources[0].webApprovalDecisions, { online: true });
+  const readRoomReview = decisionId => execute({ operation: 'approval-detail', threadId: original.id, decisionId, clientId: randomUUID() });
+  const firstReview = await readRoomReview(accepted.decisionId);
+  assert.deepEqual(firstReview.approvalDetail.members.map(member => member.id), ['agent_codex', 'agent_pi', 'self']);
+  assert.equal(firstReview.approvalDetail.title, '本机协作');
+  assert.doesNotMatch(JSON.stringify(firstReview), /source credentials|\/private|reviewTag/);
+  missApprovalAuthorization = true;
+  const selected = { operation: 'approval-answer', reviewRequestId: firstReview.requestId, version: 1, choice: 'approve', clientId: randomUUID() };
+  const acceptedReceipt = await execute(selected);
+  assert.equal(acceptedReceipt.approvalReceipt.state, 'recorded');
+  assert.equal(acceptedReceipt.approvalReceipt.choice, 'approve');
+  assert.equal(approvalAuthorizations.length, 2);
+  assert.deepEqual(approvalAuthorizations[0], approvalAuthorizations[1]);
+  assert.deepEqual(await execute(selected), acceptedReceipt);
+  const secondReview = await readRoomReview(nativeWinner.decisionId);
+  await ok(desktop('/decisions/' + nativeWinner.decisionId, { version: 1, choice: 'reject', clientId: randomUUID() }));
+  assert.deepEqual((await execute({ ...selected, reviewRequestId: secondReview.requestId, clientId: randomUUID() })).approvalReceipt, { state: 'changed' });
+  const actualRooms = app.store.list('thread').filter(thread => thread.kind === 'group');
+  assert.equal(actualRooms.length, 1);
+  assert.deepEqual(actualRooms[0].messages, []);
+  assert.deepEqual(actualRooms[0].runs, []);
+  const afterApprovals = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
   missWithdrawal = true;
   await app.close();
   missWithdrawal = false;
@@ -391,7 +441,8 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const leftOver = await action('owned-workspace-submit', stopped, settings);
   assert.equal(leftOver.status, 200);
   app = await createPersonalServer({ ...options, mobileCompanion: {
-    ...options.mobileCompanion, allowWebChats: false, allowWebApprovalPreview: false, publicOrigin: 'https://moved-source.example.test',
+    ...options.mobileCompanion, allowWebChats: false, allowWebApprovalPreview: false, allowWebApprovalDecisions: false,
+    publicOrigin: 'https://moved-source.example.test',
   } });
   await app.listen();
   await eventually(() => action('owned-workspace-result', { ...scope, requestId: leftOver.body.requestId }, settings),
@@ -402,7 +453,7 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   app = await createPersonalServer(options);
   await app.listen();
   const resumed = await execute({ operation: 'open', clientId: randomUUID() });
-  assert.deepEqual(resumed.thread, history.thread);
+  assert.deepEqual(resumed.thread, afterApprovals.thread);
   const threadWithHistory = app.store.get('thread', original.id);
   app.store.put('thread', { ...threadWithHistory, messages: [
     ...Array.from({ length: 101 }, (_, index) => ({

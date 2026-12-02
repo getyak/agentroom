@@ -10,6 +10,7 @@ import { ChatTools, CHAT_TOOLS } from './chat-tools.mjs';
 import { threadContext } from './runtime.mjs';
 import { Decisions } from './decisions.mjs';
 import { CreationService } from './creation-service.mjs';
+import { createOwnedRoomApprovals } from './owned-workspace-approval.mjs';
 
 function fixture(t, localAgentId = 'codex', actorId = 'planner') {
   const dir = mkdtempSync(join(tmpdir(), 'agentroom-chat-tools-')), store = new PersonalStore(dir), messenger = new Messenger(store);
@@ -78,6 +79,47 @@ test('rejection has no side effects and callers cannot self-approve', t => {
   assert.throws(() => f.decisions.respond(result.decisionId, { clientId: 'agent-approval', version: 1, choice: 'approve' }, { type: 'agent' }), e => e.code === 'not_approver');
   f.decisions.respond(result.decisionId, { clientId: 'reject-once', version: 1, choice: 'reject' }, { type: 'owner' });
   assert.equal(f.store.list('thread').length, 1);
+});
+
+test('Web room approval binds the exact local room and reports only its durable decision receipt', t => {
+  const f = fixture(t);
+  const local = createOwnedRoomApprovals({ store: f.store, decisions: f.decisions,
+    availableAgent: id => f.store.get('contact', id), threadAgent: thread => thread?.kind === 'direct' ? 'planner' : null });
+  const detail = decisionId => local.detail({ threadId: f.thread.id, agentId: 'planner', decisionId });
+  const pending = f.call('create_room', { name: '本机协作', memberIds: ['writer'] });
+  const unsafe = f.call('create_room', { name: '附带消息', memberIds: ['writer'], text: 'SECRET_TRANSCRIPT' });
+  const unsafeTitle = f.call('create_room', { name: '/private/path', memberIds: ['writer'] });
+  assert.deepEqual(detail(unsafe.decisionId), { unavailable: true });
+  assert.deepEqual(detail(unsafeTitle.decisionId), { unavailable: true });
+  const review = detail(pending.decisionId);
+  assert.deepEqual(review.approvalDetail, { id: pending.decisionId, threadId: f.thread.id, agentId: 'planner', version: 1,
+    kind: 'create-local-group', title: '本机协作', members: [{ id: 'planner', name: '规划师' }, { id: 'self', name: '本人' }, { id: 'writer', name: '编辑' }] });
+  assert.doesNotMatch(JSON.stringify(review), /PRIVATE_INSTRUCTIONS|SECRET_TRANSCRIPT|binding|credential/);
+  const command = { threadId: f.thread.id, agentId: 'planner', decisionId: pending.decisionId, version: 1,
+    choice: 'approve', reviewTag: review.reviewTag, receiptKey: 'a'.repeat(64) };
+  assert.equal(local.replay(command), undefined);
+  const received = local.answer(command);
+  assert.equal(received.approvalReceipt.state, 'recorded');
+  assert.equal(received.approvalReceipt.version, 2);
+  assert.deepEqual(local.replay(command), received);
+  assert.deepEqual(local.answer(command), received);
+  assert.deepEqual(local.answer({ ...command, receiptKey: 'b'.repeat(64) }), { approvalReceipt: { state: 'changed' } });
+  const rooms = f.store.list('thread').filter(thread => thread.kind === 'group');
+  assert.equal(rooms.length, 1);
+  assert.deepEqual(rooms[0].messages, []);
+  assert.deepEqual(rooms[0].runs, []);
+
+  const native = f.call('create_room', { name: '本机先处理', memberIds: ['writer'] });
+  const before = detail(native.decisionId);
+  f.decisions.respond(native.decisionId, { clientId: 'native-decision', version: 1, choice: 'reject' }, { type: 'owner' });
+  assert.deepEqual(local.answer({ ...command, decisionId: native.decisionId, reviewTag: before.reviewTag, receiptKey: 'c'.repeat(64) }),
+    { approvalReceipt: { state: 'changed' } });
+
+  const drift = f.call('create_room', { name: '成员有变化', memberIds: ['writer'] });
+  const old = detail(drift.decisionId);
+  f.store.put('contact', { ...f.store.require('contact', 'writer'), name: '改名的编辑' });
+  assert.deepEqual(local.answer({ ...command, decisionId: drift.decisionId, reviewTag: old.reviewTag, receiptKey: 'd'.repeat(64) }),
+    { approvalReceipt: { state: 'changed' } });
 });
 
 test('stopped runs, changed bindings, bad schemas and reused call IDs fail closed', t => {

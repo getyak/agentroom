@@ -22,7 +22,10 @@ function boundedResult(value) {
   return { thread };
 }
 
-export function createOwnedWorkspaceWorker({ captureSession, send, source, nextEpoch, authorize, refreshAgents, beginMutation, chats, approvalPreview }) {
+const gateRequestMs = 1_250;
+
+export function createOwnedWorkspaceWorker({ captureSession, send, source, nextEpoch, authorize, refreshAgents, beginMutation, chats,
+  approvalPreview, roomApprovals }) {
   let stopped = false;
   let timer;
   let task;
@@ -33,13 +36,20 @@ export function createOwnedWorkspaceWorker({ captureSession, send, source, nextE
       const session = captureSession();
       if (!session) return;
       if (active?.sessionId !== session.id) {
-        active = { sessionId: session.id, preview: Boolean(approvalPreview),
+        active = { sessionId: session.id, preview: Boolean(approvalPreview), approvals: Boolean(roomApprovals),
           scope: { sourceId: source().sourceId, epoch: nextEpoch(), claim: randomBytes(32).toString('base64url') } };
       }
       const { scope } = active;
       const current = session.current;
       const claim = async () => {
         const input = { action: 'owned-workspace-claim', ...scope };
+        if (active.approvals) {
+          try { return await send({ ...input, approvalPreview: true, approvalDecisions: true }); }
+          catch (error) {
+            if (error?.status !== 400 || error.code !== 'invalid_input' || !current() || stopped) throw error;
+            active.approvals = false;
+          }
+        }
         if (!active.preview) return send(input);
         try { return await send({ ...input, approvalPreview: true }); }
         catch (error) {
@@ -55,14 +65,46 @@ export function createOwnedWorkspaceWorker({ captureSession, send, source, nextE
       if (request?.id !== initial.request.id || stopped) return;
       authorize(current);
       const preview = request.operation === 'approval-preview';
-      const done = preview ? null : beginMutation();
+      const detail = request.operation === 'approval-detail';
+      const answering = request.operation === 'approval-answer';
       let result;
       try {
-        result = preview ? (active.preview ? approvalPreview() : { unavailable: true }) : boundedResult(chats.run(request));
+        if (preview) result = active.preview ? approvalPreview(active.approvals) : { unavailable: true };
+        else if (detail) result = active.approvals ? roomApprovals.detail(request) : { unavailable: true };
+        else if (answering) {
+          const unavailable = { approvalReceipt: { state: 'unavailable' } };
+          result = active.approvals ? roomApprovals.replay(request) : { unavailable: true };
+          if (!result) {
+            const input = { action: 'owned-workspace-authorize-answer', ...scope, requestId: request.id };
+            let deadline = 0;
+            // A lost reply can replay the same claim only while the original authorization is still live.
+            for (let attempt = 0; attempt < 2 && !stopped && current(); attempt++) {
+              const started = performance.now();
+              try {
+                const granted = await send(input, AbortSignal.timeout(gateRequestMs));
+                if (granted.authorized === true && Number.isSafeInteger(granted.validForMs) && granted.validForMs > 0 && granted.validForMs <= 4000) {
+                  deadline = started + granted.validForMs;
+                }
+                break;
+              } catch (error) {
+                if (error?.status && error.status !== 503) break;
+              }
+            }
+            authorize(current);
+            if (stopped || performance.now() >= deadline) result = unavailable;
+            else {
+              const done = beginMutation();
+              try { result = roomApprovals.answer(request); }
+              finally { done(); }
+            }
+          }
+        } else {
+          const done = beginMutation();
+          try { result = boundedResult(chats.run(request)); }
+          finally { done(); }
+        }
       } catch {
-        result = { unavailable: true };
-      } finally {
-        done?.();
+        result = answering ? { approvalReceipt: { state: 'unavailable' } } : { unavailable: true };
       }
       if (!stopped && current()) await send({ action: 'owned-workspace-finish', ...scope, requestId: request.id, result });
     })().catch(() => {}).finally(() => { task = null; });
