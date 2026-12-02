@@ -228,6 +228,44 @@ test('conversation preferences disappear when group, received Agent or owned wor
   for (const oldKey of [groupKey, sharedKey, workspaceKey]) assert.equal((await update(web, oldKey, 1)).status, 403);
 });
 
+test('an archived received conversation remains reachable beyond the first account snapshot page', async t => {
+  const login = await fixture(t);
+  const recipient = await login('recipient'), newDevice = await login('recipient', true);
+  const firstPublisher = await login('first-publisher'), secondPublisher = await login('second-publisher');
+  for (const publisher of [firstPublisher, secondPublisher]) {
+    for (let index = 0; index < 21; index++) {
+      const { card } = await publisher.act('card-create', {
+        clientId: randomUUID(), localAgentId: 'local_agent', name: 'Shared Agent',
+        audience: 'email', recipient: 'recipient@example.test',
+      });
+      await recipient.act('card-received-answer', {
+        actorCode: recipient.code, cardId: card.id, decision: 'accept',
+      });
+    }
+  }
+  // All cards were minted at the same simulated time, so selection uses the stable page boundary.
+  const first = (await newDevice.act()).receivedConversations;
+  assert.equal(first.invitations.length, 40);
+  assert.ok(first.nextCursor);
+  const ids = new Set(first.invitations.map(item => item.conversationId));
+  const older = await newDevice.act('card-received', {
+    actorCode: newDevice.code, scope: 'conversations', before: first.nextCursor,
+  });
+  assert.equal(older.invitations.length, 2);
+  assert.ok(older.invitations.every(item => item.conversationId && !ids.has(item.conversationId)));
+  const [old] = older.invitations;
+  const key = 'shared/' + old.conversationId;
+  await recipient.act('conversation-preferences-set', {
+    actorCode: recipient.code, key, version: 0, field: 'archived', value: true,
+  });
+  const snapshot = await newDevice.act();
+  assert.ok(snapshot.conversationPreferences.some(item => item.key === key && item.archived));
+  const resumed = await newDevice.act('card-received', {
+    actorCode: newDevice.code, scope: 'conversations', before: snapshot.receivedConversations.nextCursor,
+  });
+  assert.equal(resumed.invitations[0].conversationId, old.conversationId);
+});
+
 test('read positions require verified sessions and an exact request scope', async t => {
   const login = await fixture(t);
   const verified = await login('verified');
