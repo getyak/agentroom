@@ -105,8 +105,12 @@ export class FriendsManagedMatrix {
     return `ar_${this.accounts.mac('managed-matrix-user-v1', code)}`;
   }
 
+  isEnrolled(code) {
+    return Boolean(this.findEnrollment.get(this.serverName, code));
+  }
+
   lookup(viewer, peer) {
-    if (this.findEnrollment.get(this.serverName, viewer) && this.findEnrollment.get(this.serverName, peer)) {
+    if (this.isEnrolled(viewer) && this.isEnrolled(peer)) {
       return `@${this.localpart(peer)}:${this.serverName}`;
     }
   }
@@ -116,7 +120,7 @@ export class FriendsManagedMatrix {
   }
 
   initializeProfile(code, name, credentials) {
-    if (this.findEnrollment.get(this.serverName, code)) return;
+    if (this.isEnrolled(code)) return;
     return updateDevice(credentials, `/_matrix/client/v3/profile/${encodeURIComponent(credentials.userId)}/displayname`,
       'PUT', { displayname: name });
   }
