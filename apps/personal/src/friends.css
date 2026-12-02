@@ -169,3 +169,5 @@
 .friends-panel .friends-contact-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .friends-panel .friends-contact-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .friends-panel .friends-contact-label { display: inline-block; margin-inline-end: 8px; }
+
+.sent-agent-request-summary { overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

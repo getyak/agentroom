@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import { api, RequestError } from "./api";
 import { friendError } from "./friend-api";
 import { desktopBridge } from "./native";
+import "./friends.css";
 
 const labels = { pending: "等待审批", approved: "已批准", denied: "已拒绝", withdrawn: "已撤回", expired: "已过期" } as const;
 type Status = keyof typeof labels;
 type Cursor = { createdAt: number; id: string };
 type SentRequest = {
   requestId: string; conversationId: string; agentName: string; owner: { code: string; name: string };
-  requestedAt: number; decidedAt?: number; expiresAt?: number; status: Status; canOpen: boolean;
+  summary: string; requestedAt: number; decidedAt?: number; expiresAt?: number; status: Status; canOpen: boolean;
 };
 type Page = { requests: SentRequest[]; nextCursor?: Cursor };
 type Destination = { conversationId: string; url: string };
@@ -125,6 +126,7 @@ export function SentAgentRequests({ actorCode, revision, reloadVersion, onSessio
     {page?.requests.map(item => <article key={item.requestId} className="friends-row"
       data-testid="sent-agent-request" data-request-id={item.requestId} data-status={item.status}>
       <span><strong>{item.agentName}</strong><small>{item.owner.name} · {date(item.requestedAt)}</small>
+        <small className="sent-agent-request-summary" dir="auto">{item.summary}</small>
         <small>{labels[item.status]}{item.expiresAt !== undefined && ` · 授权至 ${date(item.expiresAt)}`}</small>
         {item.decidedAt !== undefined && item.status !== "pending" && <small>处理于 {date(item.decidedAt)}</small>}
         {!item.canOpen && <small>原会话的访问已结束</small>}

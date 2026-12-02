@@ -919,6 +919,7 @@ struct RoomSentAgentRequest: Decodable, Identifiable, Sendable {
     let conversationId: String
     let agentName: String
     let owner: RoomAccount
+    let summary: String?
     let requestedAt: Date
     let decidedAt: Date?
     let expiresAt: Date?

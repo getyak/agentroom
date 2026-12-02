@@ -189,6 +189,7 @@ test('sent approvals preserve receipts across later requests and stay scoped to 
   await f.restart();
   const readback = await list({ query: 'field notes' });
   assert.deepEqual(readback.requests.map(r => [r.requestId,r.status]), [[second.pendingRequestId, 'withdrawn'], [firstId, 'approved']]);
+  assert.deepEqual(readback.requests.map(r => r.summary), ['A replacement question', 'The first question']);
   assert.equal(readback.requests[1].expiresAt, prior.expiresAt);
   assert.deepEqual((await list({ status: 'withdrawn' })).requests.map(r => r.requestId), [second.pendingRequestId]);
   assert.deepEqual((await list({ query: 'unrelated' })).requests, []);

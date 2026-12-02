@@ -813,6 +813,9 @@ private struct RoomSentAgentRequestsView: View {
     private func requestRow(_ item: RoomSentAgentRequest) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             RoomIdentityRow(name: item.agentName, detail: item.owner.name, kind: .agent)
+            if let summary = item.summary {
+                Text(summary).font(.subheadline).lineLimit(2)
+            }
             Text(item.status.title)
                 .font(.subheadline.weight(.medium))
                 .accessibilityIdentifier("room-sent-agent-status-\(item.id)")
@@ -825,11 +828,19 @@ private struct RoomSentAgentRequestsView: View {
                     .foregroundStyle(.secondary)
             }
             if item.canOpen {
-                Button("Open original conversation") { Task { await act(item, withdraw: false) } }
-                    .accessibilityIdentifier("room-sent-agent-open-\(item.id)")
+                Button {
+                    Task { await act(item, withdraw: false) }
+                } label: {
+                    Text("Open original conversation").frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("room-sent-agent-open-\(item.id)")
                 if item.status == .pending {
-                    Button("Withdraw request") { Task { await act(item, withdraw: true) } }
-                        .accessibilityIdentifier("room-sent-agent-withdraw-\(item.id)")
+                    Button {
+                        Task { await act(item, withdraw: true) }
+                    } label: {
+                        Text("Withdraw request").frame(minHeight: 44)
+                    }
+                    .accessibilityIdentifier("room-sent-agent-withdraw-\(item.id)")
                 }
             } else {
                 Text("Conversation access ended")

@@ -485,6 +485,7 @@ try {
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'withdrawn');
   await verifiedRecipient.reload();
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'withdrawn');
+  await expect(sentRow(nextPending)).toContainText('Withdraw this request directly from the sent list.');
   if (evidence) await sent.screenshot({ path: join(evidence, 'sent-agent-requests-390.png') });
   await sentRow(nextPending).getByTestId('sent-agent-open').click();
   await expect(receivedChat).toHaveAttribute('data-access', 'unrequested');

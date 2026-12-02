@@ -411,7 +411,7 @@ export class AgentCardSharing {
     const now = this.clock();
     return this.db.prepare(`WITH receipts AS (
       SELECT card.*, person.name AS owner_name, c.id AS conversation_id, m.id AS request_id,
-        m.created_at AS requested_at, m.approval_at,
+        m.created_at AS requested_at, substr(m.text,1,120) AS summary, m.approval_at,
         COALESCE(m.approval_expires_at, CASE WHEN m.id=c.request_id THEN c.expires_at END) AS approval_deadline,
         CASE
           WHEN m.approval_status IN ('approved','denied','withdrawn') THEN m.approval_status
@@ -458,7 +458,7 @@ export class AgentCardSharing {
         requests: page.map(row => {
           const canOpen = !row.revoked && this.eligible(row, session);
           return { requestId: row.request_id, conversationId: row.conversation_id, agentName: row.name,
-            owner: { code: row.owner, name: row.owner_name }, requestedAt: row.requested_at, status: row.receipt_status,
+            owner: { code: row.owner, name: row.owner_name }, summary: row.summary, requestedAt: row.requested_at, status: row.receipt_status,
             ...(row.approval_at != null && { decidedAt: row.approval_at }),
             ...(row.approval_deadline != null && { expiresAt: row.approval_deadline }),
             canOpen,
