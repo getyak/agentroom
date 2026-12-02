@@ -158,11 +158,11 @@ function projectCardRequest(request) {
 export function createMobileCompanion({
   config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
-  guardRequest = () => {}, beginMutation = () => () => {}, publishCatalog, publishNotice,
+  guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice,
 }) {
   const config = checkConfig(input, true);
   let closing = false;
-  let catalogTask, lastPublished, publishedAt = 0;
+  let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
   let noticeTask, noticeTimer, noticeDirty = false, refreshCardNotices = false;
   const sentNotices = new Set();
   const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch;
@@ -231,7 +231,11 @@ export function createMobileCompanion({
   });
 
   function publish(agents) {
-    if (!publishCatalog || closing || catalogTask) return;
+    if (!publishCatalog || closing || !canPublishCatalog()) return;
+    if (catalogTask) {
+      catalogQueued = true;
+      return;
+    }
     catalogTask = (async () => {
       if (!agents) await refreshAgents();
       if (closing) return;
@@ -244,7 +248,13 @@ export function createMobileCompanion({
       lastPublished = fingerprint;
       publishedAt = Date.now();
       changed(true);
-    })().catch(() => {}).finally(() => { catalogTask = null; });
+    })().catch(() => {}).finally(() => {
+      catalogTask = null;
+      if (catalogQueued) {
+        catalogQueued = false;
+        publish();
+      }
+    });
   }
 
   function changed(withCardRequests = false) {
@@ -475,10 +485,15 @@ export function createMobileCompanion({
         server.off('error', reject);
         resolve(server.address());
         publish();
+        if (publishCatalog) {
+          catalogTimer = setInterval(() => publish(), 45_000);
+          catalogTimer.unref();
+        }
       });
     }),
     async close() {
       closing = true;
+      clearInterval(catalogTimer);
       clearTimeout(noticeTimer);
       if (server.listening) await new Promise(resolve => server.close(resolve));
       await Promise.all([catalogTask, noticeTask]);

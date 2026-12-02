@@ -63,13 +63,10 @@ try {
   const macStart = await desktop('/friends', { action: 'auth-start', email: ownerEmail });
   const mac = await desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(ownerEmail) });
   assert.equal(mac.profile.code, owner.profile.code);
-  await desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() });
+  const { contacts: [agent] } = await desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() });
 
   const readCatalog = () => friendAction('owned-agent-sources', { actorCode: owner.profile.code }, owner.sessionToken);
-  await expect.poll(async () => {
-    workspace.mobileCompanion.publish();
-    return (await readCatalog()).sources[0]?.agents.map(agent => agent.id);
-  }).toEqual(['agent_pi']);
+  await expect.poll(async () => (await readCatalog()).sources[0]?.agents.map(agent => agent.id)).toEqual(['agent_pi']);
   const { sources: [source] } = await readCatalog();
   assert.deepEqual(Object.keys(source).sort(), ['agents', 'id', 'name', 'updatedAt']);
 
@@ -99,6 +96,8 @@ try {
   await expect(sourceRow.getByTestId('web-owned-agent')).toHaveAttribute('data-agent-id', 'agent_pi');
   await expect(sourceRow.getByTestId('web-owned-agent')).toContainText(source.agents[0].name);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await desktop('/contacts/' + agent.id, { version: agent.version, name: '研究 Agent', clientId: randomUUID() });
+  await expect(sourceRow.getByTestId('web-owned-agent')).toContainText('研究 Agent', { timeout: 17_000 });
   await page.reload();
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
 
@@ -128,7 +127,7 @@ try {
   await expect(sourceRow).toHaveCount(0);
   assert.deepEqual(sourceRequests, []);
   assert.deepEqual(pageErrors, []);
-  console.log('PASS Mac workspace publication, Web account isolation, mobile layout, reload, revocation and no private origin requests');
+  console.log('PASS Mac Agent registration and rename, Web account isolation, mobile layout, reload, source removal and no private origin requests');
 } finally {
   await browser?.close();
   await workspace?.close();

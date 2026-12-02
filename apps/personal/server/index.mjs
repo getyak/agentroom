@@ -423,6 +423,7 @@ export async function createPersonalServer(options = {}) {
         if (switchPrepared || shuttingDown) throw new APIError(409, 'workspace_switching', '工作区正在切换，没有接受新的操作');
       },
       beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
+      canPublishCatalog: () => friends.session?.profileCode === mobileConfig.ownerCode,
       publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
       publishNotice: (notice, ownerCode) => {
         if (friends.session?.profileCode !== ownerCode) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
@@ -751,6 +752,7 @@ export async function createPersonalServer(options = {}) {
         const detected = await localAgents(true);
         messenger.sync(detected);
         const result = store.idempotent('contacts:local:add', body.clientId, body, () => ({ contacts: messenger.addLocalAgents(body, detected) }));
+        mobileCompanion?.publish();
         notify(); return json(response, 200, result);
       }
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/(control|run)$/))) {
@@ -771,6 +773,7 @@ export async function createPersonalServer(options = {}) {
         if (contactId && (body.federatedVisibility !== undefined || body.binding !== undefined || body.configuration !== undefined)) {
           try { federatedAgentHost?.authorityChanged(); } catch { /* The saved settings still fence admission and publication. */ }
         }
+        if (result.kind === 'agent') mobileCompanion?.publish();
         notify(); return json(response, contactId ? 200 : 201, result);
       }
       if (method === 'GET' && path === '/api/agent-onboarding/context') return json(response, 200, onboarding.context());
@@ -787,6 +790,7 @@ export async function createPersonalServer(options = {}) {
         if (Object.keys(body).some(k => !['clientId', 'suggestionId'].includes(k))) invalid('角色操作包含不支持的选项');
         const result = store.idempotent(`agent-onboarding:${jobId}:${action}`, body.clientId, body, () => action === 'adopt' ? onboarding.adopt(jobId, body.suggestionId) : onboarding.cancel(jobId));
         if (action === 'cancel') { const job = onboarding.get(jobId), thread = store.require('thread', job.threadId); worker.cancel(thread.id, thread.runs[0].id); }
+        if (action === 'adopt') mobileCompanion?.publish();
         notify({ onboardingId: jobId }); worker.kick(); return json(response, 200, result);
       }
       if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read(), collaboration: creation.approvalInbox() });
