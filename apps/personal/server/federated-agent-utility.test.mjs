@@ -105,6 +105,113 @@ test('file approval pins a version throughout its grant and fences tools and his
   assert.equal(f.application.store.list('federated_call_workspace_read').length, 2);
 });
 
+test('revocation preserves accepted results and fences later project reads and delivery between verified peers', { timeout: 30_000 }, async t => {
+  const id = { delivered: 'project-delivered-001', held: 'project-held-002', read: 'project-read-003' };
+  const task = { delivered: 'Summarize the completed milestone', held: 'Summarize the next milestone', read: 'Read the remaining project plan' };
+  const report = { path: 'docs/project-status.md', revision: 1 };
+  const plan = { path: 'docs/project-plan.md', revision: 1 };
+  const delivered = 'First milestone completed';
+  const withheld = 'PRIVATE_NEXT_MILESTONE';
+  const readWaiting = Promise.withResolvers(), releaseRead = Promise.withResolvers();
+  const deliveryWaiting = Promise.withResolvers(), releaseDelivery = Promise.withResolvers();
+  const release = () => { releaseDelivery.resolve(); releaseRead.resolve(); };
+  t.signal.addEventListener('abort', release, { once: true });
+  const receiver = await fixture(t);
+  const receiverOwner = { ownerMxid: peerMxid, sourceDeviceId: peerDevice.deviceId, sourceGeneration: 'peer-signer' };
+  const sourceDevice = { deviceId: owner.sourceDeviceId, curveKey: 'source-curve', edKey: 'source-ed' };
+  const receiverScope = { ownerMxid: peerMxid, roomId, peerMxid: owner.ownerMxid };
+  const receiverChannel = { ...channel, peerMxid: owner.ownerMxid, peerIdentityKey: owner.sourceGeneration,
+    peerDeviceIds: [sourceDevice.deviceId], deviceKeys: { [sourceDevice.deviceId]: sourceDevice } };
+  await receiver.utility.command({ action: 'replace-authority', snapshot: receiver.snapshot([receiverChannel], receiverOwner) });
+  const atReceiver = command => receiver.utility.command({ owner: receiverOwner, scope: receiverScope, ...command });
+  const receive = envelope => atReceiver({ action: 'receive-device', packet: {
+    owner: receiverOwner, sender: { mxid: owner.ownerMxid, identityKey: receiverChannel.peerIdentityKey, ...sourceDevice },
+    envelope: { version: 1, transactionId: 'project-revocation-wire', addressedTo: peerMxid, createdAt: Date.now(),
+      roomId, membershipGeneration: channel.membershipGeneration, channelGeneration: channel.channelGeneration, ...envelope },
+  } });
+  const view = async () => Object.fromEntries((await atReceiver({ action: 'device-view' })).outgoing.map(call => [call.id, call]));
+  const notices = [];
+  let rejectedRead = false;
+  const source = await fixture(t, {
+    output: async ({ context, readWorkspaceFile, signal }) => {
+      if (context.task === task.delivered) return { markdown: readWorkspaceFile(report).text };
+      if (context.task === task.held) return { markdown: readWorkspaceFile(plan).text };
+      assert.equal(context.task, task.read);
+      readWaiting.resolve();
+      await releaseRead.promise;
+      assert.equal(signal.aborted, true);
+      assert.throws(() => readWorkspaceFile(plan), { code: 'agent_call_revoked' });
+      rejectedRead = true;
+      return { markdown: 'A late result after the denied read' };
+    },
+    deliver: async ({ event, recipientDevice, transactionId }, signal) => {
+      assert.deepEqual(recipientDevice, peerDevice);
+      if (event.state === 'succeeded' && event.requestId === id.held) {
+        deliveryWaiting.resolve(event);
+        await releaseDelivery.promise;
+        signal.throwIfAborted();
+      }
+      await receive({ kind: 'receipt', transactionId, event });
+      notices.push(event);
+      if (event.state === 'succeeded' && event.requestId === id.delivered) throw new Error('Lost acknowledgement after receiver commit');
+    },
+  });
+  await source.utility.command({ action: 'replace-authority', snapshot: source.snapshot() });
+  source.application.agentWorkspaces.save('agent_codex', { path: report.path, expectedRevision: 0, text: delivered });
+  source.application.agentWorkspaces.save('agent_codex', { path: plan.path, expectedRevision: 0, text: withheld });
+  const card = await source.publish();
+  await receive({ kind: 'directory', directory: { version: 1, revision: 1, cards: [card] } });
+  const { targetKey } = (await atReceiver({ action: 'device-view' })).cards[0];
+  async function request(job) {
+    const requestId = id[job];
+    const { envelope } = await atReceiver({ action: 'prepare-device-call', input: {
+      requestId, publicationId: card.publicationId, targetKey, purpose: task[job],
+    } });
+    await atReceiver({ action: 'device-call-sent', requestId });
+    return source.packet(envelope);
+  }
+  const host = source.application.federatedAgentHost;
+  const first = await request('delivered');
+  const approval = await source.command({ action: 'decide', requestKey: first.id, decision: {
+    version: first.version, action: 'allow', duration: 'day', maxUses: 4, maxConcurrent: 1, maxCostUnits: 4,
+    workspaceFiles: [report, plan],
+  } });
+  let late;
+  try {
+    await source.application.worker.promise;
+    await host.flush();
+    assert.equal((await view())[id.delivered].result, delivered);
+    assert.equal((await request('held')).grantId, approval.grantId);
+    late = await deliveryWaiting.promise;
+    assert.equal(late.result, withheld);
+    assert.equal((await view())[id.held].result, undefined);
+    assert.equal((await request('read')).grantId, approval.grantId);
+    await readWaiting.promise;
+    const grant = await source.command({ action: 'grant', grantId: approval.grantId });
+    assert.equal((await source.command({ action: 'revoke', grantId: grant.id, version: grant.version })).status, 'revoked');
+  } finally {
+    release();
+  }
+  await source.application.worker.promise;
+  await host.flush();
+  assert.equal(rejectedRead, true);
+  assert.equal(source.application.store.list('federated_call_workspace_read').length, 2);
+  assert.doesNotMatch(JSON.stringify(notices), /PRIVATE_NEXT_MILESTONE|A late result/);
+  assert.deepEqual(Object.values(await view()).map(({ state }) => state), ['revoked', 'revoked', 'revoked']);
+  await receive({ kind: 'receipt', event: late });
+  await receive({ kind: 'receipt', event: { ...late, requestVersion: late.requestVersion + 10 } });
+  const after = await view();
+  assert.equal(after[id.delivered].result, delivered);
+  assert.equal(after[id.held].result, undefined);
+  assert.equal(after[id.read].result, undefined);
+  assert.equal(after[id.held].state, 'revoked');
+  assert.equal(await atReceiver({ action: 'prepare-device-call', input: {
+    requestId: id.held, publicationId: card.publicationId, targetKey, purpose: task.held,
+  } }), null);
+  await assert.rejects(atReceiver({ action: 'device-project-save', targetKey, requestId: id.delivered,
+    directory: '/unused-after-revocation', expectedResultHash: digest(delivered) }), { code: 'agent_call_access_changed' });
+});
+
 test('federated document changes remain in a draft until approved against the original version', async t => {
   const file = { path: 'docs/brief.md', revision: 1 };
   const f = await fixture(t, { output: async ({ context, proposeWorkspaceEdit }) => {
@@ -512,14 +619,15 @@ test('identity proposal attempts and receipts remain pinned to the device that p
   assert.equal((await f.command({ action: 'device-view', scope, targetKey: card.targetKey })).identityOutbox[0].state, 'approved');
 });
 
-async function fixture(t, { waitBeforeOutput, output } = {}) {
+async function fixture(t, { waitBeforeOutput, output, deliver } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-federated-authority-'));
   let time = Date.now(), sequence = 0, proof = 'synthetic-binding', deliveryBlocked = false;
   const sent = [], executed = [], delivered = Promise.withResolvers();
   const utility = new FederatedAgentUtility({ clock: () => time, bindingIdentity: async () => proof,
     piBindings: async () => new Map([['deepseek', 'unrelated-pi-proof']]),
-    publish: async receipt => {
+    publish: async (receipt, signal) => {
       if (deliveryBlocked) throw new Error('Temporary delivery failure');
+      await deliver?.(receipt, signal);
       sent.push(receipt);
       if (receipt.event.state === 'succeeded') delivered.resolve(receipt);
     } });

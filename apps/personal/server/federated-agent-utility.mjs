@@ -120,7 +120,8 @@ const templateKey = card => digest(canonical([card.publicationId, card.publicati
 const outgoingView = (call, time) => ({ id: call.requestId, publicationId: call.publicationId, targetKey: targetKey(call.publicationId, call.device), agentName: call.agentName, purpose: call.purpose,
   createdAt: call.createdAt, sentAt: call.sentAt, state: call.receipt?.state ?? (time - call.createdAt >= 86_400_000 ? 'expired' : null),
   ...(call.group ? { groupRoomId: call.group.roomId } : {}),
-  ...(call.receipt?.result ? { result: call.receipt.result } : {}), ...(call.receipt?.reason ? { reason: call.receipt.reason } : {}) });
+  ...(call.receipt?.result || call.receivedResult ? { result: call.receipt?.result || call.receivedResult } : {}),
+  ...(call.receipt?.reason ? { reason: call.receipt.reason } : {}) });
 
 /** Trusted utility command endpoint. Room proof and publisher come only from the app's main process. */
 export class FederatedAgentUtility {
@@ -414,7 +415,13 @@ export class FederatedAgentUtility {
         (event.result !== undefined && (event.state !== 'succeeded' || typeof event.result !== 'string' || event.result.length > 8192))) throw invalid();
     const call = this.store.get(outgoingCalls, digest(canonical([scopeKey, event.requestId])));
     if (!call || canonical(call.device) !== canonical(device) || call.publicationId !== event.publicationId) throw changed();
-    if (!call.receipt || event.requestVersion > call.receipt.requestVersion) this.store.put(outgoingCalls, { ...call, receipt: event });
+    const previous = call.receipt;
+    if (previous && (event.requestVersion <= previous.requestVersion || (previous.state === 'revoked' && event.state !== 'revoked'))) {
+      return { accepted: true };
+    }
+    // An acknowledgement can be lost after this device has committed the reply.
+    const received = event.state === 'revoked' && previous?.state === 'succeeded' ? previous.result : undefined;
+    this.store.put(outgoingCalls, { ...call, receipt: event, ...(received && { receivedResult: received }) });
     return { accepted: true };
   }
 

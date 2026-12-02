@@ -9,7 +9,7 @@ import { ContactSummary, ConversationIdentity } from "./MessengerIdentity";
 import { ContactLabels } from "./ContactLabels";
 import { FederatedAgentCards, FederatedAgentSelector } from "./FederatedAgentCards";
 import { defaultFederatedAgentSelections, type AgentCallDecision, type AgentCallDuration, type AgentCallState, type AgentIdentityOutbox, type AgentTemplateImport, type AgentTemplateRuntime, type FederatedAgentConversation,
-  type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
+  type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOutgoingCall, type FederatedOwnerGrant, type FederatedOwnerRequest,
   type FederatedRemoteAgentCard, type FederatedRoomAgents, type FederatedWorkspaceEdit, type SharedAgentIdentityFile } from "./federated-agent-contract";
 import type { MatrixAgentCommand, MatrixCommand } from "./matrix-contract";
 import { matrixAgentRequestLimit, matrixAgentRequestText, readMatrixAgentChecklist, type MatrixAgentChecklist } from "./matrix-agent-checklist";
@@ -26,6 +26,17 @@ type Draft = Extract<MatrixAgentCommand, { action: "agent-call" }>;
 
 type AgentRoom = { roomId: string; act: MatrixAction; bridge?: PersonalDesktopBridge };
 export type MatrixAgentTarget = Omit<FederatedAgentConversation, "updatedAt">;
+
+function callDeliveryText(call: FederatedOutgoingCall) {
+  if (call.state === "revoked") {
+    const authorization = call.reason === "scope-changed" ? "授权范围已变化，请重新申请。" : "授权已撤销。";
+    return authorization + (call.result ? "已收到的回复仍可查看。" : "这次没有收到回复。");
+  }
+  if (call.state === "pending") return "等待对方审批";
+  if (call.state === "denied") return "对方已拒绝，Agent 未执行";
+  if (call.state) return statusLabels[call.state];
+  return call.sentAt ? "已发出，等待对方设备接收" : "发送待确认";
+}
 
 function useRoomAgents({ roomId, act, bridge }: AgentRoom, open: boolean, targetKey?: string, groupRoomId?: string) {
   const [view, setView] = useState<FederatedRoomAgents>();
@@ -192,7 +203,8 @@ export function MatrixApprovalCard({ request, agentName, pending, decide, showId
 function MatrixGrantCard({ grant, pending, subject, revoke }: { grant: FederatedOwnerGrant; pending: boolean; subject?: string; revoke(): void }) {
   return <article className="friends-card friends-row" data-testid="matrix-agent-grant">
     <span><strong>{subject ?? durationLabels[grant.duration]}</strong><small>{grant.expiresAt ? `有效至 ${new Date(grant.expiresAt).toLocaleString()}` : "长期有效"} · 剩余 {grant.usesRemaining} 次</small>
-      {grant.workspaceFiles?.map(file => <small className="matrix-agent-text" key={file.path}>{file.path} · 第 {file.revision} 版</small>)}</span>
+      {grant.workspaceFiles?.map(file => <small className="matrix-agent-text" key={file.path}>{file.path} · 第 {file.revision} 版</small>)}
+      <small>撤销会停止后续读取和发送。对方可能已保存收到的回复。</small></span>
     <button type="button" className="friends-text" data-testid="matrix-agent-revoke" disabled={pending} onClick={revoke}>撤销</button>
   </article>;
 }
@@ -453,8 +465,7 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
           <RichText text={call.purpose} />
         </ChatBubble>
         {call.state !== "succeeded" && <p className="matrix-agent-delivery" data-approval-state={call.state ?? undefined} role="status">
-          {call.reason === "scope-changed" ? "授权范围已变化，请重新申请" : call.state === "pending" ? "等待对方审批" : call.state === "denied" ? "对方已拒绝，Agent 未执行" :
-            call.state ? statusLabels[call.state] : call.sentAt ? "已发出，等待对方设备接收" : "发送待确认"}
+          {callDeliveryText(call)}
         </p>}
         {call.result && <ChatBubble incoming label={`${call.agentName} 的回复`} testId="im-message" messageId={`${call.id}-reply`} contactId={targetKey}
           avatar={<button type="button" className="matrix-message-contact" data-testid="matrix-agent-message-profile"
