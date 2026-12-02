@@ -291,9 +291,13 @@ try {
     assert.equal(await fixture.redactReplyOriginal(originalId), true);
     const originalProof = page.waitForResponse(response =>
       decodeURIComponent(new URL(response.url()).pathname).endsWith('/event/' + originalId), { timeout: 5_000 });
+    const unexpectedDispatch = page.waitForRequest(request =>
+      request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname), { timeout: 5_000 });
     releaseReplyAdmission.resolve();
+    const original = await Promise.race([originalProof, unexpectedDispatch.then(() => null)]);
+    assert.ok(original, 'The browser dispatched a reply to an already-redacted original');
     await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留');
-    const redacted = await (await originalProof).json();
+    const redacted = await original.json();
     assert.ok(redacted.unsigned?.redacted_because, 'The dispatch proof must see the new redaction');
     assert.equal(wireWrites.length, rejectedReplies);
     await expect(composerInput).toHaveValue(retained);

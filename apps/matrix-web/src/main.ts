@@ -80,7 +80,7 @@ function refreshComposer() {
   const text = selectedReplyText();
   replyDraft.hidden = replyTarget === undefined;
   removeReply.disabled = Boolean(pendingSend);
-  setText(replyLabel, replyTarget === undefined ? '' : text ? '回复 ' + text : '原消息已不可查看。移除引用后可以发送。');
+  setText(replyLabel, replyTarget === undefined ? '' : text ? '回复 ' + text : '原消息已不可查看。可移除引用并保留草稿。');
   send.disabled = Boolean(pendingSend) || !message.value.trim() || Boolean(replyTarget && !text);
 }
 
