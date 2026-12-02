@@ -179,6 +179,15 @@ export function createMobileCompanion({
   const webChats = config.allowWebChats && ownedWorkspaceRelay ? createOwnedWorkspaceWorker({
     ...ownedWorkspaceRelay, source, nextEpoch: nextWebEpoch, authorize, refreshAgents, beginMutation, chats,
   }) : null;
+  let withdrawalTask, withdrawnEpoch;
+
+  function withdrawDisabledWebAccess() {
+    if (config.allowWebChats || !ownedWorkspaceRelay || closing || withdrawalTask || !canPublishCatalog()) return;
+    const epoch = store.get('setting', webEpochKey)?.epoch;
+    if (!epoch || epoch === withdrawnEpoch) return;
+    withdrawalTask = ownedWorkspaceRelay.send({ action: 'owned-workspace-withdraw', sourceId: source().sourceId, epoch })
+      .then(() => { withdrawnEpoch = epoch; }).catch(() => {}).finally(() => { withdrawalTask = null; });
+  }
 
   function authorize(stillCurrent) {
     if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
@@ -217,6 +226,7 @@ export function createMobileCompanion({
   });
 
   function publish(agents) {
+    withdrawDisabledWebAccess();
     if (!publishCatalog || closing || !canPublishCatalog()) return;
     if (catalogTask) {
       catalogQueued = true;
@@ -231,10 +241,6 @@ export function createMobileCompanion({
       const fingerprint = digest(JSON.stringify(input));
       if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
       await publishCatalog(input, config.ownerCode);
-      const previousWebEpoch = !config.allowWebChats && store.get('setting', webEpochKey)?.epoch;
-      if (previousWebEpoch && ownedWorkspaceRelay) {
-        await ownedWorkspaceRelay.send({ action: 'owned-workspace-withdraw', sourceId: input.sourceId, epoch: previousWebEpoch });
-      }
       lastPublished = fingerprint;
       publishedAt = Date.now();
       changed(true);
@@ -491,7 +497,7 @@ export function createMobileCompanion({
       await webChats?.stop();
       clearTimeout(noticeTimer);
       if (server.listening) await new Promise(resolve => server.close(resolve));
-      await Promise.all([catalogTask, noticeTask]);
+      await Promise.all([catalogTask, noticeTask, withdrawalTask]);
     },
   };
 }

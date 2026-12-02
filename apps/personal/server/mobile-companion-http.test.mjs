@@ -194,6 +194,7 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const codes = new Map();
   const email = 'web-workspace-owner@example.test';
   let clock = Date.now();
+  let missWithdrawal = false;
   let friends, app;
   t.after(async () => {
     try { await app?.close(); } finally {
@@ -213,6 +214,12 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   clock += 61_000;
   const options = {
     dataDir: join(directory, 'mac'), port: 0, friendsOrigin: friends.origin,
+    friendsFetch: async (url, options) => {
+      if (missWithdrawal && options?.body && JSON.parse(options.body).action === 'owned-workspace-withdraw') {
+        throw new Error('The source stopped before acknowledging withdrawal');
+      }
+      return fetch(url, options);
+    },
     discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
       execution: { supported: true } }] }),
     executeLocalAgent: async () => ({ markdown: 'Reply in the original workspace' }),
@@ -260,13 +267,20 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const history = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
   assert.deepEqual(history.thread.messages.map(message => message.text), current.body.messages
     .filter(message => ['user', 'assistant'].includes(message.role)).map(message => message.text));
+  missWithdrawal = true;
   await app.close();
+  missWithdrawal = false;
   app = undefined;
   const stopped = { ...scope, agentId: 'agent_pi', operation: 'send', threadId: original.id,
     clientId: randomUUID(), text: 'Do not queue while disabled' };
-  assert.equal((await action('owned-workspace-submit', stopped, settings)).status, 404);
-  app = await createPersonalServer({ ...options, mobileCompanion: { ...options.mobileCompanion, allowWebChats: false } });
+  const leftOver = await action('owned-workspace-submit', stopped, settings);
+  assert.equal(leftOver.status, 200);
+  app = await createPersonalServer({ ...options, mobileCompanion: {
+    ...options.mobileCompanion, allowWebChats: false, publicOrigin: 'https://moved-source.example.test',
+  } });
   await app.listen();
+  await eventually(() => action('owned-workspace-result', { ...scope, requestId: leftOver.body.requestId }, settings),
+    reply => reply.status === 404);
   assert.equal((await action('owned-workspace-submit', stopped, settings)).status, 404);
   await app.close();
   app = undefined;
@@ -274,6 +288,15 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   await app.listen();
   const resumed = await execute({ operation: 'open', clientId: randomUUID() });
   assert.deepEqual(resumed.thread, history.thread);
+  const threadWithHistory = app.store.get('thread', original.id);
+  app.store.put('thread', { ...threadWithHistory, messages: [
+    ...Array.from({ length: 101 }, (_, index) => ({
+      id: randomUUID(), role: 'user', text: 'Earlier message ' + index, createdAt: new Date(clock).toISOString(),
+    })), ...threadWithHistory.messages,
+  ] });
+  const bounded = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
+  assert.equal(bounded.thread.truncated, true);
+  assert.equal(bounded.thread.messages.length, 100);
 });
 
 async function eventually(read, matches) {

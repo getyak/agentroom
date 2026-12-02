@@ -223,11 +223,11 @@ export class OwnedWorkspaceRelay {
   withdraw(source, input, now) {
     const epoch = this.assertEpoch(input);
     const existing = this.presence(source, now);
-    if (!existing) return { ok: true };
-    if (epoch < existing.epoch) throw conflicted();
+    if (existing && epoch < existing.epoch) throw conflicted();
     this.db.prepare('DELETE FROM owned_workspace_requests WHERE owner=? AND source_id=?').run(source.owner, source.source_id);
-    this.db.prepare('UPDATE owned_workspace_presence SET epoch=?,enabled=0,source_session=NULL WHERE owner=? AND source_id=?')
-      .run(epoch, source.owner, source.source_id);
+    this.db.prepare(`INSERT INTO owned_workspace_presence (owner,source_id,epoch,seen_at,enabled,source_session)
+      VALUES (?,?,?,?,0,NULL) ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,enabled=0,source_session=NULL`)
+      .run(source.owner, source.source_id, epoch, now);
     return { ok: true };
   }
 }
