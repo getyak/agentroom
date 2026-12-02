@@ -37,6 +37,7 @@ final class RoomStore {
     private var supportsFriendImageWrites = false
     private var friendImageEligibility: [String: RoomFriendImageScope] = [:]
     private(set) var supportsPrivateReadPositions = false
+    private(set) var supportsGroupReadPositions = false
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
     private(set) var receivedAgentInvitationLoad: UUID?
@@ -173,8 +174,8 @@ final class RoomStore {
     @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
-    @ObservationIgnored private var confirmedFriendRead: [String: String] = [:]
-    @ObservationIgnored private var pendingFriendRead: [String: UUID] = [:]
+    @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
+    @ObservationIgnored private var pendingFriendsRead: [String: UUID] = [:]
     @ObservationIgnored private var friendLoads: [String: UUID] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
     @ObservationIgnored private var groupRevision = 0
@@ -348,6 +349,7 @@ final class RoomStore {
         supportsFriendReplies = result.messageReplies == true
         supportsFriendImageWrites = result.directImageWrites == true
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
+        supportsGroupReadPositions = result.supportsGroupReadPositions
         applyContactPreferences(result)
         restoreAccountSources(credentials)
         rebuild()
@@ -463,12 +465,17 @@ final class RoomStore {
     private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupRevision
+        let sessionID = accountSessionID
         do {
             let state = try await service.state(current.token)
-            guard !Task.isCancelled, account?.token == current.token else { return nil }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
             guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
+                return nil
+            }
+            // An in-flight poll can complete after a read or a newer inbound message.
+            if let revision = state.revision, let applied = contactState?.revision, revision < applied {
                 return nil
             }
             if !didRestoreAccountCaches { restoreAccountSources(current, restoreLegacySharedCards: true) }
@@ -478,6 +485,7 @@ final class RoomStore {
             supportsFriendImageWrites = state.directImageWrites == true
             if !supportsFriendImageWrites { friendImageEligibility.removeAll() }
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
+            supportsGroupReadPositions = state.supportsGroupReadPositions
             applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
                 groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
@@ -491,7 +499,7 @@ final class RoomStore {
             rebuild()
             return state
         } catch {
-            guard !Task.isCancelled, account?.token == current.token else { return nil }
+            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
             if (error as? RoomServerError)?.status == 401 {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
@@ -831,8 +839,9 @@ final class RoomStore {
         }
     }
 
-    func observeFriendRead(_ chat: RoomChat, messageId: String) async {
-        guard !Task.isCancelled, chat.kind == .friend, let current = account,
+    func observeFriendsRead(_ chat: RoomChat, messageId: String, sessionID: UUID) async {
+        guard !Task.isCancelled, sessionID == accountSessionID, let current = account,
+              session?.code == current.profile.code, canObserveFriendsRead(chat),
               messages[chat.id]?.last?.id == messageId else { return }
         if !supportsPrivateReadPositions {
             guard friendRead[chat.id] != messageId else { return }
@@ -841,19 +850,38 @@ final class RoomStore {
             rebuild()
             return
         }
-        guard friendPreviews[chat.id]?.readMessageId != messageId,
-              confirmedFriendRead[chat.id] != messageId else { return }
+        guard confirmedFriendsRead[chat.id] != messageId,
+              chat.kind != .friend || friendPreviews[chat.id]?.readMessageId != messageId else { return }
         let request = UUID()
-        pendingFriendRead[chat.id] = request
+        pendingFriendsRead[chat.id] = request
         defer {
-            if pendingFriendRead[chat.id] == request { pendingFriendRead.removeValue(forKey: chat.id) }
+            if pendingFriendsRead[chat.id] == request { pendingFriendsRead.removeValue(forKey: chat.id) }
         }
         let service = FriendsTransport(http: http, origin: current.origin)
+        let scope = chat.kind == .group ? "groupId" : "code"
         guard let result = try? await service.action(PrivateReadPosition.self, "read-position", token: current.token,
-            fields: ["actorCode": current.profile.code, "code": chat.id, "messageId": messageId]),
-            !Task.isCancelled, account?.token == current.token, pendingFriendRead[chat.id] == request else { return }
-        confirmedFriendRead[chat.id] = result.messageId
-        rebuild()
+            fields: ["actorCode": current.profile.code, scope: chat.id, "messageId": messageId]),
+            let confirmedMessageID = result.messageId,
+            !Task.isCancelled, sessionID == accountSessionID, account?.token == current.token,
+            pendingFriendsRead[chat.id] == request, canObserveFriendsRead(chat) else { return }
+        if contactState?.friendInbox != nil {
+            // The receipt confirms only the cursor. A newer incoming message may already be unread.
+            confirmedFriendsRead[chat.id] = messageId
+            await refreshFriendsState(current)
+        } else {
+            confirmedFriendsRead[chat.id] = confirmedMessageID
+            rebuild()
+        }
+    }
+
+    func canObserveFriendsRead(_ chat: RoomChat) -> Bool {
+        switch chat.kind {
+        case .friend: friends.contains { $0.id == chat.id }
+        case .group:
+            supportsGroupReadPositions && groupSummaries[chat.id]?.membership == "joined"
+                && groupDetails[chat.id]?.room.membership == "joined"
+        case .agent: false
+        }
     }
 
     @discardableResult
@@ -1612,12 +1640,13 @@ final class RoomStore {
         supportsFriendImageWrites = false
         friendImageEligibility.removeAll()
         supportsPrivateReadPositions = false
+        supportsGroupReadPositions = false
         contactPreferences = nil
         contactPreferencesRevision = 0
         friendPreviews = [:]
         friendRead = [:]
-        confirmedFriendRead = [:]
-        pendingFriendRead = [:]
+        confirmedFriendsRead = [:]
+        pendingFriendsRead = [:]
         friendLoads = [:]
         groupSummaries = [:]
         groupDetails = [:]
@@ -1669,6 +1698,8 @@ final class RoomStore {
         groupLoads.removeValue(forKey: id)
         groupDetails.removeValue(forKey: id)
         messages.removeValue(forKey: id)
+        confirmedFriendsRead.removeValue(forKey: id)
+        pendingFriendsRead.removeValue(forKey: id)
     }
 
     private func groupMessage(_ message: FriendGroupMessage, agents: [FriendGroupDetail.Agent], account: AccountCredentials) -> RoomMessage {
@@ -1908,22 +1939,32 @@ final class RoomStore {
         }
         friends = contacts.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
             .map { RoomFriend(id: $0.code, name: $0.name, summary: $0.code) }
+        let directInbox = contactState?.friendInbox.map {
+            Dictionary($0.direct.map { ($0.code, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        let unreadGroups = Set(contactState?.friendInbox?.groupUnread ?? [])
         var rows = friends.map { friend in
             let last = messages[friend.id]?.last
-            let preview = friendPreviews[friend.id]
-            let alreadyRead = preview.map {
-                if supportsPrivateReadPositions {
-                    return $0.id == $0.readMessageId || $0.id == confirmedFriendRead[friend.id]
-                }
-                return $0.id == friendRead[friend.id]
-            } ?? false
-            let incoming = preview?.from != session?.code && !alreadyRead
-            if let preview, (preview.createdAt ?? .distantPast) >= (last?.time ?? .distantPast) {
-                return RoomChat(id: friend.id, title: friend.name, summary: preview.text, kind: .friend,
-                                time: preview.createdAt, unreadCount: incoming ? 1 : 0)
+            let latestPreview = friendPreviews[friend.id].flatMap { preview in
+                (preview.createdAt ?? .distantPast) >= (last?.time ?? .distantPast) ? preview : nil
             }
-            return RoomChat(id: friend.id, title: friend.name, summary: last?.text ?? "Open conversation",
-                            kind: .friend, time: last?.time ?? times[friend.id], unreadCount: 0)
+            let unread: Bool
+            if let directInbox {
+                unread = directInbox[friend.id]?.unread == true
+            } else if let preview = latestPreview, preview.from != session?.code {
+                unread = if supportsPrivateReadPositions {
+                    preview.id != preview.readMessageId && preview.id != confirmedFriendsRead[friend.id]
+                } else {
+                    preview.id != friendRead[friend.id]
+                }
+            } else {
+                unread = false
+            }
+            let summary = latestPreview?.text ?? last?.text ?? "Open conversation"
+            let previewTime = latestPreview == nil ? last?.time ?? times[friend.id] : latestPreview?.createdAt
+            let time = [previewTime, directInbox?[friend.id]?.lastMessageAt].compactMap { $0 }.max()
+            return RoomChat(id: friend.id, title: friend.name, summary: summary, kind: .friend,
+                            time: time, unreadCount: unread ? 1 : 0)
         }
 
         for group in groupSummaries.values.sorted(by: { $0.id < $1.id }) {
@@ -1931,7 +1972,7 @@ final class RoomStore {
             case "joined":
                 let last = messages[group.id]?.last
                 rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? String(localized: "Friends group"),
-                                     kind: .group, time: last?.time, unreadCount: 0))
+                                     kind: .group, time: last?.time, unreadCount: unreadGroups.contains(group.id) ? 1 : 0))
             case "invited":
                 let inviter = contactState?.relationships?.first { $0.person.code == group.owner }?.person.name ?? group.owner
                 todo.append(RoomApproval(id: "group-invite/" + group.id, title: group.title,
