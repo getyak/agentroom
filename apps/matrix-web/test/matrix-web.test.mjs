@@ -4,6 +4,7 @@ import { matrixWebCsp, matrixWebPolicy } from '../policy.mjs';
 import { authorizeFriends, logoutMatrix, matrixFetch, matchesBinding, parseSavedSession, storageNamespace } from '../src/transport.ts';
 import { eligibleRoom, messageRow } from '../src/rooms.ts';
 import { expiredPermit, maximumPermitMs, permitDeadline } from '../src/permit.ts';
+import { cryptoCleanupMs, isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from '../src/crypto-scope.ts';
 
 const env = { AGENTROOM_MATRIX_WEB_ORIGIN: 'https://matrix-web.example.org', AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: 'https://friends.example.org',
   AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://matrix.example.org,https://matrix.example.net' };
@@ -115,6 +116,62 @@ test('same-tab state binds credentials to known account, source and device scope
     { home: policy.homes[1] }, { mxid: '@other:example.org' }, { device: 'ARWEB_' + 'b'.repeat(32) }]) {
     assert.notEqual(await storageNamespace({ ...session, ...update }), prefix);
   }
+});
+
+test('a crypto retirement can release its caller before IndexedDB close and delete finish', async t => {
+  const prefix = await storageNamespace(session);
+  const nextPrefix = await storageNamespace({ ...session, device: 'ARWEB_' + 'b'.repeat(32) });
+  const marker = new Map();
+  const storage = { getItem: key => marker.get(key) ?? null,
+    setItem: (key, value) => marker.set(key, value), removeItem: key => marker.delete(key) };
+  const databases = new Set([prefix]);
+  const oldClose = Promise.withResolvers();
+  const blockedDelete = Promise.withResolvers();
+  const deletionStarted = Promise.withResolvers();
+  const deletionFinished = Promise.withResolvers();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  rememberCryptoScope(storage, prefix);
+  assert.equal(isCurrentCryptoScope(storage, prefix), true);
+  const retiring = retireCryptoScope(storage, prefix, oldClose.promise, async retiringPrefix => {
+    deletionStarted.resolve(retiringPrefix);
+    await blockedDelete.promise;
+    databases.delete(retiringPrefix);
+    deletionFinished.resolve();
+  });
+  assert.equal(isCurrentCryptoScope(storage, prefix), false);
+  t.mock.timers.tick(cryptoCleanupMs);
+  await retiring;
+  assert.equal(databases.has(prefix), true);
+  assert.equal(isCurrentCryptoScope(storage, prefix), false);
+  rememberCryptoScope(storage, nextPrefix);
+  databases.add(nextPrefix);
+  oldClose.resolve();
+  assert.equal(await deletionStarted.promise, prefix);
+  assert.equal(isCurrentCryptoScope(storage, prefix), false);
+  blockedDelete.resolve();
+  await deletionFinished.promise;
+  assert.equal(isCurrentCryptoScope(storage, nextPrefix), true);
+  assert.deepEqual([...databases], [nextPrefix]);
+});
+
+test('an already-started crypto deletion can remain blocked after the retirement deadline', async t => {
+  const prefix = await storageNamespace(session);
+  const marker = new Map();
+  const storage = { getItem: key => marker.get(key) ?? null,
+    setItem: (key, value) => marker.set(key, value), removeItem: key => marker.delete(key) };
+  const blockedDelete = Promise.withResolvers();
+  const deletionStarted = Promise.withResolvers();
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  rememberCryptoScope(storage, prefix);
+  const retiring = retireCryptoScope(storage, prefix, Promise.resolve(), retiringPrefix => {
+    deletionStarted.resolve(retiringPrefix);
+    return blockedDelete.promise;
+  });
+  assert.equal(await deletionStarted.promise, prefix);
+  t.mock.timers.tick(cryptoCleanupMs);
+  await retiring;
+  assert.equal(isCurrentCryptoScope(storage, prefix), false);
+  blockedDelete.reject(new Error('IndexedDB deletion failed after the deadline'));
 });
 
 test('only joined standard Megolm rooms and encrypted original text are projected', () => {

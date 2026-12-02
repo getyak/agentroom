@@ -7,6 +7,7 @@ import { eligibleRoom, messageRow, roomRow, type MessageRow, type RoomRow } from
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
 import { expiredPermit, requestPermit, type Permit } from './permit.ts';
+import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
 type ViewState = 'checking' | 'login' | 'connecting' | 'live' | 'paused' | 'locked' | 'ended';
@@ -62,7 +63,7 @@ export class MatrixWorkspace {
     this.render = render;
   }
 
-  // The callback holds the lock through cancellation, SDK initialization, stop and cleanup.
+  // The callback holds the lock through SDK cancellation and retirement of the current crypto scope.
   async run() {
     this.show('checking');
     await navigator.locks.request('agentroom:matrix-web-device:v1', { ifAvailable: true }, async lock => {
@@ -76,8 +77,16 @@ export class MatrixWorkspace {
         if (this.lifetime.signal.aborted) return;
         const raw = sessionStorage.getItem(sessionKey);
         // Capture the retirement handle before admission, without starting the SDK.
-        this.session = parseSavedSession(raw, this.policy) ?? undefined;
+        const saved = parseSavedSession(raw, this.policy);
+        if (saved) {
+          const prefix = await storageNamespace(saved);
+          if (isCurrentCryptoScope(localStorage, prefix)) {
+            this.session = saved;
+            this.namespace = prefix;
+          }
+        }
         if (raw && !this.session) sessionStorage.removeItem(sessionKey);
+        if (this.lifetime.signal.aborted) return;
         document.addEventListener('visibilitychange', this.visibilityChanged);
         document.addEventListener('freeze', this.freeze);
         document.addEventListener('resume', this.resume);
@@ -95,16 +104,18 @@ export class MatrixWorkspace {
         window.removeEventListener('offline', this.offline);
         window.clearTimeout(this.timer);
         if (this.frame !== undefined) window.cancelAnimationFrame(this.frame);
-        await this.commands;
         const session = this.session;
         if (this.discard && session) {
           const receipt = this.revoke ? logoutMatrix(session) : Promise.resolve(false);
-          const namespace = this.namespace ?? await storageNamespace(session);
-          const cleanup = this.cleanupClient ?? createClient({ baseUrl: session.home, logger, disableVoip: true,
-            fetchFn: matrixFetch(session.home, this.lifetime.signal) });
-          const [confirmed] = await Promise.all([receipt, cleanup.clearStores({ cryptoDatabasePrefix: namespace }).catch(() => {})]);
+          const cleanupClient = this.cleanupClient;
+          const cleanup = this.namespace && retireCryptoScope(localStorage, this.namespace, this.commands, prefix => {
+            const client = cleanupClient ?? createClient({ baseUrl: session.home, logger, disableVoip: true,
+              fetchFn: matrixFetch(session.home, this.lifetime.signal) });
+            return client.clearStores({ cryptoDatabasePrefix: prefix });
+          }).catch(() => {});
+          const [confirmed] = await Promise.all([receipt, cleanup]);
           if (this.explicitDisconnect) this.show('ended', confirmed ? '已断开此浏览器设备。' : '已清除本地会话。请在 Matrix 客户端核对旧设备。');
-        }
+        } else await this.commands;
         this.session = undefined;
         this.binding = undefined;
         this.cleanupClient = undefined;
@@ -184,7 +195,13 @@ export class MatrixWorkspace {
   private async activate(session: Session, wave: AbortSignal) {
     await this.checkSession(session, wave);
     if (this.provisional) {
-      try { sessionStorage.setItem(sessionKey, JSON.stringify(session)); }
+      const prefix = await storageNamespace(session);
+      this.assertForeground(wave);
+      this.namespace = prefix;
+      try {
+        rememberCryptoScope(localStorage, prefix);
+        sessionStorage.setItem(sessionKey, JSON.stringify(session));
+      }
       catch { throw new AuthorityFailure('浏览器无法保护此标签页的加密会话。', true); }
       this.provisional = false;
     }
@@ -305,8 +322,9 @@ export class MatrixWorkspace {
 
   private async startMatrix(session: Session, wave: AbortSignal) {
     this.show('connecting');
-    this.namespace = await storageNamespace(session);
     this.assertForeground(wave);
+    const prefix = this.namespace;
+    if (!prefix) throw new AuthorityFailure('浏览器无法保护此标签页的加密会话。', true);
     const sync = new AbortController();
     const requirePermit = () => {
       if (!this.isForeground(wave) || this.syncLifetime !== sync || !this.permit?.remaining()) throw expiredPermit();
@@ -317,7 +335,7 @@ export class MatrixWorkspace {
       useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod] });
     this.client = this.cleanupClient = client;
     try {
-      await client.initRustCrypto({ useIndexedDB: true, cryptoDatabasePrefix: this.namespace, storageKey: new Uint8Array(session.key) });
+      await client.initRustCrypto({ useIndexedDB: true, cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(session.key) });
       requirePermit();
       client.on(ClientEvent.Sync, phase => {
         if (this.client !== client || sync.signal.aborted) return;
