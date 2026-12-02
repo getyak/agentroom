@@ -2222,7 +2222,8 @@ final class RoomStore {
                     try Task.checkCancellation()
                     guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport), consent.matchesSourceSnapshot(snapshot)
                     else { throw Self.staleApproval() }
-                    let (receipt, hadReceipt) = try self.sourceApprovalReceipt(key, reviewed: submission)
+                    let (receipt, hadReceipt) = try self.sourceApprovalReceipt(key, reviewed: submission,
+                        choices: approval.choices, supportsLegacyReplacement: snapshot.approvalConsentLegacyReplacement == true)
                     guard let pending = receipt.sourceApproval else { throw Self.staleApproval() }
                     let result: RoomSourceDecisionReply
                     do {
@@ -2231,11 +2232,12 @@ final class RoomStore {
                             numberFields: ["version": pending.version], pathComponents: [pending.binding.requestID])
                     } catch let error as RoomServerError {
                         let reviewedDetailsChanged = error.status == 409 && error.code == "mobile_approval_consent_changed"
+                        let legacyAlreadyRecorded = error.status == 409 && error.code == "mobile_approval_legacy_attempt_recorded"
                         let firstAttemptRejected = !hadReceipt && (400...499).contains(error.status) && error.status != 408 && error.status != 429
-                        if (reviewedDetailsChanged || firstAttemptRejected),
+                        if (reviewedDetailsChanged || legacyAlreadyRecorded || firstAttemptRejected),
                            self.accountSessionID == consent.sessionID, self.isCurrentSource(transport),
                            self.receipts[key]?.requestId == receipt.requestId, self.receipts[key]?.sourceApproval == pending {
-                            self.finishReceipt(key)
+                            self.rejectSourceApprovalReceipt(key, submission: pending)
                         }
                         throw error
                     } catch is DecodingError {
@@ -3277,16 +3279,31 @@ final class RoomStore {
         RoomServerError(status: 0, message: String(localized: "The previous request is unconfirmed. Retry the same request first."))
     }
 
-    private func sourceApprovalReceipt(_ key: String, reviewed: RoomSourceApprovalSubmission) throws -> (Receipt, hadReceipt: Bool) {
+    private static func checkLegacySourceDecision() -> RoomServerError {
+        RoomServerError(status: 0, message: String(localized: "Check the previous decision on the source Mac."))
+    }
+
+    private func sourceApprovalReceipt(_ key: String, reviewed: RoomSourceApprovalSubmission, choices: [RoomApprovalChoice],
+                                        supportsLegacyReplacement: Bool) throws -> (Receipt, hadReceipt: Bool) {
         let selected: (submission: RoomSourceApprovalSubmission, requestID: String, hadReceipt: Bool)
         if let saved = receipts[key] {
-            // Older receipts already attempted the original body without a digest.
-            let pending = saved.sourceApproval ?? reviewed.legacyRetry
-            if saved.reaction == nil, pending.consentDigest == nil, reviewed.consentDigest != nil {
-                throw RoomServerError(status: 0, message: String(localized: "Check the previous decision on the source Mac."))
+            guard saved.reaction == nil else { throw Self.unconfirmedSourceDecision() }
+            let pending: RoomSourceApprovalSubmission
+            if let stored = saved.sourceApproval {
+                pending = stored
+            } else {
+                // Older receipts retained a fingerprint of the choice rather than the choice itself.
+                guard let original = choices.first(where: { Self.fingerprint("\(reviewed.version)/\($0.id)") == saved.fingerprint })
+                else { throw reviewed.consentDigest == nil ? Self.unconfirmedSourceDecision() : Self.checkLegacySourceDecision() }
+                pending = reviewed.legacySubmission(choice: original.id)
             }
-            guard saved.fingerprint == Self.fingerprint(pending.receiptMaterial), saved.reaction == nil,
-                  let reconciled = pending.reconciled(with: reviewed, savedID: saved.requestId) else {
+            if !supportsLegacyReplacement,
+               pending.legacyReplacement != nil || (pending.consentDigest == nil && reviewed.consentDigest != nil) {
+                throw Self.checkLegacySourceDecision()
+            }
+            guard saved.fingerprint == Self.fingerprint(pending.receiptMaterial),
+                  let reconciled = pending.reconciled(with: reviewed, savedID: saved.requestId,
+                                                       supportsLegacyReplacement: supportsLegacyReplacement) else {
                 throw Self.unconfirmedSourceDecision()
             }
             if reconciled.hadReceipt && saved.sourceApproval != nil { return (saved, true) }
@@ -3294,13 +3311,27 @@ final class RoomStore {
         } else {
             selected = (reviewed, UUID().uuidString, false)
         }
-        let value = Receipt(fingerprint: Self.fingerprint(selected.submission.receiptMaterial), requestId: selected.requestID,
-                            sourceApproval: selected.submission)
+        let value = try saveSourceApprovalReceipt(key, requestID: selected.requestID, submission: selected.submission)
+        return (value, selected.hadReceipt)
+    }
+
+    private func saveSourceApprovalReceipt(_ key: String, requestID: String, submission: RoomSourceApprovalSubmission) throws -> Receipt {
+        let value = Receipt(fingerprint: Self.fingerprint(submission.receiptMaterial), requestId: requestID, sourceApproval: submission)
         var next = receipts
         next[key] = value
         try RoomKeychain.save(next, key: "receipts")
         receipts = next
-        return (value, selected.hadReceipt)
+        return value
+    }
+
+    private func rejectSourceApprovalReceipt(_ key: String, submission: RoomSourceApprovalSubmission) {
+        if let legacy = submission.replacedLegacySubmission {
+            // A rejected replacement leaves the old request available to fence again. Keep the
+            // guarded receipt intact if the local credential store cannot save that identity.
+            _ = try? saveSourceApprovalReceipt(key, requestID: legacy.requestID, submission: legacy.submission)
+        } else {
+            finishReceipt(key)
+        }
     }
 
     private func receipt(_ key: String, material: String) throws -> String {

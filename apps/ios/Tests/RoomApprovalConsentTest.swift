@@ -136,23 +136,52 @@ struct RoomApprovalConsentTest {
             scope: .source(id: "source", origin: endpoint, deviceDigest: "repaired", requestID: "request"))!
         let otherPairing = repaired.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
         precondition(persisted.reconciled(with: otherPairing, savedID: clientID) == nil)
-        let persistedLegacy = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: JSONEncoder().encode(attempt.legacyRetry))
+        let legacyAttempt = attempt.legacySubmission(choice: attempt.choice)
+        let persistedLegacy = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: JSONEncoder().encode(legacyAttempt))
         precondition(persistedLegacy.reconciled(with: freshReview, savedID: clientID) == nil)
         let legacySubmission = legacyConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
         let legacyRetry = persistedLegacy.reconciled(with: legacySubmission, savedID: clientID)!
         precondition(legacyRetry.hadReceipt && legacyRetry.requestID == clientID)
         precondition(legacyRetry.submission.fields(clientID: legacyRetry.requestID) == ["choice": "approve", "clientId": clientID])
         precondition(persistedLegacy.reconciled(with: anotherChoice, savedID: clientID) == nil)
-        precondition(persisted.reconciled(with: attempt.legacyRetry, savedID: clientID) == nil)
+        precondition(persisted.reconciled(with: legacyAttempt, savedID: clientID) == nil)
         precondition(persistedLegacy.receiptMaterial == "4/approve")
         precondition(persisted.receiptMaterial != persistedLegacy.receiptMaterial)
+        let capableSource = try source(advertisesDigest: true, supportsLegacyReplacement: true, approval: [
+            "consentDigest": digest,
+            "choices": [["key": "reject", "label": "Decline"]],
+        ])
+        precondition(capableSource.approvalConsentLegacyReplacement == true)
+        precondition(legacy.approvalConsentLegacyReplacement == nil)
+
+        let capableRow = capableSource.roomApproval(capableSource.approvals[0])
+        let capableConsent = RoomApprovalConsent(sessionID: session, approval: capableRow, choice: capableRow.choices[0], scope: scope)!
+        precondition(capableConsent.matchesSourceSnapshot(capableSource))
+        let modernChoice = capableConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
+        let migrated = persistedLegacy.reconciled(with: modernChoice, savedID: clientID, supportsLegacyReplacement: true)!
+        precondition(!migrated.hadReceipt && migrated.requestID != clientID)
+        precondition(migrated.submission.fields(clientID: migrated.requestID) == [
+            "choice": "reject", "clientId": migrated.requestID, "consentDigest": digest,
+            "replacesLegacyClientId": clientID, "replacesLegacyChoice": "approve",
+        ])
+        let storedMigration = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: JSONEncoder().encode(migrated.submission))
+        precondition(storedMigration.reconciled(with: modernChoice, savedID: migrated.requestID) == nil)
+        let migratedRetry = storedMigration.reconciled(with: modernChoice, savedID: migrated.requestID, supportsLegacyReplacement: true)!
+        precondition(migratedRetry.hadReceipt && migratedRetry.requestID == migrated.requestID && migratedRetry.submission == storedMigration)
+        let supersededMigration = storedMigration.reconciled(with: freshReview, savedID: migrated.requestID, supportsLegacyReplacement: true)!
+        let oldIdentity = supersededMigration.submission.replacedLegacySubmission!
+        precondition(!supersededMigration.hadReceipt && supersededMigration.requestID != migrated.requestID)
+        precondition(supersededMigration.submission.fields(clientID: supersededMigration.requestID)["replacesLegacyClientId"] == clientID)
+        precondition(oldIdentity.requestID == clientID && oldIdentity.submission == persistedLegacy)
+        precondition(persistedLegacy.reconciled(with: otherActor, savedID: clientID, supportsLegacyReplacement: true) == nil)
     }
 
     private static func decisionReply(_ json: String) throws -> RoomSourceDecisionReply {
         try JSONDecoder().decode(RoomSourceDecisionReply.self, from: Data(json.utf8))
     }
 
-    private static func source(id: String = "source", advertisesDigest: Bool = false, approval changes: [String: Any] = [:]) throws -> SourceState {
+    private static func source(id: String = "source", advertisesDigest: Bool = false, supportsLegacyReplacement: Bool = false,
+                               approval changes: [String: Any] = [:]) throws -> SourceState {
         var approval: [String: Any] = [
             "id": "request", "threadId": "thread", "title": "Review request", "summary": "Write one file",
             "version": 4, "state": "pending", "preview": "/tmp/example", "choices": [["key": "approve", "label": "Allow"]],
@@ -162,6 +191,7 @@ struct RoomApprovalConsentTest {
             "sourceId": id, "sourceName": "My Mac", "agents": [], "threads": [], "approvals": [approval],
         ]
         if advertisesDigest { state["approvalConsentDigests"] = true }
+        if supportsLegacyReplacement { state["approvalConsentLegacyReplacement"] = true }
         return try JSONDecoder().decode(SourceState.self, from: JSONSerialization.data(withJSONObject: state))
     }
 }

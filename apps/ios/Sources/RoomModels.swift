@@ -844,6 +844,7 @@ struct SourceState: Decodable, Sendable {
     let indexedThreadIds: [String]?
     let textAttachments: Bool?
     let approvalConsentDigests: Bool?
+    let approvalConsentLegacyReplacement: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]

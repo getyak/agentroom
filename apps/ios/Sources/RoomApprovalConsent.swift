@@ -81,32 +81,73 @@ struct RoomSourceApprovalSubmission: Codable, Equatable {
         let requestID: String
     }
 
+    struct LegacyIdentity: Codable, Equatable {
+        let requestID: String
+        let choice: String
+    }
+
     let binding: Binding
     let version: Int
     let choice: String
     let consentDigest: String?
+    let legacyReplacement: LegacyIdentity?
 
-    var legacyRetry: Self { .init(binding: binding, version: version, choice: choice, consentDigest: nil) }
+    init(binding: Binding, version: Int, choice: String, consentDigest: String?, legacyReplacement: LegacyIdentity? = nil) {
+        self.binding = binding
+        self.version = version
+        self.choice = choice
+        self.consentDigest = consentDigest
+        self.legacyReplacement = legacyReplacement
+    }
+
+    func legacySubmission(choice: String) -> Self {
+        .init(binding: binding, version: version, choice: choice, consentDigest: nil)
+    }
+
+    var replacedLegacySubmission: (requestID: String, submission: Self)? {
+        guard let legacyReplacement else { return nil }
+        return (legacyReplacement.requestID, legacySubmission(choice: legacyReplacement.choice))
+    }
 
     var receiptMaterial: String {
+        if let consentDigest, let legacyReplacement {
+            return "source-approval-legacy-replacement/v1/" + [String(version), choice, consentDigest,
+                legacyReplacement.requestID, legacyReplacement.choice].map { "\($0.utf8.count):\($0)" }.joined()
+        }
         if let consentDigest { return "source-approval/v1/\(version)/\(choice)/\(consentDigest)" }
         return "\(version)/\(choice)"
     }
 
-    func reconciled(with reviewed: Self, savedID: String) -> (submission: Self, requestID: String, hadReceipt: Bool)? {
-        guard binding == reviewed.binding, version == reviewed.version else { return nil }
-        if let consentDigest, let reviewedDigest = reviewed.consentDigest {
-            guard SourceState.Approval.ConsentDigest.isValid(consentDigest),
-                  SourceState.Approval.ConsentDigest.isValid(reviewedDigest) else { return nil }
-            if consentDigest != reviewedDigest { return (reviewed, UUID().uuidString, false) }
+    func reconciled(with reviewed: Self, savedID: String,
+                    supportsLegacyReplacement: Bool = false) -> (submission: Self, requestID: String, hadReceipt: Bool)? {
+        guard binding == reviewed.binding, version == reviewed.version,
+              legacyReplacement == nil || supportsLegacyReplacement else { return nil }
+        if let reviewedDigest = reviewed.consentDigest {
+            guard SourceState.Approval.ConsentDigest.isValid(reviewedDigest) else { return nil }
+            if let consentDigest {
+                guard SourceState.Approval.ConsentDigest.isValid(consentDigest) else { return nil }
+                if consentDigest != reviewedDigest {
+                    let replacement = reviewed.withLegacyReplacement(legacyReplacement)
+                    return (replacement, UUID().uuidString, false)
+                }
+            } else if supportsLegacyReplacement {
+                let replacement = reviewed.withLegacyReplacement(.init(requestID: savedID, choice: choice))
+                return (replacement, UUID().uuidString, false)
+            }
         }
         guard choice == reviewed.choice, consentDigest == reviewed.consentDigest else { return nil }
         return (self, savedID, true)
     }
 
+    private func withLegacyReplacement(_ legacy: LegacyIdentity?) -> Self {
+        .init(binding: binding, version: version, choice: choice, consentDigest: consentDigest, legacyReplacement: legacy)
+    }
+
     func fields(clientID: String) -> [String: String] {
         var fields = ["choice": choice, "clientId": clientID]
         fields["consentDigest"] = consentDigest
+        fields["replacesLegacyClientId"] = legacyReplacement?.requestID
+        fields["replacesLegacyChoice"] = legacyReplacement?.choice
         return fields
     }
 }
