@@ -69,7 +69,7 @@ Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a s
 
 ### Live Activity acceptance
 
-On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` and `apps/ios/Tests/RoomLiveActivityModelsTest.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex` and run the resulting executable. This covers mixed service versions, environment mapping, exact session and pairing scope, and token rotation receipts.
+On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` and `apps/ios/Tests/RoomLiveActivityModelsTest.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex` and run the resulting executable. This covers mixed service versions, environment mapping, exact session and pairing scope, token rotation receipts, and startup recovery after an interrupted binding.
 
 Use a fresh fixture with `AGENTROOM_IOS_TEST_LIVE_ACTIVITY=1` and select only `AgentRoomUITests/AgentRoomAcceptanceTests/testExactRunLiveActivity`. This run uses the deterministic fixture and requires `AGENTROOM_IOS_REAL_MODEL` to be unset. The test signs in and pairs normally, holds one source run to queue a second, and selects the second run's Track button. The fixture waits for the app's authenticated exact-run reads in both queued and running phases. The Stop button appears only after ActivityKit accepts the request. Stopping tracking restores the second run's button while its source execution is still active. The fixture then serves the older companion response, verifies the conversation still loads without a Track button, and finishes the run.
 

@@ -56,5 +56,35 @@ struct RoomLiveActivityModelsTest {
         let restored = try decoder.decode(RoomAgentRunActivityRoute.self, from: encoded)
         precondition(restored == route)
         precondition(push.acknowledge(version: 2) && push.acknowledgedVersion == 2)
+
+        var preparation = stop
+        preparation.preparedRouteID = route.id
+        let journal = try decoder.decode([RoomAgentRunPushStop].self, from: JSONEncoder().encode([preparation]))
+        precondition(journal == [preparation])
+        let now = Date()
+        precondition(!preparation.canStop(for: account, now: now))
+        let beforeRouteSave = RoomAgentRunPushStop.recover(journal, saved: nil, activityRouteID: nil, now: now)
+        precondition(beforeRouteSave.route == nil && beforeRouteSave.stops == [stop])
+        precondition(beforeRouteSave.stops[0].canStop(for: account, now: now))
+        let beforeActivityRequest = RoomAgentRunPushStop.recover(journal, saved: route, activityRouteID: nil, now: now)
+        precondition(beforeActivityRequest.route == nil && beforeActivityRequest.stops == [stop])
+        let afterActivityRequest = RoomAgentRunPushStop.recover(journal, saved: route, activityRouteID: route.id, now: now)
+        precondition(afterActivityRequest.route == route && afterActivityRequest.stops.isEmpty)
+
+        let explicitStop = try decoder.decode(RoomAgentRunPushStop.self, from: JSONEncoder().encode(stop))
+        let afterStop = RoomAgentRunPushStop.recover([explicitStop], saved: route, activityRouteID: route.id, now: now)
+        precondition(afterStop.route == nil && afterStop.stops == [stop])
+        var anotherPreparation = preparation
+        anotherPreparation.preparedRouteID = UUID()
+        let wrongActivity = RoomAgentRunPushStop.recover([anotherPreparation], saved: route, activityRouteID: route.id, now: now)
+        precondition(wrongActivity.route == nil && wrongActivity.stops == [stop])
+
+        let anotherSession = RoomAgentRunPushStop(id: stop.id, accountOrigin: stop.accountOrigin,
+            accountCode: stop.accountCode, accountFingerprint: RoomAgentRunPushRegistration.fingerprint(signedInAgain.token),
+            expiresAt: stop.expiresAt, preparedRouteID: route.id)
+        let underDifferentSession = RoomAgentRunPushStop.recover([anotherSession], saved: route, activityRouteID: route.id, now: now)
+        precondition(underDifferentSession.route == route && underDifferentSession.stops.count == 1)
+        precondition(underDifferentSession.stops[0].canStop(for: signedInAgain, now: now) &&
+            !underDifferentSession.stops[0].canStop(for: account, now: now))
     }
 }

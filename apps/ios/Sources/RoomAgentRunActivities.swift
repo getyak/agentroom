@@ -19,17 +19,22 @@ final class RoomAgentRunActivities {
     func restore() {
         guard !restored, UIApplication.shared.isProtectedDataAvailable else { return }
         restored = true
-        pendingStops = (RoomKeychain.data([RoomAgentRunPushStop].self, key: Self.stopKey) ?? []).filter { $0.expiresAt > Date() }
         let activities = Activity<AgentRunActivityAttributes>.activities
         let saved = RoomKeychain.data(RoomAgentRunActivityRoute.self, key: Self.key)
-        if let saved, !pendingStops.contains(where: { $0.id == saved.push?.id }),
-           let existing = activities.first(where: { $0.attributes.routeID == saved.id && $0.activityState != .ended && $0.activityState != .dismissed }) {
-            route = saved
-            activityID = existing.id
-        } else {
-            if let saved, let push = saved.push { queueStop(push, route: saved) }
-            RoomKeychain.remove(Self.key)
+        let existing = saved.flatMap { route in
+            activities.first { $0.attributes.routeID == route.id && $0.activityState != .ended && $0.activityState != .dismissed }
         }
+        let journal = RoomKeychain.data([RoomAgentRunPushStop].self, key: Self.stopKey) ?? []
+        let recovered = RoomAgentRunPushStop.recover(journal, saved: saved, activityRouteID: existing?.attributes.routeID, now: Date())
+        pendingStops = recovered.stops
+        if let route = recovered.route, let existing {
+            self.route = route
+            activityID = existing.id
+        } else if let saved, let push = saved.push {
+            pendingStops = journalAppending(push, route: saved, preparedRouteID: nil)
+        }
+        if pendingStops != journal { try? RoomKeychain.save(pendingStops, key: Self.stopKey) }
+        if recovered.route == nil { RoomKeychain.remove(Self.key) }
         for orphan in activities where orphan.id != activityID {
             let orphanID = orphan.id
             Task { await Self.endActivity(orphanID, phase: nil) }
@@ -44,6 +49,10 @@ final class RoomAgentRunActivities {
             activityID = try Activity.request(attributes: AgentRunActivityAttributes(routeID: route.id),
                                               content: Self.content(phase), pushType: route.push == nil ? nil : .token).id
             self.route = route
+            if let index = pendingStops.firstIndex(where: { $0.preparedRouteID == route.id && $0.matches(route) }) {
+                pendingStops.remove(at: index)
+                try? RoomKeychain.save(pendingStops, key: Self.stopKey)
+            }
         } catch {
             RoomKeychain.remove(Self.key)
             throw error
@@ -97,15 +106,29 @@ final class RoomAgentRunActivities {
     }
 
     func queuedStops(for account: AccountCredentials) -> [RoomAgentRunPushStop] {
-        pendingStops.filter { $0.expiresAt > Date() && $0.matches(account) }
+        let now = Date()
+        return pendingStops.filter { $0.canStop(for: account, now: now) }
+    }
+
+    func recordPushPreparation(_ push: RoomAgentRunPushRegistration, route: RoomAgentRunActivityRoute) throws {
+        let journal = journalAppending(push, route: route, preparedRouteID: route.id)
+        try RoomKeychain.save(journal, key: Self.stopKey)
+        pendingStops = journal
     }
 
     func queueStop(_ push: RoomAgentRunPushRegistration, route: RoomAgentRunActivityRoute) {
-        pendingStops.removeAll { $0.id == push.id || $0.expiresAt <= Date() }
-        pendingStops.append(RoomAgentRunPushStop(id: push.id, accountOrigin: route.accountOrigin, accountCode: route.accountCode,
-            accountFingerprint: push.accountFingerprint, expiresAt: Date().addingTimeInterval(8 * 60 * 60)))
-        pendingStops = Array(pendingStops.suffix(8))
+        pendingStops = journalAppending(push, route: route, preparedRouteID: nil)
         try? RoomKeychain.save(pendingStops, key: Self.stopKey)
+    }
+
+    private func journalAppending(_ push: RoomAgentRunPushRegistration, route: RoomAgentRunActivityRoute,
+                                  preparedRouteID: UUID?) -> [RoomAgentRunPushStop] {
+        let now = Date()
+        var journal = pendingStops.filter { $0.id != push.id && $0.expiresAt > now }
+        journal.append(RoomAgentRunPushStop(id: push.id, accountOrigin: route.accountOrigin, accountCode: route.accountCode,
+            accountFingerprint: push.accountFingerprint, expiresAt: now.addingTimeInterval(8 * 60 * 60),
+            preparedRouteID: preparedRouteID))
+        return Array(journal.suffix(8))
     }
 
     func acknowledgeStop(_ id: String) {

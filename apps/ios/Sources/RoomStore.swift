@@ -917,6 +917,8 @@ final class RoomStore {
         }
         guard isCurrentAgentRunStart(route, using: transport), prepared.expiresAt > Date(),
               prepared.bindSecret.wholeMatch(of: Self.signInToken) != nil else { throw CancellationError() }
+        // Startup can recover this registration if the app exits after the Mac binds it.
+        try agentRunActivities.recordPushPreparation(push, route: route)
         let bound = try await transport.call(RoomAgentRunPushReply.self, "threads/\(route.threadID)/runs/\(route.runID)/live-activity",
             body: ["registrationId": push.id, "bindSecret": prepared.bindSecret])
         guard bound.ok, isCurrentAgentRunStart(route, using: transport), contactState?.liveActivityRegistration == true,

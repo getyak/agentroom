@@ -238,16 +238,42 @@ struct RoomAgentRunPushRegistration: Codable, Equatable, Sendable {
     func matches(_ account: AccountCredentials) -> Bool { accountFingerprint == Self.fingerprint(account.token) }
 }
 
-struct RoomAgentRunPushStop: Codable, Sendable {
+struct RoomAgentRunPushStop: Codable, Equatable, Sendable {
     let id: String
     let accountOrigin: URL
     let accountCode: String
     let accountFingerprint: String
     let expiresAt: Date
+    var preparedRouteID: UUID? = nil
 
     func matches(_ account: AccountCredentials) -> Bool {
         accountOrigin == account.origin && accountCode == account.profile.code &&
             accountFingerprint == RoomAgentRunPushRegistration.fingerprint(account.token)
+    }
+
+    func matches(_ route: RoomAgentRunActivityRoute) -> Bool {
+        id == route.push?.id && accountOrigin == route.accountOrigin &&
+            accountCode == route.accountCode && accountFingerprint == route.push?.accountFingerprint
+    }
+
+    func canStop(for account: AccountCredentials, now: Date) -> Bool {
+        preparedRouteID == nil && expiresAt > now && matches(account)
+    }
+
+    static func recover(_ journal: [Self], saved: RoomAgentRunActivityRoute?, activityRouteID: UUID?,
+                        now: Date) -> (route: RoomAgentRunActivityRoute?, stops: [Self]) {
+        let entries = journal.filter { $0.expiresAt > now }
+        let route = saved.flatMap { candidate -> RoomAgentRunActivityRoute? in
+            guard candidate.id == activityRouteID,
+                  !entries.contains(where: { $0.matches(candidate) && $0.preparedRouteID != candidate.id }) else { return nil }
+            return candidate
+        }
+        var stops = entries.filter { entry in
+            guard let route else { return true }
+            return entry.preparedRouteID != route.id || !entry.matches(route)
+        }
+        for index in stops.indices { stops[index].preparedRouteID = nil }
+        return (route, stops)
     }
 }
 
