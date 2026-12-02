@@ -64,7 +64,7 @@ let fixture, browser;
 try {
   const friendsOrigin = `http://${loopback}:${await listen(friends)}`;
   appOrigin = `http://${loopback}:${await listen(frontend)}`;
-  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true, historyBurst: true });
+  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true, historyBurst: true, prepareVerification: true });
   const { homeserver, userId, password } = fixture.contract;
   execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'test', '--outDir', dist], {
     cwd: app, env: { ...process.env, AGENTROOM_MATRIX_WEB_ORIGIN: appOrigin, AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: friendsOrigin,
@@ -98,11 +98,37 @@ try {
   await page.getByTestId('matrix-web-login').press('Enter');
   await expect(page.getByTestId('matrix-web-room')).toHaveCount(1, { timeout: 20_000 });
   assert.equal((await wasm)?.headers()['content-type'], 'application/wasm');
-  await page.getByText('设备与安全').click();
+  await page.getByTestId('matrix-web-device-details').click();
   const device = await page.getByTestId('matrix-web-device').textContent();
   assert.match(device, /^ARWEB_[a-f0-9]{32}$/);
-  await expect(page.getByText('设备已交叉签名核验')).toHaveCount(0);
+  const trust = page.getByTestId('matrix-web-device-trust');
+  await expect(trust).toHaveText('设备未核验', { timeout: 15_000 });
   console.log('PASS browser loaded local Rust WASM and joined one authorized standard encrypted room');
+
+  async function compareBrowserVerification(matches) {
+    await page.getByTestId('matrix-web-verification-request').press('Enter');
+    const otherDevice = await fixture.acceptBrowserVerification(device);
+    await expect(page.getByTestId('matrix-web-verification-status')).toContainText('设备 ' + otherDevice.deviceId);
+    await page.getByTestId('matrix-web-verification-start').press('Enter');
+    const comparison = await otherDevice.comparison();
+    const codes = page.getByTestId('matrix-web-verification-sas-code');
+    // Compare only in memory. Assertions and artifacts must not contain the SAS.
+    await expect.poll(async () => comparison.matches(await codes.allTextContents()), { timeout: 12_000 }).toBe(true);
+    if (matches) {
+      await Promise.all([page.getByTestId('matrix-web-verification-match').press('Enter'), comparison.confirm()]);
+    } else await page.getByTestId('matrix-web-verification-mismatch').press('Enter');
+    assert.equal(await comparison.finished(matches), true, 'The isolated SAS verification reached the wrong result.');
+    await expect(codes).toHaveCount(0);
+  }
+
+  await compareBrowserVerification(false);
+  await expect(trust).toHaveText('设备未核验');
+  assert.equal(await fixture.browserCrossSigned(device), false);
+  console.log('PASS rejecting the compared SAS leaves the exact browser device unsigned');
+  await compareBrowserVerification(true);
+  await expect(trust).toHaveText('设备已交叉签名核验', { timeout: 16_000 });
+  await expect.poll(() => fixture.browserCrossSigned(device), { timeout: 16_000 }).toBe(true);
+  console.log('PASS matched SAS cross-signs the exact browser device through its independently trusted Matrix device');
 
   const second = await context.newPage();
   let otherLogin = false;
@@ -127,6 +153,29 @@ try {
   await expect(timeline).toContainText(outbound);
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
+
+  const replyOriginal = 'Original synthetic reply anchor.';
+  const replyBody = 'Reply body from the federated peer.';
+  const privateFallback = 'Legacy synthetic fallback must stay concealed.';
+  const { originalId } = await fixture.sendReply(replyOriginal, replyBody, privateFallback);
+  const messageRow = text => timeline.getByTestId('matrix-web-message').filter({
+    has: page.getByTestId('matrix-web-message-body').filter({ hasText: text }),
+  });
+  const originalMessage = messageRow(replyOriginal);
+  const replyMessage = messageRow(replyBody);
+  const jump = replyMessage.getByTestId('matrix-web-reply-jump');
+  await expect(jump).toHaveText(replyOriginal, { timeout: 16_000 });
+  await expect(jump).toHaveAccessibleName('定位原消息 ' + replyOriginal);
+  await expect(timeline).not.toContainText(privateFallback);
+  await jump.press('Enter');
+  await expect(originalMessage).toBeFocused();
+  await page.screenshot({ path: join(directory, 'matrix-reply-430.png') });
+  assert.equal(await fixture.redactReplyOriginal(originalId), true);
+  await expect(originalMessage).toHaveCount(0);
+  await expect(replyMessage.getByTestId('matrix-web-reply-missing')).toBeVisible();
+  await expect(jump).not.toBeVisible();
+  await expect(timeline).not.toContainText(privateFallback);
+  console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
 
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);
@@ -222,12 +271,13 @@ try {
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });
   await page.reload();
-  await page.getByText('设备与安全').click();
+  await page.getByTestId('matrix-web-device-details').click();
   await expect(page.getByTestId('matrix-web-device')).toHaveText(device, { timeout: 16_000 });
+  await expect(trust).toHaveText('设备已交叉签名核验', { timeout: 16_000 });
   await page.getByTestId('matrix-web-room').press('Enter');
   await expect(timeline).toContainText(historical + '44', { timeout: 16_000 });
   assert.equal(repeatedLogin, false);
-  console.log('PASS same-tab reload restores the original device and decrypts previously received history');
+  console.log('PASS same-tab reload restores the original cross-signed device and decrypts previously received history');
 
   const longPoll = request => request.url().includes('/_matrix/client/') && new URL(request.url()).pathname.endsWith('/sync') &&
     Number(new URL(request.url()).searchParams.get('timeout')) > 0;

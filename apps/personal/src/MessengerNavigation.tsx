@@ -87,7 +87,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   const [notificationError, setNotificationError] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
   useEffect(() => setShowArchive(false), [organization?.actorCode]);
-  const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement } | null>(null);
+  const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement; anchor: DOMRectReadOnly } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());
   const contactById = new Map(contacts.map(contact => [contact.id, contact]));
@@ -177,15 +177,25 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   }, []);
   useEffect(() => {
     if (!menu) return;
-    menuRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
+    const panel = menuRef.current;
+    (panel?.querySelector<HTMLButtonElement>("button:not(:disabled)") ?? panel)?.focus({ preventScroll: true });
     const outside = (e: PointerEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenu(null); };
     const escape = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); restoreFocus(menu.id, menu.trigger); setMenu(null); } };
     const dismiss = () => setMenu(null);
+    const scroll = () => {
+      if (!menu.trigger.isConnected) { dismiss(); return; }
+      const next = menu.trigger.getBoundingClientRect();
+      if (next.left !== menu.anchor.left || next.top !== menu.anchor.top ||
+          next.right !== menu.anchor.right || next.bottom !== menu.anchor.bottom) dismiss();
+    };
     document.addEventListener("pointerdown", outside); document.addEventListener("keydown", escape);
-    window.addEventListener("resize", dismiss); window.addEventListener("scroll", dismiss, true);
-    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); window.removeEventListener("resize", dismiss); window.removeEventListener("scroll", dismiss, true); };
+    window.addEventListener("resize", dismiss); window.addEventListener("scroll", scroll, true);
+    return () => { document.removeEventListener("pointerdown", outside); document.removeEventListener("keydown", escape); window.removeEventListener("resize", dismiss); window.removeEventListener("scroll", scroll, true); };
   }, [menu]);
-  const showMenu = (id: string, trigger: HTMLElement, x: number, y: number) => setMenu({ id, trigger, x: Math.max(8, Math.min(x, innerWidth - 196)), y: Math.max(8, Math.min(y, innerHeight - (notifications && local.some(chat => chat.id === id) ? 230 : 148))) });
+  const showMenu = (id: string, trigger: HTMLElement, x: number, y: number, anchor = trigger.getBoundingClientRect()) => {
+    setMenu({ id, trigger, anchor, x: Math.max(8, Math.min(x, innerWidth - 196)),
+      y: Math.max(8, Math.min(y, innerHeight - (notifications && local.some(chat => chat.id === id) ? 230 : 148))) });
+  };
   const renderRow = (chat: ConversationEntry, pinnedRow: boolean) => {
     const attention = attentionLabel(chat);
     const muted = preference(chat)?.muted === true;
@@ -208,7 +218,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
           if (e.key === "F10" && e.shiftKey) {
             e.preventDefault();
             const rect = e.currentTarget.getBoundingClientRect();
-            showMenu(chat.id, e.currentTarget, rect.left, rect.bottom);
+            showMenu(chat.id, e.currentTarget, rect.left, rect.bottom, rect);
           }
         }}>
         <span className="im-chat-portrait"><Avatar group={chat.kind === "group"} members={chat.members} contact={chat.contact} />
@@ -257,7 +267,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
       {items.map(chat => renderRow(chat, pinnedIds.has(chat.id)))}
     </section>) : recent.map(chat => renderRow(chat, false))}
     {!loading && chats.length === 0 && <div className="im-list-empty"><span>{search ? "没有找到匹配的内容" : showArchive ? "没有归档会话" : filter === "unread" ? "没有未读消息" : filter === "pinned" ? "还没有置顶会话" : filter === "attention" ? "没有待处理事项或未读结果" : filter === "group" ? "还没有群聊" : "还没有聊天"}</span>{filter === "pinned" && !search && !showArchive && <small>在会话右侧点置顶，常聊的伙伴就会出现在这里。</small>}{filter === "all" && !search && !showArchive && <button onClick={onNew}>发起第一段聊天</button>}</div>}
-    {menu && menuChat && createPortal(<div ref={menuRef} className="im-conversation-menu" role="menu" aria-label="会话选项" data-testid="im-conversation-menu" style={{ left: menu.x, top: menu.y, maxHeight: Math.max(96, innerHeight - menu.y - 8), overflowY: "auto" }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={e => {
+    {menu && menuChat && createPortal(<div ref={menuRef} className="im-conversation-menu" role="menu" tabIndex={-1} aria-label="会话选项" data-testid="im-conversation-menu" style={{ left: menu.x, top: menu.y, maxHeight: Math.max(96, innerHeight - menu.y - 8), overflowY: "auto" }} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setMenu(null); }} onKeyDown={e => {
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault(); const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]; const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
