@@ -88,6 +88,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var targetAgentName: String? = nil
     var agentJobState: String? = nil
     var replyTo: String? = nil
+    var trackableRun: RoomAgentRunStatus? = nil
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
@@ -266,6 +267,19 @@ struct FriendMessage: Decodable, Sendable {
     let replyTo: String?
 }
 
+struct RoomAgentRunStatus: Decodable, Hashable, Sendable {
+    let runId: String
+    let messageId: String?
+    private let rawPhase: String
+
+    var phase: AgentRunPhase? { AgentRunPhase(rawValue: rawPhase) }
+
+    private enum CodingKeys: String, CodingKey {
+        case runId, messageId
+        case rawPhase = "phase"
+    }
+}
+
 struct SourceState: Decodable, Sendable {
     struct Agent: Decodable, Sendable {
         let id: String
@@ -290,6 +304,7 @@ struct SourceState: Decodable, Sendable {
         let updatedAt: Date?
         let status: String?
         let messages: [Message]?
+        let trackedRuns: [RoomAgentRunStatus]?
     }
 
     struct Approval: Decodable, Sendable {

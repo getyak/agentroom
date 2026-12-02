@@ -26,10 +26,12 @@ export function useFriendReadPosition(
         if (dialog && !dialog.contains(node)) return;
         const body = node.querySelector<HTMLElement>(`[data-friend-message-id="${CSS.escape(messageId)}"] [data-friend-message-body]`);
         if (!body) return;
-        const viewport = node.getBoundingClientRect(), bounds = body.getBoundingClientRect();
+        const bounds = Array.from(body.getClientRects()).filter(rect => rect.width > 0 && rect.height > 0).at(-1);
+        if (!bounds) return;
+        const viewport = node.getBoundingClientRect();
         const x = (bounds.left + bounds.right) / 2;
         const y = bounds.bottom - Math.min(bounds.height / 2, 4);
-        if (bounds.height === 0 || y < viewport.top || y >= viewport.bottom || !body.contains(document.elementFromPoint(x, y))) return;
+        if (y < viewport.top || y >= viewport.bottom || !body.contains(document.elementFromPoint(x, y))) return;
         pending.current.add(key);
         void friendAction("read-position", { actorCode, messageId, ...(code ? { code } : { groupId }) })
           .then(() => { acknowledged.current = key; })

@@ -79,7 +79,7 @@ try {
     clock += 1000;
     history.push(await sendDM(`History message ${index + 1}\nFirst line of older context\nSecond line of older context\nThird line of older context`));
   }
-  const initial = await sendDM('The latest message at chat open');
+  const initial = await sendDM('The latest message at chat open has a wide first line.\nEnd');
   const { room } = await act(peer.context, 'group-create', { title: 'Read position group', people: [owner.code], clientId: randomUUID() });
   await act(owner.context, 'group-answer', { groupId: room.id, decision: 'join' });
   const { message: groupMessage } = await act(peer.context, 'group-send', {

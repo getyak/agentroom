@@ -82,6 +82,12 @@ struct RoomChatView: View {
                         .accessibilityIdentifier("room-group-roster-button")
                 }
             }
+            if store.tracksAgentRun(in: chat) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Stop tracking run", systemImage: "xmark.circle") { store.stopTrackingAgentRun() }
+                        .accessibilityIdentifier("room-stop-tracking-run")
+                }
+            }
         }
         .sheet(isPresented: $showsGroupRoster) {
             if let groupDetail { RoomGroupRoster(detail: groupDetail) }
@@ -156,6 +162,21 @@ struct RoomChatView: View {
                 composerFocused = true
             } : nil)
             .accessibilityIdentifier("room-message-\(message.id)")
+        if message.isMine, let run = message.trackableRun, run.phase?.isTerminal == false,
+           store.canTrackAgentRun(in: chat) {
+            Button {
+                Task { await store.trackAgentRun(run, in: chat) }
+            } label: {
+                Label("Track run", systemImage: "waveform")
+                    .font(.subheadline)
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .disabled(store.isStartingAgentRunActivity)
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .accessibilityIdentifier("room-track-run-\(run.runId)")
+        }
     }
 
     private var composer: some View {

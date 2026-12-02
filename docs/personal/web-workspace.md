@@ -9,6 +9,10 @@
 - **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。解压后运行 `node runner.mjs doctor` 检查本机配置，再根据页面配对并启动。Linux、WSL 2 和 macOS 走同一套协议。参见[运行器安装与诊断](paired-runner.md)。
 - **登录会话** 在账号设置中可以查看并撤销其他 Web 或桌面 Friends 会话。Matrix 设备由其 homeserver 和客户端管理。
 
+## 好友与群邀请
+
+「请求」汇集当前账号收到的好友申请和群聊邀请。接受或拒绝后会从 Friends 重新读取状态。旧版服务提供通往联系人和群邀请的处理入口。Agent 授权和工具审批继续从发起它们的来源处理。
+
 ## 服务端配置
 
 按 [Friends 服务部署](friends.md#启动服务) 构建静态文件并在同一 HTTPS 域名提供 Web 页面、动态接口和运行器下载。使用可持久化的私有目录。备份 `friends.sqlite` 时使用 SQLite 一致性备份机制。为远程 Agent 设置 `AGENTROOM_WEB_AGENTS_FILE`，指向服务用户独占的配置文件（在 Linux 上权限为 `0600`）。

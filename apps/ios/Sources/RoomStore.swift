@@ -39,6 +39,10 @@ final class RoomStore {
     private(set) var receivedAgentInvitationLoad: UUID?
     private(set) var receivedAgentInvitationActions: Set<String> = []
     private(set) var receivedAgentInvitationCursor: RoomReceivedAgentPage.Cursor?
+    private var startingAgentRunActivity: UUID?
+
+    var isStartingAgentRunActivity: Bool { startingAgentRunActivity != nil }
+    var agentRunActivityRouteID: UUID? { agentRunActivities.route?.id }
 
     var pendingReceivedAgentCount: Int {
         receivedAgentInvitations.count { $0.status == .pending }
@@ -149,6 +153,7 @@ final class RoomStore {
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
 
     private let http = RoomHTTP()
+    private let agentRunActivities = RoomAgentRunActivities()
     @ObservationIgnored private var account: AccountCredentials? {
         didSet { accountSessionID = UUID() }
     }
@@ -517,9 +522,11 @@ final class RoomStore {
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
+            let transport = SourceTransport(http: http, account: current, source: source)
             do {
-                let state = try await SourceTransport(http: http, account: current, source: source).call(SourceState.self, "state")
+                let state = try await transport.call(SourceState.self, "state")
                 guard account?.token == current.token else { return }
+                guard isCurrentSource(transport) else { continue }
                 guard state.sourceId == source.sourceId else {
                     discardSourceState(source.sourceId)
                     continue
@@ -528,6 +535,7 @@ final class RoomStore {
                 onlineSources.insert(source.sourceId)
             } catch {
                 guard account?.token == current.token else { return }
+                guard isCurrentSource(transport) else { continue }
                 let status = (error as? RoomServerError)?.status
                 if status == 401 || status == 403 { discardSourceState(source.sourceId) }
                 else {
@@ -558,6 +566,11 @@ final class RoomStore {
             var sources = self.sourceCredentials.filter { $0.sourceId != source.sourceId }
             sources.append(source)
             try RoomKeychain.save(sources, key: "sources")
+            if self.agentRunActivities.route?.sourceID == source.sourceId,
+               let prior = self.sourceCredentials.first(where: { $0.sourceId == source.sourceId }),
+               prior.deviceToken != source.deviceToken || prior.url != source.url {
+                self.agentRunActivities.stop()
+            }
             self.sourceCredentials = sources
             self.finishReceipt(key)
             return true
@@ -570,7 +583,7 @@ final class RoomStore {
         guard let transport = self.source(source.id) else { return false }
         return await perform(default: false) {
             _ = try await transport.call(Success.self, "device", method: "DELETE")
-            guard self.account?.token == transport.account.token else { return false }
+            guard self.isCurrentSource(transport) else { return false }
             let remaining = self.sourceCredentials.filter { $0.sourceId != source.id }
             try RoomKeychain.save(remaining, key: "sources")
             self.sourceCredentials = remaining
@@ -594,6 +607,126 @@ final class RoomStore {
                                                   body: ["clientId": UUID().uuidString])
             guard self.account?.token == transport.account.token, let thread = result.thread else { return nil }
             return self.retain(thread, sourceId: route.sourceId)
+        }
+    }
+
+    func canTrackAgentRun(in chat: RoomChat) -> Bool {
+        guard chat.kind == .agent, agentRunActivities.route == nil, agentRunActivities.isEnabled,
+              let route = threadRoutes[chat.id], let transport = source(route.sourceId) else { return false }
+        return session?.code == transport.account.profile.code
+    }
+
+    func tracksAgentRun(in chat: RoomChat) -> Bool {
+        guard let route = agentRunActivities.route else { return false }
+        return chat.id == "workspace/\(route.sourceID)/\(route.threadID)"
+    }
+
+    func trackAgentRun(_ run: RoomAgentRunStatus, in chat: RoomChat) async {
+        guard !isStartingAgentRunActivity, canTrackAgentRun(in: chat),
+              let thread = threadRoutes[chat.id], let transport = source(thread.sourceId),
+              run.phase?.isTerminal == false,
+              RoomAgentRunActivityRoute.isPathComponent(thread.value),
+              RoomAgentRunActivityRoute.isPathComponent(run.runId) else { return }
+        let route = RoomAgentRunActivityRoute(id: UUID(), accountOrigin: transport.account.origin,
+            accountCode: transport.account.profile.code, sourceOrigin: transport.source.url, sourceID: thread.sourceId,
+            threadID: thread.value, runID: run.runId)
+        startingAgentRunActivity = route.id
+        defer { if startingAgentRunActivity == route.id { startingAgentRunActivity = nil } }
+        do {
+            let phase = try await agentRunPhase(route, using: transport)
+            guard !Task.isCancelled, isCurrentSource(transport), startingAgentRunActivity == route.id else { return }
+            guard !phase.isTerminal else {
+                errorMessage = String(localized: "This run has already finished.")
+                return
+            }
+            try agentRunActivities.start(route, phase: phase)
+        } catch {
+            if !Task.isCancelled, isCurrentSource(transport) {
+                errorMessage = String(localized: "Couldn’t start tracking this run.")
+            }
+        }
+    }
+
+    func stopTrackingAgentRun() {
+        agentRunActivities.stop()
+    }
+
+    func watchAgentRunActivity() async {
+        while !Task.isCancelled, let route = agentRunActivities.route {
+            agentRunActivities.forgetDismissed()
+            guard agentRunActivities.route?.id == route.id else { return }
+            if let transport = agentRunSource(route) {
+                do {
+                    let phase = try await agentRunPhase(route, using: transport)
+                    guard !Task.isCancelled, isCurrentSource(transport) else { return }
+                    if phase.isTerminal { agentRunActivities.stop(routeID: route.id, phase: phase) }
+                    else { await agentRunActivities.update(phase, routeID: route.id) }
+                } catch {
+                    guard !Task.isCancelled, isCurrentSource(transport) else { return }
+                    stopUnavailableAgentRun(route, error: error)
+                }
+            }
+            guard agentRunActivities.route?.id == route.id else { return }
+            do { try await Task.sleep(for: .seconds(6)) } catch { return }
+        }
+    }
+
+    func openAgentRunActivity(_ routeID: UUID) async -> RoomChat? {
+        guard let route = agentRunActivities.route, route.id == routeID, let current = account else { return nil }
+        if !didRestoreAccountCaches { await refreshFriendsState(current) }
+        guard !Task.isCancelled, agentRunActivities.route?.id == routeID,
+              let transport = agentRunSource(route) else { return nil }
+        do {
+            let phase = try await agentRunPhase(route, using: transport)
+            guard !Task.isCancelled, agentRunActivities.route?.id == routeID,
+                  isCurrentSource(transport) else { return nil }
+            let result = try await transport.call(SourceThread.self, "threads/\(route.threadID)")
+            agentRunActivities.forgetDismissed()
+            guard !Task.isCancelled, agentRunActivities.route?.id == routeID, isCurrentSource(transport),
+                  let thread = result.thread, thread.id == route.threadID else { return nil }
+            if phase.isTerminal { agentRunActivities.stop(routeID: route.id, phase: phase) }
+            return retain(thread, sourceId: route.sourceID)
+        } catch {
+            if !Task.isCancelled, agentRunActivities.route?.id == routeID, isCurrentSource(transport) {
+                stopUnavailableAgentRun(route, error: error)
+                errorMessage = String(localized: "Couldn’t open the tracked run.")
+            }
+            return nil
+        }
+    }
+
+    private func agentRunSource(_ route: RoomAgentRunActivityRoute) -> SourceTransport? {
+        guard let current = account, current.origin == route.accountOrigin, current.profile.code == route.accountCode else {
+            agentRunActivities.stop(routeID: route.id)
+            return nil
+        }
+        guard didRestoreAccountCaches, session?.code == current.profile.code else { return nil }
+        guard let transport = source(route.sourceID), transport.source.url == route.sourceOrigin,
+              RoomAgentRunActivityRoute.isPathComponent(route.threadID),
+              RoomAgentRunActivityRoute.isPathComponent(route.runID) else {
+            agentRunActivities.stop(routeID: route.id)
+            return nil
+        }
+        return transport
+    }
+
+    private func isCurrentSource(_ transport: SourceTransport) -> Bool {
+        guard account?.token == transport.account.token,
+              let current = source(transport.source.sourceId)?.source else { return false }
+        return current.url == transport.source.url && current.deviceToken == transport.source.deviceToken
+    }
+
+    private func agentRunPhase(_ route: RoomAgentRunActivityRoute, using transport: SourceTransport) async throws -> AgentRunPhase {
+        let result = try await transport.call(RoomAgentRunStatus.self, "threads/\(route.threadID)/runs/\(route.runID)")
+        guard result.runId == route.runID, let phase = result.phase else {
+            throw RoomServerError(status: 0, message: "The run status is unavailable.")
+        }
+        return phase
+    }
+
+    private func stopUnavailableAgentRun(_ route: RoomAgentRunActivityRoute, error: Error) {
+        if let failure = error as? RoomServerError, [401, 403, 404, 410].contains(failure.status) {
+            agentRunActivities.stop(routeID: route.id)
         }
     }
 
@@ -1313,6 +1446,8 @@ final class RoomStore {
     }
 
     private func clearAccount() {
+        startingAgentRunActivity = nil
+        agentRunActivities.stop()
         account = nil
         didRestoreAccountCaches = false
         session = nil
@@ -1385,6 +1520,7 @@ final class RoomStore {
     }
 
     private func discardSourceState(_ sourceId: String) {
+        if agentRunActivities.route?.sourceID == sourceId { agentRunActivities.stop() }
         sourceStates.removeValue(forKey: sourceId)
         onlineSources.remove(sourceId)
         discardSourceMessages(sourceId)
@@ -1597,10 +1733,14 @@ final class RoomStore {
         let chat = roomChat(thread, sourceId: sourceId)
         threadRoutes[chat.id] = SourceRoute(sourceId: sourceId, value: thread.id)
         if let details = thread.messages {
+            var runsByMessage: [String: RoomAgentRunStatus] = [:]
+            for run in thread.trackedRuns ?? [] {
+                if let id = run.messageId, runsByMessage[id] == nil { runsByMessage[id] = run }
+            }
             messages[chat.id] = details.map { item in
                 let mine = ["owner", "user", "human"].contains(item.role)
                 return RoomMessage(id: item.id, text: item.text, sender: mine ? session?.name ?? "You" : thread.title,
-                                   isMine: mine, time: item.createdAt)
+                                   isMine: mine, time: item.createdAt, trackableRun: mine ? runsByMessage[item.id] : nil)
             }
         }
         if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = chat }

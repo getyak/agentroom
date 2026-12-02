@@ -56,6 +56,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   readPositions?: boolean;
+  requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
   contactPreferences?: FriendContactPreference[];
