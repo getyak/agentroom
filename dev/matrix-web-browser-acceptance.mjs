@@ -64,7 +64,7 @@ let fixture, browser;
 try {
   const friendsOrigin = `http://${loopback}:${await listen(friends)}`;
   appOrigin = `http://${loopback}:${await listen(frontend)}`;
-  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true });
+  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true, historyBurst: true });
   const { homeserver, userId, password } = fixture.contract;
   execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'test', '--outDir', dist], {
     cwd: app, env: { ...process.env, AGENTROOM_MATRIX_WEB_ORIGIN: appOrigin, AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: friendsOrigin,
@@ -128,6 +128,63 @@ try {
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
 
+  const historical = 'Synthetic paged message ';
+  await fixture.sendHistory(historical);
+  await expect(timeline).toContainText(historical + '44', { timeout: 18_000 });
+  await page.reload();
+  await expect(page.getByTestId('matrix-web-device')).toHaveText(device, { timeout: 16_000 });
+  const roomButton = page.getByTestId('matrix-web-room');
+  await roomButton.press('Enter');
+  await expect(timeline).toContainText(historical + '44', { timeout: 12_000 });
+  await expect(timeline).not.toContainText(historical + '00');
+  const loadOlder = page.getByTestId('matrix-web-load-older');
+  const historyStatus = page.getByTestId('matrix-web-history-status');
+  await expect(loadOlder).toBeVisible();
+  const delayedProof = Promise.withResolvers();
+  const releaseProof = Promise.withResolvers();
+  const messageEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/messages\?/;
+  const stateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
+  let sentResponse = false;
+  let heldFinal = false;
+  const holdFinalProof = async route => {
+    if (sentResponse && !heldFinal) {
+      heldFinal = true;
+      delayedProof.resolve();
+      await releaseProof.promise;
+    }
+    await route.continue().catch(() => {});
+  };
+  await page.route(stateEndpoint, holdFinalProof);
+  await page.route(messageEndpoint, async route => {
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    sentResponse = true;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await loadOlder.press('Enter');
+    await Promise.race([delayedProof.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Final Matrix room proof was not received')), 14_000);
+      timer.unref();
+    })]);
+    await expect(historyStatus).toContainText('正在加载');
+    await page.getByTestId('matrix-web-back').press('Enter');
+    await expect(roomButton).toBeFocused();
+    await roomButton.press('Enter');
+    await expect(timeline).toContainText(historical + '44');
+    await expect(timeline).not.toContainText(historical + '00');
+  } finally {
+    releaseProof.resolve();
+    await page.unroute(stateEndpoint, holdFinalProof);
+  }
+  const anchored = timeline.getByTestId('matrix-web-message').filter({ hasText: historical + '44' });
+  const offset = (await anchored.boundingBox()).y;
+  await loadOlder.press('Enter');
+  await expect(timeline).toContainText(historical + '00', { timeout: 18_000 });
+  assert.ok(Math.abs((await anchored.boundingBox()).y - offset) <= 2, 'An older page keeps the current viewport anchor');
+  await page.screenshot({ path: join(directory, 'matrix-history-430.png') });
+  console.log('PASS explicit federated history preserves the viewport, cancels a stale room operation, and reveals decrypted older text');
+
   const mediaRequests = [];
   page.on('request', request => {
     if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/_matrix/client/v1/media/download/')) mediaRequests.push(request);
@@ -168,7 +225,7 @@ try {
   await page.getByText('设备与安全').click();
   await expect(page.getByTestId('matrix-web-device')).toHaveText(device, { timeout: 16_000 });
   await page.getByTestId('matrix-web-room').press('Enter');
-  await expect(timeline).toContainText('Encrypted message from desktop.', { timeout: 16_000 });
+  await expect(timeline).toContainText(historical + '44', { timeout: 16_000 });
   assert.equal(repeatedLogin, false);
   console.log('PASS same-tab reload restores the original device and decrypts previously received history');
 
@@ -180,20 +237,20 @@ try {
   const canceledSync = page.waitForEvent('requestfailed', request => request === oldSync);
   await page.evaluate(() => document.dispatchEvent(new Event('freeze')));
   await canceledSync;
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   assert.equal(await fixture.hasPreviewDevice(device), true);
   assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
   const resumedSync = page.waitForRequest(longPoll);
   await page.evaluate(() => document.dispatchEvent(new Event('resume')));
   await resumedSync;
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS freeze cancels authenticated sync, retains the trusted device, and resume reauthorizes before restarting');
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   const restoredAdmission = page.waitForRequest(request => request.method() === 'POST' &&
     request.url() === `${friendsOrigin}/api/friends/matrix-web/authorize`);
   await page.evaluate(() => {
@@ -201,7 +258,7 @@ try {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await restoredAdmission;
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS hiding clears the timeline and showing it requires another Friends admission');
 
   admissionFailure = 503;
@@ -211,7 +268,7 @@ try {
   assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
   admissionFailure = 0;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS a transient Friends failure stops display and sync while preserving the trusted Matrix device');
 
   const policyDenied = await page.evaluate(() => new Promise(resolve => {
@@ -242,7 +299,7 @@ try {
   assert.equal(eventProofs, 2);
   assert.equal(await page.evaluate(() => window.agentroomFixtureImagePublished), false);
   await expect(preview).not.toBeVisible();
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
   await expect.poll(() => fixture.hasPreviewDevice(device)).toBe(false);
   console.log('PASS a Friends rebind during the last Matrix proof cannot publish decrypted pixels');

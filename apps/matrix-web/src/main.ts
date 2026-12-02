@@ -31,6 +31,7 @@ let controller: MatrixWorkspace | undefined;
 let running: Promise<void> | undefined;
 let accessState: WorkspaceView['state'] = 'checking';
 let activeRoom: string | undefined;
+let historyRevision = 0;
 let pendingSend: { room: string } | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
@@ -67,8 +68,12 @@ function roomList(rooms: RoomRow[], selected?: string) {
   element('rooms-empty').hidden = rooms.length > 0;
 }
 
-function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean) {
-  const follow = changedRoom || timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 56;
+function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, prepended: boolean) {
+  const follow = changedRoom || !prepended && timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 56;
+  const top = prepended ? timeline.getBoundingClientRect().top : undefined;
+  const anchor = top === undefined ? undefined : Array.from(timeline.children)
+    .find(node => node.getBoundingClientRect().bottom > top);
+  const offset = anchor?.getBoundingClientRect().top;
   const ids = new Set(rows.map(row => row.id));
   for (const [id, item] of messageItems) if (changedRoom || !ids.has(id)) { item.node.remove(); messageItems.delete(id); }
   let position: Element | null = timeline.firstElementChild;
@@ -109,6 +114,23 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean) {
     position = item.node.nextElementSibling;
   }
   if (follow && timeline.scrollTop !== timeline.scrollHeight) timeline.scrollTop = timeline.scrollHeight;
+  else if (anchor?.isConnected && offset !== undefined) timeline.scrollTop += anchor.getBoundingClientRect().top - offset;
+}
+
+function showHistory(view: WorkspaceView['history']) {
+  const controls = element('history');
+  const button = element<HTMLButtonElement>('load-older');
+  const hadFocus = document.activeElement === button;
+  const state = view?.state;
+  controls.hidden = !state || state === 'start' && !view?.revision;
+  button.hidden = !state || state === 'start' || state === 'limit';
+  button.setAttribute('aria-disabled', String(state === 'loading'));
+  setText(button, state === 'retry' ? '重试加载更早消息' : '加载更早消息');
+  const status = element('history-status');
+  setText(status, state === 'loading' ? '正在加载加密历史…' : state === 'start' && view?.revision ? '已到会话开头'
+    : state === 'limit' ? '已达到此页面的历史显示上限' : state === 'retry' ? '暂时无法加载更早消息。' : '');
+  status.hidden = !status.textContent;
+  if (hadFocus && button.hidden && !status.hidden) status.focus({ preventScroll: true });
 }
 
 function showImage(image: WorkspaceView['image'], allowFocus: boolean) {
@@ -168,7 +190,10 @@ function render(view: WorkspaceView) {
   const live = view.state === 'live' && view.device;
   workspace.hidden = !live;
   access.hidden = Boolean(live);
-  if (!live) showImage(undefined, false);
+  if (!live) {
+    showHistory(undefined);
+    showImage(undefined, false);
+  }
   login.hidden = view.state !== 'login';
   retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
   setText(accessStatus, view.note ?? accessText[view.state]);
@@ -201,7 +226,10 @@ function render(view: WorkspaceView) {
   setText(element('device-user'), live.mxid); setText(element('device-id'), live.id); setText(element('device-home'), live.home);
   setText(trust, trustText[live.trust]);
   showVerification(view);
-  showMessages(view.messages ?? [], live.mxid, changedRoom);
+  const nextRevision = view.history?.revision ?? 0;
+  showMessages(view.messages ?? [], live.mxid, changedRoom, !changedRoom && nextRevision > historyRevision);
+  historyRevision = nextRevision;
+  showHistory(view.history);
   showImage(view.image, !changedRoom);
   composer.hidden = !activeRoom;
   send.disabled = Boolean(pendingSend) || !message.value.trim();
@@ -229,6 +257,10 @@ function open() {
   });
 }
 
+element('load-older').addEventListener('click', () => {
+  if (activeRoom) void controller?.loadOlder(activeRoom);
+});
+
 login.addEventListener('submit', event => {
   event.preventDefault();
   const input = { home: home.value, mxid: mxid.value.trim(), password: password.value };
@@ -243,7 +275,11 @@ retry.addEventListener('click', () => {
 disconnect.addEventListener('click', () => { void controller?.disconnect(); });
 imageClose.addEventListener('click', () => controller?.closeImage());
 imageDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeImage(); });
-element('back').addEventListener('click', () => { controller?.select(undefined); list.querySelector('button')?.focus(); });
+element('back').addEventListener('click', () => {
+  const opener = activeRoom && roomItems.get(activeRoom)?.button;
+  controller?.select(undefined);
+  (opener || list.querySelector('button'))?.focus();
+});
 message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });
 composer.addEventListener('submit', async event => {
   event.preventDefault();

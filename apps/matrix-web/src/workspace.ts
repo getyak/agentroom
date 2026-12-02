@@ -1,14 +1,15 @@
 import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, RoomEvent, RoomStateEvent,
-  type MatrixClient } from 'matrix-js-sdk';
+  type EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type ShowSasCallbacks, type VerificationRequest, type Verifier } from 'matrix-js-sdk/lib/crypto-api/index.js';
-import { eligibleRoom, messageRow, roomRow, selectedImage, timelineLimit, type MessageRow, type RoomRow } from './rooms.ts';
+import { eligibleRoom, joinedStandardRoom, messageRow, roomRow, selectedImage, timelineLimit, type MessageRow, type RoomRow } from './rooms.ts';
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
 import { expiredPermit, permitDeadline, requestPermit, type Permit } from './permit.ts';
 import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
-import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof } from './encrypted-image.ts';
+import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof, matrixRoomProof, type RoomGeneration } from './encrypted-image.ts';
+import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -17,7 +18,7 @@ type VerificationView = { device?: string; phase: 'incoming' | 'waiting' | 'read
   emoji?: [string, string][]; decimal?: number[] };
 export type WorkspaceView = {
   state: ViewState; note?: string; rooms?: RoomRow[]; messages?: MessageRow[]; roomId?: string;
-  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView; image?: ImagePreviewView;
+  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView; image?: ImagePreviewView; history?: HistoryView;
 };
 
 const quiet = () => {};
@@ -25,6 +26,12 @@ const logger: Logger = { trace: quiet, debug: quiet, info: quiet, warn: quiet, e
 const interval = 20_000;
 const retryDelay = 6000;
 const sasMethod = 'm.sas.v1';
+type TimelineFrontier = { recent: RecentFrontier; generation: RoomGeneration };
+type RoomHistory = { room: Room; generation: RoomGeneration; window: MatrixHistoryWindow; allowOlder: boolean };
+
+function sameGeneration(left: RoomGeneration, right: RoomGeneration | undefined) {
+  return right !== undefined && left.creation === right.creation && left.encryption === right.encryption && left.membership === right.membership;
+}
 
 export class MatrixWorkspace {
   private readonly policy: Policy;
@@ -49,6 +56,9 @@ export class MatrixWorkspace {
   private frame?: number;
   private current: ViewState = 'checking';
   private roomId?: string;
+  private history?: RoomHistory;
+  private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
+  private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
   private synchronized = false;
   private visibleAuthority = false;
@@ -224,21 +234,97 @@ export class MatrixWorkspace {
       const room = this.client?.getRoom(id);
       if (!room || !eligibleRoom(room)) return;
     }
-    if (this.roomId !== id) this.imagePreview.close();
+    if (this.roomId !== id) {
+      this.clearHistory();
+      this.imagePreview.close();
+    }
     this.roomId = id;
     this.publish();
+  }
+
+  async loadOlder(roomId: string) {
+    const client = this.client, session = this.session, wave = this.foreground.signal, history = this.history;
+    if (!client || !session || !history?.allowOlder || roomId !== history.room.roomId) return;
+    const current = () => this.current === 'live' && this.synchronized && this.hasAuthority() && this.isForeground(wave) &&
+      this.roomId === roomId && this.history === history && this.client === client && this.session === session &&
+      client.getRoom(roomId) === history.room && history.room.getLiveTimeline() === history.window.live &&
+      sameGeneration(history.generation, joinedStandardRoom(history.room, session.mxid));
+    if (!current()) return;
+    const page = history.window.begin();
+    if (!page) return;
+    this.publish();
+    const signal = AbortSignal.any([page.request.signal, wave, AbortSignal.timeout(20_000)]);
+    const guard = () => {
+      signal.throwIfAborted();
+      if (!current()) throw expiredPermit();
+    };
+    const proveRoom = () => matrixRoomProof(session, roomId, history.generation, signal, guard);
+    const authorize = async () => {
+      await proveRoom();
+      await verifyMatrixIdentity(session, signal);
+      const permit = await this.matchingPermit(wave, session, signal);
+      guard();
+      this.installPermit(permit, wave, signal);
+    };
+    let authorized = false;
+    try {
+      guard();
+      if (page.target) {
+        await this.checkSession(session, wave, signal);
+        await proveRoom();
+        guard();
+        const request = { path: '/_matrix/client/v3/rooms/' + encodeURIComponent(roomId) + '/messages', signal, authorize };
+        this.pageFetch = request;
+        try {
+          await client.paginateEventTimeline(page.target, { backwards: true, limit: historyPageSize });
+        } finally {
+          if (this.pageFetch === request) this.pageFetch = undefined;
+        }
+        guard();
+      } else await authorize();
+      authorized = true;
+    } catch (error) {
+      if (!signal.aborted && current() && error instanceof AuthorityFailure) this.authorizationError(error);
+    } finally {
+      if (this.history === history && history.window.finish(page.request, authorized && current())) this.publish();
+    }
+  }
+
+  private clearHistory() {
+    this.history?.window.close();
+    this.history = undefined;
+    this.pageFetch = undefined;
+  }
+
+  private historyFor(room: Room | undefined, session: Session) {
+    const generation = room && joinedStandardRoom(room, session.mxid);
+    if (!room || !generation) { this.clearHistory(); return undefined; }
+    const live = room.getLiveTimeline(), history = this.history;
+    if (history?.room === room && history.window.live === live && sameGeneration(history.generation, generation)) return history.window;
+    this.clearHistory();
+    let frontier = this.historyFrontiers.get(live);
+    if (!frontier) {
+      frontier = { generation, recent: { first: live.getEvents().slice(-timelineLimit)[0], paged: false } };
+      this.historyFrontiers.set(live, frontier);
+    }
+    const window = new MatrixHistoryWindow(live, frontier.recent);
+    this.history = { generation, room, window, allowOlder: sameGeneration(frontier.generation, generation) };
+    return window;
   }
 
   async openImage(roomId: string, eventId: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
     const room = client?.getRoom(roomId);
     if (!client || !session || !room || this.roomId !== roomId || this.current !== 'live' || !this.hasAuthority()) return;
-    const anchor = selectedImage(room, session.mxid, eventId);
+    const visible = this.historyFor(room, session);
+    if (!visible) return;
+    const anchor = selectedImage(room, session.mxid, eventId, visible.visible());
     if (!anchor) return;
     const current = () => {
       if (!this.isForeground(wave) || !this.hasAuthority() || this.current !== 'live' || !this.synchronized ||
           this.client !== client || this.session !== session || this.roomId !== roomId || client.getRoom(roomId) !== room) return false;
-      const latest = selectedImage(room, session.mxid, eventId);
+      if (this.history?.window !== visible) return false;
+      const latest = selectedImage(room, session.mxid, eventId, visible.visible());
       return Boolean(latest && latest.from === anchor.from && latest.ciphertext === anchor.ciphertext &&
         latest.attachment.revision === anchor.attachment.revision && latest.generation.creation === anchor.generation.creation &&
         latest.generation.encryption === anchor.generation.encryption && latest.generation.membership === anchor.generation.membership);
@@ -384,8 +470,23 @@ export class MatrixWorkspace {
       if (!this.isForeground(wave) || this.syncLifetime !== sync || !this.permit?.remaining()) throw expiredPermit();
     };
     this.syncLifetime = sync;
+    const fetchScoped: typeof fetch = async (input, init) => {
+      const path = new URL(input instanceof Request ? input.url : input.toString()).pathname;
+      if (!/^\/_matrix\/client\/v3\/rooms\/[^/]+\/messages$/.test(path)) return fetch(input, init);
+      const page = this.pageFetch;
+      if (!page || page.path !== path) throw expiredPermit();
+      const signal = init?.signal ? AbortSignal.any([init.signal, page.signal]) : page.signal;
+      const response = await fetch(input, { ...init, signal });
+      if (!response.ok) return response;
+      // Retain the bounded response outside the SDK until this exact history operation is authorized.
+      const buffered = await bufferHistoryResponse(response, signal);
+      await page.authorize();
+      signal.throwIfAborted();
+      if (this.pageFetch !== page) throw expiredPermit();
+      return buffered;
+    };
     const client = createClient({ baseUrl: session.home, userId: session.mxid, deviceId: session.device,
-      accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), fetch, requirePermit), logger,
+      accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), fetchScoped, requirePermit), logger,
       useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod] });
     this.client = this.cleanupClient = client;
     try {
@@ -403,7 +504,15 @@ export class MatrixWorkspace {
       });
       client.on(ClientEvent.Room, this.schedulePublish);
       client.on(RoomEvent.MyMembership, this.timelineChanged);
-      client.on(RoomEvent.Timeline, this.timelineChanged);
+      client.on(RoomEvent.Timeline, (event, room, toStart, removed, info) => {
+        if (this.client !== client || sync.signal.aborted) return;
+        if (!toStart && !removed && info.liveEvent && room && info.timeline === room.getLiveTimeline()) {
+          const frontier = this.historyFrontiers.get(info.timeline);
+          if (frontier) frontier.recent.first ??= event;
+          if (this.history?.window.live === info.timeline) this.history.window.recordLive(event);
+        }
+        this.timelineChanged();
+      });
       client.on(RoomEvent.TimelineReset, this.timelineChanged);
       client.on(RoomStateEvent.Events, this.timelineChanged);
       client.on(MatrixEventEvent.Decrypted, this.timelineChanged);
@@ -479,6 +588,7 @@ export class MatrixWorkspace {
   }
 
   private quiesce() {
+    this.clearHistory();
     this.visibleAuthority = false;
     this.imagePreview.close();
     this.synchronized = false;
@@ -547,8 +657,9 @@ export class MatrixWorkspace {
     const rooms = this.client.getRooms().filter(eligibleRoom);
     const room = rooms.find(item => item.roomId === this.roomId);
     if (!room) this.roomId = undefined;
-    const messages = room?.getLiveTimeline().getEvents().slice(-timelineLimit).flatMap(event => {
-      const row = messageRow(event);
+    const history = this.historyFor(room, this.session);
+    const messages = room && history?.visible().flatMap(event => {
+      const row = event.getRoomId() === room.roomId ? messageRow(event) : null;
       return row ? [row] : [];
     });
     const request = this.request;
@@ -560,6 +671,6 @@ export class MatrixWorkspace {
     };
     this.current = 'live';
     this.render({ state: 'live', note, rooms: rooms.map(roomRow), roomId: room?.roomId, messages,
-      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification, image: this.imagePreview.view });
+      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification, image: this.imagePreview.view, history: this.history?.allowOlder ? history?.view() : undefined });
   }
 }

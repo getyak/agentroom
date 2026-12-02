@@ -8,14 +8,14 @@ const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/;
 type ImageType = 'image/jpeg' | 'image/png';
 type ImageExtent = { type: ImageType; width: number; height: number };
-type Generation = { creation: string; encryption: string; membership: string };
+export type RoomGeneration = { creation: string; encryption: string; membership: string };
 
 export type EncryptedImage = {
   server: string; mediaId: string; key: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; digest: Uint8Array<ArrayBuffer>;
   revision: string; size?: number; width?: number; height?: number; type?: ImageType;
 };
 export type ImageAnchor = {
-  roomId: string; eventId: string; from: string; ciphertext: string; generation: Generation; attachment: EncryptedImage;
+  roomId: string; eventId: string; from: string; ciphertext: string; generation: RoomGeneration; attachment: EncryptedImage;
 };
 
 const unavailable = () => new Error('Encrypted Matrix image unavailable');
@@ -218,13 +218,16 @@ export function downloadMatrixImage(session: Pick<Session, 'home' | 'token'>, at
 
 const unredacted = (event: Record<string, unknown>) => !Object.hasOwn(object(event.unsigned) ?? {}, 'redacted_because');
 
-export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, anchor: ImageAnchor,
+async function readMatrixJSON(session: Pick<Session, 'home' | 'token'>, path: string, limit: number,
+  signal: AbortSignal, guard: () => void, transport: typeof fetch) {
+  const bytes = await readMatrixBytes(session, path, limit, signal, guard, transport);
+  return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
+}
+
+export async function matrixRoomProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, roomId: string, generation: RoomGeneration,
   signal: AbortSignal, guard: () => void, transport = fetch) {
-  const base = '/_matrix/client/v3/rooms/' + encodeURIComponent(anchor.roomId);
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  const read = async (path: string, limit: number): Promise<unknown> =>
-    JSON.parse(decoder.decode(await readMatrixBytes(session, base + path, limit, signal, guard, transport)));
-  const [states, wire] = await Promise.all([read('/state', 1024 * 1024), read('/event/' + encodeURIComponent(anchor.eventId), 128 * 1024)]);
+  const path = '/_matrix/client/v3/rooms/' + encodeURIComponent(roomId) + '/state';
+  const states = await readMatrixJSON(session, path, 1024 * 1024, signal, guard, transport);
   if (!Array.isArray(states)) throw unavailable();
   const unique = (type: string, key = '') => {
     const events = states.map(object).filter(event => event && event.type === type && event.state_key === key);
@@ -236,8 +239,19 @@ export async function matrixImageProof(session: Pick<Session, 'home' | 'token' |
   const createContent = object(creation.content);
   if (!createContent || Object.hasOwn(createContent, 'type') || typeof createContent.room_version !== 'string' || !createContent.room_version ||
       object(encryption.content)?.algorithm !== megolm || member.sender !== session.mxid || object(member.content)?.membership !== 'join' ||
-      creation.event_id !== anchor.generation.creation || encryption.event_id !== anchor.generation.encryption ||
-      member.event_id !== anchor.generation.membership) throw unavailable();
+      creation.event_id !== generation.creation || encryption.event_id !== generation.encryption ||
+      member.event_id !== generation.membership) throw unavailable();
+  signal.throwIfAborted();
+  guard();
+}
+
+export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, anchor: ImageAnchor,
+  signal: AbortSignal, guard: () => void, transport = fetch) {
+  const path = '/_matrix/client/v3/rooms/' + encodeURIComponent(anchor.roomId) + '/event/' + encodeURIComponent(anchor.eventId);
+  const [, wire] = await Promise.all([
+    matrixRoomProof(session, anchor.roomId, anchor.generation, signal, guard, transport),
+    readMatrixJSON(session, path, 128 * 1024, signal, guard, transport),
+  ]);
   const event = object(wire), content = object(event?.content);
   const relations = object(object(event?.unsigned)?.['m.relations']);
   if (!event || !unredacted(event) || (relations && Object.hasOwn(relations, 'm.replace')) || event.event_id !== anchor.eventId || event.sender !== anchor.from ||
