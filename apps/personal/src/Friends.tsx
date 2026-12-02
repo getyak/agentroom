@@ -750,7 +750,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.code}`} person={profileFriend} viewer={state.profile}
         revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
         editable={accepted.some(item => item.person.code === profileFriend.code) || socialContacts.some(item => item.person.code === profileFriend.code)}
-        labelTarget={state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
+        labelTarget={state.contactPreferences === undefined && state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
           socialContacts.some(item => item.person.code === profileFriend.code && item.canMessage))
           ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
         receivedInvitations={receivedInvitations(profileFriend)}

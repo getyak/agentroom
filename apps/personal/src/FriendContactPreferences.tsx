@@ -3,6 +3,7 @@ import { Plus, Star, X } from "lucide-react";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
+import { contactLabelNameKey, friendLabelTarget, useContactLabels } from "./ContactLabels";
 import { desktopBridge } from "./native";
 import "./friends.css";
 
@@ -16,12 +17,14 @@ export type FriendContactPreference = {
   hidden: boolean;
 };
 
-const labelKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
-
 export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode: string; code: string }) {
   const { state, getSnapshot, setState, refresh } = useFriendsAccount();
+  const localLabels = useContactLabels();
   if (state?.profile?.code !== actorCode || !state.auth?.signedIn || !state.contactPreferences) return null;
   const preference = state.contactPreferences.find(item => item.code === code);
+  const target = friendLabelTarget(state.origin, actorCode, code);
+  const assigned = target && localLabels?.snapshot.assignments[target];
+  const legacyLabels = localLabels?.snapshot.labels.filter(label => assigned && assigned.includes(label.id)).map(label => label.name) ?? [];
   const isCurrent = () => {
     const { state } = getSnapshot();
     return state?.auth?.signedIn === true && state.profile?.code === actorCode;
@@ -43,12 +46,13 @@ export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode:
       if (isCurrent()) void refresh({ fresh: true });
     }
   }
-  return <FriendContactPreferences key={`${actorCode}:${code}`} code={code} value={preference} onSave={save} />;
+  return <FriendContactPreferences key={`${actorCode}:${code}`} code={code} value={preference} legacyLabels={legacyLabels} onSave={save} />;
 }
 
-function FriendContactPreferences({ code, value, onSave }: {
+function FriendContactPreferences({ code, value, legacyLabels, onSave }: {
   code: string;
   value?: FriendContactPreference;
+  legacyLabels: string[];
   onSave: (value: FriendContactPreference) => Promise<void>;
 }) {
   const [draft, setDraft] = useState<FriendContactPreference>();
@@ -57,7 +61,7 @@ function FriendContactPreferences({ code, value, onSave }: {
   const [error, setError] = useState("");
 
   function edit() {
-    setDraft(value ?? { code, version: 0, alias: "", note: "", labels: [], favorite: false, hidden: false });
+    setDraft(value ?? { code, version: 0, alias: "", note: "", labels: legacyLabels.slice(0, 12), favorite: false, hidden: false });
     setNewLabel("");
     setError("");
   }
@@ -65,7 +69,7 @@ function FriendContactPreferences({ code, value, onSave }: {
   function addLabel() {
     const name = newLabel.normalize("NFKC").trim();
     if (!draft || !name || [...name].length > 24 || draft.labels.length >= 12 ||
-        draft.labels.some(label => labelKey(label) === labelKey(name))) return;
+        draft.labels.some(label => contactLabelNameKey(label) === contactLabelNameKey(name))) return;
     setDraft({ ...draft, labels: [...draft.labels, name] });
     setNewLabel("");
   }
