@@ -13,9 +13,23 @@
 
 响应使用 `Cache-Control: no-store`，只包含自己的资格和适用的原因。查询读取 Friends 的登录和登记记录。当前用户界面继续使用现有 Matrix 连接方式。
 
+## 预留与取消
+
+使用同一个部署开关从独立 Matrix Web 调用 `POST /api/friends/matrix-web/managed-reservation`。请求携带当前 Cookie 和 `X-AgentRoom-Matrix-Session`，使用 `Content-Type: application/json`，预检允许这两个头。请求体为 `{"action":"reserve","attemptId":"<小写 UUID v4>"}` 或 `{"action":"cancel","attemptId":"<同一个 UUID>"}`。同一个显式操作沿用同一个 UUID，新的操作使用新的 UUID。两种操作都会重验当前登录仍有效、当前 Cookie 对应的登录未满五分钟，而且账号仍已登记。
+
+- 成功预留返回 `200 {"reservationId":"…","deviceId":"ARWEB_…","expiresAt":…}`。设备 ID 由服务端随机生成，`expiresAt` 为 Unix 毫秒。预留最多有效两分钟，且至多持续到本次近期登录窗口结束。同一个 Cookie 在有效期内重试会取回原结果。
+- 成功取消返回 `200 {"cancelled":true}`。同一个 Cookie 重复取消返回相同结果。提前送达的取消也会阻止之后到达的同一预留请求。
+- Cookie 缺失或失效返回 `401`。Cookie 与准入绑定不符、尝试属于另一会话或账号，均返回相同的 `403`。原会话尝试已经取消、过期，或该会话已有另一条有效预留时，返回 `409`。达到尝试上限返回 `429`。
+
+有效预留的 Matrix 源站及预期 MXID 只保存在 Friends 服务。预留和取消只改 SQLite。会话、登记、过期清理和写入在同一个事务中检查。达到新尝试上限后，符合资格的原会话仍可读取已有的有效预留或取消已记录的尝试。
+
+每个浏览器会话有一条有效预留和最多八条保留的尝试记录，每个 Friends 账号最多保留 32 条。取消和过期之后保留尝试 ID、经过散列的账号与会话范围以及保留期限。设备 ID、预留 ID、Matrix 源站和 MXID 会清空。已授权的后续预留或取消请求按索引清理过期字段，并在原 Cookie 的服务端有效期结束后移除旧记录。原 Cookie 在此之前不能重用已经结束的尝试。此阶段使用 Friends 配置和本地账号记录，不签发 Matrix 凭据。
+
 ## 设备签发与退役门槛
 
-后续独立的、显式连接操作可使用两个步骤。先持久化一次预留，绑定当前 Friends 账号、浏览器会话、受管源站、预期 MXID 和服务端生成的新浏览器设备 ID。兑换前重新检查同一会话和近期登录。一次预留只发起一次 Synapse JWT 登录，并在原会话下限时重放已验证的签发回执。JWT 留在签发服务。浏览器用实际 `/account/whoami` 核对预留的 MXID 和设备，再用当前 Cookie 重验 Friends，随后才保存设备会话、初始化独立加密存储并开放现有 SAS 核验。现有设备的私有密钥保留在各自设备中。
+后续兑换步骤重新检查同一会话和近期登录。一次预留只发起一次 Synapse JWT 登录，并在原会话下限时重放已验证的签发回执。JWT 留在签发服务。浏览器用实际 `/account/whoami` 核对预留的 MXID 和设备，再用当前 Cookie 重验 Friends，随后才保存设备会话、初始化独立加密存储并开放现有 SAS 核验。现有设备的私有密钥保留在各自设备中。
+
+隔离的 Synapse 1.164.1 实验丢弃了一次已经完成的 JWT 登录响应。响应丢失后，预留设备和首枚令牌仍然有效。以同一设备 ID 再登录会生成另一枚令牌，首枚令牌也继续有效。使用管理员精确删除该账号与设备后，两枚令牌均失效，同账号的另一台设备和另一账号的同 ID 设备均保持有效；普通令牌执行管理删除返回 `403`。 [固定版本 JWT 登录](https://github.com/element-hq/synapse/blob/v1.164.1/synapse/rest/client/login.py#L472-L510) · [固定版本令牌写入](https://github.com/element-hq/synapse/blob/v1.164.1/synapse/handlers/auth.py#L1016-L1037) · [固定版本设备删除](https://github.com/element-hq/synapse/blob/v1.164.1/synapse/rest/admin/devices.py#L77-L91)
 
 开始上游签发前记录精确设备。浏览器中断、Cookie 被撤销或回执无人领取时，清理任务只退役该预留设备。持有令牌时，先用 `/account/whoami` 核对令牌与预留设备一致，再使用 `POST /_matrix/client/v3/logout`。Synapse 已签发但回执未知时，保留预留并阻止同一连接重发，交由已授权的管理面处理。
 

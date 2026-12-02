@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,7 @@ const friends = 'https://friends.agentroom.test';
 const encrypted = 'https://encrypted.agentroom.test';
 const admission = '/api/friends/matrix-web/authorize';
 const eligibility = '/api/friends/matrix-web/managed-eligibility';
+const reservation = '/api/friends/matrix-web/managed-reservation';
 const managedConfig = {
   homeserver: 'https://matrix.agentroom.test',
   serverName: 'matrix.agentroom.test',
@@ -22,8 +23,9 @@ async function fixture(t, matrixWebOrigin, options = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'friends-matrix-web-'));
   const codes = new Map();
   let clock = Date.now();
-  const service = await openFriendsService({ dataDir, origin: friends, matrixWebOrigin, clock: () => clock,
+  const open = () => openFriendsService({ dataDir, origin: friends, matrixWebOrigin, clock: () => clock,
     sendCode: (email, code) => codes.set(email, code), ...options });
+  let service = await open();
   t.after(async () => { await service.close(); await rm(dataDir, { recursive: true, force: true }); });
   const call = (path, options) => fetch(`http://127.0.0.1:${service.port}${path}`, options);
   const directory = (action, input, headers) => call('/api/friends', { method: 'POST', headers: {
@@ -49,13 +51,20 @@ async function fixture(t, matrixWebOrigin, options = {}) {
     Origin: encrypted, 'Sec-Fetch-Site': 'same-site', ...(cookie && { Cookie: cookie }),
     ...(sessionBinding && { 'X-AgentRoom-Matrix-Session': sessionBinding }), ...headers,
   } });
-  function updateFixture(sql, ...values) {
+  const managedAction = (cookie, sessionBinding, action, attemptId, options = {}) => call(reservation, { method: 'POST', headers: {
+    Origin: encrypted, 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-site', ...(cookie && { Cookie: cookie }),
+    ...(sessionBinding && { 'X-AgentRoom-Matrix-Session': sessionBinding }), ...options.headers,
+  }, body: JSON.stringify(options.body ?? { action, attemptId }) });
+  function fixtureDB(operation) {
     const db = new DatabaseSync(join(dataDir, 'friends.sqlite'));
-    try { db.prepare(sql).run(...values); }
+    try { return operation(db); }
     finally { db.close(); }
   }
+  const updateFixture = (sql, ...values) => fixtureDB(db => db.prepare(sql).run(...values));
   return {
-    call, directory, login, authorize, checkEligibility, advance: ms => { clock += ms; },
+    call, directory, login, authorize, checkEligibility, managedAction, fixtureDB,
+    now: () => clock, advance: ms => { clock += ms; },
+    restart: async () => { await service.close(); service = await open(); },
     enroll: actor => updateFixture('INSERT INTO friend_managed_matrix (server_name,code) VALUES (?,?)', managedConfig.serverName, actor),
     clearLoginTime: cookie => updateFixture('UPDATE friend_login_sessions SET created_at=NULL WHERE token_hash=?', digest(cookie.split('=')[1])),
   };
@@ -94,6 +103,195 @@ test('the separately served Matrix Web origin can verify only its current Friend
   assert.equal(revoked.status, 401);
   assert.equal(revoked.headers.get('access-control-allow-origin'), encrypted);
   assert.equal((await f.authorize(second.cookie)).status, 200);
+});
+
+async function admittedBinding(f, owner) {
+  const result = await f.authorize(owner.cookie);
+  assert.equal(result.status, 200);
+  return (await result.json()).sessionBinding;
+}
+
+test('an explicit reservation stays bound to one attempt across a lost receipt and service restart', async t => {
+  const fetchRequest = globalThis.fetch;
+  let upstreamCalls = 0;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (new URL(url).hostname !== '127.0.0.1') {
+      upstreamCalls++;
+      throw new Error('Managed Web reservation must be local');
+    }
+    return fetchRequest(url, options);
+  });
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  const owner = await f.login();
+  const binding = await admittedBinding(f, owner);
+  const attemptId = randomUUID();
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', attemptId)).status, 403);
+  f.enroll(owner.actorCode);
+  const lost = await f.managedAction(owner.cookie, binding, 'reserve', attemptId);
+  assert.equal(lost.status, 200);
+  await lost.body.cancel();
+  await f.restart();
+
+  const replies = await Promise.all([
+    f.managedAction(owner.cookie, binding, 'reserve', attemptId),
+    f.managedAction(owner.cookie, binding, 'reserve', attemptId),
+  ]);
+  assert.deepEqual(replies.map(reply => reply.status), [200, 200]);
+  assert.equal(replies[0].headers.get('Cache-Control'), 'no-store');
+  const receipt = await replies[0].json();
+  assert.deepEqual(await replies[1].json(), receipt);
+  assert.deepEqual(Object.keys(receipt).sort(), ['deviceId', 'expiresAt', 'reservationId']);
+  assert.match(receipt.deviceId, /^ARWEB_[a-f0-9]{32}$/);
+  assert.match(receipt.reservationId, /^[a-f0-9-]{36}$/);
+  assert.notEqual(receipt.reservationId, attemptId);
+  assert.equal(receipt.expiresAt, f.now() + 120_000);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 409);
+
+  const retry = await f.managedAction(owner.cookie, binding, 'reserve', attemptId);
+  assert.equal(retry.status, 200);
+  assert.deepEqual(await retry.json(), receipt);
+  assert.equal(upstreamCalls, 0);
+});
+
+test('reserve and cancel reveal the same denial for a cookie mismatch or another attempt owner', async t => {
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  const first = await f.login();
+  const same = await f.login();
+  const other = await f.login(false, 'unrelated-managed-owner@example.test');
+  assert.equal(first.actorCode, same.actorCode);
+  f.enroll(first.actorCode);
+  f.enroll(other.actorCode);
+  const [original, replacement, foreign] = await Promise.all([first, same, other].map(owner => admittedBinding(f, owner)));
+  const attemptId = randomUUID();
+  assert.equal((await f.managedAction(first.cookie, original, 'reserve', attemptId)).status, 200);
+  const mismatch = await f.managedAction(same.cookie, original, 'reserve', attemptId);
+  assert.equal(mismatch.status, 403);
+  const expectedDenial = await mismatch.json();
+  for (const action of ['reserve', 'cancel']) {
+    for (const [cookie, binding] of [[same.cookie, replacement], [other.cookie, foreign]]) {
+      const result = await f.managedAction(cookie, binding, action, attemptId);
+      assert.equal(result.status, 403);
+      assert.deepEqual(await result.json(), expectedDenial);
+    }
+  }
+  assert.equal((await f.managedAction(other.cookie, foreign, 'reserve', randomUUID())).status, 200);
+  assert.equal((await f.managedAction(first.cookie, original, 'reserve', attemptId)).status, 200);
+  await f.directory('auth-logout', { actorCode: first.actorCode }, { Cookie: first.cookie });
+  assert.equal((await f.managedAction(first.cookie, original, 'reserve', attemptId)).status, 401);
+});
+
+test('cancel consumes an attempt before or after reserve, and expired attempts cannot be reused', async t => {
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  const owner = await f.login();
+  const binding = await admittedBinding(f, owner);
+  f.enroll(owner.actorCode);
+  const act = (action, attemptId) => f.managedAction(owner.cookie, binding, action, attemptId);
+  const earlyCancel = randomUUID();
+  const cancelled = await act('cancel', earlyCancel);
+  assert.equal(cancelled.status, 200);
+  assert.deepEqual(await cancelled.json(), { cancelled: true });
+  assert.equal((await act('reserve', earlyCancel)).status, 409);
+  const lateCancel = randomUUID();
+  assert.equal((await act('reserve', lateCancel)).status, 200);
+  assert.deepEqual(await (await act('cancel', lateCancel)).json(), { cancelled: true });
+  await f.restart();
+  assert.deepEqual(await (await act('cancel', lateCancel)).json(), { cancelled: true });
+  assert.equal((await act('reserve', lateCancel)).status, 409);
+  const expired = randomUUID();
+  assert.equal((await act('reserve', expired)).status, 200);
+  f.advance(120_000);
+  assert.equal((await act('reserve', expired)).status, 409);
+  assert.deepEqual(await (await act('cancel', expired)).json(), { cancelled: true });
+  f.advance(150_000);
+  const last = await act('reserve', randomUUID());
+  assert.equal(last.status, 200);
+  assert.equal((await last.json()).expiresAt, f.now() + 30_000);
+  f.advance(30_000);
+  assert.equal((await act('reserve', randomUUID())).status, 403);
+});
+
+test('reservation caps bound terminal storage, and pruning waits until the originating cookie expires', async t => {
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  let owner = await f.login();
+  f.enroll(owner.actorCode);
+  const rows = () => f.fixtureDB(db => db.prepare('SELECT count(*) AS count FROM friend_matrix_web_reservations').get().count);
+  for (let session = 0; session < 4; session++) {
+    const binding = await admittedBinding(f, owner);
+    const recorded = randomUUID();
+    assert.equal((await f.managedAction(owner.cookie, binding, 'cancel', recorded)).status, 200);
+    for (let attempt = 1; attempt < 8; attempt++) {
+      assert.equal((await f.managedAction(owner.cookie, binding, 'cancel', randomUUID())).status, 200);
+    }
+    assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 429);
+    assert.equal((await f.managedAction(owner.cookie, binding, 'cancel', recorded)).status, 200);
+    owner = await f.login();
+  }
+  let binding = await admittedBinding(f, owner);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 429);
+  assert.equal(rows(), 32);
+
+  f.advance(30 * 24 * 60 * 60 * 1000);
+  owner = await f.login();
+  binding = await admittedBinding(f, owner);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 200);
+  assert.equal(rows(), 1);
+});
+
+test('reservation changes roll back together when SQLite rejects the new row', async t => {
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  const owner = await f.login();
+  const binding = await admittedBinding(f, owner);
+  f.enroll(owner.actorCode);
+  const getRows = () => f.fixtureDB(db => db.prepare(
+    'SELECT attempt_id, reservation_id, device_id, homeserver, mxid, expires_at FROM friend_matrix_web_reservations ORDER BY attempt_id',
+  ).all()).map(row => ({ ...row }));
+  const first = randomUUID();
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', first)).status, 200);
+  const originalRows = getRows();
+  assert.equal(originalRows[0].homeserver, managedConfig.homeserver);
+  assert.match(originalRows[0].mxid, /^@ar_[a-f0-9]{64}:matrix\.agentroom\.test$/);
+  f.advance(120_000);
+  f.fixtureDB(db => db.exec(`CREATE TRIGGER reject_reservation BEFORE INSERT ON friend_matrix_web_reservations
+    BEGIN SELECT RAISE(ABORT, 'injected reservation failure'); END;`));
+  const second = randomUUID();
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', second)).status, 500);
+  assert.deepEqual(getRows(), originalRows);
+  f.fixtureDB(db => db.exec('DROP TRIGGER reject_reservation'));
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', second)).status, 200);
+  const old = getRows().find(row => row.attempt_id === first);
+  assert.deepEqual(old, { attempt_id: first, reservation_id: null, device_id: null, homeserver: null, mxid: null, expires_at: null });
+});
+
+test('reservation uses the eligible origin, exact POST preflight and strict attempt body', async t => {
+  const off = await fixture(t, encrypted, { managedMatrix: managedConfig });
+  const disabled = await off.managedAction(undefined, undefined, 'reserve', randomUUID());
+  assert.equal(disabled.status, 404);
+  assert.equal(disabled.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal(off.fixtureDB(db => db.prepare(
+    "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='friend_matrix_web_reservations'",
+  ).get()), undefined);
+  const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
+  const headers = { Origin: encrypted, 'Access-Control-Request-Method': 'POST',
+    'Access-Control-Request-Headers': 'x-agentroom-matrix-session, content-type', 'Sec-Fetch-Site': 'same-site' };
+  const preflight = await f.call(reservation, { method: 'OPTIONS', headers });
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), encrypted);
+  assert.equal(preflight.headers.get('Access-Control-Allow-Methods'), 'POST');
+  assert.equal(preflight.headers.get('Access-Control-Allow-Headers'), 'Content-Type, X-AgentRoom-Matrix-Session');
+  assert.equal((await f.call(reservation, { headers })).status, 404);
+  const owner = await f.login();
+  f.enroll(owner.actorCode);
+  const binding = await admittedBinding(f, owner);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', 'not-a-uuid')).status, 400);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'enroll', randomUUID())).status, 400);
+  assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID(), {
+    body: { action: 'reserve', attemptId: randomUUID(), expectedMxid: '@untrusted:example.test' },
+  })).status, 400);
+  const foreign = await f.managedAction(owner.cookie, binding, 'reserve', randomUUID(), {
+    headers: { Origin: 'https://other.agentroom.test' },
+  });
+  assert.equal(foreign.status, 403);
+  assert.equal(foreign.headers.get('Access-Control-Allow-Origin'), null);
 });
 
 test('Matrix Web admission defaults off and neither exposes native credentials nor changes CORS on Friends routes', async t => {
