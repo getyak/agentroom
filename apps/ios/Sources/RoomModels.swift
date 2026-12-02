@@ -863,6 +863,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let conversationId: String?
     let conversationUpdatedAt: Date?
     let shareExpiresAt: Date?
+    let shareExpired: Bool?
     let expiresAt: Date?
     let requiresApproval: Bool?
     let url: URL?
@@ -874,7 +875,9 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
         waitsForFirstApproval ? nil : [expiresAt, shareExpiresAt].compactMap { $0 }.min()
     }
 
-    func isShareExpired(at date: Date) -> Bool { shareExpiresAt.map { $0 <= date } ?? false }
+    func isShareExpired(at date: Date) -> Bool {
+        shareExpired == true || shareExpiresAt.map { $0 <= date } == true
+    }
 
     func accessStatus(at date: Date) -> Status {
         if isShareExpired(at: date) { return .expired }

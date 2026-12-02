@@ -33,3 +33,10 @@ test('an owner-set share deadline can expire before an otherwise valid conversat
   assert.deepEqual(receivedAgentAccess({ ...invitation, shareExpiresAt: 20_000 }, 10_000), { status: 'expired', action: 'access' });
   assert.equal(nextReceivedAgentExpiry([earlierLink, { status: 'pending', shareExpiresAt: 5000 }], 1000), 5000);
 });
+
+
+test('the Friends service can confirm publication expiry ahead of a client clock', () => {
+  const earlierLink = { ...invitation, status: 'expired', shareExpiresAt: 8000, shareExpired: true };
+  assert.deepEqual(receivedAgentAccess(earlierLink, 1000), { status: 'expired', action: 'access', shareExpired: true });
+  assert.equal(nextReceivedAgentExpiry([earlierLink], 1000), undefined);
+});

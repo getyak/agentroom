@@ -1,6 +1,6 @@
 import type { ReceivedAgentInvitation, ReceivedAgentStatus } from "./received-agent-api";
 
-type AccessFields = Pick<ReceivedAgentInvitation, "status" | "expiresAt" | "shareExpiresAt" | "requiresApproval" | "url" | "conversationId">;
+type AccessFields = Pick<ReceivedAgentInvitation, "status" | "expiresAt" | "shareExpiresAt" | "requiresApproval" | "shareExpired" | "url" | "conversationId">;
 type GuestAccess = { status: ReceivedAgentStatus; action?: "chat" | "access"; expiresAt?: number; shareExpired?: true; waitsForFirstApproval?: true };
 
 function validExpiry(value: AccessFields["expiresAt"]): value is number {
@@ -9,7 +9,7 @@ function validExpiry(value: AccessFields["expiresAt"]): value is number {
 
 export function receivedAgentAccess(invitation: AccessFields, now: number): GuestAccess {
   const deadline = Math.min(...[invitation.expiresAt, invitation.shareExpiresAt].filter(validExpiry));
-  const shareExpired = validExpiry(invitation.shareExpiresAt) && invitation.shareExpiresAt <= now;
+  const shareExpired = invitation.shareExpired === true || validExpiry(invitation.shareExpiresAt) && invitation.shareExpiresAt <= now;
   const waitsForFirstApproval = invitation.requiresApproval === true && !validExpiry(invitation.expiresAt);
   const status = shareExpired || (invitation.status === "accepted" && deadline <= now) ? "expired" : invitation.status;
   const canOpen = Boolean(invitation.url && invitation.conversationId);
@@ -22,6 +22,7 @@ export function receivedAgentAccess(invitation: AccessFields, now: number): Gues
 export function nextReceivedAgentExpiry(invitations: readonly AccessFields[], now: number) {
   let next: number | undefined;
   for (const invitation of invitations) {
+    if (invitation.shareExpired === true) continue;
     const deadlines = invitation.status === "accepted" ? [invitation.expiresAt, invitation.shareExpiresAt] : [invitation.shareExpiresAt];
     for (const expiry of deadlines) {
       if (validExpiry(expiry) && expiry > now && (next === undefined || expiry < next)) next = expiry;
