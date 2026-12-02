@@ -336,7 +336,7 @@ final class RoomStore {
         providerLink = nil
         contactState = result
         supportsFriendReplies = result.messageReplies == true
-        supportsPrivateReadPositions = result.readPositions == true
+        supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
         applyContactPreferences(result)
         restoreAccountSources(credentials)
         rebuild()
@@ -464,7 +464,7 @@ final class RoomStore {
             session = profile
             contactState = state
             supportsFriendReplies = state.messageReplies == true
-            supportsPrivateReadPositions = state.readPositions == true
+            supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
                 groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })

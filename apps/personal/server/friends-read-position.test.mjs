@@ -65,7 +65,9 @@ test('DM read positions are private to one account and older retries leave its s
   const { message: later } = await peer.act('send', { code: phone.code, text: 'Second', clientId: randomUUID() });
   assert.equal(phone.code, web.code);
   assert.equal(earlier.createdAt, later.createdAt);
-  assert.equal((await phone.act()).readPositions, true);
+  const features = await phone.act();
+  assert.equal(features.readPositions, true);
+  assert.equal(features.mobileInboxReadPositions, true);
   assert.deepEqual(await web.read({ code: peer.code }), { messageId: null });
   const before = await phone.revision(), peerBefore = await peer.revision();
   const watched = web.act('watch', { revision: before });
@@ -131,7 +133,9 @@ test('read positions require verified sessions and an exact request scope', asyn
   assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, groupId: 'fg_' + randomUUID() })).status, 400);
   assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, messageId: null })).status, 400);
   const legacy = await (await fixture(t, false))('legacy');
-  assert.equal((await legacy.act()).readPositions, undefined);
+  const features = await legacy.act();
+  assert.equal(features.readPositions, undefined);
+  assert.equal(features.mobileInboxReadPositions, undefined);
   assert.equal((await legacy.call('read-position', { actorCode: legacy.code, code: legacy.code })).status, 401);
 });
 

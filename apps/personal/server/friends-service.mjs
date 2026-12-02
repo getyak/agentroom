@@ -1009,6 +1009,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
           readPositions: true,
+          mobileInboxReadPositions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
           contactPreferences: directory.contactPreferences(person.code),
