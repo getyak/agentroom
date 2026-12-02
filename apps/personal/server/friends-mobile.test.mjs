@@ -221,13 +221,27 @@ test('a verified Web session receives the result only from its opted-in workspac
   assert.deepEqual(await browser('result', scope), { status: 200, state: 'complete', thread });
 
   const send = { ...open, operation: 'send', threadId: thread.id, clientId: randomUUID(), text: 'Continue on the same Mac' };
+  const withdrawn = await browser('submit', send);
+  assert.equal(withdrawn.status, 200);
+  assert.equal((await worker('withdraw', { epoch: 1 })).status, 200);
+  assert.equal((await browser('result', scope)).status, 404);
+  assert.equal((await browser('result', { requestId: withdrawn.requestId })).status, 404);
+  assert.equal((await browser('submit', send)).status, 404);
+  assert.equal((await worker('claim', hello)).status, 409);
+  const reenrolled = { ...hello, epoch: 2 };
+  assert.deepEqual(await worker('claim', reenrolled), { status: 200, request: null });
   const queued = await browser('submit', send);
-  const nextClaim = await worker('claim', hello);
+  const nextClaim = await worker('claim', reenrolled);
   assert.equal(nextClaim.request.id, queued.requestId);
   assert.equal((await call('auth-logout', null, { actorCode: mac.code }, web)).status, 200);
-  assert.equal((await worker('finish', { ...answer, requestId: queued.requestId })).status, 404);
-  assert.deepEqual(await worker('claim', hello), { status: 200, request: null });
+  assert.equal((await worker('finish', { ...answer, epoch: 2, requestId: queued.requestId })).status, 404);
+  assert.deepEqual(await worker('claim', reenrolled), { status: 200, request: null });
   assert.equal((await browser('result', scope)).status, 401);
+  const sourceLogoutRequest = await browser('submit', open, secondTab);
+  assert.equal(sourceLogoutRequest.status, 200);
+  assert.equal((await call('auth-logout', mac.token, { actorCode: mac.code })).status, 200);
+  assert.equal((await browser('result', { requestId: sourceLogoutRequest.requestId }, secondTab)).status, 404);
+  assert.equal((await browser('submit', { ...open, clientId: randomUUID() }, secondTab)).status, 404);
 });
 
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {

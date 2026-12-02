@@ -648,6 +648,7 @@ Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此�
 | `owned-workspace-result` | Same browser login that submitted the command. `{actorCode,sourceId,requestId}` returns `{state,thread?}`. Results include a bounded window of recent text messages. |
 | `owned-workspace-claim` | Published native source only. `{actorCode,sourceId,epoch,claim}` returns `{request}` and refreshes the source heartbeat. |
 | `owned-workspace-finish` | Native source with the current claim. `{actorCode,sourceId,epoch,claim,requestId,result}` acknowledges the projected result. |
+| `owned-workspace-withdraw` | Native source only. `{actorCode,sourceId,epoch}` closes the current Web relay and drops that source's queued commands. A restarted source publishes a new relay epoch. |
 
 ### 临时组队
 

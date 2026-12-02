@@ -14,7 +14,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
 }) {
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ clientId: string; text: string }>();
+  const [pending, setPending] = useState<{ clientId: string; text: string; threadId: string }>();
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -85,7 +85,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
     event.preventDefault();
     const signal = lifecycle.current?.signal;
     if (!thread || !signal || busy.current || (!pending && !draft.trim())) return;
-    const attempt = pending ?? { clientId: crypto.randomUUID(), text: draft.trim() };
+    const attempt = pending ?? { clientId: crypto.randomUUID(), text: draft.trim(), threadId: thread.id };
+    if (attempt.threadId !== thread.id) return;
     busy.current = true;
     mutation.current++;
     setSending(true);
@@ -93,13 +94,16 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
     setError("");
     try {
       const result = await openOwnedWorkspaceThread(actorCode, sourceId, agentId,
-        { operation: "send", threadId: thread.id, ...attempt }, signal);
+        { operation: "send", ...attempt }, signal);
       if (signal.aborted) return;
       replace(result);
       setDraft("");
       setPending(undefined);
     } catch (failure) {
-      if (!signal.aborted) report(failure);
+      if (!signal.aborted) {
+        if (failure instanceof RequestError && failure.code === "owned_workspace_command_rejected") setPending(undefined);
+        report(failure);
+      }
     } finally {
       busy.current = false;
       if (!signal.aborted) {
@@ -120,8 +124,9 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
       const pane = event.currentTarget;
       stickToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
     }}>
-      <div className="web-chat-content" role="log" aria-label="会话消息">
+      <div className="web-chat-content web-owned-chat-timeline" role="log" aria-label="会话消息">
         {!thread && !error && <p role="status">正在连接来源 Mac…</p>}
+        {thread?.truncated && <p role="status">这里显示最近的部分消息。</p>}
         {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-author={message.role}
           className={`web-message ${message.role === "user" ? "web-user-message" : "web-agent-reply"}`}>
           <RichText text={message.text} />
@@ -131,13 +136,14 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
     <form className="web-composer" onSubmit={send}>
       {error && <div className="web-inline-status" role="alert"><p>{error}</p>
         {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
-      {pending && !sending && <p role="status">重试会继续发送同一条消息。</p>}
+      {pending && !sending && <p role="status">{thread && pending.threadId !== thread.id
+        ? "原会话不可用，草稿已保留。" : "重试会在原会话继续发送同一条消息。"}</p>}
       <div className="web-composer-box">
         <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={draft}
-          onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} disabled={Boolean(pending)}
+          onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
           data-testid="web-owned-chat-input" placeholder="输入消息" />
         <button type="submit" className="web-send" aria-label={pending && !sending ? "重试发送" : "发送"}
-          disabled={sending || !thread || (!pending && !draft.trim())} data-testid="web-owned-chat-send">
+          disabled={sending || !thread || (pending ? pending.threadId !== thread.id : !draft.trim())} data-testid="web-owned-chat-send">
           {pending && !sending ? "重试发送" : <ArrowUp size={21} aria-hidden="true" />}
         </button>
       </div>

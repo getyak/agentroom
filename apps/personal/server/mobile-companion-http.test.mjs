@@ -182,14 +182,15 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const start = await ok(action('auth-start', { email }, { token: bootstrap }));
   const source = await ok(action('auth-verify', { challengeId: start.challengeId, code: codes.get(email) }, { token: bootstrap }));
   clock += 61_000;
-  app = await createPersonalServer({
+  const options = {
     dataDir: join(directory, 'mac'), port: 0, friendsOrigin: friends.origin,
     discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
       execution: { supported: true } }] }),
     executeLocalAgent: async () => ({ markdown: 'Reply in the original workspace' }),
     mobileCompanion: { port: 0, publicOrigin: 'https://web-workspace.example.test', ownerCode: source.profile.code,
       pairingCodeHash: digest(token()), sourceName: 'Mac workspace', agentIds: ['agent_pi'], allowWebChats: true },
-  });
+  };
+  app = await createPersonalServer(options);
   const local = await app.listen();
   const desktop = (path, body) => request('http://127.0.0.1:' + local.port + '/api' + path, body);
   const macStart = await ok(desktop('/friends', { action: 'auth-start', email }));
@@ -230,6 +231,20 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const history = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
   assert.deepEqual(history.thread.messages.map(message => message.text), current.body.messages
     .filter(message => ['user', 'assistant'].includes(message.role)).map(message => message.text));
+  await app.close();
+  app = undefined;
+  const stopped = { ...scope, agentId: 'agent_pi', operation: 'send', threadId: original.id,
+    clientId: randomUUID(), text: 'Do not queue while disabled' };
+  assert.equal((await action('owned-workspace-submit', stopped, settings)).status, 404);
+  app = await createPersonalServer({ ...options, mobileCompanion: { ...options.mobileCompanion, allowWebChats: false } });
+  await app.listen();
+  assert.equal((await action('owned-workspace-submit', stopped, settings)).status, 404);
+  await app.close();
+  app = undefined;
+  app = await createPersonalServer(options);
+  await app.listen();
+  const resumed = await execute({ operation: 'open', clientId: randomUUID() });
+  assert.deepEqual(resumed.thread, history.thread);
 });
 
 async function eventually(read, matches) {

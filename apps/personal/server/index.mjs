@@ -431,7 +431,8 @@ export async function createPersonalServer(options = {}) {
         captureSession() {
           const current = friends.session;
           if (!current?.credentialRef || current.profileCode !== mobileConfig.ownerCode) return null;
-          return () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode;
+          return { id: current.credentialRef,
+            current: () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode };
         },
         send: input => friends.actForProfile({ ...input, actorCode: mobileConfig.ownerCode }, mobileConfig.ownerCode),
       },

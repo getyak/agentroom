@@ -16,6 +16,7 @@ const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const accessKind = 'mobile_companion_device';
 const enrollmentKind = 'mobile_companion_enrollment';
 const sourceKey = 'mobile-companion-source';
+const webEpochKey = 'owned-workspace-relay-epoch';
 const defaultChoices = [
   { key: 'once', label: '允许本次对话' },
   { key: '1d', label: '允许 1 天' },
@@ -170,8 +171,13 @@ export function createMobileCompanion({
   };
   const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
   const { availableAgent, requireAgent, threadAgent, requireThread, threadDetail } = chats;
+  const nextWebEpoch = () => store.transaction(() => {
+    const epoch = Math.max(Date.now(), (store.get('setting', webEpochKey)?.epoch ?? 0) + 1);
+    store.put('setting', { id: webEpochKey, epoch });
+    return epoch;
+  });
   const webChats = config.allowWebChats && ownedWorkspaceRelay ? createOwnedWorkspaceWorker({
-    ...ownedWorkspaceRelay, source, epoch: config.accessEpoch, authorize, refreshAgents, beginMutation, chats,
+    ...ownedWorkspaceRelay, source, nextEpoch: nextWebEpoch, authorize, refreshAgents, beginMutation, chats,
   }) : null;
 
   function authorize(stillCurrent) {
@@ -225,6 +231,10 @@ export function createMobileCompanion({
       const fingerprint = digest(JSON.stringify(input));
       if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
       await publishCatalog(input, config.ownerCode);
+      const previousWebEpoch = !config.allowWebChats && store.get('setting', webEpochKey)?.epoch;
+      if (previousWebEpoch && ownedWorkspaceRelay) {
+        await ownedWorkspaceRelay.send({ action: 'owned-workspace-withdraw', sourceId: input.sourceId, epoch: previousWebEpoch });
+      }
       lastPublished = fingerprint;
       publishedAt = Date.now();
       changed(true);
@@ -233,7 +243,6 @@ export function createMobileCompanion({
       if (catalogQueued) {
         catalogQueued = false;
         publish();
-        webChats?.start();
       }
     });
   }
@@ -469,6 +478,7 @@ export function createMobileCompanion({
         server.off('error', reject);
         resolve(server.address());
         publish();
+        webChats?.start();
         if (publishCatalog) {
           catalogTimer = setInterval(() => publish(), 45_000);
           catalogTimer.unref();

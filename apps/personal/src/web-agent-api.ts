@@ -17,6 +17,7 @@ type WorkspaceCommand =
 export type OwnedWorkspaceThread = {
   id: string;
   title: string;
+  truncated?: boolean;
   messages: { id: string; role: "user" | "assistant"; text: string; createdAt: string }[];
 };
 
@@ -39,7 +40,7 @@ export async function openOwnedWorkspaceThread(
       action: "owned-workspace-result", ...scope, requestId,
     }, "POST", signal);
     if (result.state === "complete") {
-      if (!result.thread) throw new RequestError("来源 Mac 无法打开这段会话。", "owned_workspace_unavailable", 404);
+      if (!result.thread) throw new RequestError("来源 Mac 未执行此操作。", "owned_workspace_command_rejected", 404);
       return result.thread;
     }
     await new Promise<void>(resolve => window.setTimeout(resolve, 500));

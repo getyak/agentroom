@@ -18,6 +18,7 @@ export const ownedWorkspaceRelayActions = {
   'owned-workspace-result': ['actorCode', 'sourceId', 'requestId'],
   'owned-workspace-claim': ['actorCode', 'sourceId', 'epoch', 'claim'],
   'owned-workspace-finish': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim', 'result'],
+  'owned-workspace-withdraw': ['actorCode', 'sourceId', 'epoch'],
 };
 
 function validate(value, pattern) {
@@ -51,7 +52,8 @@ function projectedResult(value, request) {
         typeof message.text !== 'string' || typeof message.createdAt !== 'string' || message.createdAt.length > 64) throw invalid();
     return { id: message.id, role: message.role, text: message.text, createdAt: message.createdAt };
   });
-  return { thread: { id: thread.id, agentId: thread.agentId, title: thread.title, messages } };
+  return { thread: { id: thread.id, agentId: thread.agentId, title: thread.title, messages,
+    ...(thread.truncated === true && { truncated: true }) } };
 }
 
 export class OwnedWorkspaceRelay {
@@ -62,6 +64,8 @@ export class OwnedWorkspaceRelay {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS owned_workspace_presence (
         owner TEXT NOT NULL, source_id TEXT NOT NULL, epoch INTEGER NOT NULL, seen_at INTEGER NOT NULL,
+        enabled INTEGER NOT NULL DEFAULT 0,
+        source_session TEXT REFERENCES friend_login_sessions(token_hash) ON DELETE SET NULL,
         PRIMARY KEY(owner,source_id), FOREIGN KEY(owner,source_id) REFERENCES mobile_sources(owner,source_id) ON DELETE CASCADE
       );
       CREATE TABLE IF NOT EXISTS owned_workspace_requests (
@@ -75,10 +79,18 @@ export class OwnedWorkspaceRelay {
       CREATE INDEX IF NOT EXISTS owned_workspace_request_expiry ON owned_workspace_requests(expires_at);
       CREATE INDEX IF NOT EXISTS owned_workspace_request_queue ON owned_workspace_requests(owner,source_id,epoch);
     `);
+    const columns = this.db.prepare('PRAGMA table_info(owned_workspace_presence)').all();
+    if (!columns.some(column => column.name === 'enabled')) {
+      this.directory.transaction(() => this.db.exec(`
+        ALTER TABLE owned_workspace_presence ADD COLUMN enabled INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE owned_workspace_presence ADD COLUMN source_session TEXT REFERENCES friend_login_sessions(token_hash) ON DELETE SET NULL;
+        DELETE FROM owned_workspace_requests;
+      `));
+    }
   }
 
   act(input, session, browser, token) {
-    const native = input.action === 'owned-workspace-claim' || input.action === 'owned-workspace-finish';
+    const native = ['owned-workspace-claim', 'owned-workspace-finish', 'owned-workspace-withdraw'].includes(input.action);
     if (!session || native === browser) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
     if (input.actorCode !== session.code) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
     const sourceId = validate(input.sourceId, identifier);
@@ -88,31 +100,38 @@ export class OwnedWorkspaceRelay {
       const source = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? AND source_id=?').get(session.code, sourceId);
       if (!source || (native && source.publisher_device !== session.device)) throw unavailable();
       const agents = new Set(JSON.parse(source.agents).map(agent => agent.id));
+      const sessionHash = digest(token);
       switch (input.action) {
-        case 'owned-workspace-submit': return this.submit(source, agents, input, digest(token), now);
-        case 'owned-workspace-result': return this.result(source, agents, input, digest(token));
-        case 'owned-workspace-claim': return this.claim(source, agents, input, now);
-        case 'owned-workspace-finish': return this.finish(source, agents, input, now);
+        case 'owned-workspace-submit': return this.submit(source, agents, input, sessionHash, now);
+        case 'owned-workspace-result': return this.result(source, agents, input, sessionHash, now);
+        case 'owned-workspace-claim': return this.claim(source, agents, input, sessionHash, now);
+        case 'owned-workspace-finish': return this.finish(source, agents, input, sessionHash, now);
+        case 'owned-workspace-withdraw': return this.withdraw(source, input, now);
         default: throw invalid();
       }
     });
   }
 
-  presence(source) {
-    return this.db.prepare('SELECT epoch,seen_at FROM owned_workspace_presence WHERE owner=? AND source_id=?')
-      .get(source.owner, source.source_id);
+  presence(source, now) {
+    return this.db.prepare(`SELECT p.epoch,p.seen_at,p.enabled,p.source_session,s.token_hash IS NOT NULL AS signed_in
+      FROM owned_workspace_presence p
+      LEFT JOIN friend_login_sessions s ON s.token_hash=p.source_session AND s.expires_at>? AND s.browser=0
+      WHERE p.owner=? AND p.source_id=?`).get(now, source.owner, source.source_id);
   }
 
   browserSources(owner, sources) {
-    const seen = new Map(this.db.prepare('SELECT source_id,seen_at FROM owned_workspace_presence WHERE owner=?')
-      .all(owner).map(row => [row.source_id, row.seen_at]));
     const now = this.clock();
+    const seen = new Map(this.db.prepare(`SELECT p.source_id,p.seen_at FROM owned_workspace_presence p
+      JOIN friend_login_sessions s ON p.source_session=s.token_hash AND s.expires_at>? AND s.browser=0
+      WHERE p.owner=? AND p.enabled=1`).all(now, owner).map(row => [row.source_id, row.seen_at]));
     return sources.map(source => seen.has(source.id)
       ? { ...source, webChat: { online: now - seen.get(source.id) < heartbeatLifetime } }
       : source);
   }
 
   submit(source, agents, input, browserSession, now) {
+    const presence = this.presence(source, now);
+    if (presence && (!presence.enabled || !presence.signed_in)) throw unavailable();
     const operation = command(input);
     if (!agents.has(operation.agentId)) throw unavailable();
     const content = JSON.stringify(operation);
@@ -124,7 +143,6 @@ export class OwnedWorkspaceRelay {
       if (existing.request_hash !== fingerprint) throw conflicted();
       return { requestId: existing.id };
     }
-    const presence = this.presence(source);
     if (!presence || now - presence.seen_at >= heartbeatLifetime) throw offline();
     const count = this.db.prepare('SELECT count(*) AS n FROM owned_workspace_requests WHERE owner=? AND command IS NOT NULL').get(source.owner);
     if (count.n >= 24) throw new APIError(429, 'owned_workspace_busy', '目前有较多未完成的工作区操作');
@@ -137,11 +155,12 @@ export class OwnedWorkspaceRelay {
     return { requestId: id };
   }
 
-  result(source, agents, input, browserSession) {
+  result(source, agents, input, browserSession, now) {
     const row = this.db.prepare(`SELECT agent_id,epoch,result FROM owned_workspace_requests
       WHERE id=? AND owner=? AND source_id=? AND browser_session=?`)
       .get(validate(input.requestId, identifier), source.owner, source.source_id, browserSession);
-    if (!row || !agents.has(row.agent_id) || this.presence(source)?.epoch !== row.epoch) throw unavailable();
+    const presence = this.presence(source, now);
+    if (!row || !agents.has(row.agent_id) || !presence?.signed_in || !presence.enabled || presence.epoch !== row.epoch) throw unavailable();
     return row.result ? { state: 'complete', ...JSON.parse(row.result) } : { state: 'waiting' };
   }
 
@@ -157,17 +176,18 @@ export class OwnedWorkspaceRelay {
       .get(now, source.owner, source.source_id, ...argumentsForRequest);
   }
 
-  claim(source, agents, input, now) {
+  claim(source, agents, input, sessionHash, now) {
     const epoch = this.assertEpoch(input);
     const proof = digest(validate(input.claim, claimToken));
-    const existing = this.presence(source);
-    if (existing && existing.epoch > epoch) throw conflicted();
+    const existing = this.presence(source, now);
+    if (existing && (existing.epoch > epoch || existing.epoch === epoch &&
+        (!existing.enabled || existing.source_session !== sessionHash))) throw conflicted();
     if (existing && existing.epoch < epoch) {
       this.db.prepare('DELETE FROM owned_workspace_requests WHERE owner=? AND source_id=?').run(source.owner, source.source_id);
     }
-    this.db.prepare(`INSERT INTO owned_workspace_presence VALUES (?,?,?,?)
-      ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,seen_at=excluded.seen_at`)
-      .run(source.owner, source.source_id, epoch, now);
+    this.db.prepare(`INSERT INTO owned_workspace_presence (owner,source_id,epoch,seen_at,enabled,source_session) VALUES (?,?,?,?,1,?)
+      ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,seen_at=excluded.seen_at,enabled=1,source_session=excluded.source_session`)
+      .run(source.owner, source.source_id, epoch, now, sessionHash);
     const row = this.activeRequest(source, now, `r.epoch=? AND r.command IS NOT NULL AND
       (r.claim_hash=? OR r.claim_expires_at IS NULL OR r.claim_expires_at<=?)
       ORDER BY (r.claim_hash IS NOT ?) ASC,r.rowid LIMIT 1`, [epoch, proof, now, proof]);
@@ -180,12 +200,14 @@ export class OwnedWorkspaceRelay {
     return { request: { id: row.id, ...JSON.parse(row.command) } };
   }
 
-  finish(source, agents, input, now) {
+  finish(source, agents, input, sessionHash, now) {
     const epoch = this.assertEpoch(input);
     const proof = digest(validate(input.claim, claimToken));
     const row = this.activeRequest(source, now, 'r.id=? AND r.epoch=? AND r.claim_hash=?',
       [validate(input.requestId, identifier), epoch, proof]);
-    if (!row || !agents.has(row.agent_id) || this.presence(source)?.epoch !== epoch) throw unavailable();
+    const presence = this.presence(source, now);
+    if (!row || !agents.has(row.agent_id) || !presence?.enabled || presence.epoch !== epoch ||
+        presence.source_session !== sessionHash) throw unavailable();
     const value = JSON.stringify(projectedResult(input.result, row));
     if (Buffer.byteLength(value) > maximumWorkspaceResultBytes) throw invalid();
     const fingerprint = digest(value);
@@ -195,6 +217,17 @@ export class OwnedWorkspaceRelay {
     }
     if (row.claim_expires_at <= now) throw unavailable();
     this.db.prepare('UPDATE owned_workspace_requests SET command=NULL,result=?,result_hash=? WHERE id=?').run(value, fingerprint, row.id);
+    return { ok: true };
+  }
+
+  withdraw(source, input, now) {
+    const epoch = this.assertEpoch(input);
+    const existing = this.presence(source, now);
+    if (!existing) return { ok: true };
+    if (epoch < existing.epoch) throw conflicted();
+    this.db.prepare('DELETE FROM owned_workspace_requests WHERE owner=? AND source_id=?').run(source.owner, source.source_id);
+    this.db.prepare('UPDATE owned_workspace_presence SET epoch=?,enabled=0,source_session=NULL WHERE owner=? AND source_id=?')
+      .run(epoch, source.owner, source.source_id);
     return { ok: true };
   }
 }
