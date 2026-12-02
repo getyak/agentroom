@@ -105,7 +105,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     new RegExp(`^/api/(contacts|chats)/${opaqueId}$`),
     new RegExp(`^/api/contacts/${opaqueId}/(control|run|info|workspace)$`),
     new RegExp(`^/api/contacts/${opaqueId}/workspace/proposals/[a-f0-9]{64}$`),
-    new RegExp(`^/api/contacts/${opaqueId}/workspace/(bootstrap|heartbeat)$`),
+    new RegExp(`^/api/contacts/${opaqueId}/workspace/(bootstrap|heartbeat|share-excerpt)$`),
     /^\/api\/integrations\/(refresh|connect)$/,
     /^\/api\/nodes\/connect$/,
     new RegExp(`^/api/nodes/${opaqueId}/check$`),
