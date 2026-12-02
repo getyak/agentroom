@@ -688,9 +688,10 @@ Paths below are relative to `/api/mobile/v1`.
 | Method | Path | Contract |
 | --- | --- | --- |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
-| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,agents,threads,approvals}` scoped to this source. An explicit `true` enables email as a share audience |
+| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing and exact run binding respectively |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
+| POST | `/threads/:id/runs/:runId/live-activity` | `{registrationId,bindSecret}` binds a Friends reservation to the exact active run and returns `{ok:true}`. Requires both the source binding capability and Friends Live Activity registration |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
@@ -706,6 +707,8 @@ The run status route requires the source-bound owner proof and current paired de
 The response is `{runId,phase,createdAt?,startedAt?,finishedAt?}`. The phase is one of `queued`, `running`, `waiting_for_input`, `verifying`, `stopping`, `completed`, `failed`, `blocked`, `cancelled` or `unknown`. A pending decision only affects the exact running run it belongs to. An uncertain stop or outstanding reconciliation reports `unknown`. Timestamps come from the persisted run, and `finishedAt` is available only for confirmed terminal phases.
 
 `GET /threads/:id` on the paired listener includes up to 20 eligible runs in `thread.trackedRuns` in reverse acceptance order. Each entry adds the initiating `messageId` to the same run status projection. It refers to an owner message in the returned history. Clients can match the message to its specific run and use the exact run endpoint for subsequent reads. Older sources may omit the field. The Web workspace relay continues to return its bounded message history. Companion message submission and decision responses use the thread or decision shape documented above.
+
+The paired listener reserves an exact run, handset credential and publishing session locally before it asks Friends to bind. An uncertain receipt can be retried for that same binding. Other runs cannot use the reservation. The source sends coarse phases and a monotonic version to Friends. Run and thread IDs, message content, decision details and ActivityKit tokens stay with their originating client or source. The source renews the lease while the run and pairing remain eligible. Confirmed completion publishes one final phase. Removing the handset credential or access attempts a neutral end while the original publisher is still authorized. An unavailable source stops renewing its lease.
 
 Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
 

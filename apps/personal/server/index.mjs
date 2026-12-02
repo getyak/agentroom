@@ -161,7 +161,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['contact-labels.mjs', 'contact-label-name.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL('./' + file, import.meta.url), 'utf8'));
   }
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-live-activities.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-relay.mjs', 'owned-workspace-worker.mjs', 'friends-mobile-push.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-live-activities.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'mobile-run-live-activity.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-relay.mjs', 'owned-workspace-worker.mjs', 'friends-mobile-push.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'caller-project-result.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -414,6 +414,12 @@ export async function createPersonalServer(options = {}) {
     if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
     return result;
   };
+  const captureCompanionSession = () => {
+    const current = friends.session;
+    if (!current?.credentialRef || current.profileCode !== mobileConfig?.ownerCode) return null;
+    return { id: current.credentialRef,
+      current: () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode };
+  };
   try {
     mobileCompanion = mobileConfig && createMobileCompanion({
       config: mobileConfig, store, messenger, decisions,
@@ -429,13 +435,15 @@ export async function createPersonalServer(options = {}) {
       canPublishCatalog: () => friends.session?.profileCode === mobileConfig.ownerCode,
       publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
       ownedWorkspaceRelay: {
-        captureSession() {
-          const current = friends.session;
-          if (!current?.credentialRef || current.profileCode !== mobileConfig.ownerCode) return null;
-          return { id: current.credentialRef,
-            current: () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode };
-        },
+        captureSession: captureCompanionSession,
         send: input => friends.actForProfile({ ...input, actorCode: mobileConfig.ownerCode }, mobileConfig.ownerCode),
+      },
+      activityRelay: {
+        captureSession: captureCompanionSession,
+        send(input, session) {
+          if (!session.current()) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
+          return friends.liveActivity({ ...input, actorCode: mobileConfig.ownerCode });
+        },
       },
       publishNotice: (notice, ownerCode) => {
         if (friends.session?.profileCode !== ownerCode) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
