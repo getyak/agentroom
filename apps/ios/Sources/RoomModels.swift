@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum RoomChatKind: String, Codable, Sendable {
@@ -174,6 +175,108 @@ enum RoomSignInProvider: String, CaseIterable {
     var image: String { "sign-in-" + rawValue }
 }
 
+struct RoomAgentRunActivityRoute: Codable, Equatable, Sendable {
+    let id: UUID
+    let accountOrigin: URL
+    let accountCode: String
+    let sourceOrigin: URL
+    let sourceID: String
+    let threadID: String
+    let runID: String
+    var push: RoomAgentRunPushRegistration? = nil
+
+    static func isPathComponent(_ value: String) -> Bool {
+        value.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil
+    }
+}
+
+enum RoomActivityPushEnvironment: String, Codable, Sendable {
+    case sandbox, production
+
+    static func forBuild(_ value: String?) -> Self? {
+        switch value {
+        case "development": .sandbox
+        case "production": .production
+        default: nil
+        }
+    }
+}
+
+struct RoomAgentRunPushRegistration: Codable, Equatable, Sendable {
+    let id: String
+    let environment: RoomActivityPushEnvironment
+    let accountFingerprint: String
+    let deviceFingerprint: String
+    private(set) var tokenFingerprint: String? = nil
+    private(set) var tokenVersion = 0
+    private(set) var acknowledgedVersion = 0
+
+    mutating func stage(_ token: Data) -> Bool {
+        let fingerprint = Self.fingerprint(token)
+        guard fingerprint != tokenFingerprint else { return false }
+        tokenFingerprint = fingerprint
+        tokenVersion += 1
+        return true
+    }
+
+    mutating func acknowledge(version: Int) -> Bool {
+        guard version == tokenVersion, version > acknowledgedVersion else { return false }
+        acknowledgedVersion = version
+        return true
+    }
+
+    static func fingerprint(_ credential: String) -> String { fingerprint(Data(credential.utf8)) }
+
+    static func fingerprint(_ token: Data) -> String { hexadecimal(Data(SHA256.hash(data: token))) }
+
+    static func hexadecimal(_ data: Data) -> String { data.map { String(format: "%02x", $0) }.joined() }
+
+    func matches(_ account: AccountCredentials, source: SourceCredentials) -> Bool {
+        matches(account) && deviceFingerprint == Self.fingerprint(source.deviceToken)
+    }
+
+    func matches(_ account: AccountCredentials) -> Bool { accountFingerprint == Self.fingerprint(account.token) }
+}
+
+struct RoomAgentRunPushStop: Codable, Equatable, Sendable {
+    let id: String
+    let accountOrigin: URL
+    let accountCode: String
+    let accountFingerprint: String
+    let expiresAt: Date
+    var preparedRouteID: UUID? = nil
+
+    func matches(_ account: AccountCredentials) -> Bool {
+        accountOrigin == account.origin && accountCode == account.profile.code &&
+            accountFingerprint == RoomAgentRunPushRegistration.fingerprint(account.token)
+    }
+
+    func matches(_ route: RoomAgentRunActivityRoute) -> Bool {
+        id == route.push?.id && accountOrigin == route.accountOrigin &&
+            accountCode == route.accountCode && accountFingerprint == route.push?.accountFingerprint
+    }
+
+    func canStop(for account: AccountCredentials, now: Date) -> Bool {
+        preparedRouteID == nil && expiresAt > now && matches(account)
+    }
+
+    static func recover(_ journal: [Self], saved: RoomAgentRunActivityRoute?, activityRouteID: UUID?,
+                        now: Date) -> (route: RoomAgentRunActivityRoute?, stops: [Self]) {
+        let entries = journal.filter { $0.expiresAt > now }
+        let route = saved.flatMap { candidate -> RoomAgentRunActivityRoute? in
+            guard candidate.id == activityRouteID,
+                  !entries.contains(where: { $0.matches(candidate) && $0.preparedRouteID != candidate.id }) else { return nil }
+            return candidate
+        }
+        var stops = entries.filter { entry in
+            guard let route else { return true }
+            return entry.preparedRouteID != route.id || !entry.matches(route)
+        }
+        for index in stops.indices { stops[index].preparedRouteID = nil }
+        return (route, stops)
+    }
+}
+
 struct FriendState: Decodable, Sendable {
     struct Auth: Decodable, Sendable {
         let required: Bool
@@ -214,6 +317,7 @@ struct FriendState: Decodable, Sendable {
     let messageReplies: Bool?
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
+    let liveActivityRegistration: Bool?
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
     let rooms: [FriendGroupSummary]?
@@ -382,6 +486,7 @@ struct SourceState: Decodable, Sendable {
     let sourceId: String
     let sourceName: String
     let explicitShareAudience: Bool?
+    let liveActivityBinding: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]
