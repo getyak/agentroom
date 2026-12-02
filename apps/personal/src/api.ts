@@ -1,6 +1,8 @@
 import { desktopBridge } from "./native";
 import type { DesktopMethod } from "./desktop-contract";
 
+export const friendsBrowserAuthChannel = "agentroom-friends-browser-auth-v1";
+
 export class RequestError extends Error {
   constructor(
     message: string,
@@ -32,6 +34,15 @@ export async function api<T>(
         response.status,
       );
     return response.body as T;
+  }
+  if (path === "/friends" && body && typeof body === "object" && "action" in body &&
+      (body.action === "auth-logout" || body.action === "auth-verify" || body.action === "auth-provider-finish") &&
+      !signal?.aborted && typeof BroadcastChannel !== "undefined") {
+    try {
+      const channel = new BroadcastChannel(friendsBrowserAuthChannel);
+      try { channel.postMessage("changing"); }
+      finally { channel.close(); }
+    } catch { /* Browsers may disallow cross-tab signaling. */ }
   }
   const timeout = AbortSignal.timeout(15000);
   const response = await fetch(`/api${path}`, {

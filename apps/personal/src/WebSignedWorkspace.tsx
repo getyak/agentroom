@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Archive, ArrowLeft, ArrowRight, BellOff, Bot, Inbox, Laptop, MessageCircle, Pin, Search, Settings2, Users } from "lucide-react";
 import type { FriendsState } from "./Friends";
 import type { FriendRoomSummary } from "./FriendsGroups";
@@ -11,6 +11,8 @@ import { WebFriendRequests } from "./WebFriendRequests";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
 import { useReceivedConversations } from "./use-received-conversations";
+import { receivedAgentAccess } from "./received-agent-access";
+import { receivedAgentResumeHref } from "./received-agent-resume";
 import { useOwnedWorkspaceThreads } from "./use-owned-workspace-threads";
 import { readFriendShareUrl } from "./friend-share-links";
 import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
@@ -72,6 +74,9 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   state: FriendsState; profile: Person; onSessionChanged: () => void;
 }) {
   const [route, setRoute] = useState(readRoute);
+  const receivedResumePinned = useRef(false);
+  if (state.receivedAgentResume === true) receivedResumePinned.current = true;
+  const receivedAgentResume = receivedResumePinned.current ? true : state.receivedAgentResume;
   useEffect(() => {
     const move = () => setRoute(readRoute());
     window.addEventListener("popstate", move);
@@ -178,13 +183,14 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     </header>
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
       agents={agents} people={people} rooms={state.rooms ?? []} friendInbox={state.friendInbox} receivedConversations={state.receivedConversations}
+      receivedAgentResume={receivedAgentResume}
       ownedAgentThreads={state.ownedAgentThreads}
       runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
     {route.view === "requests" && <WebFriendRequests actorCode={code} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
       <div className="web-page-inner"><header className="web-page-header"><h1>联系人</h1></header>
-        <section className="friends-panel web-received-agents"><ReceivedAgentInvitations actorCode={code} revision={state.revision} /></section>
+        <section className="friends-panel web-received-agents"><ReceivedAgentInvitations actorCode={code} revision={state.revision} receivedAgentResume={receivedAgentResume} /></section>
         <Friends browser webWorkspace={{ onOpenChat: person => go({ view: "chats", person: person.code }), onOpenGroup: group => go({ view: "chats", group }) }} />
       </div>
     </main>}
@@ -224,10 +230,11 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
 type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode; preferenceKey?: string; href?: string; route?: Route };
 type InboxKind = Destination | "shared";
 
-function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, ownedAgentThreads, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
+function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, receivedAgentResume, ownedAgentThreads, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
   route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
   friendInbox?: FriendsState["friendInbox"];
   receivedConversations?: FriendsState["receivedConversations"];
+  receivedAgentResume?: true;
   ownedAgentThreads?: FriendsState["ownedAgentThreads"];
   loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
   onReload: () => void; onRead: () => void; onSessionChanged: () => void;
@@ -267,7 +274,10 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     { kind: "shared", title: "与我共享", rows: shared.chats.flatMap(item => {
       const link = readFriendShareUrl(item.url, location.origin);
       if (link?.kind !== "card") return [];
-      return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href: item.url,
+      const { action } = receivedAgentAccess(item, Date.now());
+      const href = receivedAgentResumeHref(item.conversationId, action, item.url, receivedAgentResume);
+      if (!href) return [];
+      return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href,
         preferenceKey: `shared/${item.conversationId}`, symbol: <Bot size={19} aria-hidden="true" /> }];
     }) },
   ];

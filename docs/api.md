@@ -608,6 +608,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 | `card-received` | `actorCode, before?, verifyConversationIds?` | `{revision, invitations, nextCursor?, validConversationIds?}`。每页最多 40 条，下一页把 `nextCursor` 原样作为 `before`。传入最多 80 个待复核的原会话标识时，只返回当前账号仍有权访问的标识 |
 | `card-received-answer` | `actorCode, cardId, decision` | `{invitation}`，`decision` 为 `accept` 或 `decline` |
 | `card-received-handoff` | `actorCode, token, conversationId` | `{handoff}`，仅原生账号可打开已经有权访问的接收会话。窗口会话绑定到签发本次交接的账号登录 |
+| `card-received-resume` | `actorCode, conversationId, sessionBinding?` | 仅当前已验证的浏览器会话。先按账号与确切原对话返回 `{cardId, ownerCode, card, view, sessionBinding}`，待批准时另含 `pendingManageUrl`。再带会话绑定核对原对话并返回 `{confirmed:true}`。两步都核对受众与会话，均不创建对话、工作任务或 Cookie |
 
 邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
 
@@ -702,6 +703,7 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 浏览器 Friends 快照中的 `ownedAgentThreads` 提供已允许 Web 连接的自有工作区会话首页。用 `owned-agent-thread-index` 的 `{actorCode,before}` 续页，`before` 为上页的 `nextCursor`。返回的 `snapshot` 标识当前索引。跨设备整理和归档按 `sourceId` 与原线程 ID 保存。打开归档时经来源 Mac 读取原线程，并再次核对它属于链接中的 Agent。
 
 Friends 快照的 `receivedConversations` 带当前账号仍可查看的已接收 Agent 对话首页，含原始会话 ID、所有者和可续聊的链接。`card-received` 的 `scope: "conversations"` 可按 `nextCursor` 续页。尚未接受、已拒绝及撤销的邀请不会成为会话行。
+已验证的 Web 会话收到 `receivedAgentResume: true` 时，待批准、拒绝或到期的访问入口可独立只读打开原会话。从旧服务取得的名片仍使用原入口。会话绑定只供同一浏览器会话核对，不能授权打开或发送。
 
 ## iPhone companion
 

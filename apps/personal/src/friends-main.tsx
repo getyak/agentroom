@@ -4,6 +4,8 @@ import { AgentShareCard } from "./AgentShareCard";
 import { Friends } from "./Friends";
 import { FriendsAccountProvider } from "./FriendsAccount";
 import { readFriendShareHash } from "./friend-share-links";
+import { ReceivedAgentResumePage } from "./ReceivedAgentResumePage";
+import { readReceivedAgentResumeHash } from "./received-agent-resume";
 
 function FriendsPage() {
   const [{ hash, navigation }, setLocation] = useState(() => ({ hash: location.hash, navigation: 0 }));
@@ -12,10 +14,12 @@ function FriendsPage() {
     window.addEventListener("hashchange", update);
     return () => window.removeEventListener("hashchange", update);
   }, []);
+  const received = readReceivedAgentResumeHash(hash);
+  if (received) return <ReceivedAgentResumePage key={navigation} conversationId={received} />;
   const target = readFriendShareHash(hash);
   if (target?.kind === "card") return <AgentShareCard key={navigation} target={target} />;
   const fields = new URLSearchParams(hash.slice(1));
-  if (!target && ["invite", "group", "agent", "card", "handoff"].some(field => fields.has(field))) return <div className="friends-panel">
+  if (!target && ["invite", "group", "agent", "card", "handoff", "received"].some(field => fields.has(field))) return <div className="friends-panel">
     <h1>邀请链接</h1>
     <p role="alert" className="friends-error" data-testid="friends-share-invalid">分享链接不完整，请向分享者索取完整链接。</p>
     <a className="friends-button" href="/friends">返回 AgentRoom 好友</a>
