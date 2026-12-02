@@ -20,9 +20,9 @@ import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './ag
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
 const API = '/api/friends';
-const directImagePath = '/api/friends/direct-image';
+export const directImagePath = '/api/friends/direct-image';
 const directImageLimit = 512 * 1024;
-const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1024;
+export const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1024;
 const directImageAccountLimit = 64 * 1024 * 1024;
 const directImageServiceLimit = 1024 * 1024 * 1024;
 const directImageFields = {
@@ -156,7 +156,7 @@ async function readJSON(request, limit = 80_000, keepStreamOnLimit = false) {
   return value;
 }
 
-function directImageInput(input) {
+export function directImageInput(input) {
   if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' ||
       !Object.hasOwn(directImageFields, input.action) ||
       Object.keys(input).some(field => !directImageFields[input.action].includes(field))) throw invalid();
@@ -691,9 +691,13 @@ class FriendDirectory {
 
   directImagePair(code, peer) {
     const pair = this.pair(code, peer);
-    if (this.row(code, peer)?.state !== 'accepted' ||
-        !this.db.prepare('SELECT 1 FROM friend_accounts WHERE code=?').get(peer)) throw imageUnavailable();
+    if (!this.directImageEligible(code, peer)) throw imageUnavailable();
     return pair;
+  }
+
+  directImageEligible(code, peer) {
+    return this.row(code, peer)?.state === 'accepted' &&
+      Boolean(this.db.prepare('SELECT 1 FROM friend_accounts WHERE code=?').get(peer));
   }
 
   readDirectImage(code, peer, messageId) {
@@ -733,14 +737,15 @@ class FriendDirectory {
       ...(row.read_message_id && { readMessageId: row.read_message_id }) })) };
   }
 
-  messages(code, peer, verified) {
+  messages(code, peer, verified, imageWrites) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
       const messages = this.db.prepare('SELECT * FROM messages WHERE low=? AND high=? ORDER BY seq DESC LIMIT 100')
         .all(...pair).reverse().map(message => this.message(message));
+      const imageEligible = verified && this.directImageEligible(code, peer);
       if (verified) {
         this.attachReactions('direct', messages);
-        if (messages.length && this.row(code, peer)?.state === 'accepted') {
+        if (messages.length && imageEligible) {
           const byId = new Map(messages.map(message => [message.id, message]));
           const rows = this.db.prepare(`
             SELECT message_id, width, height, byte_size FROM friend_direct_images
@@ -749,7 +754,7 @@ class FriendDirectory {
           for (const row of rows) byId.get(row.message_id).image = directImageDescriptor(row);
         }
       }
-      return { messages };
+      return { messages, ...(imageEligible && imageWrites && { directImageEligible: true }) };
     }, false);
   }
 
@@ -1339,7 +1344,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           result = directory.request(code, invitation.owner, input.version, 'invite', input.token);
           break;
         }
-        case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
+        case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session), Boolean(imageCodec)); break;
         case 'read-position': result = directory.readPosition(code, input); break;
         case 'send':
           result = directory.send(code, input);

@@ -32,6 +32,7 @@ import { RemoteNodes } from './remote-nodes.mjs';
 import { DesktopSharing } from './desktop-sharing.mjs';
 import { GroupSharing } from './group-sharing.mjs';
 import { FriendsClient } from './friends-client.mjs';
+import { directImageBodyLimit, directImagePath } from './friends-service.mjs';
 import { FriendsAgentHost } from './friends-agent-host.mjs';
 import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
@@ -525,6 +526,14 @@ export async function createPersonalServer(options = {}) {
           }
           return json(response, 200, localFriendState(result));
         }
+      }
+      if (path === directImagePath && !url.search && method === 'POST') {
+        const closed = new AbortController();
+        response.once('close', () => closed.abort());
+        const body = await readJSON(request, directImageBodyLimit);
+        const result = await friends.directImage(body, AbortSignal.any([closed.signal, friendWatch.signal]));
+        if (!response.destroyed) return json(response, 200, result);
+        return;
       }
       if (path === '/api/friends/watch' && method === 'POST') {
         const body = await readJSON(request);
