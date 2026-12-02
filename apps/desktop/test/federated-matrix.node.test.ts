@@ -240,3 +240,11 @@ test("a hidden prior invite may be matched using the recipient join's exact prec
   assert.equal(matchesPriorContactInvite({ ...unsigned, prev_sender: undefined }, "$invite", alice), false);
   assert.equal(matchesPriorContactInvite({ ...unsigned, prev_content: { membership: "leave" } }, "$invite", alice), false);
 });
+
+test("a caller project save accepts opaque conversation and result identifiers only", () => {
+  const command = { action: "agent-project-save", roomId, requestId: "project-request-0001", targetKey: "a".repeat(64) };
+  assert.deepEqual(readMatrixCommand(command), command);
+  for (const field of [{ directory: "/tmp/injected" }, { text: "injected text" }, { owner: alice }, { groupRoomId: roomId }]) {
+    assert.throws(() => readMatrixCommand({ ...command, ...field }));
+  }
+});

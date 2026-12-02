@@ -52,7 +52,7 @@ function useRoomAgents({ roomId, act, bridge }: AgentRoom, open: boolean, target
     return () => { active = false; window.clearInterval(timer); unsubscribe?.(); };
   }, [act, bridge, open, roomId, targetKey, groupRoomId]);
 
-  async function perform(command: MatrixAgentCommand) {
+  async function perform(command: MatrixAgentCommand & { expectedAccount?: string }) {
     if (commandInFlight.current) return false;
     commandInFlight.current = true;
     commandVersion.current++;
@@ -344,8 +344,8 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
   </Modal>;
 }
 
-export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
-  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
+export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
+  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; callerAccount?: string; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
 }) {
   const { roomId, publicationId, targetKey, groupRoomId } = target;
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true, targetKey, groupRoomId);
@@ -438,6 +438,13 @@ export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, b
           actions={<div className="im-message-actions"><CopyMessageButton text={call.result} onError={setCopyError} onCopied={() => setCopyError("")} /></div>}>
           <strong className="matrix-agent-result-author" data-testid="matrix-agent-result-author">{call.agentName}</strong>
           <div data-testid="matrix-agent-result-text"><RichText text={call.result} /></div>
+          {call.projectSave ? <small className="im-field-hint" data-testid="matrix-agent-project-receipt">
+            已保存到 {call.projectSave.projectName} · {call.projectSave.filename}
+          </small> : bridge && callerAccount && !groupRoomId && view?.ready && call.state === "succeeded" &&
+            <button type="button" className="im-text-button" data-testid="matrix-agent-project-save" disabled={pending}
+              onClick={() => void perform({ action: "agent-project-save", roomId, requestId: call.id, targetKey, expectedAccount: callerAccount })}>
+              保存到我的项目
+            </button>}
         </ChatBubble>}
         {view?.ready && call.canRetry !== false && (!call.state || retryableCallStates.includes(call.state)) && Date.now() - call.createdAt <= 86_400_000 &&
           (!call.sentAt || Date.now() - call.sentAt >= 30_000) &&

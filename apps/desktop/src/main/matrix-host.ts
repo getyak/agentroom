@@ -624,7 +624,21 @@ export class MatrixHost {
     } finally { this.syncingShares = false; }
   }
 
-  private async requestAgent(command: MatrixAgentCommand): Promise<MatrixSnapshot> {
+  callerProjectOwner(expected?: FederatedSourceOwner): FederatedSourceOwner | undefined {
+    const proof = this.agentAuthority;
+    if (!proof?.owner || this.signingOut || !this.online || proof.validUntil <= Date.now() ||
+        this.agentAccount?.userId !== proof.owner.ownerMxid || this.agentAccount.deviceId !== proof.owner.sourceDeviceId) return undefined;
+    if (expected && (expected.ownerMxid !== proof.owner.ownerMxid || expected.sourceDeviceId !== proof.owner.sourceDeviceId ||
+        expected.sourceGeneration !== proof.owner.sourceGeneration)) return undefined;
+    return proof.owner;
+  }
+
+  async bindCallerProject(owner: FederatedSourceOwner, directory: string): Promise<void> {
+    if (!this.callerProjectOwner(owner) || !this.agentAction) throw new Error("账号或工作区已变化，请重新选择项目");
+    await this.agentAction({ action: "register-caller-project", owner, directory });
+  }
+
+  private async requestAgent(command: MatrixAgentCommand, expectedAccount?: string, parent?: BrowserWindow, isTrustedParent?: () => boolean): Promise<MatrixSnapshot> {
     const { snapshot, shareDraft } = await this.send({ action: "timeline", roomId: command.roomId });
     const proof = this.agentAuthority;
     const edge = proof?.channels.find(channel => channel.roomId === command.roomId);
@@ -677,6 +691,26 @@ export class MatrixHost {
           await this.agentAction({ action: "device-call-sent", owner, scope, requestId });
         }
         break;
+      }
+      case "agent-project-save": {
+        const call = view.outgoing.find(item => item.id === command.requestId);
+        const sameContext = () => isTrustedParent?.() && epoch === this.authorityEpoch && this.callerProjectOwner(owner);
+        if (call?.state !== "succeeded" || !call.result || !parent || !sameContext() ||
+            !expectedAccount || expectedAccount !== owner.ownerMxid || snapshot.account?.mxid !== expectedAccount) {
+          throw new Error("请在当前账号的已完成调用中保存这条回复");
+        }
+        const expectedResultHash = createHash("sha256").update(call.result).digest("hex");
+        const selection = await dialog.showOpenDialog(parent, {
+          title: "保存回复到我的项目", message: "请选择当前工作区已登记的项目目录。",
+          properties: ["openDirectory"],
+        });
+        if (!sameContext()) throw new Error("账号或工作区已变化，请重新选择");
+        if (selection.canceled || !selection.filePaths[0]) return { ...snapshot, agents: view };
+        await this.agentAction({ action: "device-project-save", owner, scope, expectedResultHash,
+          requestId: call.id, targetKey: command.targetKey, directory: selection.filePaths[0] });
+        const updated = await this.agentAction({ action: "device-view", owner, scope, targetKey });
+        if (!sameContext()) throw new Error("账号或工作区已变化，请重新打开对话");
+        return { ...snapshot, agents: updated };
       }
       case "agent-identity-propose": {
         const { proposal, targetKey } = command;
@@ -905,7 +939,7 @@ export class MatrixHost {
       }
       await this.ensure(saved);
       if (expectedDeviceId && this.agentAccount?.deviceId !== expectedDeviceId) throw new Error("请在原 Matrix 设备核对这条消息");
-      const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent);
+      const snapshot = await this.execute(command.action === "connect-managed" ? { action: "status" } : command, expectedAccount, parent, isTrustedParent);
       if (!saved?.managedAccountKey) return snapshot;
       if (epoch !== this.managedEpoch || this.activeManagedKey !== saved.managedAccountKey) throw new Error("AgentRoom 账号已变化，请重试");
       return snapshot.account ? { ...snapshot, account: { ...snapshot.account, managed: true } } : snapshot;
@@ -981,7 +1015,7 @@ export class MatrixHost {
     }
   }
 
-  private async execute(command: Exclude<MatrixCommand, { action: "connect-managed" | "logout" }>, expectedAccount: string | undefined, parent?: BrowserWindow): Promise<MatrixSnapshot> {
+  private async execute(command: Exclude<MatrixCommand, { action: "connect-managed" | "logout" }>, expectedAccount: string | undefined, parent?: BrowserWindow, isTrustedParent?: () => boolean): Promise<MatrixSnapshot> {
     if (expectedAccount && this.agentAccount?.userId !== expectedAccount) throw new Error("Matrix 账号已变化，请刷新审批");
     if (command.action === "profile-agent-set") {
       const { snapshot } = await this.send({ action: "status" });
@@ -1015,7 +1049,7 @@ export class MatrixHost {
         return (await this.send(command)).snapshot;
       });
     }
-    if (isMatrixAgentCommand(command)) return this.requestAgent(command);
+    if (isMatrixAgentCommand(command)) return this.requestAgent(command, expectedAccount, parent, isTrustedParent);
     if (command.action === "group-agent-view") return this.requestGroupAgents(command.roomId);
     if (command.action === "group-agent-set" && command.enabled) {
       const proof = this.agentAuthority;

@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { FederatedAgentUtility } from './federated-agent-utility.mjs';
 import { Messenger } from './messenger.mjs';
 import { digest } from './store.mjs';
+import { ProjectResources } from './project-resources.mjs';
 import { createPersonalServer } from './index.mjs';
 
 const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourceGeneration: 'owner-signing-key-a' };
@@ -1005,4 +1006,90 @@ test('a withdrawn publication returns a body-free refusal only to the original d
   assert.deepEqual(receipt?.recipientDevice, peerDevice);
   assert.equal(receipt?.event.result, undefined);
   assert.equal(f.executed.length, 0);
+});
+
+test('a verified Agent result writes only to the caller-selected project and replays its receipt', async t => {
+  const source = await fixture(t, { output: () => ({ markdown: '- 验证项目清单' }) });
+  const caller = await fixture(t);
+  const projects = await mkdtemp(join(tmpdir(), 'agentroom-caller-projects-'));
+  t.after(() => rm(projects, { recursive: true, force: true }));
+  const [callerPath, otherPath, sourcePath, switchedPath] = ['caller', 'other', 'source', 'switch'].map(name => join(projects, name));
+  await Promise.all([callerPath, otherPath, sourcePath, switchedPath].map(path => mkdir(path)));
+  const callerProjects = new ProjectResources(caller.application.store);
+  const project = await callerProjects.add(callerPath);
+  await callerProjects.add(otherPath);
+  await callerProjects.add(switchedPath);
+  await new ProjectResources(source.application.store).add(sourcePath);
+  const callerOwner = { ownerMxid: peerMxid, sourceDeviceId: peerDevice.deviceId, sourceGeneration: 'caller-signer' };
+  const sourceDevice = { deviceId: owner.sourceDeviceId, curveKey: 'source-curve', edKey: 'source-ed' };
+  const reverseScope = { ownerMxid: peerMxid, roomId, peerMxid: owner.ownerMxid };
+  const reverse = { ...channel, peerMxid: owner.ownerMxid, peerIdentityKey: 'source-signer',
+    peerDeviceIds: [sourceDevice.deviceId], deviceKeys: { [sourceDevice.deviceId]: sourceDevice } };
+  await source.utility.command({ action: 'replace-authority', snapshot: source.snapshot() });
+  await source.command({ action: 'register-caller-project', directory: sourcePath });
+  const card = await source.publish();
+  // Bind a B-owned project before switching to A in the same local store.
+  await caller.utility.command({ action: 'replace-authority', snapshot: caller.snapshot([], owner) });
+  await caller.command({ action: 'register-caller-project', directory: switchedPath });
+  await caller.utility.command({ action: 'replace-authority', snapshot: caller.snapshot([reverse], callerOwner) });
+  const local = fields => caller.utility.command({ owner: callerOwner, scope: reverseScope, ...fields });
+  await local({ action: 'register-caller-project', directory: otherPath });
+  const fromSource = envelope => caller.utility.command({ action: 'receive-device', packet: {
+    owner: callerOwner, sender: { mxid: owner.ownerMxid, identityKey: reverse.peerIdentityKey, ...sourceDevice },
+    envelope: { version: 1, transactionId: 'caller-project-wire-event', addressedTo: peerMxid,
+      createdAt: Date.now(), roomId, membershipGeneration: reverse.membershipGeneration, channelGeneration: reverse.channelGeneration, ...envelope },
+  } });
+  await fromSource({ kind: 'directory', directory: { version: 1, revision: 1, cards: [card] } });
+  const view = () => local({ action: 'device-view' });
+  const { targetKey } = (await view()).cards[0];
+  const opts = { action: 'device-project-save', targetKey, requestId, directory: callerPath,
+    expectedResultHash: digest('- 验证项目清单') };
+  const input = { requestId, publicationId: card.publicationId, targetKey, purpose: '把整理好的清单交回我的项目' };
+  await assert.rejects(local(opts), { code: 'agent_call_access_changed' });
+  const delivery = await local({ action: 'prepare-device-call', input });
+  await local({ action: 'device-call-sent', requestId });
+  const pending = await source.packet(delivery.envelope);
+  assert.equal(pending.state, 'pending');
+  await fromSource({ kind: 'receipt', event: { version: 1, requestId, publicationId: card.publicationId, requestVersion: 1, state: 'pending' } });
+  await assert.rejects(local(opts), { code: 'agent_call_access_changed' });
+  await source.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow', duration: 'once' } });
+  await source.application.worker.promise;
+  await source.application.federatedAgentHost.flush();
+  const completed = source.sent.find(row => row.event.requestId === requestId && row.event.state === 'succeeded');
+  assert.ok(completed);
+  await fromSource({ kind: 'receipt', event: completed.event });
+  await assert.rejects(local({ ...opts, owner }), { code: 'agent_call_access_changed' });
+  await assert.rejects(local({ ...opts, targetKey: 'b'.repeat(64) }), { code: 'agent_call_access_changed' });
+  await assert.rejects(local({ ...opts, directory: sourcePath }), { code: 'project_scope' });
+  await assert.rejects(local({ ...opts, directory: switchedPath }), { code: 'project_scope' });
+  await assert.rejects(local({ action: 'register-caller-project', directory: switchedPath }), { code: 'project_scope' });
+  await assert.rejects(local(opts), { code: 'project_scope' });
+  assert.deepEqual(await readdir(callerPath), []);
+  await local({ action: 'register-caller-project', directory: callerPath });
+
+  const receipt = await local(opts);
+  assert.deepEqual(await local(opts), receipt);
+  assert.equal(receipt.projectId, project.id);
+  assert.equal(receipt.sha256, digest(completed.event.result));
+  assert.equal(await readFile(join(callerPath, receipt.filename), 'utf8'), completed.event.result);
+  assert.deepEqual(await readdir(callerPath), [receipt.filename]);
+  assert.deepEqual((await view()).outgoing[0].projectSave, receipt);
+  await assert.rejects(local({ ...opts, directory: otherPath }), { code: 'project_export_changed' });
+  assert.deepEqual(await readdir(otherPath), []);
+  assert.deepEqual(await readdir(sourcePath), []);
+  assert.deepEqual(await readdir(switchedPath), []);
+
+  const deniedId = 'denied-project-call-001';
+  const deniedDelivery = await local({ action: 'prepare-device-call', input: { ...input, requestId: deniedId } });
+  const denied = await source.packet(deniedDelivery.envelope);
+  const decision = await source.command({ action: 'decide', requestKey: denied.id, decision: { version: denied.version, action: 'deny' } });
+  await fromSource({ kind: 'receipt', event: { version: 1, requestId: deniedId, publicationId: card.publicationId,
+    requestVersion: decision.version, state: 'denied' } });
+  await assert.rejects(local({ ...opts, requestId: deniedId }), { code: 'agent_call_access_changed' });
+  assert.deepEqual(await readdir(callerPath), [receipt.filename]);
+  assert.equal(caller.application.store.list('caller_project_result_save').length, 1);
+
+  await rm(join(callerPath, receipt.filename));
+  await assert.rejects(local(opts), { code: 'project_export_changed' });
+  assert.deepEqual(await readdir(callerPath), []);
 });
