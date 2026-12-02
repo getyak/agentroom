@@ -23,7 +23,7 @@ On iPhone, Apple and Google open the system authentication session. Using the sa
 
 While the app is active, Friends changes wake an account-scoped request and refresh the account, chat previews and the open Friends conversation. Older servers and interrupted connections use periodic refresh. A paired workspace refreshes independently over its own connection.
 
-For Friends direct messages, the current account’s read position advances when the bottom of the conversation is visible in the active app. The inbox uses the account’s synced read position when the service supports it. Older services use the iPhone’s local read state.
+With a Friends server that returns the shared inbox, direct chats and joined groups show an unread dot from the signed-in account’s snapshot. The iPhone advances the caller’s private read position when the newest message is visible in the active conversation, then refreshes the inbox. New messages preserve the reader’s place in older history. Servers with the previous mobile read API continue to sync direct chats. Earlier services use the iPhone’s local direct unread state.
 
 With a Friends server that supports replies, press and hold a direct or group message and choose Reply. The composer shows the quote before sending. Tap a loaded quote to return to its message.
 
@@ -53,7 +53,7 @@ Encrypted image messages with a Matrix encrypted file descriptor appear as attac
 
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
 
-The Friends inbox fallback can also be checked on the Mac by compiling `apps/ios/Sources/RoomModels.swift` together with `dev/agentroom-ios-read-position-test.swift` using `swiftc` and running the resulting executable.
+The host read-position contract test compiles `dev/agentroom-ios-read-position-test.swift` with `Sources/RoomModels.swift` and the `AgentRunPhase` declaration from `LiveActivityShared/AgentRunActivityAttributes.swift`. Run the executable on the Mac to check legacy capability flags and the shared inbox response.
 
 The `AgentRoomUITests` scheme target exercises the client against isolated loopback Friends and companion services. On the managed Mac, use a registered `ai-test-agentroom-ios…` artifact, start `node dev/agentroom-ios-fixture.mjs` with its path as `DEV_ARTIFACT_DIR`, and run the AgentRoom scheme on the selected simulator with `AGENTROOM_UI_FIXTURE_URL` set to the contents of the artifact's private `fixture-url` file. Keep simulator app signing enabled so the test exercises the normal Keychain path. Create a fresh fixture for each run. To add the Matrix round trip, set `AGENTROOM_MATRIX_TEST_PYTHON` to a Synapse-capable Python interpreter and install the desktop workspace dependencies. That test uses a separate loopback homeserver and verifies the ciphertext type and plaintext readback across the iPhone and a JavaScript SDK peer.
 

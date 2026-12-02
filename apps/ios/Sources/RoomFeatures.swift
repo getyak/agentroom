@@ -35,6 +35,7 @@ struct RoomChatView: View {
 
     private struct VisibleRead: Equatable {
         let messageId: String
+        let sessionID: UUID
         let generation: Int
         let synchronizes: Bool
     }
@@ -55,9 +56,11 @@ struct RoomChatView: View {
     }
 
     private var visibleRead: VisibleRead? {
-        guard allowReadObservation, scenePhase == .active, chat.kind == .friend,
+        guard allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil,
+              store.canObserveFriendsRead(chat),
               let last = messages.last, visibleTailID == last.id else { return nil }
-        return VisibleRead(messageId: last.id, generation: store.friendsTimelineGeneration,
+        return VisibleRead(messageId: last.id, sessionID: store.accountSessionID,
+                           generation: store.friendsTimelineGeneration,
                            synchronizes: store.supportsPrivateReadPositions)
     }
 
@@ -73,6 +76,7 @@ struct RoomChatView: View {
 
     var body: some View {
         let tailID = messages.last?.id
+        let read = visibleRead
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(spacing: 10) {
@@ -112,12 +116,13 @@ struct RoomChatView: View {
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.id) { _, _ in
-                if nearBottom || messages.last?.isMine == true {
+                if nearBottom || (chat.kind == .agent && messages.last?.isMine == true) {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
                 }
             }
             .accessibilityIdentifier("room-chat-detail")
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer }
+            .safeAreaInset(edge: .bottom, spacing: 0) { composer(scroll: scroll) }
+            .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
         }
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(chat.title)
@@ -151,13 +156,12 @@ struct RoomChatView: View {
             if image == nil || (previous != nil && previous != image) { photoViewer = RoomChatPhotoViewer() }
         }
         .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSelection)) { await preparePhoto(photoSelection) }
-        .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto() }
         .task(id: RoomChatPhotoTaskKey(scope: photoScope,
                                       attempt: RoomChatPhotoReadKey(messageID: viewingPhoto?.id, attempt: photoViewer.attempt))) { await readPhoto() }
         .refreshable { await store.loadMessages(chat: chat) }
-        .task(id: visibleRead) {
-            guard let visibleRead else { return }
-            await store.observeFriendRead(chat, messageId: visibleRead.messageId)
+        .task(id: read) {
+            guard let read else { return }
+            await store.observeFriendsRead(chat, messageId: read.messageId, sessionID: read.sessionID)
         }
         .onChange(of: store.messages[chat.id] == nil) { _, unavailable in
             if unavailable {
@@ -250,7 +254,7 @@ struct RoomChatView: View {
         }
     }
 
-    private var composer: some View {
+    private func composer(scroll: ScrollViewProxy) -> some View {
         VStack(spacing: 2) {
             if let groupDetail {
                 RoomGroupAgentPicker(detail: groupDetail, target: $groupTarget)
@@ -289,7 +293,7 @@ struct RoomChatView: View {
                     .padding(.horizontal, 19)
                     .accessibilityIdentifier("room-friend-photo-error")
             }
-            messageComposer
+            messageComposer(scroll: scroll)
         }
     }
 
@@ -325,7 +329,7 @@ struct RoomChatView: View {
         .accessibilityIdentifier("room-friend-photo-draft")
     }
 
-    private var messageComposer: some View {
+    private func messageComposer(scroll: ScrollViewProxy) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
             let preparing = photoSelection != nil
             if photoWriteEligible, photoDraft == nil {
@@ -353,7 +357,9 @@ struct RoomChatView: View {
                 .padding(.vertical, 10)
                 .frame(minHeight: 46)
                 .accessibilityIdentifier("room-message-composer")
-            Button(action: send) {
+            Button {
+                send(scroll: scroll)
+            } label: {
                 Group {
                     if sending {
                         ProgressView()
@@ -390,7 +396,7 @@ struct RoomChatView: View {
         return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func send() {
+    private func send(scroll: ScrollViewProxy) {
         guard canSend else { return }
         sending = true
         if let photoDraft {
@@ -411,6 +417,9 @@ struct RoomChatView: View {
                 if draft == outgoing { draft = "" }
                 if groupTarget == target { groupTarget = nil }
                 if replyTarget?.id == quote { replyTarget = nil }
+                if chat.kind != .agent, !Task.isCancelled {
+                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+                }
             }
             sending = false
         }
@@ -438,7 +447,7 @@ struct RoomChatView: View {
         }
     }
 
-    private func sendPhoto() async {
+    private func sendPhoto(scroll: ScrollViewProxy) async {
         guard let scope = photoScope, photoDraftScope == scope,
               let request = photoSend.request, let attempt = photoSend.attempt else { return }
         defer {
@@ -453,6 +462,7 @@ struct RoomChatView: View {
             discardPhotoDraft()
             replyTarget = nil
             sending = false
+            withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
         } catch {
             guard !Task.isCancelled, photoScope == scope, photoSend.attempt == attempt else { return }
             photoError = error.localizedDescription
