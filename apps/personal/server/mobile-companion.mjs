@@ -23,6 +23,8 @@ const enrollmentKind = 'mobile_companion_enrollment';
 const sourceKey = 'mobile-companion-source';
 const webEpochKey = 'owned-workspace-relay-epoch';
 const terminalRunPhases = new Set(['completed', 'failed', 'blocked', 'cancelled']);
+const textFileLimit = 8 * 1024;
+const textFilesLimit = 16 * 1024;
 const runStatuses = new Set(['queued', 'running', 'verifying', 'needs_input', 'unknown', ...terminalRunPhases]);
 const defaultChoices = [
   { key: 'once', label: '允许本次对话' },
@@ -138,6 +140,40 @@ async function body(request, keys) {
 function field(value, max, allowEmpty = false) {
   if (typeof value !== 'string' || value.length > max || !allowEmpty && !value.trim()) throw invalid();
   return value.trim();
+}
+
+function textAttachmentName(value) {
+  if (typeof value !== 'string' || !value.isWellFormed() || /[\/\\\u0000-\u001F\u007F]/u.test(value)) return;
+  const name = value.trim();
+  if (!name || name === '.' || name === '..' || Buffer.byteLength(name) > 120) return;
+  return name;
+}
+
+function phoneTextAttachments(value) {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || value.length > 3) throw invalid();
+  let total = 0;
+  return value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item) || Object.keys(item).length !== 2) throw invalid();
+    const name = textAttachmentName(item.name), text = item.text;
+    if (!name || typeof text !== 'string' || !text.isWellFormed() || !text.trim() ||
+        /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(text)) throw invalid();
+    const bytes = Buffer.byteLength(text);
+    total += bytes;
+    if (bytes > textFileLimit || total > textFilesLimit) throw invalid();
+    return { name, text };
+  });
+}
+
+function projectTextAttachments(message) {
+  if (message?.role !== 'user' || !Array.isArray(message.attachments)) return [];
+  return message.attachments.slice(0, 20).flatMap(file => {
+    const name = textAttachmentName(file?.name);
+    if (!name || file.media || typeof file.text !== 'string' || !file.text.length) return [];
+    const byteSize = Number.isSafeInteger(file.size) ? file.size
+      : file.text.length <= 65_536 ? Buffer.byteLength(file.text) : 0;
+    return byteSize > 0 && byteSize <= 2_000_000 ? [{ name, byteSize }] : [];
+  });
 }
 
 function clientId(value, min = 8, max = 160) {
@@ -257,17 +293,22 @@ export function createMobileCompanion({
         message.contactId !== 'self' || store.get('mcp_request', run.id)) return null;
     return projectRunStatus(run, thread.decisions);
   };
-  const trackedThreadDetail = thread => {
+  const mobileThreadDetail = (thread, includeTrackedRuns = false) => {
     const { thread: detail } = threadDetail(thread);
     const visibleIds = new Set(detail.messages.map(message => message.id));
     const byId = new Map((thread.messages || []).filter(message => visibleIds.has(message.id)).map(message => [message.id, message]));
+    const messages = detail.messages.map(message => {
+      const textAttachments = projectTextAttachments(byId.get(message.id));
+      return textAttachments.length ? { ...message, textAttachments } : message;
+    });
+    if (!includeTrackedRuns) return { thread: { ...detail, messages } };
     const runs = thread.runs || [], trackedRuns = [];
     for (let index = runs.length - 1; index >= 0 && trackedRuns.length < 20; index--) {
       const run = runs[index];
       const status = ownedRunStatus(thread, run, detail.agentId, byId.get(run.messageId));
       if (status) trackedRuns.push({ ...status, messageId: run.messageId });
     }
-    return { thread: { ...detail, trackedRuns } };
+    return { thread: { ...detail, messages, trackedRuns } };
   };
   const runStatus = (threadId, runId) => {
     const thread = requireThread(threadId);
@@ -405,22 +446,25 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...source(), explicitShareAudience: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals };
+    return { ...source(), explicitShareAudience: true, textAttachments: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals };
   }
 
   async function openAgent(request, id, { revalidate }) {
     const input = await body(request, ['clientId']);
     await refreshAgents();
     await revalidate();
-    return chats.open(id, clientId(input.clientId));
+    const result = chats.open(id, clientId(input.clientId));
+    return mobileThreadDetail(requireThread(result.thread.id));
   }
 
   async function sendMessage(request, id, { revalidate }) {
-    const input = await body(request, ['text', 'clientId']);
+    const input = await body(request, ['text', 'clientId', 'attachments']);
+    const attachments = phoneTextAttachments(input.attachments);
+    const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId), ...(attachments.length && { attachments }) };
     await refreshAgents();
-    const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId) };
     await revalidate();
-    return chats.send(id, command);
+    chats.send(id, command);
+    return mobileThreadDetail(requireThread(id));
   }
 
   async function cardApprovals(id, command, { current, revalidate }) {
@@ -449,7 +493,7 @@ export function createMobileCompanion({
     if (originalOnly(thread.decisions.find(record => record.id === id))) throw forbidden();
     decisions.respond(id, command, { type: 'owner' });
     afterDecision();
-    return threadDetail(requireThread(thread.id));
+    return mobileThreadDetail(requireThread(thread.id));
   }
 
   function requireSharing(agentId) {
@@ -528,7 +572,7 @@ export function createMobileCompanion({
     const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
     if (!match) throw missing();
     const [, type, id, suffix] = match;
-    if (type === 'threads' && !suffix && method === 'GET') return trackedThreadDetail(requireThread(id));
+    if (type === 'threads' && !suffix && method === 'GET') return mobileThreadDetail(requireThread(id), true);
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
