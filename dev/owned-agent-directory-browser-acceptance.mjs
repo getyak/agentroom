@@ -102,7 +102,8 @@ try {
 
   clock += 61_000;
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const page = await context.newPage();
   const sourceRequests = [];
   const pageErrors = [];
   page.on('request', request => { if (new URL(request.url()).origin === sourceOrigin) sourceRequests.push(request.url()); });
@@ -177,7 +178,7 @@ try {
     catalog.getByTestId('web-owned-agent-sources-refresh').click(),
   ]);
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
-  const openTab = await page.context().newPage();
+  const openTab = await context.newPage();
   await openTab.goto(conversationUrl);
   const openChat = openTab.getByTestId('web-owned-workspace-chat');
   await expect(openChat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
