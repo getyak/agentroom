@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { APIError, digest, now } from './store.mjs';
+import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './workspace-agent-chats.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 
 const prefix = '/api/mobile/v1';
@@ -130,11 +131,6 @@ function clientId(value, min = 8, max = 160) {
   return value;
 }
 
-function projectThread(thread, agentId) {
-  const { id, title, summary, updatedAt, status } = thread;
-  return { id, agentId, title, summary, updatedAt, status };
-}
-
 function originalOnly(decision) {
   return decision.originalAppOnly === true || decision.authority === 'original_app_only'
     || decision.providerSource === 'original' || decision.capabilities?.response === 'original_app';
@@ -171,29 +167,8 @@ export function createMobileCompanion({
     const info = store.get('setting', sourceKey) || store.put('setting', { id: sourceKey, sourceId: randomUUID() });
     return { sourceId: info.sourceId, sourceName: config.sourceName };
   };
-  const availableAgent = id => {
-    const contact = config.agentIds.has(id) && store.get('contact', id);
-    return contact?.kind === 'agent' && contact.added !== false && !contact.systemRole && !contact.externalGuest && !contact.groupLegacy ? contact : null;
-  };
-  const requireAgent = id => {
-    const contact = availableAgent(id);
-    if (!contact) throw missing();
-    return contact;
-  };
-  const threadAgent = thread => {
-    if (thread?.kind !== 'direct' || thread.purpose || thread.memberIds?.length !== 2 || !thread.memberIds.includes('self')) return null;
-    const agentId = thread.memberIds.find(member => member !== 'self');
-    return availableAgent(agentId) ? agentId : null;
-  };
-  const requireThread = id => {
-    const thread = store.get('thread', id);
-    if (!threadAgent(thread)) throw missing();
-    return thread;
-  };
-  const threadDetail = thread => {
-    const messages = (thread.messages || []).filter(message => ['user', 'assistant'].includes(message.role) && typeof message.text === 'string');
-    return { thread: { ...projectThread(thread, threadAgent(thread)), messages: messages.slice(-100).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
-  };
+  const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
+  const { availableAgent, requireAgent, threadAgent, requireThread, threadDetail } = chats;
 
   function authorize(stillCurrent) {
     if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
@@ -303,7 +278,7 @@ export function createMobileCompanion({
     changed();
     const threads = store.list('thread').flatMap(thread => {
       const agent = threadAgent(thread);
-      return agent ? [projectThread(thread, agent)] : [];
+      return agent ? [projectWorkspaceAgentThread(thread, agent)] : [];
     }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
     const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId))
@@ -324,22 +299,15 @@ export function createMobileCompanion({
     const input = await body(request, ['clientId']);
     await refreshAgents();
     authorize(current);
-    requireAgent(id);
-    const command = { kind: 'direct', memberIds: [id], clientId: clientId(input.clientId) };
-    const result = store.idempotent('chats:create', command.clientId, command, () => messenger.createChat(command));
-    onThreadChanged(result.id, false);
-    return threadDetail(requireThread(result.id));
+    return chats.open(id, clientId(input.clientId));
   }
 
   async function sendMessage(request, id, current) {
     const input = await body(request, ['text', 'clientId']);
     await refreshAgents();
     authorize(current);
-    requireThread(id);
     const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId) };
-    store.idempotent('threads:' + id + ':messages', command.clientId, command, () => appendMessage(requireThread(id), command));
-    onThreadChanged(id, true);
-    return threadDetail(requireThread(id));
+    return chats.send(id, command);
   }
 
   async function cardApprovals(id, command, current) {
