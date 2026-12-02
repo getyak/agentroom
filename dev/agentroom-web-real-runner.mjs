@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { createServer as createHTTPServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { createInterface } from 'node:readline';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -46,9 +48,8 @@ async function loopbackPort() {
   return port;
 }
 
-function start(command, args, options, onLine) {
-  const child = spawn(command, args, { ...options, stdio: onLine ? ['ignore', 'pipe', 'pipe'] : 'ignore' });
-  if (onLine) for (const input of [child.stdout, child.stderr]) createInterface({ input }).on('line', onLine);
+function start(command, args, options) {
+  const child = spawn(command, args, { ...options, stdio: 'ignore' });
   const finished = new Promise(done => {
     child.once('error', error => done(error.code));
     child.once('close', (code, signal) => done(code ?? signal));
@@ -58,14 +59,53 @@ function start(command, args, options, onLine) {
 }
 
 let completedModelRequests = 0;
-function observeModelRequest(line) {
-  const request = line.match(/\b(GET|POST) (\/health|\/v1\/chat\/completions) \S+ (\d{3})\b/);
-  if (request) {
-    const [, method, endpoint, status] = request;
-    modelRequests.push({ method, endpoint, status: Number(status) });
-    if (method === 'POST' && endpoint === '/v1/chat/completions' && status === '200') completedModelRequests++;
-  }
-  if (modelRequests.length > 12) modelRequests.shift();
+async function openModelRecorder(target) {
+  // Observe successful inference requests at the HTTP boundary. The actual
+  // model server still owns all output, including its original SSE bytes.
+  const server = createHTTPServer(async (request, response) => {
+    if (request.method !== 'POST' || request.url !== '/v1/chat/completions') {
+      response.writeHead(404).end();
+      return;
+    }
+    const stopped = new AbortController();
+    response.once('close', () => stopped.abort());
+    try {
+      let size = 0;
+      const chunks = [];
+      for await (const chunk of request) {
+        size += chunk.length;
+        if (size > 100_000) {
+          response.writeHead(413).end();
+          return;
+        }
+        chunks.push(chunk);
+      }
+      const result = await fetch(target + request.url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: Buffer.concat(chunks),
+        redirect: 'error',
+        signal: AbortSignal.any([stopped.signal, AbortSignal.timeout(90_000)]),
+      });
+      modelRequests.push({ method: 'POST', endpoint: request.url, status: result.status });
+      if (modelRequests.length > 12) modelRequests.shift();
+      if (result.ok) completedModelRequests++;
+      response.writeHead(result.status, { 'Content-Type': result.headers.get('content-type') || 'application/json' });
+      if (result.body) await pipeline(Readable.fromWeb(result.body), response);
+      else response.end();
+    } catch {
+      if (!response.headersSent && !response.destroyed) response.writeHead(502).end();
+      else response.destroy();
+    }
+  });
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
+  });
+  return {
+    origin: `http://127.0.0.1:${server.address().port}`,
+    close: () => new Promise(resolve => server.close(resolve)),
+  };
 }
 
 async function verifyModel() {
@@ -170,11 +210,13 @@ async function verifyA2A(page) {
   await page.getByTestId('web-agent-open').click();
   const remoteChat = page.getByTestId('web-agent-chat');
   await remoteChat.getByTestId('web-agent-input').fill(remotePrompt);
+  const requestCount = completedModelRequests;
   await remoteChat.getByTestId('web-agent-send').click();
   const remoteTurn = remoteChat.getByTestId('web-agent-turn');
   await expect(remoteTurn.getByTestId('web-agent-message')).toHaveCount(2, { timeout: 90_000 });
   await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\bRIVER-26\b/i);
   await expect(remoteTurn.getByTestId('web-agent-status')).toHaveCount(0);
+  assert.ok(completedModelRequests > requestCount, 'No model request was recorded for the completed A2A reply');
   console.log('PASS real A2A Agent Node reply');
 }
 
@@ -198,23 +240,13 @@ const modelOrigin = `http://127.0.0.1:${modelPort}`;
 await writeFile(join(piConfig, 'settings.json'), JSON.stringify({
   defaultProvider: 'local-qwen', defaultModel: model, defaultThinkingLevel: 'off',
 }), { mode: 0o600 });
-await writeFile(join(piConfig, 'models.json'), JSON.stringify({
-  providers: {
-    'local-qwen': {
-      baseUrl: modelOrigin + '/v1', api: 'openai-completions', apiKey: 'loopback-model',
-      models: [{ id: model, name: 'Qwen2.5 0.5B Instruct', reasoning: false, input: ['text'],
-        contextWindow, maxTokens: generationLimit, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
-    },
-  },
-}), { mode: 0o600 });
-
-let service, agentNode, browser, fixtureCode;
+let modelRecorder, service, agentNode, browser, fixtureCode;
 const pageErrors = [];
 try {
   const modelProcess = start(modelServer, [
     '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
-    '--threads', '2', '--ctx-size', String(contextWindow), '--parallel', '1', '--predict', String(generationLimit), '--temp', '0', '--log-verbosity', '4',
-  ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } }, observeModelRequest);
+    '--threads', '2', '--ctx-size', String(contextWindow), '--parallel', '1', '--predict', String(generationLimit), '--temp', '0',
+  ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } });
   await Promise.race([
     expect.poll(async () => {
       try { return (await fetch(modelOrigin + '/health', { signal: AbortSignal.timeout(1_000) })).ok; }
@@ -224,6 +256,16 @@ try {
   ]);
   console.log(`Ready ${expectedPlatform} (${kernel}) with llama.cpp and ${model}`);
   await verifyModel();
+  modelRecorder = await openModelRecorder(modelOrigin);
+  await writeFile(join(piConfig, 'models.json'), JSON.stringify({
+    providers: {
+      'local-qwen': {
+        baseUrl: modelRecorder.origin + '/v1', api: 'openai-completions', apiKey: 'loopback-model',
+        models: [{ id: model, name: 'Qwen2.5 0.5B Instruct', reasoning: false, input: ['text'],
+          contextWindow, maxTokens: generationLimit, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+      },
+    },
+  }), { mode: 0o600 });
 
   const nodeToken = randomBytes(32).toString('base64url');
   agentNode = await createAgentNode({
@@ -272,6 +314,7 @@ try {
   await browser?.close();
   await service?.close();
   await agentNode?.close();
+  await modelRecorder?.close();
   for (const { child, finished } of children.reverse()) {
     child.kill('SIGTERM');
     const stopped = await Promise.race([finished.then(() => true), delay(5_000, false, { ref: false })]);
