@@ -241,3 +241,8 @@
 "Archived conversations will appear here." = "归档后的会话会出现在这里。";
 "More shared chats" = "更多共享会话";
 "This chat changed on another device. Review the latest state and try again." = "这段会话已在其他设备上更新。查看最新状态后再试。";
+"Preview image" = "预览图片";
+"Opening image" = "正在打开图片";
+"Encrypted image" = "加密图片";
+"Image unavailable" = "图片无法预览";
+"Image" = "图片";

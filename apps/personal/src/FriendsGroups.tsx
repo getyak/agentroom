@@ -6,6 +6,7 @@ import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMe
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction, friendError } from "./friend-api";
+import { FriendDining, type DiningPlan, type DiningArea } from "./FriendDining";
 import { friendShareUrl } from "./friend-share-links";
 import { useFriendReadPosition } from "./use-friend-read-position";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
@@ -15,7 +16,8 @@ export type FriendRoomSummary = { id: string; title: string; owner: string; memb
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
 export type FriendReaction = { from: string; emoji: string };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
-type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null };
+type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null;
+  dining?: DiningPlan | null; diningAreas?: DiningArea[] };
 export type SourceAgent = { id: string; name: string };
 
 export function FriendMessageReactions({ message, profile, name, submit }: {
@@ -243,6 +245,9 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
       {(view || error) && onSwitchAccount && <button type="button" className="friends-text" data-testid="friends-share-switch-account" onClick={onSwitchAccount}>换一个账号打开</button>}
     </div>}
     {view && showRoom && <>
+      {view.dining !== undefined && view.people.length >= 2 && <FriendDining key={profile.code + ":" + (view.dining?.id ?? groupId)}
+        groupId={groupId} actorCode={profile.code} owner={view.room.owner === profile.code} plan={view.dining}
+        areas={view.diningAreas ?? []} agents={targets.filter(agent => agent.owner === profile.code)} reload={refresh} />}
       <details className="friends-card" data-testid="friends-group-members" open={shareAgentId ? true : undefined}>
         <summary data-testid="friends-group-roster-toggle"><Users size={15} /> {view.people.length} 位好友 · {view.agents.length} 位 Agent</summary>
         <p className="friends-muted">{view.people.map(person => person.name).join("、")}</p>

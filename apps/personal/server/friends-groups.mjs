@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
+import { FriendsDining } from './friends-dining.mjs';
 
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
@@ -12,6 +13,7 @@ export const friendGroupActions = {
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
   'group-finish': ['jobId', 'claim', 'text', 'failed'],
+  'group-dining-search': ['jobId', 'claim'],
 };
 export const friendGroupID = /^fg_[0-9a-f-]{36}$/;
 const opaque = /^[0-9a-f-]{36}$/;
@@ -37,7 +39,7 @@ function id(value, pattern = opaque) {
 }
 
 export class FriendGroups {
-  constructor(directory) {
+  constructor(directory, dataDir, diningCatalog) {
     this.directory = directory;
     this.db = directory.db;
     this.db.exec(`
@@ -85,6 +87,7 @@ export class FriendGroups {
     if (!columns.includes('recipients')) {
       this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN recipients TEXT');
     }
+    this.dining = new FriendsDining(this, dataDir, diningCatalog);
   }
 
   list(code) {
@@ -199,6 +202,7 @@ export class FriendGroups {
       if (state === 'joined' && this.directory.row(code, group.owner)?.state !== 'accepted') throw forbidden();
       this.db.prepare('UPDATE friend_group_members SET state=?,joined_after=? WHERE group_id=? AND code=?')
         .run(state, this.latest(group.id), group.id, code);
+      if (state === 'joined' || state === 'left') this.dining.invalidate(group.id);
       if (state === 'left') {
         this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE group_id=? AND owner=?').run(group.id, code);
         this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE group_id=? AND owner=? AND state IN ('queued','running')").run(group.id, code);
@@ -238,6 +242,7 @@ export class FriendGroups {
       if (existing && (existing.group_id !== group.id || existing.owner !== code || (existing.device_key && existing.device_key !== device))) throw forbidden();
       if (remove && !existing) throw forbidden();
       if (remove) {
+        this.dining.invalidate(group.id, agentId);
         this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE id=?').run(agentId);
         this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
       } else if (existing) {
@@ -310,7 +315,9 @@ export class FriendGroups {
           return [{ id, name, owner, access: 'source', canCall: Boolean(this.sourceAudience(group.id, owner, recipients, code)) }];
         });
       return { room: this.summary(group, 'joined'), people, agents,
-        shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified) };
+        shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified),
+        ...(verified && { dining: this.dining.group(group, code),
+          ...(group.owner === code && { diningAreas: this.dining.areas() }) }) };
     }, false);
   }
 
@@ -399,6 +406,16 @@ export class FriendGroups {
     return job;
   }
 
+  activeJob(jobId) {
+    const job = this.db.prepare(`
+      SELECT j.state,j.created_at,j.claimed_at,a.recipients
+      FROM friend_group_jobs j JOIN friend_group_agents a ON a.id=j.agent_id AND a.removed=0 WHERE j.id=?
+    `).get(jobId);
+    const now = this.directory.clock();
+    return job?.state === 'queued' && job.created_at + MAX_WAIT > now ||
+      job?.state === 'running' && leaseEnds(job.created_at, job.claimed_at, job.recipients) > now;
+  }
+
   claim(code, device, input) {
     return this.directory.transaction(() => {
       const job = this.job(code, device, input);
@@ -425,18 +442,20 @@ export class FriendGroups {
         this.db.prepare("UPDATE friend_group_jobs SET state='running',claim_hash=?,claimed_at=?,context_after=? WHERE id=?").run(hash, stamp, after, job.id);
         this.bump(group.id);
       }
-      const context = { roomTitle: group.title, agentName: agent.name, request: trigger.text,
+      const dining = this.dining.byJob(job.id);
+      const context = { roomTitle: dining ? '聚餐地点' : group.title, agentName: agent.name,
+        request: trigger.text, ...(dining && { dining: this.dining.request(dining) }),
         ...(recipients && { access: 'source', requester: trigger.sender, recipients, audience }),
-        messages: this.history(group.id, after, 12, trigger.seq)
+        messages: dining ? [] : this.history(group.id, after, 12, trigger.seq)
           .map(({ name, text }) => ({ name, text: text.slice(0, 600) })) };
       return { context };
     });
   }
 
-  finish(code, device, input) {
+  finish(code, device, input, diningSearch = false) {
     if (typeof input.failed !== 'boolean') throw invalid();
-    const text = input.failed ? null : clean(input.text, 12000);
-    const completion = digest(JSON.stringify({ text, failed: input.failed }));
+    const text = input.failed || diningSearch ? null : clean(input.text, 12000);
+    const completion = digest(JSON.stringify({ text, failed: input.failed, ...(diningSearch && { diningSearch }) }));
     return this.directory.transaction(() => {
       const job = this.job(code, device, input);
       this.joined(code, job.group_id);
@@ -450,11 +469,15 @@ export class FriendGroups {
         const requester = this.db.prepare('SELECT sender FROM friend_group_messages WHERE id=?').get(job.trigger_id).sender;
         if (!this.sourceAudience(job.group_id, code, JSON.parse(job.recipients), requester)) throw forbidden();
       }
-      const replyId = input.failed ? null : randomUUID();
-      const state = input.failed ? 'failed' : 'finished';
+      const dining = this.dining.byJob(job.id);
+      if (diningSearch && !dining || dining && !diningSearch && !input.failed) throw invalid();
+      const recommendation = dining && this.dining.finish(dining, input.failed);
+      const replyText = recommendation?.text ?? text;
+      const replyId = replyText ? randomUUID() : null;
+      const state = input.failed || recommendation?.failed ? 'failed' : 'finished';
       if (replyId) this.db.prepare(`
         INSERT INTO friend_group_messages(id,group_id,sender,agent_id,text,created_at,source_seq) VALUES (?,?,?,?,?,?,?)
-      `).run(replyId, job.group_id, code, job.agent_id, text, this.directory.clock(), job.context_after + 1);
+      `).run(replyId, job.group_id, code, job.agent_id, replyText, this.directory.clock(), job.context_after + 1);
       this.db.prepare('UPDATE friend_group_jobs SET state=?,reply_id=?,completion_hash=? WHERE id=?')
         .run(state, replyId, completion, job.id);
       this.bump(job.group_id);

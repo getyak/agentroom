@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 struct RoomMatrixAccountView: View {
     let matrix: RoomMatrixTransport
@@ -125,6 +126,7 @@ private struct RoomMatrixChatView: View {
 
     @State private var draft = ""
     @State private var sending = false
+    @Environment(\.scenePhase) private var scenePhase
 
     private var messages: [RoomMatrixMessage] {
         matrix.owner == owner ? (matrix.messages[room.id] ?? []) : []
@@ -146,7 +148,7 @@ private struct RoomMatrixChatView: View {
                         if !message.isMine {
                             Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
                         }
-                        bubbleContent(message.body)
+                        bubbleContent(message)
                             .textSelection(.enabled)
                             .padding(12)
                             .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
@@ -172,6 +174,15 @@ private struct RoomMatrixChatView: View {
         .task(id: room.id) { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .refreshable { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .onDisappear { matrix.closeMessages(roomId: room.id, owner: owner) }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active && matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() }
+        }
+        .sheet(isPresented: Binding(
+            get: { matrix.owner == owner && matrix.imagePreview?.roomID == room.id },
+            set: { if !$0, matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() } }
+        )) {
+            RoomMatrixImagePreviewView(matrix: matrix)
+        }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 12) {
                 TextField("Message", text: $draft, axis: .vertical)
@@ -191,8 +202,8 @@ private struct RoomMatrixChatView: View {
     }
 
     @ViewBuilder
-    private func bubbleContent(_ body: RoomMatrixMessageBody?) -> some View {
-        switch body {
+    private func bubbleContent(_ message: RoomMatrixMessage) -> some View {
+        switch message.body {
         case .text(let text):
             Text(verbatim: text)
         case .image(let filename, let caption):
@@ -206,7 +217,12 @@ private struct RoomMatrixChatView: View {
                     if let caption {
                         Text(verbatim: caption)
                     }
-                    Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
+                    if message.imageRevision != nil {
+                        Button("Preview image") { matrix.openImagePreview(message, roomID: room.id, owner: owner) }
+                            .accessibilityIdentifier("room-matrix-preview-\(message.id)")
+                    } else {
+                        Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
+                    }
                 }
             }
         case nil:
@@ -220,6 +236,38 @@ private struct RoomMatrixChatView: View {
         Task {
             if await matrix.send(roomId: room.id, text: text, owner: owner), draft == text { draft = "" }
             sending = false
+        }
+    }
+}
+
+private struct RoomMatrixImagePreviewView: View {
+    let matrix: RoomMatrixTransport
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch matrix.imagePreview?.state {
+                case .loading:
+                    ProgressView("Opening image")
+                case .ready(let image):
+                    Image(uiImage: UIImage(cgImage: image))
+                        .resizable()
+                        .scaledToFit()
+                        .padding()
+                        .accessibilityLabel("Encrypted image")
+                        .accessibilityIdentifier("room-matrix-preview-image")
+                default:
+                    ContentUnavailableView("Image unavailable", systemImage: "photo")
+                }
+            }
+            .navigationTitle("Image")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { matrix.closeImagePreview() }
+                }
+            }
+            .accessibilityIdentifier("room-matrix-image-preview")
         }
     }
 }

@@ -70,9 +70,11 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:], flagFields: [String: Bool] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
-        includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil
+        includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil,
+        pathComponents: [String] = []
     ) async throws -> Value {
-        var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
+        let url = pathComponents.reduce(origin.appending(path: path)) { $0.appending(component: $1) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
@@ -113,6 +115,17 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid service date.")
         }
         return try decoder.decode(type, from: data)
+    }
+
+    func downloadMatrixMedia(origin: URL, path: [String], token: String, maximum: Int) async throws -> Data {
+        let url = path.reduce(origin) { $0.appending(component: $1) }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
+        request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
+        request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        let (data, response) = try await limitedBody(for: request, maximum: maximum)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw RoomMatrixPreviewError.unavailable }
+        return data
     }
 
     private func limitedBody(for request: URLRequest, maximum: Int) async throws -> (Data, URLResponse) {

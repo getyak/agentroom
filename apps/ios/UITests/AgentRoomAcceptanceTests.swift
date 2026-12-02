@@ -583,8 +583,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertFalse(identified("room-matrix-message-" + images.clearAttachmentId, in: app).exists)
         XCTAssertFalse(identified("room-matrix-message-" + images.plaintextImageId, in: app).exists)
         XCTAssertFalse(app.staticTexts["plaintext-outer.png"].exists)
+        let preview = identified("room-matrix-preview-image", in: app)
+        XCTAssertFalse(preview.exists)
+        tap(app.buttons["room-matrix-preview-" + images.encryptedImageId])
+        wait(preview)
         let redaction: Status = try await read("matrix-peer-redact-image", at: endpoint)
         XCTAssertTrue(redaction.ok)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 25))
         XCTAssertTrue(receivedImage.waitForNonExistence(timeout: 25))
 
         let composer = app.textFields["room-matrix-message-composer"]
@@ -593,6 +598,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["room-matrix-message-send"])
         let verified: Status = try await read("matrix-peer-verify", at: endpoint)
         XCTAssertTrue(verified.ok)
+
+        let afterRedaction: MatrixImageEvents = try await read("matrix-peer-send-images", at: endpoint)
+        tap(app.buttons["room-matrix-preview-" + afterRedaction.encryptedImageId])
+        wait(preview)
+        let revoked: Status = try await read("matrix-revoke-preview-device", at: endpoint)
+        XCTAssertTrue(revoked.ok)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 40), "The rendered image survived Matrix device revocation.")
     }
 
     private func qrInvite(_ invitation: String) throws -> String {

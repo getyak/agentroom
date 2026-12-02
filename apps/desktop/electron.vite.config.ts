@@ -15,6 +15,8 @@ const buildInfo = (() => {
 const sourceRevision = buildInfo.revision;
 const federatedRuntimeFiles = ["agent-call-permissions.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
 
+const friendsRuntimeFiles = ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-groups.mjs", "friends-dining.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"];
+
 // Main and preload are emitted as CommonJS (the package is not "type": "module"),
 // which the sandboxed preload requires. The renderer is bundled locally and
 // loaded with loadFile in production; it never loads remote code.
@@ -31,7 +33,7 @@ export default defineConfig({
       buildStart() {
         this.addWatchFile(resolve(__dirname, "resources/icon.png"));
         for (const file of federatedRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
-        for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
+        for (const file of friendsRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "../personal/server/workspace-guide.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/agent-workspaces.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/cc-switch.mjs"));
@@ -48,7 +50,7 @@ export default defineConfig({
         const output = resolve(mainOutput, "personal");
         mkdirSync(output, { recursive: true });
         for (const file of federatedRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
-        for (const file of ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-groups.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"]) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
+        for (const file of friendsRuntimeFiles) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "../personal/server/workspace-guide.mjs"), resolve(output, "workspace-guide.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/agent-workspaces.mjs"), resolve(output, "agent-workspaces.mjs"));
         copyFileSync(resolve(__dirname, "../personal/server/cc-switch.mjs"), resolve(output, "cc-switch.mjs"));

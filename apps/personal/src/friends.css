@@ -8,6 +8,7 @@
 .friends-card, .friends-list, .friends-result, .friends-invite-preview { border: 1px solid var(--friends-border); border-radius: 13px; padding: 12px; }
 .friends-card, .friends-list, .friends-field, .friends-chat { display: grid; gap: 9px; }
 .friends-field { min-width: 0; }
+.friends-dining-form { display: grid; gap: 9px; margin-block: 8px; }
 .friends-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .friends-row > span, .friends-row > div { min-width: 0; }
 .friends-unread-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--im-blue, #23634b); }

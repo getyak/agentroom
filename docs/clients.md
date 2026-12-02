@@ -731,3 +731,5 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 | 调整提议、确认和反馈 | `im-task-team-edit`、`im-task-team-start`、`im-task-team-error` |
 | 群内进度、继续未发送的步骤、结束和原私聊回执 | `im-task-team-progress`、`im-task-team-retry`、`im-task-team-finish`、`im-task-team-receipt` |
 | 无法读回原远端任务时的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |
+
+好友群的聚餐表单用 `friends-dining`，通过 `friends-dining-toggle` 展开。群主从 `friends-dining-area` 和 `friends-dining-agent` 选择公开地区和 Agent，再点 `friends-dining-start`。参与者可通过 `friends-dining-precision` 选择区域、精确定位或不提供位置，通过 `friends-dining-locate` 取当前位置，或填 `friends-dining-coordinates`。定位就绪通过 `friends-dining-location-ready` 显示。预算、饮食标签和直线距离分别通过 `friends-dining-budget`、`friends-dining-diet-<id>` 和 `friends-dining-distance` 设置。私下提交用 `friends-dining-submit`，撤回用 `friends-dining-withdraw`。
