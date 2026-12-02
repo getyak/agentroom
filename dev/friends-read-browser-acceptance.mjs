@@ -89,16 +89,47 @@ try {
   assert.equal(await read({ code: peer.code }), null);
   assert.equal(await read({ groupId: room.id }), null);
 
-  const page = await owner.context.newPage();
-  page.setDefaultTimeout(8000);
-  page.on('pageerror', error => errors.push(error.message));
-  await page.addInitScript(() => {
-    // Keep background fallback polls from masking a missing live update.
-    const deferPolling = schedule => (callback, delay, ...args) =>
-      schedule(callback, delay >= 5000 ? 60_000 : delay, ...args);
-    window.setTimeout = deferPolling(window.setTimeout.bind(window));
-    window.setInterval = deferPolling(window.setInterval.bind(window));
-  });
+  const inboxPage = async ({ context }) => {
+    const page = await context.newPage();
+    page.setDefaultTimeout(8000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.addInitScript(() => {
+      // Keep background fallback polls from masking a missing live update.
+      const deferPolling = schedule => (callback, delay, ...args) =>
+        schedule(callback, delay >= 5000 ? 60_000 : delay, ...args);
+      window.setTimeout = deferPolling(window.setTimeout.bind(window));
+      window.setInterval = deferPolling(window.setInterval.bind(window));
+    });
+    return page;
+  };
+  const readerPage = await inboxPage(reader);
+  const page = await inboxPage(owner);
+  const focus = async page => {
+    await page.bringToFront();
+    await expect.poll(() => page.evaluate(() => !document.hidden && document.hasFocus())).toBe(true);
+  };
+  const direct = page => page.getByTestId('web-friend-conversation').and(page.locator(`[href="/app?person=${peer.code}"]`));
+  const group = page => page.getByTestId('web-group-conversation').and(page.locator(`[data-group-id="${room.id}"]`));
+  const unread = async (row, name, expected) => {
+    await expect(row).toBeVisible();
+    const dot = row.getByTestId('web-friends-unread');
+    if (expected) {
+      await expect(dot).toBeVisible();
+      await expect(dot).toHaveAttribute('aria-hidden', 'true');
+      await expect(row).toHaveAccessibleName(name + '，未读消息');
+    } else {
+      await expect(dot).toHaveCount(0);
+      await expect(row).not.toHaveAttribute('aria-label', /未读消息/);
+    }
+  };
+  const directUnread = (page, expected) => unread(direct(page), 'Read Peer', expected);
+  const groupUnread = (page, expected) => unread(group(page), 'Read position group', expected);
+  const assertBareInbox = async page => {
+    await expect(page).toHaveURL(service.origin + '/app');
+    await expect(page.getByTestId('friends-chat')).toHaveCount(0);
+    await expect(page.getByTestId('friends-group-chat')).toHaveCount(0);
+  };
+
   const pendingWatches = new Map();
   const writes = [];
   page.on('request', request => {
@@ -110,17 +141,33 @@ try {
 
   const messageRow = (testId, id) => page.getByTestId(testId).and(page.locator(`[data-friend-message-id="${id}"]`));
   const dmRow = id => messageRow('friends-message', id);
+  await readerPage.goto(service.origin + '/app');
   await page.goto(service.origin + '/app');
-  await page.bringToFront();
-  await expect.poll(() => page.evaluate(() => !document.hidden && document.hasFocus())).toBe(true);
-  await page.getByTestId('web-friend-conversation').filter({ hasText: 'Read Peer' }).click();
+  for (const inbox of [page, readerPage]) {
+    await assertBareInbox(inbox);
+    await directUnread(inbox, true);
+    await groupUnread(inbox, true);
+  }
+  assert.equal(await read({ code: peer.code }), null);
+  assert.equal(await read({ groupId: room.id }), null);
+  console.log('PASS exact direct and group inbox rows show accessible unread dots before either session opens a chat');
+
+  await focus(page);
+  await direct(page).click();
   await expect(page.getByTestId('friends-chat')).toBeVisible();
   await dmRow(initial.id).scrollIntoViewIfNeeded();
   await expect(dmRow(initial.id)).toBeInViewport();
   await expect.poll(() => read({ code: peer.code }), { message: 'Visible DM must advance the shared read position' }).toBe(initial.id);
   assert.ok(writes.some(body => body.actorCode === owner.code && body.code === peer.code && body.messageId === initial.id));
-  console.log('PASS visible DM read position is visible to a separate session for the same account');
+  await directUnread(page, false);
+  await groupUnread(page, true);
+  await focus(readerPage);
+  await assertBareInbox(readerPage);
+  await directUnread(readerPage, false);
+  await groupUnread(readerPage, true);
+  console.log('PASS visible DM clears its exact row in both verified sessions while the group stays unread');
 
+  await focus(page);
   const top = await scrollState(dmRow(history[0].id), true);
   await paint(page);
   assert.equal(top.top, 0);
@@ -142,13 +189,32 @@ try {
   assert.equal((await scrollState(dmRow(history[0].id))).top, top.top);
   assert.equal(await read({ code: peer.code }), initial.id);
   assert.equal(writes.some(body => body.messageId === added.id), false);
+  await directUnread(page, true);
+  await groupUnread(page, true);
+  const stale = await act(reader.context, 'read-position', {
+    actorCode: reader.code, code: peer.code, messageId: history[0].id,
+  });
+  assert.equal(stale.messageId, initial.id);
+  await directUnread(page, true);
+  await focus(readerPage);
+  await assertBareInbox(readerPage);
+  await directUnread(readerPage, true);
+  await groupUnread(readerPage, true);
+  await focus(page);
+  await expect(addedRow).not.toBeInViewport();
+  assert.equal(await read({ code: peer.code }), initial.id);
 
   await addedRow.scrollIntoViewIfNeeded();
   await expect(addedRow).toBeInViewport();
   await expect.poll(() => read({ code: peer.code })).toBe(added.id);
   assert.ok(writes.some(body => body.actorCode === owner.code && body.code === peer.code && body.messageId === added.id));
-  console.log('PASS watch delivers while scrolled up without marking or moving the viewport, then the actual row advances the cursor');
+  await directUnread(page, false);
+  await focus(readerPage);
+  await directUnread(readerPage, false);
+  await groupUnread(readerPage, true);
+  console.log('PASS offscreen watch delivery sets unread in both sessions; stale read retains it and visible read clears it');
 
+  await focus(page);
   await scrollState(dmRow(history[0].id), true);
   await paint(page);
   const otherDevice = (await act(reader.context, 'send', {
@@ -160,6 +226,12 @@ try {
   await expect(otherDeviceRow).not.toBeInViewport();
   assert.equal((await scrollState(dmRow(history[0].id))).top, 0);
   assert.equal(await read({ code: peer.code }), added.id);
+  await directUnread(page, false);
+  await groupUnread(page, true);
+  await focus(readerPage);
+  await directUnread(readerPage, false);
+  await groupUnread(readerPage, true);
+  await focus(page);
 
   await page.evaluate(() => {
     const dialog = document.createElement('dialog');
@@ -173,11 +245,9 @@ try {
   assert.equal(await read({ code: peer.code }), added.id);
   await page.evaluate(() => document.querySelector('#read-position-test-dialog').close());
   await expect.poll(() => read({ code: peer.code })).toBe(otherDevice.id);
-  console.log('PASS another session does not pull the viewport, and closing a modal triggers the visibility check');
+  console.log('PASS own remote-session send does not set unread or pull the viewport; closing a modal triggers read observation');
 
-  const groupRow = page.getByTestId('web-group-conversation').filter({ hasText: 'Read position group' });
-  await expect(groupRow).toHaveAttribute('data-group-id', room.id);
-  await groupRow.click();
+  await group(page).click();
   await expect(page.getByTestId('friends-group-chat')).toBeVisible();
   const visibleGroupMessage = messageRow('friends-group-message', groupMessage.id);
   await visibleGroupMessage.scrollIntoViewIfNeeded();
@@ -186,8 +256,14 @@ try {
   assert.ok(writes.some(body => body.actorCode === owner.code && body.groupId === room.id &&
     body.messageId === groupMessage.id && body.code === undefined));
   assert.equal(await read({ code: peer.code }), otherDevice.id);
+  await groupUnread(page, false);
+  await directUnread(page, false);
+  await focus(readerPage);
+  await assertBareInbox(readerPage);
+  await groupUnread(readerPage, false);
+  await directUnread(readerPage, false);
   assert.deepEqual(errors, []);
-  console.log('PASS joined group marks its own visible message without changing the DM cursor');
+  console.log('PASS joined group clears its own unread dot in both sessions without changing the DM cursor');
 } finally {
   await browser?.close();
   await service?.close();
