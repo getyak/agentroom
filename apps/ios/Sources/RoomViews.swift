@@ -78,7 +78,9 @@ struct RoomRootView: View {
                     }
                     .navigationDestination(for: String.self) { id in
                         if let chat = chatForDestination(id) {
-                            RoomChatView(store: store, chat: chat, draft: draftBinding(for: id))
+                            RoomChatView(store: store, chat: chat,
+                                allowReadObservation: tab == .chats && chatPath.last == id && sheet == nil && store.errorMessage == nil,
+                                draft: draftBinding(for: id))
                         } else {
                             ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
                         }

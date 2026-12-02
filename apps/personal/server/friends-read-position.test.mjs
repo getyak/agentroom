@@ -59,13 +59,15 @@ async function befriend(first, second) {
 
 test('DM read positions are private to one account and older retries leave its shared revision alone', async t => {
   const login = await fixture(t);
-  const phone = await login('reader'), web = await login('reader', true), peer = await login('peer');
+  const phone = await login('reader'), web = await login('reader', true), secondPhone = await login('reader'), peer = await login('peer');
   const accepted = await befriend(phone, peer);
   const { message: earlier } = await peer.act('send', { code: phone.code, text: 'First', clientId: randomUUID() });
   const { message: later } = await peer.act('send', { code: phone.code, text: 'Second', clientId: randomUUID() });
   assert.equal(phone.code, web.code);
   assert.equal(earlier.createdAt, later.createdAt);
-  assert.equal((await phone.act()).readPositions, true);
+  const features = await phone.act();
+  assert.equal(features.readPositions, true);
+  assert.equal(features.mobileInboxReadPositions, true);
   assert.deepEqual(await web.read({ code: peer.code }), { messageId: null });
   const before = await phone.revision(), peerBefore = await peer.revision();
   const watched = web.act('watch', { revision: before });
@@ -73,6 +75,12 @@ test('DM read positions are private to one account and older retries leave its s
   assert.deepEqual(await watched, { revision: before + 1 });
   assert.deepEqual(await web.read({ code: peer.code, messageId: earlier.id }), { messageId: later.id });
   assert.deepEqual(await phone.read({ code: peer.code }), { messageId: later.id });
+  const fromPhone = (await phone.act('mobile-inbox')).entries.find(entry => entry.code === peer.code);
+  const fromSecondPhone = (await secondPhone.act('mobile-inbox')).entries.find(entry => entry.code === peer.code);
+  const fromPeer = (await peer.act('mobile-inbox')).entries.find(entry => entry.code === phone.code);
+  assert.equal(fromPhone.readMessageId, later.id);
+  assert.equal(fromSecondPhone.readMessageId, later.id);
+  assert.equal(fromPeer.readMessageId, undefined);
   assert.equal(await phone.revision(), before + 1);
   assert.deepEqual(await peer.read({ code: phone.code }), { messageId: null });
   assert.equal(await peer.revision(), peerBefore);
@@ -125,7 +133,9 @@ test('read positions require verified sessions and an exact request scope', asyn
   assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, groupId: 'fg_' + randomUUID() })).status, 400);
   assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, messageId: null })).status, 400);
   const legacy = await (await fixture(t, false))('legacy');
-  assert.equal((await legacy.act()).readPositions, undefined);
+  const features = await legacy.act();
+  assert.equal(features.readPositions, undefined);
+  assert.equal(features.mobileInboxReadPositions, undefined);
   assert.equal((await legacy.call('read-position', { actorCode: legacy.code, code: legacy.code })).status, 401);
 });
 
