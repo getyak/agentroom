@@ -1,0 +1,42 @@
+const roomSend = /^\/_matrix\/client\/.+\/rooms\/[^/]+\/send(?:\/|$)/;
+const maximumWireLength = 128 * 1024;
+const megolm = 'm.megolm.v1.aes-sha2';
+const allowedFields = new Set(['algorithm', 'ciphertext', 'session_id', 'sender_key', 'device_id']);
+const base64 = /^[A-Za-z0-9+/_=-]+$/;
+
+export type OutboundPermit = {
+  path: string;
+  device: string;
+  signal: AbortSignal;
+  authorize(): Promise<void>;
+};
+
+export function matrixEncryptedSendPath(roomId: string, transaction: string) {
+  return '/_matrix/client/v3/rooms/' + encodeURIComponent(roomId) + '/send/m.room.encrypted/' + encodeURIComponent(transaction);
+}
+
+function encryptedBody(input: BodyInit | null | undefined, device: string) {
+  if (typeof input !== 'string' || !input || input.length > maximumWireLength) return false;
+  let body: Record<string, unknown>;
+  try { body = JSON.parse(input); } catch { return false; }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).every(key => allowedFields.has(key))) return false;
+  const key = (value: unknown) => typeof value === 'string' && value.length <= 256 && base64.test(value);
+  return body.algorithm === megolm && typeof body.ciphertext === 'string' && base64.test(body.ciphertext) && key(body.session_id) &&
+    (body.sender_key === undefined || key(body.sender_key)) && (body.device_id === undefined || body.device_id === device);
+}
+
+export function protectMatrixRoomMessages(transport: typeof fetch, readPermit: () => OutboundPermit | undefined): typeof fetch {
+  return async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString());
+    if (!roomSend.test(url.pathname)) return transport(input, init);
+    const permit = readPermit();
+    if (!permit || init?.method !== 'PUT' || url.pathname !== permit.path || url.search ||
+        !encryptedBody(init.body, permit.device)) throw new Error('Matrix room write is outside the encrypted send scope.');
+    const signal = init.signal ? AbortSignal.any([init.signal, permit.signal]) : permit.signal;
+    signal.throwIfAborted();
+    await permit.authorize();
+    signal.throwIfAborted();
+    if (readPermit() !== permit) throw new Error('Matrix room write is no longer current.');
+    return transport(input, { ...init, signal });
+  };
+}

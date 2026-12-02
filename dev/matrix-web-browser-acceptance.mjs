@@ -117,14 +117,51 @@ try {
   const timeline = page.getByTestId('matrix-web-timeline');
   await expect(timeline).toContainText('Encrypted message from desktop.', { timeout: 20_000 });
   await page.setViewportSize({ width: 430, height: 780 });
-  const outbound = 'Encrypted message from Web.';
-  await page.getByTestId('matrix-web-message-input').fill(outbound);
+  const wireWrites = [];
+  const sendsToRoom = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\//;
+  page.on('request', request => {
+    if (sendsToRoom.test(new URL(request.url()).pathname)) {
+      wireWrites.push({ event: new URL(request.url()).pathname.split('/').at(-2), fields: Object.keys(request.postDataJSON()).sort() });
+    }
+  });
+  const composerInput = page.getByTestId('matrix-web-message-input');
   const send = page.getByTestId('matrix-web-send');
+  const dispatchProof = Promise.withResolvers();
+  const releaseDispatch = Promise.withResolvers();
+  const roomStateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
+  const holdOutboundState = async route => {
+    dispatchProof.resolve();
+    await releaseDispatch.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route(roomStateEndpoint, holdOutboundState, { times: 1 });
+  try {
+    await composerInput.fill('Synthetic outbound draft that must not be dispatched.');
+    await send.press('Enter');
+    await Promise.race([dispatchProof.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Final outbound Matrix proof was not received')), 14_000);
+      timer.unref();
+    })]);
+    assert.equal(wireWrites.length, 0);
+    await page.getByTestId('matrix-web-back').press('Enter');
+  } finally {
+    releaseDispatch.resolve();
+    await page.unroute(roomStateEndpoint, holdOutboundState);
+  }
+  await page.getByTestId('matrix-web-room').press('Enter');
+  await expect(timeline).not.toContainText('Synthetic outbound draft that must not be dispatched.');
+  assert.equal(wireWrites.length, 0);
+
+  const outbound = 'Encrypted message from Web.';
+  await composerInput.fill(outbound);
   await expect(send).toHaveCSS('white-space', 'nowrap');
   assert.ok((await send.boundingBox())?.height >= 44);
   await send.press('Enter');
   assert.equal(await fixture.verify(outbound), true);
   await expect(timeline).toContainText(outbound);
+  assert.deepEqual(wireWrites.map(write => write.event), ['m.room.encrypted']);
+  assert.ok(wireWrites[0].fields.includes('ciphertext') && !wireWrites[0].fields.includes('body'));
+  console.log('PASS Web send delegates an exact ciphertext event only after live room and session proof');
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
 

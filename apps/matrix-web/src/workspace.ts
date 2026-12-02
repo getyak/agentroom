@@ -11,6 +11,7 @@ import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof, matrixRoomProof, type RoomGeneration } from './encrypted-image.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { withReplyQuotes } from './replies.ts';
+import { matrixEncryptedSendPath, protectMatrixRoomMessages, type OutboundPermit } from './outbound.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -59,6 +60,7 @@ export class MatrixWorkspace {
   private roomId?: string;
   private history?: RoomHistory;
   private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
+  private outbound?: OutboundPermit & { controller: AbortController };
   private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
   private synchronized = false;
@@ -236,6 +238,7 @@ export class MatrixWorkspace {
       if (!room || !eligibleRoom(room)) return;
     }
     if (this.roomId !== id) {
+      this.clearOutbound();
       this.clearHistory();
       this.imagePreview.close();
     }
@@ -363,18 +366,51 @@ export class MatrixWorkspace {
 
   async send(roomId: string, input: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
+    const room = client?.getRoom(roomId);
+    const generation = room && session && joinedStandardRoom(room, session.mxid);
     const text = input.trim();
-    if (this.current !== 'live' || !this.hasAuthority() || !client || !session || !text || text.length > 10_000 || this.roomId !== roomId) return false;
-    const canSend = () => {
-      const room = client.getRoom(roomId);
-      return this.hasAuthority() && this.client === client &&
-        this.roomId === roomId && room && eligibleRoom(room);
+    if (this.outbound || !client || !session || !room || !generation || !text || text.length > 10_000) return false;
+    const current = () => this.current === 'live' && this.synchronized && this.hasAuthority() && this.isForeground(wave) &&
+      this.roomId === roomId && this.client === client && this.session === session && client.getRoom(roomId) === room &&
+      sameGeneration(generation, joinedStandardRoom(room, session.mxid));
+    if (!current()) return false;
+    const transaction = 'agentroom-web-' + crypto.randomUUID();
+    const controller = new AbortController();
+    const signal = AbortSignal.any([controller.signal, wave, AbortSignal.timeout(25_000)]);
+    const guard = () => {
+      signal.throwIfAborted();
+      if (!current() || this.outbound !== attempt) throw expiredPermit();
     };
-    try { await this.checkSession(session, wave); }
-    catch (error) { if (this.isForeground(wave)) this.authorizationError(error); return false; }
-    if (!canSend() || !await client.getCrypto()?.isEncryptionEnabledInRoom(roomId) || !canSend()) return false;
-    await client.sendTextMessage(roomId, text);
-    return this.hasAuthority() && this.roomId === roomId;
+    const attempt = {
+      path: matrixEncryptedSendPath(roomId, transaction), device: session.device, controller, signal,
+      authorize: async () => {
+        guard();
+        await matrixRoomProof(session, roomId, generation, signal, guard);
+        await verifyMatrixIdentity(session, signal);
+        const permit = await this.matchingPermit(wave, session, signal);
+        guard();
+        this.installPermit(permit, wave, signal);
+      },
+    };
+    this.outbound = attempt;
+    try {
+      await this.checkSession(session, wave, signal);
+      guard();
+      if (!await client.getCrypto()?.isEncryptionEnabledInRoom(roomId)) return false;
+      guard();
+      await client.sendTextMessage(roomId, text, transaction);
+      return current();
+    } catch (error) {
+      if (!signal.aborted && current() && error instanceof AuthorityFailure) this.authorizationError(error);
+      throw error;
+    } finally {
+      if (this.outbound === attempt) this.clearOutbound();
+    }
+  }
+
+  private clearOutbound() {
+    this.outbound?.controller.abort();
+    this.outbound = undefined;
   }
 
   disconnect() {
@@ -486,8 +522,9 @@ export class MatrixWorkspace {
       if (this.pageFetch !== page) throw expiredPermit();
       return buffered;
     };
+    const network = protectMatrixRoomMessages(fetchScoped, () => this.outbound);
     const client = createClient({ baseUrl: session.home, userId: session.mxid, deviceId: session.device,
-      accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), fetchScoped, requirePermit), logger,
+      accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), network, requirePermit), logger,
       useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod] });
     this.client = this.cleanupClient = client;
     try {
@@ -589,6 +626,7 @@ export class MatrixWorkspace {
   }
 
   private quiesce() {
+    this.clearOutbound();
     this.clearHistory();
     this.visibleAuthority = false;
     this.imagePreview.close();
