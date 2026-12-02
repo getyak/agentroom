@@ -214,10 +214,23 @@ struct FriendState: Decodable, Sendable {
     let messageReplies: Bool?
     let directImageWrites: Bool?
     private let mobileInboxReadPositions: Bool?
+    let friendInbox: FriendUnreadInbox?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 
     var supportsMobileInboxReadPositions: Bool { mobileInboxReadPositions == true }
+    var supportsGroupReadPositions: Bool { supportsMobileInboxReadPositions && friendInbox != nil }
+}
+
+struct FriendUnreadInbox: Decodable, Sendable {
+    struct Direct: Decodable, Sendable {
+        let code: String
+        let lastMessageAt: Date
+        let unread: Bool
+    }
+
+    let direct: [Direct]
+    let groupUnread: [String]
 }
 
 struct FriendGroupSummary: Decodable, Sendable {
