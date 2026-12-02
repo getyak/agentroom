@@ -718,6 +718,7 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 
 独立入口的 `matrix-web-message` 仅在原始加密 JPEG 或 PNG 可查看时显示 `matrix-web-image-open`。用户点击后打开 `matrix-web-image-preview`，通过 `matrix-web-image-status` 查看核验进度，`matrix-web-image-content` 显示临时预览，`matrix-web-image-close` 关闭。切换会话、撤回消息或授权失效时预览自动关闭。
 - **Web Matrix history** · `matrix-web-load-older` explicitly reveals an earlier encrypted page for the exact selected and still authorized membership. `matrix-web-history-status` announces load, retry or the visible limit. `matrix-web-back` leaves the active room on narrow screens and cancels pending history.
+- **Web Matrix replies** · `matrix-web-message-body` identifies the visible message text. `matrix-web-reply-jump` focuses the exact loaded original in the same room, and `matrix-web-reply-missing` labels an unavailable original without repeating fallback text.
 
 Mac 和 Web 的已验证好友私信在服务允许时显示 `friends-image-input`，选图后可在 `friends-image-draft` 预览或用 `friends-image-draft-remove` 移除，按原发送按钮提交。收到图片后，通过 `friends-image-open-<messageId>` 读取原消息中的图片，`friends-image-preview` 显示预览，`friends-image-download` 保存图片。
 

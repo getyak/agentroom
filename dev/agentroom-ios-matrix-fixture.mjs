@@ -260,6 +260,20 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         await assertOnBothHomeservers(eventId);
         return true;
       },
+      async sendReply(original, reply, fallback) {
+        const { event_id: originalId } = await peer.sendTextMessage(roomId, original);
+        const { event_id: replyId } = await peer.sendMessage(roomId, {
+          msgtype: MsgType.Text,
+          body: '> <' + peer.getUserId() + '> ' + fallback + '\n\n' + reply,
+          'm.relates_to': { 'm.in_reply_to': { event_id: originalId } },
+        });
+        await assertOnBothHomeservers(originalId);
+        await assertOnBothHomeservers(replyId);
+        return { originalId };
+      },
+      async redactReplyOriginal(originalId) {
+        return Boolean((await peer.redactEvent(roomId, originalId)).event_id);
+      },
       async sendHistory(prefix) {
         let first, last;
         for (let sequence = 0; sequence < 45; sequence++) {

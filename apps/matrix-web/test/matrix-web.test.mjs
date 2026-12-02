@@ -187,12 +187,19 @@ test('only joined standard Megolm rooms and encrypted original text are projecte
   const event = (wire, content, overrides = {}) => ({ getId: () => '$message', getSender: () => session.mxid,
     getTs: () => 123, isRedacted: () => false, getWireType: () => wire, getWireContent: () => ({ algorithm: megolm }),
     isDecryptionFailure: () => false, getClearContent: () => content, getOriginalContent: () => content,
-    getType: () => 'm.room.message', ...overrides });
+    getType: () => 'm.room.message', status: null, isState: () => false, messageVisibility: () => ({ visible: true }),
+    replacingEvent: () => null, ...overrides });
   const text = { msgtype: 'm.text', body: 'literal <b>text</b>' };
-  assert.deepEqual(messageRow(event('m.room.encrypted', text)), { id: '$message', from: session.mxid, time: 123, text: text.body });
+  assert.deepEqual(messageRow(event('m.room.encrypted', text)), { id: '$message', from: session.mxid, time: 123, text: text.body, original: true });
   assert.equal(messageRow(event('m.room.message', text)), null);
   assert.equal(messageRow(event('m.room.encrypted', { ...text, msgtype: 'm.image' })), null);
   assert.equal(messageRow(event('m.room.encrypted', { ...text, 'm.relates_to': { rel_type: 'm.replace' } })), null);
   assert.equal(messageRow(event('m.room.encrypted', text, { isRedacted: () => true })), null);
+  const reply = { ...text, 'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } } };
+  assert.equal(messageRow(event('m.room.encrypted', reply, { messageVisibility: () => ({ visible: false }) })), null);
+  assert.equal(messageRow(event('m.room.encrypted', reply, { status: 'sent' })).replyTo, undefined);
+  assert.equal(messageRow(event('m.room.encrypted', text, {
+    getWireContent: () => ({ algorithm: megolm, 'm.relates_to': { rel_type: 'm.replace' } }),
+  })), null);
   assert.deepEqual(messageRow(event('m.room.encrypted', null)), { id: '$message', from: session.mxid, time: 123 });
 });
