@@ -8,10 +8,12 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
+import { digest } from './store.mjs';
 
 const sourceId = 'owned-workspace';
 const sourceOrigin = 'https://workspace.example.test';
 const tokens = ['a1'.repeat(32), 'b2'.repeat(32), 'c3'.repeat(32)];
+const eightHours = 8 * 60 * 60 * 1000;
 
 async function fixture(t, { enabled = true, push = () => 200 } = {}) {
   const dataDir = await mkdtemp(join(tmpdir(), 'agentroom-live-activity-'));
@@ -64,9 +66,14 @@ async function fixture(t, { enabled = true, push = () => 200 } = {}) {
 
   return { login, call, deliveries, advance: ms => { clock += ms; }, now: () => clock,
     get origin() { return service.origin; },
-    async restart(on = enabled) {
+    async restart(on = enabled, beforeStart) {
       await service.close();
       service = undefined;
+      if (beforeStart) {
+        const db = new DatabaseSync(join(dataDir, 'friends.sqlite'));
+        try { beforeStart(db); }
+        finally { db.close(); }
+      }
       service = await start(on);
     },
     async pushed(index) {
@@ -77,6 +84,11 @@ async function fixture(t, { enabled = true, push = () => 200 } = {}) {
     row(id) {
       const db = new DatabaseSync(join(dataDir, 'friends.sqlite'), { readOnly: true });
       try { return db.prepare('SELECT * FROM friend_live_activities WHERE id=?').get(id); }
+      finally { db.close(); }
+    },
+    tokenReceipt(token) {
+      const db = new DatabaseSync(join(dataDir, 'friends.sqlite'), { readOnly: true });
+      try { return db.prepare('SELECT * FROM friend_live_activity_token_receipts WHERE token_hash=?').get(digest(token)); }
       finally { db.close(); }
     },
   };
@@ -217,6 +229,65 @@ test('failed delivery resumes after SQLite restart and withdrawal wins over pend
   assert.equal(f.row(id).token, null);
 });
 
+test('stopping a registration keeps retired token digests across accounts and disabled restarts until expiry', async t => {
+  const inFlight = Promise.withResolvers();
+  const f = await fixture(t, { push: () => inFlight.promise });
+  const mac = await f.login(), phone = await f.login();
+  const otherMac = await f.login('other'), otherPhone = await f.login('other');
+  await registerSource(mac);
+  await registerSource(otherMac);
+  const id = await bind(phone, mac);
+  const issued = f.now();
+  await ok(phone.live('token', tokenRequest(id)));
+  await ok(phone.live('token', tokenRequest(id, tokens[1], 2)));
+  await ok(mac.live('sample', sampleRequest(id, 1, 'running')));
+  assert.equal((await f.pushed(1)).token, tokens[1]);
+  await ok(phone.live('stop', { registrationId: id }));
+  inFlight.resolve(429);
+  await Promise.resolve();
+  assert.equal(f.row(id), undefined);
+  await f.restart(false);
+  await f.restart();
+  const next = await bind(otherPhone, otherMac);
+  for (const token of tokens.slice(0, 2)) {
+    assert.equal((await otherPhone.live('token', tokenRequest(next, token))).status, 409);
+    assert.deepEqual({ ...f.tokenReceipt(token) }, {
+      token_hash: digest(token), registration_id: id, expires_at: issued + eightHours,
+    });
+  }
+  await ok(otherPhone.live('token', tokenRequest(next, tokens[2])));
+  f.advance(eightHours + 1);
+  await bind(phone, mac);
+  assert.equal(f.tokenReceipt(tokens[0]), undefined);
+  assert.equal(f.tokenReceipt(tokens[1]), undefined);
+  assert.equal(f.deliveries.length, 1);
+});
+
+test('migrating legacy token receipts preserves the active token and rejects replay after stop', async t => {
+  const f = await fixture(t);
+  const mac = await f.login(), phone = await f.login();
+  await registerSource(mac);
+  const id = await bind(phone, mac);
+  await ok(phone.live('token', tokenRequest(id)));
+  await f.restart(true, db => {
+    db.exec(`
+      DROP TABLE friend_live_activity_token_receipts;
+      CREATE TABLE friend_live_activity_token_receipts (
+        token_hash TEXT PRIMARY KEY,
+        registration_id TEXT NOT NULL REFERENCES friend_live_activities(id) ON DELETE CASCADE
+      );
+      CREATE INDEX friend_live_activity_token_owner ON friend_live_activity_token_receipts(registration_id);
+    `);
+    db.prepare('INSERT INTO friend_live_activity_token_receipts VALUES (?,?)').run(digest(tokens[0]), id);
+  });
+  await ok(phone.live('token', tokenRequest(id)));
+  await ok(phone.live('stop', { registrationId: id }));
+  assert.equal(f.tokenReceipt(tokens[0])?.expires_at, f.now() + eightHours);
+  const next = await bind(phone, mac);
+  assert.equal((await phone.live('token', tokenRequest(next))).status, 409);
+  assert.equal(f.deliveries.length, 0);
+});
+
 test('in-flight replies cannot resurrect stopped registrations or affect a rotated token', async t => {
   const first = Promise.withResolvers();
   const f = await fixture(t, { push: (_payload, count) => count === 1 ? first.promise : 200 });
@@ -251,16 +322,19 @@ test('expired leases, revoked login sessions and removed sources stop delivery',
   f.advance(75_001);
   assert.equal((await mac.live('sample', sampleRequest(id, 2, 'running'))).status, 404);
   id = await bind(phone, mac);
-  await ok(phone.live('token', tokenRequest(id)));
+  assert.equal((await phone.live('token', tokenRequest(id))).status, 409);
+  await ok(phone.live('token', tokenRequest(id, tokens[1])));
   await ok(phone.directory('mobile-source-remove', { sourceId }));
   assert.equal(f.row(id), undefined);
   assert.equal((await mac.live('sample', sampleRequest(id, 1, 'running'))).status, 404);
   await registerSource(mac);
   id = await bind(phone, mac);
-  await ok(phone.live('token', tokenRequest(id)));
+  assert.equal((await phone.live('token', tokenRequest(id, tokens[1]))).status, 409);
+  await ok(phone.live('token', tokenRequest(id, tokens[2])));
   await ok(mac.directory('auth-logout', { actorCode: mac.code }));
   assert.equal(f.row(id), undefined);
   assert.equal((await mac.live('sample', sampleRequest(id, 1, 'running'))).status, 401);
+  assert.equal(f.tokenReceipt(tokens[2])?.registration_id, id);
   assert.equal(f.deliveries.length, 1);
 });
 

@@ -56,12 +56,34 @@ export class FriendsLiveActivities {
       CREATE INDEX IF NOT EXISTS friend_live_activities_phone ON friend_live_activities(phone_session);
       CREATE INDEX IF NOT EXISTS friend_live_activities_source ON friend_live_activities(source_session);
       CREATE INDEX IF NOT EXISTS friend_live_activities_due ON friend_live_activities(due_at);
-      CREATE TABLE IF NOT EXISTS friend_live_activity_token_receipts (
-        token_hash TEXT PRIMARY KEY, registration_id TEXT NOT NULL REFERENCES friend_live_activities(id) ON DELETE CASCADE
-      );
-      CREATE INDEX IF NOT EXISTS friend_live_activity_token_owner ON friend_live_activity_token_receipts(registration_id);
     `);
-    if (!this.enabled) this.db.exec('DELETE FROM friend_live_activities');
+    this.directory.transaction(() => {
+      const now = this.clock();
+      const columns = this.db.prepare('PRAGMA table_info(friend_live_activity_token_receipts)').all();
+      const legacy = columns.length > 0 && !columns.some(column => column.name === 'expires_at');
+      if (legacy) {
+        this.db.exec('ALTER TABLE friend_live_activity_token_receipts RENAME TO friend_live_activity_token_receipts_legacy');
+      }
+      // An activity token stays assigned to its first registration even after that row is removed.
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS friend_live_activity_token_receipts (
+          token_hash TEXT PRIMARY KEY, registration_id TEXT NOT NULL, expires_at INTEGER NOT NULL
+        );
+      `);
+      if (legacy) {
+        this.db.prepare(`
+          INSERT INTO friend_live_activity_token_receipts (token_hash, registration_id, expires_at)
+          SELECT token_hash, registration_id, ? FROM friend_live_activity_token_receipts_legacy
+        `).run(now + activityLifetime);
+        this.db.exec('DROP TABLE friend_live_activity_token_receipts_legacy');
+      }
+      this.db.exec(`
+        CREATE INDEX IF NOT EXISTS friend_live_activity_token_owner ON friend_live_activity_token_receipts(registration_id);
+        CREATE INDEX IF NOT EXISTS friend_live_activity_token_expiry ON friend_live_activity_token_receipts(expires_at);
+      `);
+      this.pruneTokenReceipts(now);
+      if (!this.enabled) this.db.exec('DELETE FROM friend_live_activities');
+    });
   }
 
   get enabled() { return Boolean(this.push); }
@@ -139,7 +161,8 @@ export class FriendsLiveActivities {
     if (!used) {
       const rotations = this.db.prepare('SELECT count(*) AS count FROM friend_live_activity_token_receipts WHERE registration_id=?').get(row.id).count;
       if (rotations >= 16) throw conflict();
-      this.db.prepare('INSERT INTO friend_live_activity_token_receipts VALUES (?,?)').run(tokenHash, row.id);
+      this.db.prepare('INSERT INTO friend_live_activity_token_receipts (token_hash, registration_id, expires_at) VALUES (?,?,?)')
+        .run(tokenHash, row.id, now + activityLifetime);
     }
     this.db.prepare(`UPDATE friend_live_activities SET token=?, token_hash=?, token_version=?, environment=?,
       state=CASE WHEN state='bound' THEN 'active' ELSE state END,
@@ -176,6 +199,7 @@ export class FriendsLiveActivities {
   }
 
   prune(now) {
+    this.pruneTokenReceipts(now);
     this.db.prepare(`DELETE FROM friend_live_activities AS a WHERE expires_at<=?
       OR (state='reserved' AND bind_expires<=?) OR lease_until<=?
       OR NOT EXISTS (SELECT 1 FROM friend_login_sessions s WHERE s.token_hash=a.phone_session AND s.expires_at>? AND s.browser=0 AND s.code=a.owner)
@@ -186,14 +210,21 @@ export class FriendsLiveActivities {
       OR (environment IS NOT NULL AND environment<>?)`).run(now, now, now, now, now, this.push.environment);
   }
 
+  pruneTokenReceipts(now) {
+    this.db.prepare('DELETE FROM friend_live_activity_token_receipts WHERE expires_at<=?').run(now);
+  }
+
   kick() {
     if (!this.enabled || this.closed || this.draining) return;
     clearTimeout(this.timer);
     this.draining = this.drain().catch(() => {}).finally(() => {
       this.draining = null;
       if (this.closed) return;
-      const next = this.db.prepare(`SELECT min(min(expires_at, coalesce(lease_until, bind_expires), coalesce(due_at, expires_at))) AS time
-        FROM friend_live_activities`).get().time;
+      const next = this.db.prepare(`SELECT min(time) AS time FROM (
+        SELECT min(min(expires_at, coalesce(lease_until, bind_expires), coalesce(due_at, expires_at))) AS time
+          FROM friend_live_activities
+        UNION ALL SELECT min(expires_at) FROM friend_live_activity_token_receipts
+      )`).get().time;
       if (next === null) return;
       this.timer = setTimeout(() => this.kick(), Math.max(10, Math.min(60_000, next - this.clock())));
       this.timer.unref();
