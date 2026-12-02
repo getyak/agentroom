@@ -37,7 +37,7 @@ export function withReplyQuotes(rows: MessageRow[]) {
     originals.set(row.id, !originals.has(row.id) && row.original ? row : undefined);
   }
   return rows.map(row => {
-    const original = row.replyTo && row.replyTo !== row.id ? originals.get(row.replyTo) : undefined;
+    const original = row.original && row.replyTo && row.replyTo !== row.id ? originals.get(row.replyTo) : undefined;
     if (!original) return row;
     const chars = Array.from(original.text ?? '');
     const excerpt = chars.slice(0, 160).join('').replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();

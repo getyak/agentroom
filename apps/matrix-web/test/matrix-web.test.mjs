@@ -195,5 +195,11 @@ test('only joined standard Megolm rooms and encrypted original text are projecte
   assert.equal(messageRow(event('m.room.encrypted', { ...text, msgtype: 'm.image' })), null);
   assert.equal(messageRow(event('m.room.encrypted', { ...text, 'm.relates_to': { rel_type: 'm.replace' } })), null);
   assert.equal(messageRow(event('m.room.encrypted', text, { isRedacted: () => true })), null);
+  const reply = { ...text, 'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } } };
+  assert.equal(messageRow(event('m.room.encrypted', reply, { messageVisibility: () => ({ visible: false }) })), null);
+  assert.equal(messageRow(event('m.room.encrypted', reply, { status: 'sent' })).replyTo, undefined);
+  assert.equal(messageRow(event('m.room.encrypted', text, {
+    getWireContent: () => ({ algorithm: megolm, 'm.relates_to': { rel_type: 'm.replace' } }),
+  })), null);
   assert.deepEqual(messageRow(event('m.room.encrypted', null)), { id: '$message', from: session.mxid, time: 123 });
 });

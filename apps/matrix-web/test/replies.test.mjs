@@ -28,6 +28,7 @@ test('only an eligible, unique, loaded original gives the reply an on-device tar
   assert.equal(withReplyQuotes([{ ...target, original: false }, reply])[1].quote, undefined);
   assert.equal(withReplyQuotes([target, { ...target, from: '@impostor:test' }, reply])[2].quote, undefined);
   assert.equal(withReplyQuotes([target, { ...reply, replyTo: reply.id }])[1].quote, undefined);
+  assert.equal(withReplyQuotes([target, { ...reply, original: false }])[1].quote, undefined);
   assert.deepEqual(withReplyQuotes([{ ...target, text: undefined, image: true }, reply])[1].quote,
     { target: target.id, text: '加密图片' });
 });
