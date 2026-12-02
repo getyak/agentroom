@@ -33,6 +33,12 @@ The paperclip appears after a [Friends server](../../docs/personal/friends.md#å¥
 
 Tap **Open photo** to fetch a historical photo. Before presenting it, the app checks that the current account remains signed in and the friendship is unchanged. The system share sheet is available after the photo opens. Images stay downloadable when the server pauses new photo sending. The app clears its private photo state when the account, conversation or friendship changes. Older servers continue with the text composer.
 
+## Review and confirm requests
+
+Open a request in Inbox or from its notification. Review the source and request details before choosing a response. If the signed-in session, paired source, available choice or details change, the confirmation closes and asks you to review the current request. Before sending a paired-source decision, iPhone re-reads the request from that Mac and checks the original reviewed details and version.
+
+History shows the recorded decision alongside the delivery, execution and verification facts the source provides. Requests marked **Continue in the original app** still need to be handled there.
+
 ## Send text files to your Agent
 
 In an owned Agent conversation on a paired Mac that supports text attachments, choose **Attach text files**. Add a message and up to three nonempty UTF-8 files, with each file up to 8 KiB and 16 KiB total. The conversation shows the names and sizes. File contents travel directly to the paired Mac with the message, and the composer keeps selected contents in memory for the open conversation.
@@ -88,6 +94,8 @@ In a Friends direct chat or joined group, use the reaction menu below a message 
 Compile `dev/agentroom-ios-friends-reaction-test.swift` with the same model sources and Swift flags to verify legacy capability handling, direct and group reaction counts, request fields, and retry classification. On a signed iPhone build with a supporting service, send a message between two test accounts, choose a reaction in the direct chat and group, and check the other client for the same counts. Replace and remove the reaction. The controls expose the selection and counts to VoiceOver.
 
 Compile `apps/ios/Tests/RoomContactProfileModelsTest.swift` with the same sources and flags to verify Friends name precedence over invitation metadata, relationship and messaging eligibility, hostname-only display, and account-bound contact routes.
+
+For approval consent, compile `apps/ios/Tests/RoomApprovalConsentTest.swift` with the same model sources and add `apps/ios/Sources/RoomApprovalConsent.swift`. It covers same-version changes to the source request, pairing and session changes, original-app-only requests and independent outcome facts.
 
 The `AgentRoomUITests` scheme target exercises the client against isolated loopback Friends and companion services. On the managed Mac, use a registered `ai-test-agentroom-iosâ€¦` artifact, start `node dev/agentroom-ios-fixture.mjs` with its path as `DEV_ARTIFACT_DIR`, and run the AgentRoom scheme on the selected simulator with `AGENTROOM_UI_FIXTURE_URL` set to the contents of the artifact's private `fixture-url` file. Keep simulator app signing enabled so the test exercises the normal Keychain path. Create a fresh fixture for each run. To add the Matrix round trip, set `AGENTROOM_MATRIX_TEST_PYTHON` to a Synapse-capable Python interpreter and install the desktop workspace dependencies. That test uses a separate loopback homeserver and verifies the ciphertext type and plaintext readback across the iPhone and a JavaScript SDK peer.
 

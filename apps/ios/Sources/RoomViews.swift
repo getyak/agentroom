@@ -1173,22 +1173,3 @@ extension RoomChat {
         return false
     }
 }
-
-extension RoomApproval {
-    var isRoomPending: Bool { state == "pending" }
-
-    var roomStateTitle: String {
-        switch state {
-        case "pending": String(localized: "Needs a decision")
-        case "accepted", "approved": String(localized: "Approved")
-        case "declined", "rejected": String(localized: "Declined")
-        case "decided": String(localized: "Decision recorded")
-        case "closed": String(localized: "Closed")
-        case "expired": String(localized: "Expired")
-        case "cancelled", "canceled": String(localized: "Cancelled")
-        case "withdrawn": String(localized: "Withdrawn")
-        case "unknown": String(localized: "Check on the source")
-        default: state.replacingOccurrences(of: "_", with: " ").capitalized
-        }
-    }
-}

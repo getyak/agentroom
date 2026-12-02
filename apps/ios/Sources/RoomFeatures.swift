@@ -1301,22 +1301,35 @@ struct RoomAgentDetailView: View {
 struct RoomApprovalView: View {
     let store: RoomStore
     let initialApproval: RoomApproval
-    var openChat: ((RoomChat) -> Void)? = nil
+    let openChat: ((RoomChat) -> Void)?
 
-    @State private var selected: Submission?
-    @State private var submitting = false
+    @State private var openedSessionID: UUID
+    @State private var selected: RoomApprovalConsent?
+    @State private var submission: RoomApprovalConsent?
+    @State private var reviewChanged = false
 
-    private struct Submission {
-        let approval: RoomApproval
-        let choice: RoomApprovalChoice
+    init(store: RoomStore, initialApproval: RoomApproval, openChat: ((RoomChat) -> Void)? = nil) {
+        self.store = store
+        self.initialApproval = initialApproval
+        self.openChat = openChat
+        _openedSessionID = State(initialValue: store.accountSessionID)
     }
 
     private var currentApproval: RoomApproval? {
-        store.approvals.first { $0.id == initialApproval.id }
+        guard store.accountSessionID == openedSessionID else { return nil }
+        return store.approvals.first { $0.id == initialApproval.id }
     }
 
     var body: some View {
         ScrollView {
+            if reviewChanged {
+                Label("This request changed. Review the latest details before deciding.", systemImage: "arrow.clockwise")
+                    .font(.subheadline)
+                    .frame(maxWidth: 560, alignment: .leading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .accessibilityIdentifier("room-approval-changed")
+            }
             if let approval = currentApproval {
                 approvalContent(approval)
             } else {
@@ -1329,14 +1342,33 @@ struct RoomApprovalView: View {
         .confirmationDialog("Confirm your decision", isPresented: Binding(
             get: { selected != nil },
             set: { if !$0 { selected = nil } }
-        ), titleVisibility: .visible, presenting: selected) { submission in
-            Button(submission.choice.title) {
-                submit(submission)
+        ), titleVisibility: .visible, presenting: selected) { consent in
+            Button(consent.choice.title) {
+                submit(consent)
             }
+            .disabled(!store.isCurrentApprovalConsent(consent))
             .accessibilityIdentifier("room-confirm-choice")
             Button("Cancel", role: .cancel) {}
-        } message: { submission in
-            Text(submission.approval.title)
+        } message: { consent in
+            Text(verbatim: [consent.approval.title, consent.approval.source].filter { !$0.isEmpty }.joined(separator: "\n"))
+        }
+        .onChange(of: selected.map { store.isCurrentApprovalConsent($0) }) { _, current in
+            if current == false { markReviewChanged() }
+        }
+        .task(id: submission?.id) {
+            guard let consent = submission else { return }
+            let result = await store.decide(consent)
+            guard !Task.isCancelled, submission?.id == consent.id, store.accountSessionID == openedSessionID else { return }
+            submission = nil
+            if case .changed = result { markReviewChanged() }
+            if case .recorded = result, case .group(let id) = consent.scope, consent.choice.id == "join",
+               let chat = store.chats.first(where: { $0.id == id && $0.kind == .group }) {
+                openChat?(chat)
+            }
+        }
+        .onDisappear {
+            selected = nil
+            submission = nil
         }
         .refreshable { await store.refresh() }
         .accessibilityIdentifier("room-approval-detail")
@@ -1378,7 +1410,10 @@ struct RoomApprovalView: View {
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(approval.choices, id: \.id) { choice in
                         Button {
-                            selected = Submission(approval: approval, choice: choice)
+                            guard let consent = store.approvalConsent(for: approval, choice: choice),
+                                  consent.sessionID == openedSessionID else { markReviewChanged(); return }
+                            reviewChanged = false
+                            selected = consent
                         } label: {
                             Text(choice.title)
                                 .font(.headline)
@@ -1389,35 +1424,46 @@ struct RoomApprovalView: View {
                         .accessibilityIdentifier("room-choice-\(choice.id)")
                     }
                 }
-                .disabled(submitting)
+                .disabled(submission != nil)
             } else {
                 Label(approval.roomStateTitle, systemImage: "info.circle")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("room-approval-resolved-state")
             }
-            if !approval.isRoomPending, let execution = approval.executionState {
-                LabeledContent("Execution", value: execution.replacingOccurrences(of: "_", with: " ").capitalized)
-                    .font(.subheadline)
+            if !approval.isRoomPending {
+                if let response = approval.responseTitle {
+                    LabeledContent("Response", value: response)
+                        .accessibilityIdentifier("room-approval-response")
+                }
+                if let execution = approval.executionTitle {
+                    LabeledContent("Execution", value: execution)
+                        .accessibilityIdentifier("room-approval-execution")
+                }
+                if let verification = approval.verificationTitle {
+                    LabeledContent("Verification", value: verification)
+                        .accessibilityIdentifier("room-approval-verification")
+                }
             }
-            if submitting { ProgressView("Recording decision") }
+            if submission != nil { ProgressView("Recording decision") }
         }
         .padding(24)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
     }
 
-    private func submit(_ submission: Submission) {
-        guard !submitting else { return }
-        submitting = true
-        Task {
-            let completed = await store.decide(submission.approval, choice: submission.choice.id)
-            submitting = false
-            if completed, submission.choice.id == "join", let id = submission.approval.threadId,
-               let chat = store.chats.first(where: { $0.id == id && $0.kind == .group }) {
-                openChat?(chat)
-            }
-        }
+    private func submit(_ consent: RoomApprovalConsent) {
+        guard submission == nil else { return }
+        guard consent.sessionID == openedSessionID, store.isCurrentApprovalConsent(consent) else { markReviewChanged(); return }
+        selected = nil
+        submission = consent
+    }
+
+    private func markReviewChanged() {
+        selected = nil
+        guard !reviewChanged else { return }
+        reviewChanged = true
+        AccessibilityNotification.Announcement(String(localized: "This request changed. Review the latest details before deciding.")).post()
     }
 }
 

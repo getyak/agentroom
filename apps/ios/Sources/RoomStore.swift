@@ -2152,44 +2152,88 @@ final class RoomStore {
         return (route, transport)
     }
 
-    func decide(_ approval: RoomApproval, choice: String) async -> Bool {
-        guard !approval.originalAppOnly, approval.choices.contains(where: { $0.id == choice }), let current = account else { return false }
-        let key = "decision/\(approval.id)/\(approval.version ?? -1)"
-        let completed = await perform(default: false, receiptKey: key) {
-            if let groupId = approval.threadId, approval.id == "group-invite/" + groupId {
-                guard self.groupSummaries[groupId]?.membership == "invited" else { throw Self.staleApproval() }
-                let service = FriendsTransport(http: self.http, origin: current.origin)
-                let result = try await service.action(GroupReply.self, "group-answer", token: current.token,
-                    fields: ["groupId": groupId, "decision": choice])
-                guard self.account?.token == current.token, result.room.id == groupId,
-                      result.room.membership == (choice == "join" ? "joined" : "declined") else { return false }
-                if result.room.membership == "joined" {
-                    self.groupAccess.verifyJoined(groupId)
-                } else {
-                    self.invalidateGroup(groupId)
-                }
-                self.groupSummaries[groupId] = result.room
-                self.rebuild()
-            } else if let request = self.friendRequests[approval.id] {
-                guard request.version == approval.version else { throw Self.staleApproval() }
-                let service = FriendsTransport(http: self.http, origin: current.origin)
-                _ = try await service.action(Success.self, "respond", token: current.token,
-                    fields: ["code": request.person.code, "decision": choice], numbers: ["version": request.version])
-            } else if let route = self.decisionRoutes[approval.id], let transport = self.source(route.source.sourceId) {
-                guard route.version == approval.version, self.onlineSources.contains(route.source.sourceId) else {
-                    throw Self.staleApproval()
-                }
-                let receipt = try self.receipt(key, material: "\(route.version)/\(choice)")
-                let result = try await transport.call(SourceThread.self, "decisions/\(route.source.value)",
-                    body: ["choice": choice, "clientId": receipt], numbers: ["version": route.version])
-                guard self.isCurrentSource(transport) else { return false }
-                if let thread = result.thread { _ = self.retain(thread, sourceId: route.source.sourceId) }
-                self.finishReceipt(key)
-            } else { return false }
-            return self.account?.token == current.token
+    func approvalConsent(for approval: RoomApproval, choice: RoomApprovalChoice) -> RoomApprovalConsent? {
+        guard account != nil, approvals.first(where: { $0.id == approval.id }) == approval,
+              let scope = approvalScope(approval) else { return nil }
+        return RoomApprovalConsent(sessionID: accountSessionID, approval: approval, choice: choice, scope: scope)
+    }
+
+    func isCurrentApprovalConsent(_ consent: RoomApprovalConsent) -> Bool {
+        guard account != nil, consent.sessionID == accountSessionID,
+              let approval = approvals.first(where: { $0.id == consent.approval.id }) else { return false }
+        return consent.matches(sessionID: accountSessionID, approval: approval, scope: approvalScope(approval))
+    }
+
+    private func approvalScope(_ approval: RoomApproval) -> RoomApprovalConsent.Scope? {
+        if let groupID = approval.threadId, approval.id == "group-invite/" + groupID {
+            return groupSummaries[groupID]?.membership == "invited" ? .group(groupID) : nil
         }
-        await refresh()
-        return completed
+        if let request = friendRequests[approval.id], request.version == approval.version {
+            return .friend(request.person.code)
+        }
+        guard let route = decisionRoutes[approval.id], route.version == approval.version,
+              onlineSources.contains(route.source.sourceId), let transport = source(route.source.sourceId) else { return nil }
+        return .source(id: route.source.sourceId, origin: transport.source.url,
+                       deviceDigest: Self.fingerprint(transport.source.deviceToken), requestID: route.source.value)
+    }
+
+    func decide(_ consent: RoomApprovalConsent) async -> RoomApprovalSubmissionResult {
+        guard isCurrentApprovalConsent(consent), let current = account else { return .changed }
+        let approval = consent.approval
+        let choice = consent.choice.id
+        let key = "decision/\(approval.id)/\(approval.version ?? -1)"
+        var changed = false
+        let completed = await perform(default: false, receiptKey: key, reportError: { message in
+            if !changed, self.accountSessionID == consent.sessionID, !Task.isCancelled { self.errorMessage = message }
+        }) {
+            do {
+                try Task.checkCancellation()
+                guard self.isCurrentApprovalConsent(consent) else { throw Self.staleApproval() }
+                switch consent.scope {
+                case .group(let groupID):
+                    let service = FriendsTransport(http: self.http, origin: current.origin)
+                    let result = try await service.action(GroupReply.self, "group-answer", token: current.token,
+                        fields: ["groupId": groupID, "decision": choice])
+                    guard self.account?.token == current.token, result.room.id == groupID,
+                          result.room.membership == (choice == "join" ? "joined" : "declined") else { return false }
+                    if result.room.membership == "joined" {
+                        self.groupAccess.verifyJoined(groupID)
+                    } else {
+                        self.invalidateGroup(groupID)
+                    }
+                    self.groupSummaries[groupID] = result.room
+                    self.rebuild()
+                case .friend(let code):
+                    guard let version = approval.version else { throw Self.staleApproval() }
+                    let service = FriendsTransport(http: self.http, origin: current.origin)
+                    _ = try await service.action(Success.self, "respond", token: current.token,
+                        fields: ["code": code, "decision": choice], numbers: ["version": version])
+                case .source(let sourceID, _, _, let requestID):
+                    guard let version = approval.version, let transport = self.source(sourceID) else { throw Self.staleApproval() }
+                    let proof = try await transport.proof()
+                    try Task.checkCancellation()
+                    guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport) else { throw Self.staleApproval() }
+                    let snapshot = try await self.http.call(SourceState.self, origin: transport.source.url, path: "api/mobile/v1/state",
+                        token: proof.proof, deviceToken: transport.source.deviceToken)
+                    try Task.checkCancellation()
+                    guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport), consent.matchesSourceSnapshot(snapshot)
+                    else { throw Self.staleApproval() }
+                    let receipt = try self.receipt(key, material: "\(version)/\(choice)")
+                    let result = try await self.http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/decisions",
+                        token: proof.proof, deviceToken: transport.source.deviceToken,
+                        body: ["choice": choice, "clientId": receipt], numberFields: ["version": version], pathComponents: [requestID])
+                    guard self.isCurrentSource(transport) else { return false }
+                    if let thread = result.thread { _ = self.retain(thread, sourceId: sourceID) }
+                    self.finishReceipt(key)
+                }
+                return self.accountSessionID == consent.sessionID && self.account?.token == current.token
+            } catch let error as RoomServerError where [401, 403, 404, 409].contains(error.status) {
+                changed = true
+                throw error
+            }
+        }
+        if accountSessionID == consent.sessionID, !Task.isCancelled { await refresh() }
+        return completed ? .recorded : changed ? .changed : .failed
     }
 
     func handleIncomingURL(_ url: URL) async {
@@ -3128,13 +3172,7 @@ final class RoomStore {
                         let id = state.sourceId + "/" + approval.id
                         decisionRoutes[id] = DecisionRoute(source: SourceRoute(sourceId: state.sourceId, value: approval.id),
                                                            version: approval.version)
-                        return RoomApproval(id: id, title: approval.title, summary: approval.summary, source: state.sourceName,
-                                            choices: approval.choices.map { .init(id: $0.key, title: $0.label) },
-                                            state: approval.state, threadId: approval.threadId.isEmpty ? nil
-                                            : "workspace/" + state.sourceId + "/" + approval.threadId, version: approval.version,
-                                            preview: approval.preview, originalAppOnly: approval.originalAppOnly ?? false,
-                                            responseState: approval.facts?.response, executionState: approval.facts?.execution,
-                                            verificationState: approval.facts?.verification)
+                        return state.roomApproval(approval)
                     }
                 }
             }
