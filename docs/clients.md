@@ -690,7 +690,7 @@ Mac 和 Web 的 Friends 私聊通过 `friends-chat-contact` 打开当前联系�
 
 Mac 在支持的服务上通过 `im-agent-share-duration` 选择分享链接期限，在 `im-agent-share-expiration` 查看截止时间。iPhone 在支持的来源和好友服务上通过 `room-agent-share-duration` 选择，在 `room-agent-share-expiration` 查看。到期后 Web 和 Mac 原对话通过 `agent-share-status` 显示只读说明，iPhone 使用 `room-shared-chat-expired`。
 
-定向分享表单用 `im-agent-share-require-approval` 或 `room-agent-share-require-approval` 启用首问审批。收到的邀请通过 `received-agent-approval-policy` 或 `room-received-agent-approval-policy` 显示分享规则。iPhone 在原会话用 `room-shared-chat-approval-state` 显示等待或拒绝状态。
+定向分享表单用 `im-agent-share-require-approval` 或 `room-agent-share-require-approval` 启用首问审批。收到的邀请通过 `received-agent-approval-policy` 或 `room-received-agent-approval-policy` 显示分享规则。iPhone 在原会话用 `room-shared-chat-approval-state` 显示等待或拒绝状态。Web 和 Mac 的 Agent 名片窗口在待审批状态显示 `agent-share-withdraw-request`，iPhone 使用 `room-shared-chat-withdraw-request`。撤回后原会话可重新申请，消息显示撤回回执。
 
 - 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
@@ -749,6 +749,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 - `received-agent-access` — 待批准、拒绝或到期名片的只读入口。
 - `received-agent-resume` — 精确原对话状态，获得授权后才带 `data-conversation-id`。
 - `received-agent-resume-history` / `received-agent-resume-access` — 原记录和当前访问状态。
+- `received-agent-resume-manage-request` — 进入原 Agent 对话，核对和撤回仍在等待批准的申请。
 - `received-agent-resume-profile` / `received-agent-resume-back` — 查看名片和返回会话列表。
 
 远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息。`web-agent-search-toggle` 和 `web-agent-search` 搜索完整聊天记录，匹配项在 `web-agent-search-results` 中以 `web-agent-search-turn` 展示，`web-agent-search-more` 加载更早的匹配项。

@@ -6,6 +6,7 @@ import { Avatar } from "./ContactAvatar";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { SharedAgentProfile, sharedAgentPortrait } from "./SharedAgentProfile";
 import { friendsBrowserAuthChannel, RequestError } from "./api";
+import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { readReceivedAgentConversation, readReceivedAgentResumeHash, type ReceivedAgentResume } from "./received-agent-resume";
 import "./agent-share-card.css";
 
@@ -135,10 +136,13 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
   }, [showing]);
   if (!snapshot) return <ResumeNotice loading={loading} />;
   const { card, ownerCode, view } = snapshot;
+  const pendingTarget = view.access === "pending" && typeof snapshot.pendingManageUrl === "string"
+    ? readFriendShareUrl(snapshot.pendingManageUrl, location.origin) : null;
   const firstApproval = card.requiresApproval === true && view.access === "unrequested" && view.messages.length === 0;
+  const withdrawn = view.access === "unrequested" && view.messages.at(-1)?.status === "withdrawn";
   const access = view.shareExpired ? "分享已到期" : {
     pending: "等待所有者批准", denied: "未获访问权限",
-    unrequested: firstApproval ? "首条消息需所有者批准" : "访问权限已到期", allowed: "访客聊天已开放",
+    unrequested: withdrawn ? "申请已撤回" : firstApproval ? "首条消息需所有者批准" : "访问权限已到期", allowed: "访客聊天已开放",
   }[view.access];
   return <section className="im-app agent-share-shell agent-share-resume" data-testid="received-agent-resume" data-conversation-id={conversationId}>
     <section className="im-main agent-share-chat" aria-label="Agent 原对话">
@@ -155,6 +159,8 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
         <div className="agent-share-resume-status">
           <h1 id="agent-resume-title" tabIndex={-1} ref={heading}>Agent 原对话</h1>
           <p className="friends-muted" role="status" data-testid="received-agent-resume-access">{access} · 仅查看记录</p>
+          {pendingTarget?.kind === "card" && !pendingTarget.handoff && <a className="friends-text"
+            data-testid="received-agent-resume-manage-request" href={friendShareUrl("", pendingTarget)}>管理待审批申请</a>}
         </div>
         <AgentShareMessages card={card} messages={view.messages} onProfile={() => setProfileOpen(true)}
           onError={setNotice} onCopied={() => setNotice("已复制消息")} />

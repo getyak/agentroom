@@ -11,11 +11,12 @@ export type AgentCardConversation = {
     role: "visitor" | "agent";
     text: string;
     createdAt?: number;
-    status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied";
+    status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied" | "withdrawn";
   }[];
   access: "unrequested" | "pending" | "allowed" | "denied";
   expiresAt: number | null;
   shareExpired?: boolean;
+  pendingRequestId?: string;
   busy: boolean;
 };
 
@@ -25,6 +26,7 @@ export type ReceivedAgentResume = {
   card: SharedAgentCard;
   view: AgentCardConversation;
   sessionBinding: string;
+  pendingManageUrl?: string;
 };
 
 export function readReceivedAgentResumeHash(hash: string) {

@@ -39,6 +39,7 @@ const statusText = (view: CardConversation) => {
   if (view.access === "denied") return "Agent 主人未允许这次对话。";
   if (view.messages.at(-1)?.status === "running") return "Agent 正在回复…";
   if (view.messages.at(-1)?.status === "queued") return "消息已送出，等待 Agent 回复。";
+  if (view.messages.at(-1)?.status === "withdrawn" && view.access === "unrequested") return "申请已撤回。发条消息可以重新申请。";
   if (view.messages.at(-1)?.status === "failed") return "Agent 暂时没能回复，可以重新发送。";
   if (view.access === "unrequested") return view.messages.length
     ? "对话授权已到期，发条消息可以重新申请。"
@@ -237,6 +238,24 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     });
   };
 
+  const withdraw = () => {
+    if (!view?.pendingRequestId || view.access !== "pending") return;
+    const fields = { token, conversationId: view.conversation.id, requestId: view.pendingRequestId };
+    void run(async signal => {
+      try {
+        const next = await cardAction<CardConversation>("card-withdraw", fields, signal);
+        if (!signal.aborted) setView(next);
+      } catch (error) {
+        if (errorCode(error) !== "card_request_changed") throw error;
+        const next = await cardAction<CardConversation>("card-view", { token, conversationId: fields.conversationId }, signal);
+        if (!signal.aborted) {
+          setView(next);
+          setProblem(friendError(error));
+        }
+      }
+    });
+  };
+
   const openDesktop = () => void run(async signal => {
     setDesktopLink(null);
     let conversation = view;
@@ -304,8 +323,12 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       </div>
       {newMessages && <button type="button" className="im-new-messages" onClick={scrollToLatest}><ArrowDown size={16} />回到最新</button>}
       <span role="status" className="agent-share-copy-notice">{copyNotice}</span>
-      {status && <div className="agent-share-status" role="status" data-testid="agent-share-status">
-        {locked && <ShieldCheck size={17} aria-hidden="true" />}{status}
+      {status && <div className="agent-share-status">
+        <span role="status" data-testid="agent-share-status">
+          {locked && <ShieldCheck size={17} aria-hidden="true" />}{status}
+        </span>
+        {view.access === "pending" && view.pendingRequestId && <button type="button" className="text-button"
+          disabled={busy} onClick={withdraw} data-testid="agent-share-withdraw-request">撤回申请</button>}
       </div>}
       {!locked && <form className="im-composer-area" onSubmit={send}>
         <div className="im-composer">

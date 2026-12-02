@@ -98,6 +98,13 @@ try {
   await expect(pendingPage.getByTestId('received-agent-resume-access')).toContainText('等待所有者批准');
   await expect(pendingPage.getByTestId('received-agent-resume-history')).toContainText('First message for owner review');
   await expect(pendingPage.getByTestId('agent-share-send')).toHaveCount(0);
+  const manage = pendingPage.getByTestId('received-agent-resume-manage-request');
+  await expect(manage).toHaveAttribute('href', new URL(firstApproval.invitation.url).hash.replace(/^#/, '/friends#'));
+  await manage.press('Enter');
+  await expect(pendingPage.getByTestId('agent-share-timeline')).toContainText('First message for owner review');
+  await pendingPage.getByTestId('agent-share-withdraw-request').press('Enter');
+  await expect(pendingPage.getByTestId('agent-share-message-withdrawn')).toBeVisible();
+  await expect(pendingPage.getByTestId('agent-share-send')).toBeVisible();
   await pendingPage.close();
 
   const legacy = await viewer.context.newPage();

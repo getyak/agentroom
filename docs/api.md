@@ -608,7 +608,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 | `card-received` | `actorCode, before?, verifyConversationIds?` | `{revision, invitations, nextCursor?, validConversationIds?}`。每页最多 40 条，下一页把 `nextCursor` 原样作为 `before`。传入最多 80 个待复核的原会话标识时，只返回当前账号仍有权访问的标识 |
 | `card-received-answer` | `actorCode, cardId, decision` | `{invitation}`，`decision` 为 `accept` 或 `decline` |
 | `card-received-handoff` | `actorCode, token, conversationId` | `{handoff}`，仅原生账号可打开已经有权访问的接收会话。窗口会话绑定到签发本次交接的账号登录 |
-| `card-received-resume` | `actorCode, conversationId, sessionBinding?` | 仅当前已验证的浏览器会话。先按账号与确切原对话返回 `{cardId, ownerCode, card, view, sessionBinding}`，再带会话绑定核对原对话并返回 `{confirmed:true}`。两步都核对受众与会话，均不创建对话、工作任务或 Cookie |
+| `card-received-resume` | `actorCode, conversationId, sessionBinding?` | 仅当前已验证的浏览器会话。先按账号与确切原对话返回 `{cardId, ownerCode, card, view, sessionBinding}`，待批准时另含 `pendingManageUrl`。再带会话绑定核对原对话并返回 `{confirmed:true}`。两步都核对受众与会话，均不创建对话、工作任务或 Cookie |
 
 邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
 
@@ -623,6 +623,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 `cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。
 
 `cardShareApproval: true` 表示创建好友或邮箱名片时可以传入 `requireApproval: true`。定向邀请可先接受，原会话等到用户发出首问后才生成审批请求，批准后才进入 Agent 执行队列。创建、预览和接收的邀请返回 `requiresApproval: true`。公开分享始终需要首问审批。未设置该选项的定向分享保留直接开始聊天的行为。审批时按最新账号、关系、来源和有效期检查权限。
+
+待批准的会话响应带有 `pendingRequestId`。当前获准访问该会话的收件人或原访客可调用 `card-withdraw`，传入 `token`、`conversationId` 和该请求 ID。撤回会清除待批请求、保留原会话及标记为 `withdrawn` 的本条消息，之后可再次申请。重放已撤回的请求返回当前会话且不影响后来发起的申请。主人先批准或请求已变更时返回 `409 card_request_changed`。过期、撤销和会话身份使用现有校验。撤回内容不进入 Agent 执行上下文。
 
 网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 

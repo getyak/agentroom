@@ -252,8 +252,10 @@ export function VisitorApproval({ request, refresh, onResolved }: { request: Vis
       await action("card-decide", { conversationId: request.id, requestId: request.requestId, decision });
       onResolved?.(decision !== "deny" ? "已允许访客对话" : request.status === "allowed" ? "已撤销访客授权" : "已拒绝访客申请");
       await refresh();
-    } catch (error) { setError(describe(error)); }
-    finally { setBusy(false); }
+    } catch (error) {
+      setError(describe(error));
+      if (error instanceof RequestError && error.code === "card_request_changed") await refresh();
+    } finally { setBusy(false); }
   };
   return <section className="friends-panel friends-card im-visitor-approval" data-testid="im-agent-visitor-approval">
     <h3><ShieldCheck size={18} />访客请求与 {request.agentName} 对话</h3>
