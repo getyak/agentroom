@@ -20,6 +20,8 @@ final class RoomStore {
     static let signInCallbackScheme = "agentstudio"
     private static let signInToken = /^[A-Za-z0-9_-]{43}$/
     private(set) var chats: [RoomChat] = []
+    private var conversationPreferences: [String: RoomConversationPreference]?
+    private var pendingConversationPreferences: Set<String> = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
     private(set) var contactPreferences: [String: RoomContactPreference]?
@@ -44,6 +46,8 @@ final class RoomStore {
     private(set) var receivedAgentInvitationLoad: UUID?
     private(set) var receivedAgentInvitationActions: Set<String> = []
     private(set) var receivedAgentInvitationCursor: RoomReceivedAgentPage.Cursor?
+    private(set) var receivedChatCursor: RoomReceivedAgentPage.Cursor?
+    private(set) var loadingMoreReceivedChats = false
     private var startingAgentRunActivity: UUID?
 
     var isStartingAgentRunActivity: Bool { startingAgentRunActivity != nil }
@@ -116,6 +120,10 @@ final class RoomStore {
     private struct Success: Decodable {}
     private struct FriendsRevision: Decodable { let revision: Int }
     private struct PrivateReadPosition: Decodable { let messageId: String? }
+    private struct ConversationPreferenceReply: Decodable {
+        let preference: RoomConversationPreference
+        let revision: Int
+    }
     private struct ChallengeReply: Decodable { let challengeId: String }
     private struct FriendMessages: Decodable {
         let messages: [FriendMessage]
@@ -178,6 +186,7 @@ final class RoomStore {
     private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
     @ObservationIgnored private var contactPreferencesRevision = 0
+    @ObservationIgnored private var conversationPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
@@ -195,6 +204,9 @@ final class RoomStore {
     }
     @ObservationIgnored private var sharedCards: [String: CachedSharedCard] = [:]
     @ObservationIgnored private var sharedCardRevision: Int?
+    @ObservationIgnored private var sharedCardDenials: [String: (revision: Int, generation: Int)] = [:]
+    @ObservationIgnored private var sharedCardDenialGeneration = 0
+    @ObservationIgnored private var receivedChatPageRevision: Int?
     @ObservationIgnored private var sharedCardVerification: UUID?
     @ObservationIgnored private var sharedCardsFallbackCheckedAt: Date?
     @ObservationIgnored private var sharedAccess: [String: String] = [:]
@@ -378,7 +390,11 @@ final class RoomStore {
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
         supportsGroupReadPositions = result.supportsGroupReadPositions
         applyContactPreferences(result)
+        applyConversationPreferences(result)
         restoreAccountSources(credentials)
+        if let page = result.receivedConversations {
+            applyReceivedChatIndex(page, observedDenials: sharedCardDenialGeneration, account: credentials)
+        }
         rebuild()
     }
 
@@ -493,6 +509,7 @@ final class RoomStore {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupAccess.revision
         let sessionID = accountSessionID
+        let observedDenials = sharedCardDenialGeneration
         do {
             let state = try await service.state(current.token)
             guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token else { return nil }
@@ -519,6 +536,7 @@ final class RoomStore {
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             supportsGroupReadPositions = state.supportsGroupReadPositions
             applyContactPreferences(state)
+            applyConversationPreferences(state)
             let listed = state.rooms ?? []
             let retained = groupOutsideDirectory.flatMap { groupSummaries[$0] }
             if let summaries = groupAccess.applyDirectory(listed, retaining: retained, startedAt: priorGroupRevision) {
@@ -541,6 +559,9 @@ final class RoomStore {
             if !observeSharedCardRevision(state.revision),
                let verifiedAt = sharedCardsFallbackCheckedAt, Date().timeIntervalSince(verifiedAt) >= 60 {
                 markSharedCardsForVerification()
+            }
+            if let page = state.receivedConversations {
+                applyReceivedChatIndex(page, observedDenials: observedDenials, account: current)
             }
             rebuild()
             return state
@@ -1826,6 +1847,7 @@ final class RoomStore {
         }
 
         let service = FriendsTransport(http: http, origin: current.origin)
+        let observedDenials = sharedCardDenialGeneration
         do {
             var page = try await service.receivedAgents(current, before: more ? receivedAgentInvitationCursor : nil)
             guard account?.token == current.token, !Task.isCancelled else { return }
@@ -1857,6 +1879,9 @@ final class RoomStore {
             receivedAgentPageCount = pageCount
             receivedAgentInvitationError = nil
             _ = observeSharedCardRevision(page.revision)
+            hydrateReceivedConversations(receivedAgentInvitations, revision: page.revision,
+                                         observedDenials: observedDenials, account: current)
+            rebuild()
             await verifySharedCards(current, using: service)
         } catch {
             guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
@@ -1875,6 +1900,60 @@ final class RoomStore {
         }
         contactPreferences = Dictionary(hydrated, uniquingKeysWith: { _, latest in latest })
         contactPreferencesRevision = revision
+    }
+
+    private func applyConversationPreferences(_ state: FriendState) {
+        guard let revision = state.revision, revision >= conversationPreferencesRevision else { return }
+        conversationPreferences = state.conversationPreferences.map {
+            Dictionary($0.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+        conversationPreferencesRevision = revision
+    }
+
+    func organization(of chat: RoomChat) -> RoomConversationPreference? {
+        guard let preferences = conversationPreferences else { return nil }
+        let key = chat.preferenceKey
+        if chat.kind == .agent, let route = threadRoutes[chat.id] {
+            guard accountSources.contains(where: { $0.id == route.sourceId }) else { return nil }
+            if let saved = preferences[key] { return saved }
+            guard sourceStates[route.sourceId]?.indexedThreadIds?.contains(route.value) == true else { return nil }
+        }
+        return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false)
+    }
+
+    func organizationPending(for chat: RoomChat) -> Bool {
+        pendingConversationPreferences.contains(chat.preferenceKey)
+    }
+
+    var hasArchivedConversations: Bool {
+        conversationPreferences?.values.contains(where: \.archived) == true
+    }
+
+    func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool) async {
+        guard let current = account, let previous = organization(of: chat),
+              chats.contains(where: { $0.id == chat.id }),
+              pendingConversationPreferences.insert(previous.key).inserted else { return }
+        let sessionID = accountSessionID
+        defer {
+            if accountSessionID == sessionID { pendingConversationPreferences.remove(previous.key) }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let result = try await service.action(ConversationPreferenceReply.self, "conversation-preferences-set",
+                token: current.token, fields: ["actorCode": current.profile.code, "key": previous.key, "field": field.rawValue],
+                numbers: ["version": previous.version], flags: ["value": value])
+            guard accountSessionID == sessionID, result.preference.key == previous.key,
+                  result.revision >= conversationPreferencesRevision else { return }
+            conversationPreferences?[previous.key] = result.preference
+            conversationPreferencesRevision = result.revision
+        } catch {
+            guard accountSessionID == sessionID, !Task.isCancelled else { return }
+            _ = await refreshFriendsState(current)
+            guard accountSessionID == sessionID, !Task.isCancelled else { return }
+            errorMessage = (error as? RoomServerError)?.status == 409
+                ? String(localized: "This chat changed on another device. Review the latest state and try again.")
+                : error.localizedDescription
+        }
     }
 
     func saveContactPreference(_ preference: RoomContactPreference, expectedSessionID: UUID) async throws {
@@ -2123,6 +2202,11 @@ final class RoomStore {
         sharedAccess = [:]
         receivedAgentInvitations = []
         receivedAgentInvitationCursor = nil
+        receivedChatCursor = nil
+        receivedChatPageRevision = nil
+        loadingMoreReceivedChats = false
+        sharedCardDenials.removeAll()
+        sharedCardDenialGeneration = 0
         receivedAgentInvitationLoad = nil
         receivedAgentInvitationActions = []
         receivedAgentInvitationError = nil
@@ -2147,6 +2231,9 @@ final class RoomStore {
         supportsGroupReadPositions = false
         contactPreferences = nil
         contactPreferencesRevision = 0
+        conversationPreferences = nil
+        conversationPreferencesRevision = 0
+        pendingConversationPreferences.removeAll()
         friendPreviews = [:]
         friendRead = [:]
         confirmedFriendsRead = [:]
@@ -2259,7 +2346,62 @@ final class RoomStore {
         let id = "shared/" + card.conversationId
         let last = messages[id]?.last
         return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
-                        kind: .agent, time: last?.time, unreadCount: 0)
+                        kind: .agent, time: last?.time ?? card.lastActivityAt, unreadCount: 0)
+    }
+
+    private func hydrateReceivedConversations(
+        _ invitations: [RoomReceivedAgentInvitation], revision: Int, observedDenials: Int, account current: AccountCredentials
+    ) {
+        guard account?.token == current.token, sharedCardRevision.map({ revision >= $0 }) ?? true else { return }
+        var cards = sharedCards
+        for invitation in invitations {
+            guard let id = invitation.conversationId, let url = invitation.url,
+                  let token = Self.serviceLink(url, origin: current.origin, field: "card") else { continue }
+            let key = "shared/" + id
+            guard cards[key] == nil else { continue }
+            if let denial = sharedCardDenials[key],
+               observedDenials < denial.generation || revision <= denial.revision { continue }
+            sharedCardDenials.removeValue(forKey: key)
+            let card = RoomSharedCard(conversationId: id, token: token, name: invitation.agent.name,
+                description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt)
+            cards[key] = CachedSharedCard(card: card, verification: .verified)
+        }
+        if cards.count != sharedCards.count {
+            sharedCards = cards
+            try? saveSharedCards(cards, account: current)
+        }
+    }
+
+    private func applyReceivedChatIndex(_ page: RoomReceivedAgentPage, observedDenials: Int, account current: AccountCredentials) {
+        guard sharedCardRevision.map({ page.revision >= $0 }) ?? true else { return }
+        _ = observeSharedCardRevision(page.revision)
+        if receivedChatPageRevision != page.revision {
+            receivedChatPageRevision = page.revision
+            receivedChatCursor = page.nextCursor
+        }
+        hydrateReceivedConversations(page.invitations, revision: page.revision, observedDenials: observedDenials, account: current)
+    }
+
+    func loadMoreReceivedChats() async {
+        guard let current = account, let cursor = receivedChatCursor, let revision = receivedChatPageRevision,
+              !loadingMoreReceivedChats else { return }
+        let sessionID = accountSessionID
+        let observedDenials = sharedCardDenialGeneration
+        loadingMoreReceivedChats = true
+        defer {
+            if accountSessionID == sessionID { loadingMoreReceivedChats = false }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let page = try await service.receivedAgents(current, before: cursor, conversationsOnly: true)
+            guard accountSessionID == sessionID, receivedChatPageRevision == revision, !Task.isCancelled else { return }
+            guard page.revision == revision else { _ = await refreshFriendsState(current); return }
+            hydrateReceivedConversations(page.invitations, revision: revision, observedDenials: observedDenials, account: current)
+            receivedChatCursor = page.nextCursor
+            rebuild()
+        } catch {
+            if accountSessionID == sessionID, !Task.isCancelled { errorMessage = error.localizedDescription }
+        }
     }
 
     private func saveSharedCards(_ cards: [String: CachedSharedCard], account: AccountCredentials) throws {
@@ -2286,6 +2428,7 @@ final class RoomStore {
         var next = sharedCards
         next[id] = CachedSharedCard(card: card, verification: .verified)
         try saveSharedCards(next, account: current)
+        sharedCardDenials.removeValue(forKey: id)
         if sharedCards.isEmpty { sharedCardsFallbackCheckedAt = Date() }
         sharedCards = next
         retainSharedMessages(opened, card: card)
@@ -2294,7 +2437,10 @@ final class RoomStore {
 
     private func discardSharedCards(_ ids: [String], account: AccountCredentials) {
         guard !ids.isEmpty else { return }
+        sharedCardDenialGeneration += 1
+        let revision = max(sharedCardRevision ?? 0, contactState?.revision ?? 0)
         for id in ids {
+            sharedCardDenials[id] = (max(sharedCardDenials[id]?.revision ?? 0, revision), sharedCardDenialGeneration)
             sharedCards.removeValue(forKey: id)
             sharedAccess.removeValue(forKey: id)
             messages.removeValue(forKey: id)

@@ -129,6 +129,18 @@
 .web-inbox-items p, .web-inbox-items > .web-inline-status { margin: 7px 5px; color: var(--web-muted); overflow-wrap: anywhere; }
 .web-inbox-items h2 { margin: 10px 5px 4px; font-size: 13px; color: var(--web-muted); font-weight: 600; }
 .web-inbox-items ul, .web-agent-catalog ul { list-style: none; padding: 0; margin: 0; }
+.web-inbox-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.web-archive-toggle { margin-top: 8px; }
+.web-inbox-row .web-conversation-options { display: contents; }
+.web-conversation-options summary { cursor: pointer; list-style: none; }
+.web-conversation-options summary::-webkit-details-marker { display: none; }
+.web-inbox-row .web-conversation-options summary { grid-column: 2; margin-top: 7px; }
+.web-conversation-option-actions { display: flex; flex-wrap: wrap; gap: 5px; padding: 4px 6px 8px; grid-column: 1 / -1; }
+.web-conversation-options-header { position: relative; flex: none; }
+.web-conversation-options-header .web-conversation-option-actions {
+  position: absolute; z-index: 2; right: 0; min-width: max-content; padding: 6px; flex-direction: column;
+  border: 1px solid var(--web-line); border-radius: 8px; background: var(--web-panel); box-shadow: 0 6px 20px #0002;
+}
 .web-inbox-items li a, .web-agent-catalog li a {
   min-width: 0;
   min-height: 54px;

@@ -268,6 +268,7 @@ export class OwnedWorkspaceRelay {
       ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,seen_at=excluded.seen_at,enabled=1,
         source_session=excluded.source_session,approval_preview_seen_at=excluded.approval_preview_seen_at`)
       .run(source.owner, source.source_id, epoch, now, sessionHash, preview ? now : 0);
+    if (!existing?.enabled || !existing.signed_in || now - existing.seen_at >= heartbeatLifetime) this.directory.bump(source.owner);
     const row = this.activeRequest(source, now, `r.epoch=? AND r.command IS NOT NULL AND
       (r.claim_hash=? OR r.claim_expires_at IS NULL OR r.claim_expires_at<=?)
       ORDER BY (r.claim_hash IS NOT ?) ASC,(r.agent_id=?) ASC,r.rowid LIMIT 1`, [epoch, proof, now, proof, previewAgent]);
@@ -314,6 +315,7 @@ export class OwnedWorkspaceRelay {
     this.db.prepare(`INSERT INTO owned_workspace_presence (owner,source_id,epoch,seen_at,enabled,source_session)
       VALUES (?,?,?,?,0,NULL) ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,enabled=0,source_session=NULL,approval_preview_seen_at=0`)
       .run(source.owner, source.source_id, epoch, now);
+    if (existing?.enabled) this.directory.bump(source.owner);
     return { ok: true };
   }
 }

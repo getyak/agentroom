@@ -4,16 +4,20 @@ import { RequestError } from "./api";
 import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
+import { WebConversationOptions } from "./WebConversationOptions";
+import { useConversationPreferences } from "./conversation-preferences";
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
   agentId: string;
   initialThreadId?: string;
+  returnToInbox?: boolean;
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
+  const organization = useConversationPreferences(actorCode);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ clientId: string; text: string; threadId: string }>();
   const [sending, setSending] = useState(false);
@@ -116,10 +120,13 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
 
   return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
     <header className="web-chat-header">
-      <button className="web-icon-button web-chat-back" type="button" onClick={onClose} aria-label={initialThreadId === undefined ? "返回 Agent 列表" : "返回请求"}
+      <button className="web-icon-button web-chat-back" type="button" onClick={onClose}
+        aria-label={initialThreadId === undefined ? "返回 Agent 列表" : returnToInbox ? "返回会话列表" : "返回请求"}
         data-testid="web-owned-chat-back" data-exact-thread={initialThreadId !== undefined || undefined}><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
       <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
+      {thread && <WebConversationOptions organization={organization} title={thread.title} inHeader
+        conversation={`workspace/${sourceId}/${thread.id}`} />}
     </header>
     <div className="web-chat-scroll" ref={timeline} onScroll={event => {
       const pane = event.currentTarget;
@@ -135,6 +142,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       </div>
     </div>
     <form className="web-composer" onSubmit={send}>
+      {organization.error && <p role="alert">{organization.error}</p>}
       {error && <div className="web-inline-status" role="alert"><p>{error}</p>
         {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
       {pending && !sending && <p role="status">{thread && pending.threadId !== thread.id

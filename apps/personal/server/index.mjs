@@ -215,6 +215,7 @@ export async function createPersonalServer(options = {}) {
     queueMicrotask(() => playrooms?.kick());
     scheduleRoomie();
     if (!event.progressOnly) mobileCompanion?.changed(event.agentCardPending === true);
+    if (event.threadId && !event.progressOnly) mobileCompanion?.scheduleThreadIndex();
     options.onChange?.(event);
     for (const response of clients) response.write(`event: invalidation\ndata: ${JSON.stringify(event)}\n\n`);
   };
@@ -434,6 +435,8 @@ export async function createPersonalServer(options = {}) {
       beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
       canPublishCatalog: () => friends.session?.profileCode === mobileConfig.ownerCode,
       publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
+      publishThreadIndex: (index, ownerCode) => friends.actForProfile({ action: 'mobile-source-thread-index', actorCode: ownerCode, ...index }, ownerCode),
+      onThreadIndexChanged: () => notify({ workspaceIndexChanged: true }),
       ownedWorkspaceRelay: {
         captureSession: captureCompanionSession,
         send: input => friends.actForProfile({ ...input, actorCode: mobileConfig.ownerCode }, mobileConfig.ownerCode),
@@ -942,6 +945,8 @@ export async function createPersonalServer(options = {}) {
           friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
           threads: store.list('thread').filter(visibleThread).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(thread => { const { id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions } = thread; return { id: threadId, title, status, summary, updatedAt,
+            conversationPreferenceKey: mobileCompanion?.conversationPreferenceKey(thread),
+            conversationPreferenceReady: mobileCompanion?.conversationPreferenceReady(threadId),
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), ...(thread.taskTeam ? { taskTeam: thread.taskTeam } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
             pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.state(thread) }; }),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),

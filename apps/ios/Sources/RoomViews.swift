@@ -269,11 +269,25 @@ private struct RoomChatList: View {
 
     @State private var search = ""
     @State private var filter: RoomChatFilter = .all
+    @State private var showsArchived = false
+
+    private var hasArchivedChats: Bool {
+        store.hasArchivedConversations
+    }
 
     private var results: [RoomChat] {
         store.chats.filter { chat in
-            filter.includes(chat) && (search.isEmpty ||
+            showsArchived == (store.organization(of: chat)?.archived == true) &&
+                filter.includes(chat) && (search.isEmpty ||
                 chat.title.localizedStandardContains(search) || chat.summary.localizedStandardContains(search))
+        }.sorted { first, second in
+            let firstPinned = store.organization(of: first)?.pinned == true
+            let secondPinned = store.organization(of: second)?.pinned == true
+            if firstPinned != secondPinned { return firstPinned }
+            let firstTime = first.time ?? .distantPast
+            let secondTime = second.time ?? .distantPast
+            if firstTime != secondTime { return firstTime > secondTime }
+            return first.id < second.id
         }
     }
 
@@ -287,6 +301,17 @@ private struct RoomChatList: View {
                 }
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("room-matrix-chats")
+            }
+            if hasArchivedChats || showsArchived {
+                Button {
+                    showsArchived.toggle()
+                    filter = .all
+                    search = ""
+                } label: {
+                    Label(LocalizedStringKey(showsArchived ? "All chats" : "Archived chats"), systemImage: showsArchived ? "tray" : "archivebox")
+                }
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-chat-archive")
             }
             if !store.chats.isEmpty {
                 Picker("Chat type", selection: $filter) {
@@ -306,25 +331,75 @@ private struct RoomChatList: View {
                     .listRowBackground(Color.clear)
             } else {
                 ForEach(results, id: \.id) { chat in
-                    NavigationLink(value: chat.id) {
-                        RoomChatRow(chat: chat)
-                    }
-                    .listRowBackground(Color.clear)
-                    .accessibilityIdentifier("room-chat-\(chat.id)")
+                    chatRow(chat)
                 }
+            }
+            if store.receivedChatCursor != nil {
+                Button {
+                    Task { await store.loadMoreReceivedChats() }
+                } label: {
+                    if store.loadingMoreReceivedChats { ProgressView() }
+                    else { Label("More shared chats", systemImage: "arrow.down") }
+                }
+                .disabled(store.loadingMoreReceivedChats)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-shared-chats-more")
             }
         }
         .roomList()
-        .navigationTitle("Chats")
+        .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : "Chats"))
         .searchable(text: $search, prompt: "Search chats")
         .refreshable { await store.refresh() }
         .accessibilityIdentifier("room-chat-list")
+    }
+
+    private func chatRow(_ chat: RoomChat) -> some View {
+        let preference = store.organization(of: chat)
+        return NavigationLink(value: chat.id) {
+            RoomChatRow(chat: chat, pinned: preference?.pinned == true)
+        }
+        .listRowBackground(Color.clear)
+        .accessibilityIdentifier("room-chat-\(chat.id)")
+        .swipeActions(edge: .leading, allowsFullSwipe: false) {
+            if let preference, !store.organizationPending(for: chat) { pinChat(chat, preference: preference) }
+        }
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            if let preference, !store.organizationPending(for: chat) { archiveChat(chat, preference: preference) }
+        }
+        .contextMenu {
+            if let preference, !store.organizationPending(for: chat) {
+                pinChat(chat, preference: preference)
+                archiveChat(chat, preference: preference)
+            }
+        }
+    }
+
+    private func pinChat(_ chat: RoomChat, preference: RoomConversationPreference) -> some View {
+        Button {
+            Task { await store.organize(chat, field: .pinned, value: !preference.pinned) }
+        } label: {
+            Label(LocalizedStringKey(preference.pinned ? "Unpin" : "Pin"), systemImage: preference.pinned ? "pin.slash" : "pin")
+        }
+        .tint(RoomTheme.accent)
+        .accessibilityIdentifier("room-chat-pin")
+    }
+
+    private func archiveChat(_ chat: RoomChat, preference: RoomConversationPreference) -> some View {
+        Button {
+            Task { await store.organize(chat, field: .archived, value: !preference.archived) }
+        } label: {
+            Label(LocalizedStringKey(preference.archived ? "Restore chat" : "Archive chat"), systemImage: preference.archived ? "tray.and.arrow.up" : "archivebox")
+        }
+        .tint(.secondary)
+        .accessibilityIdentifier("room-chat-archive-action")
     }
 
     @ViewBuilder
     private var empty: some View {
         if !search.isEmpty {
             ContentUnavailableView.search(text: search)
+        } else if showsArchived {
+            RoomEmptyView(title: "No archived chats", symbol: "archivebox", detail: "Archived conversations will appear here.")
         } else if store.busy && store.chats.isEmpty {
             RoomLoadingView(title: "Loading chats")
         } else if store.chats.isEmpty {
@@ -343,6 +418,7 @@ private struct RoomChatList: View {
 
 private struct RoomChatRow: View {
     let chat: RoomChat
+    var pinned = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 13) {
@@ -366,11 +442,21 @@ private struct RoomChatRow: View {
                         .foregroundStyle(chat.unreadCount > 0 ? RoomTheme.accent : .secondary)
                         .lineLimit(1)
                 }
-                if chat.unreadCount > 0 {
-                    Circle()
-                        .fill(RoomTheme.accent)
-                        .frame(width: 8, height: 8)
-                        .accessibilityLabel("Unread")
+                if chat.unreadCount > 0 || pinned {
+                    HStack(spacing: 6) {
+                        if pinned {
+                            Image(systemName: "pin.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .accessibilityLabel("Pinned")
+                        }
+                        if chat.unreadCount > 0 {
+                            Circle()
+                                .fill(RoomTheme.accent)
+                                .frame(width: 8, height: 8)
+                                .accessibilityLabel("Unread")
+                        }
+                    }
                 }
             }
         }

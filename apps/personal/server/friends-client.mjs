@@ -7,7 +7,8 @@ import { validateBearerToken } from './vault.mjs';
 const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start', 'auth-provider-finish']);
 const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
 const verifiedActorActions = new Set([
-  'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history', 'group-share-excerpt',
+  'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history',
+  'conversation-preferences-set', 'group-share-excerpt',
 ]);
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');

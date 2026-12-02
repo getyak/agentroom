@@ -251,19 +251,21 @@ export class AgentCardSharing {
       .all(session.code, session.device).map(card => this.ownerCard(card, origin));
   }
 
-  receivedRows(account, { before, cardId = null, pendingOnly = false } = {}) {
+  receivedRows(account, { before, cardId = null, scope } = {}) {
     const recipient = this.db.prepare('SELECT email_key FROM friend_accounts WHERE code=?').get(account);
     if (!recipient) return [];
     const position = cardId ? 'card.id=:cardId' : '(card.created_at,card.id)<(:createdAt,:beforeId)';
     const at = cardId ? { ':cardId': cardId } : { ':createdAt': before?.createdAt ?? Number.MAX_SAFE_INTEGER, ':beforeId': before?.id ?? '' };
-    const undecided = pendingOnly ? `AND NOT EXISTS (SELECT 1 FROM agent_card_declines decision WHERE decision.card_id=card.id AND decision.account=:account)
-      AND NOT EXISTS (SELECT 1 FROM agent_card_conversations opened WHERE opened.card_id=card.id AND opened.account=:account)` : '';
+    const opened = 'EXISTS (SELECT 1 FROM agent_card_conversations opened WHERE opened.card_id=card.id AND opened.account=:account)';
+    const visible = scope === 'pending' ? `AND NOT EXISTS (SELECT 1 FROM agent_card_declines decision
+      WHERE decision.card_id=card.id AND decision.account=:account) AND NOT ${opened}`
+      : scope === 'conversations' ? `AND ${opened}` : '';
     return this.db.prepare(`WITH matching AS (
         SELECT card.* FROM agent_cards card
-          WHERE card.revoked=0 AND card.audience='email' AND card.recipient=:email AND card.owner<>:account AND ${position} ${undecided}
+          WHERE card.revoked=0 AND card.audience='email' AND card.recipient=:email AND card.owner<>:account AND ${position} ${visible}
         UNION ALL
         SELECT card.* FROM agent_cards card
-          WHERE card.revoked=0 AND card.audience='friend' AND card.recipient=:account AND card.owner<>:account AND ${position} ${undecided}
+          WHERE card.revoked=0 AND card.audience='friend' AND card.recipient=:account AND card.owner<>:account AND ${position} ${visible}
             AND EXISTS(SELECT 1 FROM relationships r WHERE r.low=min(card.owner,card.recipient)
               AND r.high=max(card.owner,card.recipient) AND r.state='accepted')
         ORDER BY created_at DESC,id DESC LIMIT :limit
@@ -291,7 +293,8 @@ export class AgentCardSharing {
       },
       audience: card.audience, status, createdAt: card.created_at,
       ...(card.conversation_id && {
-        conversationId: card.conversation_id, expiresAt: card.expires_at, url: `${origin}/friends#card=${this.token(card)}`,
+        conversationId: card.conversation_id, conversationUpdatedAt: card.updated_at,
+        expiresAt: card.expires_at, url: `${origin}/friends#card=${this.token(card)}`,
       }),
     };
   }
@@ -304,11 +307,11 @@ export class AgentCardSharing {
       validate(uuidPattern, before.id);
     }
     const verify = input.verifyConversationIds;
-    if (input.scope !== undefined && (input.scope !== 'pending' || verify !== undefined)) throw invalid();
+    if (input.scope !== undefined && (!['pending', 'conversations'].includes(input.scope) || verify !== undefined)) throw invalid();
     if (verify !== undefined && (!Array.isArray(verify) || verify.length > 80)) throw invalid();
     const conversationIds = verify === undefined ? undefined : [...new Set(verify.map(id => validate(uuidPattern, id)))];
     return this.directory.transaction(() => {
-      const rows = this.receivedRows(session.code, { before, pendingOnly: input.scope === 'pending' });
+      const rows = this.receivedRows(session.code, { before, scope: input.scope });
       const page = rows.slice(0, receivedPageSize);
       const last = page.at(-1);
       return {

@@ -9,13 +9,14 @@ export type ReceivedAgentInvitation = {
   status: ReceivedAgentStatus;
   createdAt: number;
   conversationId?: string;
+  conversationUpdatedAt?: number;
   expiresAt?: number | null;
   url?: string;
 };
 export type ReceivedAgentCursor = { createdAt: number; id: string };
 export type ReceivedAgentPage = { revision: number; invitations: ReceivedAgentInvitation[]; nextCursor?: ReceivedAgentCursor };
 
-export function receivedAgents(actorCode: string, before?: ReceivedAgentCursor, signal?: AbortSignal, scope?: "pending") {
+export function receivedAgents(actorCode: string, before?: ReceivedAgentCursor, signal?: AbortSignal, scope?: "pending" | "conversations") {
   return api<ReceivedAgentPage>("/friends", { action: "card-received", actorCode, ...(before && { before }), ...(scope && { scope }) }, "POST", signal);
 }
 

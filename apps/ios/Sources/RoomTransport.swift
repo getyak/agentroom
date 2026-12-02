@@ -242,13 +242,16 @@ struct FriendsTransport: Sendable {
     }
 
     func receivedAgents(
-        _ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil, verifyConversationIds: [String]? = nil
+        _ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil, verifyConversationIds: [String]? = nil,
+        conversationsOnly: Bool = false
     ) async throws -> RoomReceivedAgentPage {
         var objects: [String: [String: any Sendable]] = [:]
         if let before { objects["before"] = ["createdAt": before.createdAt, "id": before.id] }
         let lists = verifyConversationIds.map { ["verifyConversationIds": $0] } ?? [:]
+        var fields = ["actorCode": account.profile.code]
+        if conversationsOnly { fields["scope"] = "conversations" }
         return try await action(RoomReceivedAgentPage.self, "card-received", token: account.token,
-                                fields: ["actorCode": account.profile.code], lists: lists, objects: objects)
+                                fields: fields, lists: lists, objects: objects)
     }
 }
 

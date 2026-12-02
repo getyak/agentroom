@@ -17,6 +17,23 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     let kind: RoomChatKind
     let time: Date?
     let unreadCount: Int
+
+    var preferenceKey: String {
+        switch kind {
+        case .friend: "direct/" + id
+        case .group: "group/" + id
+        case .agent: id
+        }
+    }
+}
+
+struct RoomConversationPreference: Decodable, Sendable {
+    enum Field: String, Sendable { case pinned, archived }
+
+    let key: String
+    let version: Int
+    let pinned: Bool
+    let archived: Bool
 }
 
 struct RoomAgent: Identifiable, Hashable, Sendable {
@@ -429,6 +446,8 @@ struct FriendState: Decodable, Sendable {
     let liveActivityRegistration: Bool?
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
+    let conversationPreferences: [RoomConversationPreference]?
+    let receivedConversations: RoomReceivedAgentPage?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 
@@ -641,6 +660,7 @@ struct SourceState: Decodable, Sendable {
     let sourceName: String
     let explicitShareAudience: Bool?
     let liveActivityBinding: Bool?
+    let indexedThreadIds: [String]?
     let textAttachments: Bool?
     let agents: [Agent]
     let threads: [Thread]
@@ -687,6 +707,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let agent: Agent
     let status: Status
     let conversationId: String?
+    let conversationUpdatedAt: Date?
     let url: URL?
 
     var canOpenChat: Bool { url != nil && conversationId != nil }
@@ -710,6 +731,7 @@ struct RoomSharedCard: Codable, Sendable {
     let name: String
     let description: String
     let ownerName: String?
+    var lastActivityAt: Date?
 }
 
 struct RoomSharedConversation: Decodable, Sendable {
