@@ -452,12 +452,80 @@ test('mobile decisions reject stale versions and original-app-only choices and r
   const approvals = (await f.api('/state')).value.approvals;
   assert.equal(approvals.find(item => item.id === 'dec_a').preview, '{"target":"fixture"}');
   assert.deepEqual(approvals.find(item => item.id === 'dec_original').choices, []);
+  assert.equal(approvals.find(item => item.id === 'dec_original').consentDigest, undefined);
   assert.equal((await f.api('/decisions/dec_original', { choice: 'aware', version: 1, clientId: randomUUID() })).status, 403);
   assert.equal((await f.api('/decisions/dec_a', { choice: 'reject', version: 1, clientId: randomUUID() })).status, 409);
   const decision = { choice: 'reject', version: 2, clientId: randomUUID() };
   assert.equal((await f.api('/decisions/dec_a', decision)).status, 200);
   assert.equal((await f.api('/decisions/dec_a', decision)).status, 200);
   assert.equal(f.store.get('thread', f.visible.id).decisions[0].version, 3);
+});
+
+test('paired consent rejects same-version drift before a new write and replays the exact accepted response', async t => {
+  const f = await fixture(t);
+  const id = 'dec_reviewed';
+  const thread = f.store.get('thread', f.visible.id);
+  thread.runs.push({ id: 'run_reviewed', status: 'needs_input', messageId: 'none', mode: 'connection' });
+  thread.decisions.push({
+    id, runId: 'run_reviewed', version: 1, state: 'pending', title: 'Confirm', summary: 'Review this destination',
+    preview: '{"target":"original"}', choices: [{ key: 'reject', label: 'Decline' }],
+  });
+  f.store.put('thread', thread);
+  await f.pair();
+  const preview = async options => {
+    const state = await f.api('/state', undefined, options);
+    assert.equal(state.status, 200);
+    assert.equal(state.value.approvalConsentDigests, true);
+    return state.value.approvals.find(item => item.id === id);
+  };
+  const route = '/decisions/' + id;
+  const clientId = randomUUID();
+  const command = consentDigest => ({ choice: 'reject', version: 1, clientId, consentDigest });
+  const update = fields => f.store.updateThread(thread.id, stored => Object.assign(stored.decisions[0], fields));
+  const assertDenied = async (fields, options) => {
+    const denied = await f.api(route, fields, options);
+    assert.equal(denied.status, 409);
+    assert.equal(denied.value.error.code, 'mobile_approval_consent_changed');
+    const stored = f.store.get('thread', thread.id);
+    assert.equal(stored.decisions[0].state, 'pending');
+    assert.equal(stored.decisions[0].version, 1);
+    assert.equal(stored.runs[0].status, 'needs_input');
+  };
+  let review = await preview();
+  assert.match(review.consentDigest, /^[a-f0-9]{64}$/);
+  assert.equal((await preview()).consentDigest, review.consentDigest);
+  for (const change of [
+    { preview: '{"target":"replacement"}' },
+    { title: 'Different request title' },
+    { summary: 'Another destination' },
+    { choices: [{ key: 'reject', label: 'Decline the replacement' }] },
+  ]) {
+    update(change);
+    await assertDenied(command(review.consentDigest));
+    const fresh = await preview();
+    assert.notEqual(fresh.consentDigest, review.consentDigest);
+    review = fresh;
+  }
+  await assertDenied({ ...command(review.consentDigest), choice: 'approve' });
+  assert.equal((await f.api(route, command('invalid'))).status, 400);
+
+  const secondDeviceToken = key();
+  const paired = f.store.list('mobile_companion_device')[0];
+  f.store.put('mobile_companion_device', { ...paired, id: digest(secondDeviceToken), name: 'Other paired phone' });
+  const secondDevice = { headers: { 'X-AgentRoom-Device': secondDeviceToken } };
+  assert.notEqual((await preview(secondDevice)).consentDigest, review.consentDigest);
+  await assertDenied(command(review.consentDigest), secondDevice);
+
+  // No rejected attempt consumed this clientId. A new review can now record the same choice.
+  const exact = command(review.consentDigest);
+  const recorded = await f.api(route, exact);
+  assert.equal(recorded.status, 200);
+  assert.equal((await preview()).consentDigest, undefined);
+  assert.deepEqual(await f.api(route, exact), recorded);
+  assert.equal(f.store.get('thread', thread.id).decisions[0].version, 2);
+  const changedReplay = await f.api(route, command('0'.repeat(64)));
+  assert.equal(changedReplay.status, 409);
+  assert.equal(changedReplay.value.error.code, 'idempotency_conflict');
 });
 
 test('card creation and its approval run with the Mac owner and access remains Agent scoped', async t => {
@@ -474,6 +542,12 @@ test('card creation and its approval run with the Mac owner and access remains A
   assert.equal((await f.api('/agents/agent_a/shares/' + f.cardId + '/revoke', {})).status, 200);
   const trial = (await f.api('/state')).value.approvals.find(item => item.id === 'card_' + f.requestId);
   assert.equal(trial.state, 'pending');
+  assert.equal(trial.consentDigest, undefined);
+  const unsupported = await f.api('/decisions/' + trial.id, { choice: 'once', version: trial.version, clientId: randomUUID(),
+    consentDigest: '0'.repeat(64) });
+  assert.equal(unsupported.status, 400);
+  assert.equal(unsupported.value.error.code, 'mobile_approval_consent_unsupported');
+  assert.equal(f.cardCalls.length, 2);
   const answer = await f.api('/decisions/' + trial.id, { choice: 'once', version: trial.version, clientId: randomUUID() });
   assert.deepEqual(answer, { status: 200, value: { thread: null } });
   assert.equal(f.cardCalls[2].expectedStatus, 'pending');

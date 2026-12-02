@@ -19,6 +19,7 @@ const sourceIdentifierPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-
 const registrationPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const runActivityPath = /^\/threads\/([A-Za-z0-9_-]{1,128})\/runs\/([A-Za-z0-9_-]{1,128})\/live-activity$/;
 const cardRequestPattern = /^card_([a-f0-9-]{36})$/;
+const approvalConsentPattern = /^[a-f0-9]{64}$/;
 const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const accessKind = 'mobile_companion_device';
 const enrollmentKind = 'mobile_companion_enrollment';
@@ -238,6 +239,7 @@ export function createMobileCompanion({
   publishThreadIndex, onThreadIndexChanged = () => {},
 }) {
   const config = checkConfig(input, true);
+  const approvalConsentKey = Buffer.from(config.pairingCodeHash, 'hex');
   let closing = false;
   let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
   let indexTimer, lastThreadIndex;
@@ -249,6 +251,16 @@ export function createMobileCompanion({
     const info = store.get('setting', sourceKey) || store.put('setting', { id: sourceKey, sourceId: randomUUID() });
     return { sourceId: info.sourceId, sourceName: config.sourceName };
   };
+  function consentDigest(approval, sourceIdentity, deviceId) {
+    if (approval.state !== 'pending' || approval.originalAppOnly || !approval.choices.length ||
+        !Number.isSafeInteger(approval.version) || approval.version < 1) return undefined;
+    const { sourceId, sourceName } = sourceIdentity;
+    return createHmac('sha256', approvalConsentKey).update(JSON.stringify([
+      'agentroom-mobile-approval-consent-v1', sourceId, sourceName, config.ownerCode, config.accessEpoch, deviceId,
+      approval.id, approval.threadId, approval.version, approval.title, approval.summary, approval.preview ?? null,
+      approval.choices.map(({ key, label }) => [key, label]),
+    ])).digest('hex');
+  }
   const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch &&
     (device.sourceId === undefined ? !config.sourceId : device.sourceId === source().sourceId);
   const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
@@ -466,7 +478,7 @@ export function createMobileCompanion({
     }
   }
 
-  async function snapshot({ current, revalidate }) {
+  async function snapshot({ current, revalidate }, deviceId) {
     await refreshAgents();
     authorize(current);
     const agents = catalog();
@@ -475,8 +487,13 @@ export function createMobileCompanion({
       return agent ? [projectWorkspaceAgentThread(thread, agent)] : [];
     }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
+    const sourceIdentity = source();
     const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId))
-      .map(record => projectDecision(record, allowedThreads.get(record.threadId))) : [];
+      .map(record => {
+        const approval = projectDecision(record, allowedThreads.get(record.threadId));
+        const review = consentDigest(approval, sourceIdentity, deviceId);
+        return { ...approval, ...(review && { consentDigest: review }) };
+      }) : [];
     if (config.allowApprovals && config.allowSharing && sharing) {
       try {
         const { requests } = await sharing.inbox();
@@ -488,7 +505,8 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...source(), explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals,
+    return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true,
+      ...(activity && { liveActivityBinding: true }), ...(config.allowApprovals && { approvalConsentDigests: true }), agents, threads, approvals,
       ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
   }
 
@@ -531,17 +549,32 @@ export function createMobileCompanion({
     return { thread: null };
   }
 
-  async function answerDecision(request, id, access) {
+  async function answerDecision(request, id, access, deviceId) {
     if (!config.allowApprovals) throw forbidden();
-    const input = await body(request, ['choice', 'version', 'clientId']);
+    const input = await body(request, ['choice', 'version', 'clientId', 'consentDigest']);
     if (!Number.isInteger(input.version) || input.version < 1) throw invalid();
-    const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId) };
-    if (cardRequestPattern.test(id)) return cardApprovals(id, command, access);
+    const review = input.consentDigest;
+    if (review !== undefined && (typeof review !== 'string' || !approvalConsentPattern.test(review))) throw invalid();
+    const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId),
+      ...(review && { consentDigest: review }) };
+    if (cardRequestPattern.test(id)) {
+      if (review) throw new APIError(400, 'mobile_approval_consent_unsupported', '访客请求不支持来源精确确认');
+      return cardApprovals(id, command, access);
+    }
     await access.revalidate();
     const thread = store.list('thread').find(row => row.decisions?.some(decision => decision.id === id) && threadAgent(row));
     if (!thread) throw missing();
     if (originalOnly(thread.decisions.find(record => record.id === id))) throw forbidden();
-    decisions.respond(id, command, { type: 'owner' });
+    decisions.respond(id, command, { type: 'owner' }, review ? (currentThread, decision) => {
+      authorize(access.current);
+      if (!threadAgent(currentThread) || originalOnly(decision)) throw forbidden();
+      const approval = projectDecision(decision, currentThread);
+      const expected = consentDigest(approval, source(), deviceId);
+      if (!expected || !timingSafeEqual(Buffer.from(review, 'hex'), Buffer.from(expected, 'hex')) ||
+          !approval.choices.some(choice => choice.key === command.choice)) {
+        throw new APIError(409, 'mobile_approval_consent_changed', '请求详情或选项已变化，请重新核对');
+      }
+    } : undefined);
     afterDecision();
     return mobileThreadDetail(requireThread(thread.id));
   }
@@ -606,7 +639,7 @@ export function createMobileCompanion({
   async function dispatch(request, path, token, deviceId, access) {
     const method = request.method;
     if (path === '/pair' && method === 'POST') return pair(request, token);
-    if (path === '/state' && method === 'GET') return snapshot(access);
+    if (path === '/state' && method === 'GET') return snapshot(access, deviceId);
     if (path === '/device' && method === 'DELETE') {
       store.delete(accessKind, deviceId);
       activity?.wake();
@@ -631,7 +664,7 @@ export function createMobileCompanion({
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
-    if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access);
+    if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access, deviceId);
     if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, access);
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
