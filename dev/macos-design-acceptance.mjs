@@ -118,12 +118,45 @@ try {
   await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-chat-${chat.id}`));
   await page.reload();
   await expect.poll(pinnedOrder).toEqual([first, direct, group].map(chat => `im-chat-${chat.id}`));
-  await page.getByTestId(`im-chat-${direct.id}`).press('Shift+F10');
-  await expect(page.getByTestId('im-conversation-menu')).toBeVisible();
-  const menuBounds = await page.getByTestId('im-conversation-menu').boundingBox();
-  expect(menuBounds.x).toBeGreaterThanOrEqual(8);
-  expect(menuBounds.x + menuBounds.width).toBeLessThanOrEqual(await page.evaluate(() => innerWidth));
-  await page.getByTestId('im-menu-pin').click();
+  const directRow = page.getByTestId(`im-chat-${direct.id}`);
+  const timeline = page.getByTestId('im-timeline');
+  const menu = page.getByTestId('im-conversation-menu');
+  const pinAction = menu.getByTestId('im-menu-pin');
+  const listScroller = page.getByTestId('im-list-scroll');
+  await expect(timeline).toBeVisible();
+  await directRow.press('Shift+F10');
+  await expect(pinAction).toBeFocused();
+  // A thread can finish restoring its scroll position after the list is already interactive.
+  await timeline.dispatchEvent('scroll', { bubbles: false });
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+  await expect(pinAction).toBeFocused();
+  const menuBounds = await menu.evaluate(node => {
+    const { left, right } = node.getBoundingClientRect();
+    return { left, right, viewportWidth: innerWidth };
+  });
+  expect(menuBounds.left).toBeGreaterThanOrEqual(8);
+  expect(menuBounds.right).toBeLessThanOrEqual(menuBounds.viewportWidth);
+  // Force an overflowed menu and verify that keyboard focus can scroll within it.
+  await menu.evaluate(node => { node.style.maxHeight = '44px'; });
+  await page.keyboard.press('End');
+  await expect(menu.getByTestId('im-pin-later')).toBeFocused();
+  await expect.poll(() => menu.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+  await listScroller.evaluate(node => {
+    node.style.paddingBottom = '100vh';
+    node.scrollTop = 40;
+  });
+  await expect(menu).toBeHidden();
+  await listScroller.evaluate(node => {
+    node.style.removeProperty('padding-bottom');
+    node.scrollTop = 0;
+  });
+  await directRow.press('Shift+F10');
+  await expect(pinAction).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(directRow).toBeFocused();
+  await directRow.press('Shift+F10');
+  await pinAction.click();
   await expect(page.getByTestId('im-pinned').getByTestId(`im-chat-${direct.id}`)).toHaveCount(0);
   await expect(page.getByTestId(`im-chat-${direct.id}`)).toBeFocused();
   await page.getByTestId(`im-pin-${direct.id}`).click();
