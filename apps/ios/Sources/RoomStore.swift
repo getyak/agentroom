@@ -32,6 +32,7 @@ final class RoomStore {
     private(set) var incomingInvite: RoomInvitePreview?
     private(set) var incomingSharedCard: RoomSharedPreview?
     private(set) var noticeFocus: RoomPushNotice?
+    private(set) var friendsTimelineGeneration = 0
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
     private(set) var receivedAgentInvitationLoad: UUID?
@@ -103,6 +104,7 @@ final class RoomStore {
     }
 
     private struct Success: Decodable {}
+    private struct FriendsRevision: Decodable { let revision: Int }
     private struct ChallengeReply: Decodable { let challengeId: String }
     private struct FriendMessages: Decodable { let messages: [FriendMessage] }
     private struct SentMessage: Decodable { let message: FriendMessage }
@@ -157,6 +159,7 @@ final class RoomStore {
     @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
+    @ObservationIgnored private var friendLoads: [String: UUID] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
     @ObservationIgnored private var groupRevision = 0
     @ObservationIgnored private var groupLoads: [String: UUID] = [:]
@@ -175,6 +178,9 @@ final class RoomStore {
     @ObservationIgnored private var deferredInviteURL: URL?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var refreshID: UUID?
+    @ObservationIgnored private var friendsRefreshTask: Task<Void, Never>?
+    @ObservationIgnored private var friendsRefreshID: UUID?
+    @ObservationIgnored private var friendsWatchRevision: Int?
     @ObservationIgnored private var receivedAgentRevision: Int?
     @ObservationIgnored private var receivedAgentPageCount = 0
     @ObservationIgnored private var receivedAgentMutation = 0
@@ -344,15 +350,22 @@ final class RoomStore {
     }
 
     func refresh() async {
+        guard let current = account else { return }
+        await refreshFriends(current)
+        guard account?.token == current.token else { return }
+        await refreshCompanions()
+    }
+
+    func refreshCompanions() async {
         if let refreshTask {
             await refreshTask.value
             return
         }
-        guard let account else { return }
+        guard let account, session?.code == account.profile.code else { return }
         let id = UUID()
         refreshID = id
         let task = Task { @MainActor in
-            await self.refreshState(account)
+            await self.refreshSourceState(account)
         }
         refreshTask = task
         await task.value
@@ -362,13 +375,78 @@ final class RoomStore {
         }
     }
 
+    func watchFriends() async {
+        guard let current = account else { return }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let clock = ContinuousClock()
+        var supportsWatch = true
+        await refreshFriends(current)
+        var nextMaintenance = clock.now.advanced(by: .seconds(30))
+        while !Task.isCancelled, account?.token == current.token {
+            guard supportsWatch, let revision = friendsWatchRevision else {
+                do { try await Task.sleep(for: .seconds(9)) } catch { return }
+                await refreshFriends(current)
+                continue
+            }
+            let started = clock.now
+            do {
+                let result = try await service.action(FriendsRevision.self, "watch", token: current.token,
+                                                      numbers: ["revision": revision])
+                guard !Task.isCancelled, account?.token == current.token else { return }
+                let changed = result.revision != revision
+                if changed || clock.now >= nextMaintenance {
+                    await refreshFriends(current)
+                    nextMaintenance = clock.now.advanced(by: .seconds(30))
+                    if changed && friendsWatchRevision == revision {
+                        try await Task.sleep(for: .seconds(9))
+                        continue
+                    }
+                }
+                // Leave headroom for the server's per-session rate limit during bursts.
+                try await clock.sleep(until: started.advanced(by: .seconds(2)))
+            } catch {
+                guard !Task.isCancelled, account?.token == current.token else { return }
+                let failure = error as? RoomServerError
+                let status = failure?.status
+                if status == 401, failure?.code == "friend_login_required" {
+                    clearAccount()
+                    errorMessage = "Your account session expired. Sign in again to continue."
+                    return
+                }
+                if [400, 404, 405, 501].contains(status ?? 0) { supportsWatch = false }
+                if status == 401 { await refreshFriends(current) }
+                do { try await Task.sleep(for: .seconds(9)) } catch { return }
+                if status != 401 { await refreshFriends(current) }
+            }
+        }
+    }
+
+    private func refreshFriends(_ current: AccountCredentials) async {
+        guard !Task.isCancelled, account?.token == current.token else { return }
+        if let friendsRefreshTask {
+            await friendsRefreshTask.value
+            return
+        }
+        let id = UUID()
+        friendsRefreshID = id
+        let task = Task { @MainActor in
+            await self.refreshFriendsData(current)
+        }
+        friendsRefreshTask = task
+        await task.value
+        if friendsRefreshID == id {
+            friendsRefreshTask = nil
+            friendsRefreshID = nil
+        }
+    }
+
     @discardableResult
     private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
         let priorGroupRevision = groupRevision
         do {
             let state = try await service.state(current.token)
-            guard account?.token == current.token else { return nil }
+            guard !Task.isCancelled, account?.token == current.token else { return nil }
             guard state.auth?.signedIn == true, let profile = state.profile, profile.code == current.profile.code else {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
@@ -390,7 +468,7 @@ final class RoomStore {
             rebuild()
             return state
         } catch {
-            guard account?.token == current.token else { return nil }
+            guard !Task.isCancelled, account?.token == current.token else { return nil }
             if (error as? RoomServerError)?.status == 401 {
                 clearAccount()
                 errorMessage = "Your account session expired. Sign in again to continue."
@@ -405,10 +483,18 @@ final class RoomStore {
         }
     }
 
-    private func refreshState(_ current: AccountCredentials) async {
+    private func refreshFriendsData(_ current: AccountCredentials) async {
         let state = await refreshFriendsState(current)
-        guard account?.token == current.token else { return }
+        guard !Task.isCancelled, account?.token == current.token else { return }
         let service = FriendsTransport(http: http, origin: current.origin)
+        if let inbox = try? await service.action(FriendInbox.self, "mobile-inbox", token: current.token),
+           !Task.isCancelled, account?.token == current.token {
+            friendPreviews = Dictionary(inbox.entries.map { ($0.code, $0) }, uniquingKeysWith: { newer, _ in newer })
+            if let state { friendsWatchRevision = state.revision }
+        }
+        guard !Task.isCancelled, account?.token == current.token else { return }
+        friendsTimelineGeneration += 1
+        rebuild()
         if let state {
             await verifySharedCards(current, using: service)
             guard account?.token == current.token, !Task.isCancelled else { return }
@@ -417,11 +503,10 @@ final class RoomStore {
                 await loadReceivedAgents(current, more: false)
             }
         }
-        guard account?.token == current.token else { return }
-        if let inbox = try? await service.action(FriendInbox.self, "mobile-inbox", token: current.token),
-           account?.token == current.token {
-            friendPreviews = Dictionary(inbox.entries.map { ($0.code, $0) }, uniquingKeysWith: { newer, _ in newer })
-        }
+    }
+
+    private func refreshSourceState(_ current: AccountCredentials) async {
+        let service = FriendsTransport(http: http, origin: current.origin)
         if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token),
            account?.token == current.token {
             accountSources = directory.sources
@@ -542,7 +627,7 @@ final class RoomStore {
     }
 
     func loadMessages(chat: RoomChat) async {
-        guard let current = account else { return }
+        guard !Task.isCancelled, let current = account else { return }
         if chat.kind == .group {
             await loadGroupMessages(chat.id, account: current)
             return
@@ -551,28 +636,45 @@ final class RoomStore {
             await loadSharedMessages(chat.id, account: current)
             return
         }
+        if chat.kind == .friend {
+            await loadFriendMessages(chat, account: current)
+            return
+        }
         do {
-            if chat.kind == .friend {
-                let result = try await FriendsTransport(http: self.http, origin: current.origin)
-                    .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
-                guard self.account?.token == current.token else { return }
-                self.messages[chat.id] = result.messages.map { self.friendMessage($0, chat: chat, account: current) }
-                if let last = result.messages.last, self.friendRead[chat.id] != last.id {
-                    self.friendRead[chat.id] = last.id
-                    try? RoomKeychain.save(self.friendRead, key: "friend-read")
-                }
-                self.rebuild()
-            } else if let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId) {
+            if let route = threadRoutes[chat.id], let transport = source(route.sourceId) {
                 let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
-                guard self.account?.token == current.token, let thread = result.thread else { return }
-                _ = self.retain(thread, sourceId: route.sourceId)
+                guard !Task.isCancelled, account?.token == current.token, let thread = result.thread else { return }
+                _ = retain(thread, sourceId: route.sourceId)
             }
         } catch {
-            guard account?.token == current.token else { return }
+            guard !Task.isCancelled, account?.token == current.token else { return }
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
+        }
+    }
+
+    private func loadFriendMessages(_ chat: RoomChat, account current: AccountCredentials) async {
+        let request = UUID()
+        friendLoads[chat.id] = request
+        defer {
+            if friendLoads[chat.id] == request { friendLoads.removeValue(forKey: chat.id) }
+        }
+        do {
+            let result = try await FriendsTransport(http: http, origin: current.origin)
+                .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
+            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            messages[chat.id] = result.messages.map { friendMessage($0, chat: chat, account: current) }
+            if let last = result.messages.last, friendRead[chat.id] != last.id {
+                friendRead[chat.id] = last.id
+                try? RoomKeychain.save(friendRead, key: "friend-read")
+            }
+            rebuild()
+        } catch {
+            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            let status = (error as? RoomServerError)?.status
+            if status == 401 || status == 403 { messages.removeValue(forKey: chat.id) }
         }
     }
 
@@ -591,7 +693,7 @@ final class RoomStore {
             let service = FriendsTransport(http: http, origin: current.origin)
             let detail = try await service.action(FriendGroupDetail.self, "group-view", token: current.token,
                 fields: ["groupId": id, "actorCode": current.profile.code])
-            guard account?.token == current.token, groupLoads[id] == request,
+            guard !Task.isCancelled, account?.token == current.token, groupLoads[id] == request,
                   fromNotification || groupSummaries[id]?.membership == "joined",
                   detail.room.id == id, detail.room.membership == "joined" else { return false }
             if fromNotification && groupSummaries[id]?.membership != "joined" {
@@ -604,7 +706,7 @@ final class RoomStore {
             return true
         } catch {
             let status = (error as? RoomServerError)?.status
-            if account?.token == current.token, groupLoads[id] == request {
+            if !Task.isCancelled, account?.token == current.token, groupLoads[id] == request {
                 if [401, 403].contains(status ?? 0) {
                     discardGroup(id)
                     rebuild()
@@ -662,6 +764,7 @@ final class RoomStore {
                     .action(SentMessage.self, "send", token: current.token,
                             fields: ["code": chat.id, "text": trimmed, "clientId": receipt])
                 guard self.account?.token == current.token else { return false }
+                self.friendLoads.removeValue(forKey: chat.id)
                 let message = self.friendMessage(result.message, chat: chat, account: current)
                 if self.messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
                     self.messages[chat.id, default: []].append(message)
@@ -1210,12 +1313,17 @@ final class RoomStore {
         refreshTask?.cancel()
         refreshTask = nil
         refreshID = nil
+        friendsRefreshTask?.cancel()
+        friendsRefreshTask = nil
+        friendsRefreshID = nil
+        friendsWatchRevision = nil
         deferredInviteURL = nil
         contactState = nil
         contactPreferences = nil
         contactPreferencesRevision = 0
         friendPreviews = [:]
         friendRead = [:]
+        friendLoads = [:]
         groupSummaries = [:]
         groupDetails = [:]
         groupLoads = [:]

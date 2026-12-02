@@ -127,9 +127,9 @@ function registrationKey(browser: boolean) {
 
 type FriendChatDraft = { text: string; canSend: () => boolean };
 
-function FriendChat({ profile, friend, social, revision, refreshCount, messageReactions, onBack, handoff }: {
+function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, onBack, handoff }: {
   profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
-  messageReactions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  accountRefreshes?: boolean; messageReactions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
 }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState(handoff?.text ?? "");
@@ -157,9 +157,9 @@ function FriendChat({ profile, friend, social, revision, refreshCount, messageRe
 
   useEffect(() => {
     void refresh();
-    const timer = revision === undefined ? window.setInterval(() => void refresh(), 4000) : undefined;
+    const timer = revision === undefined && !accountRefreshes ? window.setInterval(() => void refresh(), 4000) : undefined;
     return () => { window.clearInterval(timer); generation.current++; };
-  }, [refresh, revision, refreshCount]);
+  }, [accountRefreshes, refresh, revision, refreshCount]);
 
   useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [messages.at(-1)?.id]);
 
@@ -255,7 +255,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
   matrix?: { mxid?: string; directory: ReactNode; preferManagedLookup?: boolean; request?: (mxid: string) => Promise<unknown> };
 }) {
-  const { state, error: accountError, setState, refresh, getSnapshot } = useFriendsAccount();
+  const { state, error: accountError, setState, refresh, getSnapshot, refreshCount: accountRefreshCount } = useFriendsAccount();
+  const watchInWorkspace = Boolean(webWorkspace);
   const profileCode = state?.profile?.code;
   const activeAccountKey = accountKey(state);
   const supportsEmailDiscovery = state?.auth?.signedIn === true && typeof state.emailDiscovery === "boolean";
@@ -265,7 +266,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [account, setAccount] = useState({ key: activeAccountKey, lastKey: activeAccountKey });
   const onProfileHome = Boolean(profileHome);
   const offline = Boolean(accountError);
-  const [refreshCount, setRefreshCount] = useState(0);
+  const [localRefreshCount, setRefreshCount] = useState(0);
+  const refreshCount = watchInWorkspace ? accountRefreshCount : localRefreshCount;
   const [name, setName] = useState(ownerName);
   const [query, setQuery] = useState("");
   const [candidate, setCandidate] = useState<Candidate | null>(null);
@@ -338,7 +340,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   }, [accountOnly, focusAddFriend, onProfileHome, refresh]);
 
   useEffect(() => {
-    if ((accountOnly && !shareProfile) || showShareEntry || !profileCode) return;
+    if (watchInWorkspace || (accountOnly && !shareProfile) || showShareEntry || !profileCode) return;
     if (!supportsWatch) {
       const timer = window.setInterval(() => void refresh(), 5000);
       return () => window.clearInterval(timer);
@@ -381,7 +383,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     };
     void watch();
     return () => { disposed = true; window.clearTimeout(timer); releaseDelay?.(); };
-  }, [accountOnly, activeAccountKey, browser, lockAccount, onProfileHome, profileCode, refresh, shareProfile, showShareEntry, supportsWatch]);
+  }, [accountOnly, activeAccountKey, browser, lockAccount, onProfileHome, profileCode, refresh, shareProfile, showShareEntry, supportsWatch, watchInWorkspace]);
 
   useEffect(() => {
     if (!inviteToken) return;
@@ -758,7 +760,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         receivedInvitations={receivedInvitations(profileFriend)}
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
-        revision={state.revision} refreshCount={refreshCount} messageReactions={state.messageReactions} onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
+        revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
+        messageReactions={state.messageReactions} onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
       {!matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
