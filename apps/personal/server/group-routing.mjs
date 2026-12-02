@@ -73,8 +73,10 @@ function assignment(input, agents) {
 export function explicitGroupPlan(text, agents) {
   const parts = text.split(stepSeparator);
   if (parts.length < 3 || (!firstAssignment.test(parts[0]) && !parts[0].startsWith('@'))) return null;
-  // A final handoff makes leading comma-separated mentions an ordered plan.
-  if (finalStage.test(parts.at(-2))) parts.splice(0, 1, ...parts[0].split(shorthandStepSeparator));
+  // A named final handoff makes leading comma-separated mentions an ordered plan.
+  if (finalStage.test(parts.at(-2)) && nameAtStart(parts.at(-1).trim(), agents)) {
+    parts.splice(0, 1, ...parts[0].split(shorthandStepSeparator));
+  }
   const first = assignment(parts[0].replace(firstAssignment, ''), agents);
   const following = [];
   for (let i = 1; i < parts.length; i += 2) following.push({ direction: parts[i], input: parts[i + 1].trim() });
@@ -93,7 +95,8 @@ export function explicitGroupPlan(text, agents) {
     else return { error: invalidPlan };
   }
   const participants = stages.flatMap(stage => stage.contactIds);
-  if (new Set(participants).size < 2) return null;
+  // Keep the existing single-reply behavior only if the fallback still targets this Agent.
+  if (new Set(participants).size === 1 && directGroupRecipient(text, mentionedHandles(text), agents)?.id === participants[0]) return null;
   if (participants.length > 6 || stages.length > 4) return { error: '一次群聊派工最多安排 4 个阶段、6 个任务。' };
   return { stages, total: participants.length };
 }

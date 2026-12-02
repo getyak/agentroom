@@ -76,6 +76,10 @@ test('a single named partner can receive multiple instructions in the same messa
   const pronoun = await send(f, chat, '@reviewer 检查履历，最后由你给出结论');
   assert.equal(pronoun.status, 200);
   assert.deepEqual(pronoun.body.runs.map(run => run.contactId), [reviewer.id, reviewer.id]);
+  const repeated = await send(f, chat, '@reviewer 查看报告，再由 @reviewer 汇总');
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(repeated.body.runs.map(run => run.contactId), [reviewer.id, reviewer.id, reviewer.id]);
+  assert.equal(repeated.body.runs.at(-1).groupTask, undefined);
 });
 
 test('a misspelled username does not accept or truncate a named group plan', async t => {
@@ -187,6 +191,33 @@ test('ambiguous display-name assignments require a unique mention before startin
   assert.equal(accepted.body.error.code, 'invalid_group_task');
   assert.deepEqual(f.app.store.require('thread', chat.id).runs, []);
   assert.deepEqual(f.contexts, []);
+});
+
+test('repeated display-name assignments stay with the one resolved Agent', async t => {
+  const f = await fixture(t, context => ({ action: 'reply', text: context.groupTask?.instruction || 'outside the plan' }));
+  const researcher = await contact(f, 'research', '资料 Agent');
+  const observer = await contact(f, 'observer');
+  const chat = await group(f, [researcher.id, observer.id]);
+  const accepted = await send(f, chat, '@资料 Agent 搜集方案，@资料 Agent 检查资料，最后由资料 Agent 汇总');
+  assert.equal(accepted.status, 200);
+  const [first, second, third] = accepted.body.runs;
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [researcher.id, researcher.id, researcher.id]);
+  assert.deepEqual(second.groupTask.prerequisiteRunIds, [first.id]);
+  assert.deepEqual(third.groupTask.prerequisiteRunIds, [first.id, second.id]);
+  await f.wait(chat.id, thread => thread.runs.every(run => run.status === 'completed'));
+  assert.deepEqual(f.contexts.map(context => context.groupTask.instruction), ['搜集方案', '检查资料', '汇总']);
+});
+
+test('comma-separated mentions and an unnamed final request keep ordinary group routing', async t => {
+  const f = await fixture(t);
+  const reviewer = await contact(f, 'reviewer');
+  const writer = await contact(f, 'writer');
+  const observer = await contact(f, 'observer');
+  const chat = await group(f, [reviewer.id, writer.id, observer.id]);
+  const accepted = await send(f, chat, '@reviewer 阅读报告，@writer 整理意见，最后给我建议');
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [reviewer.id, writer.id, observer.id]);
+  assert.ok(accepted.body.runs.every(run => !run.groupTask));
 });
 
 test('parallel assignments are independent and an unnamed final summary goes to the first assignee', async t => {
