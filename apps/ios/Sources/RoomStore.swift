@@ -64,6 +64,28 @@ final class RoomStore {
         return RoomMatrixOwner(origin: account.origin, code: account.profile.code)
     }
 
+    var canConnectManagedMatrix: Bool {
+        matrixOwner != nil && contactState?.auth?.signedIn == true && contactState?.managedMatrix == true
+    }
+
+    func connectManagedMatrix(_ matrix: RoomMatrixTransport, owner: RoomMatrixOwner) async {
+        guard canConnectManagedMatrix, matrixOwner == owner, let current = account else { return }
+        let sessionID = accountSessionID
+        func isCurrent() -> Bool {
+            accountSessionID == sessionID && account?.token == current.token && matrixOwner == owner
+        }
+        func verify() async throws -> Bool {
+            guard isCurrent() else { return false }
+            let state = try await FriendsTransport(http: http, origin: current.origin).state(current.token)
+            return isCurrent() && state.auth?.signedIn == true && state.profile?.code == owner.code && state.managedMatrix == true
+        }
+        await matrix.connectManaged(owner: owner, isCurrent: isCurrent, verifyAuthority: verify) { deviceID in
+            guard isCurrent() else { throw CancellationError() }
+            return try await http.call(RoomManagedMatrixGrant.self, origin: current.origin, path: "api/friends/matrix-session",
+                                       token: current.token, body: ["deviceId": deviceID], maximumResponseBytes: 16_384)
+        }
+    }
+
     private struct Challenge {
         let id: String
         let proof: String

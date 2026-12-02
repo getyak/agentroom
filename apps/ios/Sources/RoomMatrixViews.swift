@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct RoomMatrixAccountView: View {
+    let store: RoomStore
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
 
@@ -44,6 +45,19 @@ struct RoomMatrixAccountView: View {
                         .disabled(matrix.isBusy)
                 }
             } else {
+                if store.canConnectManagedMatrix, store.matrixOwner == owner, !matrix.hasSavedAccount {
+                    Section {
+                        Button("Connect AgentRoom Matrix", systemImage: "lock") {
+                            Task { await store.connectManagedMatrix(matrix, owner: owner) }
+                        }
+                        .disabled(matrix.isBusy)
+                        .accessibilityIdentifier("room-matrix-connect-managed")
+                    } header: {
+                        Text("AgentRoom account")
+                    } footer: {
+                        Text("Add this iPhone as its own device on the Matrix account provided by your Friends service.")
+                    }
+                }
                 Section {
                     TextField("HTTPS homeserver address", text: $homeserver)
                         .textContentType(.URL)

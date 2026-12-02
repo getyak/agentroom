@@ -172,12 +172,7 @@ final class RoomMatrixTransport {
                                                                        deviceId: issued.deviceId),
                                            device: device, accessToken: issued.accessToken,
                                            refreshToken: nil)
-            let matrix = try await Self.makeClient(home: home, device: device)
-            try await matrix.restoreSession(session: saved.sdkSession)
-            try Task.checkCancellation()
-            guard epoch == currentEpoch else { throw CancellationError() }
-            try saved.insert()
-            activate(matrix, saved: saved, epoch: currentEpoch)
+            try await install(saved, epoch: currentEpoch)
             return true
         } catch {
             report("Couldn’t connect that Matrix account. Check the homeserver, Matrix ID and password.",
@@ -192,6 +187,78 @@ final class RoomMatrixTransport {
             try? createdDevice?.removeFiles()
             return false
         }
+    }
+
+    @discardableResult
+    func connectManaged(
+        owner: RoomMatrixOwner, isCurrent: @MainActor () -> Bool,
+        verifyAuthority: @MainActor () async throws -> Bool,
+        issue: @MainActor (String) async throws -> RoomManagedMatrixGrant
+    ) async -> Bool {
+        guard self.owner == owner, account == nil, !isBusy, !Task.isCancelled, isCurrent() else { return false }
+        let currentEpoch = epoch
+        isBusy = true
+        errorMessage = nil
+        defer { finish(currentEpoch) }
+
+        var createdDevice: MatrixLocalDevice?
+        var issued: (grant: RoomManagedMatrixGrant, home: URL, token: String)?
+        do {
+            guard try MatrixSavedSession.read(owner: owner) == nil else {
+                hasSavedAccount = true
+                errorMessage = "Restore or sign out of this iPhone’s existing Matrix session first."
+                return false
+            }
+            guard try await verifyAuthority(), isCurrent(), epoch == currentEpoch else { throw CancellationError() }
+            try Task.checkCancellation()
+            let device = try MatrixLocalDevice()
+            createdDevice = device
+            let grant = try await issue(device.localDeviceId)
+            guard grant.hasManagedIdentity, let home = RoomHTTP.origin(grant.homeserver), home.absoluteString == grant.homeserver,
+                  let token = grant.token(for: device.localDeviceId) else { throw MatrixLocalError.invalidSession }
+            issued = (grant, home, token)
+            try Task.checkCancellation()
+            guard isCurrent(), epoch == currentEpoch else { throw CancellationError() }
+            guard try await verifyManagedDevice(grant, home: home, token: token),
+                  isCurrent(), epoch == currentEpoch else { throw MatrixLocalError.invalidSession }
+            let saved = MatrixSavedSession(owner: owner, account: .init(homeserver: home, userId: grant.userId, deviceId: device.localDeviceId),
+                                           device: device, accessToken: token, refreshToken: nil)
+            try await install(saved, epoch: currentEpoch, isCurrent: isCurrent, authorize: verifyAuthority)
+            return true
+        } catch {
+            if isCurrent() { report("Couldn’t connect AgentRoom Matrix. Refresh your Friends account and try again.", epoch: currentEpoch) }
+            if let issued {
+                await Task {
+                    guard (try? await verifyManagedDevice(issued.grant, home: issued.home, token: issued.token)) == true else { return }
+                    _ = try? await http.call(LogoutReply.self, origin: issued.home, path: "_matrix/client/v3/logout",
+                                             token: issued.token, body: [:])
+                }.value
+            }
+            try? createdDevice?.removeFiles()
+            return false
+        }
+    }
+
+    private func verifyManagedDevice(_ grant: RoomManagedMatrixGrant, home: URL, token: String) async throws -> Bool {
+        let identity = try await http.call(RoomMatrixPreviewIdentity.self, origin: home, path: "_matrix/client/v3/account/whoami",
+                                           token: token, maximumResponseBytes: 4_096)
+        return grant.matchesIdentity(userId: identity.userID, deviceId: identity.deviceID)
+    }
+
+    private func install(
+        _ saved: MatrixSavedSession, epoch currentEpoch: UUID,
+        isCurrent: @MainActor () -> Bool = { true },
+        authorize: @MainActor () async throws -> Bool = { true }
+    ) async throws {
+        let matrix = try await Self.makeClient(home: saved.account.homeserver, device: saved.device)
+        try Task.checkCancellation()
+        guard epoch == currentEpoch, isCurrent() else { throw CancellationError() }
+        try await matrix.restoreSession(session: saved.sdkSession)
+        guard try await authorize() else { throw CancellationError() }
+        try Task.checkCancellation()
+        guard epoch == currentEpoch, isCurrent() else { throw CancellationError() }
+        try saved.insert()
+        activate(matrix, saved: saved, epoch: currentEpoch)
     }
 
     @discardableResult

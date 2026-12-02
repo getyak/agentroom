@@ -289,7 +289,7 @@ struct RoomAccountView: View {
                 if let owner = store.matrixOwner {
                     Section {
                         NavigationLink {
-                            RoomMatrixAccountView(matrix: matrix, owner: owner)
+                            RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
                         } label: {
                             Label("Matrix", systemImage: "lock")
                         }
