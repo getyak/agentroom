@@ -93,6 +93,109 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendImage: RoomFriendImageDescriptor? = nil
 }
 
+struct RoomFriendsMessageHistory {
+    private(set) var latest: [RoomMessage] = []
+    private(set) var older: [RoomMessage] = []
+    private(set) var cursor: String?
+    private(set) var generation: Int?
+    private var loadedOlder = false
+    private var paginationGeneration = UUID()
+
+    var messages: [RoomMessage] { older + latest }
+
+    func context(chatID: String, sessionID: UUID, scope: RoomFriendsHistoryContext.Scope) -> RoomFriendsHistoryContext? {
+        guard let cursor else { return nil }
+        return .init(chatID: chatID, sessionID: sessionID, generation: paginationGeneration, cursor: cursor, scope: scope)
+    }
+
+    mutating func replaceLatest(_ page: [RoomMessage], cursor next: String?, generation: Int) {
+        let verifiedCursor = next == page.first?.id ? next : nil
+        let previousCursor = cursor
+        let overlap = page.first.flatMap { first in latest.firstIndex { $0.id == first.id } }.flatMap { index in
+            latest[index...].map(\.id) == page.prefix(latest.count - index).map(\.id) ? index : nil
+        }
+        // Contiguous ID overlap bridges rows displaced from the latest window by new arrivals.
+        // A new group join cannot overlap the old window because both message and source IDs obey the join cutoff.
+        if loadedOlder, verifiedCursor != nil, let overlap {
+            older.append(contentsOf: latest[..<overlap])
+        } else {
+            older = []
+            loadedOlder = false
+            cursor = verifiedCursor
+        }
+        if overlap == nil || cursor != previousCursor { paginationGeneration = UUID() }
+        latest = page
+        self.generation = generation
+    }
+
+    mutating func prepend(_ page: [RoomMessage], before requested: String, cursor next: String?) -> Bool {
+        guard cursor == requested, (older.first ?? latest.first)?.id == requested else { return false }
+        let ids = Set(page.map(\.id))
+        guard ids.count == page.count, !(older + latest).contains(where: { ids.contains($0.id) }),
+              next == nil || next == page.first?.id else { return false }
+        older.insert(contentsOf: page, at: 0)
+        loadedOlder = true
+        cursor = next
+        paginationGeneration = UUID()
+        return true
+    }
+}
+
+struct RoomFriendsHistoryContext: Equatable, Sendable {
+    enum Scope: Equatable, Sendable {
+        case accepted(version: Int)
+        case mutualContact
+        case group(UUID)
+    }
+
+    let chatID: String
+    let sessionID: UUID
+    let generation: UUID
+    let cursor: String
+    let scope: Scope
+
+    var groupScope: UUID? {
+        if case .group(let scope) = scope { return scope }
+        return nil
+    }
+}
+
+struct RoomFriendsGroupAccess {
+    static let directoryLimit = 128
+    private(set) var revision = 0
+    private var scopes: [String: UUID] = [:]
+
+    func scope(for id: String) -> UUID? { scopes[id] }
+
+    func permits(_ id: String, scope: UUID?) -> Bool {
+        guard let scope else { return false }
+        return scopes[id] == scope
+    }
+
+    mutating func verifyJoined(_ id: String) {
+        revision += 1
+        if scopes[id] == nil { scopes[id] = UUID() }
+    }
+
+    mutating func revoke(_ id: String) {
+        revision += 1
+        scopes.removeValue(forKey: id)
+    }
+
+    mutating func applyDirectory(_ listed: [FriendGroupSummary], retaining verified: FriendGroupSummary?,
+                                 startedAt snapshotRevision: Int) -> [String: FriendGroupSummary]? {
+        guard snapshotRevision == revision else { return nil }
+        var rooms = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        if listed.count == Self.directoryLimit, let verified, rooms[verified.id] == nil, scopes[verified.id] != nil {
+            rooms[verified.id] = verified
+        }
+        let joined = rooms.values.filter { $0.membership == "joined" }
+        if Set(scopes.keys) != Set(joined.map(\.id)) { revision += 1 }
+        scopes = Dictionary(uniqueKeysWithValues: joined.map { ($0.id, scopes[$0.id] ?? UUID()) })
+        return rooms
+    }
+}
+
 struct RoomInvitePreview: Hashable, Sendable {
     let name: String
     let detail: String
@@ -357,6 +460,12 @@ struct FriendGroupDetail: Decodable, Sendable {
     let people: [RoomAccount]
     let agents: [Agent]
     let messages: [FriendGroupMessage]
+    let historyCursor: String?
+}
+
+struct FriendMessageHistoryPage<Message: Decodable & Sendable>: Decodable, Sendable {
+    let messages: [Message]
+    let historyCursor: String?
 }
 
 struct FriendGroupMessage: Decodable, Sendable {
