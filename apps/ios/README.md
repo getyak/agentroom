@@ -13,6 +13,8 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 
 For a paired Agent with sharing enabled, open its profile and choose Share Agent. Use an accepted friend, an email the invitee can verify, or a public link. Sharing shows who can start a chat before and after creation. Anyone holding the link can preview the card. Update the source Mac to enable email sharing when pairing with an older version. Existing active links and revocation are available in Manage Shares.
 
+Targeted Agent invitations also appear in the signed-in inbox and under the verified sender in Contacts. Accept or decline there. Opening an accepted Agent uses the same conversation as the existing share link.
+
 On iPhone, Apple and Google open the system authentication session. Using the same verified email on Mac or iPhone opens the same Friends profile and relationships. Email codes remain available on servers that send them. See the [Friends OAuth setup](../../docs/personal/friends.md#启用-apple-和-google-登录).
 
 Private workspaces are intended for an authorized Tailnet or equivalent private HTTPS network. Debug builds can use loopback HTTP for isolated simulator tests. AgentRoom credentials and the mobile device token are saved in Keychain. The source receives an origin-specific short-lived proof alongside its own paired-device token.

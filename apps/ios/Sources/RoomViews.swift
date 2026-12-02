@@ -8,6 +8,7 @@ struct RoomRootView: View {
     @State private var sheet: RoomSheet?
     @State private var chatPath: [String] = []
     @State private var approvalPath: [RoomApproval] = []
+    @State private var friendPath: [String] = []
     @State private var openedChats: [String: RoomChat] = [:]
     @State private var drafts: [String: String] = [:]
     @State private var matrix = RoomMatrixTransport()
@@ -32,6 +33,7 @@ struct RoomRootView: View {
             sheet = nil
             chatPath.removeAll()
             approvalPath.removeAll()
+            friendPath.removeAll()
             openedChats.removeAll()
             drafts.removeAll()
             tab = .chats
@@ -92,7 +94,10 @@ struct RoomRootView: View {
             }
             Tab("Inbox", systemImage: "tray", value: RoomTab.inbox) {
                 NavigationStack(path: $approvalPath) {
-                    RoomApprovalList(store: store)
+                    RoomApprovalList(store: store) {
+                        friendPath.removeAll()
+                        tab = .friends
+                    }
                         .toolbar {
                             RoomHeaderActions(account: { sheet = .account })
                         }
@@ -101,12 +106,15 @@ struct RoomRootView: View {
                         }
                 }
             }
-            .badge(store.approvals.filter(\.isRoomPending).count)
+            .badge(store.approvals.filter(\.isRoomPending).count + store.pendingReceivedAgentCount)
             Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
-                NavigationStack {
+                NavigationStack(path: $friendPath) {
                     RoomFriendsList(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
                         .toolbar {
                             RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
+                        }
+                        .navigationDestination(for: String.self) { ownerCode in
+                            RoomContactAgentsView(store: store, ownerCode: ownerCode, openChat: showChat)
                         }
                 }
             }
@@ -430,12 +438,15 @@ private struct RoomAgentList: View {
 
 private struct RoomApprovalList: View {
     let store: RoomStore
+    let showAgentInvitations: () -> Void
 
     var body: some View {
         List {
             let pending = store.approvals.filter(\.isRoomPending)
             let resolved = store.approvals.filter { !$0.isRoomPending }
-            if pending.isEmpty {
+            let receivedCount = store.pendingReceivedAgentCount
+            let hasInvitations = receivedCount > 0 || store.receivedAgentInvitationCursor != nil || store.receivedAgentInvitationError != nil
+            if pending.isEmpty && !hasInvitations {
                 if store.busy && resolved.isEmpty {
                     RoomLoadingView(title: "Loading requests")
                         .listRowBackground(Color.clear)
@@ -450,6 +461,20 @@ private struct RoomApprovalList: View {
                 }
             } else {
                 Section("Needs your attention") {
+                    if hasInvitations {
+                        Button(action: showAgentInvitations) {
+                            HStack {
+                                Label("Agent invitations", systemImage: "sparkles")
+                                Spacer()
+                                if receivedCount > 0 {
+                                    Text(receivedCount.formatted())
+                                        .foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                        .listRowBackground(Color.clear)
+                        .accessibilityIdentifier("room-received-agent-inbox")
+                    }
                     approvalRows(pending)
                 }
             }
@@ -489,12 +514,31 @@ private struct RoomFriendsList: View {
 
     @State private var search = ""
 
-    private var results: [RoomFriend] {
-        guard !search.isEmpty else { return store.friends }
-        return store.friends.filter { $0.name.localizedStandardContains(search) || $0.summary.localizedStandardContains(search) }
+    private struct Contact: Identifiable {
+        let id: String
+        let name: String
+        let friend: RoomFriend?
+        let invitations: [RoomReceivedAgentInvitation]
+    }
+
+    private var results: [Contact] {
+        let friends = Dictionary(uniqueKeysWithValues: store.friends.map { ($0.id, $0) })
+        let invitations = Dictionary(grouping: store.receivedAgentInvitations, by: \.owner.code)
+        return Set(friends.keys).union(invitations.keys).compactMap { id in
+            let friend = friends[id]
+            let shares = invitations[id] ?? []
+            guard let name = friend?.name ?? shares.first?.owner.name else { return nil }
+            guard search.isEmpty || name.localizedStandardContains(search) || id.localizedStandardContains(search) ||
+                    shares.contains(where: { $0.agent.name.localizedStandardContains(search) }) else { return nil }
+            return Contact(id: id, name: name, friend: friend, invitations: shares)
+        }.sorted { lhs, rhs in
+            let order = lhs.name.localizedCompare(rhs.name)
+            return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
+        }
     }
 
     var body: some View {
+        let contacts = results
         List {
             Section {
                 Button(action: addFriend) {
@@ -507,11 +551,11 @@ private struct RoomFriendsList: View {
                 .accessibilityIdentifier("room-my-qr")
             }
             .listRowBackground(RoomTheme.surface)
-            if results.isEmpty {
+            if contacts.isEmpty {
                 if !search.isEmpty {
                     ContentUnavailableView.search(text: search)
                         .listRowBackground(Color.clear)
-                } else if store.busy {
+                } else if store.busy || store.receivedAgentInvitationLoad != nil {
                     RoomLoadingView(title: "Loading friends")
                         .listRowBackground(Color.clear)
                 } else {
@@ -520,27 +564,56 @@ private struct RoomFriendsList: View {
                         .listRowSeparator(.hidden)
                 }
             } else {
-                Section("Friends") {
-                    ForEach(results, id: \.id) { friend in
-                        Button {
-                            Task {
-                                if let chat = await store.openFriend(friend) { openChat(chat) }
-                            }
-                        } label: {
-                            RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
-                        }
-                        .buttonStyle(.plain)
-                        .listRowBackground(Color.clear)
-                        .accessibilityIdentifier("room-friend-\(friend.id)")
+                Section("Contacts") {
+                    ForEach(contacts) { contact in
+                        contactRow(contact)
+                            .listRowBackground(Color.clear)
                     }
                 }
             }
+            RoomReceivedAgentListControls(store: store)
         }
         .roomList()
         .navigationTitle("Friends")
-        .searchable(text: $search, prompt: "Search friends")
-        .refreshable { await store.refresh() }
+        .searchable(text: $search, prompt: "Search contacts or Agents")
+        .refreshable {
+            await store.refreshReceivedAgents()
+            await store.refresh()
+        }
         .accessibilityIdentifier("room-friend-list")
+    }
+
+    @ViewBuilder
+    private func contactRow(_ contact: Contact) -> some View {
+        if let friend = contact.friend {
+            HStack(spacing: 8) {
+                Button {
+                    Task {
+                        if let chat = await store.openFriend(friend) { openChat(chat) }
+                    }
+                } label: {
+                    RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("room-friend-\(friend.id)")
+                if !contact.invitations.isEmpty {
+                    NavigationLink(value: contact.id) {
+                        Image(systemName: "sparkles")
+                            .foregroundStyle(RoomTheme.accent)
+                            .frame(width: 44, height: 44)
+                            .background(RoomTheme.avatarSurface, in: .circle)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Shared Agents from \(contact.name)")
+                    .accessibilityIdentifier("room-agent-owner-\(contact.id)")
+                }
+            }
+        } else {
+            NavigationLink(value: contact.id) {
+                RoomIdentityRow(name: contact.name, detail: contact.id, kind: .person, status: String(localized: "Shared Agents"))
+            }
+            .accessibilityIdentifier("room-agent-owner-\(contact.id)")
+        }
     }
 }
 

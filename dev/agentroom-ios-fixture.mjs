@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as forwardHTTP } from 'node:http';
 import { createServer as reservePort } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -19,7 +19,7 @@ const directory = join(artifact, 'fixture-' + run);
 await mkdir(directory, { mode: 0o700 });
 
 const token = () => randomBytes(32).toString('base64url');
-const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test' };
+const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test', owner: 'owner@example.test', alternate: 'alternate@example.test' };
 const codes = new Map();
 let timeOffset = 0;
 let workspace, friends, control, matrix;
@@ -50,10 +50,46 @@ async function freePort() {
   return port;
 }
 
+const gatewayPort = await freePort();
 friends = await openFriendsService({
-  dataDir: join(directory, 'friends'), clock: now,
+  dataDir: join(directory, 'friends'), clock: now, origin: 'http://127.0.0.1:' + gatewayPort,
   sendCode: async (email, code) => { codes.set(email, code); },
 });
+let sharedValidationGate;
+function releaseSharedValidation() {
+  const gate = sharedValidationGate;
+  sharedValidationGate = undefined;
+  if (!gate) return;
+  clearTimeout(gate.timeout);
+  gate.arrived.resolve(false);
+  gate.release.resolve();
+}
+const gateway = createServer(async (request, response) => {
+  try {
+    const body = Buffer.concat(await Array.fromAsync(request));
+    const gate = sharedValidationGate;
+    if (gate && request.method === 'POST' && request.url === '/api/friends') {
+      const input = JSON.parse(body);
+      if (input.action === 'card-received' && Array.isArray(input.verifyConversationIds)) {
+        gate.arrived.resolve(true);
+        await gate.release.promise;
+      }
+    }
+    if (response.destroyed) return;
+    const upstream = forwardHTTP({ hostname: '127.0.0.1', port: friends.port, path: request.url,
+      method: request.method, headers: request.headers }, reply => {
+      response.writeHead(reply.statusCode, reply.headers);
+      reply.on('error', error => response.destroy(error));
+      reply.pipe(response);
+    });
+    response.once('close', () => upstream.destroy());
+    upstream.on('error', error => response.destroy(error));
+    upstream.end(body);
+  } catch (error) {
+    response.destroy(error);
+  }
+});
+await new Promise((resolve, reject) => { gateway.once('error', reject); gateway.listen(gatewayPort, '127.0.0.1', resolve); });
 const friend = (input, auth) => call(friends.origin, '/api/friends', input, auth);
 async function enroll(email, name) {
   const auth = { bearer: token() };
@@ -62,9 +98,11 @@ async function enroll(email, name) {
 }
 const phone = await enroll(emails.phone, 'Mobile Tester');
 const peer = await enroll(emails.peer, 'Desktop Tester');
+const cardOwner = await enroll(emails.owner, 'Agent Owner');
 const peerAuth = { bearer: peer.sessionToken };
 const groupAgentId = randomUUID();
 let acceptedGroupId;
+let receivedCards;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
 
@@ -108,12 +146,65 @@ control = createServer(async (request, response) => {
   try {
     if (command === 'contract') {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
-        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id,
+        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
       const code = codes.get(emails.phone);
       return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'publish-received') {
+      if (!receivedCards) {
+        const share = async (name, recipient) => (await friend({ action: 'card-create', clientId: randomUUID(),
+          localAgentId: randomUUID(), name, description: 'Shared by the fixture owner.', audience: 'email', recipient },
+        { bearer: cardOwner.sessionToken })).card;
+        receivedCards = {
+          accepted: await share('Research Agent', emails.phone),
+          declined: await share('Planner Agent', emails.phone),
+          revocable: await share('Audit Agent', emails.phone),
+          alternate: await share('Alternate Agent', emails.alternate),
+        };
+      }
+      return responseJSON(response, { ownerCode: cardOwner.profile.code, accepted: receivedCards.accepted.id,
+        declined: receivedCards.declined.id, revocable: receivedCards.revocable.id, alternate: receivedCards.alternate.id });
+    }
+    if (command === 'check-received' && receivedCards) {
+      const auth = { bearer: phone.sessionToken };
+      const { invitations } = await friend({ action: 'card-received', actorCode: phone.profile.code }, auth);
+      const accepted = invitations.find(item => item.id === receivedCards.accepted.id);
+      const declined = invitations.find(item => item.id === receivedCards.declined.id);
+      if (accepted?.status !== 'accepted' || declined?.status !== 'declined') return responseJSON(response, {}, 409);
+      const { conversation, messages } = await friend({ action: 'card-view', token: receivedCards.accepted.token,
+        conversationId: accepted.conversationId }, auth);
+      const revocable = invitations.find(item => item.id === receivedCards.revocable.id);
+      return responseJSON(response, { conversationId: conversation.id, revocableConversationId: revocable?.conversationId,
+        hasMessage: messages.some(message => message.text === 'Continue this shared conversation.') });
+    }
+    if (command === 'reply-while-verifying' && receivedCards && !sharedValidationGate) {
+      const auth = { bearer: cardOwner.sessionToken };
+      const { jobs } = await friend({ action: 'card-work' }, auth);
+      const job = jobs.find(item => item.cardId === receivedCards.accepted.id);
+      if (!job) return responseJSON(response, {}, 409);
+      const claim = { jobId: job.id, claim: token() };
+      await friend({ action: 'card-claim', ...claim }, auth);
+      const arrived = Promise.withResolvers();
+      sharedValidationGate = { arrived, release: Promise.withResolvers(), timeout: setTimeout(releaseSharedValidation, 20_000) };
+      try {
+        await friend({ action: 'card-finish', ...claim, text: 'Reply from the shared Agent.' }, auth);
+        return responseJSON(response, { ok: await arrived.promise });
+      } catch (error) {
+        releaseSharedValidation();
+        throw error;
+      }
+    }
+    if (command === 'release-shared-validation') {
+      releaseSharedValidation();
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'revoke-received' && receivedCards) {
+      const { revoked } = await friend({ action: 'card-revoke', cardId: receivedCards.revocable.id }, { bearer: cardOwner.sessionToken });
+      return responseJSON(response, { ok: revoked });
     }
     if (command === 'check-login') {
       const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });
@@ -195,12 +286,15 @@ let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
+  releaseSharedValidation();
   try {
     await new Promise(resolve => control.close(resolve));
     await workspace.close();
   } finally {
-    try { await friends.close(); }
-    finally { await matrix?.close(); }
+    try {
+      await new Promise(resolve => gateway.close(resolve));
+      await friends.close();
+    } finally { await matrix?.close(); }
   }
 }
 for (const signal of ['SIGINT', 'SIGTERM']) {

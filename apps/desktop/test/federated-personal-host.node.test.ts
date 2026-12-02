@@ -83,6 +83,20 @@ it("resolves managed Matrix credentials only for the active utility owner and ex
   await expect(response).resolves.toEqual(result);
 });
 
+it("opens a received Agent chat only with the handoff from its exact utility request", async () => {
+  const { host, child } = await fixture();
+  const input = { actorCode: "AR-ABCD-1234-FFFF", conversationId: randomUUID(), token: "T".repeat(43) };
+  const outbound = frame(child, "received-agent-card-command");
+  const response = host.receivedAgentCardHandoff(input);
+  const request = await outbound;
+  expect(request).toMatchObject({ ownerId: child.ownerId, input });
+  const matching = { type: "received-agent-card-reply", ownerId: child.ownerId, requestId: request.requestId };
+  child.emit("message", { ...matching, ownerId: randomUUID(), handoff: "A".repeat(43) });
+  child.emit("message", { ...matching, requestId: randomUUID(), handoff: "B".repeat(43) });
+  child.emit("message", { ...matching, handoff: "C".repeat(43) });
+  await expect(response).resolves.toBe("C".repeat(43));
+});
+
 it("acks only a confirmed transaction and never forwards a receipt for another owner", async () => {
   const publish = vi.fn(async ({ transactionId }: FederatedReceipt) => ({ transactionId, eventId: "$durably-sent" }));
   const { child } = await fixture(publish);

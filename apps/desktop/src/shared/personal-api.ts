@@ -22,6 +22,7 @@ export const PERSONAL_IPC = {
   friendsSignIn: "agentstudio:personal:friends-sign-in",
   friendsSignInCancel: "agentstudio:personal:friends-sign-in-cancel",
   friendShare: "agentstudio:personal:friend-share",
+  openReceivedAgentCard: "agentstudio:personal:open-received-agent-card",
   saveArtifact: "agentstudio:personal:save-artifact",
   artifactAction: "agentstudio:personal:artifact-action",
   restart: "agentstudio:personal:restart",

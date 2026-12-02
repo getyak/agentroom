@@ -158,6 +158,7 @@
 .web-page, .web-conversation-pane { min-height: 0; overflow: auto; }
 .web-page-inner, .web-conversation-pane { width: min(100%, 800px); margin-inline: auto; padding: clamp(16px, 4vw, 36px); }
 .web-page-header { margin-bottom: 18px; }
+.web-received-agents:has(.received-agent-invitations) { margin-bottom: 14px; }
 .web-page .friends-panel, .web-conversation-pane .friends-panel { --friends-accent: var(--web-accent); --friends-border: var(--web-line); }
 .web-page .friends-panel > :is(.friends-card, .friends-list), .web-page .friends-panel > .friends-field { background: var(--web-panel); }
 .web-page .friends-panel > .friends-field { border: 1px solid var(--web-line); border-radius: 13px; padding: 12px; }

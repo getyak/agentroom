@@ -3,6 +3,7 @@ import { basename, dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { UtilityProcess } from "electron";
 import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
+import type { readReceivedAgentCard } from "./received-agent-card";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
@@ -322,6 +323,32 @@ export class PersonalHost {
       child.on("message", received);
       child.once("exit", exited);
       try { child.postMessage({ type: "managed-matrix-command", ownerId, requestId, ...(deviceId === undefined ? {} : { deviceId }) }); }
+      catch { exited(); }
+    });
+  }
+
+  /** Mint a card handoff through the owner-bound utility channel. */
+  async receivedAgentCardHandoff(input: ReturnType<typeof readReceivedAgentCard>): Promise<string> {
+    const unavailable = () => new Error("暂时无法打开对话，请刷新邀请后重试");
+    try { await this.start(); } catch { throw unavailable(); }
+    const child = this.child, ownerId = this.ownerId, requestId = randomUUID();
+    if (!child || !ownerId || this.state !== "ready") throw unavailable();
+    return new Promise((resolveHandoff, reject) => {
+      const cleanup = () => { clearTimeout(timer); child.removeListener("message", received); child.removeListener("exit", exited); };
+      const exited = () => { cleanup(); reject(unavailable()); };
+      const received = (value: unknown) => {
+        const data = value as { type?: string; ownerId?: string; requestId?: string; handoff?: unknown };
+        if (data?.type !== "received-agent-card-reply" || data.ownerId !== ownerId || data.requestId !== requestId) return;
+        cleanup();
+        if (this.child !== child || this.ownerId !== ownerId || this.state !== "ready" ||
+            typeof data.handoff !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(data.handoff)) reject(unavailable());
+        else resolveHandoff(data.handoff);
+      };
+      const timer = setTimeout(exited, 10_000);
+      timer.unref();
+      child.on("message", received);
+      child.once("exit", exited);
+      try { child.postMessage({ type: "received-agent-card-command", ownerId, requestId, input }); }
       catch { exited(); }
     });
   }

@@ -12,6 +12,8 @@ const { chromium, expect } = requireDesktop('@playwright/test');
 const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
 const dataDir = await mkdtemp(join(evidence || tmpdir(), 'agent-card-browser-'));
 const staticDir = resolve(process.env.AGENTROOM_AGENT_CARD_STATIC_DIR || 'apps/personal/dist');
+const realCodex = process.env.AGENTROOM_AGENT_CARD_REAL_CODEX === '1';
+const realModel = realCodex ? process.env.AGENTROOM_AGENT_CARD_REAL_MODEL : undefined;
 const codes = new Map();
 const pageErrors = [];
 const macUserAgent = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36';
@@ -196,6 +198,35 @@ try {
   await expect(target.getByTestId('agent-share-message-agent')).toContainText('已接上好友对话。');
   console.log('PASS verified email and existing friend invitations, and wrong-account recovery');
 
+  const contactsURL = `${service.origin}/app?view=contacts`;
+  await target.goto(contactsURL);
+  const inbox = target.getByTestId('received-agent-invitations').first();
+  const receivedRow = id => inbox.getByTestId('received-agent-row').and(target.locator(`[data-invitation-id="${id}"]`));
+  // An accepted legacy link is recovered by the verified recipient account.
+  await expect(receivedRow(emailShare.card.id)).toHaveAttribute('data-status', 'accepted');
+  await expect(inbox.getByTestId('received-agent-owner').and(target.locator(`[data-owner-code="${owner.code}"]`))).toContainText(owner.name);
+  const targeted = await createCard('email', recipient);
+  const targetedRow = receivedRow(targeted.card.id);
+  await expect(targetedRow).toHaveAttribute('data-status', 'pending');
+  await targetedRow.getByTestId('received-agent-accept').click();
+  await expect(targetedRow).toHaveAttribute('data-status', 'accepted');
+  await targetedRow.getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+  await send(target, '从联系人里接受邀请。');
+  await reply('从联系人里接受邀请。', '这段对话可以从联系人继续打开。');
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('这段对话可以从联系人继续打开。');
+  await target.goto(contactsURL);
+  await targetedRow.getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('这段对话可以从联系人继续打开。');
+  await target.goto(contactsURL);
+  const declined = await createCard('friend', friend.code);
+  const declinedRow = receivedRow(declined.card.id);
+  await declinedRow.getByTestId('received-agent-decline').click();
+  await expect(declinedRow).toHaveAttribute('data-status', 'declined');
+  await ownerAction('card-revoke', { cardId: targeted.card.id });
+  await expect(targetedRow).toHaveCount(0);
+  console.log('PASS account inbox receives an unopened share, groups by owner, continues the same chat, declines and removes revocations');
+
   await ownerAction('card-revoke', { cardId: publicShare.card.id });
   await guest.bringToFront();
   await expect(guest.getByTestId('agent-share-error')).toBeVisible();
@@ -203,21 +234,27 @@ try {
   console.log('PASS revocation clears the open browser conversation');
 
   const simulatedExecution = { agentId: 'codex', provider: 'openai', model: 'synthetic-model', thinking: 'medium' };
+  const approvalMarker = `AGENTROOM-${randomBytes(6).toString('hex')}`;
+  const approvalQuestion = realCodex
+    ? `Reply with this exact verification code and nothing else: ${approvalMarker}`
+    : '这条消息通过你的审批后，帮我查清行程。';
   workspace = await createPersonalServer({
     dataDir: join(dataDir, 'workspace'), port: 0, staticDir, friendsOrigin: service.origin,
-    discoverLocalAgents: async () => ({ agents: [{
-      id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
-      profile: { agentId: 'codex', defaults: simulatedExecution, models: [], providers: ['openai'], thinkingLevels: ['medium'],
-        modelThinkingLevels: {}, source: '合成模型', version: 'test', guestCompatible: true },
-    }] }),
-    agentCardBinding: async () => ({ backend: 'codex', execution: simulatedExecution, fingerprint: 'synthetic' }),
-    agentCardExecutor: {
-      async execute(context) {
-        assert.equal(context.task, '这条消息通过你的审批后，帮我查清行程。');
-        return { markdown: '已通过本机工作区回复。' };
+    ...(!realCodex && {
+      discoverLocalAgents: async () => ({ agents: [{
+        id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true },
+        profile: { agentId: 'codex', defaults: simulatedExecution, models: [], providers: ['openai'], thinkingLevels: ['medium'],
+          modelThinkingLevels: {}, source: '合成模型', version: 'test', guestCompatible: true },
+      }] }),
+      agentCardBinding: async () => ({ backend: 'codex', execution: simulatedExecution, fingerprint: 'synthetic' }),
+      agentCardExecutor: {
+        async execute(context) {
+          assert.equal(context.task, approvalQuestion);
+          return { markdown: '已通过本机工作区回复。' };
+        },
+        async close() {},
       },
-      async close() {},
-    },
+    }),
   });
   await workspace.listen();
   const workspaceOrigin = `http://127.0.0.1:${workspace.address().port}`;
@@ -232,8 +269,11 @@ try {
   await workspaceRequest('/workspace/onboarding', { action: 'complete', name: '分享验收', clientId: randomUUID() });
   await workspaceRequest('/contacts');
   const workspaceAgent = await workspaceRequest('/contacts', { clientId: randomUUID(), kind: 'agent', name: '旅行 Codex',
-    handle: 'journey', binding: { type: 'local', localAgentId: 'codex' } });
+    handle: 'journey', binding: { type: 'local', localAgentId: 'codex' },
+    ...(realModel && { configuration: { modelMode: 'fixed', provider: 'openai', model: realModel, thinking: 'low' } }) });
   assert.equal(workspaceAgent.availability, 'ready', workspaceAgent.configurationError);
+  if (realCodex) assert.notEqual(workspaceAgent.profile?.guestCompatible, false, 'The existing Codex profile must support isolated Guest execution.');
+  if (realModel) assert.equal(workspaceAgent.execution?.model, realModel);
   const creator = await newPage({ viewport: { width: 1280, height: 900 } });
   await creator.goto(workspaceOrigin);
   await creator.getByTestId('im-nav-contacts').click();
@@ -286,12 +326,13 @@ try {
   await expect(freshGuest.getByTestId('agent-share-name')).toHaveText('旅行 Codex');
   await freshGuest.getByTestId('agent-share-start').click();
   await freshGuest.getByTestId('agent-share-profile-open').click();
-  await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
+  if (realCodex) await expect(freshGuest.getByTestId('agent-shared-model')).toBeVisible();
+  else await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
   await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('在这里讨论你的周末路线。');
   if (evidence) await freshGuest.getByTestId('agent-shared-profile').screenshot({ path: join(evidence, 'visitor-agent-profile.png') });
   await freshGuest.getByTestId('personal-modal-close').click();
   await expect(freshGuest.getByTestId('agent-share-inbox')).toBeVisible();
-  await send(freshGuest, '这条消息通过你的审批后，帮我查清行程。');
+  await send(freshGuest, approvalQuestion);
   await expect(freshGuest.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
   const { requests } = await workspaceRequest('/friends', { action: 'card-inbox' });
   assert.equal(requests.length, 1);
@@ -303,7 +344,26 @@ try {
   if (evidence) await creator.getByTestId('im-agent-visitor-approval').screenshot({ path: join(evidence, 'owner-approval.png') });
   await creator.getByTestId('im-agent-visitor-7d').click();
   await freshGuest.bringToFront();
-  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText('已通过本机工作区回复。', { timeout: 15000 });
+  await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText(
+    realCodex ? approvalMarker : '已通过本机工作区回复。', { timeout: realCodex ? 120_000 : 15_000 });
+  if (realCodex) {
+    const email = 'real-received-agent@example.test';
+    const { card: ownShare } = await workspaceRequest('/friends', { action: 'card-create', audience: 'email', recipient: email,
+      clientId: randomUUID(), localAgentId: workspaceAgent.id, name: 'Real Codex invitation', description: 'Isolated acceptance' });
+    const verifiedRecipient = await newPage();
+    await verifiedRecipient.goto(contactsURL);
+    await signIn(verifiedRecipient, email);
+    const row = verifiedRecipient.getByTestId('received-agent-row')
+      .and(verifiedRecipient.locator(`[data-invitation-id="${ownShare.id}"]`));
+    await row.getByTestId('received-agent-accept').click();
+    await row.getByTestId('received-agent-open').click();
+    const marker = `RECEIVED-${randomBytes(6).toString('hex')}`;
+    await send(verifiedRecipient, `Reply with this exact verification code and nothing else: ${marker}`);
+    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker, { timeout: 120_000 });
+    await verifiedRecipient.reload();
+    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker);
+    console.log('PASS actual Codex inference through approved guest and received Agent conversations');
+  }
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
   assert.deepEqual(pageErrors, []);
