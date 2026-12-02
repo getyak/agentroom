@@ -298,6 +298,23 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         const redaction = await peer.redactEvent(roomId, imageId);
         return Boolean(redaction.event_id);
       },
+      async revokePreviewDevice() {
+        const { devices } = await phone.client.getDevices();
+        const previews = devices.filter(device => /^AGENTROOMIOS[A-F0-9]{32}$/.test(device.device_id)
+          && device.device_id !== phone.client.getDeviceId());
+        if (previews.length !== 1) throw new Error('Expected one isolated AgentRoom iPhone device.');
+        const { device_id: deviceId } = previews[0];
+        try {
+          await phone.client.deleteDevice(deviceId);
+        } catch (error) {
+          if (error.httpStatus !== 401 || typeof error.data?.session !== 'string') throw error;
+          await phone.client.deleteDevice(deviceId, {
+            type: 'm.login.password', identifier: { type: 'm.id.user', user: phone.userId },
+            password: phone.password, session: error.data.session,
+          });
+        }
+        return !(await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
+      },
       async verify() {
         const eventId = await until(async () => {
           const events = peer.getRoom(roomId)?.getLiveTimeline().getEvents() || [];

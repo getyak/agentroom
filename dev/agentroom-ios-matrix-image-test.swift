@@ -28,7 +28,24 @@ struct MatrixImagePreviewTest {
         precondition(attachment(width: 65_535) == nil)
         precondition(attachment(iv: "ABEiM0RVZncBAAAAAAAAAA") == nil)
         try verifyRoomProof()
+        try verifyPreviewSessionProof()
         print("Matrix image attachment contracts passed")
+    }
+
+    private static func verifyPreviewSessionProof() throws {
+        let decoder = JSONDecoder()
+        let user = "@reader:a.example.test"
+        let identity = try decoder.decode(RoomMatrixPreviewIdentity.self, from: Data(
+            #"{"user_id":"@reader:a.example.test","device_id":"IPHONE"}"#.utf8))
+        precondition(identity.matches(user: user, device: "IPHONE"))
+        precondition(!identity.matches(user: "@other:a.example.test", device: "IPHONE"))
+        precondition(!identity.matches(user: user, device: "OLD_IPHONE"))
+        let legacy = try decoder.decode(RoomMatrixPreviewIdentity.self, from: Data(
+            #"{"user_id":"@reader:a.example.test"}"#.utf8))
+        precondition(legacy.matches(user: user, device: "IPHONE"))
+        precondition(RoomMatrixPreviewIdentity.isRejectedToken("M_UNKNOWN_TOKEN"))
+        precondition(RoomMatrixPreviewIdentity.isRejectedToken("M_MISSING_TOKEN"))
+        precondition(!RoomMatrixPreviewIdentity.isRejectedToken("M_LIMIT_EXCEEDED"))
     }
 
     private static func verifyRoomProof() throws {

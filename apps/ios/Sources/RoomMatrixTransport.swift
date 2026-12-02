@@ -276,6 +276,30 @@ final class RoomMatrixTransport {
         imagePreview = nil
     }
 
+    private func recheckImagePreviewSession(after failure: any Error, session saved: MatrixSavedSession, epoch currentEpoch: UUID) async {
+        guard let previewID = imagePreview?.id else { return }
+        func isCurrent() -> Bool {
+            !Task.isCancelled && epoch == currentEpoch && imagePreview?.id == previewID && owner == saved.owner
+                && session?.account == saved.account && session?.accessToken == saved.accessToken
+        }
+        guard isCurrent() else { return }
+        if let sdkError = failure as? ClientError, case let .MatrixApi(_, code, _, _) = sdkError,
+           RoomMatrixPreviewIdentity.isRejectedToken(code) {
+            closeImagePreview()
+            return
+        }
+        // The SDK can wrap transport failures. Only explicit denial or a mismatched identity clears a visible image.
+        do {
+            let identity = try await http.call(RoomMatrixPreviewIdentity.self, origin: saved.account.homeserver,
+                path: "_matrix/client/v3/account/whoami", token: saved.accessToken, maximumResponseBytes: 4096)
+            if isCurrent(), !identity.matches(user: saved.account.userId, device: saved.account.deviceId) {
+                closeImagePreview()
+            }
+        } catch let error as RoomServerError where error.status == 401 {
+            if isCurrent() { closeImagePreview() }
+        } catch {}
+    }
+
     private func isCurrentImage(_ request: RoomMatrixImagePreview, epoch: UUID, selection: MatrixOpenTimeline) -> Bool {
         !Task.isCancelled && imagePreview?.id == request.id && isCurrent(epoch, selection: selection)
             && selection.room?.membership() == .joined && selection.room?.encryptionState() == .encrypted
@@ -488,6 +512,8 @@ final class RoomMatrixTransport {
                     self?.scheduleRoomRefresh(epoch: currentEpoch)
                     try await Task.sleep(for: .milliseconds(250))
                 } catch {
+                    guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
+                    await self?.recheckImagePreviewSession(after: error, session: saved, epoch: currentEpoch)
                     guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
                     try? await Task.sleep(for: .seconds(backoffSeconds))
                     backoffSeconds = min(backoffSeconds * 2, 30)

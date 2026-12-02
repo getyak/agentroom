@@ -228,3 +228,20 @@ struct RoomMatrixPreviewWireEvent: Decodable, Equatable, Sendable {
             && unsigned?.redacted != true && content.ciphertext?.isEmpty == false
     }
 }
+
+struct RoomMatrixPreviewIdentity: Decodable, Sendable {
+    let userID: String
+    let deviceID: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case userID = "user_id", deviceID = "device_id"
+    }
+
+    func matches(user: String, device: String) -> Bool {
+        userID == user && deviceID.map { $0 == device } != false
+    }
+
+    static func isRejectedToken(_ code: String) -> Bool {
+        code == "M_UNKNOWN_TOKEN" || code == "M_MISSING_TOKEN"
+    }
+}

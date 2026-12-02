@@ -568,6 +568,7 @@ control = createServer(async (request, response) => {
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
     if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
     if (command === 'matrix-peer-redact-image' && matrix) return responseJSON(response, { ok: await matrix.redactImage() });
+    if (command === 'matrix-revoke-preview-device' && matrix) return responseJSON(response, { ok: await matrix.revokePreviewDevice() });
     if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
     return responseJSON(response, {}, 404);
   } catch {

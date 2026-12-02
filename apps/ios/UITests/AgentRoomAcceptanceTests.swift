@@ -598,6 +598,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["room-matrix-message-send"])
         let verified: Status = try await read("matrix-peer-verify", at: endpoint)
         XCTAssertTrue(verified.ok)
+
+        let afterRedaction: MatrixImageEvents = try await read("matrix-peer-send-images", at: endpoint)
+        tap(app.buttons["room-matrix-preview-" + afterRedaction.encryptedImageId])
+        wait(preview)
+        let revoked: Status = try await read("matrix-revoke-preview-device", at: endpoint)
+        XCTAssertTrue(revoked.ok)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 40), "The rendered image survived Matrix device revocation.")
     }
 
     private func qrInvite(_ invitation: String) throws -> String {
