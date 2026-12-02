@@ -690,3 +690,14 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 设置页使用 `friends-account-logout` 退出当前浏览器。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。
 
 远程会话的文本附件使用 `web-agent-attach` 和 `web-agent-file-input`。记录导出使用 `web-agent-export`，单条完成的回复用 `web-agent-download-reply` 下载 Markdown。清空和确认使用 `web-agent-clear`、`web-agent-clear-confirm`。
+
+### 临时组队
+
+| 页面元素 | `data-testid` |
+|---|---|
+| 私聊入口和组队表单 | `im-task-team-open`、`im-task-team-form` |
+| 群名、任务摘要、步骤 | `im-task-team-title`、`im-task-team-summary`、`im-task-team-agent-<index>`、`im-task-team-instruction-<index>`、`im-task-team-add-step` |
+| 可发给 A2A 的资料 | `im-task-team-attachment`、`im-task-team-share-previous-<index>`、`im-task-team-share-attachments-<index>` |
+| 调整提议、确认和反馈 | `im-task-team-edit`、`im-task-team-start`、`im-task-team-error` |
+| 群内进度、结束和原私聊回执 | `im-task-team-progress`、`im-task-team-finish`、`im-task-team-receipt` |
+| 无法读回原远端任务时的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |

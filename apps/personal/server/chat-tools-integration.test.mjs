@@ -10,7 +10,7 @@ import { createPersonalServer } from './index.mjs';
 let sequence = 0;
 const key = () => `chat-tools-integration-${++sequence}`;
 const inventory = ['codex', 'claude', 'pi'].map(id => ({ id, name: id, installed: true, auth: { status: 'configured' }, execution: { supported: true } }));
-async function fixture(t, { agent = 'codex', execute, remoteHandler } = {}) {
+async function fixture(t, { agent = 'codex', execute, remoteHandler, remoteNode = true } = {}) {
   const dir = await mkdtemp(join(tmpdir(), 'agentroom-chat-integration-')), changes = new EventEmitter();
   let remote, app;
   if (remoteHandler) {
@@ -30,6 +30,12 @@ async function fixture(t, { agent = 'codex', execute, remoteHandler } = {}) {
   await start();
   t.after(async () => { await app.close(); if (remote) { remote.closeAllConnections(); await new Promise(resolve => remote.close(resolve)); } await rm(dir, { recursive: true, force: true }); });
   const api = async (path, body) => {
+    const task = path.endsWith('/task-team') ? body : body?.taskTeam;
+    if (task?.steps?.some(step => !step.expectedIdentity)) {
+      const { body: { contacts } } = await api('/contacts');
+      const updated = { ...task, steps: task.steps.map(step => ({ expectedIdentity: contacts.find(contact => contact.id === step.contactId)?.taskTeamIdentity, ...step })) };
+      body = task === body ? updated : { ...body, taskTeam: updated };
+    }
     const response = await fetch(`http://127.0.0.1:${app.server.address().port}/api${path}`, body === undefined ? {} : { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: response.status, body: await response.json() };
   };
@@ -42,7 +48,7 @@ async function fixture(t, { agent = 'codex', execute, remoteHandler } = {}) {
   let binding = { type: 'local', localAgentId: agent };
   if (remote) {
     const connection = { id: 'remote_chat', type: 'a2a', name: 'Synthetic remote', url: `http://127.0.0.1:${remote.address().port}/a2a`,
-      node: { id: 'synthetic_node', agentId: 'codex', taskIdScheme: 'messageId' } };
+      ...(remoteNode ? { node: { id: 'synthetic_node', agentId: 'codex', taskIdScheme: 'messageId' } } : {}) };
     app.store.put('connection', connection); binding = { type: 'connection', connectionId: connection.id };
   }
   const actor = (await api('/contacts', { kind: 'agent', name: '旅行规划师', handle: 'trip_planner', binding, clientId: key() })).body;
@@ -116,4 +122,251 @@ test('a lost second-round A2A receipt is reconciled by its own ID, without repla
   assert.equal(result.status, 200, JSON.stringify(result));
   const completed = await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'completed');
   assert.equal(sends.length, 2); assert.equal(completed.runs.at(-1).externalTaskId, sends[1]);
+});
+
+test('a temporary team hands an A2A result to a local Agent and closes back to its source chat', async t => {
+  const sent = [], local = [], tools = [];
+  let delivered = false, broken = false;
+  const reads = [];
+  const f = await fixture(t, { execute: async request => {
+    local.push(request.prompt);
+    tools.push(...request.toolSession.toolNames);
+    return { markdown: '复核：已采用远端确认的结果。', identity: { agent: 'codex' } };
+  }, remoteHandler: async (rpc, response) => {
+    if (rpc.method === 'tasks/get') {
+      reads.push(rpc.params.id);
+      if (broken) { response.destroy(); return; }
+      return { kind: 'task', id: rpc.params.id, status: { state: delivered ? 'completed' : 'working' },
+        ...(delivered ? { artifacts: [{ parts: [{ kind: 'text', text: '已核对 42 条笔记。[测试笔记](https://app.tormie.com/?record=aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee&version=1)' }] }] } : {}) };
+    }
+    const message = rpc.params.message;
+    sent.push(JSON.parse(message.parts[0].text));
+    return { kind: 'task', id: message.messageId, status: { state: 'submitted' } };
+  } });
+  await f.api(`/threads/${f.chat.id}/messages`, { text: '留在原私聊的内容', clientId: key() });
+  await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'running' && thread.runs.at(-1)?.externalTaskId);
+  delivered = true;
+  await f.wait(f.chat.id, thread => thread.runs.at(-1)?.status === 'completed');
+  delivered = false;
+  sent.length = 0;
+
+  const command = { clientId: key(), title: '临时核对', text: '整理笔记统计', steps: [
+    { contactId: f.actor.id, instruction: '查询有效笔记数量' },
+    { contactId: f.peer.id, instruction: '根据查询结果核对结论' },
+  ] };
+  const created = await f.api(`/chats/${f.chat.id}/task-team`, command);
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const team = created.body;
+  assert.equal((await f.api(`/chats/${f.chat.id}/task-team`, command)).body.id, team.id);
+  await f.wait(team.id, thread => thread.runs[0]?.externalTaskId);
+  assert.equal(f.app.store.require('thread', team.id).runs[1].status, 'queued');
+  assert.equal(local.length, 0);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].request, '查询有效笔记数量');
+  assert.doesNotMatch(JSON.stringify(sent[0]), /留在原私聊的内容|根据查询结果核对结论/);
+  assert.equal((await f.api(`/chats/${team.id}/finish-task-team`, { clientId: key() })).status, 409);
+
+  broken = true;
+  const unknown = await f.wait(team.id, thread => thread.runs[0]?.status === 'unknown');
+  assert.equal(unknown.runs[1].status, 'queued');
+  const originalTaskId = unknown.runs[0].externalTaskId;
+  await f.restart();
+  delivered = true;
+  broken = false;
+  assert.equal((await f.api(`/threads/${team.id}/reconcile`, { runId: unknown.runs[0].id, clientId: key() })).status, 200);
+  await f.wait(team.id, thread => thread.runs.every(run => run.status === 'completed'));
+  assert.equal(sent.length, 1);
+  assert.equal(reads.at(-1), originalTaskId);
+  assert.equal(local.length, 1);
+  assert.ok(tools.includes('list_rooms'));
+  assert.equal(tools.includes('permission_request'), false);
+  assert.match(local[0], /已核对 42 条笔记/);
+  assert.match(f.app.store.require('thread', team.id).messages.at(-1).text, /https:\/\/app\.tormie\.com/);
+  const finish = { clientId: key() };
+  const finished = await f.api(`/chats/${team.id}/finish-task-team`, finish);
+  assert.equal(finished.status, 200, JSON.stringify(finished.body));
+  await f.api(`/chats/${team.id}/finish-task-team`, finish);
+  assert.ok(finished.body.taskTeam.finishedAt);
+  assert.throws(() => f.app.store.appendRun(finished.body, { text: '已结束任务不可入队' }), { code: 'task_team_finished' });
+  const source = (await f.api(`/threads/${f.chat.id}`)).body;
+  assert.equal(source.messages.filter(message => message.taskTeamReceipt?.threadId === team.id).length, 1);
+});
+
+test('an Agent proposes a task team that starts only after approval', async t => {
+  let actorId, peerId, decisionId;
+  const f = await fixture(t, { execute: async request => {
+    if (!request.prompt.includes('创建一项临时任务')) {
+      return { markdown: '已交付本步结果。', identity: { agent: 'codex' } };
+    }
+    const response = await fetch(request.toolSession.endpoint, { method: 'POST',
+      headers: { authorization: `Bearer ${request.toolSession.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'create_room', callId: 'team-once', arguments: {
+        name: '组队审批', text: '计划摘要', memberIds: [peerId],
+        taskSteps: [{ contactId: actorId, instruction: '整理' }, { contactId: peerId, instruction: '复核' }],
+      } }) });
+    assert.equal(response.status, 200);
+    decisionId = (await response.json()).result.decisionId;
+    return { markdown: '已提交分工。', identity: { agent: 'codex' } };
+  } });
+  actorId = f.actor.id;
+  peerId = f.peer.id;
+  await f.api(`/threads/${f.chat.id}/messages`, { text: '创建一项临时任务', clientId: key() });
+  const source = await f.wait(f.chat.id, thread => ['completed', 'failed'].includes(thread.runs.at(-1)?.status));
+  assert.equal(source.runs.at(-1).status, 'completed');
+  assert.equal(f.app.store.list('thread').some(thread => thread.title === '组队审批'), false);
+  const approval = { version: 1, choice: 'approve', clientId: key(), taskTeam: {
+    title: '组队审批', text: '主人修改后的摘要',
+    steps: [{ contactId: actorId, instruction: '按新的范围整理' }, { contactId: peerId, instruction: '复核' }],
+  } };
+  const approved = await f.api(`/decisions/${decisionId}`, approval);
+  assert.equal(approved.status, 200, JSON.stringify(approved.body));
+  await f.api(`/decisions/${decisionId}`, approval);
+  const teams = f.app.store.list('thread').filter(thread => thread.title === '组队审批');
+  assert.equal(teams.length, 1);
+  assert.equal(teams[0].messages[0].contactId, actorId);
+  assert.equal(teams[0].messages[0].text, '主人修改后的摘要');
+  assert.equal(teams[0].runs[0].groupTask.instruction, '按新的范围整理');
+  await f.wait(teams[0].id, thread => thread.runs.length === 2 && thread.runs.every(run => run.status === 'completed'));
+});
+
+test('a later A2A step receives only the approved preceding result and selected text material', async t => {
+  const sent = [];
+  const f = await fixture(t, { execute: async () => ({ markdown: '前序可见结果', identity: { agent: 'codex' } }),
+    remoteHandler: async rpc => {
+      if (rpc.method === 'tasks/get') return { kind: 'task', id: rpc.params.id, status: { state: 'completed' },
+        artifacts: [{ parts: [{ kind: 'text', text: '远端已复核' }] }] };
+      const message = rpc.params.message;
+      sent.push(JSON.parse(message.parts[0].text));
+      return { kind: 'task', id: message.messageId, status: { state: 'submitted' } };
+    } });
+  const source = (await f.api('/chats', { kind: 'direct', memberIds: [f.peer.id], clientId: key() })).body;
+  await f.api(`/threads/${source.id}/messages`, { text: '留在原私聊', clientId: key(), attachments: [
+    { name: 'chosen.md', text: '获准转交的文本' }, { name: 'private.md', text: '保留在原私聊的附件' },
+  ] });
+  const original = await f.wait(source.id, thread => thread.runs.at(-1)?.status === 'completed');
+  const request = original.messages[0];
+  const steps = remoteSharing => [
+    { contactId: f.peer.id, instruction: '本机私有指令' },
+    { contactId: f.actor.id, instruction: '远端复核', sharePrevious: remoteSharing, shareAttachments: remoteSharing },
+  ];
+  for (const remoteSharing of [false, true]) {
+    const created = await f.api(`/chats/${source.id}/task-team`, { clientId: key(), title: '资料范围', text: '公开给组队的摘要',
+      sourceMessageId: request.id, attachmentIds: [request.attachments[0].id], steps: steps(remoteSharing) });
+    assert.equal(created.status, 201, JSON.stringify(created.body));
+    await f.wait(created.body.id, thread => thread.runs.every(run => run.status === 'completed'));
+    const outbound = sent.at(-1);
+    assert.equal(outbound.request, '远端复核');
+    assert.equal(outbound.context.task, '公开给组队的摘要');
+    assert.deepEqual(outbound.sources, remoteSharing ? [{ name: 'chosen.md', text: '获准转交的文本' }] : []);
+    assert.deepEqual(outbound.context.previousResults, remoteSharing ? [{ text: '前序可见结果' }] : undefined);
+    assert.doesNotMatch(JSON.stringify(outbound), /本机私有指令|保留在原私聊的附件|留在原私聊|agentroomTools/);
+    if (!remoteSharing) {
+      const followup = await f.api(`/threads/${created.body.id}/messages`, { text: `@${f.actor.handle} 请补充复核`, clientId: key() });
+      assert.equal(followup.status, 200);
+      await f.wait(created.body.id, thread => thread.runs.length === 3 && thread.runs.every(run => run.status === 'completed'));
+      assert.match(sent.at(-1).request, /请补充复核/);
+      assert.doesNotMatch(JSON.stringify(sent.at(-1)), /前序可见结果|获准转交的文本|agentroomTools/);
+    }
+
+  }
+});
+
+test('an uninvited Agent cannot discover another task team', async t => {
+  let roomId, observed;
+  const f = await fixture(t, { execute: async request => {
+    if (request.prompt.includes('检查私有任务目录')) {
+      const call = async (name, args) => {
+        const response = await fetch(request.toolSession.endpoint, { method: 'POST',
+          headers: { authorization: `Bearer ${request.toolSession.token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ name, arguments: args, callId: `directory-${name}` }) });
+        return { status: response.status, body: await response.json() };
+      };
+      observed = [await call('list_rooms', {}), await call('get_room_members', { roomId })];
+    }
+    return { markdown: '已处理', identity: { agent: 'codex' } };
+  } });
+  const team = (await f.api(`/chats/${f.chat.id}/task-team`, { clientId: key(), title: '仅组队成员可见',
+    text: '任务摘要', steps: [{ contactId: f.actor.id, instruction: '分析' }, { contactId: f.peer.id, instruction: '复核' }] })).body;
+  roomId = team.id;
+  await f.wait(roomId, thread => thread.runs.every(run => run.status === 'completed'));
+  const outsider = (await f.api('/contacts', { kind: 'agent', name: '其他助手', handle: 'outsider',
+    binding: { type: 'local', localAgentId: 'codex' }, clientId: key() })).body;
+  const chat = (await f.api('/chats', { kind: 'direct', memberIds: [outsider.id], clientId: key() })).body;
+  await f.api(`/threads/${chat.id}/messages`, { text: '检查私有任务目录', clientId: key() });
+  await f.wait(chat.id, thread => thread.runs.at(-1)?.status === 'completed');
+  assert.equal(observed[0].status, 200);
+  assert.equal(observed[0].body.result.rooms.some(room => room.id === roomId), false);
+  assert.equal(observed[1].status, 403);
+});
+
+for (const remoteNode of [false, true]) test(`a lost A2A receipt (${remoteNode ? 'known ID' : 'no ID'}) requires verified stop to close`, async t => {
+  let sends = 0;
+  const f = await fixture(t, { remoteNode, remoteHandler: async (rpc, response) => {
+    if (rpc.method === 'message/send') sends++;
+    response.destroy();
+  }, execute: async () => { throw new Error('the dependent Agent must not run'); } });
+  const created = await f.api(`/chats/${f.chat.id}/task-team`, { clientId: key(), title: '无回执', text: '任务摘要',
+    steps: [{ contactId: f.actor.id, instruction: '只读查询' }, { contactId: f.peer.id, instruction: '复核' }] });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const team = await f.wait(created.body.id, thread => thread.runs[0]?.status === 'unknown');
+  assert.equal(team.runs[1].status, 'queued');
+  assert.equal(Boolean(team.runs[0].externalTaskId), remoteNode);
+  assert.equal((await f.api(`/threads/${team.id}/reconcile`, { runId: team.runs[0].id, clientId: key() })).status, remoteNode ? 200 : 409);
+  if (remoteNode) await f.wait(team.id, thread => ['unknown', 'blocked'].includes(thread.runs[0]?.status) && thread.runs[0]?.phase === 'reconcile');
+  assert.equal((await f.api(`/chats/${team.id}/finish-task-team`, { clientId: key() })).status, 409);
+  const stopped = { runId: team.runs[0].id, clientId: key() };
+  assert.equal((await f.api(`/chats/${team.id}/acknowledge-task-team-stop`, stopped)).status, 200);
+  assert.equal((await f.api(`/chats/${team.id}/acknowledge-task-team-stop`, stopped)).status, 200);
+  const finished = await f.api(`/chats/${team.id}/finish-task-team`, { clientId: key() });
+  assert.equal(finished.body.taskTeam.outcome, 'partial');
+  assert.equal(finished.body.runs[1].status, 'blocked');
+  assert.ok(finished.body.runs[0].ownerConfirmedRemoteStopAt);
+  assert.equal(finished.body.runs[0].externalTaskId, team.runs[0].externalTaskId);
+  const disconnected = await fetch(`http://127.0.0.1:${f.app.server.address().port}/api/connections/${f.actor.binding.connectionId}`, { method: 'DELETE' });
+  assert.equal(disconnected.status, 200);
+  assert.equal(sends, 1);
+});
+
+test('an interrupted A2A task-team run with a saved task ID recovers without sending again', async t => {
+  let sent = 0, complete = false;
+  const f = await fixture(t, { execute: async () => ({ markdown: '已复核前序。', identity: { agent: 'codex' } }),
+    remoteHandler: async rpc => {
+      if (rpc.method === 'tasks/get') return { kind: 'task', id: rpc.params.id, status: { state: complete ? 'completed' : 'working' },
+        ...(complete ? { artifacts: [{ parts: [{ kind: 'text', text: '已完成原任务。' }] }] } : {}) };
+      sent++;
+      return { kind: 'task', id: rpc.params.message.messageId, status: { state: 'submitted' } };
+    } });
+  const created = await f.api(`/chats/${f.chat.id}/task-team`, { clientId: key(), title: '重启恢复', text: '任务摘要',
+    steps: [{ contactId: f.actor.id, instruction: '只读查询' }, { contactId: f.peer.id, instruction: '复核' }] });
+  assert.equal(created.status, 201);
+  const team = await f.wait(created.body.id, thread => Boolean(thread.runs[0]?.remoteReceipt));
+  const [remote] = team.runs;
+  await f.app.worker?.close?.();
+  // Model the durable rows left when the process exits before marking its run terminal.
+  f.app.store.updateThread(team.id, thread => {
+    Object.assign(thread.runs[0], { status: 'running', phase: 'reconcile', deliveryState: 'delivered',
+      externalTaskId: remote.externalTaskId, requiresReconciliation: false, stopUnconfirmed: false, cancelPending: false });
+  });
+  complete = true;
+  await f.restart();
+  const finished = await f.wait(team.id, thread => thread.runs.every(run => run.status === 'completed'));
+  assert.equal(finished.runs[0].externalTaskId, remote.externalTaskId);
+  assert.equal(sent, 1);
+  assert.equal((await f.api(`/threads/${team.id}/reconcile`, { runId: remote.id, clientId: key() })).status, 409);
+});
+
+test('confirming a team with a stale reviewed destination cannot dispatch either binding', async t => {
+  let sent = 0;
+  const f = await fixture(t, { remoteHandler: async () => { sent++; throw new Error('no dispatch'); } });
+  const { body: { contacts } } = await f.api('/contacts');
+  const reviewed = contacts.find(contact => contact.id === f.actor.id);
+  const old = f.app.store.require('connection', f.actor.binding.connectionId);
+  f.app.store.put('connection', { ...old, url: old.url + '/different-destination' });
+  const result = await f.api(`/chats/${f.chat.id}/task-team`, { clientId: key(), title: '过期的组队确认', text: '原确认摘要',
+    steps: [{ contactId: f.actor.id, instruction: '查询', expectedIdentity: reviewed.taskTeamIdentity || 'stale' },
+      { contactId: f.peer.id, instruction: '复核' }] });
+  assert.equal(result.status, 409);
+  assert.equal(result.body.error.code, 'task_team_agent_changed');
+  assert.equal(f.app.store.list('thread').some(thread => thread.taskTeam), false);
+  assert.equal(sent, 0);
 });

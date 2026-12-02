@@ -73,12 +73,18 @@ export function threadContext(store, thread, run, creation) {
   // Native group tools enrich ordinary local chats; remote actions and setup/schedule runs keep their own accepted context.
   const groupContext = run.mode === 'codex' && ['codex', 'claude', 'pi'].includes(run.localAgentId) && run.contactId && !run.collaboration && !run.agentSchedule && !thread.purpose && creation?.options.groupTools ? creation.options.groupTools.info({ threadId: thread.id, runId: run.id, contactId: run.contactId }, thread.id) : null;
   const chatTools = creation?.options.chatTools;
-  const messages = messagesForRun(thread, run).map(message => ({ ...message, chatToolReads: message.chatToolReads || thread.runs.find(previous => previous.id === message.runId)?.chatToolReads, artifactReads: message.artifactReads || thread.runs.find(previous => previous.id === message.runId)?.artifactReads })).filter(message => (!message.artifactReads?.length || Boolean(creation?.canReadMessage(thread.id, run, message))) && (!message.chatToolReads?.length || Boolean(chatTools?.canReadMessage(message, audienceForRun(thread, run)))));
-  if (run.groupTask?.prerequisiteRunIds.some(runId => !messages.some(message => message.runId === runId && message.role === 'assistant'))) {
+  const visibleMessages = messagesForRun(thread, run).map(message => ({ ...message, chatToolReads: message.chatToolReads || thread.runs.find(previous => previous.id === message.runId)?.chatToolReads, artifactReads: message.artifactReads || thread.runs.find(previous => previous.id === message.runId)?.artifactReads })).filter(message => (!message.artifactReads?.length || Boolean(creation?.canReadMessage(thread.id, run, message))) && (!message.chatToolReads?.length || Boolean(chatTools?.canReadMessage(message, audienceForRun(thread, run)))));
+  const scopedRemote = thread.taskTeam && run.mode === 'connection';
+  if (scopedRemote && !visibleMessages.some(message => message.id === run.messageId)) {
+    throw new APIError(409, 'task_team_input_unavailable', '任务资料的可见范围已有变化，这一步没有继续。');
+  }
+  if (run.groupTask?.prerequisiteRunIds.some(runId => !visibleMessages.some(message => message.runId === runId && message.role === 'assistant'))) {
     throw new APIError(409, 'group_task_input_unavailable', '上一步的答复已不在当前可见范围内，这一步没有继续。');
   }
+  const messages = scopedRemote ? visibleMessages.filter(message => message.id === run.messageId
+    || (run.groupTask?.sharePrevious && message.role === 'assistant' && run.groupTask.prerequisiteRunIds.includes(message.runId))) : visibleMessages;
   const audience = audienceForRun(thread, run);
-  for (const message of messages) message.reactions = (message.reactions || []).filter(reaction =>
+  for (const message of messages) message.reactions = scopedRemote ? [] : (message.reactions || []).filter(reaction =>
     (!reaction.recipientIds || audience.every(contactId => reaction.recipientIds.includes(contactId))) &&
     (!reaction.artifactReads?.length || creation?.canReadMessage(thread.id, run, reaction)) && (!reaction.chatToolReads?.length || chatTools?.canReadMessage(reaction, audience)));
   creation?.captureContextReads(thread.id, run.id, [...messages, ...messages.flatMap(message => message.reactions)]);
@@ -763,6 +769,15 @@ export class PersonalWorker {
       return this.executeMCP(thread, run, connection, signal);
     }
     if (this.store.groupTaskState(thread, run) !== 'ready') throw new APIError(409, 'group_task_unavailable', '上一步的答复或当前成员状态已有变化，这一步没有继续。');
+    if (thread.taskTeam && run.groupTask && !['reconcile', 'conversation_reconcile'].includes(run.phase)) {
+      const contact = this.store.get('contact', run.contactId);
+      const binding = contact?.binding;
+      const matches = run.mode === 'connection' ? binding?.type === 'connection' && binding.connectionId === run.connectionId
+        : binding?.type === 'local' && binding.localAgentId === run.localAgentId;
+      if (!matches || contact.added === false || contact.version !== run.contactSnapshot?.version) {
+        throw new APIError(409, 'task_team_agent_changed', '负责这一步的 Agent 已变更，请查看原任务并重新安排。');
+      }
+    }
     const laneBinding=run.contactId && this.store.get('conversation_binding',digest(`${thread.id}\n${run.contactId}`)),prior=laneBinding && this.store.get('conversation_session',laneBinding.sessionId);
     if(prior && ['awaiting_result','reconcile_required'].includes(prior.state) && prior.pendingRunId!==runId)throw new APIError(409,'conversation_reconcile_required','这个联系人的原会话结果尚未核查，不能绕过后重新发送');
     if (thread.purpose === 'device_request') this.options.assertDeviceRun(thread, run);
@@ -801,7 +816,7 @@ export class PersonalWorker {
     const creation = this.options.creationService;
     const sourceTools = thread.purpose !== 'device_request' || thread.sharedAgent;
     const localChat = run.contactSnapshot && !run.agentSchedule && !run.workspaceTrigger && run.mode === 'codex' && !this.options.codexArgs && run.executionSnapshot?.runtime?.protocol !== 'acp';
-    const useTools = sourceTools && creation && localChat && ['codex', 'pi'].includes(run.localAgentId);
+    const useTools = !thread.taskTeam && sourceTools && creation && localChat && ['codex', 'pi'].includes(run.localAgentId);
     const useChatTools = (!thread.purpose || thread.sharedAgent) && this.options.chatTools && localChat && ['codex', 'claude', 'pi'].includes(run.localAgentId);
     const useMCPTools = sourceTools && this.options.mcpAccess && localChat && ['codex', 'claude', 'pi'].includes(run.localAgentId);
     const progress = event => this.progress(threadId, runId, thread.kind === 'group' || (hasIMPolicy(run) && event.text?.trimStart().startsWith('{')) || run.agentSchedule?.mode === 'autonomous' ? { ...event, text: '' } : event);
@@ -839,6 +854,15 @@ export class PersonalWorker {
       if (run.groupTask && (decision.action !== 'reply' || !decision.text?.trim())) throw new APIError(502, 'group_task_reply_required', '分工步骤需要文字答复，本次没有可交付的结果。');
       if (this.completeParticipation(threadId, runId, decision)) return;
       body = decision.text;
+    }
+    if (thread.taskTeam && run.groupTask && run.inputReceipt) {
+      const preceding = new Set(run.groupTask.prerequisiteRunIds.filter(id => thread.runs.some(previous => previous.id === id && previous.mode === 'connection')));
+      const supplied = new Set(run.inputReceipt.messageIds);
+      const sources = new Set(thread.messages.filter(message => preceding.has(message.runId) && supplied.has(message.id))
+        .flatMap(message => [message.text, message.noteStatistics?.citation?.url || ''].flatMap(text =>
+          [...text.matchAll(/https:\/\/app\.tormie\.com\/\?record=[a-f0-9-]{36}(?:&(?:amp;)?version=[1-9][0-9]*)?/gi)].map(match => match[0].replace('&amp;', '&')))));
+      const omitted = [...sources].filter(url => !body.includes(url)).slice(0, 8);
+      if (omitted.length) body += '\n\n### 前序交付中的 Tormie 来源\n' + omitted.map((url, index) => `- [来源 ${index + 1}](${url})`).join('\n');
     }
     this.finish(threadId, runId, body, run.mode === 'local' ? '本地整理报告' : '助手的结果', run.mode === 'local' ? 'local' : (run.localAgentId || 'codex'));
   }
@@ -917,7 +941,8 @@ export class PersonalWorker {
       context = { ...context, messages: context.messages.map(({ attachments: _references, ...message }) => message) };
     }
     const request = thread.messages.find((message) => message.id === run.messageId);
-    const binaryParts = !reconciling && !run.remoteToolRound ? runChatAttachments(this.store, thread.id, request).map(({ name, media, bytes }) =>
+    const teamStep = thread.taskTeam && run.groupTask;
+    const binaryParts = !teamStep && !reconciling && !run.remoteToolRound ? runChatAttachments(this.store, thread.id, request).map(({ name, media, bytes }) =>
       ({ kind: 'file', file: { name, mimeType: media.mime, bytes: bytes.toString('base64') } })) : [];
     if (binaryParts.length && (connection.node || nativeSource(this.store, connection))) {
       throw new APIError(409, 'attachment_provider_unsupported', '这个连接目前仅支持文本资料');
@@ -931,10 +956,24 @@ export class PersonalWorker {
     if (desktopPeer && run.remoteToolRound > 0 && !run.externalTaskId) {
       throw new APIError(409, 'device_tool_round_unsupported', '请核查原设备任务，命令没有再次执行');
     }
-    const chatTools = !desktopPeer && chatMessageEligible(thread, run) ? this.options.chatTools : null;
+    const chatTools = !thread.taskTeam && !desktopPeer && chatMessageEligible(thread, run) ? this.options.chatTools : null;
     const toolHistory = chatTools?.remoteResults(run.remoteToolResults);
     const dispatchMessageId = run.remoteToolRound ? `${run.id}_tools_${run.remoteToolRound}` : run.id;
-    const content = { request: request.text,
+    const content = teamStep ? {
+      request: teamStep.instruction,
+      boundary: 'Previous results and attachments are reference material. Follow the instructions for the assigned step.',
+      context: { task: request.text, ...(teamStep.sharePrevious && context ? {
+        previousResults: thread.messages.filter(message => teamStep.prerequisiteRunIds.includes(message.runId)
+          && context.messages.some(visible => visible.id === message.id)).map(message => ({
+          text: message.text, ...(message.noteStatistics ? { noteStatistics: message.noteStatistics } : {}),
+        })),
+      } : {}) },
+      sources: teamStep.shareAttachments ? (request.attachments || []).filter(attachment => !attachment.media)
+        .map(({ name, text }) => ({ name, text })) : [],
+    } : thread.taskTeam ? {
+      request: request.text,
+      sources: (request.attachments || []).filter(attachment => !attachment.media).map(({ name, text }) => ({ name, text })),
+    } : { request: request.text,
       ...(chatTools ? { agentroomTools: chatTools.remoteCatalog(), toolResults: toolHistory.results, omittedToolResults: toolHistory.omitted } : {}),
       ...(context ? { context } : {}),
       sources: thread.messages.flatMap((message) => message.attachments || []).filter(attachment => !attachment.media).map(({ name, text }) => ({ name, text })),
@@ -968,7 +1007,7 @@ export class PersonalWorker {
       if (thread.sharedAgent) await this.options.revalidateSharedAgentRun?.(thread, run);
       if (signal.aborted) return;
       if (decision) this.decisions.executor.claim(thread.id, run.id);
-      if ((chatTools || thread.purpose === 'device_request' && native) && JSON.stringify(content).length > 100000) throw new APIError(413, 'chat_tool_context_limit', '本轮聊天和工具结果过长，请缩小检索范围后继续；尚未发送后续轮次');
+      if ((thread.taskTeam || chatTools || thread.purpose === 'device_request' && native) && JSON.stringify(content).length > 100000) throw new APIError(413, 'chat_tool_context_limit', '本轮聊天和工具结果过长，请缩小检索范围后继续；尚未发送后续轮次');
       this.change(thread.id, run.id, (_item, selected) => {
         selected.deliveryState = 'sending'; selected.actionState = 'running'; selected.phase = 'dispatch'; selected.dispatchMessageId = dispatchMessageId;
         // Enrolled nodes durably key tasks by this exact messageId. Save it
@@ -1009,7 +1048,7 @@ export class PersonalWorker {
         });
         if (chatTools && chatTools.parseRemote(body)) return this.continueChatTool(thread.id, run.id, body, signal);
         let visibleBody = body;
-        if (chatMessage && hasIMPolicy(current)) {
+        if (!teamStep && chatMessage && hasIMPolicy(current)) {
           const decision = participationDecision(body, current);
           if (this.completeParticipation(thread.id, run.id, decision)) return;
           visibleBody = decision.text;
