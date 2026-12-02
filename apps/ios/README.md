@@ -23,6 +23,14 @@ While the app is active, Friends changes wake an account-scoped request and refr
 
 With a Friends server that supports replies, press and hold a direct or group message and choose Reply. The composer shows the quote before sending. Tap a loaded quote to return to its message.
 
+## Track an Agent run
+
+In a paired Mac Agent conversation, choose **Track run** below the owner message that started an eligible run. One run can be tracked at a time. When iOS allows Live Activities, its phase appears on the Lock Screen and Dynamic Island. **Stop tracking run** in the conversation ends the activity. Sources without run status support keep the usual conversation controls.
+
+The activity shows a generic label and phase. Tapping it rechecks the exact run using the signed-in account and paired source before opening the original conversation. The app updates while active. If no fresh phase arrives for 25 seconds, the activity shows that it is waiting for a status update. The app ends it after confirming a terminal phase or loss of access, and on sign-out or source disconnection. ActivityKit background push updates and their signed distribution are separate from this foreground release.
+
+## Connections
+
 Private workspaces are intended for an authorized Tailnet or equivalent private HTTPS network. Debug builds can use loopback HTTP for isolated simulator tests. AgentRoom credentials and the mobile device token are saved in Keychain. The source receives an origin-specific short-lived proof alongside its own paired-device token.
 
 ## Signed links and push
