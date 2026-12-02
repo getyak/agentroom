@@ -20,6 +20,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-start-scanner`, `room-pick-friend-code-photo` |
 | Friends contact details | `room-agent-owner-<ownerCode>`, `room-agent-owner-detail`, `room-chat-contact`, `room-contact-identity`, `room-contact-friend-code`, `room-contact-service`, `room-contact-private-alias`, `room-contact-private-note`, `room-agent-owner-message` |
 | Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-choice-<id>`, `room-confirm-choice`, `room-approval-resolved-state` |
+| Approval consent and source facts | `room-approval-changed`, `room-approval-response`, `room-approval-execution`, `room-approval-verification` |
 | Friends groups | `room-group-create`, `room-group-title`, `room-group-member-<friendCode>`, `room-group-create-submit`, `room-approval-group-invite/<groupId>`, `room-choice-join`, `room-choice-decline`, `room-group-roster-button` |
 | Group Agent targeting | `room-group-agent-picker`, `room-group-agent-everyone`, `room-group-agent-<agentId>` |
 | Matrix account and recovery | `room-matrix-account`, `room-matrix-connect-managed`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
