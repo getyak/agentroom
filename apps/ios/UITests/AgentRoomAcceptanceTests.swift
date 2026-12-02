@@ -15,6 +15,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let agentThreadID: String
         let inference: InferenceContract?
         let alternateEmail: String
+        let liveActivity: LiveActivityContract?
         let matrix: MatrixContract?
     }
 
@@ -37,6 +38,18 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let password: String
         let roomId: String
         let recoveryKey: String?
+    }
+
+    private struct LiveActivityContract: Decodable {
+        let blockerPrompt: String
+        let targetPrompt: String
+        let legacyPrompt: String
+        let result: String
+    }
+
+    private struct QueuedRun: Decodable {
+        let blockerId: String
+        let runId: String
     }
 
     private struct Code: Decodable { let code: String? }
@@ -72,19 +85,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             app.terminate()
         }
 
-        let email = app.textFields["room-login-email"]
-        wait(email)
-        email.tap()
-        email.typeText(fixture.email)
-        tap(app.buttons["room-login-submit"])
-
-        let codeField = identified("room-login-code", in: app)
-        wait(codeField)
-        let verification: Code = try await read("code", at: endpoint)
-        let password = try XCTUnwrap(verification.code)
-        paste(password, into: codeField, in: app)
-        tap(app.buttons["room-login-submit"])
-        wait(tab("Chats", in: app))
+        try await signIn(fixture, at: endpoint, in: app)
         let signedIn: Status = try await read("check-login", at: endpoint)
         XCTAssertTrue(signedIn.ok)
         capture("Chats after sign-in", in: app)
@@ -169,18 +170,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         capture("Group chat with Agent reply", in: app)
         back(in: app)
 
-        tap(tab("Agents", in: app))
-        tap(identified("room-account", in: app))
-        tap(identified("room-pair-workspace", in: app))
-        let source = app.textFields["room-source-address"]
-        wait(source)
-        source.tap()
-        source.typeText(fixture.sourceOrigin)
-        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
-        tap(app.buttons["room-source-submit"])
-        wait(identified("room-pair-workspace", in: app))
-        tap(app.buttons["Done"].firstMatch)
-
+        pairWorkspace(fixture, in: app)
         let agent = prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app)
         tap(agent)
         tap(app.buttons["room-open-agent-chat"])
@@ -274,6 +264,102 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             back(in: app)
         }
         try await verifyAccountSwitch(fixture.alternateEmail, received: received, previousChat: sharedConversationId, at: endpoint, in: app)
+    }
+
+    @MainActor
+    func testExactRunLiveActivity() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard let activity = fixture.liveActivity else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_TEST_LIVE_ACTIVITY=1.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        let stop = app.buttons["room-stop-tracking-run"]
+        defer {
+            if app.state == .runningForeground, stop.exists, stop.isHittable { stop.tap() }
+            UIPasteboard.general.items = []
+            app.terminate()
+        }
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        tap(prefix("room-agent-", ending: "/agent_pi", in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+
+        send(activity.blockerPrompt, in: app)
+        wait(message(activity.blockerPrompt, in: app))
+        let trackButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-track-run-"))
+        // The first Track button comes from a loaded owner-run projection.
+        XCTAssertTrue(trackButtons.firstMatch.waitForExistence(timeout: 25),
+                      "Enable Live Activities on the signed simulator and check the source run projection.")
+        send(activity.targetPrompt, in: app)
+        let targetMessage = message(activity.targetPrompt, in: app)
+        wait(targetMessage)
+        let queued: QueuedRun = try await read("live-activity-queued", at: endpoint)
+        XCTAssertNotEqual(queued.blockerId, queued.runId)
+        let track = app.buttons["room-track-run-" + queued.runId]
+        tap(track)
+        wait(stop)
+        XCTAssertFalse(track.exists)
+        XCTAssertFalse(app.buttons["room-track-run-" + queued.blockerId].exists)
+        let advanced: Status = try await read("live-activity-release-blocker", at: endpoint)
+        XCTAssertTrue(advanced.ok)
+
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let exposed = springboard.staticTexts["Agent run"].firstMatch.waitForExistence(timeout: 2)
+        XCTContext.runActivity(named: exposed ? "SpringBoard exposed the Agent run label" :
+            "SpringBoard did not expose a Live Activity label on this simulator") { _ in }
+        app.activate()
+
+        tap(stop)
+        XCTAssertTrue(stop.waitForNonExistence(timeout: 5))
+        wait(track)
+        let legacy: Status = try await read("live-activity-legacy-source", at: endpoint)
+        XCTAssertTrue(legacy.ok)
+        wait(message(activity.legacyPrompt, in: app))
+        XCTAssertTrue(targetMessage.exists)
+        XCTAssertFalse(track.exists)
+        XCTAssertFalse(trackButtons.firstMatch.exists)
+
+        let released: Status = try await read("live-activity-release-target", at: endpoint)
+        XCTAssertTrue(released.ok)
+        wait(message(activity.result, in: app))
+    }
+
+    @MainActor
+    private func signIn(_ fixture: Contract, at endpoint: URL, in app: XCUIApplication) async throws {
+        let email = app.textFields["room-login-email"]
+        tap(email)
+        email.typeText(fixture.email)
+        tap(app.buttons["room-login-submit"])
+        let codeField = identified("room-login-code", in: app)
+        wait(codeField)
+        let verification: Code = try await read("code", at: endpoint)
+        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        tap(app.buttons["room-login-submit"])
+        wait(tab("Chats", in: app))
+    }
+
+    @MainActor
+    private func pairWorkspace(_ fixture: Contract, in app: XCUIApplication) {
+        tap(tab("Agents", in: app))
+        tap(identified("room-account", in: app))
+        tap(identified("room-pair-workspace", in: app))
+        let source = app.textFields["room-source-address"]
+        tap(source)
+        source.typeText(fixture.sourceOrigin)
+        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
+        tap(app.buttons["room-source-submit"])
+        wait(identified("room-pair-workspace", in: app))
+        tap(app.buttons["Done"].firstMatch)
     }
 
     @MainActor
