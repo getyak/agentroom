@@ -24,8 +24,12 @@ const replyDraft = element('reply-draft'), replyLabel = element('reply-draft-lab
 const verification = element('verification');
 const imageDialog = element<HTMLDialogElement>('image-preview'), imageStatus = element('image-status');
 const imageContent = element<HTMLImageElement>('image-content'), imageClose = element<HTMLButtonElement>('image-close');
+const textFileDialog = element<HTMLDialogElement>('text-file-preview'), textFileStatus = element('text-file-status');
+const textFileTitle = element('text-file-title'), textFileContent = element('text-file-content');
+const textFileClose = element<HTMLButtonElement>('text-file-close');
 const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
-const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement; image: HTMLButtonElement;
+const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement;
+  image: HTMLButtonElement; file: HTMLButtonElement;
   quote: HTMLElement; quoteJump: HTMLButtonElement; quoteMissing: HTMLElement; reply: HTMLButtonElement; replyText?: string; target?: string }>();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const accessText: Record<WorkspaceView['state'], string> = {
@@ -44,6 +48,7 @@ let replyTarget: string | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
+let fileOpener: HTMLButtonElement | undefined;
 
 const imageComposer = __MATRIX_WEB_IMAGE_SEND__ ? bindImageComposer(() => {
   const client = controller, room = activeRoom;
@@ -125,7 +130,8 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     let item = messageItems.get(row.id);
     if (!item) {
       const node = document.createElement('article'), author = document.createElement('strong'),
-        body = document.createElement('p'), time = document.createElement('time'), image = document.createElement('button');
+        body = document.createElement('p'), time = document.createElement('time'), image = document.createElement('button'),
+        file = document.createElement('button');
       const meta = document.createElement('div');
       const quote = document.createElement('aside'), quoteJump = document.createElement('button'), quoteMissing = document.createElement('small');
       quote.className = 'reply-quote';
@@ -156,6 +162,14 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         imageOpener = image;
         void controller.openImage(activeRoom, row.id);
       });
+      file.type = 'button';
+      file.className = 'message-file';
+      file.dataset.testid = 'matrix-web-file-open';
+      file.addEventListener('click', () => {
+        if (!activeRoom || !controller) return;
+        fileOpener = file;
+        void controller.openTextFile(activeRoom, row.id);
+      });
       const reply = document.createElement('button');
       reply.type = 'button';
       reply.className = 'message-reply';
@@ -168,8 +182,8 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         refreshComposer();
         message.focus();
       });
-      node.append(meta, quote, body, image, reply);
-      item = { node, author, body, time, image, quote, quoteJump, quoteMissing, reply };
+      node.append(meta, quote, body, image, file, reply);
+      item = { node, author, body, time, image, file, quote, quoteJump, quoteMissing, reply };
       messageItems.set(row.id, item);
     }
     item.node.className = `message${row.from === owner ? ' mine' : ''}`;
@@ -184,9 +198,13 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     const label = row.quote?.text ?? '';
     setText(item.quoteJump, label);
     item.quoteJump.setAttribute('aria-label', label ? '定位原消息 ' + label : '定位原消息');
-    item.body.hidden = row.image === true;
+    item.body.hidden = row.image === true || row.fileName !== undefined;
     item.image.hidden = row.image !== true;
-    setText(item.body, row.image ? '' : row.text ?? '等待解密');
+    item.file.hidden = row.fileName === undefined;
+    setText(item.file, row.fileName ?? '');
+    if (row.fileName) item.file.setAttribute('aria-label', '查看加密文本文件 ' + row.fileName);
+    else item.file.removeAttribute('aria-label');
+    setText(item.body, item.body.hidden ? '' : row.text ?? '等待解密');
     item.body.classList.toggle('muted', row.text === undefined);
     item.time.hidden = row.time === undefined;
     if (row.time !== undefined) {
@@ -232,6 +250,25 @@ function showImage(image: WorkspaceView['image'], allowFocus: boolean) {
     imageDialog.close();
     const opener = imageOpener;
     imageOpener = undefined;
+    if (allowFocus && opener?.isConnected && !opener.hidden) opener.focus();
+  }
+}
+
+function showTextFile(file: WorkspaceView['textFile'], allowFocus: boolean) {
+  const ready = file?.state === 'ready' ? file : undefined;
+  setText(textFileTitle, ready?.name ?? '加密文本文件');
+  setText(textFileContent, ready ? ready.text || '此文件为空。' : '');
+  textFileContent.hidden = !ready;
+  setText(textFileStatus, file?.state === 'loading' ? '正在核验并解密文本文件…' :
+    file?.state === 'unavailable' ? '暂时无法查看此加密文本文件。' : '');
+  textFileStatus.hidden = !textFileStatus.textContent;
+  if (file && !textFileDialog.open) {
+    textFileDialog.showModal();
+    textFileClose.focus();
+  } else if (!file && textFileDialog.open) {
+    textFileDialog.close();
+    const opener = fileOpener;
+    fileOpener = undefined;
     if (allowFocus && opener?.isConnected && !opener.hidden) opener.focus();
   }
 }
@@ -283,6 +320,7 @@ function render(view: WorkspaceView) {
     imageComposer?.sync();
     showHistory(undefined);
     showImage(undefined, false);
+    showTextFile(undefined, false);
   }
   login.hidden = view.state !== 'login';
   retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
@@ -321,6 +359,7 @@ function render(view: WorkspaceView) {
   historyRevision = nextRevision;
   showHistory(view.history);
   showImage(view.image, !changedRoom);
+  showTextFile(view.textFile, !changedRoom);
   composer.hidden = !activeRoom;
   imageComposer?.sync();
   refreshComposer();
@@ -366,6 +405,8 @@ retry.addEventListener('click', () => {
 disconnect.addEventListener('click', () => { void controller?.disconnect(); });
 imageClose.addEventListener('click', () => controller?.closeImage());
 imageDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeImage(); });
+textFileClose.addEventListener('click', () => controller?.closeTextFile());
+textFileDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeTextFile(); });
 element('back').addEventListener('click', () => {
   const opener = activeRoom && roomItems.get(activeRoom)?.button;
   controller?.select(undefined);

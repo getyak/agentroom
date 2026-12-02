@@ -288,7 +288,7 @@ try {
     await expect(replyDraft).toContainText(replyOriginal);
     await send.press('Enter');
     await expect.poll(() => replyAdmissionHeld).toBe(true);
-    assert.equal(await fixture.redactReplyOriginal(originalId), true);
+    assert.equal(await fixture.redactOriginal(originalId), true);
     const originalProof = page.waitForResponse(response =>
       decodeURIComponent(new URL(response.url()).pathname).endsWith('/event/' + originalId), { timeout: 5_000 });
     const unexpectedDispatch = page.waitForRequest(request =>
@@ -604,6 +604,51 @@ try {
   });
   await expect(imageOpen).toHaveCount(0);
   console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction while SDK sync is held');
+
+  const literalText = '# 联邦文件\n<script>fixture()</script>\n换行保留';
+  const textFileId = await fixture.sendTextFile('联邦示例.md', literalText);
+  const fileOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${textFileId}"]`))
+    .getByTestId('matrix-web-file-open');
+  const beforeFile = mediaRequests.length;
+  await expect(fileOpen).toHaveAccessibleName('查看加密文本文件 联邦示例.md', { timeout: 18_000 });
+  await expect(timeline.getByTestId('matrix-web-file-open').filter({ visible: true })).toHaveCount(1);
+  assert.equal(mediaRequests.length, beforeFile);
+  await expect(timeline).not.toContainText('A separate caption');
+  await expect(timeline).not.toContainText('plaintext-envelope.md');
+  await expect(timeline).not.toContainText('clear-file.md');
+
+  const filePreview = page.getByTestId('matrix-web-file-preview');
+  const renderedText = filePreview.getByTestId('matrix-web-file-content');
+  await fileOpen.press('Enter');
+  await expect(renderedText).toBeVisible();
+  assert.equal(await renderedText.textContent(), literalText);
+  assert.equal(await renderedText.evaluate(node => node.childElementCount), 0);
+  assert.equal(mediaRequests.length, beforeFile + 1);
+  assert.equal(new URL(mediaRequests[beforeFile].url()).origin, homeserver);
+  const fileHeaders = await mediaRequests[beforeFile].allHeaders();
+  assert.ok(fileHeaders.authorization?.startsWith('Bearer '));
+  assert.equal(fileHeaders.cookie, undefined);
+  assert.equal(fileHeaders.referer, undefined);
+  await page.screenshot({ path: join(directory, 'matrix-file-430.png') });
+  await filePreview.getByTestId('matrix-web-file-close').press('Escape');
+  await expect(fileOpen).toBeFocused();
+  await expect(renderedText).toBeEmpty();
+
+  await fileOpen.press('Enter');
+  await expect(renderedText).toHaveText(literalText);
+  await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
+  try {
+    assert.equal(await fixture.redactOriginal(textFileId), true);
+    await expect(filePreview).not.toBeVisible({ timeout: 18_000 });
+    await expect(renderedText).toBeEmpty();
+  } finally {
+    await page.evaluate(() => {
+      window.agentroomFixtureHoldSync = false;
+      dispatchEvent(new Event('agentroom-fixture-release-sync'));
+    });
+  }
+  await expect(fileOpen).toHaveCount(0);
+  console.log('PASS federated encrypted text file opens explicitly, renders literal content, and clears on remote redaction with sync held');
 
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });

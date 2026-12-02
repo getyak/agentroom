@@ -266,6 +266,30 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       }
     }
 
+    async function uploadEncryptedFixture(plain) {
+      const key = randomBytes(32);
+      const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
+      const cipher = createCipheriv('aes-256-ctr', key, iv);
+      const bytes = Buffer.concat([cipher.update(plain), cipher.final()]);
+      const { content_uri: url } = await peer.uploadContent(bytes, { type: 'application/octet-stream', includeFilename: false });
+      return { url, v: 'v2', iv: iv.toString('base64').replace(/=+$/, ''),
+        key: { kty: 'oct', alg: 'A256CTR', ext: true, key_ops: ['encrypt', 'decrypt'], k: key.toString('base64url') },
+        hashes: { sha256: createHash('sha256').update(bytes).digest('base64').replace(/=+$/, '') } };
+    }
+
+    async function sendPlainFixture(content) {
+      const path = `/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${randomUUID()}`;
+      const response = await fetch(peerHome.homeserver + path, {
+        method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(5000),
+        headers: { Authorization: 'Bearer ' + peer.getAccessToken(), 'Content-Type': 'application/json' },
+        body: JSON.stringify(content),
+      });
+      if (!response.ok) throw new Error('The isolated Matrix peer rejected a plaintext fixture.');
+      const { event_id: eventId } = await response.json();
+      if (typeof eventId !== 'string' || !eventId.startsWith('$')) throw new Error('The plaintext fixture has no Matrix event ID.');
+      return eventId;
+    }
+
     let imageId;
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
@@ -332,7 +356,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         await assertOnBothHomeservers(replyId);
         return { originalId };
       },
-      async redactReplyOriginal(originalId) {
+      async redactOriginal(originalId) {
         const redacted = Boolean((await peer.redactEvent(roomId, originalId)).event_id);
         if (redacted) {
           await Promise.all([peer, phone.client].map(account => until(async () => {
@@ -361,31 +385,18 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       },
       async sendImages() {
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMQmLABiBhQKABPBQfhkHwF3wAAAABJRU5ErkJggg==', 'base64');
-        const key = randomBytes(32);
-        const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
-        const cipher = createCipheriv('aes-256-ctr', key, iv);
-        const bytes = Buffer.concat([cipher.update(png), cipher.final()]);
-        const { content_uri: url } = await peer.uploadContent(bytes, { type: 'application/octet-stream', includeFilename: false });
+        const file = await uploadEncryptedFixture(png);
         const { event_id: clearAttachmentId } = await peer.sendMessage(roomId, {
-          msgtype: MsgType.Image, url, body: 'Image without encrypted file metadata',
+          msgtype: MsgType.Image, url: file.url, body: 'Image without encrypted file metadata',
         });
         const image = {
           msgtype: MsgType.Image, body: 'A caption from the Matrix peer.', filename: 'federated-image.png',
           info: { mimetype: 'image/png', size: png.length, w: 2, h: 3 },
-          file: { url, v: 'v2', iv: iv.toString('base64').replace(/=+$/, ''),
-            key: { kty: 'oct', alg: 'A256CTR', ext: true, key_ops: ['encrypt', 'decrypt'], k: key.toString('base64url') },
-            hashes: { sha256: createHash('sha256').update(bytes).digest('base64').replace(/=+$/, '') } },
+          file,
         };
         // The SDK automatically encrypts sendMessage in this room. Use the fixture's loopback client API for the wire negative.
         const clearWireImage = { ...image, body: 'Plaintext outer image fixture', filename: 'plaintext-outer.png' };
-        const raw = await fetch(`${peerHome.homeserver}/_matrix/client/v3/rooms/${encodeURIComponent(roomId)}/send/m.room.message/${randomUUID()}`, {
-          method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(5000),
-          headers: { Authorization: 'Bearer ' + peer.getAccessToken(), 'Content-Type': 'application/json' },
-          body: JSON.stringify(clearWireImage),
-        });
-        if (!raw.ok) throw new Error('The loopback Matrix peer rejected the plaintext image fixture.');
-        const { event_id: plaintextImageId } = await raw.json();
-        if (typeof plaintextImageId !== 'string' || !plaintextImageId.startsWith('$')) throw new Error('The plaintext image event has no Matrix event ID.');
+        const plaintextImageId = await sendPlainFixture(clearWireImage);
         const { event_id: encryptedImageId } = await peer.sendMessage(roomId, image);
         await assertOnBothHomeservers(clearAttachmentId);
         await assertOnBothHomeservers(plaintextImageId, EventType.RoomMessage, content =>
@@ -395,6 +406,19 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         await assertOnBothHomeservers(encryptedImageId);
         imageId = encryptedImageId;
         return { encryptedImageId, clearAttachmentId, plaintextImageId };
+      },
+      async sendTextFile(name, plain) {
+        const bytes = Buffer.from(plain, 'utf8');
+        const file = await uploadEncryptedFixture(bytes);
+        const content = { msgtype: MsgType.File, body: 'A separate caption', filename: name,
+          info: { size: bytes.length, mimetype: 'text/markdown; charset=utf-8' }, file };
+        const { event_id: clearId } = await peer.sendMessage(roomId, { msgtype: MsgType.File, body: 'clear-file.md', url: file.url });
+        const plainId = await sendPlainFixture({ ...content, filename: 'plaintext-envelope.md' });
+        const { event_id: eventId } = await peer.sendMessage(roomId, content);
+        await assertOnBothHomeservers(clearId);
+        await assertOnBothHomeservers(plainId, EventType.RoomMessage);
+        await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
+        return eventId;
       },
       async redactImage() {
         if (!imageId) return false;

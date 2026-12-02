@@ -1,11 +1,14 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { parseEncryptedImage, type EncryptedEventAnchor, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
+import { parseEncryptedTextFile, type EncryptedTextFile } from './encrypted-text-file.ts';
 import { matrixReply, replyExcerpt, type ReplyQuote } from './replies.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
-export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; original?: boolean; replyTo?: string; quote?: ReplyQuote };
+export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string;
+  original?: boolean; replyTo?: string; quote?: ReplyQuote };
+type TextFileAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedTextFile };
 export const timelineLimit = 150;
 
 export function eligibleRoom(room: Room) {
@@ -38,6 +41,12 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
     const { replyTo } = matrixReply('', content, wire, id);
     return { id, from, time, image: true, original: true, ...(replyTo && { replyTo }) };
   }
+  if (content.msgtype === 'm.file') {
+    const file = textFileEvent(event);
+    if (!file) return null;
+    const { replyTo } = matrixReply('', content, wire, id);
+    return { id, from, time, fileName: file.attachment.name, original: true, ...(replyTo && { replyTo }) };
+  }
   if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.text' ||
       typeof content.body !== 'string' || !content.body || (content['m.relates_to']?.rel_type === 'm.replace' || wire['m.relates_to']?.rel_type === 'm.replace')) return null;
   const { body, replyTo } = matrixReply(content.body, content, wire, id);
@@ -45,16 +54,31 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
   return { id, from, time, text: body.slice(0, 16_000).toWellFormed(), ...(original && { original, ...(replyTo && { replyTo }) }) };
 }
 
-export function imageEvent(event: MatrixEvent) {
+function originalEncryptedAttachment(event: MatrixEvent) {
   const eventId = event.getId(), from = event.getSender(), wire = event.getWireContent();
   if (!eventId?.startsWith('$') || !isMXID(from) || event.status !== null || event.isState() || event.isRedacted() || event.replacingEvent() ||
       !event.messageVisibility().visible || event.getWireType() !== 'm.room.encrypted' || wire.algorithm !== megolm || typeof wire.ciphertext !== 'string' ||
       !wire.ciphertext || wire.ciphertext.length > 128 * 1024 || event.getType() !== 'm.room.message' ||
       !event.getClearContent() || event.isDecryptionFailure()) return undefined;
   const original = event.getOriginalContent();
-  if (original['m.relates_to']?.rel_type === 'm.replace') return undefined;
+  if (original['m.relates_to']?.rel_type === 'm.replace' || wire['m.relates_to']?.rel_type === 'm.replace') return undefined;
+  return { eventId, from, ciphertext: wire.ciphertext, original };
+}
+
+export function imageEvent(event: MatrixEvent) {
+  const media = originalEncryptedAttachment(event);
+  if (!media) return undefined;
+  const { original, ...scope } = media;
   const attachment = parseEncryptedImage(original);
-  return attachment && { eventId, from, ciphertext: wire.ciphertext, attachment };
+  return attachment && { ...scope, attachment };
+}
+
+function textFileEvent(event: MatrixEvent) {
+  const media = originalEncryptedAttachment(event);
+  if (!media) return undefined;
+  const { original, ...scope } = media;
+  const attachment = parseEncryptedTextFile(original);
+  return attachment && { ...scope, attachment };
 }
 
 export function joinedStandardRoom(room: Room, mxid: string): RoomGeneration | undefined {
@@ -74,6 +98,15 @@ export function selectedImage(room: Room, mxid: string, eventId: string, events 
   if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
   const image = imageEvent(event);
   return image && { ...image, roomId: room.roomId, generation };
+}
+
+export function selectedTextFile(room: Room, mxid: string, eventId: string, events: readonly MatrixEvent[]): TextFileAnchor | undefined {
+  const generation = joinedStandardRoom(room, mxid);
+  const matches = events.filter(candidate => candidate.getId() === eventId);
+  const event = matches.length === 1 ? matches[0] : undefined;
+  if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
+  const file = textFileEvent(event);
+  return file && { ...file, roomId: room.roomId, generation };
 }
 
 export function selectedReply(room: Room, eventId: string, events: readonly MatrixEvent[]): EncryptedEventAnchor | undefined {

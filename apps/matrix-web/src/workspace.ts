@@ -3,18 +3,20 @@ import { ClientEvent, createClient, EventStatus, EventType, HttpApiEvent, Matrix
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type ShowSasCallbacks, type VerificationRequest, type Verifier } from 'matrix-js-sdk/lib/crypto-api/index.js';
-import { eligibleRoom, joinedStandardRoom, messageRow, roomRow, selectedImage, selectedReply, timelineLimit, type MessageRow, type RoomRow } from './rooms.ts';
+import { eligibleRoom, joinedStandardRoom, messageRow, roomRow, selectedImage, selectedReply, selectedTextFile, timelineLimit,
+  type MessageRow, type RoomRow } from './rooms.ts';
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
 import { expiredPermit, permitDeadline, requestPermit, type Permit } from './permit.ts';
 import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixEncryptedEventProof, matrixImageProof, matrixRoomProof,
   type EncryptedEventAnchor, type RoomGeneration } from './encrypted-image.ts';
+import { readMatrixTextFile, type TextFileContent } from './encrypted-text-file.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { matrixReplyContent, withReplyQuotes } from './replies.ts';
 import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed,
   scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
-import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
+import { ImagePreview, ScopedPreview, type ImagePreviewView, type PreviewView } from './image-preview.ts';
 import type { MatrixImageContent, MatrixImageUpload } from './image-send.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -23,7 +25,8 @@ type VerificationView = { device?: string; phase: 'incoming' | 'waiting' | 'read
   emoji?: [string, string][]; decimal?: number[] };
 export type WorkspaceView = {
   state: ViewState; note?: string; rooms?: RoomRow[]; messages?: MessageRow[]; roomId?: string;
-  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView; image?: ImagePreviewView; history?: HistoryView;
+  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView;
+  image?: ImagePreviewView; textFile?: PreviewView<TextFileContent>; history?: HistoryView;
 };
 
 const quiet = () => {};
@@ -79,6 +82,7 @@ export class MatrixWorkspace {
   private revoke = false;
   private explicitDisconnect = false;
   private readonly imagePreview = new ImagePreview(() => this.publish());
+  private readonly textFilePreview = new ScopedPreview<TextFileContent, TextFileContent>(() => this.publish(), file => file);
   private request?: VerificationRequest;
   private verifier?: Verifier;
   private sas?: ShowSasCallbacks;
@@ -254,6 +258,7 @@ export class MatrixWorkspace {
       this.clearImageUpload();
       this.clearHistory();
       this.imagePreview.close();
+      this.textFilePreview.close();
     }
     this.roomId = id;
     this.publish();
@@ -329,22 +334,26 @@ export class MatrixWorkspace {
     return window;
   }
 
-  async openImage(roomId: string, eventId: string) {
+  openImage(roomId: string, eventId: string) { return this.openAttachment(roomId, eventId, 'image'); }
+
+  openTextFile(roomId: string, eventId: string) { return this.openAttachment(roomId, eventId, 'text'); }
+
+  private async openAttachment(roomId: string, eventId: string, kind: 'image' | 'text') {
     const client = this.client, session = this.session, wave = this.foreground.signal;
     const room = client?.getRoom(roomId);
     if (!client || !session || !room || this.roomId !== roomId || this.current !== 'live' || !this.hasAuthority()) return;
     const visible = this.historyFor(room, session);
     if (!visible) return;
-    const anchor = selectedImage(room, session.mxid, eventId, visible.visible());
+    const selectAttachment = kind === 'image' ? selectedImage : selectedTextFile;
+    const anchor = selectAttachment(room, session.mxid, eventId, visible.visible());
     if (!anchor) return;
     const current = () => {
       if (!this.isForeground(wave) || !this.hasAuthority() || this.current !== 'live' || !this.synchronized ||
           this.client !== client || this.session !== session || this.roomId !== roomId || client.getRoom(roomId) !== room) return false;
       if (this.history?.window !== visible) return false;
-      const latest = selectedImage(room, session.mxid, eventId, visible.visible());
+      const latest = selectAttachment(room, session.mxid, eventId, visible.visible());
       return Boolean(latest && latest.from === anchor.from && latest.ciphertext === anchor.ciphertext &&
-        latest.attachment.revision === anchor.attachment.revision && latest.generation.creation === anchor.generation.creation &&
-        latest.generation.encryption === anchor.generation.encryption && latest.generation.membership === anchor.generation.membership);
+        latest.attachment.revision === anchor.attachment.revision && sameGeneration(anchor.generation, latest.generation));
     };
     const guard = () => { if (!current()) throw expiredPermit(); };
     const verify = async (signal: AbortSignal, check: () => Promise<void>) => {
@@ -352,30 +361,43 @@ export class MatrixWorkspace {
       catch (error) { if (!signal.aborted && current()) this.authorizationError(error); throw error; }
       guard();
     };
-    await this.imagePreview.open(current, async previewSignal => {
+    const prepare = async (previewSignal: AbortSignal) => {
       const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(25_000)]);
       await verify(signal, () => this.checkSession(session, wave, signal));
       await matrixImageProof(session, anchor, signal, guard);
-      const ciphertext = await downloadMatrixImage(session, anchor.attachment, signal, guard);
-      const { bytes, extent } = await decryptMatrixImage(anchor.attachment, ciphertext, signal);
-      guard();
-      return imageThumbnail(bytes, extent, signal);
-    }, async previewSignal => {
+      return signal;
+    };
+    const authorizeView = async (previewSignal: AbortSignal) => {
       const remaining = permitDeadline(undefined, 20_000);
       const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(10_000)]);
       await matrixImageProof(session, anchor, signal, guard);
       await verify(signal, () => verifyMatrixIdentity(session, signal));
-      // Check the browser account after the last Matrix response, just before revealing pixels.
+      // Check the browser account after the last Matrix response, just before revealing the attachment.
       await verify(signal, async () => {
         const permit = await this.matchingPermit(wave, session, signal);
         guard();
         this.installPermit(permit, wave, signal);
       });
       return remaining;
-    });
+    };
+    const attachment = anchor.attachment;
+    if ('name' in attachment) {
+      this.imagePreview.close();
+      await this.textFilePreview.open(current, async signal => readMatrixTextFile(session, attachment, await prepare(signal), guard), authorizeView);
+    } else {
+      this.textFilePreview.close();
+      await this.imagePreview.open(current, async previewSignal => {
+        const signal = await prepare(previewSignal);
+        const ciphertext = await downloadMatrixImage(session, attachment, signal, guard);
+        const { bytes, extent } = await decryptMatrixImage(attachment, ciphertext, signal);
+        guard();
+        return imageThumbnail(bytes, extent, signal);
+      }, authorizeView);
+    }
   }
 
   closeImage() { this.imagePreview.close(); }
+  closeTextFile() { this.textFilePreview.close(); }
 
   private roomWriteScope(roomId: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
@@ -694,6 +716,7 @@ export class MatrixWorkspace {
         if (this.client !== client || sync.signal.aborted) return;
         this.synchronized = phase === 'PREPARED' || phase === 'SYNCING';
         this.imagePreview.revalidate();
+        this.textFilePreview.revalidate();
         if (phase === 'ERROR') this.authorizationError(new AuthorityFailure('Matrix 同步连接中断。', false));
         else if (this.hasAuthority()) this.schedulePublish();
       });
@@ -791,6 +814,7 @@ export class MatrixWorkspace {
     this.clearHistory();
     this.visibleAuthority = false;
     this.imagePreview.close();
+    this.textFilePreview.close();
     this.synchronized = false;
     this.trust = 'unknown';
     this.foreground.abort();
@@ -847,11 +871,13 @@ export class MatrixWorkspace {
 
   private timelineChanged = () => {
     this.imagePreview.revalidate();
+    this.textFilePreview.revalidate();
     this.schedulePublish();
   };
 
   private publish(note?: string) {
     this.imagePreview.revalidate();
+    this.textFilePreview.revalidate();
     if (!this.hasAuthority() || !this.client || !this.session) return;
     if (!this.synchronized) { this.show('connecting', note); return; }
     const rooms = this.client.getRooms().filter(eligibleRoom);
@@ -872,6 +898,7 @@ export class MatrixWorkspace {
     };
     this.current = 'live';
     this.render({ state: 'live', note, rooms: rooms.map(roomRow), roomId: room?.roomId, messages,
-      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification, image: this.imagePreview.view, history: this.history?.allowOlder ? history?.view() : undefined });
+      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification,
+      image: this.imagePreview.view, textFile: this.textFilePreview.view, history: this.history?.allowOlder ? history?.view() : undefined });
   }
 }

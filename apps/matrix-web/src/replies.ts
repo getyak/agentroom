@@ -45,6 +45,7 @@ export type ReplyQuote = { target: string; text: string };
 export function replyExcerpt(original: MessageRow) {
   if (!original.original || !isEventId(original.id)) return '';
   if (original.image) return '加密图片';
+  if (original.fileName) return '加密文本文件';
   const chars = Array.from(original.text ?? '');
   const excerpt = chars.slice(0, 160).join('').replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
   return excerpt && (chars.length > 160 ? excerpt + '…' : excerpt);

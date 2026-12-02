@@ -1,18 +1,19 @@
-export type ImagePreviewView = { state: 'loading' | 'unavailable' } | { state: 'ready'; url: string };
-type ImageProof = (signal: AbortSignal) => Promise<() => number>;
-type PreviewRequest = { current: () => boolean; controller: AbortController; view: ImagePreviewView;
+export type PreviewView<Display extends object> = { state: 'loading' | 'unavailable' } | ({ state: 'ready' } & Display);
+export type ImagePreviewView = PreviewView<{ url: string }>;
+type PreviewProof = (signal: AbortSignal) => Promise<() => number>;
+type PreviewRequest<Display extends object> = { current: () => boolean; controller: AbortController; view: PreviewView<Display>;
   remaining?: () => number; refresh?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout> };
 
-export class ImagePreview {
-  private request?: PreviewRequest;
+export class ScopedPreview<Loaded, Display extends object> {
+  private request?: PreviewRequest<Display>;
   private readonly changed: () => void;
-  private readonly makeURL: (blob: Blob) => string;
-  private readonly revokeURL: (url: string) => void;
+  private readonly present: (loaded: Loaded) => Display;
+  private readonly dispose: (content: Display) => void;
 
-  constructor(changed: () => void, makeURL = (blob: Blob) => URL.createObjectURL(blob), revokeURL = (url: string) => URL.revokeObjectURL(url)) {
+  constructor(changed: () => void, present: (loaded: Loaded) => Display, dispose: (content: Display) => void = () => {}) {
     this.changed = changed;
-    this.makeURL = makeURL;
-    this.revokeURL = revokeURL;
+    this.present = present;
+    this.dispose = dispose;
   }
 
   get view() { return this.request?.view; }
@@ -24,7 +25,7 @@ export class ImagePreview {
     clearTimeout(request.refresh);
     clearTimeout(request.expiry);
     request.controller.abort();
-    if (request.view.state === 'ready') this.revokeURL(request.view.url);
+    if (request.view.state === 'ready') this.dispose(request.view);
     this.changed();
   }
 
@@ -32,14 +33,14 @@ export class ImagePreview {
     if (this.request) this.stillCurrent(this.request);
   }
 
-  private stillCurrent(request: PreviewRequest) {
+  private stillCurrent(request: PreviewRequest<Display>) {
     if (this.request !== request) return false;
     if (request.current() && (request.remaining?.() ?? 1) > 0) return true;
     this.close();
     return false;
   }
 
-  private async authorize(request: PreviewRequest, proof: ImageProof) {
+  private async authorize(request: PreviewRequest<Display>, proof: PreviewProof) {
     const remaining = await proof(request.controller.signal);
     if (!this.stillCurrent(request)) return false;
     const delay = remaining();
@@ -56,18 +57,18 @@ export class ImagePreview {
     return true;
   }
 
-  async open(current: () => boolean, load: (signal: AbortSignal) => Promise<Blob>, proof?: ImageProof) {
+  async open(current: () => boolean, load: (signal: AbortSignal) => Promise<Loaded>, proof?: PreviewProof) {
     this.close();
     if (!current()) return;
-    const request: PreviewRequest = { current, controller: new AbortController(), view: { state: 'loading' } };
+    const request: PreviewRequest<Display> = { current, controller: new AbortController(), view: { state: 'loading' } };
     this.request = request;
     this.changed();
     try {
-      const thumbnail = await load(request.controller.signal);
+      const loaded = await load(request.controller.signal);
       if (!this.stillCurrent(request)) return;
       if (proof && !await this.authorize(request, proof)) return;
       if (!this.stillCurrent(request)) return;
-      request.view = { state: 'ready', url: this.makeURL(thumbnail) };
+      request.view = { ...this.present(loaded), state: 'ready' };
     } catch {
       if (!this.stillCurrent(request)) return;
       clearTimeout(request.refresh);
@@ -76,5 +77,11 @@ export class ImagePreview {
       request.view = { state: 'unavailable' };
     }
     this.changed();
+  }
+}
+
+export class ImagePreview extends ScopedPreview<Blob, { url: string }> {
+  constructor(changed: () => void, makeURL = (blob: Blob) => URL.createObjectURL(blob), revokeURL = (url: string) => URL.revokeObjectURL(url)) {
+    super(changed, blob => ({ url: makeURL(blob) }), ({ url }) => revokeURL(url));
   }
 }
