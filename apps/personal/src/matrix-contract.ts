@@ -36,6 +36,25 @@ export interface MatrixMedia {
 export type MatrixMediaInput = Omit<MatrixMedia, "size"> & { bytes: ArrayBuffer };
 export type MatrixMediaData = { info: MatrixMedia; bytes: ArrayBuffer };
 
+export type MatrixAgentCard = { name: string; description?: string; publicationId?: string };
+export const matrixAgentCardKey = "com.agentstudio.agent_card.v1";
+
+export function readMatrixAgentCard(value: unknown): MatrixAgentCard | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return;
+  const { name, description, publicationId, ...extra } = value as Record<string, unknown>;
+  if (Object.keys(extra).length || typeof name !== "string" || !name.trim() || [...name].length > 80 ||
+      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(name)) return;
+  if (description !== undefined && (typeof description !== "string" || [...description].length > 240 ||
+      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(description))) return;
+  if (publicationId !== undefined && (typeof publicationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(publicationId))) return;
+  return { name: name.trim(), ...(description?.trim() && { description: description.trim() }), ...(publicationId && { publicationId }) };
+}
+
+export function matrixAgentCardBody(card: MatrixAgentCard, caption = "") {
+  const label = `分享了 Agent 名片 · ${card.name}`;
+  return caption.trim() ? `${label}\n\n${caption}` : label;
+}
+
 export type MatrixCommand = (MatrixAgentCommand
   | { action: "connect-managed" }
   | { action: "status" | "logout" }
@@ -59,7 +78,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
-  | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string }
+  | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string; agentCard?: MatrixAgentCard }
   | { action: "media-send"; roomId: string; media: MatrixMediaInput; transactionId: string }
   | { action: "media-preview" | "media-save"; roomId: string; eventId: string }
   | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
@@ -118,6 +137,7 @@ export interface MatrixMessage {
   ownTransactionId?: string;
   replyTo?: string;
   agent?: MatrixOwnAgentPresentation;
+  agentCard?: MatrixAgentCard;
   text: string | null;
   media?: MatrixMedia;
   sentAt: number;

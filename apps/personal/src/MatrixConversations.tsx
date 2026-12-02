@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowDown, ArrowLeft, ChevronRight, Copy, Ellipsis, Hash, LockKeyhole, MessageCircle, Pencil, Reply, Server, Sparkles, Users } from "lucide-react";
-import { isMatrixInvitation, isMatrixOutgoingRequest, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
+import { isMatrixInvitation, isMatrixOutgoingRequest, matrixAgentCardBody, matrixReactionEmoji, type MatrixCommand, type MatrixMessage, type MatrixReactionEmoji, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import { MatrixAgents, MatrixFriendAgentProfile, MatrixGroupAgentPanel, type MatrixAgentTarget } from "./MatrixAgents";
 import { Avatar } from "./ContactAvatar";
@@ -10,6 +10,7 @@ import { Modal } from "./ConversationPanels";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { MatrixMediaMessage, type MatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixChatComposer } from "./MatrixChatComposer";
+import { MatrixAgentCard } from "./MatrixAgentCard";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { matrixDraftKey, updateMatrixDraft, useMatrixDraft } from "./matrix-draft";
 import { FederatedAgentSelector } from "./FederatedAgentCards";
@@ -593,16 +594,17 @@ const matrixChatTime = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minut
 const emptyMatrixTimeline: readonly MatrixMessage[] = [];
 
 function continuesMatrixMessage(message: MatrixMessage, previous: MatrixMessage | undefined, startsDay: boolean) {
-  if (!previous || startsDay || message.replyTo || message.sender !== previous.sender || message.agent || previous.agent ||
+  if (!previous || startsDay || message.replyTo || message.sender !== previous.sender || message.agent || previous.agent || message.agentCard || previous.agentCard ||
       message.text === null || previous.text === null) return false;
   const elapsed = message.sentAt - previous.sentAt;
   return elapsed >= 0 && elapsed <= 2 * 60_000;
 }
 
-function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgent, reacting, original, mediaScope, act, onReact, onReply, onCopyStatus, onJump, onOpenContact }: {
+function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgent, reacting, original, mediaScope, act, onReact, onReply, onCopyStatus, onJump, onOpenContact, onOpenSharedAgent }: {
   message: MatrixMessage; room?: MatrixRoomSummary; mxid?: string; ownName?: string; continued: boolean; failedAgent?: string; reacting: boolean;
   original?: MatrixMessage; mediaScope?: Parameters<typeof MatrixMediaMessage>[0]["scope"]; act: MatrixAction; onReact?(emoji: MatrixReactionEmoji | null): void; onReply?(): void;
   onCopyStatus(message: string): void; onJump?(id: string): void; onOpenContact?(trigger: HTMLButtonElement): void;
+  onOpenSharedAgent?(): Promise<void>;
 }) {
   const mine = message.sender === mxid;
   const isGroup = room?.kind === "group";
@@ -624,7 +626,7 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   </div>;
   const senderName = mine ? ownName || "我" : room?.peerMxid === message.sender ? matrixRoomName(room) :
     matrixNickname(message.senderName, message.sender) ?? "好友";
-  const { agent } = message;
+  const { agent, agentCard } = message;
   const messageTime = new Date(message.sentAt);
   const sentAt = Number.isFinite(messageTime.getTime()) ? messageTime : undefined;
   const portrait = agent ? {
@@ -634,8 +636,15 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   const byline = agent ? <span className="matrix-chat-agent-byline">
     <strong>{agent.name}</strong><small>{mine ? "我的 Agent" : `${senderName} 的 Agent`}</small>
   </span> : <strong className="matrix-chat-sender">{senderName}</strong>;
+  const cardLabel = agentCard ? matrixAgentCardBody(agentCard) : undefined;
+  const caption = message.text === cardLabel ? undefined :
+    cardLabel && message.text?.startsWith(`${cardLabel}\n\n`) ? message.text.slice(cardLabel.length + 2) : message.text;
   const bubble = message.media ? <MatrixMediaMessage key={mediaScope?.expectedDeviceId ?? "unavailable"}
     media={message.media} eventId={message.id} scope={mediaScope} act={act} /> :
+    agentCard ? <div className="matrix-agent-card-message">
+      {caption && <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{caption}</p>}
+      <MatrixAgentCard card={agentCard} onOpen={onOpenSharedAgent} />
+    </div> :
     <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text" title={!isGroup && sentAt ? matrixChatTime.format(sentAt) : undefined}>{message.text === null ? "正在等待解密密钥" : isGroup ? message.text : <GroupInvitationMessage text={message.text} />}</p>;
   return <article className={`matrix-chat-message ${isGroup ? "matrix-group-message" : "matrix-direct-message"} ${mine ? "mine" : ""} ${continued ? "continued" : ""}`}
     data-testid="matrix-message" data-message-id={message.id} tabIndex={-1}>
@@ -668,10 +677,11 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, contactMxids, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef, mediaDrafts }: {
+export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, shareAgents, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, contactMxids, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef, mediaDrafts }: {
   contactDetailsOpen: "chat" | "agents" | null; setContactDetailsOpen(value: "chat" | "agents" | null): void;
   composerRef: RefObject<HTMLTextAreaElement | null>; mediaDrafts: MatrixMediaDrafts;
   roomId: string; room?: MatrixRoomSummary; mxid?: string; deviceId?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
+  shareAgents: readonly Contact[];
   onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(peer: string, trigger: HTMLButtonElement): void; contactMxids: ReadonlySet<string>; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
@@ -758,8 +768,16 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
   const verificationRequest = room?.verification?.phase === "offer" ? "收到核验请求" :
     room?.verification?.phase === "compare" ? "核对验证码" : undefined;
   const contact = canSend && room?.kind === "contact" ? room : undefined;
+  const cardSharing = room && isEstablishedMatrixContact(room) && room.peerMembership === "join";
   const name = room ? matrixRoomName(room) : "正在同步会话";
   const peer = room?.peerMxid;
+  async function openSharedAgent(publicationId: string) {
+    const result = await act({ action: "agent-view", roomId, expectedAccount: mxid, expectedDeviceId: deviceId });
+    if (!timeline.current) return;
+    const card = result.agents?.cards.find(candidate => candidate.publicationId === publicationId);
+    if (!card) throw new Error("该 Agent 暂不可用，可能仍在同步或已取消共享。");
+    onOpenAgent({ roomId, publicationId, targetKey: card.targetKey, name: card.name, avatar: card.avatar });
+  }
   return <>
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
@@ -795,9 +813,11 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
           const day = new Date(message.sentAt);
           const startsDay = !isGroup && Number.isFinite(day.getTime()) && day.toDateString() !== new Date(previous?.sentAt ?? NaN).toDateString();
           const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
+          const publicationId = cardSharing && peer === message.sender ? message.agentCard?.publicationId : undefined;
           return <Fragment key={message.id}>
             {startsDay && <div className="im-date matrix-chat-date" data-testid="matrix-chat-date"><span>{matrixChatDay.format(day)}</span></div>}
             <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} mediaScope={mediaScope} act={act} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
+              onOpenSharedAgent={publicationId ? () => openSharedAgent(publicationId) : undefined}
               onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
               original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}
                onCopyStatus={setCopyStatus}
@@ -815,7 +835,8 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, a
     {reactionError && <p className="im-composer-hint friends-error" role="alert" data-testid="matrix-reaction-error">{reactionError}</p>}
     {copyStatus && <p className="im-composer-hint" role="status" data-testid="matrix-copy-status">{copyStatus}</p>}
     {canSend && mxid && deviceId && draftKey ? <MatrixChatComposer key={deviceId} inputRef={composerRef} roomId={roomId} mxid={mxid} deviceId={deviceId}
-      agents={contact ? ownAgents : undefined} act={act} draft={draft} draftKey={draftKey} mediaDrafts={mediaDrafts}
+      agents={contact ? ownAgents : undefined} shareAgents={cardSharing ? shareAgents : undefined}
+      act={act} draft={draft} draftKey={draftKey} mediaDrafts={mediaDrafts}
       original={draft.replyTo ? messagesById.get(draft.replyTo) : undefined}
       onSent={result => {
         jumpToLatest();

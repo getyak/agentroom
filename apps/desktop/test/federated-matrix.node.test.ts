@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_AGENT_PREVIEW, organizeMatrixContactRooms,
   readContactAgentPreview, readMatrixCommand, readMatrixHome,
@@ -7,11 +7,54 @@ import {
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
 import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { beginMatrixSend, matrixAgentMentionAt, updateMatrixDraft } from "../../personal/src/matrix-draft";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
 const carol = "@carol:b.example";
 const roomId = "!contact";
+
+test("Agent mentions accept multi-word queries and identify only the active token", () => {
+  const draft = "试试＠Travel Research 这位助手";
+  assert.deepEqual(matrixAgentMentionAt(draft, "试试＠Travel Research".length), {
+    query: "Travel Research", start: "试试".length, end: "试试＠Travel Research".length,
+  });
+  assert.deepEqual(matrixAgentMentionAt("@", 1), { query: "", start: 0, end: 1 });
+  assert.equal(matrixAgentMentionAt("alice@example.org", 17), undefined);
+  assert.deepEqual(matrixAgentMentionAt("@Travel ", 8), { query: "Travel ", start: 0, end: 8 });
+  assert.equal(matrixAgentMentionAt("@Travel\n", 8), undefined);
+  assert.equal(matrixAgentMentionAt("@Travel\nResearch", 16), undefined);
+  assert.equal(matrixAgentMentionAt("@Travel", 4), undefined);
+});
+
+test("retrying a card send after reload preserves a separate selection of the same Agent", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key),
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  try {
+    const key = "card-draft-retry";
+    const card = { name: "Travel Researcher" };
+    updateMatrixDraft(key, { text: "First caption", agentCard: card, cardContactId: "travel", cardSelectionId: crypto.randomUUID() });
+    const original = beginMatrixSend(key, "DEVICE");
+    assert.ok(original);
+    updateMatrixDraft(key, { agentCard: undefined, cardContactId: undefined, cardSelectionId: undefined });
+    updateMatrixDraft(key, { text: "Second caption", agentCard: card, cardContactId: "travel", cardSelectionId: crypto.randomUUID() });
+    vi.resetModules();
+    const reopened = await import("../../personal/src/matrix-draft");
+    const retry = reopened.beginMatrixSend(key, "DEVICE");
+    assert.ok(retry);
+    assert.equal(retry.transactionId, original.transactionId);
+    reopened.finishMatrixSend(key, retry);
+    const next = reopened.beginMatrixSend(key, "DEVICE");
+    assert.equal(next?.text, "Second caption");
+    assert.deepEqual(next?.agentCard, card);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {
   const base = { title: "Friend", kind: "contact", membership: "join", encrypted: true, accepted: true, peerMxid: bob } as const;
@@ -66,6 +109,15 @@ test("the reaction command only accepts a room, a confirmed target and a support
     { emoji: undefined }, { redactEventId: "$other-reaction" }, { sender: bob }]) {
     assert.throws(() => readMatrixCommand({ ...command, ...invalid }));
   }
+});
+
+test("a friend card accepts an optional caption and cannot carry invocation settings", () => {
+  const command = { action: "send", roomId, text: "", transactionId: "one-card", agentCard: { name: "Research" } };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: undefined }));
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: { name: "Research", instructions: "private" } }));
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: { name: "Research", publicationId: "https://example.org" } }));
+  assert.throws(() => readMatrixCommand({ ...command, text: "字".repeat(10922) }));
 });
 
 test("pre-verification Agent sharing can advertise selected names without granting files or tools", () => {
