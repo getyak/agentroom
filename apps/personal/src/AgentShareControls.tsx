@@ -9,8 +9,8 @@ import { desktopBridge } from "./native";
 import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
-type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean };
-type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; cardShareExpiration?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean };
+type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
@@ -43,6 +43,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const [description, setDescription] = useState("");
   const [includeModel, setIncludeModel] = useState(false);
   const [shareDuration, setShareDuration] = useState("");
+  const [requireApproval, setRequireApproval] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -101,10 +102,12 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       const recipient = audience === "friend" ? friend : audience === "email" ? email.trim() : undefined;
       const fields = { localAgentId: contact.id, name: name.trim(), description: description.trim(), audience,
         ...(recipient && { recipient }), ...(account?.cardProfiles && { includeModel }),
-        ...(account?.cardShareExpiration && shareDuration && { shareDuration }) };
+        ...(account?.cardShareExpiration && shareDuration && { shareDuration }),
+        ...(account?.cardShareApproval && audience !== "public" && requireApproval && { requireApproval: true }) };
       const fingerprint = JSON.stringify(fields);
       if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, clientId: key() };
       const { card, url } = await action<{ card: Card; url: string }>("card-create", { ...fields, clientId: pending.current.clientId });
+      if (fields.requireApproval && !card.requiresApproval) throw new Error("暂时无法确认这条分享的审批规则，请重试。");
       pending.current = null;
       setCards(current => [{ ...card, url }, ...current.filter(item => item.id !== card.id)]);
       setCreatedId(card.id);
@@ -165,7 +168,13 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       {account.cardProfiles && <fieldset><legend className="sr-only">名片资料</legend>
         <label><input type="checkbox" checked={includeModel} onChange={event => setIncludeModel(event.target.checked)} data-testid="im-agent-sharing-model" />显示当前模型和思考深度</label>
       </fieldset>}
-      <p className="friends-muted">{audience === "public" ? "访客无需登录。第一次发消息时，你会在「审批」里收到请求。" : "朋友验证受邀账号后可以直接开始聊天。"}</p>
+      {account.cardShareApproval && audience !== "public" && <label className="friends-field">
+        <span><input type="checkbox" checked={requireApproval} onChange={event => setRequireApproval(event.target.checked)}
+          data-testid="im-agent-share-require-approval" /> 首问需要我审批</span>
+      </label>}
+      <p className="friends-muted">{audience === "public" ? "访客无需登录。第一次发消息时，你会在「审批」里收到请求。"
+        : account.cardShareApproval && requireApproval ? "受邀者可以打开对话。你批准首问后，Agent 才会开始处理。"
+        : "朋友验证受邀账号后可以直接开始聊天。"}</p>
       <button type="submit" className="im-primary" disabled={busy || linksPending || !name.trim() || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>
     </form>}
     {cards.length > 0 && <section className="im-agent-sharing-links">
@@ -176,6 +185,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
         {card.expiresAt && <p className="friends-muted" data-testid="im-agent-share-expiration">
           {card.expired ? "已到期" : "到期时间"} · {new Date(card.expiresAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
         </p>}
+        {card.requiresApproval && <p className="friends-muted" data-testid="im-agent-share-approval-policy">首问需要审批</p>}
         {confirmation === card.id ? <div className="friends-actions"><p>撤销后，访客无法继续通过这条链接聊天。</p>
           <button type="button" className="friends-button" disabled={busy} onClick={() => void run(async () => {
             await action("card-revoke", { cardId: card.id });

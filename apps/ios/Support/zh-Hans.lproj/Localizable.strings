@@ -306,3 +306,10 @@
 "The attachment send couldn’t be confirmed. Retry the same message." = "无法确认附件是否已发送，请重试同一条消息。";
 "The previous send may already have reached the Agent." = "Agent 可能已经收到之前的消息。";
 "The workspace can’t send attachments right now." = "工作区暂时无法发送附件。";
+"Require approval for the first message" = "首问需要我审批";
+"Recipients can accept the invitation before you approve their first message." = "收件人可以先接受邀请，你可以在收到首问后审批。";
+"First message requires owner approval" = "首问需要分享人审批";
+"Waiting for the Agent owner to approve your message." = "正在等待 Agent 分享人审批你的消息。";
+"The Agent owner did not approve this request." = "Agent 分享人未批准这次请求。";
+"First-message approval is unavailable on the source Mac." = "来源 Mac 暂不支持首问审批。";
+"Could not verify the share approval rule. Retry the same request." = "暂时无法确认这条分享的审批规则，请重试。";

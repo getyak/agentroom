@@ -282,6 +282,13 @@ private struct RoomReceivedAgentRow: View {
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
                 .accessibilityIdentifier("room-received-agent-status-\(invitation.id)")
+            if invitation.requiresApproval == true &&
+                (invitation.status == .pending || (invitation.status == .accepted && invitation.expiresAt == nil)) {
+                Text("First message requires owner approval")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-received-agent-approval-policy")
+            }
             actions
                 .disabled(store.receivedAgentInvitationActions.contains(invitation.id))
         }
@@ -355,6 +362,11 @@ struct RoomSharedCardView: View {
                         Text(current.name).font(.title2.weight(.semibold))
                         if let owner = current.ownerName { Text(owner).foregroundStyle(.secondary) }
                         if !current.description.isEmpty { Text(current.description).foregroundStyle(.secondary) }
+                        if current.requiresApproval && !current.declined {
+                            Label("First message requires owner approval", systemImage: "lock")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
                         if current.declined {
                             Label("You declined this invitation. Ask the owner to share again.", systemImage: "xmark.circle")
                                 .foregroundStyle(.secondary)

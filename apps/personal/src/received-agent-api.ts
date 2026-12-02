@@ -11,6 +11,7 @@ export type ReceivedAgentInvitation = {
   conversationId?: string;
   conversationUpdatedAt?: number;
   expiresAt?: number | null;
+  requiresApproval?: boolean;
   url?: string;
 };
 export type ReceivedAgentCursor = { createdAt: number; id: string };

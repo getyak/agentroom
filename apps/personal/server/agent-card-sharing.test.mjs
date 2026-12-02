@@ -154,6 +154,65 @@ test('a share deadline stops new claims and late delivery while an authorized re
   assert.doesNotThrow(() => checkFriendsRelease(database, ''));
 });
 
+test('a directed share can require owner approval before running the first accepted recipient message', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('approval-sharing-owner@example.test');
+  const recipient = await f.login('approval-sharing-peer@example.test', true);
+  const wrong = await f.login('approval-sharing-other@example.test');
+  const actorCode = recipient.profile.code;
+  const { relationship } = await f.ok('request', { code: actorCode, version: 0 }, owner.auth);
+  const acceptedFriend = (await f.ok('respond', { code: owner.profile.code, version: relationship.version, decision: 'accept' }, recipient.auth)).relationship;
+
+  const input = { audience: 'email', recipient: 'approval-sharing-peer@example.test', requireApproval: true, clientId: randomUUID() };
+  const { card } = await f.create(owner.auth, input);
+  assert.equal(card.requiresApproval, true);
+  assert.equal((await f.create(owner.auth, input)).card.id, card.id);
+  assert.equal((await f.raw('card-create', { localAgentId: 'local_codex', name: 'Codex', description: '聊聊书', ...input,
+    requireApproval: false }, owner.auth)).status, 409);
+  const accept = issued => f.ok('card-received-answer', { actorCode, cardId: issued.id, decision: 'accept' }, recipient.auth);
+  const accepted = (await accept(card)).invitation;
+  assert.equal(accepted.status, 'accepted');
+  assert.equal(accepted.requiresApproval, true);
+  assert.equal((await accept(card)).invitation.conversationId, accepted.conversationId);
+  const chat = await f.open(card, {}, recipient.auth);
+  assert.equal(chat.conversation.id, accepted.conversationId);
+  assert.equal(chat.access, 'unrequested');
+  const prompt = { token: card.token, conversationId: chat.conversation.id, clientId: randomUUID(), text: 'A question needing approval' };
+  const pending = await f.ok('card-send', prompt, chat.auth);
+  assert.equal(pending.access, 'pending');
+  assert.equal((await f.ok('card-send', prompt, chat.auth)).messages.length, 1);
+  assert.equal((await f.received(recipient)).invitations.find(item => item.id === card.id).status, 'awaiting_approval');
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs, []);
+  const decision = { conversationId: chat.conversation.id, requestId: pending.messages[0].id, decision: '7d', expectedStatus: 'pending' };
+  assert.equal((await f.raw('card-decide', decision, wrong.auth)).status, 404);
+  await f.ok('card-decide', decision, owner.auth);
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs.map(job => job.id), [decision.requestId]);
+  const claim = randomBytes(32).toString('base64url');
+  await f.ok('card-claim', { jobId: decision.requestId, claim }, owner.auth);
+  await f.ok('card-finish', { jobId: decision.requestId, claim, text: 'Approved reply' }, owner.auth);
+  const reloaded = await f.ok('card-view', { token: card.token }, chat.auth);
+  assert.equal(reloaded.conversation.id, accepted.conversationId);
+  assert.equal(reloaded.messages.at(-1).text, 'Approved reply');
+
+  const { card: friendLink } = await f.create(owner.auth, { audience: 'friend', recipient: actorCode, requireApproval: true });
+  const friendChat = await f.open(friendLink, {}, recipient.auth);
+  const friendPending = await f.ok('card-send', { ...prompt, token: friendLink.token, conversationId: friendChat.conversation.id,
+    clientId: randomUUID() }, friendChat.auth);
+  await f.ok('respond', { code: actorCode, version: acceptedFriend.version, decision: 'remove' }, owner.auth);
+  assert.equal((await f.raw('card-decide', { ...decision, conversationId: friendChat.conversation.id,
+    requestId: friendPending.messages[0].id }, owner.auth)).status, 403);
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs, []);
+
+  const database = new DatabaseSync(f.databasePath, { readOnly: true });
+  try {
+    const prior = 'export const agentCardShareExpirationVersion = 1;';
+    assert.throws(() => checkFriendsRelease(database, prior), /shares requiring owner approval/);
+    assert.doesNotThrow(() => checkFriendsRelease(database, prior + '\nexport const agentCardShareApprovalVersion = 1;'));
+    for (const issued of [card, friendLink]) await f.ok('card-revoke', { cardId: issued.id }, owner.auth);
+    assert.doesNotThrow(() => checkFriendsRelease(database, prior));
+  } finally { database.close(); }
+});
+
 test('a person can feature only an active public Agent conversation link they own', async t => {
   const f = await fixture(t);
   const owner = await f.login('showcase-owner@example.test');

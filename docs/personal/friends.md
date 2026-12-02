@@ -41,7 +41,7 @@ AGENTROOM_FRIENDS_URL=https://friends.example.org \
 
 默认端口为 18753，可用 `AGENTROOM_FRIENDS_PORT` 修改。默认静态目录为个人 Web 构建的 `apps/personal/dist`，可用 `AGENTROOM_FRIENDS_STATIC_DIR` 覆盖。默认数据库位置为仓库的 `.local/friends`，长期部署应设独立持久目录并备份 SQLite。只在回环端口由受控反向代理接入且该代理会覆盖访客 IP 头时设置 `AGENTROOM_FRIENDS_TRUST_PROXY=1`。默认读取 `X-Real-IP`。由 Cloudflare Tunnel 直接接入时，可以设置 `AGENTROOM_FRIENDS_PROXY_IP_HEADER=cf-connecting-ip`。
 
-回滚时先运行 `node dev/check-friends-release.mjs <friends.sqlite> <候选服务的 agent-card-sharing.mjs>`。存在未撤销的限时分享时，目标服务必须支持到期检查，包括已到期且只读的原会话。若检查拒绝，保留当前服务端。需要回退界面时可将静态目录切回上一个已验证版本。
+回滚时先运行 `node dev/check-friends-release.mjs <friends.sqlite> <候选服务的 agent-card-sharing.mjs>`。存在未撤销的限时分享时，目标服务必须支持到期检查，包括已到期且只读的原会话。存在仍未撤销且要求首问审批的定向分享时，目标服务必须支持该审批规则。若检查拒绝，保留当前服务端。需要回退界面时可将静态目录切回上一个已验证版本。
 
 正式服务通过 `AGENTROOM_FRIENDS_RESEND_API_KEY` 和 `AGENTROOM_FRIENDS_MAIL_FROM` 配置邮箱投递。使用该服务专用的发信凭据和已验证的发件地址，两项在服务端同时配置。验证码有效期为 10 分钟，每份最多验证 5 次。配置邮件或 Apple、Google 后服务会要求账号登录，升级时应同步提供支持登录的客户端。移除发信配置会暂停发送新验证码，已建立的登录和登录要求仍有效。全新服务在未配置任何登录方式时保留旧名片流程。旧邀请链接启用登录后仍可用于申请，账号本人要重新复制时可更换为新的链接。 [Resend 发信接口](https://resend.com/docs/api-reference/emails/send-email)
 

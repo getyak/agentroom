@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
 import { createPersonalServer } from '../apps/personal/server/index.mjs';
 
@@ -407,24 +408,69 @@ try {
   await freshGuest.bringToFront();
   await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText(
     realCodex ? approvalMarker : '已通过本机工作区回复。', { timeout: realCodex ? 120_000 : 15_000 });
-  if (realCodex) {
-    const email = 'real-received-agent@example.test';
-    const { card: ownShare } = await workspaceRequest('/friends', { action: 'card-create', audience: 'email', recipient: email,
-      clientId: randomUUID(), localAgentId: workspaceAgent.id, name: 'Real Codex invitation', description: 'Isolated acceptance' });
-    const verifiedRecipient = await newPage();
-    await verifiedRecipient.goto(contactsURL);
-    await signIn(verifiedRecipient, email);
-    const row = verifiedRecipient.getByTestId('received-agent-row')
-      .and(verifiedRecipient.locator(`[data-invitation-id="${ownShare.id}"]`));
-    await row.getByTestId('received-agent-accept').click();
-    await row.getByTestId('received-agent-open').click();
-    const marker = `RECEIVED-${randomBytes(6).toString('hex')}`;
-    await send(verifiedRecipient, `Reply with this exact verification code and nothing else: ${marker}`);
-    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker, { timeout: 120_000 });
-    await verifiedRecipient.reload();
-    await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(marker);
-    console.log('PASS actual Codex inference through approved guest and received Agent conversations');
+  const gatedEmail = 'approval-recipient@example.test';
+  const gatedName = 'Agent invitation with first-message approval';
+  await creator.bringToFront();
+  await creator.getByTestId('im-nav-contacts').click();
+  await creator.getByTestId(`im-contact-${workspaceAgent.id}`).click();
+  await creator.getByTestId('im-agent-profile-open').click();
+  await creator.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
+  await creator.getByTestId('im-agent-sharing-email').check();
+  await creator.getByTestId('im-agent-sharing-email-input').fill(gatedEmail);
+  await creator.getByTestId('im-agent-sharing-name').fill(gatedName);
+  await creator.getByTestId('im-agent-share-require-approval').check();
+  await creator.getByTestId('im-agent-sharing-create').click();
+  await expect(creator.getByTestId('im-agent-share-approval-policy')).toBeVisible();
+  const { cards } = await workspaceRequest('/friends', { action: 'card-list' });
+  const ownShare = cards.find(card => card.name === gatedName);
+  assert.equal(ownShare?.requiresApproval, true);
+  if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-directed-approval-receipt.png') });
+  await creator.getByTestId('personal-modal-close').click();
+  await creator.getByTestId('im-nav-approvals').click();
+  const verifiedRecipient = await newPage();
+  await verifiedRecipient.goto(contactsURL);
+  await signIn(verifiedRecipient, gatedEmail);
+  const row = verifiedRecipient.getByTestId('received-agent-row')
+    .and(verifiedRecipient.locator(`[data-invitation-id="${ownShare.id}"]`));
+  await expect(row.getByTestId('received-agent-approval-policy')).toBeVisible();
+  await row.getByTestId('received-agent-accept').click();
+  await expect(row).toHaveAttribute('data-status', 'accepted');
+  await row.getByTestId('received-agent-open').click();
+  const receivedChat = verifiedRecipient.getByTestId('agent-share-conversation');
+  await expect(receivedChat).toHaveAttribute('data-access', 'unrequested');
+  const readRecipientChat = async () => {
+    const response = await verifiedRecipient.request.post(endpoint, { headers: { Origin: service.origin },
+      data: { action: 'card-view', token: ownShare.token } });
+    assert.equal(response.status(), 200);
+    return response.json();
+  };
+  const original = await readRecipientChat();
+  const marker = `RECEIVED-${randomBytes(6).toString('hex')}`;
+  const question = realCodex ? `Reply with this exact verification code and nothing else: ${marker}` : approvalQuestion;
+  const expectedReply = realCodex ? marker : '已通过本机工作区回复。';
+  await send(verifiedRecipient, question);
+  await expect(receivedChat).toHaveAttribute('data-access', 'pending');
+  const directory = new DatabaseSync(join(dataDir, 'friends.sqlite'), { readOnly: true });
+  try {
+    const work = directory.prepare('SELECT 1 FROM agent_card_jobs WHERE conversation_id = ?').get(original.conversation.id);
+    assert.equal(work, undefined, 'no execution is created before owner approval');
+  } finally {
+    directory.close();
   }
+  const { requests: waiting } = await workspaceRequest('/friends', { action: 'card-inbox' });
+  const originalRequest = waiting.find(item => item.id === original.conversation.id && item.status === 'pending');
+  assert.ok(originalRequest, 'the inbox contains the exact original recipient conversation');
+  if (evidence) await receivedChat.screenshot({ path: join(evidence, 'received-agent-first-message-pending.png') });
+  await creator.bringToFront();
+  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`).click();
+  await creator.getByTestId('im-agent-visitor-7d').click();
+  await verifiedRecipient.bringToFront();
+  await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply, { timeout: realCodex ? 120_000 : 15_000 });
+  await verifiedRecipient.goto(contactsURL);
+  await row.getByTestId('received-agent-open').click();
+  await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply);
+  assert.equal((await readRecipientChat()).conversation.id, original.conversation.id);
+  console.log('PASS invited recipient accepts, waits for owner approval and resumes the same conversation with the approved reply' + (realCodex ? ' from actual Codex' : ''));
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
 

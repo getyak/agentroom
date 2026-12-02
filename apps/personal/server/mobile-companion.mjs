@@ -488,7 +488,7 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...source(), explicitShareAudience: true, shareExpiration: true, textAttachments: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals,
+    return { ...source(), explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals,
       ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
   }
 
@@ -559,7 +559,7 @@ export function createMobileCompanion({
   }
 
   async function createShare(request, id, { current, revalidate }) {
-    const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description', 'shareDuration']);
+    const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description', 'shareDuration', 'requireApproval']);
     await refreshAgents();
     authorize(current);
     const contact = requireSharing(id);
@@ -574,13 +574,15 @@ export function createMobileCompanion({
       throw invalid();
     }
     const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
-    const { shareDuration } = input;
+    const { shareDuration, requireApproval } = input;
     if (shareDuration !== undefined && !['1d', '7d', '30d'].includes(shareDuration)) throw invalid();
+    if (requireApproval !== undefined && typeof requireApproval !== 'boolean') throw invalid();
     const result = await sharing.create({ action: 'card-create', localAgentId: id, clientId: clientId(input.clientId, 22, 80),
       name, description: input.description === undefined ? '' : field(input.description, 400, true),
-      audience, ...(recipient && { recipient }), ...(shareDuration && { shareDuration }) }, revalidate);
+      audience, ...(recipient && { recipient }), ...(shareDuration && { shareDuration }),
+      ...(requireApproval !== undefined && { requireApproval }) }, revalidate);
     requireWriteReceipt(current);
-    return { url: result.url, cardId: result.card.id,
+    return { url: result.url, cardId: result.card.id, ...(result.card.requiresApproval && { requiresApproval: true }),
       ...(result.card.expiresAt != null && { expiresAt: result.card.expiresAt, expired: result.card.expired }) };
   }
 
@@ -634,8 +636,9 @@ export function createMobileCompanion({
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, access);
-      return { shares: cards.map(({ id, url, audience, recipient, expiresAt, expired }) => ({
+      return { shares: cards.map(({ id, url, audience, recipient, expiresAt, expired, requiresApproval }) => ({
         id, url, ...(audience && { audience }), ...(recipient && { recipient }), ...(expiresAt != null && { expiresAt, expired }),
+        ...(requiresApproval && { requiresApproval: true }),
       })) };
     }
     const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);

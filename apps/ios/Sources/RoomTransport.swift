@@ -288,11 +288,11 @@ struct SourceTransport: Sendable {
     }
 
     func call<Value: Decodable & Sendable>(
-        _ type: Value.Type, _ path: String, body: [String: String]? = nil, numbers: [String: Int] = [:],
+        _ type: Value.Type, _ path: String, body: [String: String]? = nil, numbers: [String: Int] = [:], flags: [String: Bool] = [:],
         method: String? = nil
     ) async throws -> Value {
         let proof = try await proof()
         return try await http.call(type, origin: source.url, path: "api/mobile/v1/" + path, token: proof.proof,
-                                   deviceToken: source.deviceToken, body: body, numberFields: numbers, method: method)
+                                   deviceToken: source.deviceToken, body: body, numberFields: numbers, flagFields: flags, method: method)
     }
 }

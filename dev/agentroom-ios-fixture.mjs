@@ -302,12 +302,12 @@ if (process.env.AGENTROOM_MATRIX_TEST_PYTHON) {
 
 const pathSecret = token();
 const matchesReply = (text, turn) => typeof text === 'string' && text.trim() === turn.reply;
-async function receivedConversation() {
+async function receivedConversation(status = 'accepted') {
   const auth = { bearer: phone.sessionToken };
   const { invitations } = await friend({ action: 'card-received', actorCode: phone.profile.code }, auth);
   const accepted = invitations.find(item => item.id === receivedCards.accepted.id);
   const declined = invitations.find(item => item.id === receivedCards.declined.id);
-  if (accepted?.status !== 'accepted' || declined?.status !== 'declined') throw new Error('Unexpected received invitation state');
+  if (accepted?.status !== status || declined?.status !== 'declined') throw new Error('Unexpected received invitation state');
   const view = await friend({ action: 'card-view', token: receivedCards.accepted.token, conversationId: accepted.conversationId }, auth);
   return { ...view, revocableConversationId: invitations.find(item => item.id === receivedCards.revocable.id)?.conversationId };
 }
@@ -337,7 +337,7 @@ control = createServer(async (request, response) => {
         receivedCards = {
           accepted: inference ? (await workspaceAction(cardWorkspace, '/friends', { action: 'card-create', clientId: randomUUID(),
             localAgentId: agentId, name: 'Research Agent', description: 'Shared by the fixture owner.', audience: 'email',
-            recipient: emails.phone })).card : await share('Research Agent', emails.phone),
+            recipient: emails.phone, requireApproval: true })).card : await share('Research Agent', emails.phone),
           declined: await share('Planner Agent', emails.phone),
           revocable: await share('Audit Agent', emails.phone),
           alternate: await share('Alternate Agent', emails.alternate),
@@ -350,6 +350,16 @@ control = createServer(async (request, response) => {
       const { conversation, messages, revocableConversationId } = await receivedConversation();
       return responseJSON(response, { conversationId: conversation.id, revocableConversationId,
         hasMessage: messages.some(message => message.role === 'visitor' && message.text === sharedPrompt) });
+    }
+    if (command === 'approve-shared-request' && inference && receivedCards) {
+      const auth = { bearer: cardOwner.sessionToken };
+      const { conversation } = await receivedConversation('awaiting_approval');
+      const { requests } = await friend({ action: 'card-inbox' }, auth);
+      const request = requests.find(item => item.id === conversation.id && item.status === 'pending' && item.text === sharedPrompt);
+      const { jobs } = await friend({ action: 'card-work' }, auth);
+      if (!request || jobs.some(item => item.cardId === receivedCards.accepted.id)) return responseJSON(response, { ok: false });
+      await friend({ action: 'card-decide', conversationId: conversation.id, requestId: request.requestId, decision: '7d' }, auth);
+      return responseJSON(response, { ok: true });
     }
     if (command === 'check-shared-reply' && inference && receivedCards) {
       const { messages } = await receivedConversation();
@@ -546,6 +556,10 @@ control = createServer(async (request, response) => {
     if (liveActivity && command === 'live-activity-release-target') {
       heldRuns.get(liveActivity.targetPrompt).resolve();
       return responseJSON(response, { ok: true });
+    }
+    if (command === 'check-directed-share') {
+      const { cards } = await desktop('/friends', { action: 'card-list' });
+      return responseJSON(response, { ok: cards.some(card => card.audience === 'email' && card.requiresApproval === true) });
     }
     if (command === 'check-approval') {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });

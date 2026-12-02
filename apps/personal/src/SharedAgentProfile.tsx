@@ -10,6 +10,7 @@ export type SharedAgentCard = {
   ownerName: string;
   audience: "public" | "friend" | "email";
   expiresAt?: number;
+  requiresApproval?: boolean;
   profile?: {
     harness: "codex" | "pi";
     color: string;
