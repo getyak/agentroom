@@ -2,6 +2,11 @@ name: CI
 
 on:
   workflow_dispatch:
+    inputs:
+      compile_ios:
+        description: Compile the AgentRoom iOS Simulator target
+        type: boolean
+        default: false
   push:
     branches: [main, "feat/**"]
   pull_request:
@@ -14,6 +19,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  ios-compile:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.compile_ios }}
+    uses: ./.github/workflows/ios-compile.yml
+
   go:
     name: Go (vet, test)
     runs-on: ubuntu-latest
