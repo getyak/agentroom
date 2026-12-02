@@ -1404,6 +1404,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
         cardShareApproval: true,
+        cardSentRequests: true,
         cardShareExpiration: true,
         messageReplies: true,
         ...(matrix && { managedMatrix: true }),

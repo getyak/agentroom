@@ -35,13 +35,13 @@ export async function api<T>(
       );
     return response.body as T;
   }
+  let authChannel: BroadcastChannel | undefined;
   if (path === "/friends" && body && typeof body === "object" && "action" in body &&
       (body.action === "auth-logout" || body.action === "auth-verify" || body.action === "auth-provider-finish") &&
       !signal?.aborted && typeof BroadcastChannel !== "undefined") {
     try {
-      const channel = new BroadcastChannel(friendsBrowserAuthChannel);
-      try { channel.postMessage("changing"); }
-      finally { channel.close(); }
+      authChannel = new BroadcastChannel(friendsBrowserAuthChannel);
+      authChannel.postMessage("changing");
     } catch { /* Browsers may disallow cross-tab signaling. */ }
   }
   const timeout = AbortSignal.timeout(15000);
@@ -51,6 +51,11 @@ export async function api<T>(
     headers:
       body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }).finally(() => {
+    if (!authChannel) return;
+    try { authChannel.postMessage("changed"); }
+    catch { /* The request completed even if other tabs cannot be notified. */ }
+    finally { authChannel.close(); }
   });
   const result = response.status === 204 ? null : await response.json();
   if (!response.ok)

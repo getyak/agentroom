@@ -585,6 +585,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let cardShareExpiration: Bool?
     let cardShareApproval: Bool?
+    let cardSentRequests: Bool?
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?
@@ -888,7 +889,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
 }
 
 struct RoomReceivedAgentPage: Decodable, Sendable {
-    struct Cursor: Decodable, Sendable {
+    struct Cursor: Decodable, Equatable, Sendable {
         let createdAt: Int
         let id: String
     }
@@ -897,6 +898,40 @@ struct RoomReceivedAgentPage: Decodable, Sendable {
     let invitations: [RoomReceivedAgentInvitation]
     let nextCursor: Cursor?
     let validConversationIds: [String]?
+}
+
+struct RoomSentAgentRequest: Decodable, Identifiable, Sendable {
+    enum Status: String, Decodable, CaseIterable, Sendable {
+        case pending, approved, denied, withdrawn, expired
+
+        var title: String {
+            switch self {
+            case .pending: String(localized: "Awaiting owner approval")
+            case .approved: String(localized: "Request approved")
+            case .denied: String(localized: "Access denied")
+            case .withdrawn: String(localized: "Request withdrawn")
+            case .expired: String(localized: "Request expired")
+            }
+        }
+    }
+
+    let requestId: String
+    let conversationId: String
+    let agentName: String
+    let owner: RoomAccount
+    let summary: String?
+    let requestedAt: Date
+    let decidedAt: Date?
+    let expiresAt: Date?
+    let status: Status
+    let canOpen: Bool
+
+    var id: String { requestId }
+}
+
+struct RoomSentAgentRequestsPage: Decodable, Sendable {
+    let requests: [RoomSentAgentRequest]
+    let nextCursor: RoomReceivedAgentPage.Cursor?
 }
 
 struct RoomSharedCard: Codable, Sendable {

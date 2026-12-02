@@ -500,6 +500,19 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "room-chat-shared/" + first.conversationId).count, 1)
         tap(tab("Friends", in: app))
         back(in: app)
+        if let inference {
+            tap(tab("Inbox", in: app))
+            tap(identified("room-sent-agent-requests", in: app))
+            wait(identified("room-sent-agent-list", in: app))
+            wait(app.staticTexts["Request withdrawn"].firstMatch)
+            wait(app.staticTexts["Request approved"].firstMatch)
+            tap(app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-sent-agent-open-")).firstMatch)
+            wait(message(inference.reply, in: app))
+            back(in: app)
+            tap(tab("Inbox", in: app))
+            back(in: app)
+            tap(tab("Friends", in: app))
+        }
         return first.conversationId
     }
 

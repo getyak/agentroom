@@ -123,7 +123,7 @@ struct RoomRootView: View {
             }
             Tab("Inbox", systemImage: "tray", value: RoomTab.inbox) {
                 NavigationStack(path: $approvalPath) {
-                    RoomApprovalList(store: store, now: now) {
+                    RoomApprovalList(store: store, now: now, openChat: showChat) {
                         friendPath.removeAll()
                         tab = .friends
                     }
@@ -662,6 +662,7 @@ private struct RoomAgentList: View {
 private struct RoomApprovalList: View {
     let store: RoomStore
     let now: Date
+    let openChat: (RoomChat) -> Void
     let showAgentInvitations: () -> Void
 
     var body: some View {
@@ -702,6 +703,16 @@ private struct RoomApprovalList: View {
                     approvalRows(pending)
                 }
             }
+            if store.sentAgentRequestsRevision != nil {
+                NavigationLink {
+                    RoomSentAgentRequestsView(store: store, sessionID: store.accountSessionID, openChat: openChat)
+                        .id(store.accountSessionID)
+                } label: {
+                    Label("Sent Agent requests", systemImage: "paperplane")
+                }
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-sent-agent-requests")
+            }
             if !resolved.isEmpty {
                 Section("History") {
                     approvalRows(resolved)
@@ -726,6 +737,157 @@ private struct RoomApprovalList: View {
             }
             .listRowBackground(Color.clear)
             .accessibilityIdentifier("room-approval-\(approval.id)")
+        }
+    }
+}
+
+private struct RoomSentAgentRequestsView: View {
+    let store: RoomStore
+    let sessionID: UUID
+    let openChat: (RoomChat) -> Void
+
+    @State private var query = ""
+    @State private var status: RoomSentAgentRequest.Status?
+    @State private var before: RoomReceivedAgentPage.Cursor?
+    @State private var page: RoomSentAgentRequestsPage?
+    @State private var refreshVersion = 0
+    @State private var problem: String?
+    @State private var busy = false
+
+    private struct Load: Equatable {
+        let revision: Int?
+        let query: String
+        let status: RoomSentAgentRequest.Status?
+        let cursor: RoomReceivedAgentPage.Cursor?
+        let refreshVersion: Int
+    }
+
+    var body: some View {
+        let load = Load(revision: store.sentAgentRequestsRevision, query: query, status: status, cursor: before, refreshVersion: refreshVersion)
+        List {
+            if store.accountSessionID == sessionID {
+                Picker("Status", selection: $status) {
+                    Text("All").tag(nil as RoomSentAgentRequest.Status?)
+                    ForEach(RoomSentAgentRequest.Status.allCases, id: \.self) { value in
+                        Text(value.title).tag(Optional(value))
+                    }
+                }
+                .accessibilityIdentifier("room-sent-agent-status-filter")
+                if let problem { Text(problem).foregroundStyle(.secondary) }
+                if let loadedPage = page {
+                    if loadedPage.requests.isEmpty {
+                        RoomEmptyView(title: "No matching requests", symbol: "paperplane", detail: "")
+                            .listRowSeparator(.hidden)
+                    }
+                    ForEach(loadedPage.requests) { item in requestRow(item) }
+                    if before != nil {
+                        Button("Back to latest") { pageReset() }
+                    }
+                    if let cursor = loadedPage.nextCursor {
+                        Button("Show earlier requests") { before = cursor; page = nil }
+                            .accessibilityIdentifier("room-sent-agent-more")
+                    }
+                } else if problem == nil {
+                    RoomLoadingView(title: "Loading requests")
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Sent Agent requests")
+        .searchable(text: $query, prompt: "Agent or sender")
+        .onChange(of: query) { _, _ in pageReset() }
+        .onChange(of: status) { _, _ in pageReset() }
+        .refreshable { await read(load) }
+        .task(id: load) {
+            if !load.query.isEmpty {
+                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+            }
+            while !Task.isCancelled && store.accountSessionID == sessionID {
+                await read(load)
+                do { try await Task.sleep(for: .seconds(30)) } catch { return }
+            }
+        }
+        .accessibilityIdentifier("room-sent-agent-list")
+    }
+
+    private func requestRow(_ item: RoomSentAgentRequest) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            RoomIdentityRow(name: item.agentName, detail: item.owner.name, kind: .agent)
+            if let summary = item.summary {
+                Text(summary).font(.subheadline).lineLimit(2)
+            }
+            Text(item.status.title)
+                .font(.subheadline.weight(.medium))
+                .accessibilityIdentifier("room-sent-agent-status-\(item.id)")
+            Text(item.requestedAt.formatted(date: .abbreviated, time: .shortened))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            if let expiresAt = item.expiresAt {
+                Text("Access until \(expiresAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            if item.canOpen {
+                Button {
+                    Task { await act(item, withdraw: false) }
+                } label: {
+                    Text("Open original conversation").frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .accessibilityIdentifier("room-sent-agent-open-\(item.id)")
+                if item.status == .pending {
+                    Button {
+                        Task { await act(item, withdraw: true) }
+                    } label: {
+                        Text("Withdraw request").frame(minHeight: 44).contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("room-sent-agent-withdraw-\(item.id)")
+                }
+            } else {
+                Text("Conversation access ended")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .buttonStyle(.borderless)
+        .disabled(busy)
+    }
+
+    private func pageReset() {
+        before = nil
+        page = nil
+        refreshVersion += 1
+    }
+
+    private func read(_ load: Load) async {
+        do {
+            let result = try await store.sentAgentRequests(sessionID: sessionID, query: load.query, status: load.status, before: load.cursor)
+            guard !Task.isCancelled, store.accountSessionID == sessionID, load.query == query, load.status == status,
+                  load.cursor == before, load.refreshVersion == refreshVersion, load.revision == store.sentAgentRequestsRevision else { return }
+            page = result
+            problem = nil
+        } catch is CancellationError {
+        } catch {
+            guard !Task.isCancelled, store.accountSessionID == sessionID else { return }
+            problem = error.localizedDescription
+        }
+    }
+
+    private func act(_ item: RoomSentAgentRequest, withdraw: Bool) async {
+        guard !busy, store.accountSessionID == sessionID else { return }
+        busy = true
+        defer { busy = false }
+        do {
+            if withdraw {
+                try await store.withdrawSentAgentRequest(item, sessionID: sessionID)
+                refreshVersion += 1
+            } else if let chat = try await store.openSentAgentRequest(item, sessionID: sessionID) {
+                openChat(chat)
+            }
+        } catch is CancellationError {
+        } catch {
+            guard store.accountSessionID == sessionID else { return }
+            problem = error.localizedDescription
+            if let status = (error as? RoomServerError)?.status, [404, 409].contains(status) { refreshVersion += 1 }
         }
     }
 }
