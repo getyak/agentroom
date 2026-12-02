@@ -7,6 +7,7 @@ import { conversationTime } from "./conversation-time";
 import { conversationNotificationModes } from "./NotificationSettings";
 import type { ConversationNotificationMode } from "./desktop-contract";
 import { MarkdownPreview } from "./Markdown";
+import { approvalCategories } from "./approval-inbox";
 import type { Contact, ThreadSummary } from "./types";
 
 export type MessengerScreen = "chats" | "contacts" | "approvals" | "library";
@@ -22,17 +23,17 @@ export function NavigationRail({ screen, owner, ownerContact, pending, unread = 
   return <nav className="im-rail" aria-label="主导航" data-testid="im-rail">
     <div className="im-rail-drag" />
     <button className="im-owner" aria-label="我" title={owner || "我"} data-testid="im-profile" onClick={onProfile}><Avatar contact={ownerContact || { id: "self", name: owner || "我", kind: "human", color: "blue" }} /><span className="im-owner-dot" /></button>
-    <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" && unread > 0 ? `${label}，${unread} 条未读消息` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />{id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}{id === "approvals" && pending > 0 && <b>{pending}</b>}</span></button>)}</div>
+    <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" && unread > 0 ? `${label}，${unread} 条未读消息` : id === "approvals" && pending > 0 ? `${label}，${pending} 项待决定` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />{id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}{id === "approvals" && pending > 0 && <b data-testid="im-approval-count" aria-hidden="true">{pending}</b>}</span></button>)}</div>
     <div className="im-rail-bottom">{updateControl}<button className="im-icon" aria-label="刷新联系人和会话" title="刷新联系人和会话" data-testid="im-refresh" onClick={onRefresh}><RefreshCw size={18} /></button><button className="im-icon" aria-label="连接与设置" title="连接与设置" data-testid="im-settings" onClick={onSettings}><Settings2 size={21} strokeWidth={1.7} /></button></div>
   </nav>;
 }
 
-export function ListToolbar({ screen, search, filter, pending, attention = 0, inputRef, onSearch, onFilter, onNew }: {
-  screen: MessengerScreen; search: string; filter: string; pending: number; attention?: number; inputRef: RefObject<HTMLInputElement | null>;
+export function ListToolbar({ screen, search, filter, attention = 0, inputRef, onSearch, onFilter, onNew }: {
+  screen: MessengerScreen; search: string; filter: string; attention?: number; inputRef: RefObject<HTMLInputElement | null>;
   onSearch: (value: string) => void; onFilter: (value: string) => void; onNew: () => void;
 }) {
   const disclosure = useRef<HTMLDetailsElement>(null);
-  const options = screen === "chats" ? [["all", "全部会话"], ["unread", "未读消息"], ["agent", "Agent"], ["human", "人"], ["group", "群聊"], ["pinned", "已置顶"], ["attention", attention ? `待关注 · ${attention}` : "待关注"]] : screen === "contacts" ? [["all", "全部联系人"], ["agent", "Agent"], ["human", "人"]] : [["all", `待处理${pending ? ` ${pending}` : ""}`], ["people", "好友申请"], ["groups", "群聊与共创"], ["agents", "Agent 授权"], ["operations", "外部操作"], ["outgoing", "已发出"], ["history", "历史"]];
+  const options = screen === "chats" ? [["all", "全部会话"], ["unread", "未读消息"], ["agent", "Agent"], ["human", "人"], ["group", "群聊"], ["pinned", "已置顶"], ["attention", attention ? `待关注 · ${attention}` : "待关注"]] : screen === "contacts" ? [["all", "全部联系人"], ["agent", "Agent"], ["human", "人"]] : approvalCategories;
   const activeLabel = options.find(([id]) => id === filter)?.[1];
   useEffect(() => { if (disclosure.current) disclosure.current.open = false; }, [screen]);
   return <div className="im-list-toolbar" data-testid="im-list-toolbar">

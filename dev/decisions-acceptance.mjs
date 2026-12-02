@@ -63,6 +63,8 @@ try {
   await api(`/threads/${first.id}/messages`, { text: '相同工具和参数，再做一次。', mode: 'connection', connectionId: 'synthetic_tools', action, clientId: randomUUID() });
   await expect.poll(async () => { current = await api(`/threads/${first.id}`); return current.runs.length === 2 && current.status === 'completed'; }).toBe(true);
   assert.equal(calls.length, 2); assert.notEqual(calls[0].id, calls[1].id);
+  const reusedDecisionId = current.decisions.find(decision => decision.decision?.basis === 'grant')?.id;
+  assert.ok(reusedDecisionId);
   await page.reload();
   await expect(page.getByTestId('personal-decision-grant').first()).toContainText('剩余 8/10');
   await page.getByTestId('personal-decision-revoke').first().click();
@@ -78,11 +80,14 @@ try {
   await page.getByTestId('im-approval-open-chat').click();
   await expect(page.getByTestId('personal-decision-approve')).toHaveCount(0); assert.equal(calls.length, 3);
   check('a once-only choice in the inbox is reflected in the original chat');
-  // Seed provider observations in this isolated store; no provider response is sent.
+  // Seed isolated receipt observations; no provider response is sent.
   app.store.updateThread(first.id, thread => {
     const common = { kind: 'provider_approval', version: 1, requestType: 'choice', preview: '{}', summary: '原应用权限的合成观察', createdAt: new Date().toISOString(), decision: null };
     thread.decisions.push({ ...common, id: 'original_permission', providerConnectionId: 'synthetic_connection', title: '原应用处理权限', state: 'pending', authority: 'original_app_only', choices: [{ key: 'allow', label: 'Allow' }] });
     thread.decisions.push({ ...common, id: 'accepted_choice', title: '选择已由原服务接收', state: 'decided', authority: 'provider', choices: [], choiceLabel: 'Continue', deliveryState: 'delivered', actionState: 'completed', verificationState: 'verified' });
+    thread.decisions.push({ id: 'pending_readback', version: 2, title: '正在核对原回执', summary: '合成核查状态', createdAt: common.createdAt,
+      authority: 'agentroom', requestType: 'authorization', operationType: 'mcp', preview: '{}', choices: [], state: 'unknown',
+      decision: { choice: 'approve', decidedAt: common.createdAt, basis: 'owner' }, deliveryState: 'unknown', actionState: null, verificationState: null });
   });
   await page.reload();
   await expect(page.getByTestId('personal-decision-original')).toBeVisible();
@@ -98,27 +103,39 @@ try {
   await page.setViewportSize({ width: 1200, height: 850 });
   await page.getByTestId('im-nav-approvals').click();
   await expect(page.getByTestId('im-approval-original_permission')).toHaveCount(0);
-  await page.getByTestId('im-filter-toggle').click();
+  await expect(page.getByTestId('im-approval-pending_readback')).toContainText('回传待核查');
+  await expect(page.getByTestId('im-approval-count')).toHaveCount(0);
   await page.getByTestId('im-filter-history').click();
   await expect(page.getByTestId('im-approval-accepted_choice')).toHaveCount(0);
-  check('provider choices stay in chat and do not appear in either inbox view');
+  await expect(page.getByTestId(`im-approval-${reusedDecisionId}`)).toHaveCount(0);
+  check('provider choices and automatic grant reuse stay in chat, and readback does not count as an owner decision');
   // Exercise Messenger with the actual native catalog shape (`id`, not instanceId).
   await page.addInitScript(() => {
     window.syntheticOpenedInstances = [];
     window.syntheticMatrixCommands = [];
     const account = { mxid: '@owner:fixture.test', homeserver: 'https://fixture.test' };
-    const contact = { id: '!private:fixture.test', title: '合成好友', membership: 'join', kind: 'contact', encrypted: true, accepted: true, updatedAt: 100 };
+    const contact = { id: '!private:fixture.test', title: '合成好友', peerMxid: '@friend:fixture.test', membership: 'join', kind: 'contact', encrypted: true, accepted: true, updatedAt: 100 };
     let rooms = [contact, { id: '!group:fixture.test', title: '合成群聊', membership: 'invite', kind: 'group', encrypted: true, inviterMxid: '@friend:fixture.test', updatedAt: 101 }];
     let agentApprovals = [{ kind: 'call', agentName: '合成 Pi', channelRoomId: contact.id, requesterMxid: '@friend:fixture.test',
-      request: { id: 'synthetic-agent-call', version: 3, agentId: 'agent_pi', requesterMxid: '@friend:fixture.test', purpose: '整理本次会议记录', state: 'pending' } }];
+      request: { id: 'synthetic-agent-call', version: 3, agentId: 'agent_pi', requesterMxid: '@friend:fixture.test', purpose: '整理本次会议记录', state: 'pending',
+        receivedAt: new Date(Date.now() + 60_000).toISOString() } }];
     window.syntheticMatrixStatus = () => ({ state: 'ready', account, rooms, agentApprovals });
+    window.syntheticAddLateInvite = () => {
+      rooms.push({ ...contact, id: '!late:fixture.test', title: '另一个合成好友', peerMxid: '@late:fixture.test', inviterMxid: '@late:fixture.test', membership: 'invite', accepted: false });
+      window.syntheticRefreshMatrix();
+    };
     window.agentStudioPersonal = {
       platform: 'synthetic', version: 'synthetic',
-      onChanged: () => () => {}, onCommand: () => () => {}, onMatrixChanged: () => () => {},
+      onChanged: () => () => {}, onCommand: () => () => {}, onMatrixChanged: fn => { window.syntheticRefreshMatrix = fn; return () => {}; },
       matrix: async command => {
         window.syntheticMatrixCommands.push(command);
-        if (command.action === 'agent-decide') agentApprovals = [];
-        if (command.action === 'accept') rooms = rooms.map(room => room.id === command.roomId ? { ...room, membership: 'join' } : room);
+        if (command.action === 'agent-decide') agentApprovals = agentApprovals.map(entry => ({ ...entry,
+          request: { ...entry.request, state: 'failed' },
+          decision: { action: 'allow', duration: command.decision, decidedAt: '2026-11-30T14:00:00.000Z' } }));
+        if (command.action === 'accept') {
+          if (command.roomId === '!late:fixture.test') await new Promise(resolve => { window.syntheticReleaseMatrixAccept = resolve; });
+          rooms = rooms.map(room => room.id === command.roomId ? { ...room, accepted: true, membership: 'join' } : room);
+        }
         return window.syntheticMatrixStatus();
       },
       request: async ({ path, method, body }) => {
@@ -141,7 +158,8 @@ try {
   const friendWrites = [];
   let friendState = 'pending';
   const friends = () => ({ enabled: true, profile: { code: 'OWNER-CODE', name: '合成账号' }, invitation: null,
-    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3 }] });
+    relationships: [{ person: { code: 'FRIEND-CODE', name: '合成好友' }, state: friendState, direction: 'incoming', source: 'invite', version: 3, updatedAt: new Date().toISOString() },
+      { person: { code: 'WAITING-CODE', name: '待接受好友' }, state: 'pending', direction: 'outgoing', source: 'code', version: 1 }] });
   await page.route('**/api/friends', async route => {
     if (route.request().method() === 'POST') {
       friendWrites.push(route.request().postDataJSON());
@@ -153,6 +171,12 @@ try {
   await page.reload();
   await page.getByTestId('im-nav-approvals').click();
   for (const type of ['people', 'groups', 'agents']) await expect(page.getByTestId(`im-approval-relationship-${type}`)).toHaveCount(1);
+  await expect(page.getByTestId('im-approval-count')).toHaveText('3');
+  await expect(page.getByTestId('im-list-scroll').getByTestId(/^im-approval-relationship-(people|groups|agents)$/).first()).toHaveAttribute('data-testid', 'im-approval-relationship-agents');
+  await page.getByTestId('im-filter-outgoing').click();
+  await expect(page.getByTestId('im-approval-relationship-people')).toContainText('待接受好友');
+  await expect(page.getByTestId('im-approval-relationship-agents')).toHaveCount(0);
+  await page.getByTestId('im-approval-pending').click();
   await page.getByTestId('im-approval-relationship-people').click();
   await page.getByTestId('im-approval-accept').click();
   await expect(page.getByTestId('im-approval-receipt')).toHaveText('已添加好友');
@@ -168,8 +192,33 @@ try {
     action: 'agent-decide', expectedAccount: '@owner:fixture.test', roomId: '!private:fixture.test',
     requestKey: 'synthetic-agent-call', version: 3, decision: 'week', workspaceFiles: []
   });
+  await page.getByTestId('im-approval-receipt-history').click();
+  await expect(page.getByTestId('im-filter-history')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByTestId('im-main')).toBeFocused();
+  const agentHistory = page.getByTestId('im-approval-relationship-agents');
+  await expect(agentHistory).toContainText('已同意');
+  await expect(agentHistory).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('整理本次会议记录');
+  await expect(page.getByTestId('matrix-agent-approval-history')).toContainText('7 天');
+  await expect(page.getByTestId('matrix-agent-approval-execution')).toContainText('执行失败');
+  await expect(page.getByTestId('im-approval-count')).toHaveText('1');
+  await expect(page.getByTestId('matrix-agent-allow')).toHaveCount(0);
+  await expect(page.getByTestId('matrix-agent-deny')).toHaveCount(0);
+  await page.screenshot({ path: join(output, 'approval-history-desktop.png') });
+  await page.getByTestId('im-search').fill('整理本次会议');
+  await expect(agentHistory).toBeVisible();
+  await expect(page.getByTestId('im-approval-relationship-people')).toHaveCount(0);
+  await page.getByTestId('im-search').clear();
+  check('the receipt opens the exact sorted history entry, and an allowed request can still have failed execution');
+  await page.getByTestId('im-filter-toggle').click();
+  await page.getByTestId('im-filter-groups').click();
+  await expect(page.getByTestId('im-approval-empty')).toHaveText('没有符合条件的审批');
+  await expect(page.getByTestId('matrix-agent-approval-history')).toHaveCount(0);
+  await page.getByTestId('im-approval-pending').click();
+  await expect(page.getByTestId('im-approval-relationship-groups')).toHaveCount(1);
+  await expect(page.getByTestId('im-filter-toggle')).toHaveAttribute('aria-label', /群聊与共创/);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.getByTestId('im-back').click();
+  await page.screenshot({ path: join(output, 'approval-inbox-narrow.png') });
   await page.getByTestId('im-approval-relationship-groups').click();
   await expect(page.getByTestId('matrix-accept')).toHaveText('加入群聊');
   await page.getByTestId('matrix-accept').click();
@@ -179,6 +228,25 @@ try {
   });
   assert.deepEqual(errors, []);
   check('one inbox accepts friends and group invitations and grants a specified Agent duration using the original commands');
+  await page.setViewportSize({ width: 1200, height: 850 });
+  await page.evaluate(() => window.syntheticAddLateInvite());
+  await page.getByTestId('im-nav-approvals').click();
+  await page.getByTestId('im-search').fill('@late:fixture.test');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByTestId('im-approval-relationship-people').click();
+  await page.getByTestId('im-approval-matrix-id-toggle').click();
+  await expect(page.getByTestId('im-approval-matrix-id')).toContainText('@late:fixture.test');
+  await page.getByTestId('matrix-accept').click();
+  await expect.poll(() => page.evaluate(() => typeof window.syntheticReleaseMatrixAccept)).toBe('function');
+  await page.getByTestId('im-back').click();
+  const statusReadCount = () => page.evaluate(() => window.syntheticMatrixCommands.filter(command => command.action === 'status').length);
+  const beforeLateReply = await statusReadCount();
+  await page.evaluate(() => window.syntheticReleaseMatrixAccept());
+  await expect.poll(() => page.evaluate(() => window.syntheticMatrixStatus().rooms.find(room => room.id === '!late:fixture.test')?.membership)).toBe('join');
+  await expect.poll(statusReadCount).toBeGreaterThan(beforeLateReply);
+  await expect(page.getByTestId('im-nav-approvals')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('im-approval-modes')).toBeVisible();
+  check('Matrix invitation identities stay searchable and late accept keeps the narrow approval list in view');
 } finally {
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, checks, errors, dispatchedOperations: calls.length }, null, 2));
   await browser?.close(); await app?.close(); remote.closeAllConnections(); await new Promise(resolveClose => remote.close(resolveClose));

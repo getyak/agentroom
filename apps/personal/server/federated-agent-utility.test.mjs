@@ -18,6 +18,41 @@ const channel = { roomId, peerMxid, state: 'verified', peerIdentityKey: 'peer-si
   deviceKeys: { 'VERIFIED-DEVICE': peerDevice, SECOND: peerDevice }, membershipGeneration: 'peer-join-1', channelGeneration: 'accepted-1' };
 const requestId = 'verified-request-ID-001';
 
+test('the owner inbox retains explicit call decisions after execution and channel closure', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const call = (requestId, purpose) => f.packet({ kind: 'call', requestId, publicationId: card.publicationId, purpose });
+  const approved = await call(requestId, 'First question');
+  const denied = await call('verified-request-ID-002', 'Another question');
+  const inbox = () => f.command({ action: 'approval-inbox' });
+  assert.deepEqual(new Set((await inbox()).map(row => row.request.id)), new Set([approved.id, denied.id]));
+  const result = await f.command({ action: 'decide', requestKey: approved.id, decision: { version: approved.version,
+    action: 'allow', duration: 'week', maxUses: 5, maxConcurrent: 1, maxCostUnits: 5 } });
+  await f.command({ action: 'decide', requestKey: denied.id, decision: { version: denied.version, action: 'deny' } });
+  await f.application.worker.promise;
+  const followUp = await call('verified-request-ID-003', 'Follow-up with an existing grant');
+  assert.equal(followUp.grantId, result.grantId);
+  await f.application.worker.promise;
+  const checkHistory = async () => {
+    const rows = await inbox();
+    assert.equal(rows.length, 2);
+    const byRequest = new Map(rows.map(row => [row.request.id, row]));
+    assert.deepEqual(byRequest.get(approved.id)?.decision, { action: 'allow', duration: 'week',
+      decidedAt: f.application.store.get('agent_call_request', approved.id).decision.decidedAt });
+    assert.equal(byRequest.get(approved.id)?.request.purpose, 'First question');
+    assert.equal(byRequest.get(denied.id)?.decision.action, 'deny');
+    assert(!byRequest.has(followUp.id));
+  };
+  await checkHistory();
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([]) });
+  await checkHistory();
+  const anotherOwner = { ...owner, ownerMxid: '@another:beta.test' };
+  await f.utility.command({ action: 'replace-authority', snapshot: { ...f.snapshot([]), owner: anotherOwner } });
+  assert.deepEqual(await f.utility.command({ action: 'approval-inbox', owner: anotherOwner }), []);
+  await assert.rejects(inbox(), { code: 'agent_call_access_changed' });
+});
+
 test('file approval pins a version throughout its grant and fences tools and history after revoke', async t => {
   const firstRead = Promise.withResolvers(), continueRead = Promise.withResolvers();
   const f = await fixture(t, { output: async ({ context, readWorkspaceFile }) => {
@@ -312,7 +347,9 @@ test('group approval is per caller and join while receipts stay on the original 
   await settle();
   const direct = await f.packet({ kind: 'call', requestId: 'direct-call-00001', publicationId: aCard.publicationId, purpose: 'Direct invocation' });
   assert.equal(direct.state, 'pending');
-  assert.deepEqual((await inbox()).filter(row => row.kind === 'call').map(row => row.request.id), [direct.id]);
+  const directInbox = await inbox();
+  assert.deepEqual(directInbox.filter(row => row.kind === 'call' && !row.decision).map(row => row.request.id), [direct.id]);
+  assert.deepEqual(directInbox.filter(row => row.kind === 'call' && row.decision).map(row => [row.request.id, row.groupRoomId]), [[alice.id, groupRoomId]]);
   const cFirst = await invoke('carol-call-000001', carol, carolDevice, cCard, '$carol-first-join');
   assert.equal(cFirst.state, 'pending');
   assert.equal(cFirst.grantId, null);

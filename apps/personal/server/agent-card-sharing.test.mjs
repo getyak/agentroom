@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,12 +50,38 @@ async function fixture(t) {
   const create = (auth, fields = {}) => ok('card-create', {
     clientId: randomUUID(), localAgentId: 'local_codex', name: 'Codex', description: '聊聊书', audience: 'public', ...fields,
   }, auth);
-  return { raw, ok, open, create, login, advance: ms => { now += ms; }, get now() { return now; }, async restart() {
+  return { raw, ok, open, create, login, databasePath: join(temp, 'friends.sqlite'), advance: ms => { now += ms; }, get now() { return now; }, async restart() {
     const previous = service;
     service = await openFriendsService({ ...options, origin: previous.origin });
     await previous.close();
   } };
 }
+
+test('expired approvals cannot hide an active visitor authorization from the owner inbox', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('retention-owner@example.test');
+  const { card } = await f.create(owner.auth);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    const conversation = db.prepare(`INSERT INTO agent_card_conversations
+      (id,card_id,nickname,access,request_id,decision,expires_at,created_at,updated_at) VALUES (?,?,?,'allowed',?,?,?,?,?)`);
+    const message = db.prepare(`INSERT INTO agent_card_messages
+      (id,conversation_id,client_id,role,text,status,created_at) VALUES (?,?,?,'visitor','Synthetic request','pending',?)`);
+    const add = (id, decision, updatedAt, expiresAt) => {
+      const request = randomUUID();
+      conversation.run(id, card.id, 'Visitor', request, decision, expiresAt, updatedAt, updatedAt);
+      message.run(request, id, request, updatedAt);
+    };
+    db.exec('BEGIN');
+    add('active-older-grant', '30d', f.now - 86_400_000, f.now + 10_000);
+    for (let i = 0; i < 80; i++) add(`expired-grant-${i}`, 'once', f.now - 7_200_000 + i, f.now - 3_600_000 + i);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+  const { requests } = await f.ok('card-inbox', {}, owner.auth);
+  assert.equal(requests.length, 80);
+  assert.deepEqual([requests[0].id, requests[0].status], ['active-older-grant', 'allowed']);
+  assert(requests.slice(1).every(item => item.status === 'expired'));
+});
 
 test('a person can feature only an active public Agent conversation link they own', async t => {
   const f = await fixture(t);
@@ -155,6 +182,7 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   assert.equal(request.id, visitor.conversation.id);
   assert.equal(request.status, 'pending');
   assert.equal(request.text, send.text);
+  assert.equal(request.requestedAt, f.now);
   const decision = { conversationId: request.id, requestId: request.requestId, decision: 'once' };
   assert.equal((await f.raw('card-decide', decision, visitor.auth)).status, 403);
   assert.equal((await f.ok('card-decide', decision, owner.auth)).requests[0].expiresAt, f.now + 3600_000);
@@ -192,6 +220,10 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   const expired = await f.ok('card-view', { token }, app.auth);
   assert.equal(expired.access, 'unrequested');
   assert.equal(expired.messages.at(-1).status, 'failed');
+  const [historic] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  assert.deepEqual([historic.requestId, historic.status, historic.decision, historic.requestedAt],
+    [request.requestId, 'expired', 'once', request.requestedAt]);
+  assert.equal((await f.raw('card-decide', { ...decision, decision: 'deny' }, owner.auth)).status, 409);
   assert.equal((await f.raw('card-finish', { ...followClaim, text: '延误结果' }, owner.auth)).status, 403);
   assert.equal((await f.ok('card-send', { ...next, clientId: randomUUID() }, app.auth)).access, 'pending');
   assert.equal((await f.raw('card-decide', decision, owner.auth)).status, 409);

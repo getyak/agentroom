@@ -20,7 +20,7 @@
 | --- | --- |
 | 进程、模块和资料怎样组织？ | [架构](architecture.md) |
 | 发送、决定、恢复和作品版本怎样工作？ | [详细设计](detailed-design.md) |
-| 审批接下来如何收拢？ | [Raft 研究与审批架构提案](superpowers/specs/2026-11-13-approval-architecture-design.md)（尚未实现） |
+| 审批如何显示、处理和保留？ | [审批中心](personal/approval-center.md) · [审批领域架构提案](superpowers/specs/2026-11-13-approval-architecture-design.md) |
 | 好友、群、Agent 和工作区如何走向联邦？ | [联邦 IM 架构设计](superpowers/specs/2026-11-29-federated-im-design.md)（设计提案） |
 | 界面和状态怎样呈现？ | [交互设计](design.md)、[视觉语言](personal/visual-language.md) |
 | 已交付什么，后续做什么？ | [路线图](roadmap.md)、[实施方案](plans/architecture-evolution.md) |
