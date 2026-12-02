@@ -1,9 +1,11 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
 struct RoomChatView: View {
     let store: RoomStore
     let chat: RoomChat
+    let isActiveChat: Bool
     let allowReadObservation: Bool
     @Binding var draft: String
 
@@ -16,6 +18,14 @@ struct RoomChatView: View {
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
     @State private var replyTarget: RoomMessage?
+    @State private var photoSelection: PhotosPickerItem?
+    @State private var photoSelectionScope: RoomFriendImageScope?
+    @State private var photoDraft: RoomFriendPhoto?
+    @State private var photoDraftScope: RoomFriendImageScope?
+    @State private var photoCaption = ""
+    @State private var photoSend = RoomChatPhotoSend()
+    @State private var photoViewer = RoomChatPhotoViewer()
+    @State private var photoError: String?
     @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
@@ -27,6 +37,16 @@ struct RoomChatView: View {
         let messageId: String
         let generation: Int
         let synchronizes: Bool
+    }
+
+    private var photoScope: RoomFriendImageScope? {
+        isActiveChat ? store.friendImageScope(in: chat) : nil
+    }
+
+    private var viewingPhoto: RoomMessage? {
+        guard let photoScope, photoViewer.scope == photoScope,
+              scenePhase != .background, let id = photoViewer.messageID else { return nil }
+        return messages.first { $0.id == id && $0.friendImage != nil }
     }
 
     private var visibleRead: VisibleRead? {
@@ -115,13 +135,30 @@ struct RoomChatView: View {
         .sheet(isPresented: $showsGroupRoster) {
             if let groupDetail { RoomGroupRoster(detail: groupDetail) }
         }
+        .sheet(isPresented: Binding(get: { viewingPhoto != nil }, set: { if !$0 { photoViewer = RoomChatPhotoViewer() } })) {
+            RoomFriendPhotoPreview(photo: photoViewer.photo, image: photoViewer.image, error: photoViewer.error) {
+                photoViewer.error = nil
+                photoViewer.attempt = UUID()
+            }
+        }
+        .onChange(of: photoScope) { _, _ in clearPhotoAccess() }
+        .onChange(of: viewingPhoto?.friendImage) { previous, image in
+            if image == nil || (previous != nil && previous != image) { photoViewer = RoomChatPhotoViewer() }
+        }
+        .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSelection)) { await preparePhoto(photoSelection) }
+        .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto() }
+        .task(id: RoomChatPhotoTaskKey(scope: photoScope,
+                                      attempt: RoomChatPhotoReadKey(messageID: viewingPhoto?.id, attempt: photoViewer.attempt))) { await readPhoto() }
         .refreshable { await store.loadMessages(chat: chat) }
         .task(id: visibleRead) {
             guard let visibleRead else { return }
             await store.observeFriendRead(chat, messageId: visibleRead.messageId)
         }
         .onChange(of: store.messages[chat.id] == nil) { _, unavailable in
-            if unavailable { replyTarget = nil }
+            if unavailable {
+                replyTarget = nil
+                clearPhotoAccess()
+            }
         }
         .task(id: TimelineLoad(phase: scenePhase,
                                friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
@@ -184,9 +221,11 @@ struct RoomChatView: View {
                 if let quote {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
                 }
-            }, onReply: store.supportsFriendReplies && chat.kind != .agent && !sending ? {
+            }, onReply: store.supportsFriendReplies && chat.kind != .agent && !sending && photoSend.request == nil ? {
                 replyTarget = message
                 composerFocused = true
+            } : nil, onOpenPhoto: message.friendImage != nil && photoScope != nil ? {
+                photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
             } : nil)
             .accessibilityIdentifier("room-message-\(message.id)")
         if message.isMine, let run = message.trackableRun, run.phase?.isTerminal == false,
@@ -231,21 +270,78 @@ struct RoomChatView: View {
                         Image(systemName: "xmark").frame(width: 44, height: 44)
                     }
                     .buttonStyle(.plain)
-                    .disabled(sending)
+                    .disabled(sending || photoSend.request != nil)
                     .accessibilityLabel("Remove quote")
                     .accessibilityIdentifier("room-cancel-reply")
                 }
                 .padding(.horizontal, 19)
                 .accessibilityIdentifier("room-reply-preview")
             }
+            if photoDraft != nil { photoDraftRow }
+            if let photoStatus {
+                Text(photoStatus).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 19)
+                    .accessibilityIdentifier("room-friend-photo-error")
+            }
             messageComposer
         }
     }
 
+    private var photoStatus: String? {
+        if photoDraft != nil && !store.supportsFriendImageWrites {
+            return String(localized: "Photo sending is unavailable. Remove the photo to send text.")
+        }
+        if photoDraft != nil && photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 3990 {
+            return String(localized: "Shorten the caption to send this photo.")
+        }
+        return photoError
+    }
+
+    private var photoDraftRow: some View {
+        HStack(spacing: 8) {
+            Label("Photo attached", systemImage: "photo")
+                .font(.subheadline)
+            Spacer(minLength: 4)
+            Button {
+                // An explicit removal restores the caption to the ordinary draft.
+                draft = photoCaption
+                discardPhotoDraft()
+                composerFocused = true
+            } label: {
+                Image(systemName: "xmark").frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .disabled(sending)
+            .accessibilityLabel("Remove photo")
+            .accessibilityIdentifier("room-friend-photo-remove")
+        }
+        .padding(.horizontal, 19)
+        .accessibilityIdentifier("room-friend-photo-draft")
+    }
+
     private var messageComposer: some View {
         HStack(alignment: .bottom, spacing: 10) {
-            TextField("Message", text: $draft, axis: .vertical)
+            let preparing = photoSelection != nil
+            if photoScope != nil, store.supportsFriendImageWrites, photoDraft == nil {
+                PhotosPicker(selection: Binding(get: { photoSelection }, set: { item in
+                    photoSelectionScope = item == nil ? nil : photoScope
+                    photoSelection = item
+                }), matching: .images, preferredItemEncoding: .current) {
+                    Group {
+                        if preparing { ProgressView() }
+                        else { Image(systemName: "paperclip") }
+                    }
+                    .frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(sending || preparing || store.messages[chat.id] == nil)
+                .accessibilityLabel("Choose photo")
+                .accessibilityIdentifier("room-friend-photo-picker")
+            }
+            TextField(photoDraft == nil ? "Message" : "Caption (optional)", text: photoDraft == nil ? $draft : $photoCaption, axis: .vertical)
                 .focused($composerFocused)
+                .disabled(photoSend.request != nil)
                 .font(.body)
                 .lineLimit(1...6)
                 .padding(.leading, 14)
@@ -258,7 +354,7 @@ struct RoomChatView: View {
                         ProgressView()
                             .tint(RoomTheme.onAccent)
                     } else {
-                        Image(systemName: "arrow.up")
+                        Image(systemName: photoSend.request == nil ? "arrow.up" : "arrow.clockwise")
                             .font(.body.weight(.semibold))
                     }
                 }
@@ -269,7 +365,7 @@ struct RoomChatView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel("Send")
+            .accessibilityLabel(photoSend.request != nil && !sending ? "Retry photo" : "Send")
             .accessibilityIdentifier("room-message-send")
         }
         .padding(5)
@@ -280,14 +376,27 @@ struct RoomChatView: View {
 
     private var canSend: Bool {
         let targetAvailable = groupTarget.map { store.canTargetGroupAgent($0, in: chat.id) } ?? true
-        return !sending && targetAvailable && store.messages[chat.id] != nil &&
-            (replyTarget == nil || store.supportsFriendReplies) &&
-            !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !sending, photoSelection == nil, targetAvailable, store.messages[chat.id] != nil,
+              replyTarget == nil || store.supportsFriendReplies else { return false }
+        if photoDraft != nil {
+            return photoScope != nil && photoScope == photoDraftScope && store.supportsFriendImageWrites &&
+                photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count <= 3990
+        }
+        return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     private func send() {
         guard canSend else { return }
         sending = true
+        if let photoDraft {
+            photoError = nil
+            if photoSend.request == nil {
+                photoSend.request = RoomFriendImageSend(photo: photoDraft,
+                    caption: photoCaption.trimmingCharacters(in: .whitespacesAndNewlines), replyTo: replyTarget?.id)
+            }
+            photoSend.attempt = UUID()
+            return
+        }
         let outgoing = draft
         let target = groupTarget
         let quote = replyTarget?.id
@@ -301,6 +410,104 @@ struct RoomChatView: View {
             sending = false
         }
     }
+
+    private func preparePhoto(_ selected: PhotosPickerItem?) async {
+        guard let selected, let scope = photoScope, photoSelectionScope == scope else { return }
+        photoError = nil
+        defer {
+            if photoSelection == selected && photoSelectionScope == scope {
+                photoSelection = nil
+                photoSelectionScope = nil
+            }
+        }
+        do {
+            guard let photo = try await selected.loadTransferable(type: RoomFriendPhoto.self) else { throw RoomFriendPhoto.unreadable }
+            guard !Task.isCancelled, photoScope == scope, photoSelection == selected else { return }
+            photoCaption = draft
+            draft = ""
+            photoDraftScope = scope
+            photoDraft = photo
+        } catch {
+            guard !Task.isCancelled, photoScope == scope, photoSelection == selected else { return }
+            photoError = (error as? RoomServerError)?.message ?? RoomFriendPhoto.unreadable.message
+        }
+    }
+
+    private func sendPhoto() async {
+        guard let scope = photoScope, photoDraftScope == scope,
+              let request = photoSend.request, let attempt = photoSend.attempt else { return }
+        defer {
+            if photoSend.attempt == attempt {
+                photoSend.attempt = nil
+                sending = false
+            }
+        }
+        do {
+            try await store.sendFriendImage(request, chat: chat, scope: scope)
+            guard !Task.isCancelled, photoScope == scope, photoSend.attempt == attempt else { return }
+            discardPhotoDraft()
+            replyTarget = nil
+            sending = false
+        } catch {
+            guard !Task.isCancelled, photoScope == scope, photoSend.attempt == attempt else { return }
+            photoError = error.localizedDescription
+        }
+    }
+
+    private func readPhoto() async {
+        guard let scope = photoScope, let message = viewingPhoto, let descriptor = message.friendImage else { return }
+        let attempt = photoViewer.attempt
+        do {
+            let photo = try await store.readFriendImage(message, chat: chat, scope: scope)
+            guard !Task.isCancelled, photoScope == scope, viewingPhoto?.id == message.id, photoViewer.attempt == attempt else { return }
+            photoViewer.image = try photo.preview(matching: descriptor)
+            photoViewer.photo = photo
+        } catch {
+            guard !Task.isCancelled, photoScope == scope, viewingPhoto?.id == message.id, photoViewer.attempt == attempt else { return }
+            photoViewer.error = error.localizedDescription
+        }
+    }
+
+    private func clearPhotoAccess() {
+        if photoDraft != nil { replyTarget = nil }
+        if photoSend.attempt != nil { sending = false }
+        photoSelection = nil
+        photoSelectionScope = nil
+        photoViewer = RoomChatPhotoViewer()
+        discardPhotoDraft()
+    }
+
+    private func discardPhotoDraft() {
+        photoDraft = nil
+        photoDraftScope = nil
+        photoCaption = ""
+        photoSend = RoomChatPhotoSend()
+        photoError = nil
+    }
+}
+
+private struct RoomChatPhotoSend {
+    var request: RoomFriendImageSend?
+    var attempt: UUID?
+}
+
+private struct RoomChatPhotoViewer {
+    var scope: RoomFriendImageScope?
+    var messageID: String?
+    var attempt = UUID()
+    var photo: RoomFriendPhoto?
+    var image: UIImage?
+    var error: String?
+}
+
+private struct RoomChatPhotoReadKey: Equatable {
+    let messageID: String?
+    let attempt: UUID
+}
+
+private struct RoomChatPhotoTaskKey<Attempt: Equatable>: Equatable {
+    let scope: RoomFriendImageScope?
+    let attempt: Attempt
 }
 
 private struct RoomReplyExcerpt: View {
@@ -324,6 +531,7 @@ private struct RoomMessageBubble: View {
     let quote: RoomMessage?
     let onJump: () -> Void
     let onReply: (() -> Void)?
+    let onOpenPhoto: (() -> Void)?
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
 
@@ -372,7 +580,7 @@ private struct RoomMessageBubble: View {
                     groupJobLabel(job)
                 }
             }
-            .accessibilityElement(children: message.replyTo == nil ? .combine : .contain)
+            .accessibilityElement(children: message.replyTo == nil && onOpenPhoto == nil ? .combine : .contain)
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
             }
@@ -395,7 +603,19 @@ private struct RoomMessageBubble: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("room-reply-quote")
             }
-            rendered
+            if let onOpenPhoto {
+                Button(action: onOpenPhoto) {
+                    Label("Open photo", systemImage: "photo")
+                        .frame(minHeight: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("room-friend-photo-open-\(message.id)")
+                if message.text.hasPrefix("[图片]\n") {
+                    rendered(String(message.text.dropFirst("[图片]\n".count)))
+                }
+            } else {
+                rendered(message.text)
+            }
         }
     }
 
@@ -413,13 +633,13 @@ private struct RoomMessageBubble: View {
         }
     }
 
-    private var rendered: Text {
-        let hasMarkdown = message.text.contains(where: { "*_[".contains($0) }) || message.text.utf8.contains(96)
+    private func rendered(_ text: String) -> Text {
+        let hasMarkdown = text.contains(where: { "*_[".contains($0) }) || text.utf8.contains(96)
         guard hasMarkdown,
               let markdown = try? AttributedString(
-                markdown: message.text,
+                markdown: text,
                 options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-              ) else { return Text(message.text) }
+              ) else { return Text(text) }
         return Text(markdown)
     }
 }

@@ -89,6 +89,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var agentJobState: String? = nil
     var replyTo: String? = nil
     var trackableRun: RoomAgentRunStatus? = nil
+    var friendImage: RoomFriendImageDescriptor? = nil
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
@@ -211,6 +212,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let managedMatrix: Bool?
     let messageReplies: Bool?
+    let directImageWrites: Bool?
     private let mobileInboxReadPositions: Bool?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
@@ -269,6 +271,34 @@ struct FriendMessage: Decodable, Sendable {
     let text: String
     let createdAt: Date?
     let replyTo: String?
+    let image: RoomFriendImageDescriptor?
+
+    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        from = try values.decode(String.self, forKey: .from)
+        text = try values.decode(String.self, forKey: .text)
+        createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
+        replyTo = try values.decodeIfPresent(String.self, forKey: .replyTo)
+        image = try? values.decode(RoomFriendImageDescriptor.self, forKey: .image)
+    }
+}
+
+struct RoomFriendImageDescriptor: Decodable, Hashable, Sendable {
+    static let byteLimit = 512 * 1024
+    static let dimensionLimit = 1600
+
+    let contentType: String
+    let width: Int
+    let height: Int
+    let bytes: Int
+
+    var isSupported: Bool {
+        contentType == "image/jpeg" && (1...Self.byteLimit).contains(bytes) &&
+            (1...Self.dimensionLimit).contains(width) && (1...Self.dimensionLimit).contains(height)
+    }
 }
 
 struct RoomAgentRunStatus: Decodable, Hashable, Sendable {
