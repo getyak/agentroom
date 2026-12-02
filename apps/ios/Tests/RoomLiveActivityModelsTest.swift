@@ -3,6 +3,17 @@ import Foundation
 @main
 struct RoomLiveActivityModelsTest {
     static func main() throws {
+        let freshPresentations = AgentRunPhase.allCases.map { AgentRunActivityPresentation(phase: $0, isStale: false) }
+        precondition(Set(freshPresentations.map(\.symbol)).count == AgentRunPhase.allCases.count)
+        for phase in AgentRunPhase.allCases {
+            let fresh = AgentRunActivityPresentation(phase: phase, isStale: false)
+            precondition(String(localized: fresh.title) == String(localized: phase.title))
+
+            let stale = AgentRunActivityPresentation(phase: phase, isStale: true)
+            precondition(String(localized: stale.title) == String(localized: "Waiting for a status update"))
+            precondition(!freshPresentations.contains { $0.symbol == stale.symbol })
+        }
+
         let decoder = JSONDecoder()
         let oldFriends = try decoder.decode(FriendState.self, from: Data(#"{}"#.utf8))
         let newFriends = try decoder.decode(FriendState.self, from: Data(#"{"liveActivityRegistration":true}"#.utf8))
