@@ -488,8 +488,13 @@ try {
   assert.ok(originalRequest, 'the inbox contains the exact original recipient conversation');
   if (evidence) await receivedChat.screenshot({ path: join(evidence, 'received-agent-first-message-pending.png') });
   await creator.bringToFront();
-  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`).click();
+  const exactRequest = `visitor:${originalRequest.id}:${originalRequest.requestId}`;
+  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`)
+    .and(creator.locator(`[data-approval-key="${exactRequest}"]`)).click();
+  await expect(creator.getByTestId('im-agent-visitor-approval')).toContainText(question);
   await creator.getByTestId('im-agent-visitor-7d').click();
+  await expect.poll(async () => (await workspaceRequest('/friends', { action: 'card-inbox' })).requests
+    .find(item => item.requestId === originalRequest.requestId)?.status).toBe('allowed');
   await verifiedRecipient.bringToFront();
   await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply, { timeout: realCodex ? 120_000 : 15_000 });
   await verifiedRecipient.goto(contactsURL);
