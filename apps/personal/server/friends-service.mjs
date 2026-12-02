@@ -11,7 +11,8 @@ import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
 import { OwnedWorkspaceRelay, ownedWorkspaceRelayActions } from './owned-workspace-relay.mjs';
-import { FriendsMobilePush, mobilePushFromEnv } from './friends-mobile-push.mjs';
+import { FriendsMobilePush, liveActivityPushFromEnv, mobilePushFromEnv } from './friends-mobile-push.mjs';
+import { FriendsLiveActivities, liveActivityPath } from './friends-live-activities.mjs';
 import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
   providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
@@ -920,7 +921,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, liveActivityPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false }) {
   // Desktop uses the request helpers from this module without running the standalone service.
   const { WebAgentService } = await import('./web-agents.mjs');
   const imageCodec = directImageWrites ? await import('./friends-direct-image-codec.mjs') : null;
@@ -945,9 +946,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
-  let webAgentService;
-  try { webAgentService = new WebAgentService(directory, accounts, webAgents, clock); }
-  catch (error) { directory.db.close(); throw error; }
+  let webAgentService, liveActivities;
+  try {
+    liveActivities = new FriendsLiveActivities(directory, clock, liveActivityPush);
+    webAgentService = new WebAgentService(directory, accounts, webAgents, clock);
+  } catch (error) {
+    liveActivities?.close();
+    mobilePush.close();
+    directory.db.close();
+    throw error;
+  }
   const agentCards = new AgentCardSharing(directory, accounts);
   directory.agentCards = agentCards;
   const buckets = new Map();
@@ -1072,8 +1080,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const runner = url.pathname === runnerAPI && request.method === 'POST';
       const webAgent = url.pathname === webAgentPath && request.method === 'POST';
       const directImage = url.pathname === directImagePath && request.method === 'POST';
+      const liveActivity = url.pathname === liveActivityPath && request.method === 'POST' && !url.hash;
       const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
-      if (url.search || !runner && !webAgent && !matrixSession && !directImage && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
+      if (url.search || !runner && !webAgent && !matrixSession && !directImage && !liveActivity && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
@@ -1082,6 +1091,20 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (!matrixSession && (runner || webAgent || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
         if (directImage) return await handleDirectImage(request, response, readAccountToken(request, cookieKey(accountCookieName)), ip);
+        if (liveActivity) {
+          if (!liveActivities.enabled) throw failure(404, 'not_found', '未找到这个页面');
+          const identity = readAccountToken(request, cookieKey(accountCookieName));
+          const current = !identity.browser && accounts.session(identity);
+          if (!current) throw mustLogin();
+          checkRate(buckets, `live-activity:${current.device}`, 90);
+          checkRate(buckets, `live-activity-ip:${ip}`, 240);
+          const body = await readJSON(request, 4096);
+          const session = accounts.session(identity);
+          if (!session || session.code !== current.code || session.device !== current.device) throw mustLogin();
+          const result = liveActivities.act(body, session, identity.token);
+          liveActivities.kick();
+          return json(response, 200, result);
+        }
         if (matrixSession) {
           if (!request.headers.authorization) throw mustLogin();
           if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) throw forbidden();
@@ -1213,6 +1236,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
           mobileCardWriteScope: true,
+          ...(liveActivities.enabled && !accountIdentity.browser && { liveActivityRegistration: true }),
           ...(imageCodec && { directImageWrites: true }),
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
@@ -1430,13 +1454,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       server.once('error', reject);
       server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
     });
-  } catch (error) { await webAgentService.close(); directory.db.close(); throw error; }
+  } catch (error) { liveActivities.close(); mobilePush.close(); await webAgentService.close(); directory.db.close(); throw error; }
   origin ||= `http://127.0.0.1:${server.address().port}`;
+  liveActivities.kick();
   return {
     origin, port: server.address().port,
     async close() {
       shutdown.abort();
       mobilePush.close();
+      liveActivities.close();
       const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       await Promise.all([closed, webAgentService.close()]);
       directory.db.close();
@@ -1451,6 +1477,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
     sendPush: mobilePushFromEnv(process.env),
+    liveActivityPush: liveActivityPushFromEnv(process.env),
     iosAppId: process.env.AGENTROOM_IOS_APP_ID,
     providers: friendsProvidersFromEnv(process.env),
     managedMatrix: managedMatrixFromEnv(process.env),

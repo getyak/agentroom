@@ -16,6 +16,7 @@ const email = 'runner-owner@example.test';
 const prompt = '请帮我整理三个周末计划。';
 const reply = '去公园散步、在家烤面包、读一本短篇集。';
 const errors = [];
+const finishedJobs = new Set();
 const stop = new AbortController();
 let service, browser, run, loginCode;
 let executions = 0;
@@ -49,8 +50,16 @@ try {
   await expect(panel.getByTestId('runner-download')).toHaveAttribute('href', '/downloads/agentroom-runner.tar.gz');
   const code = await panel.getByTestId('runner-pair-code').inputValue();
   const pair = await createPairedRunnerClient(service.origin).act('pair', { code, name: '书房运行器', harness: 'codex', platform: 'linux' });
+  const workerClient = createPairedRunnerClient(service.origin, pair.token);
   run = runPairedRunner({
-    client: createPairedRunnerClient(service.origin, pair.token), signal: stop.signal, pollMs: 250,
+    client: {
+      async act(action, fields, signal) {
+        const result = await workerClient.act(action, fields, signal);
+        if (action === 'finish') finishedJobs.add(fields.jobId);
+        return result;
+      },
+    },
+    signal: stop.signal, pollMs: 250,
     execute: async (job, signal) => {
       signal.throwIfAborted();
       executions++;
@@ -68,8 +77,17 @@ try {
   await panel.evaluate(details => { details.open = true; });
   await runner.click();
   await expect(chat.getByTestId('runner-message')).toHaveValue(prompt);
-  await chat.getByTestId('runner-send').click();
-  await expect(chat.getByTestId(/^runner-reply-/)).toHaveText(reply);
+  const [sent] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/agent-runner' &&
+      response.request().method() === 'POST' && response.request().postDataJSON().action === 'send'),
+    chat.getByTestId('runner-send').click(),
+  ]);
+  assert.equal(sent.status(), 200);
+  const { jobId } = await sent.json();
+  assert.ok(jobId);
+  await expect.poll(() => finishedJobs.has(jobId), { timeout: 12_000, message: 'Runner acknowledges the submitted job' }).toBe(true);
+  // The browser may need another four-second polling cycle after the server records the reply.
+  await expect(chat.getByTestId(`runner-reply-${jobId}`)).toHaveText(reply, { timeout: 10_000 });
   assert.equal(executions, 1);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(evidence, 'runner-conversation.png'), mask: [panel.getByTestId('runner-pair-code')] });
