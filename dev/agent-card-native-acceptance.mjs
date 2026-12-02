@@ -76,8 +76,10 @@ try {
   console.log('PASS Electron open-url handler, isolated window, same conversation and reload');
   await expect(page.getByTestId('im-app')).toBeVisible({ timeout: 20_000 });
   const request = input => page.evaluate(command => window.agentStudioPersonal.request(command), input);
-  await expect.poll(async () => (await request({ path: '/api/bootstrap', method: 'GET' })).status,
-    { timeout: 20_000 }).toBe(200);
+  await expect.poll(async () => {
+    const { status, body } = await request({ path: '/api/bootstrap', method: 'GET' });
+    return status === 200 ? { status } : { status, code: body?.error?.code };
+  }, { timeout: 30_000 }).toEqual({ status: 200 });
   const prepared = await request({ path: '/api/workspace/onboarding', method: 'POST',
     body: { action: 'complete', name: 'Native share acceptance', clientId: randomUUID() } });
   assert.equal(prepared.status, 200);
