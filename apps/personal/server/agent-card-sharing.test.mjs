@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
+import { AgentCardHost } from './agent-card-host.mjs';
+import { APIError, PersonalStore } from './store.mjs';
 
 async function fixture(t) {
   const temp = await mkdtemp(join(tmpdir(), 'agentroom-agent-cards-'));
@@ -367,4 +369,74 @@ test('approval and withdrawal bind to source device, support day grants and stop
     }
     assert.equal((await f.raw('card-finish', { ...claim, text: '迟到结果' }, owner.auth)).status, 403);
   }
+});
+
+test('pending question resumes on its source host and a tool read rechecks withdrawal', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner@example.test');
+  const dataDir = await mkdtemp(join(tmpdir(), 'agentroom-card-revocation-'));
+  await mkdir(join(dataDir, '.codex'));
+  await writeFile(join(dataDir, '.codex/auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-card-test' }), { mode: 0o600 });
+  const store = new PersonalStore(dataDir);
+  const calls = [];
+  const friends = {
+    origin: 'https://friends.example.test',
+    session: { profileCode: owner.profile.code, credentialRef: 'source-test-session' },
+    async act({ action, ...fields }) {
+      calls.push(action);
+      const { status, body } = await f.raw(action, fields, owner.auth);
+      if (status !== 200) throw new APIError(status, body.error.code, body.error.message);
+      return body;
+    },
+  };
+  const opening = '京都で一人旅に向く街を教えてください。';
+  let decision;
+  let executions = 0;
+  const reads = [];
+  let stopped = false;
+  const host = new AgentCardHost(store, friends, null, {
+    deps: { home: dataDir, env: { PATH: process.env.PATH } },
+    resolveBinding: async () => ({ backend: 'codex', execution: { agentId: 'codex', model: 'synthetic' }, fingerprint: 'test' }),
+    async runAgent({ beforeDispatch, signal, toolSession }) {
+      executions++;
+      await beforeDispatch();
+      const read = () => fetch(toolSession.endpoint, { method: 'POST',
+        headers: { authorization: `Bearer ${toolSession.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'room_read', arguments: {}, callId: 'same-read' }) });
+      const initial = await read();
+      reads.push({ status: initial.status, body: await initial.json() });
+      await f.ok('card-decide', { ...decision, decision: 'deny' }, owner.auth);
+      const after = await read();
+      reads.push({ status: after.status, body: await after.json() });
+      stopped = signal.aborted;
+      return { markdown: 'WITHDRAWN_REPLY' };
+    },
+  });
+  t.after(async () => { await host.close(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+
+  const { card } = await host.create({ action: 'card-create', clientId: randomUUID(), localAgentId: 'local_codex',
+    name: '旅行 Agent', description: '讨论旅行计划', audience: 'public' });
+  const visitor = await f.open(card, { nickname: '旅行者' });
+  const send = { token: card.token, clientId: randomUUID(), text: opening };
+  assert.equal((await f.ok('card-send', send, visitor.auth)).access, 'pending');
+  await host.tick();
+  assert.equal(executions, 0);
+
+  const [request] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  decision = { conversationId: request.id, requestId: request.requestId, decision: 'once' };
+  await f.ok('card-decide', decision, owner.auth);
+  await host.tick();
+
+  assert.equal(executions, 1);
+  assert.equal(reads[0].status, 200);
+  assert.equal(reads[0].body.result.task, opening);
+  assert.equal(reads[1].status, 403);
+  assert.equal(reads[1].body.error.code, 'card_access_denied');
+  assert.equal(reads[1].body.result, undefined);
+  assert.equal(stopped, true);
+  assert.equal(calls.includes('card-finish'), false);
+  const view = await f.ok('card-view', { token: card.token }, visitor.auth);
+  assert.equal(view.access, 'denied');
+  assert.deepEqual(view.messages.map(({ role, text, status }) => ({ role, text, status })),
+    [{ role: 'visitor', text: opening, status: 'denied' }]);
 });
