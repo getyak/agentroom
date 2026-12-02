@@ -38,6 +38,10 @@ input, select, textarea { width: 100%; color: inherit; background: var(--surface
 .device dd { margin: 0 0 6px; overflow-wrap: anywhere; }
 #verification { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
 #verification p, .sas { width: 100%; }
+.history { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 6px clamp(12px, 4vw, 38px) 0; }
+.history button { min-height: 44px; font-size: .875rem; }
+.history button[aria-disabled="true"] { opacity: .65; cursor: wait; }
+.history p { margin: 0; color: var(--muted); font-size: .875rem; }
 .timeline { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; padding: 14px clamp(12px, 4vw, 38px); overscroll-behavior: contain; }
 .message { align-self: flex-start; max-width: min(90%, 720px); padding: 7px 11px; border: 1px solid var(--line); border-radius: 11px; overflow-wrap: anywhere; }
 .message.mine { align-self: flex-end; background: #e4f2e9; }

@@ -58,7 +58,7 @@ keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
   return { root, clientPort, federationPort, serverName, homeserver, cert, key };
 }
 
-async function startHomeserver(plan, peer, python, processes, ipBlocklist) {
+async function startHomeserver(plan, peer, python, processes, ipBlocklist, historyBurst) {
   const { root, clientPort, federationPort, serverName, homeserver, cert, key } = plan;
   const config = join(root, 'homeserver.yaml');
   const listeners = [{ type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false,
@@ -72,6 +72,7 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist) {
     pid_file: join(root, 'synapse.pid'), signing_key_path: join(root, 'signing.key'),
     media_store_path: join(root, 'media'), suppress_key_server_warning: true, trusted_key_servers: [],
     enable_registration: true, enable_registration_without_verification: true,
+    ...(historyBurst && { rc_message: { per_second: 100, burst_count: 100 } }),
     database: { name: 'sqlite3', args: { database: join(root, 'homeserver.sqlite') } },
     federation_domain_whitelist: peer ? [peer.serverName] : [],
     ip_range_blacklist: ipBlocklist,
@@ -114,7 +115,7 @@ async function stopHomeserver(child) {
   } finally { clearTimeout(deadline); }
 }
 
-export async function openMatrixFixture(directory, python, allocatePort, { prepareBackup = false, federated = false } = {}) {
+export async function openMatrixFixture(directory, python, allocatePort, { prepareBackup = false, federated = false, historyBurst = false } = {}) {
   const { ClientEvent, EventType, MsgType, createClient } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk')));
   const processes = [];
   const clients = [];
@@ -148,8 +149,8 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
       'print(json.dumps(list(map(str, outside))))',
     ].join('\n')], { encoding: 'utf8' })) : ['0.0.0.0/0'];
     const ipBlocklist = [...blockedIPv4, '::/0'];
-    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes, ipBlocklist);
-    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist);
+    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes, ipBlocklist, historyBurst);
+    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, historyBurst);
     const { homeserver } = phoneHome;
     async function register(baseUrl, username, cryptoCallbacks) {
       const auth = createClient({ baseUrl, logger });
@@ -255,6 +256,16 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         const { event_id: eventId } = await peer.sendTextMessage(roomId, 'Encrypted message from desktop.');
         await assertOnBothHomeservers(eventId);
         return true;
+      },
+      async sendHistory(prefix) {
+        let first, last;
+        for (let sequence = 0; sequence < 45; sequence++) {
+          const { event_id: eventId } = await peer.sendTextMessage(roomId, prefix + String(sequence).padStart(2, '0'));
+          first ??= eventId;
+          last = eventId;
+        }
+        await assertOnBothHomeservers(first);
+        await assertOnBothHomeservers(last);
       },
       async sendImages() {
         const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMQmLABiBhQKABPBQfhkHwF3wAAAABJRU5ErkJggg==', 'base64');

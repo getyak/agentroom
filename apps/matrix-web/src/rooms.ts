@@ -1,5 +1,5 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { parseEncryptedImage, type ImageAnchor } from './encrypted-image.ts';
+import { parseEncryptedImage, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
@@ -49,7 +49,7 @@ export function imageEvent(event: MatrixEvent) {
   return attachment && { eventId, from, ciphertext: wire.ciphertext, attachment };
 }
 
-export function selectedImage(room: Room, mxid: string, eventId: string): ImageAnchor | undefined {
+export function joinedStandardRoom(room: Room, mxid: string): RoomGeneration | undefined {
   if (!eligibleRoom(room)) return undefined;
   const own = room.currentState.getStateEvents('m.room.member', mxid);
   const creation = room.currentState.getStateEvents('m.room.create', '')?.getId();
@@ -57,8 +57,13 @@ export function selectedImage(room: Room, mxid: string, eventId: string): ImageA
   const membership = own?.getId();
   if (!creation?.startsWith('$') || !encryption?.startsWith('$') || !membership?.startsWith('$') || own?.isRedacted() ||
       own?.getSender() !== mxid || own.getOriginalContent().membership !== 'join') return undefined;
-  const event = room.getLiveTimeline().getEvents().slice(-timelineLimit).find(candidate => candidate.getId() === eventId);
-  if (!event || event.getRoomId() !== room.roomId) return undefined;
+  return { creation, encryption, membership };
+}
+
+export function selectedImage(room: Room, mxid: string, eventId: string, events = room.getLiveTimeline().getEvents().slice(-timelineLimit)): ImageAnchor | undefined {
+  const generation = joinedStandardRoom(room, mxid);
+  const event = events.find(candidate => candidate.getId() === eventId);
+  if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
   const image = imageEvent(event);
-  return image && { ...image, roomId: room.roomId, generation: { creation, encryption, membership } };
+  return image && { ...image, roomId: room.roomId, generation };
 }

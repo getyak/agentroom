@@ -64,7 +64,7 @@ let fixture, browser;
 try {
   const friendsOrigin = `http://${loopback}:${await listen(friends)}`;
   appOrigin = `http://${loopback}:${await listen(frontend)}`;
-  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true });
+  fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true, historyBurst: true });
   const { homeserver, userId, password } = fixture.contract;
   execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'test', '--outDir', dist], {
     cwd: app, env: { ...process.env, AGENTROOM_MATRIX_WEB_ORIGIN: appOrigin, AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: friendsOrigin,
@@ -127,6 +127,45 @@ try {
   await expect(timeline).toContainText(outbound);
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
+
+  const historical = 'Synthetic paged message ';
+  await fixture.sendHistory(historical);
+  await expect(timeline).toContainText(historical + '44', { timeout: 18_000 });
+  await page.reload();
+  await expect(page.getByTestId('matrix-web-device')).toHaveText(device, { timeout: 16_000 });
+  const roomButton = page.getByTestId('matrix-web-room');
+  await roomButton.press('Enter');
+  await expect(timeline).toContainText(historical + '44', { timeout: 12_000 });
+  await expect(timeline).not.toContainText(historical + '00');
+  const loadOlder = page.getByTestId('matrix-web-load-older');
+  const historyStatus = page.getByTestId('matrix-web-history-status');
+  await expect(loadOlder).toBeVisible();
+  const delayedPage = Promise.withResolvers();
+  const heldResponse = Promise.withResolvers();
+  const messageEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/messages\?/;
+  const holdPage = async route => {
+    delayedPage.resolve();
+    await heldResponse.promise;
+    await route.continue().catch(() => {});
+  };
+  await page.route(messageEndpoint, holdPage, { times: 1 });
+  await loadOlder.press('Enter');
+  await Promise.race([delayedPage.promise, new Promise((_, reject) => {
+    const timer = setTimeout(() => reject(new Error('Matrix history request was not received')), 14_000);
+    timer.unref();
+  })]);
+  await expect(historyStatus).toContainText('正在加载');
+  await page.getByTestId('matrix-web-back').press('Enter');
+  heldResponse.resolve();
+  await roomButton.press('Enter');
+  await expect(timeline).not.toContainText(historical + '00');
+  const anchored = timeline.getByTestId('matrix-web-message').filter({ hasText: historical + '44' });
+  const offset = (await anchored.boundingBox()).y;
+  await loadOlder.press('Enter');
+  await expect(timeline).toContainText(historical + '00', { timeout: 18_000 });
+  assert.ok(Math.abs((await anchored.boundingBox()).y - offset) <= 2, 'An older page keeps the current viewport anchor');
+  await page.screenshot({ path: join(directory, 'matrix-history-430.png') });
+  console.log('PASS explicit federated history preserves the viewport, cancels a stale room operation, and reveals decrypted older text');
 
   const mediaRequests = [];
   page.on('request', request => {

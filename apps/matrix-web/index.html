@@ -42,7 +42,11 @@
           </details>
         </aside>
         <section class="conversation" aria-labelledby="room-heading">
-          <div class="panel-heading"><button type="button" id="back">会话列表</button><h2 id="room-heading" tabindex="-1">选择一个会话</h2></div>
+          <div class="panel-heading"><button type="button" id="back" data-testid="matrix-web-back">会话列表</button><h2 id="room-heading" tabindex="-1">选择一个会话</h2></div>
+          <div id="history" class="history" hidden>
+            <button id="load-older" type="button" aria-controls="timeline" data-testid="matrix-web-load-older">加载更早消息</button>
+            <p id="history-status" role="status" tabindex="-1" data-testid="matrix-web-history-status"></p>
+          </div>
           <div id="timeline" class="timeline" role="log" aria-label="加密消息" aria-live="polite" data-testid="matrix-web-timeline"></div>
           <p id="chat-note" class="chat-note" role="status"></p>
           <form id="composer" class="composer" hidden>
