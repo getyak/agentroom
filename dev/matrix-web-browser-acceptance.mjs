@@ -593,14 +593,8 @@ try {
 
   admissionFailure = 0;
   await next.close();
-  const protectedDevice = 'FIXTURE_PROTECTED_DEVICE';
-  const protectedLogin = await fetch(homeserver + '/_matrix/client/v3/login', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ type: 'm.login.password', identifier: { type: 'm.id.user', user: userId }, password, device_id: protectedDevice }),
-  });
-  assert.equal(protectedLogin.status, 200);
-  const protectedToken = (await protectedLogin.json()).access_token;
-  assert.ok(typeof protectedToken === 'string' && protectedToken.length > 0);
+  const { device: protectedDevice, token: protectedToken } = fixture.existingDeviceReceipt();
+  assert.ok(protectedDevice && protectedToken, 'The independent fixture Matrix device must already be signed in');
   const wrongDevice = await context.newPage();
   const cleanupPaths = [];
   wrongDevice.on('request', request => {
