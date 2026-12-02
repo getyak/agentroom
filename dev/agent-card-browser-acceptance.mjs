@@ -238,6 +238,8 @@ try {
   console.log('PASS received Agent owner preferences, favorite, labels, hide and reload');
 
   let legacySave = false;
+  let emulateLegacy = true;
+  const legacyResponses = new Set();
   const legacyPrefs = ({ labelsSet, ...old }) => old;
   const legacyServer = async route => {
     const write = route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'contact-preferences-set';
@@ -253,7 +255,12 @@ try {
       ...(contactPreference && { contactPreference: legacyPrefs(contactPreference) }),
     } });
   };
-  await target.route(endpoint, legacyServer);
+  await target.route(endpoint, async route => {
+    if (!emulateLegacy) return route.continue();
+    const response = legacyServer(route);
+    legacyResponses.add(response);
+    try { await response; } finally { legacyResponses.delete(response); }
+  });
   await target.reload();
   await ownerSettings.click();
   await preferences.getByTestId('friend-contact-preferences-edit').click();
@@ -261,7 +268,11 @@ try {
   await preferences.getByTestId('friend-contact-preferences-save').click();
   await expect(preferences.getByTestId('friend-contact-preferences-summary')).toContainText('兼容旧版好友服务');
   assert.equal(legacySave, true);
-  await target.unroute(endpoint, legacyServer);
+  // Keep this page's interceptor registered until every legacy response has finished.
+  // Removing its last pattern can auto-continue a request that the shim is about to fulfill.
+  emulateLegacy = false;
+  await Promise.all(legacyResponses);
+  await target.unrouteAll({ behavior: 'wait' });
   await target.reload();
   await expect(ownerGroup).toContainText('研究伙伴');
   console.log('PASS the new contact editor saves through the previous Friends response and request contract');
