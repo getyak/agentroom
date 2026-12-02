@@ -57,12 +57,15 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 
     func call<Value: Decodable & Sendable>(
-        _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
+        _ type: Value.Type, origin: URL, path: String, components: [String] = [], query: [URLQueryItem] = [],
+        token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: String]] = [:],
         includeOrigin: Bool = false, method: String? = nil
     ) async throws -> Value {
-        var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
+        let endpoint = components.reduce(origin.appending(path: path)) { $0.appending(component: $1) }
+        let url = query.isEmpty ? endpoint : endpoint.appending(queryItems: query)
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }

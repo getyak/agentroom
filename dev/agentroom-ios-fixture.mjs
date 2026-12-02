@@ -97,6 +97,7 @@ if (process.env.AGENTROOM_MATRIX_TEST_PYTHON) {
   const { openMatrixFixture } = await import('./agentroom-ios-matrix-fixture.mjs');
   matrix = await openMatrixFixture(directory, process.env.AGENTROOM_MATRIX_TEST_PYTHON, await freePort(), {
     prepareBackup: process.env.AGENTROOM_MATRIX_TEST_BACKUP === '1',
+    prepareContact: process.env.AGENTROOM_MATRIX_TEST_CONTACT === '1',
   });
 }
 
@@ -183,6 +184,9 @@ control = createServer(async (request, response) => {
     }
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
     if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
+    if (command === 'matrix-contact-peer-send' && matrix?.contract.contactRoomId) {
+      return responseJSON(response, { ok: await matrix.send({ contact: true }) });
+    }
     return responseJSON(response, {}, 404);
   } catch {
     return responseJSON(response, { error: 'Fixture state did not satisfy the requested operation' }, 409);
