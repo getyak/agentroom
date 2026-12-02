@@ -23,11 +23,11 @@ export function contactPreferenceRequest(value: FriendContactPreference, labelsE
   return { ...contact, labels: labelsEdited ? labels : previous };
 }
 
-type Snapshot = { state: FriendsState | null; error: string; refreshCount: number; browserAuthEpoch: number };
+type Snapshot = { state: FriendsState | null; error: string; refreshCount: number; browserAuthEpoch: number; browserAuthPending: boolean };
 type StateUpdate = FriendsState | null | ((state: FriendsState | null) => FriendsState | null);
 
 export function createFriendsAccountState(load: () => Promise<FriendsState>) {
-  let snapshot: Snapshot = { state: null, error: "", refreshCount: 0, browserAuthEpoch: 0 };
+  let snapshot: Snapshot = { state: null, error: "", refreshCount: 0, browserAuthEpoch: 0, browserAuthPending: false };
   let version = 0;
   let pending: Promise<FriendsState | null> | undefined;
   let browserAuthPending = false;
@@ -35,7 +35,7 @@ export function createFriendsAccountState(load: () => Promise<FriendsState>) {
   const listeners = new Set<() => void>();
 
   const publish = (state: FriendsState | null, error = "", refreshCount = snapshot.refreshCount) => {
-    snapshot = { state, error, refreshCount, browserAuthEpoch };
+    snapshot = { state, error, refreshCount, browserAuthEpoch, browserAuthPending };
     for (const listener of listeners) listener();
   };
   const withOrigin = (state: FriendsState | null) =>

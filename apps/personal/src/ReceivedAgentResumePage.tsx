@@ -15,11 +15,11 @@ export function ReceivedAgentResumePage({ conversationId }: { conversationId: st
 }
 
 function AccountResume({ conversationId }: { conversationId: string }) {
-  const { state, error } = useFriendsAccount();
+  const { state, error, browserAuthPending } = useFriendsAccount();
   if (state?.auth?.signedIn === true && state.profile && state.receivedAgentResume === true) {
     return <ReadOnlyConversation key={state.profile.code} actorCode={state.profile.code} conversationId={conversationId} />;
   }
-  return <ResumeNotice loading={!state && !error} />;
+  return <ResumeNotice loading={!state && !error && !browserAuthPending} />;
 }
 
 function ReturnToChats() {

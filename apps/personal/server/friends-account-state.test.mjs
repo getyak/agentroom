@@ -91,6 +91,7 @@ test('a peer browser authentication transition clears private state and defers o
   const earlier = account.refresh();
   account.setBrowserAuthPending(true);
   assert.equal(account.getSnapshot().state, null);
+  assert.equal(account.getSnapshot().browserAuthPending, true);
   account.setState(signedIn('Alice'));
   assert.equal(await account.refresh({ fresh: true }), null);
   previous.resolve(signedIn('Alice'));
@@ -100,6 +101,7 @@ test('a peer browser authentication transition clears private state and defers o
   const settled = account.refresh({ fresh: true });
   following.resolve(signedIn('Bob'));
   assert.equal((await settled).profile.code, 'Bob');
+  assert.equal(account.getSnapshot().browserAuthPending, false);
   account.setState(signedIn('Alice'), initialEpoch);
   assert.equal(account.getSnapshot().state.profile.code, 'Bob');
   assert.equal(reads.length, 0);
