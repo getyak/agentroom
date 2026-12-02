@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowUpRight, FileText, Loader2, Pencil, Plus, Upload } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import type { WorkspaceFile } from "./AgentWorkspaceEditor";
@@ -38,6 +38,7 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
   const input = useRef<HTMLInputElement>(null);
   const textarea = useRef<HTMLTextAreaElement>(null);
   const card = useRef<HTMLButtonElement>(null);
+  const requestedFocus = useRef<"editor" | "card" | null>(null);
 
   const current = savedContact && savedContact.version > contact.version ? savedContact : contact;
   const legacyInstructions = contact.systemRole === "guide" ? "" : current.instructions ?? "";
@@ -49,6 +50,15 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
   const displaySize = size < 1024 ? `${size} B` : `${(size / 1024).toFixed(1)} KiB`;
   const busy = saving || importing || loading;
   const canSave = loaded && !busy && !conflict && size <= limit && (draft !== base.text || legacy);
+
+  useLayoutEffect(() => {
+    if (requestedFocus.current !== (editing ? "editor" : "card")) return;
+    const target = editing ? textarea.current : card.current;
+    // Import temporarily disables the editor, and opening or closing replaces the focus target.
+    if (!target || target.disabled) return;
+    requestedFocus.current = null;
+    target.focus();
+  });
 
   useEffect(() => {
     if (!workspace) return;
@@ -71,13 +81,13 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
     setConflict(false);
     setNotice("");
     request.current = null;
+    requestedFocus.current = "editor";
     onEditing(true);
-    requestAnimationFrame(() => textarea.current?.focus());
   }
 
   function close() {
+    requestedFocus.current = "card";
     onEditing(false);
-    requestAnimationFrame(() => card.current?.focus());
   }
 
   async function reload() {
@@ -140,8 +150,8 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
       if (selected.size > 64 * 1024) throw new Error("请选择 64 KiB 以内的 Markdown 文件。");
       const text = await selected.text();
       if (text.includes("\0")) throw new Error("请选择纯文本 Markdown 文件。");
+      requestedFocus.current = "editor";
       setDraft(text);
-      requestAnimationFrame(() => textarea.current?.focus());
     } catch (error) { setError(errorText(error)); }
     finally { action.current = false; setImporting(false); }
   }
@@ -154,9 +164,9 @@ export function AgentSoul({ contact, workspace, editing, onEditing, onChanged, w
     try {
       const result = await api<{ instructions: string; truncated: boolean }>("/integrations/local/pi/identity", {});
       if (!result.instructions) throw new Error("Pi 还没有可导入的身份设定。");
+      requestedFocus.current = "editor";
       setDraft(result.instructions);
       if (result.truncated) setError("Pi 的身份较长，已读取前 3000 字供你检查。");
-      requestAnimationFrame(() => textarea.current?.focus());
     } catch (error) { setError(errorText(error)); }
     finally { action.current = false; setImporting(false); }
   }

@@ -25,6 +25,21 @@ function actionBody(request) {
 const paint = page => page.evaluate(() => new Promise(resolve => {
   requestAnimationFrame(() => requestAnimationFrame(resolve));
 }));
+const startService = directory => openFriendsService({
+  dataDir: directory,
+  staticDir: resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist'),
+  clock: () => clock,
+  sendCode: async (email, code) => { codes.set(email, code); },
+});
+const startBrowser = () => chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+const restartFixture = async name => {
+  await browser.close();
+  await service.close();
+  const directory = join(dataDir, name);
+  service = await startService(directory);
+  browser = await startBrowser();
+  return directory;
+};
 
 function scrollState(row, toTop = false) {
   return row.evaluate((element, toTop) => {
@@ -39,13 +54,8 @@ function scrollState(row, toTop = false) {
 }
 
 try {
-  service = await openFriendsService({
-    dataDir,
-    staticDir: resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist'),
-    clock: () => clock,
-    sendCode: async (email, code) => { codes.set(email, code); },
-  });
-  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+  service = await startService(dataDir);
+  browser = await startBrowser();
   const act = async (context, action, fields) => {
     const response = await context.request.post(service.origin + '/api/friends', {
       headers: { Origin: service.origin },
@@ -299,6 +309,31 @@ try {
   console.log('PASS offscreen watch delivery sets unread in both sessions; stale read retains it and visible read clears it');
 
   await focus(page);
+  const composer = page.getByTestId('friends-message-input');
+  await composer.fill('A draft to keep while checking the contact');
+  const contact = page.getByTestId('friends-chat-contact');
+  await contact.focus();
+  await contact.press('Enter');
+  await expect(page.getByTestId('friends-chat')).toBeHidden();
+  const identity = page.getByTestId('friends-peer-identity');
+  await expect(identity).toContainText(peer.code);
+  await expect(identity).toContainText(new URL(service.origin).hostname);
+  await expect(identity).toContainText('好友');
+  const backToChat = page.getByTestId('friends-peer-profile-back');
+  await expect(backToChat).toBeFocused();
+  const duringCard = await sendDM('A message arriving while the contact card is visible');
+  await directUnread(page, true);
+  assert.equal(await read({ code: peer.code }), added.id);
+  assert.equal(writes.some(body => body.messageId === duringCard.id), false);
+  await backToChat.press('Enter');
+  await expect(contact).toBeFocused();
+  await expect(composer).toHaveValue('A draft to keep while checking the contact');
+  await dmRow(duringCard.id).scrollIntoViewIfNeeded();
+  await expect.poll(() => read({ code: peer.code })).toBe(duringCard.id);
+  await composer.clear();
+  console.log('PASS keyboard contact details keep the direct screen draft and do not mark covered messages read');
+
+  await focus(page);
   await scrollState(dmRow(history[0].id), true);
   await paint(page);
   const otherDevice = (await act(reader.context, 'send', {
@@ -309,7 +344,7 @@ try {
   await paint(page);
   await expect(otherDeviceRow).not.toBeInViewport();
   assert.equal((await scrollState(dmRow(history[0].id))).top, 0);
-  assert.equal(await read({ code: peer.code }), added.id);
+  assert.equal(await read({ code: peer.code }), duringCard.id);
   await directUnread(page, false);
   await groupUnread(page, true);
   await focus(readerPage);
@@ -326,7 +361,7 @@ try {
   });
   await otherDeviceRow.scrollIntoViewIfNeeded();
   await paint(page);
-  assert.equal(await read({ code: peer.code }), added.id);
+  assert.equal(await read({ code: peer.code }), duringCard.id);
   await page.evaluate(() => document.querySelector('#read-position-test-dialog').close());
   await expect.poll(() => read({ code: peer.code })).toBe(otherDevice.id);
   console.log('PASS own remote-session send does not set unread or pull the viewport; closing a modal triggers read observation');
@@ -394,6 +429,8 @@ try {
   assert.equal(await read({ code: peer.code }), newest.id);
   console.log('PASS explicit older history preserves keyboard focus, scroll anchor, live updates and the exact private read boundary');
 
+  // Each independent journey gets the same deployment rate limits and a fresh budget.
+  const groupHistoryDirectory = await restartFixture('group-history');
   const groupOwner = await signIn('group-history-owner@example.test', 'History Owner');
   const groupReader = await signIn('group-history-reader@example.test', 'History Reader');
   const friendship = await act(groupOwner.context, 'request', { code: groupReader.code, version: 0 });
@@ -404,7 +441,7 @@ try {
   const say = async (actor, text) => (await act(actor.context, 'group-send', { groupId: longGroup.id, text, clientId: randomUUID() })).message;
   const priorEntry = await say(groupOwner, 'This message predates the reader');
   await act(groupReader.context, 'group-answer', { groupId: longGroup.id, decision: 'join' });
-  const seed = new DatabaseSync(join(dataDir, 'friends.sqlite'));
+  const seed = new DatabaseSync(join(groupHistoryDirectory, 'friends.sqlite'));
   const joinedMessages = Array.from({ length: 104 }, () => randomUUID());
   try {
     const add = seed.prepare('INSERT INTO friend_group_messages(id,group_id,sender,text,created_at) VALUES (?,?,?,?,?)');
@@ -424,11 +461,11 @@ try {
   await expect(groupRows).toHaveCount(100);
   const fetchGroup = mobileWeb.waitForResponse(response => {
     const input = actionBody(response.request());
-    return response.ok() && input?.action === 'message-history' && input.actorCode === groupReader.code &&
+    return input?.action === 'message-history' && input.actorCode === groupReader.code &&
       input.groupId === longGroup.id && input.beforeMessageId === joinedMessages[4];
   });
   await mobileWeb.getByTestId('friends-older-messages').click();
-  await fetchGroup;
+  assert.ok((await fetchGroup).ok(), 'The authorized older group page must load successfully');
   await expect(groupRows).toHaveCount(104);
   await expect(groupRow(joinedMessages[0])).toBeAttached();
   await expect(groupRow(priorEntry.id)).toHaveCount(0);
@@ -475,6 +512,51 @@ try {
   }
   assert.deepEqual(errors, []);
   console.log('PASS confirmed group leave immediately clears in-flight older history while account refresh waits');
+
+  await restartFixture('contact-scope');
+  const cardViewer = await signIn('card-viewer@example.test', 'Card Viewer');
+  const cardOwner = await signIn('card-owner@example.test', 'Card Owner');
+  const contactRequest = await act(cardOwner.context, 'request', { code: cardViewer.code, version: 0 });
+  await act(cardViewer.context, 'respond', { code: cardOwner.code, version: contactRequest.relationship.version, decision: 'accept' });
+  await act(cardOwner.context, 'profile-agent-visibility', { agentId: 'd'.repeat(64), name: 'Friend-only fixture Agent', visible: true });
+  const cardPage = await inboxPage(cardViewer);
+  const cardWatches = new Map();
+  cardPage.on('request', request => {
+    const body = actionBody(request);
+    if (body?.action === 'watch') cardWatches.set(request, body.revision);
+  });
+  for (const event of ['requestfinished', 'requestfailed']) cardPage.on(event, request => cardWatches.delete(request));
+  await cardPage.setViewportSize({ width: 430, height: 780 });
+  await cardPage.goto(`${service.origin}/app?person=${cardOwner.code}`);
+  await cardPage.getByTestId('friends-chat-contact').click();
+  await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveText('Friend-only fixture Agent');
+  await cardPage.screenshot({ path: join(evidence, 'friends-contact-card-430.png') });
+  await cardPage.getByTestId('web-nav-contacts').click();
+  await cardPage.getByTestId(`friends-profile-open-${cardOwner.code}`).click();
+  await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveText('Friend-only fixture Agent');
+  const reread = Promise.withResolvers();
+  let heldCard = false;
+  await cardPage.route('**/api/friends', async route => {
+    const input = actionBody(route.request());
+    if (input?.action === 'profile-view' && input.code === cardOwner.code) {
+      heldCard = true;
+      await reread.promise;
+    }
+    await route.continue().catch(() => {});
+  });
+  try {
+    const { relationships, revision } = await (await cardViewer.context.request.get(service.origin + '/api/friends')).json();
+    const accepted = relationships.find(item => item.person.code === cardOwner.code);
+    assert.equal(accepted?.state, 'accepted');
+    await expect.poll(() => [...cardWatches.values()].includes(revision)).toBe(true);
+    await act(cardViewer.context, 'respond', { code: cardOwner.code, version: accepted.version, decision: 'remove' });
+    await expect.poll(() => heldCard).toBe(true);
+    await expect(cardPage.getByTestId('friends-peer-profile-agent')).toHaveCount(0);
+    await expect(cardPage.getByTestId('friends-peer-identity')).toContainText(cardOwner.code);
+    await expect(cardPage.getByTestId('friends-social-message')).toHaveCount(0);
+  } finally { reread.resolve(); }
+  assert.deepEqual(errors, []);
+  console.log('PASS removing a friend immediately hides friend-only card fields while the profile refresh is held');
 } finally {
   await browser?.close();
   await service?.close();

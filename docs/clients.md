@@ -673,6 +673,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 「我的 Agent」列出本机已发现和已保存的助手。每行的好友名片开关使用 `im-me-agent-visibility-<id>`。好友列表通过 `friends-profile-open-<code>` 打开 `friends-peer-profile`，其中展示的 Agent 名称使用 `friends-peer-profile-agent`。
 
+Mac 和 Web 的 Friends 私聊通过 `friends-chat-contact` 打开当前联系人的同一张名片。`friends-peer-identity` 显示好友码、已知的服务主机名和当前关系。通过 `friends-peer-profile-back` 返回原私聊时保留草稿及键盘焦点。名片打开期间，私聊正文不可见，收到的消息保留未读。
+
 已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。启用的名称通过现有加密好友通道显示给已互加且身份已核验的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片消息独立于可调用 Agent 目录，关闭开关会同步新的名称列表。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏，避免保留已无法从该设备撤回的展示。
 
 ## 我与 Agent 管理
@@ -727,6 +729,8 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 `web-nav-requests` 打开 `/app?view=requests`。待处理页使用 `web-requests`，手动刷新使用 `web-requests-refresh`，空状态使用 `web-requests-empty`。好友申请行 `web-friend-request-<code>` 使用 `web-friend-request-accept` 和 `web-friend-request-decline`。群邀请行 `web-group-invitation-<groupId>` 使用 `web-group-invitation-join` 和 `web-group-invitation-decline`。处理后从服务端重新读取列表，键盘焦点回到请求页标题。
 
 `web-owned-approval-preview` 显示工作区待处理摘要。`web-owned-approval-source` 通过 `data-source-id` 区分来源，`web-owned-approval-row` 通过 `data-approval-id` 区分事项。`web-owned-approval-open` 链接包含 `workspace` 和 `thread` 参数，只读取该条获授权会话。摘要刷新使用 `web-requests-refresh`。
+
+获准处理的创建空群申请通过 `web-owned-approval-review-open` 展开 `web-owned-approval-review`。用户核对 `web-owned-approval-room-title` 与全部 `web-owned-approval-room-member`，再选择 `web-owned-approval-approve` 或 `web-owned-approval-reject`。结果未确认时，`web-owned-approval-answer-retry` 沿用原选择和请求 ID。审批从待处理列表移出后，当前页面仍可核对同一回执。来源撤回或退出当前账号后收起详情。
 
 定向 Agent 邀请的待处理区域为 `web-agent-requests`，沿用 `received-agent-row`、`received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。明确处理后焦点返回该区标题，可从联系人查看后续状态。
 

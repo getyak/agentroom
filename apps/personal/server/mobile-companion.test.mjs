@@ -560,4 +560,12 @@ test('Web approval preview requires the separate owned Web chat opt-in', async t
   const settings = await readMobileCompanionConfig(path);
   assert.equal(settings.allowWebApprovalPreview, true);
   assert.notEqual(settings.allowApprovals, true);
+  assert.notEqual(settings.allowWebApprovalDecisions, true);
+  const webDecisions = { ...settings, allowWebApprovalDecisions: true };
+  await writeFile(file, JSON.stringify(webDecisions));
+  await assert.rejects(readMobileCompanionConfig(path), { code: 'mobile_config_invalid' });
+  await writeFile(file, JSON.stringify({ ...webDecisions, allowApprovals: true, allowWebApprovalPreview: false }));
+  await assert.rejects(readMobileCompanionConfig(path), { code: 'mobile_config_invalid' });
+  await writeFile(file, JSON.stringify({ ...webDecisions, allowApprovals: true }));
+  assert.equal((await readMobileCompanionConfig(path)).allowWebApprovalDecisions, true);
 });

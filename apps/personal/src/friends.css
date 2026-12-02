@@ -7,6 +7,11 @@
 .friends-panel h3 { font-size: .965rem; }
 .friends-card, .friends-list, .friends-result, .friends-invite-preview { border: 1px solid var(--friends-border); border-radius: 13px; padding: 12px; }
 .friends-card, .friends-list, .friends-field, .friends-chat { display: grid; gap: 9px; }
+.friends-chat[hidden] { display: none; }
+.friends-chat-contact { margin-inline-start: auto; min-height: 44px; }
+.friends-contact-identity { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: .8rem; }
+.friends-contact-identity > bdi { overflow-wrap: anywhere; }
+.friends-contact-relationship { font-weight: 600; }
 .friends-field { min-width: 0; }
 .friends-dining-form { display: grid; gap: 9px; margin-block: 8px; }
 .friends-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }

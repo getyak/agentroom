@@ -18,6 +18,40 @@ let friendIdentity = { code: 'AR-1111-2222-3333', name: '测试账号' };
 let onboardingComplete = true;
 let publishedInvite = null;
 const check = name => { checks.push(name); console.log(`PASS ${name}`); };
+
+async function importSoulMarkdown(page) {
+  const editor = page.getByTestId('im-agent-soul-text');
+  await page.evaluate(() => {
+    const readText = File.prototype.text;
+    const requestFrame = window.requestAnimationFrame;
+    const { promise, resolve } = Promise.withResolvers();
+    File.prototype.text = function () { return promise.then(() => readText.call(this)); };
+    window.requestAnimationFrame = () => 0;
+    window.finishSoulRead = resolve;
+    window.restoreSoulBrowserApis = () => {
+      resolve();
+      File.prototype.text = readText;
+      window.requestAnimationFrame = requestFrame;
+      delete window.finishSoulRead;
+      delete window.restoreSoulBrowserApis;
+    };
+  });
+  try {
+    await page.getByTestId('im-agent-soul-file').setInputFiles({
+      name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from('# 研究搭档\n先核对来源。'),
+    });
+    await expect(editor).toBeDisabled();
+    await expect(editor).not.toBeFocused();
+    await page.evaluate(() => window.finishSoulRead());
+    await expect(editor).toHaveValue('# 研究搭档\n先核对来源。');
+    await expect(editor).toBeEnabled();
+    assert.equal(await editor.evaluate(node => node === document.activeElement), true,
+      'SOUL.md import must restore editor focus even when animation frames are withheld');
+  } finally {
+    await page.evaluate(() => window.restoreSoulBrowserApis());
+  }
+}
+
 const now = new Date().toISOString();
 const profile = { agentId: 'codex', defaults: { provider: 'synthetic', model: 'synthetic-model', thinking: 'medium' }, models: [], providers: ['synthetic'], thinkingLevels: ['low', 'medium', 'high'], modelThinkingLevels: {}, source: '合成配置', version: '1', description: '' };
 const person = (id, fields = {}) => ({ id, name: id, kind: 'agent', handle: id, description: '', instructions: '', color: 'blue', version: 1, availability: 'ready', binding: { type: 'local', localAgentId: 'codex' }, configuration: { modelMode: 'follow', thinking: 'follow' }, execution: { agentId: 'codex', provider: 'synthetic', model: 'synthetic-model', thinking: 'medium' }, profile, providerName: 'Synthetic Codex', ...fields });
@@ -166,11 +200,7 @@ try {
   await expect(page.getByTestId('im-agent-soul-save')).toBeDisabled();
   await page.getByTestId('im-agent-soul-example').click();
   await expect(page.getByTestId('im-agent-soul-text')).toHaveValue(/先给结论/);
-  await page.getByTestId('im-agent-soul-file').setInputFiles({
-    name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from('# 研究搭档\n先核对来源。'),
-  });
-  await expect(page.getByTestId('im-agent-soul-text')).toHaveValue('# 研究搭档\n先核对来源。');
-  await expect(page.getByTestId('im-agent-soul-text')).toBeFocused();
+  await importSoulMarkdown(page);
   await page.screenshot({ path: join(output, 'soul-editor.png') });
   await page.getByTestId('im-agent-soul-save').click();
   await expect(page.getByTestId('im-agent-soul-preview')).toHaveText('研究搭档 先核对来源。');

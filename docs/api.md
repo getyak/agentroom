@@ -652,6 +652,17 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 审批预览使用独立的请求预算和队列。每个浏览器设备每分钟最多 120 次，每个 IP 每分钟最多 480 次，每个账号最多 20 条待处理预览。来源优先领取未开始的会话操作。取消发布任一 Agent 会使该来源既有的预览及回执失效，重新发布后需要重新读取。
 
+`allowWebApprovalDecisions` 默认关闭。启用要求同一来源开启 `allowWebChats`、`allowWebApprovalPreview` 和 `allowApprovals`。重新启动来源后，支持写入的 Friends 目录附带 `webApprovalDecisions:{online}`，可处理的审批预览行附带 `canReview:true`。首版只开放创建空的本机群聊。发起会话是当前来源的自有 Agent 私聊，拟建群包含本人和已发布的本机 Agent，共 3 至 8 人。可见详情只有完整群名、成员及版本。带消息、用途、任务、远程成员、附件或其他操作的审批仍在原来源处理。
+
+| Web 审批请求 | 同源浏览器请求及回执 |
+| --- | --- |
+| `owned-workspace-submit` | `actorCode`、`sourceId`、`clientId` 和 `operation:"approval-detail"`，附 `agentId`、`threadId`、`decisionId`。返回 `requestId`，该值作为提交时的 `reviewRequestId`。 |
+| `owned-workspace-result` | 用 `actorCode`、`sourceId`、`requestId` 和原浏览器会话查询。详情为 `{state:"complete",approvalDetail:{id,threadId,agentId,version,kind:"create-local-group",title,members:[{id,name}]}}`。来源拒绝提供详情时返回 `{state:"complete",unavailable:true}`。 |
+| `owned-workspace-submit` | `actorCode`、`sourceId`、`clientId` 和 `operation:"approval-answer"`，附 `reviewRequestId`、`version`、`choice:"approve"\|"reject"`。返回 `requestId`。重试使用原请求内容和 `clientId`。 |
+| `owned-workspace-result` | 确认后返回 `{state:"complete",approvalReceipt:{state:"recorded",choice,version,decidedAt}}`。审批或成员变化时返回 `approvalReceipt:{state:"changed"}`，未获来源授权时返回 `approvalReceipt:{state:"unavailable"}`。 |
+
+浏览器每个账号最多排队 4 条详情或决定请求。精确发布设备领取决定后，还需调用 `owned-workspace-authorize-answer`，由 Friends 在同一事务中核对当前浏览器会话、来源代次、选择版本和已发布成员。决策提交后有 15 秒的授权窗口，单次授权最多 4 秒。对同一领取凭据的重试只返回原剩余有效时间。授权前撤回或退出会取消请求，已经授权并在窗口内由 Mac 提交的决定保留。源端使用与 Mac 和 iPhone 相同的版本化决定事务和原幂等键，Friends 只转发请求和最小回执。
+
 | Action | Fields and response |
 | --- | --- |
 | `owned-workspace-submit` | Browser only. `{actorCode,sourceId,agentId,operation,clientId,threadId?,text?}` returns `{requestId}`. Operations are `open`, `read`, and `send`. Request retries use the same `clientId` and content. |
