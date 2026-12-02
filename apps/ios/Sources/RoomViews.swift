@@ -272,7 +272,7 @@ private struct RoomChatList: View {
     @State private var showsArchived = false
 
     private var hasArchivedChats: Bool {
-        store.chats.contains { store.organization(of: $0)?.archived == true }
+        store.hasArchivedConversations
     }
 
     private var results: [RoomChat] {
@@ -333,6 +333,17 @@ private struct RoomChatList: View {
                 ForEach(results, id: \.id) { chat in
                     chatRow(chat)
                 }
+            }
+            if store.receivedChatCursor != nil {
+                Button {
+                    Task { await store.loadMoreReceivedChats() }
+                } label: {
+                    if store.loadingMoreReceivedChats { ProgressView() }
+                    else { Label("More shared chats", systemImage: "arrow.down") }
+                }
+                .disabled(store.loadingMoreReceivedChats)
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-shared-chats-more")
             }
         }
         .roomList()

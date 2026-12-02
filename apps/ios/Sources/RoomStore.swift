@@ -46,6 +46,8 @@ final class RoomStore {
     private(set) var receivedAgentInvitationLoad: UUID?
     private(set) var receivedAgentInvitationActions: Set<String> = []
     private(set) var receivedAgentInvitationCursor: RoomReceivedAgentPage.Cursor?
+    private(set) var receivedChatCursor: RoomReceivedAgentPage.Cursor?
+    private(set) var loadingMoreReceivedChats = false
     private var startingAgentRunActivity: UUID?
 
     var isStartingAgentRunActivity: Bool { startingAgentRunActivity != nil }
@@ -194,6 +196,8 @@ final class RoomStore {
     @ObservationIgnored private var groupLoads: [String: UUID] = [:]
     @ObservationIgnored private var sharedCards: [String: CachedSharedCard] = [:]
     @ObservationIgnored private var sharedCardRevision: Int?
+    @ObservationIgnored private var sharedCardDenials: [String: Int] = [:]
+    @ObservationIgnored private var receivedChatPageRevision: Int?
     @ObservationIgnored private var sharedCardVerification: UUID?
     @ObservationIgnored private var sharedCardsFallbackCheckedAt: Date?
     @ObservationIgnored private var sharedAccess: [String: String] = [:]
@@ -380,7 +384,7 @@ final class RoomStore {
         applyConversationPreferences(result)
         restoreAccountSources(credentials)
         if let page = result.receivedConversations {
-            hydrateReceivedConversations(page.invitations, revision: page.revision, account: credentials)
+            applyReceivedChatIndex(page, account: credentials)
         }
         rebuild()
     }
@@ -532,7 +536,7 @@ final class RoomStore {
                 markSharedCardsForVerification()
             }
             if let page = state.receivedConversations {
-                hydrateReceivedConversations(page.invitations, revision: page.revision, account: current)
+                applyReceivedChatIndex(page, account: current)
             }
             rebuild()
             return state
@@ -1710,6 +1714,10 @@ final class RoomStore {
         pendingConversationPreferences.contains(chat.preferenceKey)
     }
 
+    var hasArchivedConversations: Bool {
+        conversationPreferences?.values.contains(where: \.archived) == true
+    }
+
     func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool) async {
         guard let current = account, let previous = organization(of: chat),
               chats.contains(where: { $0.id == chat.id }),
@@ -1952,6 +1960,10 @@ final class RoomStore {
         sharedAccess = [:]
         receivedAgentInvitations = []
         receivedAgentInvitationCursor = nil
+        receivedChatCursor = nil
+        receivedChatPageRevision = nil
+        loadingMoreReceivedChats = false
+        sharedCardDenials.removeAll()
         receivedAgentInvitationLoad = nil
         receivedAgentInvitationActions = []
         receivedAgentInvitationError = nil
@@ -2066,15 +2078,48 @@ final class RoomStore {
         var cards = sharedCards
         for invitation in invitations {
             guard let id = invitation.conversationId, let url = invitation.url,
-                  let token = Self.serviceLink(url, origin: current.origin, field: "card"),
-                  cards["shared/" + id] == nil else { continue }
+                  let token = Self.serviceLink(url, origin: current.origin, field: "card") else { continue }
+            let key = "shared/" + id
+            guard cards[key] == nil, sharedCardDenials[key].map({ revision > $0 }) ?? true else { continue }
+            sharedCardDenials.removeValue(forKey: key)
             let card = RoomSharedCard(conversationId: id, token: token, name: invitation.agent.name,
                 description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt)
-            cards["shared/" + id] = CachedSharedCard(card: card, verification: .verified)
+            cards[key] = CachedSharedCard(card: card, verification: .verified)
         }
         if cards.count != sharedCards.count {
             sharedCards = cards
             try? saveSharedCards(cards, account: current)
+        }
+    }
+
+    private func applyReceivedChatIndex(_ page: RoomReceivedAgentPage, account current: AccountCredentials) {
+        guard sharedCardRevision.map({ page.revision >= $0 }) ?? true else { return }
+        _ = observeSharedCardRevision(page.revision)
+        if receivedChatPageRevision != page.revision {
+            receivedChatPageRevision = page.revision
+            receivedChatCursor = page.nextCursor
+        }
+        hydrateReceivedConversations(page.invitations, revision: page.revision, account: current)
+    }
+
+    func loadMoreReceivedChats() async {
+        guard let current = account, let cursor = receivedChatCursor, let revision = receivedChatPageRevision,
+              !loadingMoreReceivedChats else { return }
+        let sessionID = accountSessionID
+        loadingMoreReceivedChats = true
+        defer {
+            if accountSessionID == sessionID { loadingMoreReceivedChats = false }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let page = try await service.receivedAgents(current, before: cursor, conversationsOnly: true)
+            guard accountSessionID == sessionID, receivedChatPageRevision == revision, !Task.isCancelled else { return }
+            guard page.revision == revision else { _ = await refreshFriendsState(current); return }
+            hydrateReceivedConversations(page.invitations, revision: revision, account: current)
+            receivedChatCursor = page.nextCursor
+            rebuild()
+        } catch {
+            if accountSessionID == sessionID, !Task.isCancelled { errorMessage = error.localizedDescription }
         }
     }
 
@@ -2111,6 +2156,7 @@ final class RoomStore {
     private func discardSharedCards(_ ids: [String], account: AccountCredentials) {
         guard !ids.isEmpty else { return }
         for id in ids {
+            sharedCardDenials[id] = max(sharedCardDenials[id] ?? 0, sharedCardRevision ?? 0, contactState?.revision ?? 0)
             sharedCards.removeValue(forKey: id)
             sharedAccess.removeValue(forKey: id)
             messages.removeValue(forKey: id)

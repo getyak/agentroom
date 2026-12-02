@@ -252,7 +252,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         preferenceKey: `shared/${item.conversationId}`, symbol: <Bot size={19} aria-hidden="true" /> }];
     }) },
   ];
-  const hasArchive = sections.some(section => section.rows.some(row => preferenceFor(row)?.archived));
+  const hasArchive = sections.some(section => section.rows.some(row => preferenceFor(row)?.archived)) ||
+    [...organization.preferences?.values() ?? []].some(preference => preference.archived && preference.key.startsWith("shared/"));
   const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
     archived === Boolean(preferenceFor(row)?.archived) && `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)),
   }));

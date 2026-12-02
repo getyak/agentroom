@@ -116,7 +116,8 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   };
   const pinnedOnDevice = new Set(pins);
   const pinnedIds = new Set(allConversations.filter(chat => preference(chat)?.pinned ?? pinnedOnDevice.has(chat.id)).map(chat => chat.id));
-  const archiveAvailable = allConversations.some(chat => preference(chat)?.archived);
+  const archiveAvailable = allConversations.some(chat => preference(chat)?.archived) ||
+    [...organization?.preferences?.values() ?? []].some(value => value.archived && value.key.startsWith("shared/"));
   const query = search.toLowerCase();
   const chats = allConversations.filter(chat => {
     if (showArchive !== Boolean(preference(chat)?.archived)) return false;
