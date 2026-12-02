@@ -30,8 +30,9 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
 
   function threadDetail(thread) {
     const messages = (thread.messages || []).filter(message => ['user', 'assistant'].includes(message.role) && typeof message.text === 'string');
-    return { thread: { ...projectWorkspaceAgentThread(thread, threadAgent(thread)), messages: messages.slice(-100)
-      .map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
+    return { thread: { ...projectWorkspaceAgentThread(thread, threadAgent(thread)),
+      ...(messages.length > 100 && { truncated: true }),
+      messages: messages.slice(-100).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
   }
 
   function open(agentId, clientId) {

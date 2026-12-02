@@ -194,6 +194,10 @@ test('a verified Web session receives the result only from its opted-in workspac
   const hello = { ...actor, epoch: 1, claim: randomToken() };
   const selected = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
   await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Mac source', agents: [selected] });
+  const unopenedSource = sourceId + '_unopened';
+  await call('mobile-source-publish', mac.token, { sourceId: unopenedSource, sourceOrigin, sourceName: 'Another source', agents: [selected] });
+  assert.equal((await worker('withdraw', { sourceId: unopenedSource, epoch: 1 })).status, 200);
+  assert.equal((await worker('claim', { ...hello, sourceId: unopenedSource })).status, 409);
   const open = { agentId: selected.id, operation: 'open', clientId: randomUUID() };
   assert.equal((await browser('submit', open)).status, 503);
   assert.equal((await worker('claim', hello, otherMac)).status, 404);
