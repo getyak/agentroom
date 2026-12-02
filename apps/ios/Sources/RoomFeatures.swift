@@ -43,6 +43,11 @@ struct RoomChatView: View {
         isActiveChat ? store.friendImageScope(in: chat) : nil
     }
 
+    private var photoWriteEligible: Bool {
+        guard let photoScope else { return false }
+        return store.canSendFriendImage(in: chat, scope: photoScope)
+    }
+
     private var viewingPhoto: RoomMessage? {
         guard let photoScope, photoViewer.scope == photoScope,
               scenePhase != .background, let id = photoViewer.messageID else { return nil }
@@ -289,7 +294,7 @@ struct RoomChatView: View {
     }
 
     private var photoStatus: String? {
-        if photoDraft != nil && !store.supportsFriendImageWrites {
+        if photoDraft != nil && !photoWriteEligible {
             return String(localized: "Photo sending is unavailable. Remove the photo to send text.")
         }
         if photoDraft != nil && photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count > 3990 {
@@ -323,7 +328,7 @@ struct RoomChatView: View {
     private var messageComposer: some View {
         HStack(alignment: .bottom, spacing: 10) {
             let preparing = photoSelection != nil
-            if photoScope != nil, store.supportsFriendImageWrites, photoDraft == nil {
+            if photoWriteEligible, photoDraft == nil {
                 PhotosPicker(selection: Binding(get: { photoSelection }, set: { item in
                     photoSelectionScope = item == nil ? nil : photoScope
                     photoSelection = item
@@ -379,7 +384,7 @@ struct RoomChatView: View {
         guard !sending, photoSelection == nil, targetAvailable, store.messages[chat.id] != nil,
               replyTarget == nil || store.supportsFriendReplies else { return false }
         if photoDraft != nil {
-            return photoScope != nil && photoScope == photoDraftScope && store.supportsFriendImageWrites &&
+            return photoWriteEligible && photoScope == photoDraftScope &&
                 photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count <= 3990
         }
         return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
