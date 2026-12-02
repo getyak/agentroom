@@ -12,9 +12,12 @@ import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedM
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
+import { pairedRunnerArchive } from './paired-runner-distribution.mjs';
+import { WebAgentService, webAgentPath, webAgentsFromEnv } from './web-agents.mjs';
 
 const API = '/api/friends';
 const runnerAPI = '/api/agent-runner';
+const runnerDownload = '/downloads/agentroom-runner.tar.gz';
 const DAY = 86_400_000;
 const profilePresenceTTL = 45_000;
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -35,6 +38,7 @@ const actionFields = {
   'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
   'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': ['actorCode'],
+  'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
   ...friendGroupActions,
   ...agentCardActions,
@@ -621,7 +625,7 @@ function json(response, status, result, headers = {}) {
 }
 
 function staticFile(response, directory, pathname) {
-  const file = pathname === '/friends' ? 'friends.html' : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
+  const file = pathname === '/' || pathname === '/app' ? 'web.html' : pathname === '/friends' ? 'friends.html' : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
   const mime = file && contentTypes[extname(file)];
   const path = file && join(directory, file);
   if (!mime || !existsSync(path) || !statSync(path).isFile()) return false;
@@ -633,7 +637,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, webAgents = [] }) {
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -646,6 +650,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const accounts = new FriendsAccounts(directory, sendCode);
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
+  let webAgentService;
+  try { webAgentService = new WebAgentService(directory, accounts, webAgents, clock); }
+  catch (error) { directory.db.close(); throw error; }
   const agentCards = new AgentCardSharing(directory, accounts);
   directory.agentCards = agentCards;
   const buckets = new Map();
@@ -656,9 +663,23 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const url = new URL(request.url, origin);
       if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
+      if (url.pathname === runnerDownload && !url.search && ['GET', 'HEAD'].includes(request.method)) {
+        const { body, etag } = await pairedRunnerArchive();
+        if (response.destroyed) return;
+        const headers = { ...secureHeaders, 'Cache-Control': 'public, max-age=3600', ETag: etag };
+        if (request.headers['if-none-match'] === etag) {
+          response.writeHead(304, headers).end();
+          return;
+        }
+        response.writeHead(200, { ...headers, 'Content-Type': 'application/gzip',
+          'Content-Disposition': 'attachment; filename="agentroom-runner.tar.gz"', 'Content-Length': body.length });
+        response.end(request.method === 'HEAD' ? undefined : body);
+        return;
+      }
       const runner = url.pathname === runnerAPI && request.method === 'POST';
+      const webAgent = url.pathname === webAgentPath && request.method === 'POST';
       const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
-      if (url.search || !runner && !matrixSession && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
+      if (url.search || !runner && !webAgent && !matrixSession && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
@@ -667,7 +688,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (request.method === 'POST') {
         const realIp = proxyIpHeader && request.headers[proxyIpHeader];
         ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
-        if (!matrixSession && (runner || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
+        if (!matrixSession && (runner || webAgent || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
         if (matrixSession) {
           if (!request.headers.authorization) throw mustLogin();
@@ -704,6 +725,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           matrix.enroll(current.code);
           return json(response, 200, credentials);
         }
+        if (webAgent) {
+          if (request.headers.authorization) throw forbidden();
+          const session = accounts.session(readAccountToken(request, cookieKey(accountCookieName)));
+          if (!session) throw mustLogin();
+          checkRate(buckets, `web-agent:${session.code}`, 240);
+          const body = await readJSON(request, 24_000);
+          if (!accounts.session(readAccountToken(request, cookieKey(accountCookieName)))) throw mustLogin();
+          if (body?.actorCode !== session.code) throw loginChanged();
+          return json(response, 200, webAgentService.act(session.code, body));
+        }
         const body = await readJSON(request);
         if (runner) {
           checkRate(buckets, `ip:${ip}`, 240);
@@ -738,8 +769,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         return json(response, 200, { ...state(profile, session), ...(download && { macDownloadUrl: download.href }) });
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
-      if (emailDiscoveryAction && !session) throw mustLogin();
-      const actorPinned = emailDiscoveryAction ||
+      const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
+      if ((emailDiscoveryAction || sessionAction) && !session) throw mustLogin();
+      const actorPinned = emailDiscoveryAction || sessionAction ||
         (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
@@ -757,6 +789,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           ...state(verified.profile, true),
           ...(!identity.browser && { sessionToken: verified.token, legacyLinked: verified.legacyLinked }),
         }, identity.browser ? { 'Set-Cookie': cookie(accountCookieName, verified.token, sessionSeconds) } : {});
+      }
+      if (sessionAction) {
+        checkRate(buckets, `auth-sessions:${session.code}`, 60);
+        return json(response, 200, input.action === 'auth-sessions'
+          ? accounts.sessions(session.code, accountIdentity)
+          : accounts.revokeSession(session.code, accountIdentity, input.sessionId));
       }
       if (input.action === 'auth-logout') {
         accounts.logout(identity);
@@ -897,13 +935,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       server.once('error', reject);
       server.listen(port, '127.0.0.1', () => { server.off('error', reject); resolve(); });
     });
-  } catch (error) { directory.db.close(); throw error; }
+  } catch (error) { await webAgentService.close(); directory.db.close(); throw error; }
   origin ||= `http://127.0.0.1:${server.address().port}`;
   return {
     origin, port: server.address().port,
     async close() {
       shutdown.abort();
       await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+      await webAgentService.close();
       directory.db.close();
     },
   };
@@ -915,6 +954,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
     managedMatrix: managedMatrixFromEnv(process.env),
+    webAgents: webAgentsFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),

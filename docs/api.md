@@ -577,4 +577,6 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
-同源 `POST /api/agent-runner` 接受配对、查看、发送与撤销请求。网页通过验证账号的 Cookie 访问。后台进程使用单独的运行器凭据与短期任务租约访问心跳、领取与结果提交。见[网页配对本机 Agent](personal/paired-runner.md)。
+网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
+
+后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。

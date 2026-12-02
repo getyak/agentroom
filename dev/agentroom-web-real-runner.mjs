@@ -1,0 +1,176 @@
+import assert from 'node:assert/strict';
+import { execFile, spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { createServer } from 'node:net';
+import { release } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { createAgentNode } from '../apps/personal/server/agent-node.mjs';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
+
+const [expectedPlatform, scratch, modelServer, modelFile] = process.argv.slice(2);
+const kernel = release();
+assert.equal(process.platform, 'linux');
+assert.equal(expectedPlatform, /wsl2|microsoft-standard/i.test(kernel) ? 'wsl2' : 'linux');
+const work = await mkdtemp(join(scratch, 'browser-journey-'));
+const { chromium, expect } = createRequire(new URL('../apps/desktop/package.json', import.meta.url))('@playwright/test');
+const exec = promisify(execFile);
+const email = 'runner-owner@example.test';
+const model = 'qwen2.5-0.5b-instruct';
+const prompt = 'What is the English word for the number after three? Reply with just one word.';
+const piConfig = join(work, 'pi');
+const runnerPath = join(work, 'agentroom-runner', 'runner.mjs');
+const stateDir = join(work, 'runner-state');
+const children = [];
+
+await mkdir(piConfig, { mode: 0o700 });
+
+async function loopbackPort() {
+  const socket = createServer();
+  await new Promise((ok, fail) => {
+    socket.once('error', fail);
+    socket.listen(0, '127.0.0.1', ok);
+  });
+  const { port } = socket.address();
+  await new Promise((ok, fail) => socket.close(error => error ? fail(error) : ok()));
+  return port;
+}
+
+function start(command, args, options) {
+  const child = spawn(command, args, { ...options, stdio: 'ignore' });
+  const finished = new Promise(done => {
+    child.once('error', error => done(error.code));
+    child.once('close', (code, signal) => done(code ?? signal));
+  });
+  children.push({ child, finished });
+  return finished;
+}
+
+async function runCLI(args, input) {
+  const command = exec(process.execPath, [runnerPath, ...args, '--state-dir', stateDir], {
+    env: runnerEnv, cwd: dirname(runnerPath), timeout: 30_000,
+  });
+  command.child.stdin.on('error', () => {});
+  command.child.stdin.end(input);
+  return (await command).stdout;
+}
+
+const runnerEnv = { PATH: process.env.PATH, HOME: work, TMPDIR: process.env.TMPDIR, PI_CODING_AGENT_DIR: piConfig };
+const modelPort = await loopbackPort();
+const modelOrigin = `http://127.0.0.1:${modelPort}`;
+await writeFile(join(piConfig, 'settings.json'), JSON.stringify({
+  defaultProvider: 'local-qwen', defaultModel: model, defaultThinkingLevel: 'off',
+}), { mode: 0o600 });
+await writeFile(join(piConfig, 'models.json'), JSON.stringify({
+  providers: {
+    'local-qwen': {
+      baseUrl: modelOrigin + '/v1', api: 'openai-completions', apiKey: 'loopback-model',
+      models: [{ id: model, name: 'Qwen2.5 0.5B Instruct', reasoning: false, input: ['text'],
+        contextWindow: 4096, maxTokens: 128, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+    },
+  },
+}), { mode: 0o600 });
+
+let service, agentNode, browser, fixtureCode;
+const pageErrors = [];
+try {
+  const modelProcess = start(modelServer, [
+    '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
+    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', '128',
+  ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } });
+  await Promise.race([
+    expect.poll(async () => {
+      try { return (await fetch(modelOrigin + '/health', { signal: AbortSignal.timeout(1_000) })).ok; }
+      catch { return false; }
+    }, { timeout: 60_000, message: 'Wait for the loopback llama.cpp model server' }).toBe(true),
+    modelProcess.then(code => { throw new Error(`llama.cpp exited before readiness (${code})`); }),
+  ]);
+  console.log(`Ready ${expectedPlatform} (${kernel}) with llama.cpp and ${model}`);
+
+  const nodeToken = randomBytes(32).toString('base64url');
+  agentNode = await createAgentNode({
+    agents: ['pi'], token: nodeToken, dataDir: join(work, 'agent-node'), port: 0,
+    localAgentDeps: { home: work, env: runnerEnv },
+  });
+  const { port: nodePort } = await agentNode.listen();
+  service = await openFriendsService({
+    dataDir: join(work, 'friends-db'), staticDir: resolve('apps/personal/dist'),
+    webAgents: [{ id: 'remote-pi', name: 'Remote Pi', url: `http://127.0.0.1:${nodePort}/agents/pi`,
+      token: nodeToken, emails: [email] }],
+    sendCode: async (recipient, code) => {
+      assert.equal(recipient, email);
+      fixtureCode = code;
+    },
+  });
+  browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  page.on('pageerror', error => pageErrors.push(error.message));
+  await page.goto(service.origin + '/app');
+  await expect(page.getByTestId('web-sign-in')).toBeVisible();
+  await page.getByTestId('friends-account-email').fill(email);
+  await page.getByTestId('friends-account-start').click();
+  const codeField = page.getByTestId('friends-account-code');
+  await expect(codeField).toBeVisible();
+  assert.match(fixtureCode, /^\d{6}$/);
+  await codeField.fill(fixtureCode);
+  await page.getByTestId('friends-account-verify').click();
+  await expect(page.getByTestId('web-workspace')).toBeVisible();
+  await page.getByTestId('web-nav-agents').click();
+
+  await page.getByTestId('web-agent-open').click();
+  const remoteChat = page.getByTestId('web-agent-chat');
+  await remoteChat.getByTestId('web-agent-input').fill(prompt);
+  await remoteChat.getByTestId('web-agent-send').click();
+  const remoteTurn = remoteChat.getByTestId('web-agent-turn');
+  await expect(remoteTurn.getByTestId('web-agent-message')).toHaveCount(2, { timeout: 90_000 });
+  await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\b(four|4)\b/i);
+  await expect(remoteTurn.getByTestId('web-agent-status')).toHaveCount(0);
+  console.log('PASS browser sign-in with a generated fixture OTP and real A2A Agent Node reply');
+  await page.getByTestId('web-nav-agents').click();
+
+  const panel = page.getByTestId('runner-panel');
+  const download = page.waitForEvent('download');
+  await panel.getByTestId('runner-download').click();
+  const archive = join(work, 'agentroom-runner.tar.gz');
+  await (await download).saveAs(archive);
+  await exec('tar', ['-xzf', archive, '-C', work]);
+  const doctor = JSON.parse(await runCLI(['doctor', '--harness', 'pi', '--json']));
+  assert.equal(doctor.platform, expectedPlatform);
+  assert.deepEqual(doctor.harnesses, [{ id: 'pi', requiredVersion: '0.85.1', status: 'ready' }]);
+  assert.equal(doctor.pairing.status, 'unpaired');
+
+  await panel.getByTestId('runner-pair-start').click();
+  await panel.getByTestId('runner-harness').selectOption('pi');
+  const pairCode = await panel.getByTestId('runner-pair-code').inputValue();
+  await runCLI(['pair', '--harness', 'pi', '--origin', service.origin, '--name', 'Real model runner'], pairCode + '\n');
+  const runnerProcess = start(process.execPath, [runnerPath, 'run', '--state-dir', stateDir], { env: runnerEnv, cwd: dirname(runnerPath) });
+  const runner = panel.getByTestId(/^runner-open-/);
+  await Promise.race([
+    expect(runner).toContainText('Pi · 在线 · 就绪', { timeout: 30_000 }),
+    runnerProcess.then(code => { throw new Error(`Pi runner exited before readiness (${code})`); }),
+  ]);
+  await runner.click();
+  const chat = panel.getByTestId('runner-chat');
+  await chat.getByTestId('runner-message').fill(prompt);
+  await chat.getByTestId('runner-send').click();
+  const messages = chat.getByTestId('runner-messages');
+  await expect(messages).toContainText(/\b(four|4)\b/i, { timeout: 90_000 });
+  await page.reload();
+  await runner.click();
+  await expect(messages).toContainText(prompt);
+  await expect(messages).toContainText(/\b(four|4)\b/i);
+  assert.deepEqual(pageErrors, []);
+  console.log('PASS downloaded runner, pairing, real Pi model reply, and reload persistence');
+} finally {
+  await browser?.close();
+  await service?.close();
+  await agentNode?.close();
+  for (const { child, finished } of children.reverse()) {
+    child.kill('SIGTERM');
+    const stopped = await Promise.race([finished.then(() => true), delay(5_000, false, { ref: false })]);
+    if (!stopped) { child.kill('SIGKILL'); await finished; }
+  }
+}

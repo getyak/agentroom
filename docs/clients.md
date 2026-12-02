@@ -626,4 +626,14 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 - 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
 - 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
-- 运行器配对 `runner-panel`、`runner-pair-start`、`runner-pair-code`，查看和发送 `runner-open-<id>`、`runner-chat`、`runner-message`、`runner-send`、`runner-revoke`。
+- 运行器配对 `runner-panel`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 和 `runner-revoke`。
+
+## 浏览器工作区
+
+好友服务同源的 `/` 和 `/app` 打开独立浏览器工作区。邮箱验证码表单沿用 `friends-account-*`。登录前显示 `web-sign-in`，验证后按原 URL 打开相应页面或 Agent 会话。`/friends` 继续接收已有分享链接。
+
+登录后的 `web-workspace` 使用 `web-nav-chats`、`web-nav-contacts`、`web-nav-agents` 和 `web-nav-settings` 切换页面。`web-conversation-search` 搜索会话列表。列表中的 `web-agent-conversation` 和 Agent 页的 `web-agent-open` 都通过 `data-agent-id` 标识同一个远程 Agent。窄屏打开会话后可用 `web-chat-back` 返回列表。联系人沿用好友搜索、邀请、名片、私信和好友群入口。本机 Agent 配对和会话位于 Agent 页。
+
+远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。`web-agent-older` 加载更早消息，`web-agent-search-toggle` 和 `web-agent-search` 在已加载的消息中查找。
+
+设置页使用 `friends-account-logout` 退出当前浏览器。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。

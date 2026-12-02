@@ -1,0 +1,46 @@
+name: AgentRoom Web real model acceptance
+
+on:
+  workflow_dispatch:
+  # Lets an isolated acceptance branch run before this workflow is on main.
+  push:
+    branches: [codex/agentroom-web-acceptance]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: bash dev/agentroom-web-real-runner.sh linux --ci
+
+  wsl2:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Ubuntu on WSL 2
+        shell: pwsh
+        run: |
+          wsl.exe --install --no-distribution
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl.exe --set-default-version 2
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl.exe --install --distribution Ubuntu-24.04 --web-download --no-launch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl.exe --list --verbose
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Test inside the WSL 2 Linux filesystem
+        shell: pwsh
+        run: |
+          git archive --format=tar --output=agentroom-source.tar HEAD
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          wsl.exe --distribution Ubuntu-24.04 --user root --cd "$env:GITHUB_WORKSPACE" --exec bash dev/agentroom-web-real-runner.sh wsl2 --ci agentroom-source.tar
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }

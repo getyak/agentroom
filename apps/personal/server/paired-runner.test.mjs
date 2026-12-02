@@ -2,15 +2,15 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { PairedRunnerService } from './paired-runner-service.mjs';
-import { createPairedRunnerClient, runPairedRunner } from './paired-runner-worker.mjs';
+import { createPairedRunnerClient, pairedRunnerPlatform, runPairedRunner } from './paired-runner-worker.mjs';
+import { pairedRunnerArchive } from './paired-runner-distribution.mjs';
 import { openFriendsService } from './friends-service.mjs';
 import { PersonalStore } from './store.mjs';
 
@@ -48,9 +48,86 @@ test('pairing is verified-account owned, expiring, role-bound, and single use', 
   rejected(404, () => pair(expired));
 });
 
+test('registration and diagnostic probes do not make an unstarted WSL2 runner available', t => {
+  const { pair, web, cli, advance } = setup(t);
+  const { runner, token } = pair(undefined, 'wsl2');
+  assert.equal(runner.platform, 'wsl2');
+  assert.equal(runner.status, 'waiting');
+  assert.equal(runner.lastSeenAt, null);
+  assert.equal(runner.online, false);
+  const send = { runnerId: runner.id, clientId: clientId(), text: 'Hello' };
+  cli('probe', {}, token);
+  rejected(409, () => web('send', send));
+  cli('poll', {}, token);
+  assert.equal(web('state').runners[0].ready, true);
+  advance(25_001);
+  assert.equal(web('state').runners[0].status, 'offline');
+  cli('report', { status: 'configuration_changed' }, token);
+  assert.equal(web('state').runners[0].status, 'configuration_changed');
+  assert.equal(web('state').runners[0].online, false);
+  rejected(409, () => web('send', send));
+});
+
+test('owner cancels a claimed run and waits for the worker to confirm stop', async t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  cli('poll', {}, token);
+  const send = { runnerId: runner.id, clientId: clientId(), text: 'Run this' };
+  const { jobId } = web('send', send);
+  const shutdown = new AbortController();
+  const started = Promise.withResolvers();
+  t.after(() => shutdown.abort());
+  const running = runPairedRunner({ client: { async act(action, fields = {}) {
+    const result = cli(action, fields, token);
+    if (action === 'finish') shutdown.abort();
+    return result;
+  } }, signal: shutdown.signal, pollMs: 1, execute: async (_job, signal) => {
+    started.resolve();
+    if (!signal.aborted) await once(signal, 'abort');
+    return 'Must not be published';
+  } });
+  await started.promise;
+  rejected(404, () => web('cancel', { runnerId: runner.id, jobId }, other));
+  web('cancel', { runnerId: runner.id, jobId });
+  assert.equal(web('chat', { runnerId: runner.id }).turns[0].status, 'cancelling');
+  rejected(409, () => web('send', { ...send, clientId: clientId() }));
+  await running;
+  const [turn] = web('chat', { runnerId: runner.id }).turns;
+  assert.equal(turn.status, 'cancelled');
+  assert.equal(turn.reply, null);
+  web('cancel', { runnerId: runner.id, jobId });
+  const queued = web('send', { ...send, clientId: clientId() });
+  web('cancel', { runnerId: runner.id, jobId: queued.jobId });
+  assert.equal(cli('poll', {}, token).job, null);
+  assert.equal(web('chat', { runnerId: runner.id }).turns.at(-1).status, 'cancelled');
+});
+
+test('history paginates across new turns with stable runner-owned cursors', t => {
+  const { pair, web, cli } = setup(t);
+  const { runner, token } = pair();
+  const runnerId = runner.id;
+  cli('poll', {}, token);
+  const finish = text => {
+    const { jobId } = web('send', { runnerId, clientId: clientId(), text });
+    const lease = { jobId, claim: claimKey() };
+    cli('claim', lease, token);
+    cli('finish', { ...lease, text: 'OK' }, token);
+    return jobId;
+  };
+  const old = ['one', 'two', 'three'].map(finish);
+  const latest = web('chat', { runnerId, limit: 2 });
+  assert.deepEqual(latest.turns.map(turn => turn.id), old.slice(1));
+  finish('four');
+  const previous = web('chat', { runnerId, before: latest.nextBefore, limit: 2 });
+  assert.deepEqual(previous.turns.map(turn => turn.id), old.slice(0, 1));
+  assert.equal(previous.nextBefore, null);
+  rejected(404, () => web('chat', { runnerId: pair().runner.id, before: latest.nextBefore }));
+});
+
 test('browser sends idempotently and a restarted service does not dispatch a claimed run twice', t => {
   const { pair, web, cli, restart } = setup(t);
   const { runner, token } = pair(undefined, 'darwin');
+  cli('poll', {}, token);
   const send = { runnerId: runner.id, clientId: clientId(), text: 'Hello' };
   const { jobId } = web('send', send);
   assert.equal(web('send', send).jobId, jobId);
@@ -72,6 +149,7 @@ test('browser sends idempotently and a restarted service does not dispatch a cla
 test('lease expiry prevents late results and revocation immediately disables runner authority', t => {
   const { pair, web, cli, advance } = setup(t);
   const { runner, token } = pair();
+  cli('poll', {}, token);
   const { jobId } = web('send', { runnerId: runner.id, clientId: clientId(), text: 'Hello' });
   const claim = claimKey();
   cli('claim', { jobId, claim }, token);
@@ -89,10 +167,11 @@ test('lease expiry prevents late results and revocation immediately disables run
 test('portable worker retries transport receipts while executing each job once', async t => {
   const { pair, web, cli } = setup(t);
   const { runner, token } = pair();
+  cli('poll', {}, token);
   const { jobId } = web('send', { runnerId: runner.id, clientId: clientId(), text: 'Run this' });
   const shutdown = new AbortController();
   let claimFailures = 1;
-  let finishFailures = 1;
+  let finishFailures = 4;
   let executions = 0;
   const client = {
     async act(action, fields = {}) {
@@ -118,6 +197,7 @@ test('portable worker retries transport receipts while executing each job once',
 test('revoking a runner stops an active local execution and prevents publication', async t => {
   const { pair, web, cli } = setup(t);
   const { runner, token } = pair();
+  cli('poll', {}, token);
   web('send', { runnerId: runner.id, clientId: clientId(), text: 'Work in progress' });
   const shutdown = new AbortController();
   const started = Promise.withResolvers();
@@ -144,6 +224,7 @@ test('revoking a runner stops an active local execution and prevents publication
 for (const shutdownRequested of [false, true]) test(`an unconfirmed stop acknowledges failure without claiming more work (shutdown=${shutdownRequested})`, async t => {
   const { pair, web, cli } = setup(t);
   const { runner, token } = pair();
+  cli('poll', {}, token);
   web('send', { runnerId: runner.id, clientId: clientId(), text: 'First task' });
   const shutdown = new AbortController();
   t.after(() => shutdown.abort());
@@ -160,6 +241,13 @@ for (const shutdownRequested of [false, true]) test(`an unconfirmed stop acknowl
   }), { code: 'stop_unconfirmed' });
   assert.equal(polls, 1);
   assert.equal(web('chat', { runnerId: runner.id }).turns[0].status, 'failed');
+});
+
+test('runner distinguishes native Linux and WSL2 without assuming environment variables', () => {
+  assert.equal(pairedRunnerPlatform('linux', '6.8.0-47-generic'), 'linux');
+  assert.equal(pairedRunnerPlatform('linux', '6.6.87.2-microsoft-standard-WSL2'), 'wsl2');
+  assert.equal(pairedRunnerPlatform('linux', '4.4.0-19041-Microsoft'), null);
+  assert.equal(pairedRunnerPlatform('win32', '10.0.22631'), null);
 });
 
 test('worker sends credentials only to a validated origin with redirects disabled', async () => {
@@ -207,29 +295,49 @@ async function until(check, timeout = 15_000) {
   }
 }
 
-test('verified browser pairs an actual local CLI process, chats, and revokes it', { timeout: 45_000 }, async t => {
+test('extracted download discovers the local CLI and pairs, chats, and revokes against the verified browser API', { timeout: 45_000 }, async t => {
   const home = await mkdtemp(join(tmpdir(), 'agentroom-runner-e2e-'));
   const bin = join(home, 'bin');
   const codexHome = join(home, '.codex');
   const stateDir = join(home, 'runner');
-  await mkdir(bin); await mkdir(codexHome, { mode: 0o700 });
-  await writeFile(join(bin, 'codex'), '#!' + process.execPath + '\n' + mockCodex, { mode: 0o700 });
-  await writeFile(join(codexHome, 'config.toml'), 'model="test-model"\nmodel_reasoning_effort="medium"\n', { mode: 0o600 });
-  await writeFile(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'fixture-key' }), { mode: 0o600 });
-  let loginCode;
-  const service = await openFriendsService({ dataDir: join(home, 'service'), sendCode: async (_email, code) => { loginCode = code; } });
   const children = [];
+  let service;
   t.after(async () => {
     for (const child of children) if (child.exitCode === null && child.signalCode === null) {
       child.kill();
       await once(child, 'close');
     }
-    await service.close();
+    await service?.close();
     await rm(home, { recursive: true, force: true });
   });
+  await mkdir(bin); await mkdir(codexHome, { mode: 0o700 });
+  await writeFile(join(bin, 'codex'), '#!' + process.execPath + '\n' + mockCodex, { mode: 0o700 });
+  await writeFile(join(codexHome, 'config.toml'), 'model="test-model"\nmodel_reasoning_effort="medium"\n', { mode: 0o600 });
+  await writeFile(join(codexHome, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'fixture-key' }), { mode: 0o600 });
+  let loginCode;
+  service = await openFriendsService({ dataDir: join(home, 'service'), sendCode: async (_email, code) => { loginCode = code; } });
+  const archiveUrl = service.origin + '/downloads/agentroom-runner.tar.gz';
+  const download = await fetch(archiveUrl);
+  const archive = Buffer.from(await download.arrayBuffer());
+  assert.equal(download.status, 200);
+  assert.equal(download.headers.get('Content-Type'), 'application/gzip');
+  assert.equal(download.headers.get('Content-Disposition'), 'attachment; filename="agentroom-runner.tar.gz"');
+  assert.deepEqual(archive, (await pairedRunnerArchive()).body);
+  assert.ok(archive.length < 256 * 1024);
+  const etag = download.headers.get('etag');
+  assert.match(etag, /^"[0-9a-f]{64}"$/);
+  assert.equal((await fetch(archiveUrl, { headers: { 'If-None-Match': etag } })).status, 304);
+  const head = await fetch(archiveUrl, { method: 'HEAD' });
+  assert.equal(head.status, 200);
+  assert.equal(Number(head.headers.get('content-length')), archive.length);
+  assert.equal(await head.text(), '');
+  const tarPath = join(home, 'agentroom-runner.tar.gz');
+  await writeFile(tarPath, archive);
+  execFileSync('tar', ['-xzf', tarPath, '-C', home]);
   const cli = (...args) => {
-    const path = fileURLToPath(new URL('./paired-runner-cli.mjs', import.meta.url));
+    const path = join(home, 'agentroom-runner', 'runner.mjs');
     const child = spawn(process.execPath, [path, ...args, '--state-dir', stateDir], {
+      cwd: home,
       env: { HOME: home, PATH: [bin, dirname(process.execPath), '/usr/bin', '/bin'].join(':'), ONLY_OWNER_KNOWS: 'private test flag' },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -252,6 +360,12 @@ test('verified browser pairs an actual local CLI process, chats, and revokes it'
   assert.equal((await post(api, 'start-pair', {}, { ...browser, Origin: 'https://wrong.example' })).status, 403);
   const started = await post(api, 'start-pair', {}, browser);
   assert.equal(started.status, 200);
+  const discover = cli('doctor', '--harness', 'codex', '--json');
+  let diagnostics = '';
+  discover.stdout.on('data', chunk => diagnostics += chunk);
+  assert.deepEqual(await once(discover, 'close'), [0, null]);
+  assert.deepEqual(JSON.parse(diagnostics).harnesses, [{ id: 'codex', requiredVersion: '0.163.0', status: 'ready' }]);
+  assert.equal(JSON.parse(diagnostics).pairing.status, 'unpaired');
   const pairing = cli('pair', '--origin', service.origin, '--harness', 'codex');
   let pairingOutput = '';
   pairing.stderr.on('data', chunk => pairingOutput += chunk);
@@ -265,6 +379,9 @@ test('verified browser pairs an actual local CLI process, chats, and revokes it'
   const config = JSON.parse(await readFile(configPath, 'utf8'));
   assert.equal(config.harness, 'codex');
   assert.equal(config.token.length, 43);
+  const pairedState = await post(api, 'state', {}, browser);
+  assert.equal(pairedState.body.runners[0].status, 'waiting');
+  assert.equal(pairedState.body.runners[0].lastSeenAt, null);
   const executionKind = 'paired_runner_execution';
   const privateDir = join(stateDir, 'worker-private');
   const writeExecution = pid => {
@@ -287,7 +404,7 @@ test('verified browser pairs an actual local CLI process, chats, and revokes it'
   assert.equal(running.exitCode, null, output);
   const listed = await post(api, 'state', {}, browser);
   assert.equal(listed.body.runners[0].id, config.id);
-  assert.equal(listed.body.runners[0].platform, process.platform);
+  assert.equal(listed.body.runners[0].platform, pairedRunnerPlatform());
   assert.equal(listed.body.runners[0].online, true);
   assert.equal(JSON.stringify(listed.body).includes(config.token), false);
   const queued = await post(api, 'send', { runnerId: config.id, clientId: randomUUID(), text: 'Synthetic runner hello' }, browser);
