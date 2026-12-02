@@ -140,6 +140,7 @@ export class FriendsMobilePush {
     const groupMember = this.db.prepare(`
       SELECT 1 FROM friend_group_members WHERE group_id=? AND code=? AND state='joined'
     `);
+    const publishedSource = this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?');
     for (const row of due) {
       if (this.closed) return;
       const device = registration.get(row.session_hash, row.token, this.clock());
@@ -148,7 +149,8 @@ export class FriendsMobilePush {
         continue;
       }
       const payload = JSON.parse(row.payload);
-      if (payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) {
+      if ((payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) ||
+          (payload.kind === 'approval' && !publishedSource.get(device.code, payload.sourceId))) {
         remove[row.queue].run(row.receipt, row.token);
         continue;
       }

@@ -26,6 +26,10 @@ export async function readOwnedAgentSources(actorCode: string, signal: AbortSign
   return sources;
 }
 
+export function removeOwnedAgentSource(actorCode: string, sourceId: string, signal: AbortSignal) {
+  return api<{ ok: true }>("/friends", { action: "owned-agent-source-remove", actorCode, sourceId }, "POST", signal);
+}
+
 export async function openOwnedWorkspaceThread(
   actorCode: string, sourceId: string, agentId: string, command: WorkspaceCommand, signal: AbortSignal,
 ) {

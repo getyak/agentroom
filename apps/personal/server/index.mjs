@@ -417,7 +417,7 @@ export async function createPersonalServer(options = {}) {
   try {
     mobileCompanion = mobileConfig && createMobileCompanion({
       config: mobileConfig, store, messenger, decisions,
-      verifyOwner: (proof, ownerCode) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin),
+      verifyOwner: (proof, ownerCode, sourceId) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin, sourceId),
       appendMessage: appendChatMessage,
       refreshAgents: async () => { const detected = await localAgents(); if (!switchPrepared && !shuttingDown) messenger.sync(detected); },
       onThreadChanged: (threadId, send) => { notify({ threadId }); if (send) worker.kick(); },

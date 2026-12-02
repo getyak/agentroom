@@ -36,6 +36,7 @@ final class RoomStore {
     private(set) var supportsFriendReplies = false
     private var supportsFriendImageWrites = false
     private var friendImageEligibility: [String: RoomFriendImageScope] = [:]
+    private(set) var supportsSourceRetirement = false
     private(set) var supportsPrivateReadPositions = false
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
@@ -168,6 +169,7 @@ final class RoomStore {
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
     @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
+    @ObservationIgnored private var retiredSourceIds = Set<String>()
     @ObservationIgnored private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
     @ObservationIgnored private var contactPreferencesRevision = 0
@@ -347,6 +349,7 @@ final class RoomStore {
         contactState = result
         supportsFriendReplies = result.messageReplies == true
         supportsFriendImageWrites = result.directImageWrites == true
+        supportsSourceRetirement = result.mobileSourceRetirement == true
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
         applyContactPreferences(result)
         restoreAccountSources(credentials)
@@ -477,6 +480,7 @@ final class RoomStore {
             supportsFriendReplies = state.messageReplies == true
             supportsFriendImageWrites = state.directImageWrites == true
             if !supportsFriendImageWrites { friendImageEligibility.removeAll() }
+            supportsSourceRetirement = state.mobileSourceRetirement == true
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
@@ -530,9 +534,12 @@ final class RoomStore {
 
     private func refreshSourceState(_ current: AccountCredentials) async {
         let service = FriendsTransport(http: http, origin: current.origin)
-        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token),
+        let fields: [String: Any] = supportsSourceRetirement && !sourceCredentials.isEmpty
+            ? ["knownSourceIds": sourceCredentials.prefix(100).map(\.sourceId)] : [:]
+        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token, fields: fields),
            account?.token == current.token {
-            accountSources = directory.sources
+            forgetRetiredSources(directory.retiredSourceIds ?? [])
+            accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
@@ -550,9 +557,12 @@ final class RoomStore {
             } catch {
                 guard account?.token == current.token else { return }
                 guard isCurrentSource(transport) else { continue }
-                let status = (error as? RoomServerError)?.status
-                if status == 401 || status == 403 { discardSourceState(source.sourceId) }
-                else {
+                let problem = error as? RoomServerError
+                if problem?.code == "mobile_source_retired" {
+                    forgetRetiredSources([source.sourceId])
+                } else if problem?.status == 401 || problem?.status == 403 {
+                    discardSourceState(source.sourceId)
+                } else {
                     onlineSources.remove(source.sourceId)
                     discardSourceMessages(source.sourceId)
                 }
@@ -605,6 +615,32 @@ final class RoomStore {
             self.rebuild()
             return true
         }
+    }
+
+    func canRetireSource(_ source: RoomSource) -> Bool {
+        supportsSourceRetirement && accountSources.contains { $0.id == source.id }
+    }
+
+    func retireSource(_ source: RoomSource) async {
+        guard let current = account, canRetireSource(source) else { return }
+        let _: Bool = await perform(default: false) {
+            let service = FriendsTransport(http: self.http, origin: current.origin)
+            _ = try await service.action(Success.self, "owned-agent-source-remove", token: current.token,
+                                         fields: ["actorCode": current.profile.code, "sourceId": source.id])
+            guard self.account?.token == current.token else { return false }
+            self.forgetRetiredSources([source.id])
+            self.rebuild()
+            return true
+        }
+    }
+
+    private func forgetRetiredSources(_ sourceIds: [String]) {
+        guard !sourceIds.isEmpty else { return }
+        retiredSourceIds.formUnion(sourceIds)
+        sourceCredentials.removeAll { retiredSourceIds.contains($0.sourceId) }
+        accountSources.removeAll { retiredSourceIds.contains($0.id) }
+        try? RoomKeychain.save(sourceCredentials, key: "sources")
+        for id in sourceIds { discardSourceState(id) }
     }
 
     func openAgent(_ agent: RoomAgent) async -> RoomChat? {
@@ -1611,6 +1647,7 @@ final class RoomStore {
         supportsFriendReplies = false
         supportsFriendImageWrites = false
         friendImageEligibility.removeAll()
+        supportsSourceRetirement = false
         supportsPrivateReadPositions = false
         contactPreferences = nil
         contactPreferencesRevision = 0
@@ -1628,6 +1665,7 @@ final class RoomStore {
         registeredPushToken = nil
         noticeFocus = nil
         accountSources = []
+        retiredSourceIds = []
         messages = [:]
         receipts = [:]
         onlineSources = []

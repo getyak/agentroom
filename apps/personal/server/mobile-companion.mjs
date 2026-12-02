@@ -11,6 +11,7 @@ import { normalizeEmail } from './friends-account.mjs';
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const identifierPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const sourceIdentifierPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const cardRequestPattern = /^card_([a-f0-9-]{36})$/;
 const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const accessKind = 'mobile_companion_device';
@@ -33,6 +34,7 @@ const missing = () => new APIError(404, 'mobile_not_found', '找不到这条记�
 const expired = () => new APIError(409, 'mobile_enrollment_used', '配对码已经使用，请在来源 Mac 生成新配对码');
 const invalidDevice = () => new APIError(401, 'mobile_device_required', '请重新配对此设备');
 const invalidOwner = () => new APIError(401, 'mobile_owner_required', '请使用与来源 Mac 相同的 AgentRoom 账号');
+const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
 const upstreamUnavailable = () => new APIError(503, 'mobile_owner_unavailable', '暂时无法核对 AgentRoom 账号');
 const invalidConfig = () => new APIError(500, 'mobile_config_invalid', '移动配对配置无效，请核对文件权限、来源账号和 Agent 范围');
 
@@ -47,11 +49,12 @@ function sourceOrigin(value) {
 
 function checkConfig(value, allowEphemeralPort = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'agentIds', 'allowApprovals', 'allowSharing', 'allowWebChats', 'accessEpoch'].includes(key))
+    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'sourceId', 'agentIds', 'allowApprovals', 'allowSharing', 'allowWebChats', 'accessEpoch'].includes(key))
     || !Number.isInteger(value.port) || value.port < (allowEphemeralPort ? 0 : 1024) || value.port > 65_535
     || !profilePattern.test(value.ownerCode || '')
     || !/^[a-f0-9]{64}$/.test(value.pairingCodeHash || '')
     || typeof value.sourceName !== 'string' || !value.sourceName.trim() || value.sourceName.length > 80
+    || Object.hasOwn(value, 'sourceId') && (typeof value.sourceId !== 'string' || !sourceIdentifierPattern.test(value.sourceId))
     || !Array.isArray(value.agentIds) || value.agentIds.length < 1 || value.agentIds.length > 100
     || value.agentIds.some(id => typeof id !== 'string' || !identifierPattern.test(id))
     || ['allowApprovals', 'allowSharing', 'allowWebChats'].some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
@@ -76,31 +79,30 @@ export async function readMobileCompanionConfig(dataDir) {
   }
 }
 
-export async function verifyCompanionOwner(friends, proof, expectedCode, publicOrigin) {
+export async function verifyCompanionOwner(friends, proof, expectedCode, publicOrigin, sourceId) {
   const source = friends.session;
   const stillCurrent = () => friends.session?.credentialRef === source?.credentialRef && friends.session?.profileCode === expectedCode;
   if (!friends.endpoint || !source?.credentialRef || !stillCurrent()) throw invalidOwner();
-  let sourceState, phoneState;
+  let sourceState, phoneState, retired = false;
   try {
-    [sourceState, phoneState] = await Promise.all([
-      friends.state(),
-      friends.fetch(friends.endpoint, {
-        method: 'POST',
-        headers: { Authorization: 'Bearer ' + proof, 'Content-Type': 'application/json', Origin: friends.origin },
-        body: JSON.stringify({ action: 'mobile-proof-check', sourceOrigin: publicOrigin }),
-        redirect: 'error',
-        signal: AbortSignal.timeout(8000),
-      }).then(async response => {
-        if (response.status === 401 || response.status === 403) return null;
-        if (!response.ok) throw upstreamUnavailable();
-        return response.json();
-      }),
-    ]);
+    sourceState = await friends.state();
+    const response = await friends.fetch(friends.endpoint, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + proof, 'Content-Type': 'application/json', Origin: friends.origin },
+      body: JSON.stringify({ action: 'mobile-proof-check', sourceOrigin: publicOrigin,
+        ...(sourceState.mobileSourceRetirement && sourceId && { sourceId }) }),
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.ok) phoneState = await response.json();
+    else if (response.status === 403) retired = (await response.json().catch(() => null))?.error?.code === 'mobile_source_retired';
+    else if (response.status !== 401) throw upstreamUnavailable();
   } catch {
     throw upstreamUnavailable();
   }
-  if (!stillCurrent() || sourceState.auth?.signedIn !== true || sourceState.profile?.code !== expectedCode
-    || phoneState?.profile?.code !== expectedCode) throw invalidOwner();
+  if (!stillCurrent() || sourceState.auth?.signedIn !== true || sourceState.profile?.code !== expectedCode) throw invalidOwner();
+  if (retired) throw retiredSource();
+  if (phoneState?.profile?.code !== expectedCode) throw invalidOwner();
   return stillCurrent;
 }
 
@@ -184,11 +186,13 @@ export function createMobileCompanion({
   let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
   let noticeTask, noticeTimer, noticeDirty = false, refreshCardNotices = false;
   const sentNotices = new Set();
-  const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch;
   const source = () => {
+    if (config.sourceId) return { sourceId: config.sourceId, sourceName: config.sourceName };
     const info = store.get('setting', sourceKey) || store.put('setting', { id: sourceKey, sourceId: randomUUID() });
     return { sourceId: info.sourceId, sourceName: config.sourceName };
   };
+  const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch &&
+    (device.sourceId === undefined ? !config.sourceId : device.sourceId === source().sourceId);
   const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
   const { availableAgent, requireAgent, threadAgent, requireThread, threadDetail } = chats;
   const nextWebEpoch = () => store.transaction(() => {
@@ -248,7 +252,7 @@ export function createMobileCompanion({
     const attempt = input.clientId === undefined ? null : clientId(input.clientId);
     if (typeof pairingCode !== 'string' || !tokenPattern.test(pairingCode)
       || !timingSafeEqual(Buffer.from(config.pairingCodeHash, 'hex'), Buffer.from(digest(pairingCode), 'hex'))) throw forbidden();
-    const current = await verifyOwner(token, config.ownerCode);
+    const current = await verifyOwner(token, config.ownerCode, source().sourceId);
     authorize(current);
     return store.transaction(() => {
       const key = config.pairingCodeHash;
@@ -258,7 +262,7 @@ export function createMobileCompanion({
       if (existing) {
         if (!attempt || existing.deviceHash !== id || !sessionScope(store.get(accessKind, id))) throw expired();
       } else {
-        store.put(accessKind, { id, name, ownerCode: config.ownerCode, accessEpoch: config.accessEpoch, pairedAt: now() });
+        store.put(accessKind, { id, name, ownerCode: config.ownerCode, accessEpoch: config.accessEpoch, sourceId: source().sourceId, pairedAt: now() });
         store.put(enrollmentKind, { id: key, deviceHash: id });
       }
       return { deviceToken, ...source() };
@@ -500,7 +504,7 @@ export function createMobileCompanion({
         if (typeof credential !== 'string' || !tokenPattern.test(credential)) throw invalidDevice();
         deviceId = digest(credential);
         if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
-        const verified = await verifyOwner(token, config.ownerCode);
+        const verified = await verifyOwner(token, config.ownerCode, source().sourceId);
         current = () => {
           if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
           return verified();

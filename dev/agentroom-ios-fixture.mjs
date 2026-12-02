@@ -514,6 +514,15 @@ control = createServer(async (request, response) => {
         matchesReply(message.text, inference.owned));
       return responseJSON(response, { ok: prompts.length === 1 && (!inference || Boolean(reply)) });
     }
+    if (command === 'source-identity' || command === 'check-source-retired') {
+      const sourceId = workspace.store.get('setting', 'mobile-companion-source')?.sourceId;
+      if (!sourceId) return responseJSON(response, {}, 404);
+      if (command === 'source-identity') return responseJSON(response, { sourceId });
+      const { sources } = await friend({ action: 'mobile-source-list' }, { bearer: phone.sessionToken });
+      const original = workspace.store.get('thread', thread.id);
+      return responseJSON(response, { ok: !sources.some(source => source.id === sourceId) &&
+        original?.messages.some(message => message.role === 'user' && message.text === ownedPrompt) === true });
+    }
     if (liveActivity && command === 'live-activity-queued') {
       const blocker = findFixtureRun(liveActivity.blockerPrompt);
       const target = findFixtureRun(liveActivity.targetPrompt);

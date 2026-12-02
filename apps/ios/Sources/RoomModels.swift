@@ -213,6 +213,7 @@ struct FriendState: Decodable, Sendable {
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let directImageWrites: Bool?
+    let mobileSourceRetirement: Bool?
     private let mobileInboxReadPositions: Bool?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
@@ -382,6 +383,7 @@ struct AccountSourceDirectory: Decodable, Sendable {
     }
 
     let sources: [Entry]
+    let retiredSourceIds: [String]?
 }
 
 struct RoomSharedPreview: Hashable, Sendable {

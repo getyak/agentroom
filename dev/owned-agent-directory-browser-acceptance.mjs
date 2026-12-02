@@ -53,8 +53,20 @@ try {
   const owner = await friendAction('auth-verify', { challengeId, code: codes.get(ownerEmail), name: '工作区主人' }, identity);
   clock += 61_000;
 
-  workspace = await createPersonalServer({
+  const pairingCode = token();
+  const rejectedPublications = new Set();
+  const workspaceOptions = {
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
+    friendsFetch: async (url, init) => {
+      const response = await fetch(url, init);
+      if (response.status === 403 && typeof init?.body === 'string') {
+        const input = JSON.parse(init.body);
+        if (input.action === 'mobile-source-publish' && (await response.clone().json()).error?.code === 'mobile_source_retired') {
+          rejectedPublications.add(input.sourceId);
+        }
+      }
+      return response;
+    },
     ...(!model && {
       discoverLocalAgents: async () => ({ agents: [{
         id: engine, name: 'Pi', installed: true, auth: { status: 'configured' }, execution: { supported: true },
@@ -62,12 +74,14 @@ try {
       executeLocalAgent: async () => ({ markdown: 'Isolated Agent reply' }),
     }),
     mobileCompanion: {
-      port: 0, publicOrigin: sourceOrigin, ownerCode: owner.profile.code, pairingCodeHash: digest(token()),
+      port: 0, publicOrigin: sourceOrigin, ownerCode: owner.profile.code, pairingCodeHash: digest(pairingCode),
       sourceName: '我的 Mac mini', agentIds: [agentId], allowWebChats: true,
     },
-  });
-  const macAddress = await workspace.listen();
-  const desktop = (path, data) => post(`http://127.0.0.1:${macAddress.port}/api${path}`, data);
+  };
+  workspace = await createPersonalServer(workspaceOptions);
+  await workspace.listen();
+  const desktopUrl = path => `http://127.0.0.1:${workspace.address().port}/api${path}`;
+  const desktop = (path, data) => post(desktopUrl(path), data);
   const macStart = await desktop('/friends', { action: 'auth-start', email: ownerEmail });
   const mac = await desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(ownerEmail) });
   assert.equal(mac.profile.code, owner.profile.code);
@@ -77,6 +91,14 @@ try {
   await expect.poll(async () => (await readCatalog()).sources[0]?.agents.map(agent => agent.id)).toEqual([agentId]);
   const { sources: [source] } = await readCatalog();
   assert.deepEqual(Object.keys(source).filter(key => key !== 'webChat').sort(), ['agents', 'id', 'name', 'updatedAt']);
+  const mobileUrl = path => `http://127.0.0.1:${workspace.mobileCompanion.address().port}/api/mobile/v1${path}`;
+  const mobileAuth = async () => ({ Authorization: 'Bearer ' +
+    (await friendAction('mobile-proof', { sourceOrigin }, owner.sessionToken)).proof });
+  const pair = async code => post(mobileUrl('/pair'), { pairingCode: code, deviceName: 'Acceptance iPhone', clientId: randomUUID() }, await mobileAuth());
+  const mobile = async (path, deviceToken) => fetch(mobileUrl(path), { headers: { ...await mobileAuth(), 'X-AgentRoom-Device': deviceToken } });
+  const phone = await pair(pairingCode);
+  assert.equal(phone.sourceId, source.id);
+  assert.equal((await mobile('/state', phone.deviceToken)).status, 200);
 
   clock += 61_000;
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
@@ -122,7 +144,7 @@ try {
   await chat.getByTestId('web-owned-chat-send').click();
   await expect(replies).toHaveCount(2, { timeout: 120_000 });
   if (model) await expect(replies.last()).toContainText(webMarker);
-  const snapshot = await (await fetch(`http://127.0.0.1:${macAddress.port}/api/threads/${original.id}`)).json();
+  const snapshot = await (await fetch(desktopUrl('/threads/' + original.id))).json();
   assert.equal(snapshot.messages.filter(item => item.role === 'user' && item.text === question(webMarker)).length, 1);
   await page.reload();
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
@@ -155,14 +177,58 @@ try {
     catalog.getByTestId('web-owned-agent-sources-refresh').click(),
   ]);
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
-  await workspace.close();
-  workspace = undefined;
-  await friendAction('mobile-source-remove', { sourceId: source.id }, owner.sessionToken);
+  const openTab = await page.context().newPage();
+  await openTab.goto(conversationUrl);
+  const openChat = openTab.getByTestId('web-owned-workspace-chat');
+  await expect(openChat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+  await page.bringToFront();
+  await sourceRow.getByTestId('web-owned-source-remove').click();
+  await sourceRow.getByTestId('web-owned-source-remove-cancel').click();
+  await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
+  await sourceRow.getByTestId('web-owned-source-remove').click();
+  await expect(sourceRow.getByTestId('web-owned-source-confirm')).toBeVisible();
+  await page.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-retirement-390.png') });
+  await sourceRow.getByTestId('web-owned-source-remove-confirm').click();
   await expect(catalog).toContainText('当前账号没有已发布的工作区', { timeout: 15_000 });
   await expect(sourceRow).toHaveCount(0);
+  await openTab.bringToFront();
+  await expect(openChat).toContainText('这个工作区或 Agent 当前不可用');
+  await expect(openChat.getByTestId('web-owned-chat-message')).toHaveCount(0);
+  await openTab.close();
+  const rejected = await mobile('/threads/' + original.id, phone.deviceToken);
+  assert.equal(rejected.status, 403);
+  assert.equal((await rejected.json()).error?.code, 'mobile_source_retired');
+  const contact = workspace.store.get('contact', agent.id);
+  await desktop('/contacts/' + agent.id, { version: contact.version, name: '重新发布测试', clientId: randomUUID() });
+  await expect.poll(() => rejectedPublications.has(source.id), { timeout: 12_000 }).toBe(true);
+  assert.deepEqual((await readCatalog()).sources, []);
+  await page.goto(conversationUrl);
+  await expect(chat).toContainText('这个工作区或 Agent 当前不可用');
+  await expect(replies).toHaveCount(0);
+  assert.equal((await (await fetch(desktopUrl('/threads/' + original.id))).json()).id, original.id);
+
+  await workspace.close();
+  const replacementId = randomUUID(), replacementCode = token();
+  workspace = await createPersonalServer({ ...workspaceOptions, mobileCompanion: {
+    ...workspaceOptions.mobileCompanion, sourceId: replacementId, pairingCodeHash: digest(replacementCode),
+  } });
+  await workspace.listen();
+  await expect.poll(async () => (await readCatalog()).sources.map(entry => entry.id)).toEqual([replacementId]);
+  assert.equal((await mobile('/state', phone.deviceToken)).status, 401);
+  const pairedAgain = await pair(replacementCode);
+  assert.equal(pairedAgain.sourceId, replacementId);
+  const restored = await mobile('/threads/' + original.id, pairedAgain.deviceToken);
+  assert.equal(restored.status, 200);
+  assert.equal((await restored.json()).thread.id, original.id);
+  await page.getByTestId('web-nav-agents').click();
+  await expect(sourceRow).toHaveAttribute('data-source-id', replacementId);
+  await sourceRow.getByTestId('web-owned-agent-open').click();
+  await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+  await expect(replies).toHaveCount(2);
   assert.deepEqual(sourceRequests, []);
   assert.deepEqual(pageErrors, []);
-  console.log('PASS Mac Agent registration and rename, Web account isolation, mobile layout, reload, source removal and no private origin requests');
+  console.log('PASS live Mac retirement, blocked iPhone and Web access, no automatic republish, fresh enrollment and original chat history');
+  console.log('PASS Mac Agent registration and rename, Web account isolation, mobile layout, and no private origin requests');
 } finally {
   await browser?.close();
   await workspace?.close();

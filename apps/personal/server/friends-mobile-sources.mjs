@@ -5,6 +5,7 @@ const proofLifetime = 60_000;
 const sourceIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const invalid = () => new APIError(400, 'mobile_invalid_source', '工作区信息无效');
 const absentProof = () => new APIError(401, 'mobile_proof_invalid', '验证已失效，请重新连接工作区');
+const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
 
 export class FriendsMobileSources {
   constructor(db, clock) {
@@ -22,6 +23,11 @@ export class FriendsMobileSources {
         publisher_device TEXT,
         PRIMARY KEY(owner, source_id)
       );
+      CREATE TABLE IF NOT EXISTS mobile_source_retirements (
+        owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL, origin_hash TEXT NOT NULL,
+        PRIMARY KEY(owner, source_id)
+      );
+      CREATE INDEX IF NOT EXISTS mobile_source_retired_origin ON mobile_source_retirements(owner,origin_hash);
     `);
     const columns = db.prepare('PRAGMA table_info(mobile_sources)').all();
     if (!columns.some(column => column.name === 'publisher_device')) {
@@ -37,7 +43,8 @@ export class FriendsMobileSources {
     return { proof };
   }
 
-  verify(proof, sourceOrigin) {
+  verify(proof, sourceOrigin, sourceId) {
+    if (sourceId !== undefined && (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId))) throw invalid();
     if (!proof) throw absentProof();
     const now = this.clock();
     const profile = this.db.prepare(`
@@ -47,13 +54,24 @@ export class FriendsMobileSources {
       WHERE proof.proof_hash=? AND proof.source_origin=? AND proof.expires_at>? AND session.expires_at>? AND session.browser=0
     `).get(digest(proof), sourceOrigin, now, now);
     if (!profile) throw absentProof();
+    if (sourceId && this.retired(profile.code, sourceId)) throw retiredSource();
+    const active = sourceId && this.db.prepare('SELECT source_origin FROM mobile_sources WHERE owner=? AND source_id=?')
+      .get(profile.code, sourceId);
+    if (active && active.source_origin !== sourceOrigin) throw absentProof();
+    if (!active && this.db.prepare('SELECT 1 FROM mobile_source_retirements WHERE owner=? AND origin_hash=?')
+      .get(profile.code, digest(sourceOrigin))) throw retiredSource();
     return { profile };
+  }
+
+  retired(owner, sourceId) {
+    return this.db.prepare('SELECT 1 FROM mobile_source_retirements WHERE owner=? AND source_id=?').get(owner, sourceId);
   }
 
   publish(owner, sourceOrigin, { sourceId, sourceName, agents }, publisherDevice) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId) ||
         typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 80 ||
         !Array.isArray(agents) || agents.length > 100) throw invalid();
+    if (this.retired(owner, sourceId)) throw retiredSource();
     const identifiers = new Set();
     const projection = agents.map(agent => {
       if (!agent || typeof agent !== 'object' || Object.keys(agent).some(key => !['id', 'name', 'description', 'status'].includes(key)) ||
@@ -77,15 +95,25 @@ export class FriendsMobileSources {
     return { ok: true };
   }
 
-  list(owner, { includeOrigin = false } = {}) {
-    const sources = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
-    return { sources: sources.map(row => ({ id: row.source_id, name: row.source_name,
+  list(owner, { includeOrigin = false, knownSourceIds } = {}) {
+    if (knownSourceIds !== undefined && (!Array.isArray(knownSourceIds) || knownSourceIds.length > 100 ||
+        knownSourceIds.some(id => typeof id !== 'string' || !sourceIdPattern.test(id)))) throw invalid();
+    const rows = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
+    const sources = rows.map(row => ({ id: row.source_id, name: row.source_name,
       ...(includeOrigin && { origin: row.source_origin }),
-      agents: JSON.parse(row.agents), updatedAt: new Date(row.updated_at).toISOString() })) };
+      agents: JSON.parse(row.agents), updatedAt: new Date(row.updated_at).toISOString() }));
+    if (!knownSourceIds) return { sources };
+    const retiredSourceIds = [...new Set(knownSourceIds)].filter(id => this.retired(owner, id));
+    return { sources, retiredSourceIds };
   }
 
   remove(owner, sourceId) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId)) throw invalid();
+    const source = this.db.prepare('SELECT source_origin FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if (source) {
+      this.db.prepare('INSERT OR IGNORE INTO mobile_source_retirements(owner,source_id,origin_hash) VALUES (?,?,?)')
+        .run(owner, sourceId, digest(source.source_origin));
+    }
     this.db.prepare('DELETE FROM mobile_sources WHERE owner=? AND source_id=?').run(owner, sourceId);
     return { ok: true };
   }

@@ -58,6 +58,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   readPositions?: boolean;
+  mobileSourceRetirement?: boolean;
   directImageWrites?: boolean;
   requestActors?: boolean;
   socialProfile?: SocialProfile;

@@ -227,6 +227,7 @@ struct RoomAccountView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmSignOut = false
     @State private var sourceToDisconnect: RoomSource?
+    @State private var sourceToRetire: RoomSource?
     @State private var notificationStatus: UNAuthorizationStatus?
     @State private var requestingNotifications = false
 
@@ -266,9 +267,14 @@ struct RoomAccountView: View {
                             }
                         }
                         .accessibilityElement(children: .combine)
-                        .swipeActions {
+                        .accessibilityIdentifier("room-source-workspace-\(source.id)")
+                        .swipeActions(allowsFullSwipe: false) {
                             if source.status != "pairing required" {
                                 Button("Disconnect", role: .destructive) { sourceToDisconnect = source }
+                            }
+                            if store.canRetireSource(source) {
+                                Button("Revoke access", role: .destructive) { sourceToRetire = source }
+                                    .accessibilityIdentifier("room-source-revoke-access")
                             }
                         }
                     }
@@ -359,6 +365,17 @@ struct RoomAccountView: View {
             Button("Cancel", role: .cancel) {}
         } message: { source in
             Text(source.name)
+        }
+        .confirmationDialog("Revoke access on all devices?", isPresented: Binding(
+            get: { sourceToRetire != nil }, set: { if !$0 { sourceToRetire = nil } }
+        ), titleVisibility: .visible, presenting: sourceToRetire) { source in
+            Button("Revoke access", role: .destructive) {
+                Task { await store.retireSource(source) }
+            }
+            .accessibilityIdentifier("room-source-revoke-confirm")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This workspace will disappear from Web and iPhone. Its chats will stay on your Mac.")
         }
     }
     private func requestNotifications() {

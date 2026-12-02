@@ -58,10 +58,11 @@ const actionFields = {
   'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
   'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'labelsSet', 'favorite', 'hidden'],
-  'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
+  'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin', 'sourceId'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
-  'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
+  'mobile-source-list': ['knownSourceIds'], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
   'owned-agent-sources': ['actorCode'],
+  'owned-agent-source-remove': ['actorCode', 'sourceId'],
   'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
@@ -1129,6 +1130,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (input.actorCode !== session.code) throw loginChanged();
         return json(response, 200, { sources: ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources) });
       }
+      if (input?.action === 'owned-agent-source-remove') {
+        if (!session) throw mustLogin();
+        checkRate(buckets, `owned-agent-source-remove:${session.device}`, 30);
+        if (input.actorCode !== session.code) throw loginChanged();
+        return json(response, 200, directory.transaction(() => mobileSources.remove(session.code, input.sourceId)));
+      }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();
         checkRate(buckets, `mobile-inbox:${session.device}`, 90);
@@ -1157,10 +1164,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           } catch { throw invalid(); }
         }
         if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
-        if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
-        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input, session.device));
-        if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
-        return json(response, 200, mobileSources.list(session.code, { includeOrigin: true }));
+        if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin, input.sourceId));
+        if (input.action === 'mobile-source-publish') {
+          return json(response, 200, directory.transaction(() => mobileSources.publish(session.code, sourceOrigin, input, session.device)));
+        }
+        if (input.action === 'mobile-source-remove') {
+          return json(response, 200, directory.transaction(() => mobileSources.remove(session.code, input.sourceId)));
+        }
+        return json(response, 200, mobileSources.list(session.code, { includeOrigin: true, knownSourceIds: input.knownSourceIds }));
       }
 
       if (input && !publicAgentCardActions.has(input.action)) {
@@ -1180,6 +1191,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           requestActors: true,
           readPositions: true,
           mobileInboxReadPositions: true,
+          mobileSourceRetirement: true,
           ...(imageCodec && { directImageWrites: true }),
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
