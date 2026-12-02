@@ -18,6 +18,8 @@ iPhone 的「账号 → Matrix」使用现有密码登录，创建独立设备�
 
 已互加并核验加密身份的好友默认看到已添加、允许展示的 Agent。「我 → 我的 Agent」可以逐个关闭。曾配置过的名称展示保留原有选择，之后添加的 Agent 默认展示。此前为个别好友批准的对话继续使用原授权。好友申请里手动调整的选择继续只对该好友生效，绑定确认的邀请回执。聊天详情的「进阶共享与授权」可以调整该好友的共享范围、技能、身份文件和授权。
 
+Mac 接受新的好友邀请并验证原有加密确认事件后，会另外发布一条 Megolm 加密的 `m.room.message`，使用 `m.notice` 和通用正文。加密内容内的 `com.agentstudio.contact.compat.v1` 含 `{version:1, roomId, initiator, recipient, membership:{initiatorJoin, recipientJoin, invitation}, receiptId}`。事务 ID 绑定房间、原确认事件及成员代次。发布前后均核对同一账号、当前成员和原确认事件。只有验证持久化的加密通知后，接受方才为自己的账号写入房间数据 `com.agentstudio.contact.compat.receipt.v1`（`{eventId, receiptId}`）。该字段提供按 ID 检索的入口。现有确认事件仍是授权凭据，读方须检查当前成员和原事件是否已撤回。Mac 在当前接受流程中有限重试兼容发布，既有会话不补发，目前仅接受方账号获得检索指针。 [Matrix 通知](https://spec.matrix.org/latest/client-server-api/#mnotice) · [房间账号数据](https://spec.matrix.org/latest/client-server-api/#put_matrixclientv3useruseridroomsroomidaccount_datatype)
+
 在自有 Agent 设置中关闭好友分享时，桌面端先停止尚未提交的目录发送，再保存隐私状态。来源拒绝旧名片的后续调用，好友上线同步后撤下名片。再次开启后，所有者需要重新选择要展示给哪些好友。旧邀请草稿只能应用其中可见性版本仍有效的选择。
 
 好友会话提供 Matrix 表情或数字核验。用户可以在支持首次上传的 homeserver 上创建交叉签名身份。已有身份时需从其他受信设备恢复。好友详情的核验状态以 SDK 的当前交叉签名信任为依据。
