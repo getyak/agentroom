@@ -22,6 +22,7 @@ const { chromium, expect } = createRequire(new URL('../apps/desktop/package.json
 const exec = promisify(execFile);
 const email = 'runner-owner@example.test';
 const model = 'qwen2.5-0.5b-instruct';
+const generationLimit = 512;
 const prompt = 'What is the English word for the number after three? Reply with just one word.';
 const piConfig = join(work, 'pi');
 const runnerPath = join(work, 'agentroom-runner', 'runner.mjs');
@@ -80,16 +81,18 @@ async function inspectDirectPi() {
   command.child.stdin.on('error', () => {});
   command.child.stdin.end(prompt);
   const result = await command.catch(error => error);
-  const messages = String(result.stdout ?? '').split('\n').flatMap(line => {
-    try {
-      const event = JSON.parse(line);
-      return event.type === 'message_end' && event.message?.role === 'assistant' ? [event.message] : [];
-    } catch { return []; }
+  const events = String(result.stdout ?? '').split('\n').flatMap(line => {
+    try { return [JSON.parse(line)]; }
+    catch { return []; }
   });
-  const message = messages.at(-1);
+  const message = events.findLast(event => event?.type === 'message_end' && event.message?.role === 'assistant')?.message;
+  const error = message?.errorMessage ?? '';
+  const category = /connect|socket|fetch failed/i.test(error) ? 'connection' : /context|token limit/i.test(error) ? 'context_limit' :
+    /unsupported|invalid|not recognized/i.test(error) ? 'incompatible_request' : error ? 'provider_error' : null;
   console.log('Direct Pi diagnostic', JSON.stringify({ exit: result instanceof Error ? result.code ?? null : 0, signal: result.signal ?? null,
+    settled: events.some(event => event?.type === 'agent_settled'), ended: events.some(event => event?.type === 'agent_end'),
     stopReason: ['stop', 'length', 'error', 'aborted', 'toolUse'].includes(message?.stopReason) ? message.stopReason : null,
-    providerStatus: message?.errorMessage?.match(/\b(400|401|403|404|429|500|503)\b/)?.[1],
+    providerStatus: error.match(/\b(400|401|403|404|429|500|503)\b/)?.[1], category,
     replyPresent: message?.content?.some(part => part.type === 'text' && part.text?.trim()) ?? false,
     modelRequests,
   }));
@@ -178,7 +181,7 @@ await writeFile(join(piConfig, 'models.json'), JSON.stringify({
     'local-qwen': {
       baseUrl: modelOrigin + '/v1', api: 'openai-completions', apiKey: 'loopback-model',
       models: [{ id: model, name: 'Qwen2.5 0.5B Instruct', reasoning: false, input: ['text'],
-        contextWindow: 4096, maxTokens: 128, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+        contextWindow: 4096, maxTokens: generationLimit, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     },
   },
 }), { mode: 0o600 });
@@ -188,7 +191,7 @@ const pageErrors = [];
 try {
   const modelProcess = start(modelServer, [
     '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
-    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', '128', '--log-verbosity', '4',
+    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', String(generationLimit), '--temp', '0', '--log-verbosity', '4',
   ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } }, observeModelRequest);
   await Promise.race([
     expect.poll(async () => {
