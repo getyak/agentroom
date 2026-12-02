@@ -47,6 +47,7 @@ import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import { defaultFriendsOrigin, friendShareUrl, readDesktopFriendShareUrl, type AgentCardShareTarget, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
 import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, type PersonalCommand } from "../shared/personal-api";
+import { readReceivedAgentCard } from "./received-agent-card";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";
@@ -95,6 +96,8 @@ let notifier: DesktopNotifier;
 let personalNotifications: PersonalNotifications | undefined;
 let mainWindow: BrowserWindow | null = null;
 let agentCardWindow: BrowserWindow | null = null;
+let receivedAgentCardWindow: BrowserWindow | null = null;
+let receivedAgentCardSession = 0;
 let waitingAgentCard: AgentCardShareTarget | null = null;
 let windowShown = false;
 let rendererReady = false;
@@ -259,17 +262,22 @@ function createWindow() {
   else void win.loadFile(rendererHtml, { query: personalMode ? updateResumeQuery() : undefined });
 }
 
-function openAgentCardWindow(target: AgentCardShareTarget) {
+function closeReceivedAgentCardWindow() {
+  receivedAgentCardSession++;
+  if (receivedAgentCardWindow && !receivedAgentCardWindow.isDestroyed()) receivedAgentCardWindow.destroy();
+}
+
+function openAgentCardWindow(target: AgentCardShareTarget, received = false) {
   if (!app.isReady()) { waitingAgentCard = target; return; }
   const origin = new URL(friendsServiceUrl).origin;
   const link = friendShareUrl(origin, target);
   let win = agentCardWindow;
-  if (target.handoff && win && !win.isDestroyed()) {
+  if ((target.handoff || Boolean(receivedAgentCardWindow) !== received) && win && !win.isDestroyed()) {
     win.destroy();
     win = null;
   }
   if (!win || win.isDestroyed()) {
-    const webSession = session.fromPartition("persist:agentroom-agent-card");
+    const webSession = session.fromPartition(received ? `agentroom-received-agent-card-${receivedAgentCardSession}` : "persist:agentroom-agent-card");
     webSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
     webSession.setPermissionCheckHandler(() => false);
     webSession.webRequest.onBeforeRequest((details, callback) => {
@@ -280,6 +288,7 @@ function openAgentCardWindow(target: AgentCardShareTarget) {
       webPreferences: { session: webSession, sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true },
     });
     agentCardWindow = win;
+    if (received) receivedAgentCardWindow = win;
     win.webContents.setUserAgent(`${win.webContents.getUserAgent()} AgentRoomCardWindow/1`);
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     const allowCardPage = (event: Electron.Event, url: string) => {
@@ -291,7 +300,10 @@ function openAgentCardWindow(target: AgentCardShareTarget) {
     win.webContents.on("will-attach-webview", event => event.preventDefault());
     const cardWindow = win;
     cardWindow.once("ready-to-show", () => { if (automation.visible && !cardWindow.isDestroyed()) cardWindow.show(); });
-    win.once("closed", () => { if (agentCardWindow === cardWindow) agentCardWindow = null; });
+    win.once("closed", () => {
+      if (agentCardWindow === cardWindow) agentCardWindow = null;
+      if (receivedAgentCardWindow === cardWindow) receivedAgentCardWindow = null;
+    });
   } else if (automation.visible) {
     if (win.isMinimized()) win.restore();
     win.show();
@@ -480,6 +492,16 @@ function registerPersonalIpc() {
   });
   ipcMain.handle(PERSONAL_IPC.friendsSignInCancel, (event, state: unknown) => {
     if (fromPersonal(event) && friendsSignIn && friendsSignIn.state === state) friendsSignIn.finish(null);
+  });
+  ipcMain.handle(PERSONAL_IPC.openReceivedAgentCard, async (event, input: unknown) => {
+    if (!fromPersonal(event) || !personalHost || switchingWorkspace) throw new Error("forbidden");
+    const command = readReceivedAgentCard(input, friendsServiceUrl);
+    const activeSession = receivedAgentCardSession;
+    const handoff = await personalHost.receivedAgentCardHandoff(command);
+    if (!fromPersonal(event) || switchingWorkspace || activeSession !== receivedAgentCardSession) {
+      throw new Error("登录状态已改变，请刷新邀请后重试");
+    }
+    openAgentCardWindow({ kind: "card", token: command.token, handoff }, true);
   });
   ipcMain.handle(PERSONAL_IPC.notifications, (event, command: unknown) => {
     if (!fromPersonal(event) || !personalNotifications || switchingWorkspace || quitting) throw new Error("forbidden");
@@ -950,13 +972,19 @@ if (!gotLock) {
           matrixHost?.recheckAgentAuthority();
           void matrixHost?.startSaved().catch(() => {});
         },
-        onUnavailable: () => matrixHost?.pauseManagedSession(),
+        onUnavailable: () => {
+          closeReceivedAgentCardWindow();
+          matrixHost?.pauseManagedSession();
+        },
         publishFederatedAgentReceipt: (receipt, signal) => {
           if (!matrixHost || switchingWorkspace) throw new Error("Matrix Agent 回执来源不可用");
           return matrixHost.publishAgentReceipt(receipt, signal);
         },
         onChanged: (event) => {
-          if (event.friendsAccountChanged) void matrixHost?.friendsAccountChanged().catch(() => {});
+          if (event.friendsAccountChanged) {
+            closeReceivedAgentCardWindow();
+            void matrixHost?.friendsAccountChanged().catch(() => {});
+          }
           if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(PERSONAL_IPC.changed, event);
           if (event.previewCheck) artifactPreviewChecker?.enqueue(event.previewCheck);
           if (!event.progressOnly && !quitting && !switchingWorkspace) personalNotifications?.invalidate();

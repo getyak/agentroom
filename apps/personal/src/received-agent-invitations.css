@@ -1,0 +1,15 @@
+.received-agent-invitations { min-width: 0; }
+.received-agent-invitations h4 { margin: 10px 0 3px; font-size: 13px; font-weight: 620; }
+.received-agent-row { flex-wrap: wrap; }
+.received-agent-identity { display: flex; min-width: 0; align-items: center; gap: 9px; }
+.received-agent-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.received-agent-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: var(--friends-soft, #e6efe8);
+  color: var(--friends-accent, #23634b);
+}

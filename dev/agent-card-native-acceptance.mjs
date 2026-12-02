@@ -18,9 +18,9 @@ let application;
 const token = () => randomBytes(32).toString('base64url');
 
 try {
-  let code;
+  const codes = new Map();
   service = await openFriendsService({ dataDir: join(dataDir, 'friends'), staticDir: resolve(AGENTROOM_AGENT_CARD_STATIC_DIR),
-    sendCode: async (_email, value) => { code = value; } });
+    sendCode: async (email, value) => { codes.set(email, value); } });
   let ownerToken = token();
   const endpoint = `${service.origin}/api/friends`;
   async function action(action, input = {}, browser = false) {
@@ -33,8 +33,10 @@ try {
     return result;
   }
   let guestCookie;
-  const { challengeId } = await action('auth-start', { email: 'native-card-owner@example.test' });
-  ({ sessionToken: ownerToken } = await action('auth-verify', { challengeId, code, name: 'Native card owner' }));
+  const ownerEmail = 'native-card-owner@example.test';
+  const { challengeId } = await action('auth-start', { email: ownerEmail });
+  const owner = await action('auth-verify', { challengeId, code: codes.get(ownerEmail), name: 'Native card owner' });
+  ownerToken = owner.sessionToken;
   const { card } = await action('card-create', { clientId: randomUUID(), localAgentId: 'agent_codex', name: 'Native test Agent',
     description: 'Synthetic native acceptance', audience: 'public',
     profile: { harness: 'codex', color: 'teal', icon: 'auto', model: { name: 'native-model', provider: 'openai' } } });
@@ -54,7 +56,7 @@ try {
       AGENTROOM_FRIENDS_URL: service.origin, AGENTSTUDIO_WORKSPACE: 'personal', TMPDIR: dataDir },
     ...(process.env.AGENTROOM_NATIVE_ELECTRON && { executablePath: process.env.AGENTROOM_NATIVE_ELECTRON }),
   }, { runtimePath: process.env.AGENTROOM_NATIVE_ELECTRON });
-  await application.firstWindow();
+  const page = await application.firstWindow();
   const target = `agentroom://friends?origin=${encodeURIComponent(service.origin)}#card=${card.token}&handoff=${handoff}`;
   const windowPromise = application.waitForEvent('window');
   await application.evaluate(({ app }, url) => { app.emit('open-url', { preventDefault() {} }, url); }, target);
@@ -72,6 +74,94 @@ try {
   await cardWindow.reload();
   await expect(cardWindow.getByTestId('agent-share-message-agent')).toContainText('Reply for the same conversation');
   console.log('PASS Electron open-url handler, isolated window, same conversation and reload');
+  await expect(page.getByTestId('im-app')).toBeVisible({ timeout: 20_000 });
+  const request = input => page.evaluate(command => window.agentStudioPersonal.request(command), input);
+  await expect.poll(async () => (await request({ path: '/api/bootstrap', method: 'GET' })).status,
+    { timeout: 20_000 }).toBe(200);
+  const prepared = await request({ path: '/api/workspace/onboarding', method: 'POST',
+    body: { action: 'complete', name: 'Native share acceptance', clientId: randomUUID() } });
+  assert.equal(prepared.status, 200);
+  await page.reload();
+  await expect(page.getByTestId('im-nav-contacts')).toBeVisible({ timeout: 20_000 });
+
+  const recipient = 'native-card-recipient@example.test';
+  const outsider = 'native-card-outsider@example.test';
+  async function shareWith(email, name) {
+    const { card } = await action('card-create', {
+      clientId: randomUUID(), localAgentId: 'agent_codex', audience: 'email', recipient: email, name,
+    });
+    return card;
+  }
+  const acceptedCard = await shareWith(recipient, 'Targeted Agent');
+  const declinedCard = await shareWith(recipient, 'Declined Agent');
+  const revokedCard = await shareWith(recipient, 'Revoked Agent');
+  const otherCard = await shareWith(outsider, 'Other account Agent');
+  const invitations = page.getByTestId('received-agent-invitations');
+  const row = card => invitations.getByTestId('received-agent-row').filter({ hasText: card.name });
+  async function signIntoFriends(email, name) {
+    await page.getByTestId('im-nav-contacts').click();
+    await page.getByTestId('im-friends-open').click();
+    await page.getByTestId('friends-account-email').fill(email);
+    await page.getByTestId('friends-account-start').click();
+    const input = page.getByTestId('friends-account-code');
+    await expect(input).toBeVisible();
+    await input.fill(codes.get(email));
+    await page.getByTestId('friends-account-name').fill(name);
+    await page.getByTestId('friends-account-verify').click();
+    await expect(invitations).toBeVisible();
+  }
+  await signIntoFriends(recipient, 'Native card recipient');
+  const ownerGroup = invitations.getByTestId('received-agent-owner');
+  await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
+  for (const card of [acceptedCard, declinedCard, revokedCard]) {
+    await expect(row(card)).toHaveAttribute('data-invitation-id', card.id);
+    await expect(row(card)).toHaveAttribute('data-status', 'pending');
+  }
+  await expect(row(otherCard)).toHaveCount(0);
+
+  await row(declinedCard).getByTestId('received-agent-decline').click();
+  await expect(row(declinedCard)).toHaveAttribute('data-status', 'declined');
+  await expect(row(declinedCard).getByTestId('received-agent-open')).toHaveCount(0);
+  await action('card-revoke', { cardId: revokedCard.id });
+  await page.getByTestId('friends-refresh').click();
+  await expect(row(revokedCard)).toHaveCount(0, { timeout: 15_000 });
+  await row(acceptedCard).getByTestId('received-agent-accept').click();
+  await expect(row(acceptedCard)).toHaveAttribute('data-status', 'accepted');
+
+  async function openReceivedChat() {
+    const [chat] = await Promise.all([
+      application.waitForEvent('window'),
+      row(acceptedCard).getByTestId('received-agent-open').click(),
+    ]);
+    await expect(chat.getByTestId('agent-share-name')).toHaveText('Targeted Agent');
+    await expect(chat.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+    await expect.poll(() => chat.url()).not.toContain('handoff');
+    assert.equal(await chat.evaluate(() => typeof window.agentStudioPersonal), 'undefined');
+    return chat;
+  }
+  const receivedChat = await openReceivedChat();
+  const visitorMessage = 'Keep this message in the same received chat';
+  await receivedChat.getByTestId('agent-share-message-input').fill(visitorMessage);
+  await receivedChat.getByTestId('agent-share-send').click();
+  await expect(receivedChat.getByTestId('agent-share-message-visitor')).toContainText(visitorMessage);
+  const reopened = await openReceivedChat();
+  await expect.poll(() => receivedChat.isClosed()).toBe(true);
+  await expect(reopened.getByTestId('agent-share-message-visitor')).toContainText(visitorMessage);
+
+  await page.getByTestId('personal-modal-close').click();
+  await page.getByTestId('im-profile').click();
+  await page.getByTestId('im-me-account-settings').click();
+  await page.getByTestId('friends-account-logout').click();
+  await Promise.all([
+    reopened.waitForEvent('close'),
+    page.getByTestId('im-me-confirm-sign-out').click(),
+  ]);
+  await expect(page.getByTestId('im-me-account')).toHaveAttribute('data-status', 'signed-out');
+  await page.getByTestId('personal-modal-close').click();
+  await signIntoFriends(outsider, 'Different desktop account');
+  await expect(row(otherCard)).toHaveAttribute('data-status', 'pending');
+  await expect(invitations.getByTestId('received-agent-row')).toHaveCount(1);
+  console.log('PASS Electron received invitations, accept, decline, revoke, same chat reopen and account isolation');
 } finally {
   await application?.close();
   await service?.close();
