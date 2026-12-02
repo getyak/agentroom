@@ -381,12 +381,13 @@ final class RoomMatrixTransport {
         guard room.membership() == .joined, !room.isSpace(), room.encryptionState() == .encrypted,
               let creation = try? await room.stateEvents(eventType: .roomCreate),
               let creationContent = Self.stateContent(creation), creationContent["type"] == nil,
+              let roomVersion = creationContent["room_version"] as? String, !roomVersion.isEmpty,
               let encryption = try? await room.stateEvents(eventType: .roomEncryption),
               let encryptionContent = Self.stateContent(encryption),
               encryptionContent["algorithm"] as? String == "m.megolm.v1.aes-sha2" else { return false }
 
-        // Creation state is immutable. AgentRoom contact rooms use a custom type
-        // and require friendship/receipt validation before exposure.
+        // AgentRoom contact rooms carry a custom creation type. Require a version
+        // too, since older Matrix redactions could strip both the type and version.
         return room.membership() == .joined && room.encryptionState() == .encrypted
     }
 
