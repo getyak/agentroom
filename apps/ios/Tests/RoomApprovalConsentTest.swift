@@ -85,29 +85,71 @@ struct RoomApprovalConsentTest {
         let missing = try source(advertisesDigest: true)
         let missingRow = missing.roomApproval(missing.approvals[0])
         precondition(RoomApprovalConsent(sessionID: session, approval: missingRow, choice: missingRow.choices[0], scope: scope) == nil)
-        let card = try source(advertisesDigest: true, approval: ["id": "card_836a2d73-7345-45a3-80e6-85c79b077c61"])
+        let card = try source(advertisesDigest: true, approval: ["id": "card_836a2d73-7345-45a3-80e6-85c79b077c61", "threadId": ""])
         let cardRow = card.roomApproval(card.approvals[0])
         precondition(cardRow.sourceConsent == .legacy)
+        let cardConsent = RoomApprovalConsent(sessionID: session, approval: cardRow, choice: cardRow.choices[0],
+            scope: .source(id: "source", origin: endpoint, deviceDigest: "paired", requestID: card.approvals[0].id))!
+        let nullThread = try decisionReply(#"{"thread":null}"#)
+        precondition(cardConsent.matchesSourceReceipt(nullThread))
+        precondition(!consent.matchesSourceReceipt(nullThread))
+        precondition((try? decisionReply("{}")) == nil)
+        let exactThread = try decisionReply(#"{"thread":{"id":"thread","agentId":"agent","title":"Chat"}}"#)
+        let differentThread = try decisionReply(#"{"thread":{"id":"different","agentId":"agent","title":"Chat"}}"#)
+        precondition(consent.matchesSourceReceipt(exactThread) && !cardConsent.matchesSourceReceipt(exactThread))
+        precondition(!consent.matchesSourceReceipt(differentThread))
 
         let accountOrigin = URL(string: "https://friends.example.test")!
         let attempt = consent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
         let encoded = try JSONEncoder().encode(attempt)
         let persisted = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: encoded)
         let clientID = "same-receipt"
-        precondition(persisted.retry(matching: attempt)?.fields(clientID: clientID) ==
-            ["choice": "approve", "clientId": clientID, "consentDigest": digest])
+        let retry = persisted.reconciled(with: attempt, savedID: clientID)!
+        precondition(retry.hadReceipt && retry.requestID == clientID)
+        precondition(retry.submission.fields(clientID: retry.requestID) == ["choice": "approve", "clientId": clientID, "consentDigest": digest])
+
+        // An attempt whose response was lost before a source commit leaves this same version pending.
+        // A fresh, exact review of the changed source digest is a new request.
         let changedRow = changed.roomApproval(changed.approvals[0])
         let changedConsent = RoomApprovalConsent(sessionID: session, approval: changedRow, choice: changedRow.choices[0], scope: scope)!
-        precondition(persisted.retry(matching: changedConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!) == nil)
-        precondition(persisted.retry(matching: consent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "other-owner")!) == nil)
+        precondition(changedConsent.matchesSourceSnapshot(changed) && changedRow.version == request.version)
+        let freshReview = changedConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
+        let replacement = persisted.reconciled(with: freshReview, savedID: clientID)!
+        precondition(!replacement.hadReceipt && UUID(uuidString: replacement.requestID) != nil && replacement.requestID != clientID)
+        precondition(replacement.submission.fields(clientID: replacement.requestID)["consentDigest"] == otherDigest)
+        let savedReplacement = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: JSONEncoder().encode(replacement.submission))
+        let retriedReplacement = savedReplacement.reconciled(with: freshReview, savedID: replacement.requestID)!
+        precondition(retriedReplacement.hadReceipt && retriedReplacement.requestID == replacement.requestID)
+        precondition(retriedReplacement.submission == replacement.submission)
+        precondition(persisted.consentDigest == digest)
+
+        let anotherChoice = RoomSourceApprovalSubmission(binding: attempt.binding, version: attempt.version,
+            choice: "reject", consentDigest: digest)
+        precondition(persisted.reconciled(with: anotherChoice, savedID: clientID) == nil)
+        let invalidDigest = RoomSourceApprovalSubmission(binding: attempt.binding, version: attempt.version,
+            choice: attempt.choice, consentDigest: "invalid")
+        precondition(persisted.reconciled(with: invalidDigest, savedID: clientID) == nil)
+        precondition(invalidDigest.reconciled(with: freshReview, savedID: clientID) == nil)
+        let otherActor = changedConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "other-owner")!
+        precondition(persisted.reconciled(with: otherActor, savedID: clientID) == nil)
         let repaired = RoomApprovalConsent(sessionID: session, approval: request, choice: request.choices[0],
             scope: .source(id: "source", origin: endpoint, deviceDigest: "repaired", requestID: "request"))!
-        precondition(persisted.retry(matching: repaired.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!) == nil)
+        let otherPairing = repaired.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
+        precondition(persisted.reconciled(with: otherPairing, savedID: clientID) == nil)
         let persistedLegacy = try JSONDecoder().decode(RoomSourceApprovalSubmission.self, from: JSONEncoder().encode(attempt.legacyRetry))
-        precondition(persistedLegacy.retry(matching: attempt)?.fields(clientID: clientID) ==
-            ["choice": "approve", "clientId": clientID])
+        precondition(persistedLegacy.reconciled(with: freshReview, savedID: clientID) == nil)
+        let legacySubmission = legacyConsent.sourceSubmission(accountOrigin: accountOrigin, accountCode: "owner")!
+        let legacyRetry = persistedLegacy.reconciled(with: legacySubmission, savedID: clientID)!
+        precondition(legacyRetry.hadReceipt && legacyRetry.requestID == clientID)
+        precondition(legacyRetry.submission.fields(clientID: legacyRetry.requestID) == ["choice": "approve", "clientId": clientID])
+        precondition(persistedLegacy.reconciled(with: anotherChoice, savedID: clientID) == nil)
+        precondition(persisted.reconciled(with: attempt.legacyRetry, savedID: clientID) == nil)
         precondition(persistedLegacy.receiptMaterial == "4/approve")
         precondition(persisted.receiptMaterial != persistedLegacy.receiptMaterial)
+    }
+
+    private static func decisionReply(_ json: String) throws -> RoomSourceDecisionReply {
+        try JSONDecoder().decode(RoomSourceDecisionReply.self, from: Data(json.utf8))
     }
 
     private static func source(id: String = "source", advertisesDigest: Bool = false, approval changes: [String: Any] = [:]) throws -> SourceState {

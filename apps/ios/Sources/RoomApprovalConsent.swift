@@ -45,10 +45,30 @@ struct RoomApprovalConsent: Identifiable {
                                     sourceOrigin: origin, deviceDigest: deviceDigest, requestID: requestID),
                      version: version, choice: choice.id, consentDigest: digest)
     }
+
+    func matchesSourceReceipt(_ receipt: RoomSourceDecisionReply) -> Bool {
+        guard case .source(let id, _, _, let requestID) = scope else { return false }
+        if SourceState.Approval.isGuestCardRequest(requestID) {
+            return approval.threadId == nil && receipt.thread == nil
+        }
+        guard let threadID = receipt.thread?.id, !threadID.isEmpty else { return false }
+        return approval.threadId == "workspace/\(id)/\(threadID)"
+    }
 }
 
 enum RoomApprovalSubmissionResult {
     case recorded, changed, failed
+}
+
+struct RoomSourceDecisionReply: Decodable, Sendable {
+    let thread: SourceState.Thread?
+
+    private enum CodingKeys: CodingKey { case thread }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        thread = try values.decode(SourceState.Thread?.self, forKey: .thread)
+    }
 }
 
 struct RoomSourceApprovalSubmission: Codable, Equatable {
@@ -73,10 +93,15 @@ struct RoomSourceApprovalSubmission: Codable, Equatable {
         return "\(version)/\(choice)"
     }
 
-    func retry(matching reviewed: Self) -> Self? {
-        guard binding == reviewed.binding, version == reviewed.version, choice == reviewed.choice,
-              consentDigest == nil || consentDigest == reviewed.consentDigest else { return nil }
-        return self
+    func reconciled(with reviewed: Self, savedID: String) -> (submission: Self, requestID: String, hadReceipt: Bool)? {
+        guard binding == reviewed.binding, version == reviewed.version else { return nil }
+        if let consentDigest, let reviewedDigest = reviewed.consentDigest {
+            guard SourceState.Approval.ConsentDigest.isValid(consentDigest),
+                  SourceState.Approval.ConsentDigest.isValid(reviewedDigest) else { return nil }
+            if consentDigest != reviewedDigest { return (reviewed, UUID().uuidString, false) }
+        }
+        guard choice == reviewed.choice, consentDigest == reviewed.consentDigest else { return nil }
+        return (self, savedID, true)
     }
 
     func fields(clientID: String) -> [String: String] {
@@ -98,7 +123,7 @@ extension SourceState {
 
     private func consentEvidence(_ approval: Approval) -> RoomSourceApprovalConsentEvidence? {
         guard approval.state == "pending", approval.originalAppOnly != true, !approval.choices.isEmpty else { return nil }
-        if approval.id.wholeMatch(of: /card_[a-f0-9-]{36}/) != nil || approvalConsentDigests != true {
+        if Approval.isGuestCardRequest(approval.id) || approvalConsentDigests != true {
             return approval.consentDigest == nil ? .legacy : .unavailable
         }
         return approval.consentDigest?.value.map(RoomSourceApprovalConsentEvidence.digest) ?? .unavailable

@@ -798,13 +798,17 @@ struct SourceState: Decodable, Sendable {
 
             init(from decoder: any Decoder) throws {
                 let raw = try? decoder.singleValueContainer().decode(String.self)
-                if let raw, raw.utf8.prefix(65).count == 64,
-                   raw.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) {
-                    value = raw
-                } else {
-                    value = nil
-                }
+                value = raw.flatMap { Self.isValid($0) ? $0 : nil }
             }
+
+            static func isValid(_ raw: String) -> Bool {
+                raw.utf8.prefix(65).count == 64 &&
+                    raw.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            }
+        }
+
+        static func isGuestCardRequest(_ id: String) -> Bool {
+            id.wholeMatch(of: /card_[a-f0-9-]{36}/) != nil
         }
 
         struct Choice: Decodable, Sendable {

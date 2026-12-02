@@ -2222,12 +2222,11 @@ final class RoomStore {
                     try Task.checkCancellation()
                     guard self.isCurrentApprovalConsent(consent), self.isCurrentSource(transport), consent.matchesSourceSnapshot(snapshot)
                     else { throw Self.staleApproval() }
-                    let hadReceipt = self.receipts[key] != nil
-                    let receipt = try self.sourceApprovalReceipt(key, reviewed: submission)
+                    let (receipt, hadReceipt) = try self.sourceApprovalReceipt(key, reviewed: submission)
                     guard let pending = receipt.sourceApproval else { throw Self.staleApproval() }
-                    let result: SourceThread
+                    let result: RoomSourceDecisionReply
                     do {
-                        result = try await self.http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/decisions",
+                        result = try await self.http.call(RoomSourceDecisionReply.self, origin: transport.source.url, path: "api/mobile/v1/decisions",
                             token: proof.proof, deviceToken: transport.source.deviceToken, body: pending.fields(clientID: receipt.requestId),
                             numberFields: ["version": pending.version], pathComponents: [pending.binding.requestID])
                     } catch let error as RoomServerError {
@@ -2239,8 +2238,11 @@ final class RoomStore {
                             self.finishReceipt(key)
                         }
                         throw error
+                    } catch is DecodingError {
+                        throw Self.unconfirmedSourceDecision()
                     }
                     guard self.isCurrentSource(transport) else { return false }
+                    guard consent.matchesSourceReceipt(result) else { throw Self.unconfirmedSourceDecision() }
                     if let thread = result.thread { _ = self.retain(thread, sourceId: sourceID) }
                     self.finishReceipt(key)
                 }
@@ -3271,25 +3273,34 @@ final class RoomStore {
         SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    private func sourceApprovalReceipt(_ key: String, reviewed: RoomSourceApprovalSubmission) throws -> Receipt {
-        let value: Receipt
+    private static func unconfirmedSourceDecision() -> RoomServerError {
+        RoomServerError(status: 0, message: String(localized: "The previous request is unconfirmed. Retry the same request first."))
+    }
+
+    private func sourceApprovalReceipt(_ key: String, reviewed: RoomSourceApprovalSubmission) throws -> (Receipt, hadReceipt: Bool) {
+        let selected: (submission: RoomSourceApprovalSubmission, requestID: String, hadReceipt: Bool)
         if let saved = receipts[key] {
             // Older receipts already attempted the original body without a digest.
             let pending = saved.sourceApproval ?? reviewed.legacyRetry
-            guard saved.fingerprint == Self.fingerprint(pending.receiptMaterial), saved.reaction == nil,
-                  pending.retry(matching: reviewed) != nil else {
-                throw RoomServerError(status: 0, message: String(localized: "The previous request is unconfirmed. Retry the same request first."))
+            if saved.reaction == nil, pending.consentDigest == nil, reviewed.consentDigest != nil {
+                throw RoomServerError(status: 0, message: String(localized: "Check the previous decision on the source Mac."))
             }
-            if saved.sourceApproval != nil { return saved }
-            value = Receipt(fingerprint: saved.fingerprint, requestId: saved.requestId, sourceApproval: pending)
+            guard saved.fingerprint == Self.fingerprint(pending.receiptMaterial), saved.reaction == nil,
+                  let reconciled = pending.reconciled(with: reviewed, savedID: saved.requestId) else {
+                throw Self.unconfirmedSourceDecision()
+            }
+            if reconciled.hadReceipt && saved.sourceApproval != nil { return (saved, true) }
+            selected = reconciled
         } else {
-            value = Receipt(fingerprint: Self.fingerprint(reviewed.receiptMaterial), requestId: UUID().uuidString, sourceApproval: reviewed)
+            selected = (reviewed, UUID().uuidString, false)
         }
+        let value = Receipt(fingerprint: Self.fingerprint(selected.submission.receiptMaterial), requestId: selected.requestID,
+                            sourceApproval: selected.submission)
         var next = receipts
         next[key] = value
         try RoomKeychain.save(next, key: "receipts")
         receipts = next
-        return value
+        return (value, selected.hadReceipt)
     }
 
     private func receipt(_ key: String, material: String) throws -> String {
