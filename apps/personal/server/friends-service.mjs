@@ -816,6 +816,22 @@ class FriendDirectory {
       : this.groups.olderMessages(code, input.groupId, beforeMessageId);
   }
 
+  visibleConversationMessages(reader, scope, conversation) {
+    if (scope === 'direct') {
+      const pair = this.messagePair(reader, conversation);
+      return id => this.visibleDirectMessage(pair, id);
+    }
+    const group = this.groups.joined(reader, conversation);
+    return id => this.groups.visibleMessage(group, id);
+  }
+
+  conversationReadMessage(reader, scope, conversation, findVisible) {
+    const saved = this.db.prepare(`
+      SELECT message_id FROM friend_read_positions WHERE reader=? AND scope=? AND conversation=?
+    `).get(reader, scope, conversation);
+    return saved && findVisible(saved.message_id);
+  }
+
   readPosition(code, input) {
     const direct = Object.hasOwn(input, 'code');
     const { messageId } = input;
@@ -824,18 +840,8 @@ class FriendDirectory {
     return this.transaction(() => {
       const conversation = direct ? peerCode(input.code) : input.groupId;
       const scope = direct ? 'direct' : 'group';
-      let findVisible;
-      if (direct) {
-        const pair = this.messagePair(code, conversation);
-        findVisible = id => this.visibleDirectMessage(pair, id);
-      } else {
-        const group = this.groups.joined(code, conversation);
-        findVisible = id => this.groups.visibleMessage(group, id);
-      }
-      const saved = this.db.prepare(`
-        SELECT message_id FROM friend_read_positions WHERE reader=? AND scope=? AND conversation=?
-      `).get(code, scope, conversation);
-      const current = saved && findVisible(saved.message_id);
+      const findVisible = this.visibleConversationMessages(code, scope, conversation);
+      const current = this.conversationReadMessage(code, scope, conversation, findVisible);
       if (messageId === undefined) return { messageId: current?.id ?? null };
       const target = findVisible(messageId);
       if (!target) throw forbidden();

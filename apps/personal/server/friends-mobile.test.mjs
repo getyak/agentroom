@@ -799,6 +799,110 @@ test('muting and unmuting a group drops its queued alerts while another push is 
   assert.equal((await call('group-view', recipient.token, { groupId })).messages.length, 2);
 });
 
+test('Friends alerts waiting for transport skip exact messages already read on another session', { timeout: 5000 }, async t => {
+  const inFlight = Promise.withResolvers(), drained = Promise.withResolvers();
+  t.after(() => inFlight.resolve(200));
+  const { call, login, notices, addTime } = await fixture(t, (_, payload) => {
+    if (payload.noticeId === 'held-push') return inFlight.promise;
+    if (payload.noticeId === 'after-the-messages') drained.resolve();
+    return 200;
+  });
+  const sender = await login('sender'), recipient = await login('recipient');
+  addTime(60_001);
+  const web = await login('recipient', true);
+  assert.equal(web.code, recipient.code);
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'bd'.repeat(32), groupMessages: 1 })).status, 200);
+  assert.equal((await call('mobile-source-publish', recipient.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] })).status, 200);
+  const approval = noticeId => call('mobile-push-event', recipient.token, { sourceId, noticeId, kind: 'approval' });
+  assert.equal((await approval('held-push')).status, 200);
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['approval']);
+
+  const send = async (action, fields) => {
+    addTime(1);
+    const result = await call(action, sender.token, { ...fields, text: 'Synthetic message', clientId: randomUUID() });
+    assert.equal(result.status, 200);
+    return result.message.id;
+  };
+  for (const [action, target, readTarget] of [
+    ['send', { code: recipient.code }, { code: sender.code }],
+    ['group-send', { groupId }, { groupId }],
+  ]) {
+    const older = await send(action, target);
+    const seen = await send(action, target);
+    await send(action, target);
+    const cursor = { actorCode: recipient.code, ...readTarget };
+    const [advanced, stale] = await Promise.all([
+      call('read-position', null, { ...cursor, messageId: seen }, { cookie: web.cookie }),
+      call('read-position', recipient.token, { ...cursor, messageId: older }),
+    ]);
+    assert.equal(advanced.messageId, seen);
+    assert.equal(stale.status, 200);
+    assert.equal((await call('read-position', recipient.token, cursor)).messageId, seen);
+  }
+  addTime(1);
+  assert.equal((await approval('after-the-messages')).status, 200);
+  inFlight.resolve(200);
+  await drained.promise;
+  assert.deepEqual(notices.map(({ payload }) => [payload.kind, payload.noticeId]), [
+    ['approval', 'held-push'], ['friend', sender.code], ['group', groupId], ['approval', 'after-the-messages'],
+  ]);
+  assert.ok(notices.every(({ payload }) => !Object.hasOwn(payload, 'messageId')));
+});
+
+test('a same-account read cancels exact DM and group alert retries after service restart', { timeout: 5000 }, async t => {
+  const { call, login, notices, restart, addTime } = await fixture(t, attempt => attempt <= 2 ? 503 : 200);
+  const sender = await login('sender'), recipient = await login('recipient');
+  addTime(60_001);
+  const web = await login('recipient', true);
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'be'.repeat(32), groupMessages: 1 })).status, 200);
+  const send = (action, fields) => call(action, sender.token, { ...fields, text: 'Synthetic message', clientId: randomUUID() });
+  const direct = await send('send', { code: recipient.code });
+  const group = await send('group-send', { groupId });
+  assert.equal(direct.status, 200);
+  assert.equal(group.status, 200);
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group']);
+  const cursor = { actorCode: recipient.code };
+  assert.equal((await call('read-position', null, { ...cursor, code: sender.code, messageId: direct.message.id },
+    { cookie: web.cookie })).messageId, direct.message.id);
+  assert.equal((await call('read-position', recipient.token, { ...cursor, groupId, messageId: group.message.id })).messageId, group.message.id);
+
+  addTime(1001);
+  await restart();
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group']);
+  assert.equal((await send('send', { code: recipient.code })).status, 200);
+  assert.equal((await send('group-send', { groupId })).status, 200);
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group', 'friend', 'group']);
+});
+
+test('queued legacy DM and group alerts keep retrying when their exact message identity is unknown', { timeout: 5000 }, async t => {
+  const { call, login, notices, restart, databasePath, addTime } = await fixture(t, attempt => attempt <= 2 ? 503 : 200);
+  const sender = await login('sender'), recipient = await login('recipient');
+  const groupId = await joinedGroup(call, sender, recipient);
+  assert.equal((await call('mobile-push-register', recipient.token, { token: 'bf'.repeat(32), groupMessages: 1 })).status, 200);
+  for (const [action, target, readTarget] of [
+    ['send', { code: recipient.code }, { code: sender.code }],
+    ['group-send', { groupId }, { groupId }],
+  ]) {
+    const result = await call(action, sender.token, { ...target, text: 'Legacy alert', clientId: randomUUID() });
+    assert.equal(result.status, 200);
+    const { messageId } = await call('read-position', recipient.token, {
+      ...readTarget, actorCode: recipient.code, messageId: result.message.id,
+    });
+    assert.equal(messageId, result.message.id);
+  }
+  assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group']);
+  const db = new DatabaseSync(databasePath);
+  try { db.exec('DROP TABLE mobile_push_message_events'); }
+  finally { db.close(); }
+
+  addTime(1001);
+  await restart();
+  assert.deepEqual(notices.slice(2).sort((a, b) => a.payload.kind.localeCompare(b.payload.kind)),
+    notices.slice(0, 2).sort((a, b) => a.payload.kind.localeCompare(b.payload.kind)));
+});
+
 test('leaving a Friends group discards queued group pushes before transport delivery', { timeout: 5000 }, async t => {
   const firstDelivery = Promise.withResolvers();
   const directDelivery = Promise.withResolvers();
