@@ -32,25 +32,6 @@ struct RoomMatrixContactInspection {
     fileprivate var proof: RoomMatrixContactProof?
 }
 
-enum RoomMatrixMessageState: Equatable, Sendable {
-    case sent, sending, failed, unavailable
-}
-
-enum RoomMatrixMessageBody: Equatable, Sendable {
-    case text(String)
-    case image(filename: String?, caption: String?)
-}
-
-struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
-    let id: String
-    let body: RoomMatrixMessageBody?
-    let sender: String
-    let isMine: Bool
-    let time: Date?
-    let state: RoomMatrixMessageState
-    let imageRevision: Data?
-}
-
 struct RoomMatrixImagePreview: Identifiable {
     enum State { case loading, ready(CGImage), unavailable }
 
@@ -238,6 +219,12 @@ final class RoomMatrixTransport {
 
     func closeMessages(roomId: String, owner: RoomMatrixOwner) {
         if self.owner == owner, selectedTimeline?.roomId == roomId { clearTimeline() }
+    }
+
+    func canShowReplyTargets(roomID: String, owner: RoomMatrixOwner) -> Bool {
+        guard self.owner == owner, selectedTimeline?.roomId == roomID, let selectedRoom = selectedTimeline?.room,
+              rooms.contains(where: { $0.id == roomID && $0.kind == .standard }) else { return false }
+        return selectedRoom.membership() == .joined && selectedRoom.encryptionState() == .encrypted
     }
 
     func inspectContact(roomID: String, owner: RoomMatrixOwner) async {
@@ -767,6 +754,8 @@ private final class MatrixTimelineListener: TimelineListener {
         let body: RoomMatrixMessageBody?
         let state: RoomMatrixMessageState
         var imageRevision: Data?
+        var replyTo: String?
+        var isRemoteOriginal = false
         switch content.kind {
         case .message(let message):
             // SDK marks successfully parsed remote plaintext posted to an encrypted room.
@@ -774,6 +763,11 @@ private final class MatrixTimelineListener: TimelineListener {
                 // The SDK shield describes the original event, not its aggregated edit.
                 guard !message.isEdited else { return nil }
                 if case .red(code: .sentInClear) = event.lazyProvider.getShields(strict: true) { return nil }
+            }
+            replyTo = content.inReplyTo?.eventId()
+            if event.isRemote, case .eventId = event.eventOrTransactionId,
+               event.editSendState == nil, event.redactionSendState == nil {
+                isRemoteOriginal = true
             }
             switch message.msgType {
             case .text:
@@ -789,8 +783,8 @@ private final class MatrixTimelineListener: TimelineListener {
                        width: image.info?.width, height: image.info?.height, mimeType: image.info?.mimetype) != nil {
                     imageRevision = Data(SHA256.hash(data: sourceJSON))
                 }
-                let filename = displayText(image.filename, limit: 160)
-                let caption = displayText(image.caption, limit: 500)
+                let filename = displayText(image.filename, limit: 160, isReply: replyTo != nil)
+                let caption = displayText(image.caption, limit: 500, isReply: replyTo != nil)
                 body = .image(filename: filename, caption: caption == filename ? nil : caption)
             default:
                 return nil
@@ -808,12 +802,14 @@ private final class MatrixTimelineListener: TimelineListener {
         }
         return RoomMatrixMessage(id: id, body: body, sender: event.sender, isMine: event.isOwn,
                                  time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state,
-                                 imageRevision: imageRevision)
+                                 imageRevision: imageRevision, replyTo: replyTo, isRemoteOriginal: isRemoteOriginal)
     }
 
-    private static func displayText(_ value: String?, limit: Int) -> String? {
-        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
-        return String(text.prefix(limit))
+    private static func displayText(_ value: String?, limit: Int, isReply: Bool) -> String? {
+        guard let value else { return nil }
+        let text = (isReply ? RoomMatrixReplyTargets.stripMediaFallback(value) : value)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : String(text.prefix(limit))
     }
 }
 
