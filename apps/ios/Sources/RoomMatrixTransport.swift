@@ -41,6 +41,9 @@ final class RoomMatrixTransport {
     private(set) var rooms: [RoomMatrixRoom] = []
     private(set) var messages: [String: [RoomMatrixMessage]] = [:]
     private(set) var isBusy = false
+    private(set) var hasSavedAccount = false
+    private(set) var isLoadingEarlier = false
+    private(set) var historyStartReached = false
     var errorMessage: String?
 
     @ObservationIgnored private var owner: RoomMatrixOwner?
@@ -60,7 +63,9 @@ final class RoomMatrixTransport {
         defer { finish(currentEpoch) }
 
         do {
+            hasSavedAccount = MatrixSavedSession.exists(owner: owner)
             guard let saved = try MatrixSavedSession.read(owner: owner) else { return }
+            hasSavedAccount = true
             guard Self.isValid(saved, for: owner) else {
                 throw MatrixLocalError.invalidSession
             }
@@ -94,6 +99,7 @@ final class RoomMatrixTransport {
         var signedInClient: Client?
         do {
             guard try MatrixSavedSession.read(owner: owner) == nil else {
+                hasSavedAccount = true
                 errorMessage = "Restore or sign out of this iPhone’s existing Matrix session first."
                 return false
             }
@@ -164,7 +170,7 @@ final class RoomMatrixTransport {
             selection.handle = handle
             // sync supplies the newest window. Paginate once to populate the first
             // visible conversation with a useful recent history.
-            _ = try? await timeline.paginateBackwards(numEvents: 30)
+            _ = await paginate(timeline, in: selection, epoch: currentEpoch, reportErrors: false)
             return isCurrent(currentEpoch, selection: selection) && !Task.isCancelled
         } catch {
             report("Couldn’t open that encrypted room.", epoch: currentEpoch, selection: selection)
@@ -174,6 +180,37 @@ final class RoomMatrixTransport {
 
     func closeMessages(roomId: String) {
         if selectedTimeline?.roomId == roomId { clearTimeline() }
+    }
+
+    @discardableResult
+    func loadEarlier(roomId: String) async -> Bool {
+        guard let selection = selectedTimeline, selection.roomId == roomId, let timeline = selection.timeline,
+              selection.room?.membership() == .joined, selection.room?.encryptionState() == .encrypted else {
+            return false
+        }
+        return await paginate(timeline, in: selection, epoch: epoch, reportErrors: true)
+    }
+
+    private func paginate(_ timeline: Timeline, in selection: MatrixOpenTimeline, epoch currentEpoch: UUID,
+                          reportErrors: Bool) async -> Bool {
+        guard !isLoadingEarlier else { return false }
+        if historyStartReached { return true }
+        isLoadingEarlier = true
+        defer {
+            if isCurrent(currentEpoch, selection: selection) { isLoadingEarlier = false }
+        }
+
+        do {
+            let reachedStart = try await timeline.paginateBackwards(numEvents: 30)
+            guard isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
+            historyStartReached = reachedStart
+            return true
+        } catch {
+            if reportErrors {
+                report("Couldn’t load earlier encrypted messages.", epoch: currentEpoch, selection: selection)
+            }
+            return false
+        }
     }
 
     @discardableResult
@@ -232,10 +269,14 @@ final class RoomMatrixTransport {
 
         // Also allow forgetting a saved session that failed to restore.
         do {
-            guard let saved = try session ?? MatrixSavedSession.read(owner: owner) else { return }
-            guard Self.isValid(saved, for: owner) else { throw MatrixLocalError.invalidSession }
+            guard session != nil || hasSavedAccount || MatrixSavedSession.exists(owner: owner) else { return }
+            let candidate = session ?? (try? MatrixSavedSession.read(owner: owner))
             try MatrixSavedSession.delete(owner: owner)
             detach(owner: owner)
+            guard let saved = candidate, Self.isValid(saved, for: owner) else {
+                errorMessage = "Removed the local Matrix sign-in data."
+                return
+            }
             let currentEpoch = epoch
             isBusy = true
             defer { finish(currentEpoch) }
@@ -279,12 +320,14 @@ final class RoomMatrixTransport {
         rooms = []
         errorMessage = nil
         isBusy = false
+        hasSavedAccount = false
     }
 
     private func activate(_ client: Client, saved: MatrixSavedSession, epoch currentEpoch: UUID) {
         self.client = client
         session = saved
         account = saved.account
+        hasSavedAccount = true
         let listener = MatrixSyncListener { [weak self] in
             Task { @MainActor in self?.scheduleRoomRefresh(epoch: currentEpoch) }
         }
@@ -327,6 +370,8 @@ final class RoomMatrixTransport {
         selectedTimeline?.handle?.cancel()
         selectedTimeline = nil
         messages.removeAll()
+        isLoadingEarlier = false
+        historyStartReached = false
     }
 
     private func applyMessages(_ items: [RoomMatrixMessage], version: UInt64, epoch currentEpoch: UUID,
@@ -560,6 +605,10 @@ private struct MatrixSavedSession: Codable, Sendable {
         Session(accessToken: accessToken, refreshToken: refreshToken, userId: account.userId,
                 deviceId: account.deviceId, homeserverUrl: account.homeserver.absoluteString,
                 oauthData: nil, slidingSyncVersion: .none)
+    }
+
+    static func exists(owner: RoomMatrixOwner) -> Bool {
+        SecItemCopyMatching(query(owner) as CFDictionary, nil) == errSecSuccess
     }
 
     static func read(owner: RoomMatrixOwner) throws -> Self? {
