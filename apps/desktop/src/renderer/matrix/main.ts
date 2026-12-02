@@ -1277,7 +1277,18 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const room = requireRoom(command.roomId);
       const summary = roomSummary(room);
       if (!summary || !canSendMatrixText(summary)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
-      await sendMatrixText(client, room, command.text, command.transactionId, undefined, command.replyTo);
+      const active = client;
+      const send = () => sendMatrixText(active, room, command.text, command.transactionId, undefined, command.replyTo, command.agentCard);
+      if (command.agentCard) {
+        const peer = verifiedContactPeer(active, room.roomId);
+        if (!peer || summary.peerMembership !== KnownMembership.Join) throw new MatrixActionError("请在已加入的好友私聊中分享名片");
+        const owner = account.mxid;
+        await withScopedMatrixRecipients(room, members => {
+          const users = new Set(members.map(member => member.userId));
+          return !signal.aborted && verifiedContactPeer(active, room.roomId) === peer &&
+            users.size === 2 && users.has(owner) && users.has(peer);
+        }, send);
+      } else await send();
       return { snapshot: snapshot(room.roomId, true) };
     }
     case "media-send": {

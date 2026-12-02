@@ -85,6 +85,37 @@
 .matrix-chat-composer textarea { width: 100%; flex: auto; }
 .matrix-chat-mention-trigger[aria-expanded="true"] { color: var(--im-blue); background: var(--im-blue-soft); }
 .matrix-chat-composer-area .matrix-chat-mentions { bottom: calc(100% - 6px); border: 1px solid var(--im-line); }
+.matrix-agent-card-message { display: grid; gap: 5px; min-width: 0; justify-items: start; }
+.mine .matrix-agent-card-message { justify-items: end; }
+.matrix-agent-card {
+  display: grid;
+  gap: 9px;
+  width: min(17rem, 100%);
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--im-line);
+  border-radius: 14px;
+  background: var(--im-well);
+  color: var(--im-ink);
+}
+.matrix-agent-card-draft { margin-block-end: 7px; }
+.matrix-agent-card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.matrix-agent-card-icon {
+  display: grid; place-items: center; flex: 0 0 36px; height: 36px;
+  border-radius: 10px; background: var(--im-blue-soft); color: var(--im-blue);
+}
+.matrix-agent-card-name { display: grid; gap: 2px; flex: 1; min-width: 0; }
+.matrix-agent-card-name strong { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
+.matrix-agent-card small, .matrix-agent-card p { color: var(--im-muted); }
+.matrix-agent-card small { font-size: 11px; }
+.matrix-agent-card p { margin: 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.matrix-agent-card-heading .im-icon { flex: none; width: 26px; height: 26px; padding: 4px; }
+.matrix-agent-card-open {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  border-top: 1px solid var(--im-line); padding: 8px 0 0; color: var(--im-blue);
+  font-size: 12px; font-weight: 600; text-align: start;
+}
+.matrix-agent-card-open:hover { text-decoration: underline; }
 .matrix-chat-mention-selected {
   display: inline-flex;
   align-items: center;

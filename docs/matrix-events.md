@@ -62,6 +62,8 @@ Agent 可用 `workspace_propose_edit` 为获准读取的 `docs/`、`blogs/` 或 
 
 手动选择本机 Agent 的一次性私聊回复仍使用加密 `m.room.message` 和 `m.text` 正文。内容中的 `com.agentstudio.own_agent.v1` 携带显示名称和可选的本机运行器标识。发送者以 Matrix 事件签名和加密信封中的人类账号为准，客户端据此显示 Agent 归属。收到此标记和普通 `@` 文本都属于显示操作。只有发起者本机接受的 `own-agent-ask` 会派发任务。
 
+好友私聊的 Agent 名片使用相同的消息类型。加密内容中的 `com.agentstudio.agent_card.v1` 包含名称、可选简介和该好友已获共享的发布标识。正文保留可读的名片名称及附言，供旧客户端、引用和会话摘要显示。新客户端只有在当前好友仍发布该标识时才能从名片打开 Agent 对话，后续请求沿用既有审批流程。
+
 
 ## 旧 Matrix 模式
 
