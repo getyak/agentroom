@@ -262,8 +262,50 @@ try {
   await assertBareInbox(readerPage);
   await groupUnread(readerPage, false);
   await directUnread(readerPage, false);
-  assert.deepEqual(errors, []);
   console.log('PASS joined group clears its own unread dot in both sessions without changing the DM cursor');
+
+  // Pause the two browser mounts while seeding through the real actor rate limits.
+  await Promise.all([page.goto('about:blank'), readerPage.goto('about:blank')]);
+  const currentWindow = [];
+  for (let index = 0; index < 105; index++) {
+    const text = `Durable history ${index + 1}\nA second line for viewport anchoring`;
+    currentWindow.push(index % 2 ? (await act(owner.context, 'send', { code: peer.code, clientId: randomUUID(), text })).message : await sendDM(text));
+  }
+  await page.goto(service.origin + '/app');
+  await focus(page);
+  await direct(page).click();
+  const directRows = page.getByTestId('friends-message');
+  const newest = currentWindow.at(-1);
+  const firstInWindow = currentWindow.at(-100);
+  await expect(directRows).toHaveCount(100);
+  await expect(dmRow(newest.id)).toBeInViewport();
+  await expect.poll(() => read({ code: peer.code })).toBe(newest.id);
+  await expect(dmRow(history[0].id)).toHaveCount(0);
+  const older = page.getByTestId('friends-older-messages');
+  await older.scrollIntoViewIfNeeded();
+  await older.focus();
+  await expect(dmRow(firstInWindow.id)).toBeInViewport();
+  const anchorBefore = await dmRow(firstInWindow.id).boundingBox();
+  const pageLoad = page.waitForResponse(response => {
+    const input = actionBody(response.request());
+    return response.ok() && input?.action === 'message-history' && input.actorCode === owner.code &&
+      input.code === peer.code && input.beforeMessageId === firstInWindow.id;
+  });
+  await older.press('Enter');
+  await pageLoad;
+  await expect(dmRow(history[0].id)).toBeAttached();
+  await expect(older).toHaveCount(0);
+  await expect(dmRow(firstInWindow.id)).toBeFocused();
+  await paint(page);
+  const anchorAfter = await dmRow(firstInWindow.id).boundingBox();
+  assert.ok(Math.abs(anchorAfter.y - anchorBefore.y) < 2, 'Loading older messages preserves the previous on-screen row position');
+  const next = await sendDM('A live message while earlier history is open');
+  await expect(dmRow(next.id)).toBeAttached();
+  await expect(dmRow(next.id)).not.toBeInViewport();
+  await expect(dmRow(history[0].id)).toBeAttached();
+  assert.equal(await read({ code: peer.code }), newest.id);
+  assert.deepEqual(errors, []);
+  console.log('PASS explicit older history preserves keyboard focus, scroll anchor, live updates and the exact private read boundary');
 } finally {
   await browser?.close();
   await service?.close();

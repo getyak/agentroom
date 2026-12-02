@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -8,13 +8,14 @@ import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction, friendError } from "./friend-api";
 import { friendShareUrl } from "./friend-share-links";
 import { useFriendReadPosition } from "./use-friend-read-position";
+import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
 export type FriendReaction = { from: string; emoji: string };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
-type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
+type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null };
 export type SourceAgent = { id: string; name: string };
 
 export function FriendMessageReactions({ message, profile, name, submit }: {
@@ -124,6 +125,18 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const timeline = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
+  const clearAccess = useCallback(() => {
+    setView(null);
+    setReplyTarget(null);
+    pending.current = null;
+  }, []);
+  const history = useFriendHistory<RoomMessage>(profile.code, { groupId }, timeline, problem => {
+    epoch.current++;
+    clearAccess();
+    setError(friendError(problem));
+  });
+  const { messages, latest, clear } = history;
+  const byMessageId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const available = sourceAgents.filter(contact => !bindings.some(binding => binding.contactId === contact.id));
   const selectedAgent = available.find(contact => contact.id === local);
   const recipients = view?.shareRecipients;
@@ -135,29 +148,28 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const replyUnavailable = Boolean(replyTarget && !messageReplies);
   const linkedAgent = requestedAgent && view?.agents.find(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall);
   const showRoom = view && (!requestedAgent || linkedAgent);
-  useFriendReadPosition(readPositions && showRoom ? profile.code : undefined, { groupId }, view?.messages.at(-1)?.id, timeline, refreshCount);
+  useFriendReadPosition(readPositions && showRoom ? profile.code : undefined, { groupId }, messages.at(-1)?.id, timeline, refreshCount);
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
-      const room = await friendAction<RoomDetail>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }) });
-      if (turn === epoch.current) setView(room);
+      const room = await friendAction<RoomDetail & FriendHistoryPage<RoomMessage>>("group-view", { groupId, ...(messageReactions && { actorCode: profile.code }) });
+      if (turn === epoch.current) { setView(room); latest(room); }
     } catch (error) {
       if (turn === epoch.current) {
         if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
-          setView(null);
-          setReplyTarget(null);
-          pending.current = null;
+          clear();
+          clearAccess();
         }
         setError(friendError(error));
       }
     }
-  }, [groupId, messageReactions, profile.code]);
+  }, [clear, clearAccess, groupId, latest, messageReactions, profile.code]);
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);
   }, [browser, groupId]);
   useEffect(() => { void refresh(); return () => { epoch.current++; }; }, [refresh, revision, refreshCount]);
   useEffect(() => { void refreshBindings().catch(error => setError(friendError(error))); }, [refreshBindings, revision]);
-  useEffect(() => { if (timeline.current && follow.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [view?.messages.at(-1)?.id]);
+  useEffect(() => { if (timeline.current && follow.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id]);
 
   const run = async (operation: () => Promise<void>) => {
     if (busy) return;
@@ -252,14 +264,15 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           <button type="button" className="friends-button" disabled={busy} onClick={leave}>确认退出</button></> :
           <button type="button" className="friends-text" onClick={() => setLeaving(true)}>退出该群</button>}</div>
       </details>
-      <div role="log" aria-label="好友群消息" className={`friends-messages${linkedAgent && !view.messages.length ? " friends-share-empty-chat" : ""}`} ref={timeline} onScroll={e => {
+      <div role="log" aria-label="好友群消息" className={`friends-messages${linkedAgent && !messages.length ? " friends-share-empty-chat" : ""}`} ref={timeline} onScroll={e => {
         const list = e.currentTarget; follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
       }}>
-        {view.messages.length ? view.messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}
+        <FriendHistoryControl {...history} />
+        {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}
           key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}
           data-friend-message-id={message.id} tabIndex={-1}>
           <small>{message.name}{message.agentId && " · Agent"}</small>
-          {message.replyTo && <FriendReplyQuote target={view.messages.find(item => item.id === message.replyTo)}
+          {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(timeline.current, id)} />}
           <span data-friend-message-body={message.text ? true : undefined}>{message.text}</span>
           {message.jobState && message.jobState !== "finished" && <small data-friend-message-body={message.text ? undefined : true}>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
@@ -271,6 +284,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
             {messageReactions && <FriendMessageReactions message={message} profile={profile} name={code => agentOwners.get(code) || "群成员"}
               submit={async (emoji, clientId) => {
                 await friendAction("group-react", { groupId, actorCode: profile.code, messageId: message.id, emoji, clientId });
+                history.react(message.id, emoji);
                 await refresh();
               }} />}
           </div>
