@@ -774,16 +774,16 @@ private struct RoomSentAgentRequestsView: View {
                 }
                 .accessibilityIdentifier("room-sent-agent-status-filter")
                 if let problem { Text(problem).foregroundStyle(.secondary) }
-                if let page {
-                    if page.requests.isEmpty {
+                if let loadedPage = page {
+                    if loadedPage.requests.isEmpty {
                         RoomEmptyView(title: "No matching requests", symbol: "paperplane", detail: "")
                             .listRowSeparator(.hidden)
                     }
-                    ForEach(page.requests) { item in requestRow(item) }
+                    ForEach(loadedPage.requests) { item in requestRow(item) }
                     if before != nil {
                         Button("Back to latest") { pageReset() }
                     }
-                    if let cursor = page.nextCursor {
+                    if let cursor = loadedPage.nextCursor {
                         Button("Show earlier requests") { before = cursor; page = nil }
                             .accessibilityIdentifier("room-sent-agent-more")
                     }
@@ -831,14 +831,14 @@ private struct RoomSentAgentRequestsView: View {
                 Button {
                     Task { await act(item, withdraw: false) }
                 } label: {
-                    Text("Open original conversation").frame(minHeight: 44)
+                    Text("Open original conversation").frame(minHeight: 44).contentShape(Rectangle())
                 }
                 .accessibilityIdentifier("room-sent-agent-open-\(item.id)")
                 if item.status == .pending {
                     Button {
                         Task { await act(item, withdraw: true) }
                     } label: {
-                        Text("Withdraw request").frame(minHeight: 44)
+                        Text("Withdraw request").frame(minHeight: 44).contentShape(Rectangle())
                     }
                     .accessibilityIdentifier("room-sent-agent-withdraw-\(item.id)")
                 }

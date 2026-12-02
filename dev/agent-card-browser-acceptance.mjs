@@ -438,7 +438,9 @@ try {
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-directed-approval-receipt.png') });
   await creator.getByTestId('personal-modal-close').click();
   await creator.getByTestId('im-nav-approvals').click();
-  const verifiedRecipient = await newPage();
+  const verifiedContext = await browser.newContext();
+  const verifiedRecipient = await verifiedContext.newPage();
+  verifiedRecipient.on('pageerror', error => pageErrors.push(error.message));
   await verifiedRecipient.goto(contactsURL);
   await signIn(verifiedRecipient, gatedEmail);
   const row = verifiedRecipient.getByTestId('received-agent-row')
@@ -481,7 +483,10 @@ try {
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'pending');
   await sent.getByTestId('sent-agent-search').fill(gatedName);
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'pending');
-  await sentRow(nextPending).getByTestId('sent-agent-withdraw').click();
+  const withdrawFromList = sentRow(nextPending).getByTestId('sent-agent-withdraw');
+  await expect(withdrawFromList).toBeVisible();
+  const withdrawHeight = (await withdrawFromList.boundingBox()).height;
+  await withdrawFromList.click();
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'withdrawn');
   await verifiedRecipient.reload();
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'withdrawn');
@@ -526,6 +531,30 @@ try {
   await expect(sentRow(nextPending)).toHaveAttribute('data-status', 'withdrawn');
   await sent.getByTestId('sent-agent-status-filter').selectOption('approved');
   await expect(sent.getByTestId('sent-agent-request')).toHaveCount(1);
+  const signOutPage = await verifiedContext.newPage();
+  let finishLogout;
+  const logoutGate = new Promise(resolve => { finishLogout = resolve; });
+  let startLogout;
+  const logoutStarted = new Promise(resolve => { startLogout = resolve; });
+  await signOutPage.route(endpoint, async route => {
+    if (route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'auth-logout') {
+      startLogout();
+      await logoutGate;
+    }
+    await route.continue();
+  });
+  await signOutPage.goto(`${service.origin}/app?view=settings`);
+  try {
+    await signOutPage.getByTestId('friends-account-logout').click();
+    await logoutStarted;
+    await expect(sent.getByTestId('sent-agent-request')).toHaveCount(0, { timeout: 3000 });
+  } finally {
+    finishLogout();
+  }
+  await expect(verifiedRecipient.getByTestId('friends-account-email-option')).toBeVisible();
+  assert.ok(withdrawHeight >= 44, 'the receipt withdraw action has a full touch target');
+  await signOutPage.close();
+  console.log('PASS signing out in a second browser tab removes the outgoing receipts before logout returns');
   console.log('PASS sent Agent requests retain withdrawn and approved records, and open the original conversation');
   console.log('PASS recipient withdraws the pending turn, reloads the receipt and gets an approved reply in the same conversation' + (realCodex ? ' from actual Codex' : ''));
   await workspaceRequest('/friends', { action: 'auth-logout' });

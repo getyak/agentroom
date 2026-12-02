@@ -170,4 +170,5 @@
 .friends-panel .friends-contact-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .friends-panel .friends-contact-label { display: inline-block; margin-inline-end: 8px; }
 
-.sent-agent-request-summary { overflow-wrap: anywhere; white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sent-agent-requests .sent-agent-request-summary { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.sent-agent-requests :is(.friends-button, .friends-text) { min-height: 44px; }

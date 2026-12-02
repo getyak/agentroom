@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { api, RequestError } from "./api";
+import { api, friendsBrowserAuthChannel, RequestError } from "./api";
 import { friendError } from "./friend-api";
 import { desktopBridge } from "./native";
 import "./friends.css";
@@ -35,14 +35,23 @@ export function SentAgentRequests({ actorCode, revision, reloadVersion, onSessio
     active.current = controller;
     mutation.current = false;
     setBusy(false);
-    const unlisten = desktopBridge()?.onChanged(event => {
-      if (!event?.friendsAccountChanged) return;
+    const clearAccount = () => {
       controller.abort();
       setPage(undefined);
+      setProblem("");
       setBusy(false);
+    };
+    const desktop = desktopBridge();
+    const unlisten = desktop?.onChanged(event => {
+      if (event?.friendsAccountChanged) clearAccount();
     });
-    return () => { controller.abort(); unlisten?.(); };
-  }, [actorCode]);
+    const authChannel = !desktop && typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(friendsBrowserAuthChannel) : undefined;
+    if (authChannel) authChannel.onmessage = event => {
+      if (event.data === "changing") clearAccount();
+      if (event.data === "changed") onSessionChanged?.();
+    };
+    return () => { controller.abort(); unlisten?.(); authChannel?.close(); };
+  }, [actorCode, onSessionChanged]);
 
   useEffect(() => {
     const scope = active.current;
@@ -110,7 +119,7 @@ export function SentAgentRequests({ actorCode, revision, reloadVersion, onSessio
     }
   };
 
-  return <section className="friends-panel friends-list" aria-label="我发出的 Agent 申请" data-testid="sent-agent-requests">
+  return <section className="friends-panel friends-list sent-agent-requests" aria-label="我发出的 Agent 申请" data-testid="sent-agent-requests">
     <h2>我发出的 Agent 申请</h2>
     <div className="friends-actions">
       <label className="friends-field">搜索<input type="search" value={query} maxLength={80} placeholder="Agent 或分享者" data-testid="sent-agent-search" onChange={event => {
