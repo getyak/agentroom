@@ -296,6 +296,142 @@ test('a verified Web session receives the result only from its opted-in workspac
   assert.equal((await browser('submit', { ...open, clientId: randomUUID() }, secondTab)).status, 404);
 });
 
+test('owned Web approval previews require exact publisher, session, epoch and fresh opt-in', async t => {
+  const { call, login, now, addTime, restart, databasePath } = await fixture(t);
+  const mac = await login('approval-owner');
+  addTime(61_000);
+  const otherMac = await login('approval-owner');
+  addTime(61_000);
+  const web = await login('approval-owner', true);
+  addTime(61_000);
+  const secondTab = await login('approval-owner', true);
+  const outsider = await login('approval-outsider', true);
+  const scope = { actorCode: mac.code, sourceId };
+  const worker = (action, values, device = mac) => call('owned-workspace-' + action, device.token, { ...scope, ...values });
+  const browser = (action, values, session = web, actorCode = mac.code) =>
+    call('owned-workspace-' + action, null, { ...scope, ...values, actorCode }, session);
+  const publish = agents => call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Approval Mac', agents });
+  const catalog = () => call('owned-agent-sources', null, { actorCode: mac.code }, web);
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  assert.equal((await publish([agent])).status, 200);
+  const hello = { epoch: 1, claim: randomToken() };
+  assert.deepEqual(await worker('claim', hello), { status: 200, request: null });
+  const previousSchema = new DatabaseSync(databasePath);
+  try { previousSchema.exec('ALTER TABLE owned_workspace_presence DROP COLUMN approval_preview_seen_at'); }
+  finally { previousSchema.close(); }
+  await restart();
+  assert.deepEqual((await catalog()).sources[0].webChat, { online: true });
+  assert.equal((await catalog()).sources[0].webApprovalPreview, undefined);
+  const command = () => ({ operation: 'approval-preview', clientId: randomUUID() });
+  assert.equal((await browser('submit', command())).status, 404);
+  const optedIn = { ...hello, epoch: 2, approvalPreview: true };
+  assert.equal((await worker('claim', optedIn, otherMac)).status, 404);
+  assert.equal((await browser('claim', optedIn)).status, 401);
+  assert.equal((await worker('claim', { ...optedIn, approvalPreview: 'true' })).status, 400);
+  assert.deepEqual(await worker('claim', optedIn), { status: 200, request: null });
+  assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: true });
+  assert.equal((await browser('submit', command(), outsider, outsider.code)).status, 404);
+  assert.equal((await browser('submit', command(), outsider)).status, 409);
+  assert.equal((await worker('submit', command())).status, 401);
+  assert.equal((await browser('submit', { ...command(), agentId: agent.id })).status, 400);
+  const request = command();
+  const submitted = await browser('submit', request);
+  assert.equal(submitted.status, 200);
+  const { requestId } = submitted;
+  assert.deepEqual((await worker('claim', optedIn)).request, { id: requestId, ...request });
+  assert.equal((await browser('result', { requestId }, secondTab)).status, 404);
+  const summary = { id: 'dec_test', threadId: 'thread_test', agentId: agent.id, category: 'provider',
+    originalAppOnly: true, createdAt: '2026-01-04T00:00:00.000Z' };
+  const finish = { ...optedIn, approvalPreview: undefined, requestId };
+  assert.equal((await worker('finish', { ...finish, result: { approvals: [{ ...summary, agentId: 'unpublished' }] } })).status, 400);
+  assert.equal((await worker('finish', { ...finish, result: { approvals: [{ ...summary, category: 'freeform' }] } })).status, 400);
+  assert.equal((await worker('finish', { ...finish, result: { approvals: [{ ...summary, preview: 'private-body', choices: ['repair'], title: '/private/path' }] } })).status, 200);
+  assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', approvals: [summary] });
+  const pending = await browser('submit', command());
+  assert.equal((await worker('claim', optedIn)).request.id, pending.requestId);
+  assert.equal((await publish([{ ...agent, name: 'Renamed Pi' }])).status, 200);
+  assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', approvals: [summary] });
+  assert.equal((await publish([])).status, 200);
+  assert.equal((await browser('result', { requestId })).status, 404);
+  assert.equal((await publish([agent])).status, 200);
+  assert.equal((await browser('result', { requestId })).status, 404);
+  assert.equal((await worker('finish', { ...finish, requestId: pending.requestId, result: { approvals: [summary] } })).status, 404);
+  const restored = await browser('submit', command());
+  assert.equal((await worker('claim', optedIn)).request.id, restored.requestId);
+  assert.equal((await worker('finish', { ...finish, requestId: restored.requestId, result: { approvals: [summary] } })).status, 200);
+  assert.deepEqual(await browser('result', { requestId: restored.requestId }), { status: 200, state: 'complete', approvals: [summary] });
+  addTime(30_001);
+  assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: false });
+  // A rolled-back Friends broker can refresh the ordinary heartbeat only.
+  const olderBroker = new DatabaseSync(databasePath);
+  try { olderBroker.prepare('UPDATE owned_workspace_presence SET seen_at=? WHERE source_id=?').run(now(), sourceId); }
+  finally { olderBroker.close(); }
+  assert.deepEqual((await catalog()).sources[0].webChat, { online: true });
+  assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: false });
+  assert.equal((await browser('result', { requestId: restored.requestId })).status, 503);
+  assert.equal((await browser('submit', command())).status, 503);
+  assert.deepEqual(await worker('claim', optedIn), { status: 200, request: null });
+  assert.equal((await browser('result', { requestId: restored.requestId })).status, 404);
+  const disabled = { ...hello, epoch: 3 };
+  assert.deepEqual(await worker('claim', disabled), { status: 200, request: null });
+  assert.equal((await worker('claim', optedIn)).status, 409);
+  assert.equal((await worker('finish', { ...finish, result: { approvals: [summary] } })).status, 404);
+  assert.equal((await browser('result', { requestId })).status, 404);
+  assert.equal((await browser('submit', command())).status, 404);
+  assert.equal((await catalog()).sources[0].webApprovalPreview, undefined);
+  const reopened = { ...optedIn, epoch: 4 };
+  assert.deepEqual(await worker('claim', reopened), { status: 200, request: null });
+  const revoked = await browser('submit', command());
+  assert.equal(revoked.status, 200);
+  const claimed = await worker('claim', reopened);
+  assert.equal(claimed.request.id, revoked.requestId);
+  assert.equal((await call('owned-agent-source-remove', null, scope, web)).status, 200);
+  assert.equal((await worker('finish', { ...finish, epoch: 4, requestId: revoked.requestId, result: { approvals: [summary] } })).status, 404);
+  assert.equal((await browser('result', { requestId: revoked.requestId })).status, 404);
+  assert.deepEqual((await catalog()).sources, []);
+  assert.equal((await publish([agent])).status, 403);
+});
+
+test('stalled approval previews across 20 sources preserve interactive workspace capacity', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('workspace-budget');
+  addTime(61_000);
+  const web = await login('workspace-budget', true);
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  const sources = Array.from({ length: 20 }, (_, index) => `budget-${index}`);
+  const claim = { epoch: 1, claim: randomToken(), approvalPreview: true };
+  const browser = (action, sourceId, fields) =>
+    call('owned-workspace-' + action, null, { actorCode: mac.code, sourceId, ...fields }, web);
+  const worker = (action, sourceId, fields) =>
+    call('owned-workspace-' + action, mac.token, { actorCode: mac.code, sourceId, ...fields });
+  for (const sourceId of sources) {
+    assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: sourceId, agents: [agent] })).status, 200);
+    assert.deepEqual(await worker('claim', sourceId, claim), { status: 200, request: null });
+  }
+  const requests = await Promise.all(sources.map(sourceId => browser('submit', sourceId,
+    { operation: 'approval-preview', clientId: randomUUID() })));
+  assert.ok(requests.every(result => result.status === 200));
+  assert.equal((await browser('submit', sources[0], { operation: 'approval-preview', clientId: randomUUID() })).status, 429);
+  let limited = false;
+  for (let index = 0; index < 200 && !limited; index++) {
+    const source = index % sources.length;
+    const result = await browser('result', sources[source], { requestId: requests[source].requestId });
+    if (result.status === 429) limited = true;
+    else assert.deepEqual(result, { status: 200, state: 'waiting' });
+  }
+  assert.equal(limited, true);
+
+  const interactive = { operation: 'open', agentId: agent.id, clientId: randomUUID() };
+  const submitted = await browser('submit', sources[0], interactive);
+  assert.equal(submitted.status, 200);
+  assert.deepEqual(await worker('claim', sources[0], claim), { status: 200, request: { id: submitted.requestId, ...interactive } });
+  assert.deepEqual(await browser('result', sources[0], { requestId: submitted.requestId }), { status: 200, state: 'waiting' });
+  const { approvalPreview, ...lease } = claim;
+  const thread = { id: 'thread_budget', agentId: agent.id, title: 'Conversation', messages: [] };
+  assert.equal((await worker('finish', sources[0], { ...lease, requestId: submitted.requestId, result: { thread } })).status, 200);
+  assert.deepEqual(await browser('result', sources[0], { requestId: submitted.requestId }), { status: 200, state: 'complete', thread });
+});
+
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {
   const { call, login, notices } = await fixture(t);
   const owner = await login('owner'), friend = await login('friend');

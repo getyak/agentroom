@@ -1191,7 +1191,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const session = accounts.session(accountIdentity);
       if (input && Object.hasOwn(ownedWorkspaceRelayActions, input.action)) {
         if (!session) throw mustLogin();
-        checkRate(buckets, `owned-workspace:${session.device}`, 180);
+        if (ownedWorkspaceRelay.usesPreviewBudget(input, session, accountIdentity.browser, accountIdentity.token)) {
+          checkRate(buckets, `owned-workspace-preview:${session.device}`, 120);
+          checkRate(buckets, `owned-workspace-preview-ip:${ip}`, 480);
+        } else {
+          checkRate(buckets, `owned-workspace:${session.device}`, 180);
+        }
         return json(response, 200, ownedWorkspaceRelay.act(input, session, accountIdentity.browser, accountIdentity.token));
       }
       if (input?.action === 'owned-agent-sources') {

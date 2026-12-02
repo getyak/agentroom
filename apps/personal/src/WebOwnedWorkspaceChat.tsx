@@ -5,10 +5,11 @@ import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
   agentId: string;
+  initialThreadId?: string;
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
@@ -50,10 +51,10 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
       window.clearTimeout(timer);
       loading = true;
       const version = mutation.current;
-      const previous = threadRef.current;
+      const threadId = threadRef.current?.id ?? initialThreadId;
       try {
-        const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, previous
-          ? { operation: "read", threadId: previous.id, clientId: crypto.randomUUID() }
+        const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, threadId !== undefined
+          ? { operation: "read", threadId, clientId: crypto.randomUUID() }
           : { operation: "open", clientId: crypto.randomUUID() }, controller.signal);
         if (controller.signal.aborted || version !== mutation.current) return;
         replace(next);
@@ -75,7 +76,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
     };
-  }, [actorCode, sourceId, agentId, retry, report, replace]);
+  }, [actorCode, sourceId, agentId, initialThreadId, retry, report, replace]);
 
   useLayoutEffect(() => {
     if (timeline.current && stickToBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
@@ -115,8 +116,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
 
   return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
     <header className="web-chat-header">
-      <button className="web-icon-button web-chat-back" type="button" onClick={onClose} aria-label="返回 Agent 列表"
-        data-testid="web-owned-chat-back"><ArrowLeft size={20} aria-hidden="true" /></button>
+      <button className="web-icon-button web-chat-back" type="button" onClick={onClose} aria-label={initialThreadId === undefined ? "返回 Agent 列表" : "返回请求"}
+        data-testid="web-owned-chat-back" data-exact-thread={initialThreadId !== undefined || undefined}><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
       <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
     </header>

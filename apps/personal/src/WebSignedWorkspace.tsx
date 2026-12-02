@@ -27,7 +27,7 @@ const navigation = [
 type View = (typeof navigation)[number]["id"];
 const destinationKinds = ["agent", "runner", "group", "person", "workspace"] as const;
 type Destination = (typeof destinationKinds)[number];
-type Route = { view: View } & Partial<Record<Destination, string>>;
+type Route = { view: View; thread?: string } & Partial<Record<Destination, string>>;
 type Catalog = { agents: WebAgent[] };
 const newChats: Route = { view: "chats" };
 
@@ -37,7 +37,7 @@ function readRoute(): Route {
   if (view === "requests" || view === "agents" || view === "contacts" || view === "settings") return { view };
   for (const kind of destinationKinds) {
     const id = params.get(kind);
-    if (id) return { view: "chats", [kind]: id };
+    if (id) return { view: "chats", [kind]: id, ...(kind === "workspace" && { thread: params.get("thread") ?? undefined }) };
   }
   return newChats;
 }
@@ -48,6 +48,7 @@ function routeHref(route: Route) {
   else {
     const kind = destinationKinds.find(kind => route[kind]);
     if (kind) params.set(kind, route[kind]!);
+    if (kind === "workspace" && route.thread !== undefined) params.set("thread", route.thread);
   }
   return params.size ? `/app?${params}` : "/app";
 }
@@ -267,9 +268,9 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     </aside>
     <div className="web-conversation-detail">
       {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
-        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={route.workspace} actorCode={profile.code}
-          sourceId={workspaceSource} agentId={workspaceAgent}
-          onClose={() => go({ view: "agents" })} onSessionChanged={onSessionChanged} /> :
+        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([route.workspace, route.thread])} actorCode={profile.code}
+          sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.thread}
+          onClose={() => go({ view: route.thread === undefined ? "agents" : "requests" })} onSessionChanged={onSessionChanged} /> :
         person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
           webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :

@@ -13,6 +13,7 @@ await mkdir(evidence, { recursive: true, mode: 0o700 });
 const dataDir = await mkdtemp(join(evidence, 'requests-'));
 const codes = new Map();
 const errors = [];
+let clock = Date.now();
 let service, browser;
 
 const friendsRequest = request => new URL(request.url()).pathname === '/api/friends';
@@ -33,6 +34,7 @@ const decisionRequest = (request, action, id) => {
 try {
   service = await openFriendsService({
     dataDir,
+    clock: () => clock,
     staticDir: resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist'),
     sendCode: async (email, code) => { codes.set(email, code); },
   });
@@ -308,6 +310,87 @@ try {
   await expect(legacyHistory.getByTestId('received-agent-row')).toHaveCount(1);
   assert.deepEqual(errors, []);
   console.log('PASS older capability and pending-scope fallback keeps Agent invitations accessible through Contacts');
+
+  // A fake Mac worker uses the real relay, so the browser sees only its owner-scoped projection.
+  clock += 61_000;
+  const previewOwner = await browser.newContext();
+  const bootstrap = randomBytes(32).toString('base64url');
+  const challenge = await call(previewOwner, 'auth-start', { email: viewer.email }, bootstrap);
+  const { sessionToken } = await call(previewOwner, 'auth-verify', { challengeId: challenge.challengeId, code: codes.get(viewer.email) }, bootstrap);
+  const sources = { ready: randomUUID(), offline: randomUUID(), unsupported: randomUUID() };
+  const claim = randomBytes(32).toString('base64url');
+  const agentId = 'agent_approval_fixture';
+  const threadId = 'thread_exact_approval_fixture';
+  const work = (name, sourceId, fields = {}) => call(previewOwner, `owned-workspace-${name}`, {
+    ...fields, actorCode: viewer.code, sourceId,
+  }, sessionToken);
+  const tick = (sourceId, approvalPreview = undefined) => work('claim', sourceId, { epoch: 1, claim, approvalPreview });
+  for (const [name, id] of Object.entries(sources)) {
+    await call(previewOwner, 'mobile-source-publish', { sourceId: id, sourceOrigin: `https://${name}.example.test`,
+      sourceName: name, agents: [{ id: agentId, name: 'Fixture Agent', description: '', status: 'ready' }] }, sessionToken);
+  }
+  await tick(sources.offline, true);
+  clock += 31_000;
+  await tick(sources.ready, true);
+  await tick(sources.unsupported);
+  const summaryPage = await viewer.context.newPage();
+  const routed = [];
+  await summaryPage.bringToFront();
+  await summaryPage.route('**/api/friends', async route => {
+    const input = friendsPost(route.request());
+    if (input?.action !== 'owned-workspace-submit' || input.sourceId !== sources.ready) return route.continue();
+    routed.push(input);
+    const response = await route.fetch();
+    if (response.status() === 404) return route.fulfill({ response });
+    assert.equal(response.status(), 200);
+    const { requestId } = await response.json();
+    const { request } = await tick(sources.ready, true);
+    assert.equal(request.id, requestId);
+    const result = input.operation === 'approval-preview' ? { approvals: [
+      { id: 'dec_original', category: 'provider', originalAppOnly: true, threadId, agentId, preview: 'private fixture path' },
+      { id: 'dec_tool', category: 'tool', originalAppOnly: false, threadId, agentId, createdAt: '2026-01-04T00:00:00.000Z' },
+    ] } : input.operation === 'read' && input.threadId === threadId
+      ? { thread: { id: threadId, agentId, title: 'Exact authorized conversation', messages: [] } } : { unavailable: true };
+    await work('finish', sources.ready, { epoch: 1, claim, requestId, result });
+    return route.fulfill({ response });
+  });
+  await summaryPage.goto(service.origin + '/app?view=requests');
+  const sourceSummaries = summaryPage.getByTestId('web-owned-approval-preview');
+  const sourceSummary = sourceId => sourceSummaries.getByTestId('web-owned-approval-source')
+    .and(sourceSummaries.locator(`[data-source-id="${sourceId}"]`));
+  await expect(sourceSummary(sources.offline)).toContainText('来源离线');
+  await expect(sourceSummary(sources.unsupported)).toContainText('未启用审批预览');
+  const pendingApproval = id => sourceSummary(sources.ready).getByTestId('web-owned-approval-row')
+    .and(sourceSummaries.locator(`[data-approval-id="${id}"]`));
+  await expect(pendingApproval('dec_original')).toContainText('在原应用处理');
+  await expect(pendingApproval('dec_original').getByTestId('web-owned-approval-open')).toHaveCount(0);
+  await expect(sourceSummaries).not.toContainText('private fixture path');
+  const open = pendingApproval('dec_tool').getByTestId('web-owned-approval-open');
+  await expect(open).toHaveAccessibleName('查看原会话');
+  await expect(open).toHaveAttribute('href', `/app?workspace=${sources.ready}.${agentId}&thread=${threadId}`);
+  await summaryPage.setViewportSize({ width: 430, height: 780 });
+  await expect(open).toBeVisible();
+  assert.ok((await open.boundingBox())?.height >= 44);
+  if (process.env.AGENTROOM_REQUESTS_CAPTURE === '1') {
+    await sourceSummaries.screenshot({ path: join(evidence, 'owned-approval-preview-430.png'), animations: 'disabled' });
+  }
+  await open.press('Enter');
+  await expect(summaryPage.getByTestId('web-owned-workspace-chat')).toHaveAttribute('data-thread-id', threadId);
+  assert.deepEqual(routed.slice(0, 2).map(({ operation, threadId, agentId }) => ({ operation, threadId, agentId })), [
+    { operation: 'approval-preview', threadId: undefined, agentId: undefined },
+    { operation: 'read', threadId, agentId },
+  ]);
+  await summaryPage.goto(`${service.origin}/app?workspace=${sources.ready}.${agentId}&thread=thread_rejected`);
+  await expect(summaryPage.getByTestId('web-owned-workspace-chat')).toContainText('来源 Mac 未执行此操作。');
+  assert.ok(routed.some(input => input.operation === 'read' && input.threadId === 'thread_rejected'));
+  assert.ok(!routed.some(input => input.operation === 'open'));
+  await call(viewer.context, 'owned-agent-source-remove', { actorCode: viewer.code, sourceId: sources.ready });
+  await summaryPage.goto(service.origin + '/app?view=requests');
+  await expect(sourceSummary(sources.unsupported)).toContainText('未启用审批预览');
+  await expect(sourceSummary(sources.ready)).toHaveCount(0);
+  await summaryPage.goto(`${service.origin}/app?workspace=${sources.ready}.${agentId}&thread=${threadId}`);
+  await expect(summaryPage.getByTestId('web-owned-workspace-chat')).toContainText('这个工作区或 Agent 当前不可用');
+  console.log('PASS Web approval summaries use the owned relay, hide sensitive fields, and open the exact authorized thread');
 } finally {
   await browser?.close();
   await service?.close();
