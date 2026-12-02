@@ -5,7 +5,7 @@ import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 export const agentCardActions = {
   'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile'],
   'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId'],
-  'card-received': ['actorCode', 'before', 'verifyConversationIds'],
+  'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
@@ -251,30 +251,32 @@ export class AgentCardSharing {
       .all(session.code, session.device).map(card => this.ownerCard(card, origin));
   }
 
-  receivedRows(account, { before, cardId = null } = {}) {
+  receivedRows(account, { before, cardId = null, pendingOnly = false } = {}) {
     const recipient = this.db.prepare('SELECT email_key FROM friend_accounts WHERE code=?').get(account);
     if (!recipient) return [];
-    const position = cardId ? 'card.id=?' : '(card.created_at,card.id)<(?,?)';
-    const at = cardId ? [cardId] : [before?.createdAt ?? Number.MAX_SAFE_INTEGER, before?.id ?? ''];
+    const position = cardId ? 'card.id=:cardId' : '(card.created_at,card.id)<(:createdAt,:beforeId)';
+    const at = cardId ? { ':cardId': cardId } : { ':createdAt': before?.createdAt ?? Number.MAX_SAFE_INTEGER, ':beforeId': before?.id ?? '' };
+    const undecided = pendingOnly ? `AND NOT EXISTS (SELECT 1 FROM agent_card_declines decision WHERE decision.card_id=card.id AND decision.account=:account)
+      AND NOT EXISTS (SELECT 1 FROM agent_card_conversations opened WHERE opened.card_id=card.id AND opened.account=:account)` : '';
     return this.db.prepare(`WITH matching AS (
         SELECT card.* FROM agent_cards card
-          WHERE card.revoked=0 AND card.audience='email' AND card.recipient=? AND card.owner<>? AND ${position}
+          WHERE card.revoked=0 AND card.audience='email' AND card.recipient=:email AND card.owner<>:account AND ${position} ${undecided}
         UNION ALL
         SELECT card.* FROM agent_cards card
-          WHERE card.revoked=0 AND card.audience='friend' AND card.recipient=? AND card.owner<>? AND ${position}
+          WHERE card.revoked=0 AND card.audience='friend' AND card.recipient=:account AND card.owner<>:account AND ${position} ${undecided}
             AND EXISTS(SELECT 1 FROM relationships r WHERE r.low=min(card.owner,card.recipient)
               AND r.high=max(card.owner,card.recipient) AND r.state='accepted')
-        ORDER BY created_at DESC,id DESC LIMIT ?
+        ORDER BY created_at DESC,id DESC LIMIT :limit
       ) SELECT card.*, owner.name AS owner_name, profile.snapshot,
         decline.card_id IS NOT NULL AS declined, conversation.id AS conversation_id,
         conversation.access, conversation.expires_at, conversation.updated_at
       FROM matching card
       JOIN people owner ON owner.code=card.owner
       LEFT JOIN agent_card_profiles profile ON profile.card_id=card.id
-      LEFT JOIN agent_card_declines decline ON decline.card_id=card.id AND decline.account=?
-      LEFT JOIN agent_card_conversations conversation ON conversation.card_id=card.id AND conversation.account=?
+      LEFT JOIN agent_card_declines decline ON decline.card_id=card.id AND decline.account=:account
+      LEFT JOIN agent_card_conversations conversation ON conversation.card_id=card.id AND conversation.account=:account
       ORDER BY card.created_at DESC,card.id DESC`)
-      .all(recipient.email_key, account, ...at, account, account, ...at, cardId ? 1 : receivedPageSize + 1, account, account);
+      .all({ ...at, ':email': recipient.email_key, ':account': account, ':limit': cardId ? 1 : receivedPageSize + 1 });
   }
 
   receivedInvitation(card, origin) {
@@ -302,10 +304,11 @@ export class AgentCardSharing {
       validate(uuidPattern, before.id);
     }
     const verify = input.verifyConversationIds;
+    if (input.scope !== undefined && (input.scope !== 'pending' || verify !== undefined)) throw invalid();
     if (verify !== undefined && (!Array.isArray(verify) || verify.length > 80)) throw invalid();
     const conversationIds = verify === undefined ? undefined : [...new Set(verify.map(id => validate(uuidPattern, id)))];
     return this.directory.transaction(() => {
-      const rows = this.receivedRows(session.code, { before });
+      const rows = this.receivedRows(session.code, { before, pendingOnly: input.scope === 'pending' });
       const page = rows.slice(0, receivedPageSize);
       const last = page.at(-1);
       return {
