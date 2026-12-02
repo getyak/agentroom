@@ -2031,20 +2031,29 @@ final class RoomStore {
                     .action(RoomSharedConversation.self, "card-withdraw", token: current.token,
                             fields: ["token": card.token, "conversationId": card.conversationId, "requestId": requestId])
                 guard self.account?.token == current.token, result.conversation.id == card.conversationId else { return false }
-                if self.isCurrentSharedCard(chat.id, version: cached.version, revision: revision) {
-                    // Fence off reads that began before the withdrawal was acknowledged.
-                    self.sharedCards[chat.id] = CachedSharedCard(card: card, verification: cached.verification)
-                    self.retainSharedMessages(result, card: card)
-                } else {
-                    await self.loadSharedMessages(chat.id, account: current)
+                if let live = self.invalidateSharedMessageReads(chat.id, matching: card) {
+                    if live.version == cached.version && self.sharedCardRevision == revision {
+                        self.retainSharedMessages(result, card: live.card)
+                    } else {
+                        await self.loadSharedMessages(chat.id, account: current)
+                    }
                 }
                 return true
             } catch let error as RoomServerError where error.status == 409 || Self.sharedCardUnavailable(error) {
                 guard self.account?.token == current.token else { return false }
-                await self.loadSharedMessages(chat.id, account: current)
+                if self.invalidateSharedMessageReads(chat.id, matching: card) != nil {
+                    await self.loadSharedMessages(chat.id, account: current)
+                }
                 throw error
             }
         }
+    }
+
+    private func invalidateSharedMessageReads(_ id: String, matching card: RoomSharedCard) -> CachedSharedCard? {
+        guard let current = sharedCards[id], current.canRead,
+              current.card.token == card.token, current.card.conversationId == card.conversationId else { return nil }
+        sharedCards[id] = CachedSharedCard(card: current.card, verification: current.verification)
+        return current
     }
 
     func canManageShares(_ agent: RoomAgent) -> Bool {

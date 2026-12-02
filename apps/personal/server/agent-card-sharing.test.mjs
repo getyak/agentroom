@@ -215,6 +215,31 @@ test('withdrawal is bound to the originating guest session and ends with the sha
   assert.equal((await f.raw('card-withdraw', { ...action, requestId: next.pendingRequestId }, guest.auth)).body.error.code, 'card_share_expired');
 });
 
+test('concurrent withdrawal and approval resolve the exact request only once', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('withdraw-race-owner@example.test');
+  const { card } = await f.create(owner.auth);
+  const guest = await f.open(card);
+  const fields = { token: card.token, conversationId: guest.conversation.id };
+  const pending = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'Race the decision' }, guest.auth);
+  const requestId = pending.pendingRequestId;
+  const [withdraw, approve] = await Promise.all([
+    f.raw('card-withdraw', { ...fields, requestId }, guest.auth),
+    f.raw('card-decide', { conversationId: fields.conversationId, requestId, decision: 'once' }, owner.auth),
+  ]);
+  assert.deepEqual([withdraw.status, approve.status].sort(), [200, 409]);
+  const readback = await f.ok('card-view', fields, guest.auth);
+  const { jobs } = await f.ok('card-work', {}, owner.auth);
+  if (withdraw.status === 200) {
+    assert.equal(readback.access, 'unrequested');
+    assert.equal(readback.messages[0].status, 'withdrawn');
+    assert.deepEqual(jobs, []);
+  } else {
+    assert.equal(readback.access, 'allowed');
+    assert.deepEqual(jobs.map(job => job.id), [requestId]);
+  }
+});
+
 test('a directed share can require owner approval before running the first accepted recipient message', async t => {
   const f = await fixture(t);
   const owner = await f.login('approval-sharing-owner@example.test');
