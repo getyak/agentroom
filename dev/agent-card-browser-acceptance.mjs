@@ -209,6 +209,36 @@ try {
   await expect(receivedRow(emailShare.card.id)).toHaveAttribute('data-status', 'accepted');
   const ownerGroup = inbox.getByTestId('received-agent-owner').and(target.locator(`[data-owner-code="${owner.code}"]`));
   await expect(ownerGroup).toContainText(owner.name);
+  await expect(ownerGroup.getByText('旅行规划助手', { exact: true })).toHaveCount(1);
+  const grouped = ownerGroup.getByTestId('received-agent-card');
+  await expect(grouped.getByTestId('received-agent-row')).toHaveCount(2);
+  await expect(receivedRow(emailShare.card.id)).toContainText('邮箱分享');
+  await expect(receivedRow(friendShare.card.id)).toContainText('好友分享');
+  await receivedRow(emailShare.card.id).getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('欢迎继续聊天。');
+  await target.goto(contactsURL);
+  await receivedRow(friendShare.card.id).getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('已接上好友对话。');
+  timeOffset += 60_000;
+  const secondDevice = randomBytes(32).toString('base64url');
+  const { challengeId: secondChallenge } = await friendAction('auth-start', { email: ownerEmail }, secondDevice);
+  const secondLogin = await friendAction('auth-verify', { challengeId: secondChallenge, code: codes.get(ownerEmail) }, secondDevice);
+  assert.equal(secondLogin.profile.code, owner.code);
+  const { card: separateAgent } = await friendAction('card-create', {
+    clientId: randomUUID(), localAgentId: 'agent_codex', name: '旅行规划助手', audience: 'email', recipient,
+  }, secondLogin.sessionToken);
+  await target.goto(contactsURL);
+  await expect(ownerGroup.getByText('旅行规划助手', { exact: true })).toHaveCount(2);
+  const separateGroup = grouped.filter({ has: target.locator(`[data-invitation-id="${separateAgent.id}"]`) });
+  await expect(separateGroup.getByTestId('received-agent-row')).toHaveCount(1);
+  const normalViewport = target.viewportSize();
+  await target.setViewportSize({ width: 390, height: 844 });
+  if (evidence) await ownerGroup.screenshot({ path: join(evidence, 'received-agent-grants-390.png') });
+  if (normalViewport) await target.setViewportSize(normalViewport);
+  await expect(separateGroup.getByTestId('received-agent-accept')).toBeVisible();
+  await friendAction('card-revoke', { cardId: separateAgent.id }, secondLogin.sessionToken);
+  await expect(receivedRow(separateAgent.id)).toHaveCount(0);
+  console.log('PASS one received Agent card shows two independent grants and keeps the identically named second source separate');
   const ownerSettings = ownerGroup.getByTestId('received-agent-owner-preferences');
   await ownerSettings.click();
   const preferences = ownerGroup.getByTestId('friend-contact-preferences');
@@ -435,6 +465,10 @@ try {
   const { cards } = await workspaceRequest('/friends', { action: 'card-list' });
   const ownShare = cards.find(card => card.name === gatedName);
   assert.equal(ownShare?.requiresApproval, true);
+  const { card: secondShare } = await workspaceRequest('/friends', {
+    action: 'card-create', clientId: randomUUID(), localAgentId: ownShare.localAgentId, name: gatedName,
+    audience: 'email', recipient: gatedEmail,
+  });
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-directed-approval-receipt.png') });
   await creator.getByTestId('personal-modal-close').click();
   await creator.getByTestId('im-nav-approvals').click();
@@ -445,6 +479,11 @@ try {
   await signIn(verifiedRecipient, gatedEmail);
   const row = verifiedRecipient.getByTestId('received-agent-row')
     .and(verifiedRecipient.locator(`[data-invitation-id="${ownShare.id}"]`));
+  const secondRow = verifiedRecipient.getByTestId('received-agent-row')
+    .and(verifiedRecipient.locator(`[data-invitation-id="${secondShare.id}"]`));
+  await expect(verifiedRecipient.getByTestId('received-agent-card')).toHaveCount(1);
+  await secondRow.getByTestId('received-agent-decline').click();
+  await expect(secondRow).toHaveAttribute('data-status', 'declined');
   await expect(row.getByTestId('received-agent-approval-policy')).toBeVisible();
   await row.getByTestId('received-agent-accept').click();
   await expect(row).toHaveAttribute('data-status', 'accepted');

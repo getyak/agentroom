@@ -46,12 +46,7 @@ struct RoomContactAgentsView: View {
                 let invitations = store.receivedAgentInvitations.filter { $0.owner.code == route.code }
                 if !invitations.isEmpty {
                     Section("Shared Agents") {
-                        let pending = invitations.filter { $0.status == .pending }
-                        let resolved = invitations.filter { $0.status != .pending }
-                        ForEach(pending + resolved) { invitation in
-                            RoomReceivedAgentRow(store: store, route: route, invitation: invitation, openChat: openChat)
-                                .listRowBackground(Color.clear)
-                        }
+                        sharedAgentCards(invitations)
                     }
                 }
             } else {
@@ -73,6 +68,27 @@ struct RoomContactAgentsView: View {
         .onChange(of: profile?.relationship) { _, _ in editor = nil }
         .onChange(of: store.accountSessionID) { _, _ in editor = nil }
         .accessibilityIdentifier("room-agent-owner-detail")
+    }
+
+    private func sharedAgentCards(_ invitations: [RoomReceivedAgentInvitation]) -> some View {
+        let ordered = invitations.filter { $0.status == .pending } + invitations.filter { $0.status != .pending }
+        let grants = Dictionary(grouping: ordered, by: \.sharedAgentKey)
+        var seen = Set<String>()
+        let keys = ordered.map(\.sharedAgentKey).filter { seen.insert($0).inserted }
+        return ForEach(keys, id: \.self) { key in
+            if let shares = grants[key],
+               let latest = shares.max(by: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }) {
+                VStack(alignment: .leading, spacing: 8) {
+                    RoomIdentityRow(name: latest.agent.name, detail: latest.agent.description, kind: .agent)
+                        .accessibilityIdentifier("room-received-agent-card-\(key)")
+                    ForEach(shares) { invitation in
+                        if invitation.id != shares.first?.id { Divider() }
+                        RoomReceivedAgentRow(store: store, route: route, invitation: invitation, openChat: openChat)
+                    }
+                }
+                .listRowBackground(Color.clear)
+            }
+        }
     }
 
     private func privateDetails(_ preference: RoomContactPreference?) -> some View {
@@ -289,7 +305,18 @@ private struct RoomReceivedAgentRow: View {
 
     private func invitationCard(status: RoomReceivedAgentInvitation.Status, shareExpired: Bool) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            RoomIdentityRow(name: invitation.agent.name, detail: invitation.agent.description, kind: .agent)
+            if let audience = invitation.audience {
+                let shareTitle: LocalizedStringKey = audience == .friend ? "Friend share" : "Email share"
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(shareTitle)
+                    if let createdAt = invitation.createdAt {
+                        Text(createdAt, format: .dateTime.month().day().hour().minute())
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+            }
             Text(shareExpired ? "Sharing link expired" : statusTitle(status))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(status == .accepted ? RoomTheme.accent : Color.secondary)

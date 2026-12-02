@@ -331,19 +331,23 @@ control = createServer(async (request, response) => {
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
     if (command === 'publish-received') {
       if (!receivedCards) {
-        const share = async (name, recipient) => (await friend({ action: 'card-create', clientId: randomUUID(),
-          localAgentId: randomUUID(), name, description: 'Shared by the fixture owner.', audience: 'email', recipient },
-        { bearer: cardOwner.sessionToken })).card;
+        const share = async (name, recipient, localAgentId = randomUUID(), requireApproval = false) => {
+          const request = { action: 'card-create', clientId: randomUUID(), localAgentId, name,
+            description: 'Shared by the fixture owner.', audience: 'email', recipient, requireApproval };
+          return (inference && localAgentId === agentId
+            ? await workspaceAction(cardWorkspace, '/friends', request)
+            : await friend(request, { bearer: cardOwner.sessionToken })).card;
+        };
+        const researchId = inference ? agentId : randomUUID();
         receivedCards = {
-          accepted: inference ? (await workspaceAction(cardWorkspace, '/friends', { action: 'card-create', clientId: randomUUID(),
-            localAgentId: agentId, name: 'Research Agent', description: 'Shared by the fixture owner.', audience: 'email',
-            recipient: emails.phone, requireApproval: true })).card : await share('Research Agent', emails.phone),
+          accepted: await share('Research Agent', emails.phone, researchId, Boolean(inference)),
+          repeated: await share('Research Agent', emails.phone, researchId),
           declined: await share('Planner Agent', emails.phone),
           revocable: await share('Audit Agent', emails.phone),
           alternate: await share('Alternate Agent', emails.alternate),
         };
       }
-      return responseJSON(response, { ownerCode: cardOwner.profile.code, accepted: receivedCards.accepted.id,
+      return responseJSON(response, { ownerCode: cardOwner.profile.code, accepted: receivedCards.accepted.id, repeated: receivedCards.repeated.id,
         declined: receivedCards.declined.id, revocable: receivedCards.revocable.id, alternate: receivedCards.alternate.id });
     }
     if (command === 'check-received' && receivedCards) {
