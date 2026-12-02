@@ -215,6 +215,9 @@
 .web-user-message { align-self: flex-end; max-width: 86%; padding: 8px 12px; border-radius: 13px 13px 3px 13px; background: var(--web-tint); }
 .web-user-message p { margin: 0; white-space: pre-wrap; }
 .web-user-message time { display: block; text-align: end; color: var(--web-muted); font-size: 11px; margin-top: 4px; }
+.web-owned-chat-timeline { display: flex; flex-direction: column; gap: 9px; }
+.web-owned-chat-timeline .web-message { min-width: 0; overflow-wrap: anywhere; }
+.web-owned-chat-timeline .web-agent-reply { align-self: flex-start; padding: 8px 12px; border: 1px solid var(--web-line); border-radius: 13px 13px 13px 3px; }
 .web-agent-reply { align-self: flex-start; max-width: 100%; }
 .web-reply-meta { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
 .web-reply-meta .web-icon-button { width: 29px; height: 29px; }
