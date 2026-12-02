@@ -185,8 +185,14 @@ final class RoomStore {
     @ObservationIgnored private var friendLoads: [String: UUID] = [:]
     private var friendsMessageHistory: [String: RoomFriendsMessageHistory] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
-    @ObservationIgnored private var groupRevision = 0
-    @ObservationIgnored private var groupLoads: [String: UUID] = [:]
+    @ObservationIgnored private var groupAccess = RoomFriendsGroupAccess()
+    @ObservationIgnored private var groupOutsideDirectory: String?
+    @ObservationIgnored private var groupLoads: [String: GroupLoad] = [:]
+
+    private struct GroupLoad: Equatable {
+        let id = UUID()
+        let notification: UUID?
+    }
     @ObservationIgnored private var sharedCards: [String: CachedSharedCard] = [:]
     @ObservationIgnored private var sharedCardRevision: Int?
     @ObservationIgnored private var sharedCardVerification: UUID?
@@ -485,7 +491,7 @@ final class RoomStore {
     @discardableResult
     private func refreshFriendsState(_ current: AccountCredentials) async -> FriendState? {
         let service = FriendsTransport(http: http, origin: current.origin)
-        let priorGroupRevision = groupRevision
+        let priorGroupRevision = groupAccess.revision
         let sessionID = accountSessionID
         do {
             let state = try await service.state(current.token)
@@ -513,10 +519,24 @@ final class RoomStore {
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             supportsGroupReadPositions = state.supportsGroupReadPositions
             applyContactPreferences(state)
-            if priorGroupRevision == groupRevision {
-                groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+            let listed = state.rooms ?? []
+            let retained = groupOutsideDirectory.flatMap { groupSummaries[$0] }
+            if let summaries = groupAccess.applyDirectory(listed, retaining: retained, startedAt: priorGroupRevision) {
+                let listedIDs = Set(listed.map(\.id))
+                let tracked = Set(groupSummaries.keys).union(groupDetails.keys).union(groupLoads.keys)
+                if let retained, summaries[retained.id]?.membership != "joined" || listedIDs.contains(retained.id) {
+                    groupOutsideDirectory = nil
+                }
+                groupSummaries = summaries
                 let joined = Set(groupSummaries.values.filter { $0.membership == "joined" }.map(\.id))
-                for id in Set(groupDetails.keys).union(groupLoads.keys).subtracting(joined) { discardGroup(id) }
+                for id in tracked.subtracting(joined) {
+                    // Saturated directory responses may omit the exact group a push is verifying.
+                    if listed.count == RoomFriendsGroupAccess.directoryLimit, !listedIDs.contains(id),
+                       let notice = groupLoads[id]?.notification, openingNotice == notice, groupDetails[id] == nil {
+                        continue
+                    }
+                    discardGroup(id)
+                }
             }
             if !observeSharedCardRevision(state.revision),
                let verifiedAt = sharedCardsFallbackCheckedAt, Date().timeIntervalSince(verifiedAt) >= 60 {
@@ -1042,7 +1062,7 @@ final class RoomStore {
                 fields: ["title": title, "clientId": requestId], lists: ["people": members])
             guard self.account?.token == current.token, result.room.owner == current.profile.code,
                   result.room.membership == "joined" else { return nil }
-            self.groupRevision += 1
+            self.groupAccess.verifyJoined(result.room.id)
             self.groupSummaries[result.room.id] = result.room
             self.finishReceipt(key)
             self.rebuild()
@@ -1130,15 +1150,18 @@ final class RoomStore {
         guard session?.code == account?.profile.code, account != nil,
               let history = friendsMessageHistory[chat.id], history.generation == friendsTimelineGeneration,
               let cursor = history.cursor else { return nil }
+        let groupScope: UUID?
         switch chat.kind {
         case .friend:
             guard friends.contains(where: { $0.id == chat.id }) else { return nil }
+            groupScope = nil
         case .group:
-            guard groupSummaries[chat.id]?.membership == "joined", groupDetails[chat.id]?.room.membership == "joined" else { return nil }
+            guard let scope = groupAccess.scope(for: chat.id), groupDetails[chat.id]?.room.membership == "joined" else { return nil }
+            groupScope = scope
         case .agent: return nil
         }
         return RoomFriendsHistoryContext(chatID: chat.id, sessionID: accountSessionID,
-                                         generation: friendsTimelineGeneration, cursor: cursor)
+                                         generation: friendsTimelineGeneration, cursor: cursor, groupScope: groupScope)
     }
 
     func loadOlderFriendsMessages(in chat: RoomChat, context: RoomFriendsHistoryContext) async throws {
@@ -1170,13 +1193,15 @@ final class RoomStore {
             // Keep any independently acknowledged sends and keep the read marker bound to the latest response.
             messages[chat.id, default: []].insert(contentsOf: page, at: 0)
         } catch {
-            guard !Task.isCancelled, account?.token == current.token, friendsHistoryContext(in: chat) == context else { throw CancellationError() }
+            guard !Task.isCancelled, accountSessionID == context.sessionID, account?.token == current.token,
+                  chat.kind == .group ? groupAccess.permits(chat.id, scope: context.groupScope)
+                                      : friendsHistoryContext(in: chat) == context else { throw CancellationError() }
             let status = (error as? RoomServerError)?.status
             if status == 401 {
                 clearAccount()
                 errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
             } else if status == 403 || status == 409 {
-                if chat.kind == .group { discardGroup(chat.id) }
+                if chat.kind == .group { invalidateGroup(chat.id) }
                 else { discardFriendTimeline(chat.id) }
                 rebuild()
                 _ = await refreshFriendsState(current)
@@ -1199,17 +1224,30 @@ final class RoomStore {
         guard confirmedFriendsRead[chat.id] != messageId,
               chat.kind != .friend || friendPreviews[chat.id]?.readMessageId != messageId else { return }
         let request = UUID()
+        let groupScope = groupAccess.scope(for: chat.id)
         pendingFriendsRead[chat.id] = request
         defer {
             if pendingFriendsRead[chat.id] == request { pendingFriendsRead.removeValue(forKey: chat.id) }
         }
         let service = FriendsTransport(http: http, origin: current.origin)
         let scope = chat.kind == .group ? "groupId" : "code"
-        guard let result = try? await service.action(PrivateReadPosition.self, "read-position", token: current.token,
-            fields: ["actorCode": current.profile.code, scope: chat.id, "messageId": messageId]),
-            let confirmedMessageID = result.messageId,
-            !Task.isCancelled, sessionID == accountSessionID, account?.token == current.token,
-            pendingFriendsRead[chat.id] == request, canObserveFriendsRead(chat) else { return }
+        let result: PrivateReadPosition
+        do {
+            result = try await service.action(PrivateReadPosition.self, "read-position", token: current.token,
+                fields: ["actorCode": current.profile.code, scope: chat.id, "messageId": messageId])
+        } catch {
+            if chat.kind == .group, (error as? RoomServerError)?.status == 403, !Task.isCancelled,
+               sessionID == accountSessionID, account?.token == current.token, pendingFriendsRead[chat.id] == request,
+               groupAccess.permits(chat.id, scope: groupScope) {
+                invalidateGroup(chat.id)
+                rebuild()
+                _ = await refreshFriendsState(current)
+            }
+            return
+        }
+        guard let confirmedMessageID = result.messageId, !Task.isCancelled,
+              sessionID == accountSessionID, account?.token == current.token, pendingFriendsRead[chat.id] == request,
+              chat.kind != .group || groupAccess.permits(chat.id, scope: groupScope), canObserveFriendsRead(chat) else { return }
         if contactState?.friendInbox != nil {
             // The receipt confirms only the cursor. A newer incoming message may already be unread.
             confirmedFriendsRead[chat.id] = messageId
@@ -1224,7 +1262,7 @@ final class RoomStore {
         switch chat.kind {
         case .friend: friends.contains { $0.id == chat.id }
         case .group:
-            supportsGroupReadPositions && groupSummaries[chat.id]?.membership == "joined"
+            supportsGroupReadPositions && groupAccess.scope(for: chat.id) != nil
                 && groupDetails[chat.id]?.room.membership == "joined"
         case .agent: false
         }
@@ -1234,9 +1272,9 @@ final class RoomStore {
     private func loadGroupMessages(
         _ id: String, account current: AccountCredentials, notification: UUID? = nil
     ) async -> Bool {
-        let fromNotification = notification != nil
-        guard fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
-        let request = UUID()
+        let scope = groupAccess.scope(for: id)
+        guard notification != nil || scope != nil else { return false }
+        let request = GroupLoad(notification: notification)
         let sessionID = accountSessionID
         let generation = friendsTimelineGeneration
         groupLoads[id] = request
@@ -1247,35 +1285,41 @@ final class RoomStore {
             let service = FriendsTransport(http: http, origin: current.origin)
             let detail = try await service.action(FriendGroupDetail.self, "group-view", token: current.token,
                 fields: ["groupId": id, "actorCode": current.profile.code])
-            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
-                  groupLoads[id] == request, fromNotification || friendsTimelineGeneration == generation,
-                  fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
+            guard isCurrentGroupLoad(id, request: request, sessionID: sessionID, token: current.token, scope: scope) else { return false }
             guard detail.room.id == id, detail.room.membership == "joined" else {
-                discardGroup(id)
+                invalidateGroup(id)
                 rebuild()
                 return false
             }
-            if fromNotification && groupSummaries[id]?.membership != "joined" {
-                groupRevision += 1
+            guard notification != nil || friendsTimelineGeneration == generation else { return false }
+            if notification != nil && groupAccess.scope(for: id) == nil {
+                if let previous = groupOutsideDirectory, previous != id { invalidateGroup(previous) }
+                groupOutsideDirectory = id
+                groupAccess.verifyJoined(id)
                 groupSummaries[id] = detail.room
             }
             groupDetails[id] = detail
             retainFriendsLatest(detail.messages.map { groupMessage($0, agents: detail.agents, account: current) },
-                                chatID: id, cursor: detail.historyCursor, generation: generation)
+                                chatID: id, cursor: detail.historyCursor, generation: friendsTimelineGeneration)
             rebuild()
             return true
         } catch {
             let status = (error as? RoomServerError)?.status
-            if !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
-               groupLoads[id] == request, fromNotification || friendsTimelineGeneration == generation {
+            if isCurrentGroupLoad(id, request: request, sessionID: sessionID, token: current.token, scope: scope) {
                 if [401, 403].contains(status ?? 0) {
-                    discardGroup(id)
+                    invalidateGroup(id)
                     rebuild()
                 }
                 if let notification, openingNotice == notification { errorMessage = error.localizedDescription }
             }
             return false
         }
+    }
+
+    private func isCurrentGroupLoad(_ id: String, request: GroupLoad, sessionID: UUID, token: String, scope: UUID?) -> Bool {
+        guard !Task.isCancelled, accountSessionID == sessionID, account?.token == token, groupLoads[id] == request else { return false }
+        if let notification = request.notification { return openingNotice == notification }
+        return groupAccess.permits(id, scope: scope)
     }
 
     func friendImageScope(in chat: RoomChat) -> RoomFriendImageScope? {
@@ -1375,9 +1419,10 @@ final class RoomStore {
         let key = (replyTo == nil ? "message/" : "message-reply/") + chat.id
         return await perform(default: false, receiptKey: key) {
             if chat.kind == .group {
-                guard self.groupSummaries[chat.id]?.membership == "joined" else {
+                guard let scope = self.groupAccess.scope(for: chat.id) else {
                     throw RoomServerError(status: 403, message: String(localized: "This group is no longer available."))
                 }
+                let sessionID = self.accountSessionID
                 if let targetGroupAgentId, !self.canTargetGroupAgent(targetGroupAgentId, in: chat.id) {
                     throw RoomServerError(status: 403, message: String(localized: "This Agent is no longer available in the group."))
                 }
@@ -1393,7 +1438,8 @@ final class RoomStore {
                 }
                 let service = FriendsTransport(http: self.http, origin: current.origin)
                 let result = try await service.action(SentGroupMessage.self, "group-send", token: current.token, fields: fields)
-                guard self.account?.token == current.token, self.groupSummaries[chat.id]?.membership == "joined" else { return false }
+                guard !Task.isCancelled, self.accountSessionID == sessionID, self.account?.token == current.token,
+                      self.groupAccess.permits(chat.id, scope: scope) else { return false }
                 self.groupLoads.removeValue(forKey: chat.id)
                 let message = self.groupMessage(result.message, agents: self.groupDetails[chat.id]?.agents ?? [], account: current)
                 if self.messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
@@ -1620,7 +1666,11 @@ final class RoomStore {
                     fields: ["groupId": groupId, "decision": choice])
                 guard self.account?.token == current.token, result.room.id == groupId,
                       result.room.membership == (choice == "join" ? "joined" : "declined") else { return false }
-                self.groupRevision += 1
+                if result.room.membership == "joined" {
+                    self.groupAccess.verifyJoined(groupId)
+                } else {
+                    self.invalidateGroup(groupId)
+                }
                 self.groupSummaries[groupId] = result.room
                 self.rebuild()
             } else if let request = self.friendRequests[approval.id] {
@@ -2008,8 +2058,9 @@ final class RoomStore {
         friendsMessageHistory = [:]
         groupSummaries = [:]
         groupDetails = [:]
+        groupAccess = RoomFriendsGroupAccess()
+        groupOutsideDirectory = nil
         groupLoads = [:]
-        groupRevision = 0
         sourceCredentials = []
         sourceStates = [:]
         registeredPushToken = nil
@@ -2060,6 +2111,13 @@ final class RoomStore {
         messages.removeValue(forKey: id)
         confirmedFriendsRead.removeValue(forKey: id)
         pendingFriendsRead.removeValue(forKey: id)
+    }
+
+    private func invalidateGroup(_ id: String) {
+        groupAccess.revoke(id)
+        if groupOutsideDirectory == id { groupOutsideDirectory = nil }
+        groupSummaries.removeValue(forKey: id)
+        discardGroup(id)
     }
 
     private func discardFriendTimeline(_ id: String) {

@@ -53,5 +53,48 @@ struct RoomFriendsHistoryModelsTest {
         precondition(history.prepend([row("10")], before: "11", cursor: "10"))
         history.replaceLatest([row("12"), row("14"), row("15")], cursor: "12", generation: 7)
         precondition(history.messages.map(\.id) == ["12", "14", "15"] && history.cursor == "12")
+
+        verifyGroupAccessAfterDenial()
+    }
+
+    private static func verifyGroupAccessAfterDenial() {
+        func group(_ id: String, _ membership: String = "joined") -> FriendGroupSummary {
+            FriendGroupSummary(id: id, title: id, owner: "owner", membership: membership)
+        }
+
+        var access = RoomFriendsGroupAccess()
+        let room = group("open-group")
+        let other = group("another-group")
+        let snapshotStarted = access.revision
+        _ = access.applyDirectory([room, other], retaining: nil, startedAt: snapshotStarted)
+        let delayedSend = access.scope(for: room.id)
+        let otherScope = access.scope(for: other.id)
+        precondition(access.permits(room.id, scope: delayedSend))
+        let delayedSnapshot = access.revision
+
+        // The history request was denied while the earlier send and state responses were in flight.
+        access.revoke(room.id)
+        precondition(!access.permits(room.id, scope: delayedSend))
+        precondition(access.applyDirectory([room, other], retaining: nil, startedAt: delayedSnapshot) == nil)
+        precondition(access.scope(for: room.id) == nil && access.permits(other.id, scope: otherScope))
+
+        // A fresh joined response may reopen the group, leaving all old operations fenced.
+        _ = access.applyDirectory([room, other], retaining: nil, startedAt: access.revision)
+        let reopenedScope = access.scope(for: room.id)
+        precondition(access.permits(room.id, scope: reopenedScope))
+        precondition(!access.permits(room.id, scope: delayedSend))
+
+        let fullDirectory = (0..<128).map { group("listed-\($0)") }
+        let capped = access.applyDirectory(fullDirectory, retaining: room, startedAt: access.revision)
+        precondition(capped?.count == 129 && capped?[room.id]?.membership == "joined")
+        precondition(access.permits(room.id, scope: reopenedScope))
+        let current = access.applyDirectory(Array(fullDirectory.dropLast()), retaining: room, startedAt: access.revision)
+        precondition(current?[room.id] == nil && !access.permits(room.id, scope: reopenedScope))
+
+        access.verifyJoined(room.id)
+        let notificationScope = access.scope(for: room.id)
+        let explicitLeave = Array(fullDirectory.dropLast()) + [group(room.id, "left")]
+        _ = access.applyDirectory(explicitLeave, retaining: room, startedAt: access.revision)
+        precondition(!access.permits(room.id, scope: notificationScope))
     }
 }

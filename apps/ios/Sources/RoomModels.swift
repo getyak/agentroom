@@ -136,6 +136,43 @@ struct RoomFriendsHistoryContext: Equatable, Sendable {
     let sessionID: UUID
     let generation: Int
     let cursor: String
+    let groupScope: UUID?
+}
+
+struct RoomFriendsGroupAccess {
+    static let directoryLimit = 128
+    private(set) var revision = 0
+    private var scopes: [String: UUID] = [:]
+
+    func scope(for id: String) -> UUID? { scopes[id] }
+
+    func permits(_ id: String, scope: UUID?) -> Bool {
+        guard let scope else { return false }
+        return scopes[id] == scope
+    }
+
+    mutating func verifyJoined(_ id: String) {
+        revision += 1
+        if scopes[id] == nil { scopes[id] = UUID() }
+    }
+
+    mutating func revoke(_ id: String) {
+        revision += 1
+        scopes.removeValue(forKey: id)
+    }
+
+    mutating func applyDirectory(_ listed: [FriendGroupSummary], retaining verified: FriendGroupSummary?,
+                                 startedAt snapshotRevision: Int) -> [String: FriendGroupSummary]? {
+        guard snapshotRevision == revision else { return nil }
+        var rooms = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+        if listed.count == Self.directoryLimit, let verified, rooms[verified.id] == nil, scopes[verified.id] != nil {
+            rooms[verified.id] = verified
+        }
+        let joined = rooms.values.filter { $0.membership == "joined" }
+        if Set(scopes.keys) != Set(joined.map(\.id)) { revision += 1 }
+        scopes = Dictionary(uniqueKeysWithValues: joined.map { ($0.id, scopes[$0.id] ?? UUID()) })
+        return rooms
+    }
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
