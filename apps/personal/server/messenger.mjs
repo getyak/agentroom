@@ -333,8 +333,14 @@ export class Messenger {
       const input = validateInput({ ...body, mode: binding.type === 'local' ? 'codex' : 'connection',
         localAgentId: binding.localAgentId || contact.chatBackend?.localAgentId || 'codex', connectionId: binding.connectionId, action: undefined });
       const deviceRequest = thread.purpose === 'device_request';
-      const goal = !deviceRequest && this.store.get('agent_control', contact.id)?.goal;
-      const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot: { ...identity(contact), ...(goal?.text ? { goal: structuredClone(goal) } : {}) },
+      const contactSnapshot = identity(contact);
+      if (thread.kind === 'direct' && !thread.purpose && !thread.sharedAgent && !publication && actorId === SELF &&
+          binding.type === 'local' && !contact.systemRole) {
+        const soul = this.workspaces.soulForRun(contact.id);
+        // Owner chat receives the document as workspace context. Goal runs get only the persona.
+        if (soul) contactSnapshot.instructions = goalSchedule ? soul : '';
+      }
+      const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot,
         ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total }, preservePending: true } : {}),
