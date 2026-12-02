@@ -1,0 +1,274 @@
+import CoreImage.CIFilterBuiltins
+import UIKit
+import XCTest
+
+final class AgentRoomAcceptanceTests: XCTestCase {
+    private struct Contract: Decodable {
+        let run: String
+        let email: String
+        let peerCode: String
+        let invitation: String
+        let friendsOrigin: String
+        let sourceOrigin: String
+        let pairingCode: String
+        let agentThreadID: String
+        let matrix: MatrixContract?
+    }
+
+    private struct MatrixContract: Decodable {
+        let homeserver: String
+        let userId: String
+        let password: String
+        let roomId: String
+        let recoveryKey: String?
+    }
+
+    private struct Code: Decodable { let code: String? }
+    private struct Status: Decodable { let ok: Bool }
+    private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
+
+    @MainActor
+    func testFriendsAndSourceJourney() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer {
+            UIPasteboard.general.items = []
+            app.terminate()
+        }
+
+        let email = app.textFields["room-login-email"]
+        wait(email)
+        email.tap()
+        email.typeText(fixture.email)
+        tap(app.buttons["room-login-submit"])
+
+        let codeField = identified("room-login-code", in: app)
+        wait(codeField)
+        let verification: Code = try await read("code", at: endpoint)
+        let password = try XCTUnwrap(verification.code)
+        paste(password, into: codeField, in: app)
+        tap(app.buttons["room-login-submit"])
+        wait(tab("Chats", in: app))
+        let signedIn: Status = try await read("check-login", at: endpoint)
+        XCTAssertTrue(signedIn.ok)
+
+        tap(tab("Friends", in: app))
+        tap(identified("room-my-qr", in: app))
+        wait(identified("room-displayed-friend-code", in: app))
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(identified("room-add-friend", in: app))
+        let query = app.textFields["room-friend-query"]
+        wait(query)
+        wait(identified("room-pick-friend-code-photo", in: app))
+        let decoded = try qrInvite(fixture.invitation)
+        paste(decoded, into: query, in: app)
+        tap(app.buttons["room-friend-lookup"])
+        wait(identified("room-friend-preview", in: app))
+        tap(app.buttons["room-send-friend-request"])
+        wait(app.staticTexts["Request sent"])
+        let accepted: Status = try await read("accept-friend", at: endpoint)
+        XCTAssertTrue(accepted.ok)
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(identified("room-friend-" + fixture.peerCode, in: app))
+        wait(message("Hello from the desktop account.", in: app))
+        send("Hello from the iPhone account.", in: app)
+        wait(message("Hello from the iPhone account.", in: app))
+        let crossed: Status = try await read("read-friend", at: endpoint)
+        XCTAssertTrue(crossed.ok)
+        back(in: app)
+
+        tap(identified("room-compose", in: app))
+        tap(app.buttons["room-group-create"])
+        let title = app.textFields["room-group-title"]
+        wait(title)
+        title.tap()
+        title.typeText("iPhone acceptance group")
+        tap(app.buttons["room-group-member-" + fixture.peerCode])
+        let createGroup = app.buttons["room-group-create-submit"]
+        XCTAssertTrue(createGroup.isEnabled)
+        tap(createGroup)
+        wait(identified("room-chat-detail", in: app))
+        let group: Group = try await read("accept-group", at: endpoint)
+        XCTAssertTrue(group.ok)
+        XCTAssertTrue(group.id.hasPrefix("fg_"))
+        wait(message("Desktop joined the group.", in: app))
+        send("iPhone joined the conversation.", in: app)
+        wait(message("iPhone joined the conversation.", in: app))
+        let groupReceipt: Status = try await read("read-group", at: endpoint)
+        XCTAssertTrue(groupReceipt.ok)
+        tap(identified("room-group-agent-picker", in: app))
+        tap(identified("room-group-agent-" + group.agentId, in: app))
+        send("Please reply in this group.", in: app)
+        wait(message("Please reply in this group.", in: app))
+        let groupAgentReceipt: Status = try await read("finish-group-agent", at: endpoint)
+        XCTAssertTrue(groupAgentReceipt.ok)
+        wait(message("Confirmed on the Desktop Group Agent.", in: app))
+        back(in: app)
+
+        tap(tab("Agents", in: app))
+        tap(identified("room-account", in: app))
+        tap(identified("room-pair-workspace", in: app))
+        let source = app.textFields["room-source-address"]
+        wait(source)
+        source.tap()
+        source.typeText(fixture.sourceOrigin)
+        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
+        tap(app.buttons["room-source-submit"])
+        wait(identified("room-pair-workspace", in: app))
+        tap(app.buttons["Done"].firstMatch)
+
+        let agent = prefix("room-agent-", ending: "/agent_pi", in: app)
+        tap(agent)
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+        send("Continue the source conversation.", in: app)
+        wait(message("Confirmed on the source Agent.", in: app))
+        let sourceReceipt: Status = try await read("read-source", at: endpoint)
+        XCTAssertTrue(sourceReceipt.ok)
+        back(in: app)
+
+        tap(tab("Agents", in: app))
+        if !app.buttons["room-share-agent"].exists { tap(agent) }
+        tap(app.buttons["room-share-agent"])
+        tap(app.buttons["room-create-agent-share"])
+        wait(identified("room-agent-share-link", in: app))
+        let visitor: Status = try await read("visitor-request", at: endpoint)
+        XCTAssertTrue(visitor.ok)
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(tab("Inbox", in: app))
+        let approval = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@", "room-approval-", "/card_"))
+            .firstMatch
+        tap(approval)
+        wait(app.staticTexts["May I talk with this Agent?"])
+        tap(app.buttons["room-choice-once"])
+        let confirm = app.sheets.buttons["room-confirm-choice"].firstMatch
+        tap(confirm)
+        wait(identified("room-approval-resolved-state", in: app))
+        let decided: Status = try await read("check-approval", at: endpoint)
+        XCTAssertTrue(decided.ok)
+        if let matrix = fixture.matrix {
+            try await runMatrixJourney(matrix, at: endpoint, in: app)
+        }
+    }
+
+    @MainActor
+    private func runMatrixJourney(_ matrix: MatrixContract, at endpoint: URL, in app: XCUIApplication) async throws {
+        back(in: app)
+        tap(identified("room-account", in: app))
+        tap(identified("room-matrix-account", in: app))
+        let home = app.textFields["room-matrix-homeserver"]
+        tap(home)
+        home.typeText(matrix.homeserver)
+        let user = app.textFields["room-matrix-user"]
+        tap(user)
+        user.typeText(matrix.userId)
+        paste(matrix.password, into: app.secureTextFields["room-matrix-password"], in: app)
+        tap(app.buttons["room-matrix-login"])
+        wait(app.buttons["room-matrix-recover"])
+        if let recoveryKey = matrix.recoveryKey {
+            paste(recoveryKey, into: app.secureTextFields["room-matrix-recovery-key"], in: app)
+            tap(app.buttons["room-matrix-recover"])
+            wait(app.staticTexts["History is syncing"])
+        }
+        back(in: app)
+        tap(app.buttons["Done"].firstMatch)
+        tap(tab("Chats", in: app))
+        tap(identified("room-matrix-chats", in: app))
+        tap(identified("room-matrix-chat-" + matrix.roomId, in: app))
+        if matrix.recoveryKey != nil {
+            wait(app.staticTexts["Encrypted message from before iPhone login."])
+        }
+
+        let peerSent: Status = try await read("matrix-peer-send", at: endpoint)
+        XCTAssertTrue(peerSent.ok)
+        wait(app.staticTexts["Encrypted message from desktop."])
+        let composer = app.textFields["room-matrix-message-composer"]
+        tap(composer)
+        composer.typeText("Encrypted message from iPhone.")
+        tap(app.buttons["room-matrix-message-send"])
+        let verified: Status = try await read("matrix-peer-verify", at: endpoint)
+        XCTAssertTrue(verified.ok)
+    }
+
+    private func qrInvite(_ invitation: String) throws -> String {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(invitation.utf8)
+        filter.correctionLevel = "M"
+        let image = try XCTUnwrap(filter.outputImage)
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
+        let bounds = scaled.extent.insetBy(dx: -32, dy: -32)
+        let background = CIImage(color: .white).cropped(to: bounds)
+        let qr = try XCTUnwrap(CIContext().createCGImage(scaled.composited(over: background), from: bounds))
+        let data = try XCTUnwrap(UIImage(cgImage: qr).pngData())
+        let payload = try RoomQRDecoder.decode(data)
+        XCTAssertEqual(payload, invitation)
+        return payload
+    }
+
+    @MainActor private func read<Value: Decodable>(_ path: String, at endpoint: URL) async throws -> Value {
+        let (data, response) = try await URLSession.shared.data(from: endpoint.appending(path: path))
+        XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Fixture operation failed: " + path)
+        return try JSONDecoder().decode(Value.self, from: data)
+    }
+
+    @MainActor private func identified(_ id: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor private func prefix(_ prefix: String, ending suffix: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier ENDSWITH %@", prefix, suffix)).firstMatch
+    }
+
+    @MainActor private func message(_ text: String, in app: XCUIApplication) -> XCUIElement {
+        app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "room-message-", text))
+            .firstMatch
+    }
+
+    @MainActor private func tab(_ label: String, in app: XCUIApplication) -> XCUIElement {
+        app.tabBars.buttons[label].firstMatch
+    }
+
+    @MainActor private func wait(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: 25), "Expected UI element to exist", file: file, line: line)
+    }
+
+    @MainActor private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
+        wait(element, file: file, line: line)
+        element.tap()
+    }
+
+    @MainActor private func back(in app: XCUIApplication) { tap(app.navigationBars.buttons.firstMatch) }
+
+    @MainActor private func paste(_ value: String, into field: XCUIElement, in app: XCUIApplication) {
+        wait(field)
+        UIPasteboard.general.string = value
+        field.tap()
+        field.press(forDuration: 1)
+        let paste = app.menuItems["Paste"]
+        if paste.waitForExistence(timeout: 3) { paste.tap() }
+        else { tap(app.buttons["Paste"].firstMatch) }
+        UIPasteboard.general.items = []
+    }
+
+    @MainActor private func send(_ text: String, in app: XCUIApplication) {
+        let composer = identified("room-message-composer", in: app)
+        wait(composer)
+        composer.tap()
+        composer.typeText(text)
+        tap(app.buttons["room-message-send"])
+    }
+}

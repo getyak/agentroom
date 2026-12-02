@@ -1,0 +1,208 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createServer as reservePort } from 'node:net';
+import { basename, dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
+import { createPersonalServer } from '../apps/personal/server/index.mjs';
+import { digest } from '../apps/personal/server/store.mjs';
+
+const configuredArtifact = process.env.DEV_ARTIFACT_DIR;
+if (!configuredArtifact || !basename(configuredArtifact).startsWith('ai-test-agentroom-ios')) {
+  throw new Error('Use a managed AgentRoom iOS acceptance artifact');
+}
+const artifact = await realpath(configuredArtifact);
+if (dirname(artifact) !== '/Volumes/DataSSD/BuildArtifacts/managed') throw new Error('Use the verified external artifact volume');
+const run = randomUUID();
+const directory = join(artifact, 'fixture-' + run);
+await mkdir(directory, { mode: 0o700 });
+
+const token = () => randomBytes(32).toString('base64url');
+const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test' };
+const codes = new Map();
+let timeOffset = 0;
+let workspace, friends, control, matrix;
+function now() { return Date.now() + timeOffset; }
+const responseJSON = (response, result, status = 200) => {
+  response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+  response.end(JSON.stringify(result));
+};
+async function call(origin, path, input, { bearer, cookie, originHeader } = {}) {
+  const response = await fetch(origin + path, {
+    method: 'POST', redirect: 'error',
+    headers: { 'Content-Type': 'application/json', ...(bearer && { Authorization: 'Bearer ' + bearer }),
+      ...(originHeader && { Origin: origin }), ...(cookie && { Cookie: cookie }) },
+    body: JSON.stringify(input),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error('Fixture action ' + input.action + ' failed with HTTP ' + response.status);
+  return { ...result, cookie: response.headers.get('set-cookie')?.split(';')[0] };
+}
+async function freePort() {
+  const socket = reservePort();
+  await new Promise((resolve, reject) => {
+    socket.once('error', reject);
+    socket.listen(0, '127.0.0.1', resolve);
+  });
+  const port = socket.address().port;
+  await new Promise(resolve => socket.close(resolve));
+  return port;
+}
+
+friends = await openFriendsService({
+  dataDir: join(directory, 'friends'), clock: now,
+  sendCode: async (email, code) => { codes.set(email, code); },
+});
+const friend = (input, auth) => call(friends.origin, '/api/friends', input, auth);
+async function enroll(email, name) {
+  const auth = { bearer: token() };
+  const { challengeId } = await friend({ action: 'auth-start', email }, auth);
+  return friend({ action: 'auth-verify', challengeId, code: codes.get(email), name }, auth);
+}
+const phone = await enroll(emails.phone, 'Mobile Tester');
+const peer = await enroll(emails.peer, 'Desktop Tester');
+const peerAuth = { bearer: peer.sessionToken };
+const groupAgentId = randomUUID();
+let acceptedGroupId;
+const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
+timeOffset += 60_000;
+
+const sourcePort = await freePort();
+const pairingCode = token();
+const sourceOrigin = 'http://127.0.0.1:' + sourcePort;
+const execute = async () => ({ markdown: 'Confirmed on the source Agent.' });
+workspace = await createPersonalServer({
+  dataDir: join(directory, 'source'), port: 0, friendsOrigin: friends.origin, assistantManager: false,
+  discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true,
+    auth: { status: 'configured' }, execution: { supported: true } }] }),
+  executeLocalAgent: execute,
+  agentCardBinding: async () => ({ backend: 'pi', execution: { agentId: 'pi', provider: 'fixture', model: 'fixture' }, fingerprint: 'fixture' }),
+  agentCardExecutor: { execute, close: async () => {} },
+  mobileCompanion: {
+    port: sourcePort, publicOrigin: sourceOrigin, ownerCode: phone.profile.code, pairingCodeHash: digest(pairingCode),
+    sourceName: 'Fixture Mac', agentIds: ['agent_pi'], allowApprovals: true, allowSharing: true,
+  },
+});
+const address = await workspace.listen();
+const desktop = (path, input) => call('http://127.0.0.1:' + address.port, '/api' + path, input);
+const challenge = await desktop('/friends', { action: 'auth-start', email: emails.phone });
+await desktop('/friends', { action: 'auth-verify', challengeId: challenge.challengeId, code: codes.get(emails.phone) });
+await desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() });
+const thread = await desktop('/chats', { kind: 'direct', memberIds: ['agent_pi'], clientId: randomUUID() });
+timeOffset += 60_000;
+codes.delete(emails.phone);
+
+if (process.env.AGENTROOM_MATRIX_TEST_PYTHON) {
+  const { openMatrixFixture } = await import('./agentroom-ios-matrix-fixture.mjs');
+  matrix = await openMatrixFixture(directory, process.env.AGENTROOM_MATRIX_TEST_PYTHON, await freePort(), {
+    prepareBackup: process.env.AGENTROOM_MATRIX_TEST_BACKUP === '1',
+  });
+}
+
+const pathSecret = token();
+control = createServer(async (request, response) => {
+  const url = new URL(request.url, 'http://127.0.0.1');
+  if (request.method !== 'GET' || !url.pathname.startsWith('/' + pathSecret + '/')) return responseJSON(response, {}, 404);
+  const command = url.pathname.slice(pathSecret.length + 2);
+  try {
+    if (command === 'contract') {
+      return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
+        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id,
+        ...(matrix && { matrix: matrix.contract }) });
+    }
+    if (command === 'code') {
+      const code = codes.get(emails.phone);
+      return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'check-login') {
+      const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });
+      try {
+        const { count } = db.prepare('SELECT count(*) AS count FROM friend_login_sessions WHERE code = ?').get(phone.profile.code);
+        return responseJSON(response, { ok: count === 3 });
+      } finally { db.close(); }
+    }
+    if (command === 'accept-friend') {
+      const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
+      if (lookup.relationship?.state === 'pending') {
+        await friend({ action: 'respond', code: phone.profile.code, version: lookup.relationship.version, decision: 'accept' }, peerAuth);
+      }
+      await friend({ action: 'send', code: phone.profile.code, text: 'Hello from the desktop account.', clientId: randomUUID() }, peerAuth);
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'read-friend') {
+      const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
+      return responseJSON(response, { ok: messages.some(message => message.text === 'Hello from the iPhone account.') });
+    }
+    if (command === 'accept-group') {
+      const state = await fetch(friends.origin + '/api/friends', { headers: { Authorization: 'Bearer ' + peer.sessionToken } }).then(res => res.json());
+      const room = state.rooms.find(room => room.title === 'iPhone acceptance group' && room.owner === phone.profile.code);
+      if (!room) return responseJSON(response, {}, 404);
+      if (room.membership === 'invited') await friend({ action: 'group-answer', groupId: room.id, decision: 'join' }, peerAuth);
+      await friend({ action: 'group-agent-add', groupId: room.id, agentId: groupAgentId, name: 'Desktop Group Agent' }, peerAuth);
+      await friend({ action: 'group-send', groupId: room.id, text: 'Desktop joined the group.', clientId: randomUUID() }, peerAuth);
+      acceptedGroupId = room.id;
+      return responseJSON(response, { ok: true, id: room.id, agentId: groupAgentId });
+    }
+    if (command === 'read-group') {
+      if (!acceptedGroupId) return responseJSON(response, {}, 404);
+      const detail = await friend({ action: 'group-view', groupId: acceptedGroupId }, peerAuth);
+      const work = await friend({ action: 'group-work' }, peerAuth);
+      return responseJSON(response, { ok: detail.messages.some(message => message.text === 'iPhone joined the conversation.') &&
+        !work.jobs.some(job => job.groupId === acceptedGroupId) });
+    }
+    if (command === 'finish-group-agent') {
+      if (!acceptedGroupId) return responseJSON(response, {}, 404);
+      const { jobs } = await friend({ action: 'group-work' }, peerAuth);
+      const job = jobs.find(job => job.groupId === acceptedGroupId && job.agentId === groupAgentId);
+      if (!job) return responseJSON(response, {}, 404);
+      const claim = token();
+      const { context } = await friend({ action: 'group-claim', jobId: job.id, claim }, peerAuth);
+      if (context.request !== 'Please reply in this group.') return responseJSON(response, {}, 409);
+      const { state } = await friend({ action: 'group-finish', jobId: job.id, claim,
+        failed: false, text: 'Confirmed on the Desktop Group Agent.' }, peerAuth);
+      return responseJSON(response, { ok: state === 'finished' });
+    }
+    if (command === 'visitor-request') {
+      const { cards } = await desktop('/friends', { action: 'card-list' });
+      const card = cards.find(item => item.audience === 'public');
+      if (!card) return responseJSON(response, {}, 404);
+      const opened = await friend({ action: 'card-open', token: card.token, nickname: 'Fixture Visitor' }, { originHeader: true });
+      await friend({ action: 'card-send', token: card.token, conversationId: opened.conversation.id, clientId: randomUUID(),
+        text: 'May I talk with this Agent?' }, { cookie: opened.cookie, originHeader: true });
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'read-source') {
+      const live = workspace.store.get('thread', thread.id);
+      return responseJSON(response, { ok: live?.messages.some(message => message.role === 'user' &&
+        message.text === 'Continue the source conversation.') === true });
+    }
+    if (command === 'check-approval') {
+      const { requests } = await desktop('/friends', { action: 'card-inbox' });
+      return responseJSON(response, { ok: requests.some(request => request.status === 'allowed' && request.text === 'May I talk with this Agent?') });
+    }
+    if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
+    if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
+    return responseJSON(response, {}, 404);
+  } catch {
+    return responseJSON(response, { error: 'Fixture state did not satisfy the requested operation' }, 409);
+  }
+});
+await new Promise((resolve, reject) => { control.once('error', reject); control.listen(0, '127.0.0.1', resolve); });
+const fixtureURL = 'http://127.0.0.1:' + control.address().port + '/' + pathSecret;
+await writeFile(join(artifact, 'fixture-url'), fixtureURL, { mode: 0o600, flag: 'wx' });
+let closing = false;
+async function close() {
+  if (closing) return;
+  closing = true;
+  try {
+    await new Promise(resolve => control.close(resolve));
+    await workspace.close();
+  } finally {
+    try { await friends.close(); }
+    finally { await matrix?.close(); }
+  }
+}
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => { void close().then(() => process.exit(0), () => process.exit(1)); });
+}

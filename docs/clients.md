@@ -1,5 +1,35 @@
 # Clients: screens, behaviour and test ids
 
+## Native iPhone client
+
+Native acceptance uses SwiftUI accessibility identifiers and the actual target simulator. The Friends service is the account authority. The paired Mac workspaces use the [companion API](api.md#iphone-companion).
+
+| Flow | Stable identifiers |
+|---|---|
+| Apple and Google login | `room-login-apple`, `room-login-google`, `room-login-email-option` |
+| Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
+| Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-message-composer`, `room-message-send` |
+| Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-open-agent-chat` |
+| Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-start-scanner`, `room-pick-friend-code-photo` |
+| Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-choice-<id>`, `room-confirm-choice`, `room-approval-resolved-state` |
+| Friends groups | `room-group-create`, `room-group-title`, `room-group-member-<friendCode>`, `room-group-create-submit`, `room-approval-group-invite/<groupId>`, `room-choice-join`, `room-choice-decline`, `room-group-roster-button` |
+| Group Agent targeting | `room-group-agent-picker`, `room-group-agent-everyone`, `room-group-agent-<agentId>` |
+| Matrix account and recovery | `room-matrix-account`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
+| Encrypted Matrix rooms | `room-matrix-chats`, `room-matrix-room-list`, `room-matrix-chat-<id>`, `room-matrix-message-composer`, `room-matrix-message-send`, `room-matrix-load-earlier` |
+
+New chat can create a Friends group and invite accepted friends. The invite appears in Inbox. Joining opens the existing server conversation and shows messages within its membership history. The group roster identifies the owner and available Agents. The composer starts with Everyone selected. A user can select an authorized Agent for one send, and a confirmed send returns the composer to Everyone.
+
+## AgentRoom account on macOS and iOS
+
+The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace also uses the system authentication session. Both clients read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
+
+| Surface | `data-testid` / `testID` |
+| --- | --- |
+| Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
+| Expo iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
+| Expo iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
+| Expo iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
+
 ## Agent chat actions (GET-542)
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.

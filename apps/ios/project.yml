@@ -1,0 +1,50 @@
+name: AgentRoom
+options:
+  createIntermediateGroups: true
+  deploymentTarget:
+    iOS: "26.0"
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+packages:
+  MatrixRustSDK:
+    url: https://github.com/matrix-org/matrix-rust-components-swift
+    exactVersion: "26.11.23"
+targets:
+  AgentRoom:
+    type: application
+    platform: iOS
+    dependencies:
+      - package: MatrixRustSDK
+    sources:
+      - path: Sources
+      - path: Assets.xcassets
+      - path: Support/zh-Hans.lproj
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.getyak.agentroom.ios
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: Support/Info.plist
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        AGENTROOM_FRIENDS_URL: ""
+        AGENTROOM_PUSH_ENV: ""
+    scheme:
+      gatherCoverageData: false
+      testTargets:
+        - AgentRoomUITests
+  AgentRoomUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources:
+      - path: UITests
+        excludes: [Info.plist]
+      - path: Sources/RoomQRDecoder.swift
+    dependencies:
+      - target: AgentRoom
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.getyak.agentroom.ios.uitests
+        INFOPLIST_FILE: UITests/Info.plist
+        AGENTROOM_UI_FIXTURE_URL: ""

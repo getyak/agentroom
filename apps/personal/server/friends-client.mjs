@@ -4,6 +4,9 @@ import { friendsOrigin, readFriendAction } from './friends-service.mjs';
 import { isManagedDeviceId, isManagedMatrixUserId, managedMatrixPath, readManagedMatrixOrigin, readManagedMatrixResponse, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { validateBearerToken } from './vault.mjs';
 
+const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start', 'auth-provider-finish']);
+const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
+
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
 const loginRequired = () => new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
@@ -78,10 +81,10 @@ export class FriendsClient {
 
   credential(action) {
     if (!this.origin) throw notConnected();
-    if (this.session && !['auth-start', 'auth-verify'].includes(action)) return this.store.vault.authorization(this.session);
+    if (this.session && !signInActions.has(action)) return this.store.vault.authorization(this.session);
     const id = this.legacyID;
     let account = this.store.get('friends_identity', id);
-    if (!account && ['register', 'auth-start'].includes(action)) {
+    if (!account && signInStarts.has(action)) {
       account = { id, type: 'friend-session', url: this.origin, credentialVersion: 1 };
       account.credentialRef = this.store.vault.create(randomBytes(32).toString('base64url'), account);
       this.store.put('friends_identity', account);
@@ -107,6 +110,9 @@ export class FriendsClient {
 
   async call(input, signal) {
     const sessionRef = this.session?.credentialRef;
+    const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
+      (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
+    if (sessionRef && usesProvider) throw loginChanged();
     const checksSession = !input || ['lookup-email', 'set-email-discovery', 'auth-logout'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
@@ -133,7 +139,7 @@ export class FriendsClient {
       throw new APIError(response.status, error?.code || 'friends_unreachable', error?.message || unreachable().message);
     }
     if (input?.action === 'card-inbox' && this.session?.credentialRef !== sessionRef) return { requests: [] };
-    if (input?.action === 'auth-verify') {
+    if (input?.action === 'auth-verify' || input?.action === 'auth-provider-finish') {
       if (typeof sessionToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(sessionToken) || !result.auth?.signedIn || !result.profile?.code) throw unreachable();
       assertSameSession();
       this.setSession(sessionToken, result.profile.code, legacyLinked === true);

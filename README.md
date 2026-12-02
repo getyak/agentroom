@@ -67,7 +67,7 @@ The first launch opens a real local workspace. To test with separate app data, u
 | `apps/desktop` | Native lifecycle, trusted IPC, owned utility, service connectors and preview windows |
 | `apps/personal` | Shared Messenger UI and the local workspace engine |
 | `packages/brand` | Product/service assets with provenance |
-| `packages/core`, `server`, `apps/mobile` | Retained Matrix/client route; see [legacy setup](docs/legacy-matrix.md) |
+| `packages/core`, `server`, `apps/mobile` | [iOS Friends login](apps/mobile/README.md) and the [retained Matrix clients](docs/legacy-matrix.md) |
 | `dev`, `e2e` | Development tools, isolated acceptance and retained Matrix end-to-end tests |
 
 ## Read the design

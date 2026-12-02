@@ -109,3 +109,18 @@
     pointer-events: none;
   }
 }
+
+.friends-card.friends-sign-in { gap: 14px; padding: clamp(14px, 4vw, 22px); }
+.friends-sign-in-header { display: flex; align-items: center; gap: 13px; }
+.friends-sign-in-header > img { flex: none; border-radius: 10px; }
+.friends-panel .friends-sign-in-header h3 { font-size: 1.1rem; line-height: 1.35; }
+.friends-panel .friends-sign-in-header p { margin-top: 3px; font-size: .83rem; opacity: .78; }
+.friends-sign-in-methods { display: grid; gap: 8px; }
+.friends-provider-button { box-sizing: border-box; position: relative; overflow: hidden; width: 100%; min-height: 44px; border: 1px solid #747775; border-radius: 9px; color: #1f1f1f; background: #fff; padding: 6px 45px; font: 500 14px/1.4 system-ui, sans-serif; cursor: pointer; }
+.friends-provider-button img { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; object-fit: contain; }
+.friends-provider-button.apple { font-size: 19px; border-color: #858585; }
+.friends-provider-button.apple img { width: 44px; height: 44px; inset-inline-start: 1px; }
+.friends-provider-button:hover:not(:disabled) { background: #f3f5f3; }
+.friends-sign-in :is(button, input):focus-visible { outline: 2px solid var(--friends-accent); outline-offset: 2px; }
+.friends-panel .friends-sign-in .friends-sign-in-email-option { display: flex; justify-self: center; gap: 7px; align-items: center; min-height: 32px; text-underline-offset: 3px; }
+.friends-panel .friends-sign-in .friends-sign-in-submit { justify-self: stretch; min-height: 40px; }

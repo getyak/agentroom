@@ -32,7 +32,7 @@ export function WebWorkspace() {
         {!state && !error && <p role="status">正在连接 AgentRoom…</p>}
         {state && <>
           {state.sessionExpired && <p role="status">登录已过期，请重新登录以继续。</p>}
-          <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} ownerName="" onSignedIn={setState} />
+          <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} ownerName="" onSignedIn={setState} />
         </>}
       </section>
     </div>

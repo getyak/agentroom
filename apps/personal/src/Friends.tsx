@@ -6,6 +6,7 @@ import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButto
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
 import { ContactLabels, friendLabelTarget } from "./ContactLabels";
+import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction as act, friendError as errorText } from "./friend-api";
@@ -37,7 +38,7 @@ export type FriendsState = {
   macDownloadUrl?: string;
   revision?: number;
   rooms?: FriendRoomSummary[];
-  auth?: { required: boolean; available: boolean; signedIn: boolean };
+  auth?: { required: boolean; available: boolean; signedIn: boolean; providers?: FriendsProvider[] };
   emailDiscovery?: boolean;
   profileAgents?: ProfileAgent[];
   localProfileAgents?: ProfileAgent[];
@@ -266,7 +267,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       ...current, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
       socialProfile: undefined, socialContacts: undefined, messageReactions: undefined, emailDiscovery: undefined,
-      auth: { required: true, available: current.auth?.available ?? false, signedIn: false },
+      auth: { ...current.auth, required: true, available: current.auth?.available ?? false, signedIn: false },
       sessionExpired: true,
     } : current);
   }, [setState]);
@@ -620,7 +621,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     {visibleError && <p role="alert" className="friends-error" data-testid="friends-error">{visibleError}</p>}
   </div>;
 
-  const signIn = state?.auth?.required && <FriendsSignIn<FriendsState> available={state.auth.available} ownerName={ownerName}
+  const signIn = state?.auth?.required && <FriendsSignIn<FriendsState> available={state.auth.available} providers={state.auth.providers} origin={state.origin} ownerName={ownerName}
     focusOnMount={onProfileHome || focusAddFriend} onSignedIn={updateAccount} />;
   const agentControls = renderAgentList?.({ publishedAgents: offline ? undefined : state?.localProfileAgents,
     otherAgents: offline ? undefined : state?.otherProfileAgents, busy,

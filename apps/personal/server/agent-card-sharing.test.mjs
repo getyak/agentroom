@@ -360,6 +360,9 @@ test('approval and withdrawal bind to source device, support day grants and stop
     assert.equal((await f.raw('card-claim', claim, otherDevice.auth)).status, 403);
     await f.ok('card-claim', claim, owner.auth);
     if (days === 7) {
+      const staleMobile = { ...input, decision: 'deny', expectedStatus: 'pending' };
+      assert.equal((await f.raw('card-decide', staleMobile, owner.auth)).status, 409);
+      assert.equal((await f.ok('card-view', { token: card.token }, guest.auth)).access, 'allowed');
       await f.ok('card-decide', { ...input, decision: 'deny' }, owner.auth);
       assert.equal((await f.ok('card-view', { token: card.token }, guest.auth)).access, 'denied');
     } else {

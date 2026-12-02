@@ -8,6 +8,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { FriendsMobileSources } from './friends-mobile-sources.mjs';
+import { FriendsMobilePush, mobilePushFromEnv } from './friends-mobile-push.mjs';
+import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
+  providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
@@ -37,9 +41,15 @@ const actionFields = {
   'profile-view': ['code', 'actorCode'],
   'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
-  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting'], 'auth-logout': ['actorCode'],
+  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting', 'providerReceipt', 'providerVerifier'], 'auth-logout': ['actorCode'],
+  'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
+  'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
+  'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
+  'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
+  'mobile-push-register': ['token'], 'mobile-push-unregister': [],
+  'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
 };
@@ -537,6 +547,25 @@ class FriendDirectory {
     return pair;
   }
 
+  mobileInbox(code) {
+    const rows = this.db.prepare(`
+      WITH contacts(peer) AS (
+        SELECT CASE WHEN low=? THEN high ELSE low END FROM relationships
+          WHERE state='accepted' AND (low=? OR high=?)
+        UNION
+        SELECT following.followed FROM friend_follows following
+        JOIN friend_follows reverse ON reverse.follower=following.followed AND reverse.followed=following.follower
+          WHERE following.follower=?
+      )
+      SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at
+      FROM contacts JOIN messages message ON message.seq = (
+        SELECT max(seq) FROM messages WHERE low=min(?, contacts.peer) AND high=max(?, contacts.peer)
+      )
+      ORDER BY message.seq DESC
+    `).all(code, code, code, code, code, code);
+    return { entries: rows.map(row => ({ code: row.peer, ...this.message(row) })) };
+  }
+
   messages(code, peer, verified) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
@@ -625,7 +654,9 @@ function json(response, status, result, headers = {}) {
 }
 
 function staticFile(response, directory, pathname) {
-  const file = pathname === '/' || pathname === '/app' ? 'web.html' : pathname === '/friends' ? 'friends.html' : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
+  const file = pathname === '/' || pathname === '/app' ? 'web.html'
+    : ['/friends', '/privacy'].includes(pathname) ? pathname.slice(1) + '.html'
+    : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
   const mime = file && contentTypes[extname(file)];
   const path = file && join(directory, file);
   if (!mime || !existsSync(path) || !statSync(path).isFile()) return false;
@@ -637,7 +668,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, webAgents = [] }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, iosAppId, providers, providerFetch, webAgents = [] }) {
   // Desktop uses the request helpers from this module without running the standalone service.
   const { WebAgentService } = await import('./web-agents.mjs');
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
@@ -647,9 +678,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   if (proxyIpHeader !== null && !['x-real-ip', 'cf-connecting-ip'].includes(proxyIpHeader)) {
     throw new Error('Invalid trusted proxy IP header');
   }
+  if (iosAppId && !/^[A-Z0-9]{10}\.com\.getyak\.agentroom\.ios$/.test(iosAppId)) throw new Error('Invalid AgentRoom iOS app ID');
   const matrixConfig = readManagedMatrixConfig(managedMatrix);
+  let origin = publicOrigin && friendsOrigin(publicOrigin);
+  const providerConfigs = await configureFriendsProviders(providers, providerFetch);
+  if (providerConfigs.size && !origin?.startsWith('https:')) throw new Error('Friends identity providers require a public HTTPS origin');
   const directory = new FriendDirectory(dataDir, clock);
-  const accounts = new FriendsAccounts(directory, sendCode);
+  const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
+  const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
+  const mobileSources = new FriendsMobileSources(directory.db, clock);
+  const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
   let webAgentService;
@@ -659,11 +697,35 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   directory.agentCards = agentCards;
   const buckets = new Map();
   const shutdown = new AbortController();
-  let origin = publicOrigin && friendsOrigin(publicOrigin);
   const server = createServer({ requestTimeout: 15000, headersTimeout: 8000 }, async (request, response) => {
     try {
       const url = new URL(request.url, origin);
-      if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
+      if (url.origin !== origin) throw forbidden();
+      const realIp = proxyIpHeader && request.headers[proxyIpHeader];
+      const ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
+      if (providerLogin) {
+        const provider = url.pathname.slice(providerCallbackPath.length);
+        const callback = url.pathname.startsWith(providerCallbackPath) &&
+          (provider === 'apple' && request.method === 'POST' || provider === 'google' && request.method === 'GET');
+        if (callback) {
+          checkRate(buckets, `provider-callback:${ip}`, 120);
+          const params = await providerCallbackParams(request, url);
+          const result = await providerLogin.callback(provider, params, origin);
+          if (!response.destroyed) writeProviderReturn(response, result, secureHeaders);
+          return;
+        }
+        if (request.method === 'GET' && !url.search && url.pathname.startsWith(providerStartPath)) {
+          checkRate(buckets, `provider-redirect:${ip}`, 120);
+          const location = providerLogin.authorization(url.pathname.slice(providerStartPath.length), origin);
+          response.writeHead(302, { ...secureHeaders, Location: location });
+          response.end();
+          return;
+        }
+      }
+      if (request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
+      if (request.method === 'GET' && iosAppId && url.pathname === '/.well-known/apple-app-site-association' && !url.search) {
+        return json(response, 200, { applinks: { details: [{ appIDs: [iosAppId], components: [{ '/': '/friends', '#': 'invite=*' }, { '/': '/friends', '#': 'card=*' }] }] } });
+      }
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       if ([runnerDownload, runnerChecksum].includes(url.pathname) && !url.search && ['GET', 'HEAD'].includes(request.method)) {
         const { pairedRunnerArchive } = await import('./paired-runner-distribution.mjs');
@@ -691,10 +753,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
       let input;
-      let ip;
       if (request.method === 'POST') {
-        const realIp = proxyIpHeader && request.headers[proxyIpHeader];
-        ip = typeof realIp === 'string' && isIP(realIp) ? realIp : request.socket.remoteAddress;
         if (!matrixSession && (runner || webAgent || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
         if (matrixSession) {
@@ -753,6 +812,35 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input?.action === 'mobile-inbox') {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        checkRate(buckets, `mobile-inbox:${session.device}`, 90);
+        return json(response, 200, directory.mobileInbox(session.code));
+      }
+      if (input && ['mobile-push-register', 'mobile-push-unregister', 'mobile-push-event'].includes(input.action)) {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        checkRate(buckets, `mobile-push:${session.device}`, 120);
+        if (input.action === 'mobile-push-register') return json(response, 200, mobilePush.register(accountIdentity.token, input.token));
+        if (input.action === 'mobile-push-unregister') return json(response, 200, mobilePush.remove(accountIdentity.token));
+        return json(response, 200, mobilePush.sourceNotice(session.code, input));
+      }
+      if (input && ['mobile-proof', 'mobile-proof-check', 'mobile-source-publish', 'mobile-source-list', 'mobile-source-remove'].includes(input.action)) {
+        if (accountIdentity.browser || input.action !== 'mobile-proof-check' && !session) throw mustLogin();
+        checkRate(buckets, session ? `mobile:${session.device}` : `mobile-proof-check:${ip}`, session ? 240 : 1000);
+        let sourceOrigin;
+        if (['mobile-proof', 'mobile-proof-check', 'mobile-source-publish'].includes(input.action)) {
+          try {
+            if (typeof input.sourceOrigin !== 'string' || input.sourceOrigin.length > 300) throw invalid();
+            sourceOrigin = friendsOrigin(input.sourceOrigin);
+          } catch { throw invalid(); }
+        }
+        if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
+        if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
+        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
+        if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
+        return json(response, 200, mobileSources.list(session.code));
+      }
+
       if (input && !publicAgentCardActions.has(input.action)) {
         checkRate(buckets, session && !accountIdentity.browser ? `device:${session.device}` : `ip:${ip}`, 240);
       }
@@ -788,10 +876,21 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (!response.destroyed) return json(response, 200, started);
         return;
       }
-      if (input.action === 'auth-verify') {
+      if (input.action === 'auth-provider-start') {
+        if (session) throw conflict();
+        if (!providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        checkRate(buckets, `provider-start:${ip}`, 24);
+        return json(response, 200, providerLogin.start(input, identity, origin));
+      }
+      if (input.action === 'auth-verify' || input.action === 'auth-provider-finish') {
         if (!accounts.required || session) throw conflict();
-        checkRate(buckets, `email-verify:${ip}`, 40);
-        const verified = accounts.verify(input, identity);
+        const isProvider = input.action === 'auth-provider-finish';
+        if (isProvider && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        checkRate(buckets, `${isProvider ? 'provider' : 'email'}-verify:${ip}`, 40);
+        const linking = !isProvider && ('providerReceipt' in input || 'providerVerifier' in input);
+        if (linking && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        const verified = isProvider ? providerLogin.finish(input, identity) : accounts.verify(input, identity,
+          linking ? (emailKey, now) => providerLogin.confirmEmail(input, identity, emailKey, now) : undefined);
         return json(response, 200, {
           ...state(verified.profile, true),
           ...(!identity.browser && { sessionToken: verified.token, legacyLinked: verified.legacyLinked }),
@@ -909,7 +1008,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
-        case 'send': result = directory.send(code, input); break;
+        case 'send':
+          result = directory.send(code, input);
+          mobilePush.notify(peerCode(input.code), { kind: 'friend', noticeId: code, eventId: result.message.id });
+          break;
         case 'react': result = directory.react(code, input); break;
         case 'group-create': result = directory.groups.create(code, input); break;
         case 'group-answer': result = directory.groups.answer(code, input); break;
@@ -948,6 +1050,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     origin, port: server.address().port,
     async close() {
       shutdown.abort();
+      mobilePush.close();
       const closed = new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
       await Promise.all([closed, webAgentService.close()]);
       directory.db.close();
@@ -961,6 +1064,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
+    sendPush: mobilePushFromEnv(process.env),
+    iosAppId: process.env.AGENTROOM_IOS_APP_ID,
+    providers: friendsProvidersFromEnv(process.env),
     managedMatrix: managedMatrixFromEnv(process.env),
     webAgents: webAgentsFromEnv(process.env),
     origin: process.env.AGENTROOM_FRIENDS_URL,

@@ -1,0 +1,487 @@
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { join } from 'node:path';
+import { APIError, digest, now } from './store.mjs';
+
+const prefix = '/api/mobile/v1';
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+const identifierPattern = /^[A-Za-z0-9_-]{1,128}$/;
+const cardRequestPattern = /^card_([a-f0-9-]{36})$/;
+const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
+const accessKind = 'mobile_companion_device';
+const enrollmentKind = 'mobile_companion_enrollment';
+const sourceKey = 'mobile-companion-source';
+const defaultChoices = [
+  { key: 'once', label: '允许本次对话' },
+  { key: '1d', label: '允许 1 天' },
+  { key: '7d', label: '允许 7 天' },
+  { key: '30d', label: '允许 30 天' },
+  { key: 'deny', label: '不允许' },
+];
+
+const invalid = () => new APIError(400, 'mobile_invalid_input', '请检查填写的内容');
+const forbidden = () => new APIError(403, 'mobile_access_denied', '这个操作未获移动端授权');
+const missing = () => new APIError(404, 'mobile_not_found', '找不到这条记录');
+const expired = () => new APIError(409, 'mobile_enrollment_used', '配对码已经使用，请在来源 Mac 生成新配对码');
+const invalidDevice = () => new APIError(401, 'mobile_device_required', '请重新配对此设备');
+const invalidOwner = () => new APIError(401, 'mobile_owner_required', '请使用与来源 Mac 相同的 AgentRoom 账号');
+const upstreamUnavailable = () => new APIError(503, 'mobile_owner_unavailable', '暂时无法核对 AgentRoom 账号');
+const invalidConfig = () => new APIError(500, 'mobile_config_invalid', '移动配对配置无效，请核对文件权限、来源账号和 Agent 范围');
+
+function sourceOrigin(value) {
+  try {
+    const url = new URL(value);
+    const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+    if (value === url.origin && (url.protocol === 'https:' || (url.protocol === 'http:' && loopback))) return url.origin;
+  } catch { /* Invalid origin. */ }
+  throw invalidConfig();
+}
+
+function checkConfig(value, allowEphemeralPort = false) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)
+    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'agentIds', 'allowApprovals', 'allowSharing', 'accessEpoch'].includes(key))
+    || !Number.isInteger(value.port) || value.port < (allowEphemeralPort ? 0 : 1024) || value.port > 65_535
+    || !profilePattern.test(value.ownerCode || '')
+    || !/^[a-f0-9]{64}$/.test(value.pairingCodeHash || '')
+    || typeof value.sourceName !== 'string' || !value.sourceName.trim() || value.sourceName.length > 80
+    || !Array.isArray(value.agentIds) || value.agentIds.length < 1 || value.agentIds.length > 100
+    || value.agentIds.some(id => typeof id !== 'string' || !identifierPattern.test(id))
+    || ['allowApprovals', 'allowSharing'].some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
+    || Object.hasOwn(value, 'accessEpoch') && (!Number.isSafeInteger(value.accessEpoch) || value.accessEpoch < 1)) throw invalidConfig();
+  return { allowApprovals: false, allowSharing: false, accessEpoch: 1, ...value, publicOrigin: sourceOrigin(value.publicOrigin), sourceName: value.sourceName.trim(), agentIds: new Set(value.agentIds) };
+}
+
+export async function readMobileCompanionConfig(dataDir) {
+  let file;
+  try {
+    file = await open(join(dataDir, 'mobile-companion.json'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const info = await file.stat();
+    if (!info.isFile() || (info.mode & 0o077) !== 0 || info.uid !== process.getuid?.() || info.size > 16_384) throw invalidConfig();
+    const parsed = JSON.parse(await file.readFile('utf8'));
+    checkConfig(parsed);
+    return parsed;
+  } catch (error) {
+    if (!file && error?.code === 'ENOENT') return null;
+    throw invalidConfig();
+  } finally {
+    await file?.close();
+  }
+}
+
+export async function verifyCompanionOwner(friends, proof, expectedCode, publicOrigin) {
+  const source = friends.session;
+  const stillCurrent = () => friends.session?.credentialRef === source?.credentialRef && friends.session?.profileCode === expectedCode;
+  if (!friends.endpoint || !source?.credentialRef || !stillCurrent()) throw invalidOwner();
+  let sourceState, phoneState;
+  try {
+    [sourceState, phoneState] = await Promise.all([
+      friends.state(),
+      friends.fetch(friends.endpoint, {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + proof, 'Content-Type': 'application/json', Origin: friends.origin },
+        body: JSON.stringify({ action: 'mobile-proof-check', sourceOrigin: publicOrigin }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(8000),
+      }).then(async response => {
+        if (response.status === 401 || response.status === 403) return null;
+        if (!response.ok) throw upstreamUnavailable();
+        return response.json();
+      }),
+    ]);
+  } catch {
+    throw upstreamUnavailable();
+  }
+  if (!stillCurrent() || sourceState.auth?.signedIn !== true || sourceState.profile?.code !== expectedCode
+    || phoneState?.profile?.code !== expectedCode) throw invalidOwner();
+  return stillCurrent;
+}
+
+function json(response, status, value) {
+  response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store',
+    'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' });
+  response.end(JSON.stringify(value));
+}
+
+async function body(request, keys) {
+  if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw invalid();
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of request) {
+    size += chunk.length;
+    if (size > 130_000) throw new APIError(413, 'mobile_input_too_large', '请求内容过长');
+    chunks.push(chunk);
+  }
+  let value;
+  try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw invalid(); }
+  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw invalid();
+  return value;
+}
+
+function field(value, max, allowEmpty = false) {
+  if (typeof value !== 'string' || value.length > max || !allowEmpty && !value.trim()) throw invalid();
+  return value.trim();
+}
+
+function clientId(value, min = 8, max = 160) {
+  if (typeof value !== 'string' || value.length < min || value.length > max || !/^[A-Za-z0-9_-]+$/.test(value)) throw invalid();
+  return value;
+}
+
+function projectThread(thread, agentId) {
+  const { id, title, summary, updatedAt, status } = thread;
+  return { id, agentId, title, summary, updatedAt, status };
+}
+
+function originalOnly(decision) {
+  return decision.originalAppOnly === true || decision.authority === 'original_app_only'
+    || decision.providerSource === 'original' || decision.capabilities?.response === 'original_app';
+}
+
+function projectDecision(decision, thread) {
+  const { id, version, state } = decision;
+  const restricted = originalOnly(decision);
+  return { id, threadId: thread.id, title: decision.title || thread.title, summary: decision.summary || '',
+    ...(typeof decision.preview === 'string' && { preview: decision.preview }),
+    version, state, originalAppOnly: restricted,
+    choices: restricted ? [] : (decision.choices || []).map(({ key, label }) => ({ key, label })),
+    ...(decision.facts && { facts: { response: decision.facts.response, execution: decision.facts.execution, verification: decision.facts.verification } }) };
+}
+
+function projectCardRequest(request) {
+  return { id: 'card_' + request.requestId, threadId: '', title: '访客请求与 ' + request.agentName + ' 对话',
+    summary: request.nickname, preview: request.text, version: 1, state: request.status,
+    originalAppOnly: false, choices: request.status === 'pending' ? defaultChoices : [] };
+}
+
+export function createMobileCompanion({
+  config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
+  refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
+  guardRequest = () => {}, beginMutation = () => () => {}, publishCatalog, publishNotice,
+}) {
+  const config = checkConfig(input, true);
+  let closing = false;
+  let catalogTask, lastPublished, publishedAt = 0;
+  let noticeTask, noticeTimer, noticeDirty = false, refreshCardNotices = false;
+  const sentNotices = new Set();
+  const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch;
+  const source = () => {
+    const info = store.get('setting', sourceKey) || store.put('setting', { id: sourceKey, sourceId: randomUUID() });
+    return { sourceId: info.sourceId, sourceName: config.sourceName };
+  };
+  const availableAgent = id => {
+    const contact = config.agentIds.has(id) && store.get('contact', id);
+    return contact?.kind === 'agent' && contact.added !== false && !contact.systemRole && !contact.externalGuest && !contact.groupLegacy ? contact : null;
+  };
+  const requireAgent = id => {
+    const contact = availableAgent(id);
+    if (!contact) throw missing();
+    return contact;
+  };
+  const threadAgent = thread => {
+    if (thread?.kind !== 'direct' || thread.purpose || thread.memberIds?.length !== 2 || !thread.memberIds.includes('self')) return null;
+    const agentId = thread.memberIds.find(member => member !== 'self');
+    return availableAgent(agentId) ? agentId : null;
+  };
+  const requireThread = id => {
+    const thread = store.get('thread', id);
+    if (!threadAgent(thread)) throw missing();
+    return thread;
+  };
+  const threadDetail = thread => {
+    const messages = (thread.messages || []).filter(message => ['user', 'assistant'].includes(message.role) && typeof message.text === 'string');
+    return { thread: { ...projectThread(thread, threadAgent(thread)), messages: messages.slice(-100).map(({ id, role, text, createdAt }) => ({ id, role, text, createdAt })) } };
+  };
+
+  function authorize(stillCurrent) {
+    if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
+    guardRequest();
+    if (!stillCurrent()) throw invalidOwner();
+  }
+
+  async function pair(request, token) {
+    const input = await body(request, ['pairingCode', 'deviceName', 'clientId']);
+    const pairingCode = input.pairingCode;
+    const name = field(input.deviceName, 80);
+    const attempt = input.clientId === undefined ? null : clientId(input.clientId);
+    if (typeof pairingCode !== 'string' || !tokenPattern.test(pairingCode)
+      || !timingSafeEqual(Buffer.from(config.pairingCodeHash, 'hex'), Buffer.from(digest(pairingCode), 'hex'))) throw forbidden();
+    const current = await verifyOwner(token, config.ownerCode);
+    authorize(current);
+    return store.transaction(() => {
+      const key = config.pairingCodeHash;
+      const existing = store.get(enrollmentKind, key);
+      const deviceToken = attempt ? createHmac('sha256', pairingCode).update(JSON.stringify(['mobile-device-v1', attempt, name])).digest('base64url') : randomBytes(32).toString('base64url');
+      const id = digest(deviceToken);
+      if (existing) {
+        if (!attempt || existing.deviceHash !== id || !sessionScope(store.get(accessKind, id))) throw expired();
+      } else {
+        store.put(accessKind, { id, name, ownerCode: config.ownerCode, accessEpoch: config.accessEpoch, pairedAt: now() });
+        store.put(enrollmentKind, { id: key, deviceHash: id });
+      }
+      return { deviceToken, ...source() };
+    });
+  }
+
+  const catalog = () => [...config.agentIds].map(availableAgent).filter(Boolean).map(contact => {
+      const info = messenger.publicContact(contact);
+      return { id: info.id, name: info.name, description: info.description || '', status: info.availability || 'unknown',
+        canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId) };
+  });
+
+  function publish(agents) {
+    if (!publishCatalog || closing || catalogTask) return;
+    catalogTask = (async () => {
+      if (!agents) await refreshAgents();
+      if (closing) return;
+      guardRequest();
+      const input = { ...source(), sourceOrigin: config.publicOrigin,
+        agents: (agents || catalog()).map(({ id, name, description, status }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400), status: status.slice(0, 40) })) };
+      const fingerprint = digest(JSON.stringify(input));
+      if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
+      await publishCatalog(input, config.ownerCode);
+      lastPublished = fingerprint;
+      publishedAt = Date.now();
+      changed(true);
+    })().catch(() => {}).finally(() => { catalogTask = null; });
+  }
+
+  function changed(withCardRequests = false) {
+    if (!config.allowApprovals || !publishNotice || closing) return;
+    noticeDirty = true;
+    refreshCardNotices ||= withCardRequests;
+    if (noticeTimer || noticeTask) return;
+    noticeTimer = setTimeout(() => {
+      noticeTimer = null;
+      noticeDirty = false;
+      const readCards = refreshCardNotices;
+      refreshCardNotices = false;
+      noticeTask = notifyPending(readCards).catch(() => {}).finally(() => {
+        noticeTask = null;
+        if (noticeDirty) changed();
+      });
+    }, 250);
+    noticeTimer.unref();
+  }
+
+  async function notifyPending(readCards) {
+    guardRequest();
+    const notices = store.list('thread').filter(threadAgent).flatMap(thread => thread.decisions
+      .filter(decision => decision.state === 'pending' && !originalOnly(decision)).map(decision => decision.id));
+    if (readCards && config.allowSharing && sharing) {
+      const { requests } = await sharing.inbox().catch(() => ({ requests: [] }));
+      notices.push(...requests.filter(request => request.status === 'pending' && availableAgent(request.localAgentId))
+        .map(request => 'card_' + request.requestId));
+    }
+    const { sourceId } = source();
+    for (const noticeId of notices) {
+      if (closing) return;
+      guardRequest();
+      if (sentNotices.has(noticeId)) continue;
+      await publishNotice({ sourceId, noticeId, kind: 'approval' }, config.ownerCode);
+      sentNotices.add(noticeId);
+    }
+  }
+
+  async function snapshot(current) {
+    await refreshAgents();
+    authorize(current);
+    const agents = catalog();
+    publish(agents);
+    changed();
+    const threads = store.list('thread').flatMap(thread => {
+      const agent = threadAgent(thread);
+      return agent ? [projectThread(thread, agent)] : [];
+    }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
+    const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
+    const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId))
+      .map(record => projectDecision(record, allowedThreads.get(record.threadId))) : [];
+    if (config.allowApprovals && config.allowSharing && sharing) {
+      try {
+        const { requests } = await sharing.inbox();
+        approvals.push(...requests.filter(item => availableAgent(item.localAgentId)).map(projectCardRequest));
+      } catch (error) {
+        if (![401, 429, 503].includes(error?.status)) throw error;
+      }
+    }
+    authorize(current);
+    return { ...source(), agents, threads, approvals };
+  }
+
+  async function openAgent(request, id, current) {
+    const input = await body(request, ['clientId']);
+    await refreshAgents();
+    authorize(current);
+    requireAgent(id);
+    const command = { kind: 'direct', memberIds: [id], clientId: clientId(input.clientId) };
+    const result = store.idempotent('chats:create', command.clientId, command, () => messenger.createChat(command));
+    onThreadChanged(result.id, false);
+    return threadDetail(requireThread(result.id));
+  }
+
+  async function sendMessage(request, id, current) {
+    const input = await body(request, ['text', 'clientId']);
+    await refreshAgents();
+    authorize(current);
+    requireThread(id);
+    const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId) };
+    store.idempotent('threads:' + id + ':messages', command.clientId, command, () => appendMessage(requireThread(id), command));
+    onThreadChanged(id, true);
+    return threadDetail(requireThread(id));
+  }
+
+  async function cardApprovals(id, command, current) {
+    if (!config.allowSharing || !sharing) throw forbidden();
+    const requestId = id.match(cardRequestPattern)[1];
+    const { requests } = await sharing.inbox();
+    authorize(current);
+    const record = requests.find(item => item.requestId === requestId && availableAgent(item.localAgentId));
+    if (!record) throw missing();
+    if (command.version !== 1) throw new APIError(409, 'version_conflict', '确认卡已更新，请刷新后操作');
+    if (!defaultChoices.some(choice => choice.key === command.choice)) throw invalid();
+    await sharing.decide({ conversationId: record.id, requestId, decision: command.choice, expectedStatus: 'pending' });
+    requireWriteReceipt(current);
+    return { thread: null };
+  }
+
+  async function answerDecision(request, id, current) {
+    if (!config.allowApprovals) throw forbidden();
+    const input = await body(request, ['choice', 'version', 'clientId']);
+    authorize(current);
+    if (!Number.isInteger(input.version) || input.version < 1) throw invalid();
+    const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId) };
+    if (cardRequestPattern.test(id)) return cardApprovals(id, command, current);
+    const thread = store.list('thread').find(row => row.decisions?.some(decision => decision.id === id) && threadAgent(row));
+    if (!thread) throw missing();
+    if (originalOnly(thread.decisions.find(record => record.id === id))) throw forbidden();
+    decisions.respond(id, command, { type: 'owner' });
+    afterDecision();
+    return threadDetail(requireThread(thread.id));
+  }
+
+  function requireSharing(agentId) {
+    if (!config.allowSharing || !sharing) throw forbidden();
+    return requireAgent(agentId);
+  }
+
+  function requireWriteReceipt(current) {
+    try { authorize(current); } catch {
+      // The upstream write may have completed before the local access changed.
+      throw new APIError(503, 'mobile_receipt_unconfirmed', '授权状态已变化，请使用原请求核对结果');
+    }
+  }
+
+  async function createShare(request, id, current) {
+    const input = await body(request, ['clientId', 'recipient', 'name', 'description']);
+    await refreshAgents();
+    authorize(current);
+    const contact = requireSharing(id);
+    const recipient = input.recipient === undefined ? undefined : field(input.recipient, 40);
+    if (recipient && !profilePattern.test(recipient)) throw invalid();
+    const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
+    const result = await sharing.create({ action: 'card-create', localAgentId: id, clientId: clientId(input.clientId, 22, 80),
+      name, description: input.description === undefined ? '' : field(input.description, 400, true),
+      audience: recipient ? 'friend' : 'public', ...(recipient && { recipient }) });
+    requireWriteReceipt(current);
+    return { url: result.url, cardId: result.card.id };
+  }
+
+  async function listShares(id, current) {
+    requireSharing(id);
+    const { cards } = await sharing.list();
+    authorize(current);
+    requireSharing(id);
+    return cards.filter(card => card.localAgentId === id);
+  }
+
+  async function revokeShare(request, id, cardId, current) {
+    if (request.headers['content-type']) await body(request, []);
+    authorize(current);
+    requireSharing(id);
+    await sharing.revoke(cardId, id);
+    authorize(current);
+    return { ok: true };
+  }
+
+  async function dispatch(request, path, token, deviceId, current) {
+    const method = request.method;
+    if (path === '/pair' && method === 'POST') return pair(request, token);
+    if (path === '/state' && method === 'GET') return snapshot(current);
+    if (path === '/device' && method === 'DELETE') {
+      store.delete(accessKind, deviceId);
+      return { ok: true };
+    }
+    const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
+    if (!match) throw missing();
+    const [, type, id, suffix] = match;
+    if (type === 'threads' && !suffix && method === 'GET') return threadDetail(requireThread(id));
+    if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, current);
+    if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, current);
+    if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, current);
+    if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, current);
+    if (type === 'agents' && suffix === 'shares' && method === 'GET') {
+      const cards = await listShares(id, current);
+      return { shares: cards.map(({ id, url, recipient }) => ({ id, url, ...(recipient && { recipient }) })) };
+    }
+    const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);
+    if (revoke && method === 'POST') return revokeShare(request, id, revoke[1], current);
+    throw missing();
+  }
+
+  const server = createServer(async (request, response) => {
+    const finish = request.method === 'GET' ? null : beginMutation();
+    try {
+      if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) throw forbidden();
+      if (typeof request.url !== 'string' || !request.url.startsWith(prefix + '/')) throw missing();
+      const path = request.url.slice(prefix.length);
+      const token = request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : null;
+      if (!token || !tokenPattern.test(token)) throw invalidOwner();
+      let current, deviceId;
+      if (!(path === '/pair' && request.method === 'POST')) {
+        const credential = request.headers['x-agentroom-device'];
+        if (typeof credential !== 'string' || !tokenPattern.test(credential)) throw invalidDevice();
+        deviceId = digest(credential);
+        if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
+        const verified = await verifyOwner(token, config.ownerCode);
+        current = () => {
+          if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
+          return verified();
+        };
+        authorize(current);
+      }
+      const result = await dispatch(request, path, token, deviceId, current);
+      if (!response.destroyed) json(response, 200, result);
+    } catch (error) {
+      // Internal failures may carry upstream URLs or private request details.
+      if (!response.destroyed) {
+        const problem = error instanceof APIError ? error : new APIError(500, 'mobile_source_unavailable', '来源 Mac 暂时无法处理请求');
+        json(response, problem.status, { error: { code: problem.code, message: problem.message } });
+      }
+    } finally {
+      finish?.();
+    }
+  });
+  server.requestTimeout = 15_000;
+  server.headersTimeout = 5000;
+  server.maxHeadersCount = 40;
+
+  return {
+    address: () => server.address(),
+    publish, changed,
+    listen: () => new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(config.port, '127.0.0.1', () => {
+        server.off('error', reject);
+        resolve(server.address());
+        publish();
+      });
+    }),
+    async close() {
+      closing = true;
+      clearTimeout(noticeTimer);
+      if (server.listening) await new Promise(resolve => server.close(resolve));
+      await Promise.all([catalogTask, noticeTask]);
+    },
+  };
+}

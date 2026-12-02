@@ -69,7 +69,7 @@ function Tabs() {
   );
 }
 
-export function Workspace({ session }: { session: Session }) {
+export function Workspace({ session, openFriends }: { session: Session; openFriends?: () => void }) {
   const c = useColors();
   const scheme = useColorScheme();
   const [rt, setRt] = useState<Runtime | null>(null);
@@ -99,6 +99,7 @@ export function Workspace({ session }: { session: Session }) {
     return {
       rt,
       session,
+      openFriends,
       openRoom: (roomId) => openRoom(roomId),
       goTab: (tab) => {
         if (nav.isReady()) nav.navigate(tab);
@@ -109,7 +110,7 @@ export function Workspace({ session }: { session: Session }) {
       },
       ask: (roomId, messageId) => setAskFor({ roomId, messageId }),
     };
-  }, [rt, session]);
+  }, [rt, session, openFriends]);
 
   const theme = useMemo(() => {
     const base = scheme === "dark" ? DarkTheme : DefaultTheme;

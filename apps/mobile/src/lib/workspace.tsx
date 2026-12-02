@@ -7,6 +7,7 @@ export type TabName = "Inbox" | "Approvals" | "Tasks" | "Connect" | "Settings";
 export type WorkspaceContext = {
   rt: Runtime;
   session: Session;
+  openFriends?: () => void;
   openRoom(roomId: string): void;
   goTab(tab: TabName): void;
   /** Put text into a room's composer (from a draft's "Use") and open the room. */

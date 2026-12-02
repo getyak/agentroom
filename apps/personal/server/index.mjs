@@ -36,6 +36,7 @@ import { FriendsAgentHost } from './friends-agent-host.mjs';
 import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
 import { MatrixOwnAgentRuns } from './matrix-own-agent.mjs';
+import { createMobileCompanion, readMobileCompanionConfig, verifyCompanionOwner } from './mobile-companion.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
 import { createPlayExecutor, sweepGuestHomes } from './play-executor.mjs';
@@ -157,7 +158,7 @@ export async function createPersonalServer(options = {}) {
   build.serverFiles['cc-switch.mjs'] = digest(await readFile(new URL('./cc-switch.mjs', import.meta.url), 'utf8'));
   build.serverFiles['a2a-presence.mjs'] = digest(await readFile(new URL('./a2a-presence.mjs', import.meta.url), 'utf8'));
   build.serverFiles['contact-labels.mjs'] = digest(await readFile(new URL('./contact-labels.mjs', import.meta.url), 'utf8'));
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'friends-mobile-sources.mjs', 'friends-mobile-push.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -165,6 +166,11 @@ export async function createPersonalServer(options = {}) {
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
   const port = options.port ?? Number(process.env.PERSONAL_PORT || 18740);
+  let mobileConfig, mobileStatus = 'disabled';
+  try {
+    mobileConfig = options.mobileCompanion === undefined ? await readMobileCompanionConfig(dataDir) : options.mobileCompanion;
+    if (mobileConfig) mobileStatus = 'starting';
+  } catch { mobileStatus = 'invalid_configuration'; }
   const store = new PersonalStore(dataDir);
   const friendCardSetting = 'friend-profile-agent-source';
   const friendCardId = (source, contactId) => digest(JSON.stringify([source, contactId]));
@@ -200,10 +206,12 @@ export async function createPersonalServer(options = {}) {
   guide = new WorkspaceGuide(store, messenger);
   const remoteNodes = new RemoteNodes(store, publicConnection);
   const clients = new Set();
+  let mobileCompanion;
   let scheduleRoomie = () => {};
   const notify = (event = {}) => {
     queueMicrotask(() => playrooms?.kick());
     scheduleRoomie();
+    if (!event.progressOnly) mobileCompanion?.changed(event.agentCardPending === true);
     options.onChange?.(event);
     for (const response of clients) response.write(`event: invalidation\ndata: ${JSON.stringify(event)}\n\n`);
   };
@@ -216,6 +224,7 @@ export async function createPersonalServer(options = {}) {
     onSessionChanged: () => {
       agentCardHost.kick();
       friendsAgentHost.accountChanged();
+      if (friends.session) mobileCompanion?.publish();
       notify({ agentCardInbox: true, friendsAccountChanged: true });
     },
   });
@@ -392,6 +401,50 @@ export async function createPersonalServer(options = {}) {
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
+  const appendChatMessage = (thread, body) => {
+    const threadId = thread.id;
+    const binary = Array.isArray(body.attachments) && body.attachments.some(item => item && Object.hasOwn(item, 'mediaId'));
+    if (binary && (thread.purpose || playrooms.current(threadId)?.state === 'published')) {
+      throw new APIError(409, 'attachment_chat_scope', '这段会话仅接受文本资料');
+    }
+    const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId));
+    if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
+    return result;
+  };
+  try {
+    mobileCompanion = mobileConfig && createMobileCompanion({
+      config: mobileConfig, store, messenger, decisions,
+      verifyOwner: (proof, ownerCode) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin),
+      appendMessage: appendChatMessage,
+      refreshAgents: async () => { const detected = await localAgents(); if (!switchPrepared && !shuttingDown) messenger.sync(detected); },
+      onThreadChanged: (threadId, send) => { notify({ threadId }); if (send) worker.kick(); },
+      afterDecision: () => { void providerApprovals.tick(); },
+      guardRequest: () => {
+        if (switchPrepared || shuttingDown) throw new APIError(409, 'workspace_switching', '工作区正在切换，没有接受新的操作');
+      },
+      beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
+      publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
+      publishNotice: (notice, ownerCode) => {
+        if (friends.session?.profileCode !== ownerCode) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
+        return friends.act({ action: 'mobile-push-event', ...notice });
+      },
+      sharing: {
+        create: input => agentCardHost.create(input),
+        list: () => friends.act({ action: 'card-list' }),
+        inbox: () => friends.act({ action: 'card-inbox' }),
+        async revoke(cardId, localAgentId) {
+          await friends.act({ action: 'card-revoke', cardId, localAgentId });
+          agentCardHost.kick();
+          notify({ agentCardInbox: true });
+        },
+        async decide(input) {
+          await friends.act({ action: 'card-decide', ...input });
+          agentCardHost.kick();
+          notify({ agentCardInbox: true });
+        },
+      },
+    });
+  } catch { mobileStatus = 'invalid_configuration'; }
   const server = http.createServer(async (request, response) => {
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.url !== '/api/friends/watch';
     if (mutating) activeMutations++;
@@ -526,7 +579,7 @@ export async function createPersonalServer(options = {}) {
       const artifactResult = await artifactAPI.route(method, path, () => readJSON(request));
       if (artifactResult !== undefined) return json(response, 200, artifactResult);
       if (method === 'GET' && path === '/api/workspace/status') {
-        return json(response, 200, { blockingRuns: workspaceBlockers() });
+        return json(response, 200, { mobileCompanion: mobileStatus, blockingRuns: workspaceBlockers() });
       }
       if (method === 'POST' && path === '/api/workspace/onboarding') {
         const body = await readJSON(request);
@@ -910,15 +963,7 @@ export async function createPersonalServer(options = {}) {
         if (store.require('thread', threadId).kind) messenger.sync(detected);
         const result = store.idempotent(`threads:${threadId}:messages`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
-          if (thread.kind) {
-            const binary = Array.isArray(body.attachments) && body.attachments.some(item => item && Object.hasOwn(item, 'mediaId'));
-            if (binary && (thread.purpose || playrooms.current(threadId)?.state === 'published')) {
-              throw new APIError(409, 'attachment_chat_scope', '这段会话仅接受文本资料');
-            }
-            const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId));
-            if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
-            return result;
-          }
+          if (thread.kind) return appendChatMessage(thread, body);
           const input = acceptedLocalInput(body, detected);
           store.appendRun(thread, input); return store.put('thread', thread);
         });
@@ -1094,7 +1139,7 @@ export async function createPersonalServer(options = {}) {
   agentCardHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
-    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, agentWorkspaces: messenger.workspaces,
+    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, mobileCompanion, agentWorkspaces: messenger.workspaces,
     managedMatrixAccount: () => ({ accountKey: friends.managedMatrixAccount() }),
     openManagedMatrix: deviceId => friends.openManagedMatrix(deviceId),
     createAgentFromTemplate: input => messenger.createAgentFromTemplate(input),
@@ -1130,10 +1175,19 @@ export async function createPersonalServer(options = {}) {
         throw error;
       }
     },
-    listen: () => new Promise((resolveListen, reject) => {
-      server.once('error', reject);
-      server.listen(port, host, () => { server.removeListener('error', reject); resolveListen(server.address()); });
-    }),
+    async listen() {
+      const address = await new Promise((resolveListen, reject) => {
+        server.once('error', reject);
+        server.listen(port, host, () => { server.removeListener('error', reject); resolveListen(server.address()); });
+      });
+      if (mobileCompanion) {
+        try {
+          await mobileCompanion.listen();
+          mobileStatus = 'listening';
+        } catch { mobileStatus = 'listener_unavailable'; }
+      }
+      return address;
+    },
     address: () => server.address(),
     async close() {
       if (shuttingDown) return;
@@ -1146,6 +1200,7 @@ export async function createPersonalServer(options = {}) {
       for (const client of clients) client.end();
       const stopped = server.listening ? new Promise((resolveClose) => server.close(resolveClose)) : Promise.resolve();
       server.closeIdleConnections();
+      await mobileCompanion?.close();
       await roomieTask;
       await playNetwork.stop(); await playrooms.close(); await playExecutor.close(); await friendsAgentHost.close(); await agentCardHost.close();
       await sharing.close(); await remoteNodes.close(); await a2aPresence.close();

@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { openFriendsService } from './friends-service.mjs';
+
+const sourceOrigin = 'https://workspace.example';
+const sourceId = 'sample-source';
+const randomToken = () => randomBytes(32).toString('base64url');
+
+async function fixture(t, push = null) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'agentroom-friends-mobile-'));
+  const codes = new Map();
+  const notices = [];
+  let clock = Date.now();
+  const service = await openFriendsService({
+    dataDir, clock: () => clock, sendCode: (email, code) => { codes.set(email, code); },
+    sendPush: async (token, payload) => {
+      notices.push({ token, payload });
+      return push ? push(notices.length) : 200;
+    },
+  });
+  t.after(async () => { await service.close(); await rm(dataDir, { recursive: true, force: true }); });
+
+  async function call(action, token, values = {}) {
+    const response = await fetch(service.origin + '/api/friends', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: service.origin,
+        ...(token && { Authorization: 'Bearer ' + token }) },
+      body: JSON.stringify({ action, ...values }),
+    });
+    return { status: response.status, ...(await response.json()) };
+  }
+
+  async function login(name) {
+    const proof = randomToken();
+    const email = name + '@example.test';
+    const { challengeId } = await call('auth-start', proof, { email });
+    const result = await call('auth-verify', proof, { challengeId, code: codes.get(email), name });
+    assert.equal(result.status, 200);
+    return { token: result.sessionToken, code: result.profile.code };
+  }
+
+  return { call, login, notices, addTime: ms => { clock += ms; } };
+}
+
+test('mobile proof is usable only to verify the named source and ends at logout or expiry', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const user = await login('owner');
+  assert.equal((await call('mobile-proof', null, { sourceOrigin })).status, 401);
+  const { proof } = await call('mobile-proof', user.token, { sourceOrigin });
+  assert.match(proof, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal((await call('mobile-proof-check', proof, { sourceOrigin })).profile.code, user.code);
+  assert.equal((await call('mobile-proof-check', proof, { sourceOrigin: 'https://another.example' })).status, 401);
+  assert.equal((await call('mobile-source-list', proof)).status, 401);
+  addTime(60_001);
+  assert.equal((await call('mobile-proof-check', proof, { sourceOrigin })).status, 401);
+  const next = await call('mobile-proof', user.token, { sourceOrigin });
+  await call('auth-logout', user.token);
+  assert.equal((await call('mobile-proof-check', next.proof, { sourceOrigin })).status, 401);
+});
+
+test('the private mobile directory is scoped to the same account and pins source origin', async t => {
+  const { call, login } = await fixture(t);
+  const owner = await login('owner'), other = await login('other');
+  const snapshot = { sourceId, sourceOrigin, sourceName: 'My Mac', agents: [
+    { id: 'roo', name: 'Roo', description: 'Private directory entry', status: 'available' },
+  ] };
+  assert.equal((await call('mobile-source-publish', owner.token, snapshot)).status, 200);
+  assert.deepEqual((await call('mobile-source-list', owner.token)).sources[0].agents, snapshot.agents);
+  assert.deepEqual((await call('mobile-source-list', other.token)).sources, []);
+  assert.equal((await call('mobile-source-publish', owner.token, { ...snapshot, sourceOrigin: 'https://different.example' })).status, 409);
+  assert.equal((await call('mobile-source-publish', owner.token, {
+    ...snapshot, agents: [{ ...snapshot.agents[0], credential: 'not-a-directory-field' }],
+  })).status, 400);
+  assert.equal((await call('mobile-source-remove', other.token, { sourceId })).status, 200);
+  assert.equal((await call('mobile-source-list', owner.token)).sources.length, 1);
+  assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
+  assert.deepEqual((await call('mobile-source-list', owner.token)).sources, []);
+});
+
+test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {
+  const { call, login, notices } = await fixture(t);
+  const owner = await login('owner'), friend = await login('friend');
+  const phone = 'af'.repeat(32);
+  assert.equal((await call('mobile-push-register', friend.token, { token: phone })).status, 200);
+  await call('request', owner.token, { code: friend.code, version: 0 });
+  assert.equal((await call('respond', friend.token, { code: owner.code, version: 1, decision: 'accept' })).status, 200);
+  const message = { code: friend.code, text: 'personal content outside push', clientId: randomUUID() };
+  assert.equal((await call('send', owner.token, message)).status, 200);
+  assert.equal((await call('send', owner.token, message)).status, 200);
+  assert.equal((await call('mobile-inbox', friend.token)).entries[0].text, message.text);
+  assert.equal((await call('mobile-inbox', owner.token)).entries[0].code, friend.code);
+  assert.equal((await call('mobile-inbox', null)).status, 401);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].token, phone);
+  assert.equal(notices[0].payload.kind, 'friend');
+  assert.equal(notices[0].payload.noticeId, owner.code);
+  assert.ok(!JSON.stringify(notices).includes(message.text));
+
+  const event = { sourceId, noticeId: 'approval-1', kind: 'approval' };
+  assert.equal((await call('mobile-push-event', friend.token, event)).status, 400);
+  await call('mobile-source-publish', friend.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+  await call('mobile-push-event', friend.token, event);
+  await call('mobile-push-event', friend.token, event);
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1].payload.sourceId, sourceId);
+  assert.equal(notices[1].payload.kind, 'approval');
+  await call('auth-logout', friend.token);
+  await call('send', owner.token, { ...message, clientId: randomUUID() });
+  assert.equal(notices.length, 2);
+});
+
+test('transient APNs errors retry an existing delivery without duplicating a successful event', async t => {
+  let resolveRetried;
+  const retried = new Promise(resolve => { resolveRetried = resolve; });
+  const { call, login, notices, addTime } = await fixture(t, attempt => {
+    if (attempt === 1) return 503;
+    resolveRetried();
+    return 200;
+  });
+  const owner = await login('owner');
+  await call('mobile-push-register', owner.token, { token: 'aa'.repeat(32) });
+  await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+  const event = { sourceId, noticeId: 'durable-retry', kind: 'approval' };
+  assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
+  assert.equal(notices.length, 1);
+  addTime(1001);
+  await call('mobile-push-event', owner.token, event);
+  await retried;
+  await call('mobile-push-event', owner.token, event);
+  assert.equal(notices.length, 2);
+  assert.deepEqual(notices[0], notices[1]);
+});
