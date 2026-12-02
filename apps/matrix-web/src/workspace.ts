@@ -357,10 +357,15 @@ export class MatrixWorkspace {
         latest.attachment.revision === anchor.attachment.revision && sameGeneration(anchor.generation, latest.generation));
     };
     const guard = () => { if (!current()) throw expiredPermit(); };
-    const verify = async (signal: AbortSignal, check: () => Promise<void>) => {
-      try { await check(); }
-      catch (error) { if (!signal.aborted && current()) this.authorizationError(error); throw error; }
-      guard();
+    const verify = async <T>(signal: AbortSignal, check: () => Promise<T>) => {
+      try {
+        const result = await check();
+        guard();
+        return result;
+      } catch (error) {
+        if (!signal.aborted && current()) this.authorizationError(error);
+        throw error;
+      }
     };
     const prepare = async (previewSignal: AbortSignal) => {
       const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(25_000)]);
@@ -375,14 +380,12 @@ export class MatrixWorkspace {
       await verify(signal, () => verifyMatrixIdentity(session, signal));
       const deadline = permitDeadline(undefined, attachmentFinalProofMs);
       const finalSignal = AbortSignal.any([signal, AbortSignal.timeout(attachmentFinalProofMs)]);
-      await verify(finalSignal, async () => {
-        const permit = await this.matchingPermit(wave, session, finalSignal);
-        // A delayed session response cannot reopen an attachment already withdrawn on Matrix.
-        await matrixEncryptedEventProof(session, anchor, finalSignal, guard);
-        if (!deadline()) throw expiredPermit();
-        guard();
-        this.installPermit(permit, wave, signal);
-      });
+      const permit = await verify(finalSignal, () => this.matchingPermit(wave, session, finalSignal));
+      // A delayed session response cannot reopen an attachment already withdrawn on Matrix.
+      await matrixEncryptedEventProof(session, anchor, finalSignal, guard);
+      if (!deadline()) throw expiredPermit();
+      guard();
+      this.installPermit(permit, wave, signal);
       return remaining;
     };
     const attachment = anchor.attachment;

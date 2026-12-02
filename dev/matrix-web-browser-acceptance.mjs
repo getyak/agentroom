@@ -655,6 +655,7 @@ try {
   const waitingFileId = await fixture.sendTextFile(waitingName, waitingText);
   const waitingOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${waitingFileId}"]`))
     .getByTestId('matrix-web-file-open');
+  await expect(waitingOpen).toHaveAccessibleName(`查看加密文本文件 ${waitingName}`, { timeout: 18_000 });
   const heldFileAdmission = Promise.withResolvers();
   const waitingEvent = url => decodeURIComponent(url.pathname).endsWith('/event/' + waitingFileId);
   let waitingProofs = 0, waitingAdmissionHeld = false;
@@ -706,7 +707,7 @@ try {
   }
   await expect(waitingOpen).toHaveCount(0);
   await expect(filePreview).not.toBeVisible();
-  console.log('PASS a file redacted during a delayed approval response never publishes plaintext');
+  console.log('PASS a file redacted during delayed Friends admission never publishes plaintext');
 
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });
