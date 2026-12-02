@@ -201,55 +201,37 @@ private struct RoomMatrixChatView: View {
     @State private var draft = ""
     @State private var sending = false
     @Environment(\.scenePhase) private var scenePhase
+    @AccessibilityFocusState private var quoteFocus: String?
+    @State private var pendingQuoteFocus: RoomMatrixReplyJump?
 
     private var messages: [RoomMatrixMessage] {
         matrix.owner == owner ? (matrix.messages[room.id] ?? []) : []
     }
 
     var body: some View {
-        ScrollView {
-            LazyVStack(spacing: 10) {
-                if !messages.isEmpty && !matrix.historyStartReached {
-                    Button("Load earlier messages") {
-                        Task { await matrix.loadEarlier(roomId: room.id, owner: owner) }
-                    }
-                    .font(.footnote)
-                    .disabled(matrix.isLoadingEarlier)
-                    .accessibilityIdentifier("room-matrix-load-earlier")
-                }
-                ForEach(messages, id: \.id) { message in
-                    VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
-                        if !message.isMine {
-                            Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
-                        }
-                        bubbleContent(message)
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
-                                        in: .rect(cornerRadius: 18))
-                        if let time = message.time {
-                            Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
-                        }
-                        if message.state == .failed {
-                            Text("Message failed to send").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
-                    .accessibilityIdentifier("room-matrix-message-\(message.id)")
-                }
-            }
-            .padding()
+        ScrollViewReader { scroll in
+            timeline(scroll: scroll)
         }
-        .defaultScrollAnchor(.bottom, for: .initialOffset)
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(room.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .task(id: room.id) { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .refreshable { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
-        .onDisappear { matrix.closeMessages(roomId: room.id, owner: owner) }
+        .onDisappear {
+            pendingQuoteFocus = nil
+            quoteFocus = nil
+            matrix.closeMessages(roomId: room.id, owner: owner)
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase != .active && matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() }
+            if phase != .active {
+                pendingQuoteFocus = nil
+                quoteFocus = nil
+                if matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() }
+            }
+        }
+        .onChange(of: matrix.imagePreview?.id) { _, preview in
+            if preview != nil { pendingQuoteFocus = nil }
         }
         .sheet(isPresented: Binding(
             get: { matrix.owner == owner && matrix.imagePreview?.roomID == room.id },
@@ -273,6 +255,115 @@ private struct RoomMatrixChatView: View {
             .background(.bar)
         }
         .modifier(RoomMatrixErrorAlert(matrix: matrix))
+    }
+
+    private func timeline(scroll: ScrollViewProxy) -> some View {
+        let rows = messages
+        let timelineID = matrix.replyTimelineID(roomID: room.id, owner: owner)
+        let replies = RoomMatrixReplyTargets(timelineID != nil ? rows : [])
+        let pending = pendingQuoteFocus
+        let pendingIsCurrent = pending?.isCurrent(timelineID: timelineID, rows: rows, replies: replies)
+        return ScrollView {
+            LazyVStack(spacing: 10) {
+                if !rows.isEmpty && !matrix.historyStartReached {
+                    Button("Load earlier messages") {
+                        Task { await matrix.loadEarlier(roomId: room.id, owner: owner) }
+                    }
+                    .font(.footnote)
+                    .disabled(matrix.isLoadingEarlier)
+                    .accessibilityIdentifier("room-matrix-load-earlier")
+                }
+                ForEach(rows, id: \.id) { message in
+                    let focusRequest = pending.flatMap { $0.targetID == message.id ? $0 : nil }
+                    VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
+                        if !message.isMine {
+                            Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
+                        }
+                        VStack(alignment: .leading, spacing: 6) {
+                            if message.replyTo != nil {
+                                replyReference(for: message, quote: replies.quote(for: message), scroll: scroll)
+                            }
+                            bubbleContent(message).textSelection(.enabled)
+                        }
+                        .padding(12)
+                        .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
+                                    in: .rect(cornerRadius: 18))
+                        if let time = message.time {
+                            Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
+                        }
+                        if message.state == .failed {
+                            Text("Message failed to send").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityFocused($quoteFocus, equals: message.id)
+                    .accessibilityIdentifier("room-matrix-message-\(message.id)")
+                    .id(message.id)
+                    .task(id: focusRequest) {
+                        // A lazy row may only be created after scrollTo. Already
+                        // loaded rows run this task when the request changes.
+                        guard let focusRequest else { return }
+                        await Task.yield()
+                        guard !Task.isCancelled, pendingQuoteFocus == focusRequest else { return }
+                        let currentRows = messages
+                        let currentID = matrix.replyTimelineID(roomID: room.id, owner: owner)
+                        pendingQuoteFocus = nil
+                        if scenePhase == .active, matrix.imagePreview == nil,
+                           focusRequest.isCurrent(timelineID: currentID, rows: currentRows,
+                                                  replies: RoomMatrixReplyTargets(currentRows)) {
+                            quoteFocus = focusRequest.targetID
+                        }
+                    }
+                }
+            }
+            .padding()
+        }
+        .defaultScrollAnchor(.bottom, for: .initialOffset)
+        .onChange(of: pendingIsCurrent) { _, current in
+            if current == false, pendingQuoteFocus == pending { pendingQuoteFocus = nil }
+        }
+        .onChange(of: timelineID) { _, current in
+            if pendingQuoteFocus?.timelineID != current { pendingQuoteFocus = nil }
+            quoteFocus = nil
+        }
+    }
+
+    @ViewBuilder
+    private func replyReference(for message: RoomMatrixMessage, quote: RoomMatrixReplyTargets.Quote?,
+                                scroll: ScrollViewProxy) -> some View {
+        if let quote {
+            Button {
+                let rows = messages
+                guard scenePhase == .active,
+                      let timelineID = matrix.replyTimelineID(roomID: room.id, owner: owner), rows.contains(message),
+                      RoomMatrixReplyTargets(rows).quote(for: message) == quote else { return }
+                pendingQuoteFocus = RoomMatrixReplyJump(timelineID: timelineID, replyID: message.id, targetID: quote.eventID)
+                scroll.scrollTo(quote.eventID, anchor: .center)
+            } label: {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label("Quoted message", systemImage: "arrowshape.turn.up.left")
+                    switch quote.body {
+                    case .text(let text): Text(verbatim: text).lineLimit(2)
+                    case .image: Text("Image attachment")
+                    }
+                }
+                .multilineTextAlignment(.leading)
+                .padding(.leading, 7)
+                .frame(minHeight: 44, alignment: .leading)
+                .overlay(alignment: .leading) { Capsule().fill(RoomTheme.accent).frame(width: 2) }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .font(.caption)
+            .accessibilityHint("Go to the quoted message")
+            .accessibilityIdentifier("room-matrix-reply-jump-\(message.id)")
+        } else {
+            Text("Quoted message unavailable")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("room-matrix-reply-unavailable-\(message.id)")
+        }
     }
 
     @ViewBuilder

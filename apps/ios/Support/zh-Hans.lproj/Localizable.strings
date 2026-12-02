@@ -68,6 +68,8 @@
 "Eyes" = "关注";
 "Check mark" = "确认";
 "Replied to an earlier message" = "回复了较早的消息";
+"Quoted message" = "引用消息";
+"Quoted message unavailable" = "引用消息不可用";
 "Remove quote" = "取消引用";
 "Go to the quoted message" = "跳转到引用的消息";
 "Replies are unavailable on this server. Remove the quote to send." = "当前服务无法发送引用。取消引用后可发送正文。";
