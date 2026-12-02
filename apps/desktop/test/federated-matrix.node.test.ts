@@ -68,6 +68,15 @@ test("the reaction command only accepts a room, a confirmed target and a support
   }
 });
 
+test("a friend card accepts an optional caption and cannot carry invocation settings", () => {
+  const command = { action: "send", roomId, text: "", transactionId: "one-card", agentCard: { name: "Research" } };
+  assert.deepEqual(readMatrixCommand(command), command);
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: undefined }));
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: { name: "Research", instructions: "private" } }));
+  assert.throws(() => readMatrixCommand({ ...command, agentCard: { name: "Research", publicationId: "https://example.org" } }));
+  assert.throws(() => readMatrixCommand({ ...command, text: "字".repeat(10922) }));
+});
+
 test("pre-verification Agent sharing can advertise selected names without granting files or tools", () => {
   const entry = { agentId: "agent_codex", name: "谜题馆长", visibilityVersion: 2 };
   const command = { action: "contact-preview-share", roomId, entries: [entry] };

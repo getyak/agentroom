@@ -40,6 +40,9 @@ const composerGroupTitle = '跨服表情验收群';
 const rejectedGroupTitle = '拒绝跨服群邀请';
 const composerText = '确认👍🏽表情\n下一行🇨🇳👨‍👩‍👧‍👦';
 const testOwnAgent = process.env.AGENTROOM_EVAL_OWN_AGENT === '1';
+const testAgentCardMention = process.env.AGENTROOM_EVAL_AGENT_CARD_MENTION === '1';
+const mentionedCardName = 'Travel Researcher';
+const mentionedCardCaption = '你可能会喜欢这个伙伴。';
 let testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
 const previewAgentName = 'Arrival Storyteller';
 const ownAgentQuestion = "Repeat Bob's first message in this chat exactly";
@@ -622,6 +625,15 @@ async function exercise(stage, { a, b, evaluationId }) {
   }, evaluationId);
   else if (stage === 'alice-restart') await desktop(label, async page => {
     await matrixAccount(page, a.mxid);
+    if (testAgentCardMention) await page.evaluate(async name => {
+      const bridge = window.agentStudioPersonal;
+      await bridge.request({ method: 'GET', path: '/api/contacts' });
+      const created = await bridge.request({ method: 'POST', path: '/api/contacts', body: {
+        clientId: crypto.randomUUID(), kind: 'agent', name, handle: 'travel-researcher', description: 'Helps plan trips',
+        binding: { type: 'local', localAgentId: 'codex' },
+      } });
+      if (created.status !== 201) throw new Error('Unable to create the synthetic recommendation card');
+    }, mentionedCardName);
     if (testOwnAgent) await page.evaluate(async () => {
       const bridge = window.agentStudioPersonal;
       await bridge.request({ method: 'GET', path: '/api/contacts' });
@@ -772,8 +784,22 @@ async function exercise(stage, { a, b, evaluationId }) {
     await card.getByTestId('matrix-contact-send').click();
     await assertMessage(page, 'Federated encrypted reply from Bob');
     console.log('Friend remark saves locally, survives reload, matches both names and Matrix ID, and clears');
+    if (testAgentCardMention) {
+      await page.getByTestId('im-refresh').click();
+      const composer = page.getByTestId('matrix-composer');
+      await composer.fill(`${mentionedCardCaption} @Travel`);
+      const choice = page.getByTestId('matrix-mention-option').filter({ hasText: mentionedCardName });
+      await choice.waitFor();
+      await composer.press('Enter');
+      await page.getByTestId('matrix-agent-card-draft').filter({ hasText: mentionedCardName }).waitFor();
+      assert.equal((await composer.inputValue()).trim(), mentionedCardCaption);
+      await page.getByTestId('matrix-send').click();
+      await page.getByTestId('matrix-agent-card').filter({ hasText: mentionedCardName }).waitFor();
+      await assertMessage(page, mentionedCardCaption);
+    }
     if (testOwnAgent) {
       const composer = page.getByTestId('matrix-composer');
+      await page.getByTestId('matrix-ask-agent').click();
       await composer.fill('@Co');
       await page.getByTestId('matrix-mention-list').waitFor();
       await page.getByTestId('matrix-mention-option').filter({ hasText: 'Codex' }).click();
@@ -800,6 +826,14 @@ async function exercise(stage, { a, b, evaluationId }) {
     await matrixAccount(page, b.mxid);
     await page.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'alice' }).click({ timeout: 30_000 });
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
+    if (testAgentCardMention) {
+      const shared = page.getByTestId('matrix-agent-card').filter({ hasText: mentionedCardName });
+      await shared.waitFor();
+      assert.equal(await shared.count(), 1);
+      assert.equal(await shared.getByTestId('matrix-agent-card-open').count(), 0);
+      await assertMessage(page, mentionedCardCaption);
+      console.log('Agent card selected with @, delivered once with its caption and no new invocation access');
+    }
     await page.getByTestId('im-nav-contacts').click();
     await page.getByTestId('matrix-contact-row').filter({ hasText: 'alice' }).click();
     await assertContactCard(page, 'alice');
@@ -939,7 +973,18 @@ async function verifyAgentRequest(a, b) {
       const openCall = card.getByTestId('federated-agent-call-open');
       await openCall.waitFor({ timeout: 40_000 });
       if (testAgentLifecycle) await bob.screenshot({ path: join(artifact, 'same-owner-agent-verified.png') });
-      await openCall.click();
+      if (testAgentCardMention) {
+        await alice.getByTestId('personal-modal-close').click();
+        const composer = alice.getByTestId('matrix-composer');
+        await composer.fill('@Arrival');
+        await alice.getByTestId('matrix-mention-option').filter({ hasText: previewAgentName }).click();
+        await alice.getByTestId('matrix-send').click();
+        await bob.getByTestId('personal-modal-close').click();
+        const shared = bob.getByTestId('matrix-agent-card').filter({ hasText: previewAgentName });
+        await shared.getByTestId('matrix-agent-card-open').click({ timeout: 30_000 });
+        await alice.getByTestId('matrix-contact-agents-open').click();
+        console.log('Agent card opened the already published Agent from the encrypted friend chat');
+      } else await openCall.click();
       const field = bob.getByTestId('matrix-agent-call-purpose');
       await field.fill(question);
       if (testAgentComposer) {

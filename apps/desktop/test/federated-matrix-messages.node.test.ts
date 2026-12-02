@@ -26,6 +26,30 @@ function fixture() {
 
 const peer = "@bob:beta.example";
 
+test("an Agent card is encrypted message content with an immutable send receipt", async () => {
+  const card = { name: "Research", publicationId: "pub_example" };
+  const key = "com.agentstudio.agent_card.v1";
+  const { client, room } = fixture();
+  const send = vi.spyOn(client, "sendMessage").mockResolvedValue({ event_id: "$card" });
+  await sendMatrixText(client, room, "", transactionId, undefined, undefined, card);
+  assert.deepEqual(send.mock.calls[0]?.[1], { msgtype: MsgType.Text, body: "分享了 Agent 名片 · Research", [key]: card });
+  const confirmed = encryptedEvent("$card", own, { [key]: card, body: "分享了 Agent 名片 · Research" });
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([confirmed]);
+  assert.deepEqual(readEncryptedMatrixMessages([confirmed])[0]?.agentCard, card);
+  assert.equal(acknowledgedMatrixText(room, own, transactionId), undefined);
+  await sendMatrixText(client, room, "", transactionId, undefined, undefined, card);
+  await assert.rejects(sendMatrixText(client, room, "", transactionId, undefined, undefined, { name: "Different" }), /发送标识/);
+  assert.equal(send.mock.calls.length, 1);
+});
+
+test("foreign or malformed card metadata falls back to readable text without a card", () => {
+  const key = "com.agentstudio.agent_card.v1";
+  const malformed = encryptedEvent("$malformed-card", peer, { [key]: { name: "Research", url: "https://example.org" } });
+  const plain = new MatrixEvent({ event_id: "$plain-card", sender: peer, type: EventType.RoomMessage,
+    content: { msgtype: MsgType.Text, body: text, [key]: { name: "Research" } } });
+  assert.deepEqual(readEncryptedMatrixMessages([malformed, plain]).map(row => [row.text, row.agentCard]), [[text, undefined]]);
+});
+
 function reaction(id: string, sender: string, key: string, target = "$message") {
   return new MatrixEvent({ event_id: id, sender, room_id: roomId, type: EventType.Reaction,
     content: { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key } } });

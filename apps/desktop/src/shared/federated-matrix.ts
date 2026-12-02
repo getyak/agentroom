@@ -1,5 +1,5 @@
 import type { MatrixOwnAgentScope } from "../main/personal-host";
-import { matrixMediaLimit, matrixReactionEmoji, matrixVoiceMaxMs, type MatrixAgentCommand, type MatrixCommand, type MatrixMediaData, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import { matrixAgentCardBody, matrixMediaLimit, matrixReactionEmoji, matrixVoiceMaxMs, readMatrixAgentCard, type MatrixAgentCommand, type MatrixCommand, type MatrixMediaData, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
@@ -337,12 +337,16 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       return { action, roomId: readRoomId(raw.roomId), agentId: agentIdentifier(raw.agentId), text, transactionId, ...(raw.includeHistory && { includeHistory: true }) };
     }
     case "send": {
-      checkKeys("roomId", "text", "transactionId", "replyTo");
+      checkKeys("roomId", "text", "transactionId", "replyTo", "agentCard");
       const transactionId = field(raw.transactionId, "发送标识", 128);
       if (!/^[A-Za-z0-9_-]+$/.test(transactionId)) throw new Error("无效的发送标识");
       const replyTo = raw.replyTo === undefined ? undefined : field(raw.replyTo, "原消息标识", 255, false);
       if (replyTo !== undefined && !isMatrixMessageId(replyTo)) throw new Error("无效的 Matrix 消息标识");
-      return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId, ...(replyTo ? { replyTo } : {}) };
+      const agentCard = readMatrixAgentCard(raw.agentCard);
+      if (raw.agentCard !== undefined && !agentCard) throw new Error("无效的 Agent 名片");
+      if (typeof raw.text !== "string" || raw.text.length > 32768 || raw.text.includes("\0")) throw new Error("无效的消息");
+      field(agentCard ? matrixAgentCardBody(agentCard, raw.text) : raw.text, "消息", 32768, false);
+      return { action, roomId: readRoomId(raw.roomId), text: raw.text, transactionId, ...(replyTo ? { replyTo } : {}), ...(agentCard ? { agentCard } : {}) };
     }
     case "media-send": {
       checkKeys("roomId", "media", "transactionId");

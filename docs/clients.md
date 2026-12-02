@@ -295,6 +295,12 @@ Matrix chat keeps unsent text and quote IDs in the desktop renderer's local stor
 Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。已核验好友的档案直接列出 Agent，提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。核验加密身份和进阶共享授权在聊天详情里。好友 Agent 的首条消息进入主人审批，获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，输入 `@` 或点击输入栏的 `@` 可选择已添加的本机 Agent。Agent 会结合本条提及之前已解密且可见的近期消息来回答，并以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
 
 
+## Agent cards in encrypted friend chats
+
+In an accepted Matrix friend chat, type `@` or use `matrix-mention-open` to search saved Agent contacts. Choosing a contact attaches a removable preview (`matrix-agent-card-draft`, `matrix-agent-card-remove`). Send the card on its own or add a caption. Agents whose owner has turned off friend sharing stay out of the picker. The independent `matrix-ask-agent` control lets the sender ask a local Agent to answer in the conversation.
+
+The chat timeline shows the received card in `matrix-agent-card`. If the sender already shared that Agent with the recipient, `matrix-agent-card-open` opens its conversation through the existing friend Agent permission flow. Older clients receive a readable text fallback.
+
 ## Retained Matrix clients
 
 `AGENTSTUDIO_WORKSPACE=matrix` selects the original desktop renderer and `window.agentStudioDesktop` preload. The IDs and contracts below remain unchanged. In this mode, desktop (Electron) and mobile (Expo) implement the same flows on top of `@agentstudio/core`. E2e tests select elements only by `data-testid`. On React Native the same strings go in `testID`, which react-native-web renders as `data-testid`. The `data-*` attributes below (`data-room-name`, `data-sender`, `data-own`, `data-step-type`, `data-network`, `data-state`) go in react-native-web's `dataSet` prop, so the mobile web build renders the same attributes as desktop (native ignores `dataSet`). The ids below are a contract: do not rename them. Run the cross-client stack suite with `AGENTSTUDIO_WORKSPACE=matrix pnpm test:e2e`; isolated desktop smoke also explicitly selects Matrix mode.

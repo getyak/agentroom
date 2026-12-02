@@ -718,6 +718,8 @@ function Messenger() {
       contact.profile?.agentId === runtime && (contact.profile.runtime?.protocol ?? "cli") === "cli" &&
       contact.execution?.agentId === runtime && (contact.execution.runtime?.protocol ?? "cli") === "cli";
   });
+  const matrixCardAgents = addressBook.filter(contact => contact.kind === "agent" && !contact.systemRole &&
+    !contact.externalGuest && !contact.groupLegacy && contact.federatedVisibility !== "private");
   const shareableFriendAgents = addressBook.filter(contact => {
     if (contact.kind !== "agent" || contact.systemRole || contact.availability !== "ready") return false;
     const binding = contact.binding;
@@ -1070,7 +1072,7 @@ function Messenger() {
       : screen === "chats" && matrixRoomId ? <MatrixChat key={JSON.stringify([matrix.snapshot?.account?.mxid, matrixRoomId])} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} deviceId={matrix.snapshot?.account?.deviceId} identityReady={matrix.snapshot?.account?.identityReady}
         contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer} mediaDrafts={matrixMediaDrafts}
-        ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
+        ownName={ownerContact?.name} ownAgents={ownMatrixAgents} shareAgents={matrixCardAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
         contactMxids={matrixContactIds} onOpenContact={(peer, anchor) => setMatrixProfileTrigger({ peer, roomId: matrixRoomId, anchor })} />

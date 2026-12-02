@@ -1,5 +1,5 @@
 import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, RelationType, type MatrixClient, type MatrixEvent, type Room } from "matrix-js-sdk";
-import { matrixReactionEmoji, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
+import { matrixAgentCardBody, matrixAgentCardKey, matrixReactionEmoji, readMatrixAgentCard, type MatrixAgentCard, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
 import { MATRIX_CONTACT_AGENT_PREVIEW, isMatrixMessageId, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
 import { readMatrixMedia } from "./media-crypto";
@@ -42,7 +42,8 @@ function acknowledgedMatrixEvent(room: Room, ownMxid: string, transactionId: str
       event.isDecryptionFailure() || event.getType() === EventType.RoomMessageEncrypted) return;
   const content = event.getOriginalContent();
   if (event.getType() === EventType.RoomMessage && content.msgtype === MsgType.Text &&
-    typeof content.body === "string" && !Object.hasOwn(content, agentReply) && !matrixReplyTarget(event)) return { id, text: content.body };
+    typeof content.body === "string" && !Object.hasOwn(content, agentReply) &&
+    !Object.hasOwn(content, matrixAgentCardKey) && !matrixReplyTarget(event)) return { id, text: content.body };
 }
 
 export function acknowledgedMatrixText(room: Room, ownMxid: string, transactionId: string): string | undefined {
@@ -122,11 +123,14 @@ function removeRichReplyFallback(body: string) {
   return lines[separator]?.trim() === "" ? lines.slice(separator + 1).join("\n") : body;
 }
 
-export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation, replyTo?: string): Promise<void> {
+export async function sendMatrixText(client: TextClient, room: Room, text: string, transactionId: string, agent?: MatrixOwnAgentPresentation, replyTo?: string, agentCard?: MatrixAgentCard): Promise<void> {
   const key = JSON.stringify([room.roomId, transactionId]);
   const stamp = agentPresentation(agent);
   if (agent && !stamp) throw new Error("Agent 身份无效");
-  const fingerprint = JSON.stringify([text, stamp, replyTo]);
+  const card = readMatrixAgentCard(agentCard);
+  if (agentCard && (!card || stamp)) throw new Error("无效的 Agent 名片");
+  const body = card ? matrixAgentCardBody(card, text) : text;
+  const fingerprint = JSON.stringify([body, stamp, replyTo, card]);
   let active = sends.get(client);
   if (!active) sends.set(client, active = new Map());
   const pending = active.get(key);
@@ -146,7 +150,8 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
     }
     const content = existing.getOriginalContent();
     if (existing.getType() !== EventType.RoomMessage || content.msgtype !== MsgType.Text ||
-        JSON.stringify([content.body, agentPresentation(content[agentReply]), matrixReplyTarget(existing)]) !== fingerprint) throw conflict();
+        JSON.stringify([content.body, agentPresentation(content[agentReply]), matrixReplyTarget(existing),
+          readMatrixAgentCard(content[matrixAgentCardKey])]) !== fingerprint) throw conflict();
   }
   if (existing && (existing.status === null || existing.status === EventStatus.SENT)) return;
   if (existing && existing.status !== EventStatus.NOT_SENT) throw new Error("消息正在发送，请稍后重试");
@@ -156,7 +161,7 @@ export async function sendMatrixText(client: TextClient, room: Room, text: strin
   }
 
   const result = existing ? client.resendEvent(existing, room) : client.sendMessage(room.roomId, {
-    msgtype: MsgType.Text, body: text, ...(stamp ? { [agentReply]: stamp } : {}),
+    msgtype: MsgType.Text, body, ...(stamp ? { [agentReply]: stamp } : {}), ...(card ? { [matrixAgentCardKey]: card } : {}),
     ...(replyTo ? { [replyWithoutFallback]: true, "m.relates_to": { "m.in_reply_to": { event_id: replyTo } } } : {}),
   }, transactionId);
   active.set(key, { fingerprint, result });
@@ -287,10 +292,11 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
     if (media ? !acknowledgedEvent(event) : content.msgtype !== MsgType.Text) continue;
     const previous = messages.get(id);
     const agent = media ? undefined : agentPresentation(original[agentReply]);
+    const agentCard = media || Object.hasOwn(original, agentReply) ? undefined : readMatrixAgentCard(original[matrixAgentCardKey]);
     const replyTo = matrixReplyTarget(event);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
     if (!previous || previous.text === null) {
-      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: media?.name ?? (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(media ? { media } : {}), ...(agent ? { agent } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
+      messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: media?.name ?? (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(media ? { media } : {}), ...(agent ? { agent } : {}), ...(agentCard ? { agentCard } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }
   const visible = [...messages.values()].slice(-100);

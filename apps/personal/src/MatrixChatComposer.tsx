@@ -1,17 +1,26 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
-import { AtSign, Check, Reply, X } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type RefObject } from "react";
+import { AtSign, Bot, Check, Reply, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { ChatSendButton } from "./ChatMessage";
 import { MatrixMediaComposer, type MatrixMediaDrafts } from "./MatrixMedia";
+import { MatrixAgentCard } from "./MatrixAgentCard";
 import { Modal } from "./ConversationPanels";
 import type { MatrixAction } from "./MatrixConversations";
-import type { MatrixMessage, MatrixSnapshot } from "./matrix-contract";
+import { matrixAgentCardBody, readMatrixAgentCard, type MatrixMessage, type MatrixSnapshot } from "./matrix-contract";
 import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
 import type { Contact } from "./types";
 
-export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, agents, act, draftKey, draft, mediaDrafts, original, onSent }: {
-  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; mxid: string; deviceId: string; agents?: readonly Contact[]; act: MatrixAction;
+type MentionMode = "share" | "ask";
+
+function mentionAt(text: string, caret: number | undefined) {
+  if (caret === undefined || (caret !== text.length && !/\s/u.test(text[caret] ?? ""))) return null;
+  return /(?:^|[\s\p{Script=Han}，。！？、：（「])[@＠]([^\s@＠]*)$/u.exec(text.slice(0, caret));
+}
+
+export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, agents, shareAgents, act, draftKey, draft, mediaDrafts, original, onSent }: {
+  inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; mxid: string; deviceId: string;
+  agents?: readonly Contact[]; shareAgents?: readonly Contact[]; act: MatrixAction;
   draftKey: string; draft: MatrixDraft; mediaDrafts: MatrixMediaDrafts; original?: MatrixMessage; onSent(snapshot: MatrixSnapshot): void;
 }) {
   const [sending, setSending] = useState(false);
@@ -20,31 +29,36 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   const [storageWarning, setStorageWarning] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [caret, setCaret] = useState<number>();
-  const [manualPicker, setManualPicker] = useState(false);
+  const [manualMode, setManualMode] = useState<MentionMode>();
   const [dismissed, setDismissed] = useState(false);
   const [activeIndex, setActiveIndex] = useState(0);
   const pending = useRef(false);
-  const { text, agentId, replyTo, attempt } = draft;
+  const cardLookup = useRef(0);
+  const [preparingCard, setPreparingCard] = useState(false);
+  useEffect(() => () => { cardLookup.current++; }, []);
+  const { text, agentId, agentCard, cardContactId, replyTo, attempt } = draft;
   const agent = agents?.find(contact => contact.id === agentId);
   const includeHistory = Boolean(agent && draft.includeHistory);
-  const prefix = text.slice(0, caret ?? 0);
-  const mention = caret !== undefined && (caret === text.length || /\s/u.test(text[caret] ?? "")) ? /(?:^|\s)@([^\s@]*)$/u.exec(prefix) : null;
+  const mention = mentionAt(text, caret);
   const query = mention?.[1]?.toLowerCase() ?? "";
-  const pickerOpen = agents !== undefined && !agentId && (manualPicker || Boolean(mention && !dismissed));
-  const candidates = pickerOpen ? agents.filter(contact => [contact.name, contact.handle, contact.providerName]
-    .some(value => value?.toLowerCase().includes(query))) : [];
+  const mode = !agentId && !agentCard ? manualMode ?? (mention && !dismissed ? shareAgents ? "share" : "ask" : undefined) : undefined;
+  const source = mode === "share" ? shareAgents : mode === "ask" ? agents : undefined;
+  const pickerOpen = source !== undefined;
+  const candidates = source?.filter(contact => [contact.name, contact.handle, contact.providerName]
+    .some(value => value?.toLowerCase().includes(query))) ?? [];
   const active = Math.min(activeIndex, candidates.length - 1);
   const activeContact = candidates[active];
   const question = text.trim();
-  const bytes = new TextEncoder().encode(agentId ? question : text).length;
+  const bytes = new TextEncoder().encode(agentCard ? matrixAgentCardBody(agentCard, text) : agentId ? question : text).length;
   const questionError = text.includes("\0") ? "请移除消息中的无效字符。" :
     agentId && replyTo ? "请先取消引用，再单独提问本机 Agent。" :
     replyTo && typeof original?.text !== "string" ? "当前无法读取原消息，请取消引用后发送。" :
     agentId && !agent ? "所选 Agent 暂时不可用。" :
+    agentCard && !shareAgents?.some(contact => contact.id === cardContactId) ? "所选 Agent 暂时不可分享，请移除名片后重试。" :
     agent && bytes > 8000 ? "请缩短问题，Agent 单次最多接收 8 KB 文本。" :
     !agentId && bytes > 32768 ? "消息太长，请分开发送。" : "";
   const retryAllowed = attempt?.deviceId === deviceId;
-  const canSend = Boolean(!sending && !draft.recoveryError && !attempt && question && !questionError);
+  const canSend = Boolean(!sending && !preparingCard && !draft.recoveryError && !attempt && (question || agentCard) && !questionError);
 
   function save(changes: Parameters<typeof updateMatrixDraft>[1]) {
     setStorageWarning(!updateMatrixDraft(draftKey, changes));
@@ -57,7 +71,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   }
 
   function closePicker() {
-    setManualPicker(false);
+    setManualMode(undefined);
     setDismissed(true);
   }
 
@@ -67,7 +81,23 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     const before = text.slice(0, start);
     const after = text.slice(end);
     const next = mention ? before + after.replace(/^ /, "") : text;
-    save({ text: next, agentId: contact.id, includeHistory: undefined });
+    if (mode === "share") {
+      const singleLine = (value: string, limit: number) =>
+        [...value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()].slice(0, limit).join("");
+      const card = readMatrixAgentCard({ name: singleLine(contact.name, 80), description: singleLine(contact.description, 240) });
+      if (!card) return;
+      save({ text: next, agentCard: card, cardContactId: contact.id });
+      if (contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId)) {
+        const lookup = ++cardLookup.current;
+        setPreparingCard(true);
+        void act({ action: "agent-view", roomId, expectedAccount: mxid, expectedDeviceId: deviceId }).then(result => {
+          const publication = result.agents?.shared?.cards.find(shared => shared.agentId === contact.id);
+          if (lookup === cardLookup.current && publication) save({ agentCard: { ...card, publicationId: publication.publicationId } });
+        }).catch(() => { /* The name card remains shareable while the directory is unavailable. */ }).finally(() => {
+          if (lookup === cardLookup.current) setPreparingCard(false);
+        });
+      }
+    } else save({ text: next, agentId: contact.id, includeHistory: undefined });
     closePicker();
     input.current?.focus();
     requestAnimationFrame(() => {
@@ -86,9 +116,10 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     setError("");
     setRecovered(false);
     try {
-      const { text, transactionId, agentId } = request;
+      const { text, transactionId, agentId, agentCard } = request;
       const result = await act(agentId ? { action: "own-agent-ask", roomId, agentId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId, ...(request.includeHistory && { includeHistory: true }) } :
-        { action: "send", roomId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId, ...(request.replyTo ? { replyTo: request.replyTo } : {}) });
+        { action: "send", roomId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId,
+          ...(request.replyTo ? { replyTo: request.replyTo } : {}), ...(agentCard ? { agentCard } : {}) });
       setStorageWarning(!finishMatrixSend(draftKey, request));
       onSent(result);
       if (retry) setRecovered(true);
@@ -131,7 +162,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     {!sending && (attempt || draft.recoveryError) && <div className="im-composer-reply matrix-send-recovery" data-testid="matrix-send-recovery">
       <span role="status">
         <strong>{attempt && !retryAllowed ? "请在原 Matrix 设备核对发送状态" : "原消息的发送状态待确认"}</strong>
-        {attempt && <small>原消息 · {attempt.text.slice(0, 120)}{attempt.includeHistory ? " · 含已授权的近期记录" : ""}</small>}
+        {attempt && <small>原消息 · {(attempt.agentCard ? matrixAgentCardBody(attempt.agentCard, attempt.text) : attempt.text).slice(0, 120)}{attempt.includeHistory ? " · 含已授权的近期记录" : ""}</small>}
         {retryAllowed && <small className="matrix-recovery-hint">重试会使用原消息，下方的草稿会保留。</small>}
       </span>
       {retryAllowed && <button type="button" className="im-primary matrix-retry-send" data-testid="matrix-retry-send"
@@ -139,7 +170,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
       <button type="button" className="im-text-button" data-testid="matrix-discard-retry" onClick={() => setConfirmDiscard(true)}>放弃重试</button>
     </div>}
     {recovered && !attempt && <p className="matrix-recovery-success" role="status" data-testid="matrix-recovery-success">
-      <Check size={15} aria-hidden="true" />已确认原消息{draft.text ? "，草稿已保留" : ""}
+      <Check size={15} aria-hidden="true" />已确认原消息{draft.text || draft.agentCard ? "，草稿已保留" : ""}
     </p>}
     {confirmDiscard && <Modal title="放弃重试" className="im-dialog matrix-discard-dialog" onClose={() => setConfirmDiscard(false)}>
       <div className="matrix-discard-body">
@@ -158,18 +189,30 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     </Modal>}
     {(draft.recoveryError || error || (!attempt && questionError)) && <p className="im-error" role="alert">{draft.recoveryError || error || questionError}</p>}
     {storageWarning && <p className="im-error" role="alert">本机无法保存草稿，请先复制内容。</p>}
-    {pickerOpen && <AgentMentionPicker id="matrix-mention-list" className="matrix-chat-mentions" label="选择我的 Agent"
+    {pickerOpen && <AgentMentionPicker id="matrix-mention-list" className="matrix-chat-mentions" label={mode === "share" ? "分享 Agent 名片" : "请我的 Agent 回答"}
       candidates={candidates} activeIndex={active} onHighlight={setActiveIndex} onChoose={choose} optionTestId={() => "matrix-mention-option"}
-      empty={query ? "没有匹配的 Agent" : "本机没有可用的 Agent"} />}
+      empty={query ? "没有匹配的 Agent" : mode === "share" ? "没有可分享的 Agent" : "本机没有可用的 Agent"}
+      hint={mode === "share" ? "选择一张名片，可附上一句话再发送" : undefined} />}
+    {agentCard && <MatrixAgentCard card={agentCard} onRemove={() => {
+      cardLookup.current++;
+      setPreparingCard(false);
+      save({ agentCard: undefined, cardContactId: undefined });
+      input.current?.focus();
+    }} />}
     <MatrixMediaComposer scope={{ roomId, expectedAccount: mxid, expectedDeviceId: deviceId }} act={act} drafts={mediaDrafts}
-      disabled={sending || Boolean(agentId)} onSent={onSent} />
+      disabled={sending || Boolean(agentId || agentCard)} onSent={onSent} />
     <form className="im-composer matrix-chat-composer" onSubmit={submit}>
-      {agents && !agentId && <button className="im-icon matrix-chat-mention-trigger" type="button" aria-label="选择我的 Agent" title="选择我的 Agent"
-        data-testid="matrix-mention-open" aria-expanded={pickerOpen} aria-controls={pickerOpen ? "matrix-mention-list" : undefined}
-        onMouseDown={event => event.preventDefault()} onClick={() => {
-          if (pickerOpen) closePicker();
-          else { input.current?.focus(); setManualPicker(true); setActiveIndex(0); }
-        }}><AtSign size={20} /></button>}
+      {!agentId && !agentCard && (["share", "ask"] as const).map(action => {
+        if (!(action === "share" ? shareAgents : agents?.length)) return null;
+        const label = action === "share" ? "分享 Agent 名片" : "请我的 Agent 回答";
+        const open = mode === action && pickerOpen;
+        return <button key={action} className="im-icon matrix-chat-mention-trigger" type="button" aria-label={label} title={label}
+          data-testid={action === "share" ? "matrix-mention-open" : "matrix-ask-agent"} aria-expanded={open} aria-controls={open ? "matrix-mention-list" : undefined}
+          onMouseDown={event => event.preventDefault()} onClick={() => {
+            if (open) closePicker();
+            else { input.current?.focus(); setManualMode(action); setActiveIndex(0); }
+          }}>{action === "share" ? <AtSign size={20} /> : <Bot size={19} />}</button>;
+      })}
       <div className="matrix-chat-composer-input">
         {agentId && <div className="matrix-chat-mention-selected" data-testid="matrix-mention-selected">
           <span>@{agent?.name || "暂不可用的 Agent"}</span>
@@ -182,14 +225,16 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
           将最近的私聊消息提供给 {agent.name}
         </label>}
         <textarea ref={input} aria-label="消息" data-testid="matrix-composer" value={text} rows={1}
-          placeholder={agent ? "问 Agent…" : "发消息…"}
-          aria-autocomplete={agents && !agentId ? "list" : undefined} aria-controls={activeContact ? "matrix-mention-list" : undefined}
+          placeholder={agent ? "问 Agent…" : agentCard ? "附上一句话（选填）…" : shareAgents ? "发消息，@ 分享 Agent…" : "发消息…"}
+          aria-autocomplete={(shareAgents || agents) && !agentId && !agentCard ? "list" : undefined} aria-controls={activeContact ? "matrix-mention-list" : undefined}
           aria-activedescendant={activeContact ? `matrix-mention-list-${activeContact.id}` : undefined}
           onFocus={event => locateCaret(event.currentTarget)} onSelect={event => locateCaret(event.currentTarget)}
           onBlur={() => { setCaret(undefined); closePicker(); }}
           onChange={event => {
-            save({ text: event.target.value });
-            setManualPicker(false); setDismissed(false); setActiveIndex(0);
+            const { value, selectionStart, selectionEnd } = event.currentTarget;
+            save({ text: value });
+            if (!mentionAt(value, selectionStart === selectionEnd ? selectionStart : undefined)) setManualMode(undefined);
+            setDismissed(false); setActiveIndex(0);
             locateCaret(event.currentTarget);
           }} onKeyDown={keyDown} />
       </div>

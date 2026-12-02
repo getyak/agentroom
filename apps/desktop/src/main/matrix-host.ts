@@ -882,6 +882,7 @@ export class MatrixHost {
       input = command;
     }
     const command = readMatrixCommand(input);
+    if (command.action === "send" && command.agentCard && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 会话");
     if (command.action === "media-send" || command.action === "media-preview" || command.action === "media-save") {
       if (!expectedAccount || !expectedDeviceId) throw new Error("请重新打开 Matrix 会话");
       return this.requestMedia(command, expectedAccount, expectedDeviceId, parent);
