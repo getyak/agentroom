@@ -1017,6 +1017,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
+      else if (input.action === 'read-position') checkRate(buckets, `read-position:${digest(identity.token)}`, 90);
       else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
       let result;

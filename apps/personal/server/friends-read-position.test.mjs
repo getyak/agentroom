@@ -128,3 +128,18 @@ test('read positions require verified sessions and an exact request scope', asyn
   assert.equal((await legacy.act()).readPositions, undefined);
   assert.equal((await legacy.call('read-position', { actorCode: legacy.code, code: legacy.code })).status, 401);
 });
+
+test('the read position limit leaves send and a second session usable', async t => {
+  const login = await fixture(t);
+  const phone = await login('reader'), web = await login('reader', true), peer = await login('peer');
+  await befriend(phone, peer);
+  const read = { actorCode: phone.code, code: peer.code };
+  const statuses = [];
+  for (let attempt = 0; attempt < 90; attempt++) {
+    statuses.push((await phone.call('read-position', read)).status);
+  }
+  assert.equal((await phone.call('read-position', read)).status, 429);
+  const { message } = await phone.act('send', { code: peer.code, text: 'Still available', clientId: randomUUID() });
+  assert.deepEqual(await web.read({ code: peer.code, messageId: message.id }), { messageId: message.id });
+  assert.deepEqual(statuses, Array(90).fill(200));
+});
