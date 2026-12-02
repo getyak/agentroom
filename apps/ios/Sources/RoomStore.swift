@@ -34,6 +34,8 @@ final class RoomStore {
     private(set) var noticeFocus: RoomPushNotice?
     private(set) var friendsTimelineGeneration = 0
     private(set) var supportsFriendReplies = false
+    private var supportsFriendImageWrites = false
+    private var friendImageEligibility: [String: RoomFriendImageScope] = [:]
     private(set) var supportsPrivateReadPositions = false
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
@@ -113,7 +115,10 @@ final class RoomStore {
     private struct FriendsRevision: Decodable { let revision: Int }
     private struct PrivateReadPosition: Decodable { let messageId: String? }
     private struct ChallengeReply: Decodable { let challengeId: String }
-    private struct FriendMessages: Decodable { let messages: [FriendMessage] }
+    private struct FriendMessages: Decodable {
+        let messages: [FriendMessage]
+        let directImageEligible: Bool?
+    }
     private struct SentMessage: Decodable { let message: FriendMessage }
     private struct GroupReply: Decodable { let room: FriendGroupSummary }
     private struct SentGroupMessage: Decodable { let message: FriendGroupMessage }
@@ -341,6 +346,7 @@ final class RoomStore {
         providerLink = nil
         contactState = result
         supportsFriendReplies = result.messageReplies == true
+        supportsFriendImageWrites = result.directImageWrites == true
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
         applyContactPreferences(result)
         restoreAccountSources(credentials)
@@ -469,6 +475,8 @@ final class RoomStore {
             session = profile
             contactState = state
             supportsFriendReplies = state.messageReplies == true
+            supportsFriendImageWrites = state.directImageWrites == true
+            if !supportsFriendImageWrites { friendImageEligibility.removeAll() }
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
@@ -800,6 +808,7 @@ final class RoomStore {
 
     private func loadFriendMessages(_ chat: RoomChat, account current: AccountCredentials) async {
         let request = UUID()
+        let imageScope = friendImageScope(in: chat)
         friendLoads[chat.id] = request
         defer {
             if friendLoads[chat.id] == request { friendLoads.removeValue(forKey: chat.id) }
@@ -808,12 +817,17 @@ final class RoomStore {
             let result = try await FriendsTransport(http: http, origin: current.origin)
                 .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
             guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            let canSendImage = supportsFriendImageWrites && result.directImageEligible == true && friendImageScope(in: chat) == imageScope
+            friendImageEligibility[chat.id] = canSendImage ? imageScope : nil
             messages[chat.id] = result.messages.map { friendMessage($0, chat: chat, account: current) }
             rebuild()
         } catch {
             guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
             let status = (error as? RoomServerError)?.status
-            if status == 401 || status == 403 { messages.removeValue(forKey: chat.id) }
+            if status == 401 || status == 403 {
+                friendImageEligibility.removeValue(forKey: chat.id)
+                messages.removeValue(forKey: chat.id)
+            }
         }
     }
 
@@ -878,6 +892,93 @@ final class RoomStore {
                 if let notification, openingNotice == notification { errorMessage = error.localizedDescription }
             }
             return false
+        }
+    }
+
+    func friendImageScope(in chat: RoomChat) -> RoomFriendImageScope? {
+        guard chat.kind == .friend, let session, session.code == account?.profile.code,
+              acceptedFriends.contains(where: { $0.id == chat.id }),
+              let relationship = contactState?.relationships?.first(where: { $0.person.code == chat.id && $0.state == "accepted" }) else { return nil }
+        return RoomFriendImageScope(sessionID: accountSessionID, peer: chat.id, relationshipVersion: relationship.version)
+    }
+
+    func canSendFriendImage(in chat: RoomChat, scope: RoomFriendImageScope) -> Bool {
+        supportsFriendImageWrites && friendImageScope(in: chat) == scope && friendImageEligibility[chat.id] == scope
+    }
+
+    func sendFriendImage(_ upload: RoomFriendImageSend, chat: RoomChat, scope: RoomFriendImageScope) async throws {
+        try Task.checkCancellation()
+        guard let current = account, friendImageScope(in: chat) == scope else { throw CancellationError() }
+        guard canSendFriendImage(in: chat, scope: scope) else {
+            throw RoomServerError(status: 403, message: String(localized: "Photo sending is unavailable on this server."))
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        var fields = ["clientId": upload.clientID, "caption": upload.caption, "base64": upload.photo.jpeg.base64EncodedString()]
+        fields["replyTo"] = upload.replyTo
+        do {
+            let result = try await service.directImage(SentMessage.self, "send-direct-image", account: current,
+                                                       peer: scope.peer, fields: fields)
+            try Task.checkCancellation()
+            guard friendImageScope(in: chat) == scope else { throw CancellationError() }
+            guard result.message.image?.isSupported == true, result.message.from == current.profile.code,
+                  UUID(uuidString: result.message.id)?.uuidString.lowercased() == result.message.id else { throw RoomFriendPhoto.unreadable }
+            friendLoads.removeValue(forKey: chat.id)
+            let message = friendMessage(result.message, chat: chat, account: current)
+            if messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
+                messages[chat.id, default: []].append(message)
+            }
+            rebuild()
+        } catch {
+            if friendImageEligibility[chat.id] == scope, let status = (error as? RoomServerError)?.status, status == 403 || status == 404 {
+                friendImageEligibility.removeValue(forKey: chat.id)
+            }
+            await reviewFriendImageAccess(error, account: current, scope: scope)
+            throw error
+        }
+    }
+
+    func readFriendImage(_ message: RoomMessage, chat: RoomChat, scope: RoomFriendImageScope) async throws -> RoomFriendPhoto {
+        try Task.checkCancellation()
+        guard let current = account, friendImageScope(in: chat) == scope else { throw CancellationError() }
+        guard let expected = message.friendImage, expected.isSupported,
+              messages[chat.id]?.contains(where: { $0.id == message.id && $0.friendImage == expected }) == true else {
+            throw RoomFriendPhoto.unreadable
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let result = try await service.directImage(RoomFriendImageRead.self, "read-direct-image", account: current,
+                                                       peer: scope.peer, fields: ["messageId": message.id])
+            try Task.checkCancellation()
+            guard friendImageScope(in: chat) == scope else { throw CancellationError() }
+            let latest = try await service.state(current.token)
+            try Task.checkCancellation()
+            guard friendImageScope(in: chat) == scope,
+                  messages[chat.id]?.contains(where: { $0.id == message.id && $0.friendImage == expected }) == true else {
+                throw CancellationError()
+            }
+            guard latest.auth?.signedIn == true, latest.profile?.code == current.profile.code else {
+                throw RoomServerError(status: 401, message: String(localized: "Photo unavailable"))
+            }
+            // Keep the verification response local so reordered account reads cannot overwrite the shared projection.
+            guard latest.relationships?.contains(where: {
+                $0.person.code == scope.peer && $0.state == "accepted" && $0.version == scope.relationshipVersion
+            }) == true else {
+                throw RoomServerError(status: 404, message: String(localized: "Photo unavailable"))
+            }
+            return try result.photo(matching: expected)
+        } catch {
+            await reviewFriendImageAccess(error, account: current, scope: scope)
+            throw error
+        }
+    }
+
+    private func reviewFriendImageAccess(_ error: Error, account current: AccountCredentials, scope: RoomFriendImageScope) async {
+        guard !Task.isCancelled, accountSessionID == scope.sessionID, let status = (error as? RoomServerError)?.status else { return }
+        if status == 401 {
+            clearAccount()
+            errorMessage = "Your account session expired. Sign in again to continue."
+        } else if status == 403 || status == 404 {
+            await refreshFriends(current)
         }
     }
 
@@ -1508,6 +1609,8 @@ final class RoomStore {
         deferredInviteURL = nil
         contactState = nil
         supportsFriendReplies = false
+        supportsFriendImageWrites = false
+        friendImageEligibility.removeAll()
         supportsPrivateReadPositions = false
         contactPreferences = nil
         contactPreferencesRevision = 0
@@ -1579,7 +1682,8 @@ final class RoomStore {
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
         let mine = message.from == account.profile.code
         return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
-                           isMine: mine, time: message.createdAt, replyTo: message.replyTo)
+                           isMine: mine, time: message.createdAt, replyTo: message.replyTo,
+                           friendImage: message.image?.isSupported == true ? message.image : nil)
     }
 
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {

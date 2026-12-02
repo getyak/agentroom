@@ -70,7 +70,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:], flagFields: [String: Bool] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
-        includeOrigin: Bool = false, method: String? = nil
+        includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil
     ) async throws -> Value {
         var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
@@ -87,7 +87,11 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             for (key, value) in objectFields { data[key] = value }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
         }
-        let (data, response) = try await session.data(for: request, delegate: self)
+        let (data, response) = if let maximumResponseBytes {
+            try await limitedBody(for: request, maximum: maximumResponseBytes)
+        } else {
+            try await session.data(for: request, delegate: self)
+        }
         guard let http = response as? HTTPURLResponse else {
             throw RoomServerError(status: 0, message: "The server returned an invalid response.")
         }
@@ -109,6 +113,24 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             throw DecodingError.dataCorruptedError(in: value, debugDescription: "Invalid service date.")
         }
         return try decoder.decode(type, from: data)
+    }
+
+    private func limitedBody(for request: URLRequest, maximum: Int) async throws -> (Data, URLResponse) {
+        let (bytes, response) = try await session.bytes(for: request, delegate: self)
+        var data = Data()
+        let tooLarge = RoomServerError(status: 0, message: String(localized: "The image response is too large."))
+        if response.expectedContentLength > maximum {
+            bytes.task.cancel()
+            throw tooLarge
+        }
+        for try await byte in bytes {
+            if data.count == maximum {
+                bytes.task.cancel()
+                throw tooLarge
+            }
+            data.append(byte)
+        }
+        return (data, response)
     }
 
     func urlSession(
@@ -180,6 +202,18 @@ struct FriendsTransport: Sendable {
         body["action"] = action
         return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body,
                                    numberFields: numbers, flagFields: flags, listFields: lists, objectFields: objects, includeOrigin: true)
+    }
+
+    func directImage<Response: Decodable & Sendable>(
+        _ type: Response.Type, _ action: String, account: AccountCredentials, peer: String, fields: [String: String]
+    ) async throws -> Response {
+        var body = fields
+        body["action"] = action
+        body["actorCode"] = account.profile.code
+        body["code"] = peer
+        let limit = ((RoomFriendImageDescriptor.byteLimit + 2) / 3) * 4 + 32 * 1024
+        return try await http.call(type, origin: origin, path: "api/friends/direct-image", token: account.token,
+                                   body: body, includeOrigin: true, maximumResponseBytes: limit)
     }
 
     func receivedAgents(

@@ -79,6 +79,7 @@ struct RoomRootView: View {
                     .navigationDestination(for: String.self) { id in
                         if let chat = chatForDestination(id) {
                             RoomChatView(store: store, chat: chat,
+                                isActiveChat: tab == .chats && chatPath.last == id,
                                 allowReadObservation: tab == .chats && chatPath.last == id && sheet == nil && store.errorMessage == nil,
                                 draft: draftBinding(for: id))
                         } else {

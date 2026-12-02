@@ -25,6 +25,10 @@ For Friends direct messages, the current account’s read position advances when
 
 With a Friends server that supports replies, press and hold a direct or group message and choose Reply. The composer shows the quote before sending. Tap a loaded quote to return to its message.
 
+The paperclip appears after a [Friends server](../../docs/personal/friends.md#好友私信图片) confirms `directImageEligible: true` for the current direct chat between verified, accepted friends. Select one photo, add an optional caption or quote, then tap Send. The iPhone prepares a JPEG within the server’s limits. Retry keeps the original photo, caption, quote and receipt. Removing the photo explicitly returns its caption to the text draft. The app keeps a photo draft in memory for the open conversation if the server pauses new sends.
+
+Tap **Open photo** to fetch a historical photo. Before presenting it, the app checks that the current account remains signed in and the friendship is unchanged. The system share sheet is available after the photo opens. Images stay downloadable when the server pauses new photo sending. The app clears its private photo state when the account, conversation or friendship changes. Older servers continue with the text composer.
+
 ## Track an Agent run
 
 In a paired Mac Agent conversation, choose **Track run** below the owner message that started an eligible run. One run can be tracked at a time. When iOS allows Live Activities, its phase appears on the Lock Screen and Dynamic Island. **Stop tracking run** in the conversation ends the activity. Sources without run status support keep the usual conversation controls.
