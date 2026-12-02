@@ -71,6 +71,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         body: [String: String]? = nil, numberFields: [String: Int] = [:], flagFields: [String: Bool] = [:],
         listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
         objectListFields: [String: [[String: String]]] = [:],
+        nullFields: [String] = [],
         includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil,
         pathComponents: [String] = []
     ) async throws -> Value {
@@ -89,6 +90,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             for (key, value) in listFields { data[key] = value }
             for (key, value) in objectFields { data[key] = value }
             for (key, value) in objectListFields { data[key] = value }
+            for key in nullFields { data[key] = NSNull() }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
         }
         let (data, response) = if let maximumResponseBytes {
@@ -229,6 +231,13 @@ struct FriendsTransport: Sendable {
         let limit = ((RoomFriendImageDescriptor.byteLimit + 2) / 3) * 4 + 32 * 1024
         return try await http.call(type, origin: origin, path: "api/friends/direct-image", token: account.token,
                                    body: body, includeOrigin: true, maximumResponseBytes: limit)
+    }
+
+    func react(_ intent: RoomFriendReactionIntent, account: AccountCredentials, clientID: String) async throws {
+        struct Reply: Decodable { let ok: Bool }
+        let result = try await http.call(Reply.self, origin: origin, path: "api/friends", token: account.token,
+                                         body: intent.fields(clientID: clientID), nullFields: intent.nullFields, includeOrigin: true)
+        guard result.ok else { throw RoomServerError(status: 0, message: "The server did not confirm the reaction.") }
     }
 
     func liveActivity<Response: Decodable & Sendable>(

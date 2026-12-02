@@ -38,6 +38,7 @@ struct RoomChatView: View {
     @State private var textAttachmentSendAttempt: UUID?
     @State private var textAttachmentError: String?
     @State private var confirmsDiscardingAttachmentRetry = false
+    @State private var reactionAttempt: ReactionAttempt?
     @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
@@ -65,6 +66,17 @@ struct RoomChatView: View {
     private var activeHistoryRequest: OlderHistoryRequest? {
         guard let olderHistoryRequest, olderHistoryRequest.context == historyContext else { return nil }
         return olderHistoryRequest
+    }
+
+    private struct ReactionAttempt: Equatable {
+        let context: RoomFriendReactionContext
+        let messageID: String
+        let choice: RoomFriendReactionChoice
+    }
+
+    private var reactionAccess: RoomFriendReactionContext? {
+        guard isActiveChat, allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil else { return nil }
+        return store.friendReactionContext(in: chat)
     }
 
     private var photoScope: RoomFriendImageScope? {
@@ -119,6 +131,7 @@ struct RoomChatView: View {
         let read = visibleRead
         let olderRequest = activeHistoryRequest
         let pickerID = textFilePickerID
+        let reaction = reactionAttempt?.context == reactionAccess ? reactionAttempt : nil
         ScrollViewReader { scroll in
             ScrollView {
                 timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil)
@@ -183,6 +196,7 @@ struct RoomChatView: View {
         } message: {
             Text("The previous send may already have reached the Agent.")
         }
+        .onChange(of: reactionAccess) { _, _ in reactionAttempt = nil }
         .onChange(of: viewingPhoto?.friendImage) { previous, image in
             if image == nil || (previous != nil && previous != image) { photoViewer = RoomChatPhotoViewer() }
         }
@@ -193,6 +207,12 @@ struct RoomChatView: View {
         .task(id: olderRequest) {
             guard let olderRequest else { return }
             await loadOlderHistory(olderRequest)
+        }
+        .task(id: reaction) {
+            guard let reaction, reactionAccess == reaction.context else { return }
+            await store.updateFriendReaction(reaction.choice, to: reaction.messageID,
+                                             in: chat, context: reaction.context)
+            if !Task.isCancelled, reactionAttempt == reaction { reactionAttempt = nil }
         }
         .task(id: read) {
             guard let read else { return }
@@ -353,6 +373,16 @@ struct RoomChatView: View {
                 photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
             } : nil)
             .accessibilityIdentifier("room-message-\(message.id)")
+        if let context = store.friendReactionContext(in: chat), store.canReact(to: message.id) {
+            RoomFriendReactionMenu(message: message,
+                                   summary: RoomFriendReactionSummary(message.friendReactions, actorCode: context.actorCode),
+                                   unconfirmed: reactionAttempt?.messageID != message.id &&
+                                       store.hasUnconfirmedFriendReaction(message.id, in: context)) { choice in
+                guard reactionAccess == context, reactionAttempt == nil else { return }
+                reactionAttempt = ReactionAttempt(context: context, messageID: message.id, choice: choice)
+            }
+            .disabled(reactionAccess != context || reactionAttempt != nil)
+        }
         if message.isMine, let run = message.trackableRun, run.phase?.isTerminal == false,
            store.canTrackAgentRun(in: chat) {
             Button {
@@ -783,6 +813,101 @@ private struct RoomTextAttachmentLabel: View {
             Image(systemName: "doc.text").accessibilityHidden(true)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+private struct RoomFriendReactionMenu: View {
+    let message: RoomMessage
+    let summary: RoomFriendReactionSummary
+    let unconfirmed: Bool
+    let choose: (RoomFriendReactionChoice) -> Void
+
+    private var usedEmoji: [RoomFriendReactionEmoji] {
+        RoomFriendReactionEmoji.allCases.filter { summary.counts[$0, default: 0] > 0 }
+    }
+
+    private var accessibilitySummary: String {
+        let counts = usedEmoji.map { emoji in
+            let name = emoji.name
+            let count = summary.counts[emoji, default: 0]
+            return String(localized: "\(name), \(count)")
+        }
+        var values = counts
+        if let own = summary.ownEmoji {
+            values.append(String(localized: "Your reaction: \(own.name)"))
+        }
+        if unconfirmed { values.append(String(localized: "Reaction unconfirmed")) }
+        return values.formatted(.list(type: .and))
+    }
+
+    var body: some View {
+        Menu {
+            if unconfirmed {
+                Button("Retry reaction", systemImage: "arrow.clockwise") { choose(.retry) }
+                    .accessibilityIdentifier("room-friend-reaction-retry")
+            } else {
+                ForEach(RoomFriendReactionEmoji.allCases, id: \.self) { emoji in
+                    Button { choose(.select(emoji)) } label: {
+                        if summary.ownEmoji == emoji {
+                            Label("\(emoji.rawValue) \(emoji.name)", systemImage: "checkmark")
+                        } else {
+                            Text("\(emoji.rawValue) \(emoji.name)")
+                        }
+                    }
+                    .accessibilityLabel(Text(emoji.name))
+                    .accessibilityAddTraits(summary.ownEmoji == emoji ? .isSelected : [])
+                    .accessibilityIdentifier("room-friend-reaction-choice-\(emoji.rawValue)")
+                    .disabled(summary.ownEmoji == emoji)
+                }
+                if summary.ownEmoji != nil {
+                    Button("Remove reaction", systemImage: "minus.circle") { choose(.remove) }
+                        .accessibilityIdentifier("room-friend-reaction-remove")
+                }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                if summary.total == 0 {
+                    Image(systemName: "face.smiling")
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 3) {
+                            ForEach(usedEmoji, id: \.self) { emoji in
+                                Text("\(emoji.rawValue) \(summary.counts[emoji, default: 0])")
+                                    .padding(.horizontal, 4)
+                                    .background(summary.ownEmoji == emoji ? RoomTheme.accent.opacity(0.16) : .clear, in: .capsule)
+                            }
+                        }
+                        Label(summary.total.formatted(), systemImage: summary.ownEmoji == nil ? "face.smiling" : "checkmark.circle")
+                    }
+                }
+                if unconfirmed { Image(systemName: "exclamationmark.circle") }
+            }
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .foregroundStyle(summary.ownEmoji != nil ? RoomTheme.accent : .secondary)
+            .padding(.horizontal, 9)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Message reactions")
+        .accessibilityValue(Text(accessibilitySummary))
+        .accessibilityIdentifier("room-friend-reactions-\(message.id)")
+        .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
+    }
+}
+
+private extension RoomFriendReactionEmoji {
+    var name: String {
+        switch self {
+        case .thumbsUp: String(localized: "Thumbs up")
+        case .heart: String(localized: "Heart")
+        case .laugh: String(localized: "Laugh")
+        case .celebrate: String(localized: "Celebrate")
+        case .think: String(localized: "Thinking")
+        case .eyes: String(localized: "Eyes")
+        case .check: String(localized: "Check mark")
+        }
     }
 }
 

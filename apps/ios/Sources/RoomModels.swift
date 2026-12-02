@@ -109,6 +109,98 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var trackableRun: RoomAgentRunStatus? = nil
     var friendImage: RoomFriendImageDescriptor? = nil
     var textAttachments: [RoomOwnedTextAttachmentSummary] = []
+    var friendReactions: [RoomFriendReaction] = []
+}
+
+enum RoomFriendReactionEmoji: String, CaseIterable, Codable, Sendable {
+    case thumbsUp = "👍", heart = "❤️", laugh = "😂", celebrate = "🎉", think = "🤔", eyes = "👀", check = "✅"
+}
+
+enum RoomFriendReactionChoice: Equatable {
+    case select(RoomFriendReactionEmoji)
+    case remove
+    case retry
+}
+
+struct RoomFriendReaction: Decodable, Hashable, Sendable {
+    let from: String
+    let emoji: String
+}
+
+struct RoomFriendReactionSummary: Equatable {
+    private(set) var counts: [RoomFriendReactionEmoji: Int] = [:]
+    private(set) var ownEmoji: RoomFriendReactionEmoji?
+    private(set) var total = 0
+
+    init(_ reactions: [RoomFriendReaction], actorCode: String) {
+        var seen = Set<String>()
+        for reaction in reactions {
+            guard let emoji = RoomFriendReactionEmoji(rawValue: reaction.emoji), seen.insert(reaction.from).inserted else { continue }
+            counts[emoji, default: 0] += 1
+            total += 1
+            if reaction.from == actorCode { ownEmoji = emoji }
+        }
+    }
+}
+
+enum RoomFriendReactionDestination: Hashable, Codable, Sendable {
+    case direct(peer: String, acceptedVersion: Int?)
+    case group(id: String)
+
+    var action: String {
+        switch self {
+        case .direct: "react"
+        case .group: "group-react"
+        }
+    }
+
+    var field: (name: String, value: String) {
+        switch self {
+        case .direct(let peer, _): ("code", peer)
+        case .group(let id): ("groupId", id)
+        }
+    }
+}
+
+struct RoomFriendReactionContext: Hashable, Sendable {
+    let sessionID: UUID
+    let actorCode: String
+    let destination: RoomFriendReactionDestination
+    let groupScope: UUID?
+}
+
+struct RoomFriendReactionIntent: Equatable, Codable, Sendable {
+    let actorCode: String
+    let destination: RoomFriendReactionDestination
+    let messageID: String
+    let emoji: RoomFriendReactionEmoji?
+
+    func fields(clientID: String) -> [String: String] {
+        var body = ["action": destination.action, "actorCode": actorCode, destination.field.name: destination.field.value,
+                    "messageId": messageID, "clientId": clientID]
+        body["emoji"] = emoji?.rawValue
+        return body
+    }
+
+    var nullFields: [String] { emoji == nil ? ["emoji"] : [] }
+
+    static func needsRetry(status: Int?) -> Bool {
+        guard let status else { return true }
+        return !(400...499).contains(status) || status == 408 || status == 429
+    }
+}
+
+enum RoomFriendReactionFailure: Equatable {
+    case retry, invalidateConversation, expireAccount, refreshAccount, report
+
+    init(status: Int?, code: String?) {
+        switch (status, code) {
+        case (403, _): self = .invalidateConversation
+        case (401, "friend_login_required"): self = .expireAccount
+        case (401, _), (409, "friend_login_changed"): self = .refreshAccount
+        default: self = RoomFriendReactionIntent.needsRetry(status: status) ? .retry : .report
+        }
+    }
 }
 
 struct RoomFriendsMessageHistory {
@@ -120,6 +212,18 @@ struct RoomFriendsMessageHistory {
     private var paginationGeneration = UUID()
 
     var messages: [RoomMessage] { older + latest }
+
+    func reactionReadAnchor(for messageID: String) -> String? {
+        guard let index = older.firstIndex(where: { $0.id == messageID }) else { return nil }
+        let next = older.index(after: index)
+        return next < older.endIndex ? older[next].id : latest.first?.id
+    }
+
+    mutating func replaceOlderReactions(_ reactions: [RoomFriendReaction], for messageID: String) -> Bool {
+        guard let index = older.firstIndex(where: { $0.id == messageID }) else { return false }
+        older[index].friendReactions = reactions
+        return true
+    }
 
     func context(chatID: String, sessionID: UUID, scope: RoomFriendsHistoryContext.Scope) -> RoomFriendsHistoryContext? {
         guard let cursor else { return nil }
@@ -441,6 +545,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let managedMatrix: Bool?
     let messageReplies: Bool?
+    let messageReactions: Bool?
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
     let liveActivityRegistration: Bool?
@@ -529,6 +634,7 @@ struct FriendGroupMessage: Decodable, Sendable {
     let targetAgentId: String?
     let jobState: String?
     let replyTo: String?
+    let reactions: [RoomFriendReaction]?
 }
 
 struct FriendInbox: Decodable, Sendable {
@@ -550,8 +656,9 @@ struct FriendMessage: Decodable, Sendable {
     let createdAt: Date?
     let replyTo: String?
     let image: RoomFriendImageDescriptor?
+    let reactions: [RoomFriendReaction]?
 
-    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image }
+    private enum CodingKeys: String, CodingKey { case id, from, text, createdAt, replyTo, image, reactions }
 
     init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -561,6 +668,7 @@ struct FriendMessage: Decodable, Sendable {
         createdAt = try values.decodeIfPresent(Date.self, forKey: .createdAt)
         replyTo = try values.decodeIfPresent(String.self, forKey: .replyTo)
         image = try? values.decode(RoomFriendImageDescriptor.self, forKey: .image)
+        reactions = try values.decodeIfPresent([RoomFriendReaction].self, forKey: .reactions)
     }
 }
 
