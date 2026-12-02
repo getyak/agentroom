@@ -113,7 +113,7 @@ export function WorkspaceExcerptShare({ endpoint, excerpt, onClose, onShared, on
   }
 
   return <Modal title="分享记忆片段" className="im-dialog im-workspace-excerpt-dialog" onClose={() => { if (!busyRef.current) onClose(); }}>
-    <div className="im-workspace-excerpt" data-testid="im-workspace-excerpt">
+    <div className="im-form im-workspace-excerpt" data-testid="im-workspace-excerpt">
       <pre dir="auto" data-testid="im-workspace-excerpt-preview">{excerpt.text}</pre>
       {!friends && !error && <p role="status">正在读取好友群…</p>}
       {friends && !actorCode && <p role="status">登录 AgentRoom 账号后即可分享。</p>}

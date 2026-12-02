@@ -1,8 +1,10 @@
 .im-app .im-agent-dialog.modal { width: min(568px, calc(100vw - 24px)); }
 .im-agent-profile { padding: 24px; }
 .im-agent-field .im-agent-workspace-text { font-family: var(--font-mono, ui-monospace, monospace); min-height: 140px; resize: vertical; }
-.im-workspace-excerpt { display: grid; gap: 14px; }
+.im-form.im-workspace-excerpt { display: grid; gap: 14px; padding: 16px clamp(16px, 5vw, 24px) 22px; }
 .im-workspace-excerpt pre { margin: 0; padding: 12px; border: 1px solid var(--im-line); border-radius: 10px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow: auto; }
+.im-workspace-excerpt > p { margin: 0; }
+.im-workspace-excerpt > .im-agent-actions { justify-content: flex-end; }
 .im-workspace-excerpt-audience p { margin: 0 0 6px; }
 .im-workspace-excerpt-audience ul { display: grid; gap: 4px; margin: 0; padding-inline-start: 20px; max-height: 140px; overflow: auto; }
 .im-workspace-excerpt-audience small { color: var(--im-muted); margin-inline-start: 4px; }
