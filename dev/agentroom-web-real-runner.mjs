@@ -22,6 +22,7 @@ const { chromium, expect } = createRequire(new URL('../apps/desktop/package.json
 const exec = promisify(execFile);
 const email = 'runner-owner@example.test';
 const model = 'qwen2.5-0.5b-instruct';
+const contextWindow = 32_768;
 const generationLimit = 512;
 const prompt = 'What is the English word for the number after three? Reply with just one word.';
 const piConfig = join(work, 'pi');
@@ -181,7 +182,7 @@ await writeFile(join(piConfig, 'models.json'), JSON.stringify({
     'local-qwen': {
       baseUrl: modelOrigin + '/v1', api: 'openai-completions', apiKey: 'loopback-model',
       models: [{ id: model, name: 'Qwen2.5 0.5B Instruct', reasoning: false, input: ['text'],
-        contextWindow: 4096, maxTokens: generationLimit, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
+        contextWindow, maxTokens: generationLimit, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }],
     },
   },
 }), { mode: 0o600 });
@@ -191,7 +192,7 @@ const pageErrors = [];
 try {
   const modelProcess = start(modelServer, [
     '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
-    '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', String(generationLimit), '--temp', '0', '--log-verbosity', '4',
+    '--threads', '2', '--ctx-size', String(contextWindow), '--parallel', '1', '--predict', String(generationLimit), '--temp', '0', '--log-verbosity', '4',
   ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } }, observeModelRequest);
   await Promise.race([
     expect.poll(async () => {
