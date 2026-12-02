@@ -17,6 +17,8 @@ const accessKind = 'mobile_companion_device';
 const enrollmentKind = 'mobile_companion_enrollment';
 const sourceKey = 'mobile-companion-source';
 const webEpochKey = 'owned-workspace-relay-epoch';
+const terminalRunPhases = new Set(['completed', 'failed', 'blocked', 'cancelled']);
+const runStatuses = new Set(['queued', 'running', 'verifying', 'needs_input', 'unknown', ...terminalRunPhases]);
 const defaultChoices = [
   { key: 'once', label: '允许本次对话' },
   { key: '1d', label: '允许 1 天' },
@@ -133,6 +135,24 @@ function clientId(value, min = 8, max = 160) {
   return value;
 }
 
+function runTime(value) {
+  const time = typeof value === 'string' && Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : undefined;
+}
+
+function projectRunStatus(run, decisions = []) {
+  if (!runStatuses.has(run.status)) throw missing();
+  let phase = run.status;
+  if (run.stopUnconfirmed || run.requiresReconciliation) phase = 'unknown';
+  else if (run.cancelPending) phase = 'stopping';
+  else if (phase === 'needs_input' || (phase === 'running' &&
+      decisions.some(decision => decision.runId === run.id && decision.state === 'pending'))) phase = 'waiting_for_input';
+  return {
+    runId: run.id, phase, createdAt: runTime(run.createdAt), startedAt: runTime(run.startedAt),
+    finishedAt: terminalRunPhases.has(phase) ? runTime(run.finishedAt) : undefined,
+  };
+}
+
 function originalOnly(decision) {
   return decision.originalAppOnly === true || decision.authority === 'original_app_only'
     || decision.providerSource === 'original' || decision.capabilities?.response === 'original_app';
@@ -188,6 +208,15 @@ export function createMobileCompanion({
     withdrawalTask = ownedWorkspaceRelay.send({ action: 'owned-workspace-withdraw', sourceId: source().sourceId, epoch })
       .then(() => { withdrawnEpoch = epoch; }).catch(() => {}).finally(() => { withdrawalTask = null; });
   }
+
+  const runStatus = (threadId, runId) => {
+    const thread = requireThread(threadId);
+    const run = thread.runs?.find(item => item.id === runId);
+    if (!run || thread.sharedAgent || run.contactId !== threadAgent(thread) || store.get('mcp_request', run.id)) throw missing();
+    const message = thread.messages?.find(item => item.id === run.messageId);
+    if (message?.role !== 'user' || message.contactId !== 'self') throw missing();
+    return projectRunStatus(run, thread.decisions);
+  };
 
   function authorize(stillCurrent) {
     if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
@@ -423,6 +452,8 @@ export function createMobileCompanion({
     if (!match) throw missing();
     const [, type, id, suffix] = match;
     if (type === 'threads' && !suffix && method === 'GET') return threadDetail(requireThread(id));
+    const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
+    if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, current);
     if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, current);
     if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, current);

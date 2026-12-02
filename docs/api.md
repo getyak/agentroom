@@ -686,6 +686,7 @@ Paths below are relative to `/api/mobile/v1`.
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
 | GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,agents,threads,approvals}` scoped to this source. An explicit `true` enables email as a share audience |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages |
+| GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
@@ -695,6 +696,10 @@ Paths below are relative to `/api/mobile/v1`.
 | DELETE | `/device` | Revokes the current phone credential |
 
 A decision includes `id`, `threadId`, `title`, `summary`, `version`, `state`, `choices`, and the exact preview when available. Original-app-only cards have an empty choice list. A share trial decision has an ID starting with `card_`, uses the durable first-request ID, and returns `{thread:null}` on completion. The Mac's existing Agent Card worker handles approved work. A pending approval can emit a Friends mobile push event carrying only its source ID and opaque decision ID.
+
+The run status route requires the source-bound owner proof and current paired device. The ID must identify a run in the specified allowlisted direct Agent conversation, tied to a message sent by the owner. Shared runs, scheduled messages and child tool operations are ineligible. Unknown IDs and ineligible runs return `404`.
+
+The response is `{runId,phase,createdAt?,startedAt?,finishedAt?}`. The phase is one of `queued`, `running`, `waiting_for_input`, `verifying`, `stopping`, `completed`, `failed`, `blocked`, `cancelled` or `unknown`. A pending decision only affects the exact running run it belongs to. An uncertain stop or outstanding reconciliation reports `unknown`. Timestamps come from the persisted run, and `finishedAt` is available only for confirmed terminal phases. This endpoint reads a previously known canonical run ID. The companion's message submission contract continues to return the thread.
 
 Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
 

@@ -89,6 +89,85 @@ async function fixture(t, configChanges = {}) {
     invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); } };
 }
 
+function ownerRun(store, threadId, contactId) {
+  const thread = store.get('thread', threadId);
+  const run = store.appendRun(thread, { contactId, mode: 'codex', text: 'Private prompt' });
+  thread.messages.find(message => message.id === run.messageId).contactId = 'self';
+  store.put('thread', thread);
+  return run;
+}
+
+const runPath = (thread, run) => '/threads/' + thread.id + '/runs/' + run.id;
+
+test('run status projects the selected run and its own pending decision', async t => {
+  const f = await fixture(t, { agentIds: ['agent_a', 'agent_b'], allowApprovals: false });
+  const first = ownerRun(f.store, f.visible.id, 'agent_a');
+  const queued = ownerRun(f.store, f.visible.id, 'agent_a');
+  const second = ownerRun(f.store, f.hidden.id, 'agent_b');
+  const startedAt = '2026-12-03T01:00:00.000Z', finishedAt = '2026-12-03T01:01:00.000Z';
+  f.store.updateThread(f.visible.id, thread => {
+    Object.assign(thread.runs[0], { status: 'running', startedAt, progress: { phase: 'thinking', text: 'private progress' } });
+    thread.decisions.push({ id: 'dec_fixture', runId: first.id, state: 'pending', preview: 'private approval' });
+  });
+  f.store.updateThread(f.hidden.id, thread => { Object.assign(thread.runs[0], { status: 'running', startedAt }); });
+  await f.pair();
+  const [a, b, c] = await Promise.all([
+    f.api(runPath(f.visible, first)), f.api(runPath(f.hidden, second)), f.api(runPath(f.visible, queued)),
+  ]);
+  assert.deepEqual(a, { status: 200, value: { runId: first.id, phase: 'waiting_for_input', createdAt: first.createdAt, startedAt } });
+  assert.deepEqual(b, { status: 200, value: { runId: second.id, phase: 'running', createdAt: second.createdAt, startedAt } });
+  assert.deepEqual(c, { status: 200, value: { runId: queued.id, phase: 'queued', createdAt: queued.createdAt } });
+  assert.equal((await f.api(runPath(f.visible, second))).status, 404);
+
+  for (const [fields, phase, terminal] of [
+    [{ status: 'needs_input' }, 'waiting_for_input', false],
+    [{ status: 'verifying' }, 'verifying', false],
+    [{ status: 'cancelled', cancelPending: true, finishedAt }, 'stopping', false],
+    [{ status: 'blocked', cancelPending: false, stopUnconfirmed: true }, 'unknown', false],
+    [{ status: 'queued', stopUnconfirmed: false, requiresReconciliation: true }, 'unknown', false],
+    [{ status: 'unknown', requiresReconciliation: false }, 'unknown', false],
+    [{ status: 'completed' }, 'completed', true],
+    [{ status: 'failed' }, 'failed', true],
+    [{ status: 'blocked' }, 'blocked', true],
+    [{ status: 'cancelled' }, 'cancelled', true],
+  ]) {
+    f.store.updateThread(f.visible.id, thread => { Object.assign(thread.runs[0], { ...fields, finishedAt }); });
+    assert.deepEqual(await f.api(runPath(f.visible, first)), { status: 200, value: {
+      runId: first.id, phase, createdAt: first.createdAt, startedAt, ...(terminal && { finishedAt }),
+    } });
+  }
+  f.store.updateThread(f.visible.id, thread => { thread.runs[0].status = 'unrecognized'; });
+  assert.equal((await f.api(runPath(f.visible, first))).status, 404);
+});
+
+test('run status requires a paired owner and an eligible Agent and owner message', async t => {
+  const f = await fixture(t);
+  const visible = ownerRun(f.store, f.visible.id, 'agent_a');
+  const hidden = ownerRun(f.store, f.hidden.id, 'agent_b');
+  const mismatched = ownerRun(f.store, f.visible.id, 'agent_b');
+  const serviceRun = ownerRun(f.store, f.visible.id, 'agent_a');
+  const child = ownerRun(f.store, f.visible.id, 'agent_a');
+  f.store.put('mcp_request', { id: child.id, parentRunId: visible.id, threadId: f.visible.id });
+  f.store.updateThread(f.visible.id, thread => {
+    Object.assign(thread.messages.find(message => message.id === serviceRun.messageId), { role: 'system', contactId: null });
+  });
+  const path = runPath(f.visible, visible);
+  assert.equal((await f.api(path)).status, 401);
+  await f.pair();
+  assert.equal((await f.api(path)).status, 200);
+  assert.equal((await f.api(path, null, { ownerToken: key() })).status, 401);
+  assert.equal((await f.api(path, null, { headers: { Origin: publicOrigin } })).status, 403);
+  assert.equal((await f.api(runPath(f.hidden, hidden))).status, 404);
+  assert.equal((await f.api(runPath(f.visible, mismatched))).status, 404);
+  assert.equal((await f.api(runPath(f.visible, serviceRun))).status, 404);
+  assert.equal((await f.api(runPath(f.visible, child))).status, 404);
+  f.store.put('contact', { ...f.store.get('contact', 'agent_a'), added: false });
+  assert.equal((await f.api(path)).status, 404);
+  f.store.put('contact', { ...f.store.get('contact', 'agent_a'), added: true });
+  assert.equal((await f.api('/device', null, { method: 'DELETE' })).status, 200);
+  assert.equal((await f.api(path)).status, 401);
+});
+
 test('enrollment pins an owner and a one-time code and each device request requires the current login', async t => {
   const f = await fixture(t);
   assert.equal((await f.api('/state')).status, 401);
