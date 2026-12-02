@@ -10,6 +10,8 @@ const pushVersion = '1';
 const retryDelays = [1000, 5000, 30_000, 120_000];
 const retryable = status => status == null || status === 429 || status >= 500;
 const invalid = () => new APIError(400, 'mobile_push_invalid', '通知参数无效');
+const deliveryTables = ['mobile_push_delivery', 'mobile_push_group_delivery'];
+const queuedDeliveries = deliveryTables.map((table, index) => `SELECT ${index} AS queue, * FROM ${table}`).join(' UNION ALL ');
 
 export class FriendsMobilePush {
   constructor(db, clock, send) {
@@ -23,32 +25,46 @@ export class FriendsMobilePush {
         token TEXT NOT NULL UNIQUE,
         PRIMARY KEY(session_hash)
       );
+      CREATE TABLE IF NOT EXISTS mobile_push_group_devices (
+        session_hash TEXT PRIMARY KEY REFERENCES mobile_push_devices(session_hash) ON DELETE CASCADE,
+        token TEXT NOT NULL
+      );
       CREATE TABLE IF NOT EXISTS mobile_push_events (
         receipt TEXT PRIMARY KEY, created_at INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS mobile_push_event_expiry ON mobile_push_events(created_at);
-      CREATE TABLE IF NOT EXISTS mobile_push_delivery (
-        receipt TEXT NOT NULL REFERENCES mobile_push_events(receipt) ON DELETE CASCADE,
-        session_hash TEXT NOT NULL REFERENCES friend_login_sessions(token_hash) ON DELETE CASCADE,
-        token TEXT NOT NULL, payload TEXT NOT NULL, next_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
-        PRIMARY KEY(receipt, token)
-      );
-      CREATE INDEX IF NOT EXISTS mobile_push_due ON mobile_push_delivery(next_at);
+      ${deliveryTables.map(table => `
+        CREATE TABLE IF NOT EXISTS ${table} (
+          receipt TEXT NOT NULL REFERENCES mobile_push_events(receipt) ON DELETE CASCADE,
+          session_hash TEXT NOT NULL REFERENCES friend_login_sessions(token_hash) ON DELETE CASCADE,
+          token TEXT NOT NULL, payload TEXT NOT NULL, next_at INTEGER NOT NULL, attempt INTEGER NOT NULL DEFAULT 0,
+          PRIMARY KEY(receipt, token)
+        );
+        CREATE INDEX IF NOT EXISTS ${table}_due ON ${table}(next_at);
+      `).join('')}
     `);
     this.kick();
   }
 
   get enabled() { return typeof this.send === 'function'; }
 
-  register(sessionToken, token) {
+  register(sessionToken, token, groupMessages) {
     if (!this.enabled) throw new APIError(503, 'mobile_push_unconfigured', '这个服务尚未开启 iPhone 通知');
-    if (typeof token !== 'string' || !tokenPattern.test(token)) throw invalid();
+    if (typeof token !== 'string' || !tokenPattern.test(token) || (groupMessages !== undefined && groupMessages !== 1)) throw invalid();
     const sessionHash = digest(sessionToken);
     this.db.prepare('DELETE FROM mobile_push_devices WHERE token=? AND session_hash<>?').run(token, sessionHash);
     this.db.prepare(`
-      INSERT INTO mobile_push_devices VALUES (?,?)
+      INSERT INTO mobile_push_devices(session_hash,token) VALUES (?,?)
       ON CONFLICT(session_hash) DO UPDATE SET token=excluded.token
     `).run(sessionHash, token);
+    if (groupMessages === 1) {
+      this.db.prepare(`
+        INSERT INTO mobile_push_group_devices VALUES (?,?)
+        ON CONFLICT(session_hash) DO UPDATE SET token=excluded.token
+      `).run(sessionHash, token);
+    } else {
+      this.db.prepare('DELETE FROM mobile_push_group_devices WHERE session_hash=?').run(sessionHash);
+    }
     return { ok: true };
   }
 
@@ -60,31 +76,35 @@ export class FriendsMobilePush {
   sourceNotice(owner, { sourceId, noticeId, kind }) {
     if (!idPattern.test(sourceId || '') || !idPattern.test(noticeId || '') || kind !== 'approval') throw invalid();
     if (!this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId)) throw invalid();
-    this.notify(owner, { kind, sourceId, noticeId, eventId: `${sourceId}/${noticeId}` });
+    this.enqueue(owner, { kind, sourceId, noticeId, eventId: `${sourceId}/${noticeId}` });
     return { ok: true };
   }
 
-  notify(owner, { kind, noticeId, sourceId, eventId }) {
+  // The caller commits this outbox entry with the change it describes, then kicks delivery.
+  enqueue(owner, { kind, noticeId, sourceId, eventId }) {
     if (!this.enabled || this.closed) return;
     const now = this.clock();
+    const group = kind === 'group';
     const devices = this.db.prepare(`
       SELECT d.token,d.session_hash FROM mobile_push_devices d JOIN friend_login_sessions s ON s.token_hash=d.session_hash
-      WHERE s.code=? AND s.expires_at>?
-    `).all(owner, now);
+      LEFT JOIN mobile_push_group_devices g ON g.session_hash=d.session_hash AND g.token=d.token
+      WHERE s.code=? AND s.expires_at>? AND (?=0 OR g.session_hash IS NOT NULL)
+    `).all(owner, now, Number(group));
     if (!devices.length) return;
     this.db.prepare('DELETE FROM mobile_push_events WHERE created_at<?').run(now - 7 * day);
     const receipt = digest(JSON.stringify([pushVersion, owner, kind, eventId]));
     if (!this.db.prepare('INSERT OR IGNORE INTO mobile_push_events VALUES (?,?)').run(receipt, now).changes) return;
-    const approval = kind !== 'friend';
+    const approval = kind === 'approval';
+    const body = approval ? '有一条请求待处理' : group ? '收到一条好友群消息' : '收到一条好友消息';
+    const threadId = approval ? 'approvals' : group ? `group-${noticeId}` : 'friend-messages';
     const payload = {
-      aps: { alert: { title: 'AgentRoom', body: approval ? '有一条请求待处理' : '收到一条好友消息' }, sound: 'default',
-        'thread-id': approval ? 'approvals' : 'friend-messages' },
-      kind, noticeId, ...(sourceId && { sourceId }),
+      aps: { alert: { title: 'AgentRoom', body }, sound: 'default', 'thread-id': threadId },
+      kind, noticeId, ...(sourceId && { sourceId }), ...(group && { recipientCode: owner }),
     };
-    const insert = this.db.prepare('INSERT INTO mobile_push_delivery (receipt,session_hash,token,payload,next_at) VALUES (?,?,?,?,?)');
+    const table = deliveryTables[Number(group)];
+    const insert = this.db.prepare(`INSERT INTO ${table} (receipt,session_hash,token,payload,next_at) VALUES (?,?,?,?,?)`);
     const encoded = JSON.stringify(payload);
     for (const { token, session_hash: sessionHash } of devices) insert.run(receipt, sessionHash, token, encoded, now);
-    this.kick();
   }
 
   kick() {
@@ -95,7 +115,9 @@ export class FriendsMobilePush {
     void this.drain().catch(() => {}).finally(() => {
       this.draining = false;
       if (this.closed) return;
-      const next = this.db.prepare('SELECT min(next_at) AS at FROM mobile_push_delivery').get().at;
+      const next = this.db.prepare(`SELECT min(at) AS at FROM (${
+        deliveryTables.map(table => `SELECT min(next_at) AS at FROM ${table}`).join(' UNION ALL ')
+      })`).get().at;
       if (next == null) return;
       const delay = Math.min(Math.max(10, next - this.clock()), 60_000);
       this.timer = setTimeout(() => this.kick(), delay);
@@ -105,29 +127,41 @@ export class FriendsMobilePush {
 
   async drain() {
     const clock = this.clock();
-    const due = this.db.prepare('SELECT * FROM mobile_push_delivery WHERE next_at<=? ORDER BY next_at LIMIT 20').all(clock);
-    const remove = this.db.prepare('DELETE FROM mobile_push_delivery WHERE receipt=? AND token=?');
+    const due = this.db.prepare(`SELECT * FROM (${queuedDeliveries}) WHERE next_at<=? ORDER BY next_at LIMIT 20`).all(clock);
+    const remove = deliveryTables.map(table => this.db.prepare(`DELETE FROM ${table} WHERE receipt=? AND token=?`));
+    const retryDelivery = deliveryTables.map(table => this.db.prepare(
+      `UPDATE ${table} SET next_at=?,attempt=attempt+1 WHERE receipt=? AND token=?`));
     const registration = this.db.prepare(`
-      SELECT 1 FROM mobile_push_devices d JOIN friend_login_sessions s ON s.token_hash=d.session_hash
+      SELECT s.code,g.session_hash IS NOT NULL AS group_messages
+      FROM mobile_push_devices d JOIN friend_login_sessions s ON s.token_hash=d.session_hash
+      LEFT JOIN mobile_push_group_devices g ON g.session_hash=d.session_hash AND g.token=d.token
       WHERE d.session_hash=? AND d.token=? AND s.expires_at>?
+    `);
+    const groupMember = this.db.prepare(`
+      SELECT 1 FROM friend_group_members WHERE group_id=? AND code=? AND state='joined'
     `);
     for (const row of due) {
       if (this.closed) return;
-      if (!registration.get(row.session_hash, row.token, this.clock())) {
-        remove.run(row.receipt, row.token);
+      const device = registration.get(row.session_hash, row.token, this.clock());
+      if (!device) {
+        remove[row.queue].run(row.receipt, row.token);
+        continue;
+      }
+      const payload = JSON.parse(row.payload);
+      if (payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) {
+        remove[row.queue].run(row.receipt, row.token);
         continue;
       }
       let status;
-      try { status = await this.send(row.token, JSON.parse(row.payload)); } catch { /* Keep the durable job for retry. */ }
+      try { status = await this.send(row.token, payload); } catch { /* Keep the durable job for retry. */ }
       if (this.closed) return;
       const retry = retryable(status) && retryDelays[row.attempt];
       if (retry) {
-        this.db.prepare('UPDATE mobile_push_delivery SET next_at=?,attempt=attempt+1 WHERE receipt=? AND token=?')
-          .run(this.clock() + retry, row.receipt, row.token);
+        retryDelivery[row.queue].run(this.clock() + retry, row.receipt, row.token);
         continue;
       }
       if (status === 410) this.db.prepare('DELETE FROM mobile_push_devices WHERE token=? AND session_hash=?').run(row.token, row.session_hash);
-      remove.run(row.receipt, row.token);
+      remove[row.queue].run(row.receipt, row.token);
     }
   }
 

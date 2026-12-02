@@ -322,6 +322,11 @@ export class FriendGroups {
       if (agent) this.db.prepare(`
         INSERT INTO friend_group_jobs(id,group_id,agent_id,trigger_id,owner,state,created_at) VALUES (?,?,?,?,?,'queued',?)
       `).run(randomUUID(), group.id, agent.id, messageId, agent.owner, stamp);
+      if (this.directory.mobilePush.enabled) {
+        for (const recipient of this.audience(group.id, code)) {
+          this.directory.mobilePush.enqueue(recipient, { kind: 'group', noticeId: group.id, eventId: messageId });
+        }
+      }
       this.bump(group.id);
       return { message: this.rowMessage({ id: messageId, sender: code, author_name: this.directory.person(code).name, text, created_at: stamp, target_agent_id: target }) };
     });
