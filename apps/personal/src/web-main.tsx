@@ -6,5 +6,5 @@ import "./friends.css";
 import "./web-workspace.css";
 
 createRoot(document.getElementById("root")!).render(
-  <StrictMode><FriendsAccountProvider keepFresh><WebWorkspace /></FriendsAccountProvider></StrictMode>,
+  <StrictMode><FriendsAccountProvider liveBrowser><WebWorkspace /></FriendsAccountProvider></StrictMode>,
 );
