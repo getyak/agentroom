@@ -4,6 +4,7 @@ import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
+import { friendAction, friendError } from "./friend-api";
 import { friendShareUrl } from "./friend-share-links";
 
 export type FriendPerson = { code: string; name: string };
@@ -13,9 +14,6 @@ export type FriendReaction = { from: string; emoji: string };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[] };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
 export type SourceAgent = { id: string; name: string };
-
-export const friendAction = <T,>(action: string, payload: Record<string, unknown> = {}) => api<T>("/friends", { action, ...payload });
-export const friendError = (error: unknown) => error instanceof Error ? error.message : "好友服务暂时无法连接";
 
 export function FriendMessageReactions({ message, profile, name, submit }: {
   message: { id: string; reactions?: FriendReaction[] }; profile: FriendPerson; name: (code: string) => string;
@@ -49,9 +47,9 @@ export function FriendMessageReactions({ message, profile, name, submit }: {
   </>;
 }
 
-export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
+export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inviteOnly = false, onDecline }: {
   rooms: FriendRoomSummary[]; friends: FriendPerson[]; open: (id: string) => void; refresh: () => Promise<unknown>;
-  legacy?: boolean;
+  legacy?: boolean; inviteOnly?: boolean; onDecline?: () => void;
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -77,8 +75,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
     });
   };
   return <section className="friends-list" aria-label={legacy ? "旧版好友群" : "好友群"} data-testid="friends-groups">
-    <header className="friends-row"><h3>{legacy ? "旧版好友群" : "好友群"}</h3>
-      <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : legacy ? "建立旧版群聊" : "新建群聊"}</button></header>
+    <header className="friends-row"><h3>{inviteOnly ? "群聊邀请" : legacy ? "旧版好友群" : "好友群"}</h3>
+      {!inviteOnly && <button type="button" className="friends-button" disabled={!friends.length || busy} onClick={() => setCreating(!creating)} data-testid="friends-group-new"><Plus size={16} />{creating ? "取消新建" : legacy ? "建立旧版群聊" : "新建群聊"}</button>}</header>
     {creating && <form className="friends-card" onSubmit={create}>
       <label className="friends-field">群名称<input required maxLength={80} value={title} onChange={e => setTitle(e.target.value)} data-testid="friends-group-title" /></label>
       <fieldset className="friends-options"><legend>邀请好友加入</legend>{friends.map(person => <label key={person.code}>
@@ -95,7 +93,10 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false }: {
         <span><strong>{room.title}</strong><small>好友邀请你加入</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} data-testid={`friends-group-join-${room.id}`}
           onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "join" }); open(room.id); })}>加入</button>
-          <button type="button" className="friends-text" disabled={busy} onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "decline" }); })}>拒绝</button></div>
+          <button type="button" className="friends-text" disabled={busy} onClick={() => void run(async () => {
+            await friendAction("group-answer", { groupId: room.id, decision: "decline" });
+            onDecline?.();
+          })}>拒绝</button></div>
       </>}
     </div>)}
   </section>;

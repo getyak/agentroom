@@ -5,7 +5,6 @@ import { codexAuthSource, codexConversationTransport } from './codex-isolation.m
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { digest } from './store.mjs';
 import { executeACP } from './acp-client.mjs';
-import { executeManagedACP } from './acp-runtime.mjs';
 import { StringDecoder } from 'node:string_decoder';
 import { piThinkingLevels, readAgentProfile, resolveExecution } from './agent-profiles.mjs';
 import { codexQuota, codexUsageDays } from './agent-info.mjs';
@@ -513,6 +512,7 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
   if (runtime?.protocol === 'acp') {
     if (isolateUserContext || toolSession || deviceAccess === 'chat') throw new LocalAgentError('guest_configuration_unsupported');
     if (conversationSession?.session.adapter.id === 'acp') {
+      const { executeManagedACP } = await import('./acp-runtime.mjs');
       const { session, beforeDispatch, assertActive, requestPermission, redact, redactRecord } = conversationSession;
       return executeManagedACP({ launch: runtime, workspace, directory: session.directory, sessionKey: session.id,
         previous: session.receipt, prompt, signal, onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact, redactRecord, env: deps.env,

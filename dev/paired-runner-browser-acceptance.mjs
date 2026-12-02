@@ -44,7 +44,9 @@ try {
   await panel.evaluate(details => { details.open = true; });
   await panel.getByTestId('runner-pair-start').click();
   await expect(panel.getByTestId('runner-pair-code')).toBeVisible();
-  await expect(panel.getByTestId('runner-pair-command')).toHaveValue(/paired-runner-cli\.mjs pair .* --harness codex$/);
+  await expect(panel.getByTestId('runner-pair-command')).toHaveValue(/runner\.mjs pair .* --harness codex$/);
+  await expect(panel.getByTestId('runner-install-command')).toHaveValue(/\/downloads\/agentroom-runner\.tar\.gz/);
+  await expect(panel.getByTestId('runner-download')).toHaveAttribute('href', '/downloads/agentroom-runner.tar.gz');
   const code = await panel.getByTestId('runner-pair-code').inputValue();
   const pair = await createPairedRunnerClient(service.origin).act('pair', { code, name: '书房运行器', harness: 'codex', platform: 'linux' });
   run = runPairedRunner({
@@ -53,7 +55,7 @@ try {
       signal.throwIfAborted();
       executions++;
       assert.deepEqual(job.messages, [{ role: 'user', text: prompt }]);
-      return reply;
+      return `**${reply}**`;
     },
   }).then(() => null, error => error);
   const runner = panel.getByTestId(`runner-open-${pair.runner.id}`);
@@ -61,8 +63,13 @@ try {
   await runner.click();
   const chat = panel.getByTestId('runner-chat');
   await chat.getByTestId('runner-message').fill(prompt);
+  await page.reload();
+  await expect(panel).toBeVisible();
+  await panel.evaluate(details => { details.open = true; });
+  await runner.click();
+  await expect(chat.getByTestId('runner-message')).toHaveValue(prompt);
   await chat.getByTestId('runner-send').click();
-  await expect(chat.getByTestId('runner-messages')).toContainText(reply);
+  await expect(chat.getByTestId(/^runner-reply-/)).toHaveText(reply);
   assert.equal(executions, 1);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await page.screenshot({ path: join(evidence, 'runner-conversation.png'), mask: [panel.getByTestId('runner-pair-code')] });
