@@ -11,9 +11,6 @@
 "Disconnect this Matrix device?" = "断开这台设备的 Matrix 连接？";
 "Use the Matrix account from your Mac to add this iPhone as a new device." = "使用 Mac 上的 Matrix 账号，把这台 iPhone 添加为新设备。";
 "Encrypted chats" = "加密聊天";
-"Encrypted chat unavailable" = "加密聊天暂时不可用";
-"Read-only on iPhone" = "在 iPhone 上仅可阅读";
-"Send messages from AgentRoom on your Mac." = "请在 Mac 上的 AgentRoom 发送消息。";
 "No encrypted chats yet" = "暂无加密聊天";
 "Your joined encrypted rooms appear here after syncing." = "同步后，这里会显示已加入的加密会话。";
 "Encrypted history" = "加密历史";
