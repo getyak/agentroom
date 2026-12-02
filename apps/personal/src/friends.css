@@ -35,6 +35,8 @@
 .friends-error { color: #a3392d; background: #fff2ee; }
 .friends-notice { color: #165b3d; background: #e9f5ed; }
 .friends-messages { height: clamp(170px, 40vh, 360px); overflow: auto; border: 1px solid var(--friends-border); border-radius: 9px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.friends-history { align-self: center; text-align: center; }
+.friends-history .friends-button { min-height: 44px; }
 .friends-message { align-self: flex-start; border: 1px solid var(--friends-border); border-radius: 10px; max-width: 85%; padding: 6px 10px; overflow-wrap: anywhere; }
 .friends-message.mine { align-self: flex-end; background: #ecf6ee; color: #1d3027; }
 .friends-message > span { white-space: pre-wrap; }
