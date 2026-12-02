@@ -33,6 +33,16 @@ struct RoomFriend: Identifiable, Hashable, Sendable {
     let summary: String
 }
 
+struct RoomContactPreference: Codable, Sendable {
+    let code: String
+    var version = 0
+    var alias = ""
+    var note = ""
+    var labels: [String] = []
+    var favorite = false
+    var hidden = false
+}
+
 struct RoomApprovalChoice: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
@@ -144,6 +154,7 @@ struct FriendState: Decodable, Sendable {
     let sessionToken: String?
     let relationships: [Relationship]?
     let socialContacts: [SocialContact]?
+    let contactPreferences: [RoomContactPreference]?
     let invitation: Invitation?
     let managedMatrix: Bool?
     let rooms: [FriendGroupSummary]?
