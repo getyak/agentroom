@@ -504,6 +504,8 @@ The quiet `im-chat-info` header displays the peer/group and status (`im-header-s
 | Owner direct chat workspace file picker | `im-workspace-pick`, `im-workspace-versions`, `im-workspace-version` |
 | Federated friend Agent cards and sharing selections | `federated-agent-cards`, `federated-agent-card`, `federated-agent-selector`, `federated-agent-select`, `federated-agent-skill-select` |
 | Per-member profile | `im-member-profile-<contactId>` |
+| Optional Soul editor | `im-agent-soul-open`, `im-agent-soul-editor`, `im-agent-soul-text`, `im-agent-soul-file`, `im-agent-soul-example`, `im-agent-soul-import`, `im-agent-soul-import-pi`, `im-agent-soul-save`, `im-agent-soul-clear`, `im-agent-soul-cancel`, `im-agent-soul-back`, `im-agent-soul-reload`, `im-agent-soul-error`, `im-agent-soul-preview`, `im-agent-soul-notice` |
+| Open run plans | `im-agent-runs-open` |
 | Goal / status / control state | `im-agent-goal`, `im-agent-goal-status`, `im-agent-control`, `im-agent-state` |
 | Schedule fields | `im-agent-schedule-enabled`, `im-agent-schedule-mode`, `im-agent-schedule-time`, `im-agent-schedule-timezone`, `im-agent-schedule-interval`, `im-agent-schedule-limit` |
 | Capability / timing | `im-agent-unsupported`, `im-agent-autonomous-hint`, `im-agent-next-run`, `im-agent-last-reason` |

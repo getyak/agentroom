@@ -62,8 +62,9 @@ export class AgentWorkspaces {
     this.options = options;
   }
 
-  ownerAgent(agentId) {
+  ownerAgent(agentId, { allowGuide = false } = {}) {
     const contact = this.store.get('contact', agentId);
+    if (allowGuide && contact?.kind === 'agent' && contact.systemRole === 'guide') return contact;
     if (contact?.kind !== 'agent' || contact.binding?.type !== 'local' || contact.systemRole || contact.added === false) {
       workspaceError(404, 'workspace_agent_unavailable', '只能配置已添加的本机 Agent 的工作区');
     }
@@ -72,6 +73,23 @@ export class AgentWorkspaces {
 
   manifest(agentId) {
     return this.store.get('agent_workspace', agentId) || { id: agentId, files: {} };
+  }
+
+  soul(agentId) {
+    const ref = this.manifest(agentId).files['SOUL.md'];
+    if (!ref) return null;
+    const { path, revision, text, updatedAt } = this.store.require('agent_workspace_revision', ref);
+    return { path, revision, text, updatedAt };
+  }
+
+  readSoul(agentId) {
+    this.ownerAgent(agentId, { allowGuide: true });
+    return this.soul(agentId);
+  }
+
+  soulForRun(agentId) {
+    const file = this.soul(agentId);
+    return file ? standingText(file).text.trim() : null;
   }
 
   get(agentId) {
@@ -120,7 +138,7 @@ export class AgentWorkspaces {
     const { path, expectedRevision, text } = input;
     validateFile(input);
     return this.store.transaction(() => {
-      this.ownerAgent(agentId);
+      this.ownerAgent(agentId, { allowGuide: path === 'SOUL.md' });
       const manifest = this.manifest(agentId);
       const previous = manifest.files[path] && this.store.require('agent_workspace_revision', manifest.files[path]);
       if (expectedRevision !== (previous?.revision || 0)) workspaceError(409, 'workspace_revision_conflict', '资料已更新，请刷新后再保存');
@@ -142,7 +160,9 @@ export class AgentWorkspaces {
     const manifest = this.manifest(run.contactId);
     const triggerPath = LIFECYCLE_FILES[run.workspaceTrigger?.kind];
     const paths = triggerPath ? [...STANDING_FILES, triggerPath] : STANDING_FILES;
-    const files = paths.filter(path => manifest.files[path]).map(path => standingText(this.store.require('agent_workspace_revision', manifest.files[path])));
+    const files = paths.filter(path => manifest.files[path])
+      .map(path => standingText(this.store.require('agent_workspace_revision', manifest.files[path])))
+      .filter(file => file.path !== 'SOUL.md' || file.text.trim());
     const onDemand = [...new Map((selected || []).map(reference => {
       const { path, revision } = reference || {};
       if (typeof path !== 'string' || path.length > 200 || !onDemandPath(path) || !Number.isSafeInteger(revision) || revision < 1) {

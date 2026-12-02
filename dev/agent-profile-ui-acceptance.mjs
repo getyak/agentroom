@@ -26,6 +26,7 @@ const thread = (id, kind, memberIds) => ({ id, kind, memberIds, title: kind === 
 const threads = { thr_direct: thread('thr_direct', 'direct', ['self', 'researcher']), thr_group: thread('thr_group', 'group', ['self', 'researcher', 'remote', 'unavailable', 'tool', 'human']) };
 const controls = Object.fromEntries(contacts.filter(contact => contact.kind === 'agent').map(contact => [contact.id, { contactId: contact.id, version: 1, goal: { text: '', status: 'paused' }, scheduler: { enabled: false, mode: 'interval', intervalMinutes: 60, time: '09:00', timeZone: 'Asia/Shanghai', maxRunsPerDay: 4 }, supported: !['unavailable', 'tool'].includes(contact.id), autonomousSupported: !['remote', 'unavailable', 'tool'].includes(contact.id), unsupportedReason: contact.id === 'unavailable' ? '连接已移除，目标仍可保存在本机。' : contact.id === 'tool' ? '工具操作需要逐项确认，暂不支持自动调度。' : '', state: 'idle', nextRunAt: null, runsToday: 0, recentRuns: [] }]));
 const receipts = new Map();
+const souls = new Map();
 const localProfileAgents = new Map();
 let otherProfileAgents = [{ id: "other-device", name: "另一台 Mac 的助手" }];
 let conflictNextSave = false, dropNextSave = false;
@@ -105,6 +106,16 @@ try {
     }
     if (path === '/library/artifacts' && request.method() === 'GET') return fulfill({ artifacts: [] });
     if (path.startsWith('/threads/')) return fulfill(threads[path.split('/')[2]]);
+    const soulMatch = path.match(/^\/contacts\/([^/]+)\/workspace(?:\/soul)?$/);
+    if (soulMatch && path.endsWith('/soul')) return fulfill({ file: souls.get(soulMatch[1]) || null });
+    if (soulMatch && body) {
+      const id = soulMatch[1];
+      const revision = souls.get(id)?.revision || 0;
+      if (body.expectedRevision !== revision) return fulfill({ error: { code: 'workspace_revision_conflict', message: '资料已更新' } }, 409);
+      const file = { path: body.path, text: body.text, revision: revision + 1, updatedAt: now };
+      souls.set(id, file);
+      return fulfill(file);
+    }
     const controlMatch = path.match(/^\/contacts\/([^/]+)\/(control|run)$/);
     if (controlMatch) {
       const [, id, action] = controlMatch;
@@ -147,6 +158,27 @@ try {
   const scrollTop = await page.getByTestId('im-timeline').evaluate(node => node.scrollTop);
   await page.getByTestId('im-chat-info').click();
   await expect(page.getByTestId('im-agent-profile').getByTestId('im-contact-presence')).toHaveAttribute('data-status', 'online');
+  await expect(page.getByTestId('im-agent-soul-open')).toHaveAttribute('data-state', 'empty');
+  await expect(page.getByTestId('im-agent-control')).toBeHidden();
+  await page.screenshot({ path: join(output, 'soul-empty.png') });
+  await page.getByTestId('im-agent-soul-open').click();
+  await expect(page.getByTestId('im-agent-soul-text')).toBeFocused();
+  await expect(page.getByTestId('im-agent-soul-save')).toBeDisabled();
+  await page.getByTestId('im-agent-soul-example').click();
+  await expect(page.getByTestId('im-agent-soul-text')).toHaveValue(/先给结论/);
+  await page.getByTestId('im-agent-soul-file').setInputFiles({
+    name: 'SOUL.md', mimeType: 'text/markdown', buffer: Buffer.from('# 研究搭档\n先核对来源。'),
+  });
+  await expect(page.getByTestId('im-agent-soul-text')).toHaveValue('# 研究搭档\n先核对来源。');
+  await expect(page.getByTestId('im-agent-soul-text')).toBeFocused();
+  await page.screenshot({ path: join(output, 'soul-editor.png') });
+  await page.getByTestId('im-agent-soul-save').click();
+  await expect(page.getByTestId('im-agent-soul-preview')).toHaveText('研究搭档 先核对来源。');
+  await expect(page.getByTestId('im-agent-soul-open')).toBeFocused();
+  await page.screenshot({ path: join(output, 'soul-configured.png') });
+  assert.equal(souls.get('researcher')?.text, '# 研究搭档\n先核对来源。');
+  check('an optional Soul opens blank, accepts a starter and Markdown import, and restores focus after save');
+  await page.getByTestId('im-agent-runs-open').click();
   await expect(page.getByTestId('im-agent-control')).toBeVisible();
   await expect(page.getByTestId('im-agent-schedule-enabled')).not.toBeChecked();
   check('quiet chat header opens contextual settings with scheduling off by default');
@@ -183,6 +215,7 @@ try {
   check('identity/model editing returns to goal draft and preserves chat draft, route and scroll');
 
   await page.getByTestId('im-chat-info').click();
+  await page.getByTestId('im-agent-runs-open').click();
   await page.getByTestId('im-agent-pause').click();
   await expect(page.getByTestId('im-agent-state')).toHaveText('已暂停');
   await expect(page.getByTestId('im-agent-schedule-enabled')).not.toBeChecked();
@@ -221,12 +254,20 @@ try {
   await page.getByTestId('im-group-name').fill('尚未保存的群名称');
   const membership = [...threads.thr_group.memberIds];
   await page.getByTestId('im-member-profile-remote').click();
+  await expect(page.getByTestId('im-agent-soul-open')).toHaveAttribute('data-state', 'empty');
+  await page.getByTestId('im-agent-soul-open').click();
+  await page.getByTestId('im-agent-soul-text').fill('远端角色设定');
+  await page.getByTestId('im-agent-soul-save').click();
+  await expect(page.getByTestId('im-agent-soul-preview')).toHaveText('远端角色设定');
+  assert.equal(contacts.find(contact => contact.id === 'remote').instructions, '远端角色设定');
+  await page.getByTestId('im-agent-runs-open').click();
   await expect(page.getByTestId('im-agent-goal')).toHaveValue('');
   await page.getByTestId('im-agent-schedule-enabled').check();
   assert.equal(await page.getByTestId('im-agent-schedule-mode').evaluate(node => Array.from(node.options).find(option => option.value === 'autonomous').disabled), true);
   await page.getByTestId('personal-modal-close').last().click();
   await expect(page.getByTestId('im-group-name')).toHaveValue('尚未保存的群名称');
   await page.getByTestId('im-member-profile-unavailable').click();
+  await page.getByTestId('im-agent-runs-open').click();
   await expect(page.getByTestId('im-agent-unsupported')).toContainText('连接已移除');
   await expect(page.getByTestId('im-agent-schedule-enabled')).toBeDisabled();
   await expect(page.getByTestId('im-agent-run-now')).toBeDisabled();
@@ -278,11 +319,20 @@ try {
   await page.getByTestId('im-chat-info').click();
   await page.getByTestId('im-member-profile-researcher').click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect(page.getByTestId('im-agent-goal')).toBeVisible();
+  await expect(page.getByTestId('im-agent-soul-preview')).toHaveText('研究搭档 先核对来源。');
   assert.equal(await page.getByTestId('im-agent-profile').evaluate(node => node.scrollWidth <= node.clientWidth), true);
   await page.screenshot({ path: join(output, 'narrow-profile.png') });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await page.screenshot({ path: join(output, 'dark-profile.png') });
+  await page.getByTestId('im-agent-soul-open').click();
+  await expect(page.getByTestId('im-agent-soul-text')).toBeVisible();
+  await page.screenshot({ path: join(output, 'narrow-dark-soul-editor.png') });
+  await page.getByTestId('im-agent-soul-clear').click();
+  await page.getByTestId('im-agent-soul-save').click();
+  await expect(page.getByTestId('im-agent-soul-open')).toHaveAttribute('data-state', 'empty');
+  assert.equal(souls.get('researcher')?.text, '');
+  assert.equal(contacts.find(contact => contact.id === 'remote').instructions, '远端角色设定');
+  check('clearing one Agent’s Soul keeps the connected Agent’s configuration separate');
   await page.keyboard.press('Escape');
   await expect(page.getByTestId('im-agent-profile')).toHaveCount(0);
   await expect(page.getByTestId('im-group-editor')).toBeVisible();
