@@ -335,13 +335,17 @@ export class FriendsAgentHost {
         const local = this.authorize(job.groupId, job.agentId);
         const binding = this.store.require(bindings, job.agentId);
         if (scoped !== (binding.access === 'source')) throw revoked();
-        const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute(context, signal, {
-          id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
-        });
-        text = outputText(result);
+        if (context.dining) {
+          answer = { catalogSearch: true };
+        } else {
+          const result = scoped ? await this.sourceRun(job, context, local, claim, signal) : await this.executor.execute(context, signal, {
+            id: job.id, roomId: job.groupId, agentId: job.agentId, backend: 'codex', executionSnapshot: local.execution,
+          });
+          text = outputText(result);
+        }
       } catch { /* Failed work is recorded without leaking CLI errors into the room. */ }
       if (signal.aborted) return;
-      answer = { text, failed: !text };
+      answer ??= { text, failed: !text };
       if (scoped) this.store.put(sourceWork, { ...this.store.require(sourceWork, job.id), answer });
     }
     if (!signal.aborted && this.friends.session?.credentialRef === sessionRef) {
@@ -351,7 +355,8 @@ export class FriendsAgentHost {
             if (!this.owns(this.store.get(sourceWork, job.id))) throw revoked();
             this.authorize(job.groupId, job.agentId, { requireReady: false });
           }
-          await this.friends.call({ action: 'group-finish', jobId: job.id, claim, ...answer }, signal);
+          await this.friends.call(answer.catalogSearch ? { action: 'group-dining-search', jobId: job.id, claim } :
+            { action: 'group-finish', jobId: job.id, claim, ...answer }, signal);
           if (scoped) this.store.delete(sourceWork, job.id);
           break;
         } catch (error) {

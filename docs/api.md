@@ -713,3 +713,13 @@ The paired listener reserves an exact run, handset credential and publishing ses
 Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
 
 The optional companion leaves the desktop worker available if its config is invalid or the port is occupied. The desktop-only `GET /api/workspace/status` reports `mobileCompanion` as `disabled`, `starting`, `listening`, `invalid_configuration`, or `listener_unavailable`.
+
+### 好友群聚餐
+
+已验证会话的 `group-view` 返回 `dining`。当前群主还会收到可用的公共 `diningAreas`。通过普通好友入口提交以下操作，所有成员操作需要当前账号的 `actorCode`。
+
+- `dining-start {groupId,actorCode,clientId,agentId,publicArea,currency}`。群主为当前成员发起安排，使用已配置的公开地区和群内已获授权的 Agent。
+- `dining-submit {groupId,actorCode,planId,input}`。本人的条件为 `{budget,diets,origin,maxDistanceKm}`。预算可为 `null`。位置为 `{precision:"area"|"precise",latitude,longitude}`，或者与距离上限一起填 `null`。只有本人的提交状态及全群数量会在此投影出现。再次提交相同条件使用原状态，不重复创建群任务。
+- `dining-withdraw {groupId,actorCode,planId}`。撤回原安排的尚未交付结果，并清除该安排的条件。已交付的群消息按原群历史可见范围保存。
+
+来源设备通过正常 `group-claim` 获得 `context.dining` 中的公开区域和币种。随后提交 `group-dining-search {jobId,claim}`，由服务读取可信目录、核对原群作用域并在同一个事务内发布结果。群任务提交不接受餐厅事实或替换条件。 [目录配置与数据边界](personal/friends.md#好友群聚餐)
