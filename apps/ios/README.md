@@ -4,6 +4,8 @@ The native SwiftUI client uses system Liquid Glass navigation and controls. Buil
 
 Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or removing source files, regenerate the checked-in project with `xcodegen generate --spec apps/ios/project.yml` from the repository root.
 
+GitHub Actions compiles the unsigned Simulator target when a pull request changes the native project. The signed Simulator UI tests and a configured iPhone verify system notification delivery separately.
+
 ## Connect it
 
 1. Deploy the repository's Friends service with at least one sign-in method enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.

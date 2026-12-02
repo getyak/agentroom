@@ -567,8 +567,9 @@ final class RoomStore {
 
     @discardableResult
     private func loadGroupMessages(
-        _ id: String, account current: AccountCredentials, fromNotification: Bool = false
+        _ id: String, account current: AccountCredentials, notification: UUID? = nil
     ) async -> Bool {
+        let fromNotification = notification != nil
         guard fromNotification || groupSummaries[id]?.membership == "joined" else { return false }
         let request = UUID()
         groupLoads[id] = request
@@ -597,7 +598,7 @@ final class RoomStore {
                     discardGroup(id)
                     rebuild()
                 }
-                if fromNotification { errorMessage = error.localizedDescription }
+                if let notification, openingNotice == notification { errorMessage = error.localizedDescription }
             }
             return false
         }
@@ -1077,7 +1078,7 @@ final class RoomStore {
         if notice.kind == "group" {
             if session == nil { await refreshFriendsState(current) }
             guard account?.token == current.token, session?.code == current.profile.code,
-                  await loadGroupMessages(notice.id, account: current, fromNotification: true) else { return }
+                  await loadGroupMessages(notice.id, account: current, notification: notice.presentationId) else { return }
         } else {
             await refresh()
         }
