@@ -54,7 +54,7 @@ async function fixture(t, push = null) {
   }
 
   return { call, login, notices, restart, databasePath: join(dataDir, 'friends.sqlite'),
-    now: () => clock, addTime: ms => { clock += ms; } };
+    origin: () => service.origin, now: () => clock, addTime: ms => { clock += ms; } };
 }
 
 async function joinedGroup(call, sender, recipient) {
@@ -297,7 +297,7 @@ test('a verified Web session receives the result only from its opted-in workspac
 });
 
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {
-  const { call, login, notices } = await fixture(t);
+  const { call, login, notices, origin, addTime } = await fixture(t);
   const owner = await login('owner'), friend = await login('friend');
   const phone = 'af'.repeat(32);
   assert.equal((await call('mobile-push-register', friend.token, { token: phone })).status, 200);
@@ -313,23 +313,50 @@ test('mobile pushes contain no message content and deduplicate source and friend
   assert.equal(notices[0].token, phone);
   assert.equal(notices[0].payload.kind, 'friend');
   assert.equal(notices[0].payload.noticeId, owner.code);
+  assert.equal(notices[0].payload.recipientCode, friend.code);
+  assert.equal(notices[0].payload.recipientService, digest(origin()));
   assert.ok(!JSON.stringify(notices).includes(message.text));
 
   const event = { sourceId, noticeId: 'approval-1', kind: 'approval' };
   assert.equal((await call('mobile-push-event', friend.token, event)).status, 400);
   await call('mobile-source-publish', friend.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+  addTime(60_001);
+  const separateSession = await login('friend');
+  assert.equal(separateSession.code, friend.code);
+  assert.equal((await call('mobile-push-event', separateSession.token, event)).status, 400);
   await call('mobile-push-event', friend.token, event);
   await call('mobile-push-event', friend.token, event);
   assert.equal(notices.length, 2);
   assert.equal(notices[1].payload.sourceId, sourceId);
   assert.equal(notices[1].payload.kind, 'approval');
+  assert.equal(notices[1].payload.recipientCode, friend.code);
+  assert.equal(notices[1].payload.recipientService, digest(origin()));
   await call('auth-logout', friend.token);
   await call('send', owner.token, { ...message, clientId: randomUUID() });
   assert.equal(notices.length, 2);
 });
 
+test('legacy approval publication is scoped once the original source device republishes', async t => {
+  const { call, login, addTime, databasePath, notices } = await fixture(t);
+  const publisher = await login('owner');
+  addTime(60_001);
+  const second = await login('owner');
+  const source = { sourceId, sourceOrigin, sourceName: 'Old workspace', agents: [] };
+  await call('mobile-push-register', publisher.token, { token: 'b1'.repeat(32) });
+  await call('mobile-source-publish', publisher.token, source);
+  const db = new DatabaseSync(databasePath);
+  try { db.prepare('UPDATE mobile_sources SET publisher_device=NULL WHERE source_id=?').run(sourceId); }
+  finally { db.close(); }
+  const event = { sourceId, noticeId: 'legacy-source-approval', kind: 'approval' };
+  assert.equal((await call('mobile-push-event', second.token, event)).status, 200);
+  assert.equal(notices.length, 1);
+  assert.equal((await call('mobile-source-publish', publisher.token, source)).status, 200);
+  assert.equal((await call('mobile-push-event', second.token, { ...event, noticeId: 'after-republish' })).status, 400);
+  assert.equal(notices.length, 1);
+});
+
 test('a new Friends group message notifies each joined recipient device once with a scoped route', async t => {
-  const { call, login, notices, addTime, databasePath } = await fixture(t);
+  const { call, login, notices, addTime, databasePath, origin } = await fixture(t);
   const sender = await login('sender');
   const recipient = await login('recipient');
   addTime(60_001);
@@ -366,7 +393,7 @@ test('a new Friends group message notifies each joined recipient device once wit
   for (const { payload } of notices) {
     assert.deepEqual(payload, {
       aps: { alert: { title: 'AgentRoom', body: '收到一条好友群消息' }, sound: 'default', 'thread-id': `group-${groupId}` },
-      kind: 'group', noticeId: groupId, recipientCode: recipient.code,
+      kind: 'group', noticeId: groupId, recipientCode: recipient.code, recipientService: digest(origin()),
     });
   }
   assert.equal((await call('group-answer', recipient.token, { groupId, decision: 'leave' })).status, 200);
@@ -464,6 +491,45 @@ test('transient APNs errors retry an existing delivery without duplicating a suc
   await call('mobile-push-event', owner.token, event);
   assert.equal(notices.length, 2);
   assert.deepEqual(notices[0], notices[1]);
+});
+
+test('an eligible queued legacy notification receives the account and service scope before replay', async t => {
+  const { call, login, notices, addTime, restart, databasePath, origin } = await fixture(t, () => 503);
+  const owner = await login('owner');
+  await call('mobile-push-register', owner.token, { token: 'ac'.repeat(32) });
+  await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+  const event = { sourceId, noticeId: 'pre-upgrade-receipt', kind: 'approval' };
+  assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
+  assert.equal(notices.length, 1);
+  const db = new DatabaseSync(databasePath);
+  try { db.exec("UPDATE mobile_push_delivery SET payload=json_remove(payload, '$.recipientCode', '$.recipientService')"); }
+  finally { db.close(); }
+  addTime(1001);
+  await restart();
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1].payload.recipientCode, owner.code);
+  assert.equal(notices[1].payload.recipientService, digest(origin()));
+  const after = new DatabaseSync(databasePath, { readOnly: true });
+  try { assert.deepEqual(JSON.parse(after.prepare('SELECT payload FROM mobile_push_delivery').get().payload), notices[1].payload); }
+  finally { after.close(); }
+});
+
+test('a queued direct notification is dropped when the pair loses messaging access', async t => {
+  const { call, login, notices, addTime, restart, databasePath } = await fixture(t, () => 503);
+  const owner = await login('owner'), friend = await login('friend');
+  await call('mobile-push-register', friend.token, { token: 'aa'.repeat(32) });
+  const { relationship: pending } = await call('request', owner.token, { code: friend.code, version: 0 });
+  const { relationship } = await call('respond', friend.token, { code: owner.code, version: pending.version, decision: 'accept' });
+  assert.equal((await call('send', owner.token, { code: friend.code, text: 'A synthetic direct message', clientId: randomUUID() })).status, 200);
+  assert.equal(notices.length, 1);
+  assert.equal((await call('respond', friend.token, { code: owner.code, version: relationship.version, decision: 'remove' })).status, 200);
+  assert.equal((await call('messages', friend.token, { code: owner.code })).status, 403);
+  addTime(1001);
+  await restart();
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try { assert.equal(db.prepare('SELECT count(*) AS count FROM mobile_push_delivery').get().count, 0); }
+  finally { db.close(); }
+  assert.equal(notices.length, 1);
 });
 
 test('a queued approval notification is dropped when its source is retired', async t => {
