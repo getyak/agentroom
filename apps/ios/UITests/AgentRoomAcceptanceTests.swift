@@ -13,9 +13,23 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let inference: InferenceContract?
         let alternateEmail: String
         let liveActivity: LiveActivityContract?
         let matrix: MatrixContract?
+    }
+
+    private struct InferenceContract: Decodable {
+        struct Turn: Decodable {
+            let prompt: String
+            let reply: String
+        }
+
+        let agentId: String
+        let owned: Turn
+        let shared: Turn
+        let group: Turn
+        let visitor: Turn
     }
 
     private struct MatrixContract: Decodable {
@@ -74,9 +88,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         try await signIn(fixture, at: endpoint, in: app)
         let signedIn: Status = try await read("check-login", at: endpoint)
         XCTAssertTrue(signedIn.ok)
+        capture("Chats after sign-in", in: app)
 
         let received: ReceivedAgents = try await read("publish-received", at: endpoint)
-        let sharedConversationId = try await runReceivedAgentsJourney(received, at: endpoint, in: app)
+        let sharedConversationId = try await runReceivedAgentsJourney(received, inference: fixture.inference?.shared,
+                                                                      at: endpoint, in: app)
         try await verifyRemoteCardRevocation(received, at: endpoint, in: app)
 
         tap(tab("Friends", in: app))
@@ -118,6 +134,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(message("Desktop followed up while the chat was open.", in: app).waitForExistence(timeout: 8))
         back(in: app)
 
+        if fixture.inference != nil {
+            let prepared: Status = try await read("prepare-group-outsider", at: endpoint)
+            XCTAssertTrue(prepared.ok)
+        }
         tap(identified("room-compose", in: app))
         tap(app.buttons["room-group-create"])
         let title = app.textFields["room-group-title"]
@@ -125,6 +145,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         title.tap()
         title.typeText("iPhone acceptance group")
         tap(app.buttons["room-group-member-" + fixture.peerCode])
+        if fixture.inference != nil { tap(app.buttons["room-group-member-" + received.ownerCode]) }
         let createGroup = app.buttons["room-group-create-submit"]
         XCTAssertTrue(createGroup.isEnabled)
         tap(createGroup)
@@ -139,22 +160,36 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(groupReceipt.ok)
         tap(identified("room-group-agent-picker", in: app))
         tap(identified("room-group-agent-" + group.agentId, in: app))
-        send("Please reply in this group.", in: app)
-        wait(message("Please reply in this group.", in: app))
-        let groupAgentReceipt: Status = try await read("finish-group-agent", at: endpoint)
-        XCTAssertTrue(groupAgentReceipt.ok)
-        wait(message("Confirmed on the Desktop Group Agent.", in: app))
+        let groupPrompt = fixture.inference?.group.prompt ?? "Please reply in this group."
+        send(groupPrompt, in: app)
+        wait(message(groupPrompt, in: app))
+        if let inference = fixture.inference {
+            wait(message(inference.group.reply, in: app), timeout: 125)
+            let receipt: Status = try await read("check-group-agent", at: endpoint)
+            XCTAssertTrue(receipt.ok)
+        } else {
+            let receipt: Status = try await read("finish-group-agent", at: endpoint)
+            XCTAssertTrue(receipt.ok)
+            wait(message("Confirmed on the Desktop Group Agent.", in: app))
+        }
+        capture("Group chat with Agent reply", in: app)
+        if fixture.inference != nil {
+            let audience: Status = try await read("check-group-audience-change", at: endpoint)
+            XCTAssertTrue(audience.ok)
+        }
         back(in: app)
 
         pairWorkspace(fixture, in: app)
-        let agent = prefix("room-agent-", ending: "/agent_pi", in: app)
+        let agent = prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app)
         tap(agent)
         tap(app.buttons["room-open-agent-chat"])
         wait(identified("room-chat-detail", in: app))
-        send("Continue the source conversation.", in: app)
-        wait(message("Confirmed on the source Agent.", in: app))
+        send(fixture.inference?.owned.prompt ?? "Continue the source conversation.", in: app)
+        wait(message(fixture.inference?.owned.reply ?? "Confirmed on the source Agent.", in: app),
+             timeout: fixture.inference == nil ? 25 : 125)
         let sourceReceipt: Status = try await read("read-source", at: endpoint)
         XCTAssertTrue(sourceReceipt.ok)
+        capture("Original Mac Agent chat", in: app)
         back(in: app)
 
         tap(tab("Agents", in: app))
@@ -170,6 +205,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let friendReceipt = identified("room-agent-share-receipt-friend", in: app)
         wait(friendReceipt)
         XCTAssertTrue(friendReceipt.label.contains(fixture.peerCode))
+        capture("Agent shared to a specific friend", in: app)
         tap(app.buttons["Done"].firstMatch)
 
         tap(app.buttons["room-share-agent"])
@@ -200,13 +236,23 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@", "room-approval-", "/card_"))
             .firstMatch
         tap(approval)
-        wait(app.staticTexts["May I talk with this Agent?"])
+        wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
+        capture("Pending Agent access approval", in: app)
+        if fixture.inference != nil {
+            let pending: Status = try await read("check-visitor-pending", at: endpoint)
+            XCTAssertTrue(pending.ok)
+        }
         tap(app.buttons["room-choice-once"])
         let confirm = app.sheets.buttons["room-confirm-choice"].firstMatch
         tap(confirm)
         wait(identified("room-approval-resolved-state", in: app))
+        capture("Agent access approval receipt", in: app)
         let decided: Status = try await read("check-approval", at: endpoint)
         XCTAssertTrue(decided.ok)
+        if fixture.inference != nil {
+            let receipt: Status = try await read("check-visitor-reply", at: endpoint, timeout: 125)
+            XCTAssertTrue(receipt.ok)
+        }
 
         tap(tab("Agents", in: app))
         tap(app.buttons["room-manage-shares"])
@@ -330,11 +376,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
-    private func runReceivedAgentsJourney(_ received: ReceivedAgents, at endpoint: URL, in app: XCUIApplication) async throws -> String {
+    private func runReceivedAgentsJourney(_ received: ReceivedAgents, inference: InferenceContract.Turn?,
+                                          at endpoint: URL, in app: XCUIApplication) async throws -> String {
         tap(tab("Inbox", in: app))
         tap(identified("room-received-agent-inbox", in: app))
         tap(identified("room-agent-owner-" + received.ownerCode, in: app))
         wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        capture("Received Agents under their owner", in: app)
         tap(identified("room-edit-contact", in: app))
         paste("Source collaborator", into: identified("room-contact-alias", in: app), in: app)
         paste("Research partners", into: identified("room-contact-new-tag", in: app), in: app)
@@ -352,29 +400,40 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(open)
         wait(identified("room-chat-detail", in: app))
         let first: SharedChat = try await read("check-received", at: endpoint)
-        send("Continue this shared conversation.", in: app)
-        wait(message("Continue this shared conversation.", in: app))
-        let composer = identified("room-message-composer", in: app)
-        tap(composer)
-        composer.typeText("Keep this draft")
-        let validation: Status = try await read("reply-while-verifying", at: endpoint)
-        XCTAssertTrue(validation.ok)
-        XCTAssertTrue(identified("room-chat-detail", in: app).exists)
-        XCTAssertTrue(message("Continue this shared conversation.", in: app).exists)
-        composer.typeText(" while checking.")
-        XCTAssertEqual(composer.value as? String, "Keep this draft while checking.")
-        let released: Status = try await read("release-shared-validation", at: endpoint)
-        XCTAssertTrue(released.ok)
-        wait(message("Reply from the shared Agent.", in: app))
+        let prompt = inference?.prompt ?? "Continue this shared conversation."
+        send(prompt, in: app)
+        wait(message(prompt, in: app))
+        if let inference {
+            wait(message(inference.reply, in: app), timeout: 125)
+        } else {
+            let composer = identified("room-message-composer", in: app)
+            tap(composer)
+            composer.typeText("Keep this draft")
+            let validation: Status = try await read("reply-while-verifying", at: endpoint)
+            XCTAssertTrue(validation.ok)
+            XCTAssertTrue(identified("room-chat-detail", in: app).exists)
+            XCTAssertTrue(message(prompt, in: app).exists)
+            composer.typeText(" while checking.")
+            XCTAssertEqual(composer.value as? String, "Keep this draft while checking.")
+            let released: Status = try await read("release-shared-validation", at: endpoint)
+            XCTAssertTrue(released.ok)
+            wait(message("Reply from the shared Agent.", in: app))
+        }
         back(in: app)
         wait(identified("room-chat-shared/" + first.conversationId, in: app))
 
         tap(tab("Friends", in: app))
         tap(open)
-        wait(message("Continue this shared conversation.", in: app))
+        wait(message(prompt, in: app))
+        if let inference { wait(message(inference.reply, in: app)) }
+        capture("Reopened shared Agent chat", in: app)
         let resumed: SharedChat = try await read("check-received", at: endpoint)
         XCTAssertEqual(resumed.conversationId, first.conversationId)
         XCTAssertTrue(resumed.hasMessage)
+        if inference != nil {
+            let receipt: Status = try await read("check-shared-reply", at: endpoint)
+            XCTAssertTrue(receipt.ok)
+        }
         back(in: app)
         XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "room-chat-shared/" + first.conversationId).count, 1)
         tap(tab("Friends", in: app))
@@ -505,8 +564,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         return payload
     }
 
-    @MainActor private func read<Value: Decodable>(_ path: String, at endpoint: URL) async throws -> Value {
-        let (data, response) = try await URLSession.shared.data(from: endpoint.appending(path: path))
+    @MainActor private func read<Value: Decodable>(_ path: String, at endpoint: URL, timeout: TimeInterval = 25) async throws -> Value {
+        let request = URLRequest(url: endpoint.appending(path: path), timeoutInterval: timeout)
+        let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Fixture operation failed: " + path)
         return try JSONDecoder().decode(Value.self, from: data)
     }
@@ -530,8 +590,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         app.tabBars.buttons[label].firstMatch
     }
 
-    @MainActor private func wait(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertTrue(element.waitForExistence(timeout: 25), "Expected UI element to exist", file: file, line: line)
+    @MainActor private func wait(_ element: XCUIElement, timeout: TimeInterval = 25, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertTrue(element.waitForExistence(timeout: timeout), "Expected UI element to exist", file: file, line: line)
     }
 
     @MainActor private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
@@ -540,6 +600,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor private func back(in app: XCUIApplication) { tap(app.navigationBars.buttons.firstMatch) }
+
+    @MainActor private func capture(_ name: String, in app: XCUIApplication) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 
     @MainActor private func paste(_ value: String, into field: XCUIElement, in app: XCUIApplication) {
         wait(field)

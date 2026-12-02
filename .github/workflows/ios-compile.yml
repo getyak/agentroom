@@ -24,10 +24,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: xcodebuild -version
-      - name: Build unsigned Simulator target
+      - name: Build unsigned Simulator app and XCTest target
         run: |
           xcodebuild -project apps/ios/AgentRoom.xcodeproj -scheme AgentRoom \
             -destination 'generic/platform=iOS Simulator' \
             -derivedDataPath "$RUNNER_TEMP/DerivedData" \
             -onlyUsePackageVersionsFromResolvedFile \
-            CODE_SIGNING_ALLOWED=NO build -quiet
+            CODE_SIGNING_ALLOWED=NO build-for-testing -quiet
