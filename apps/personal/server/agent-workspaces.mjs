@@ -1,7 +1,6 @@
 import { APIError, digest, now } from './store.mjs';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
 import { canonical } from './decisions.mjs';
-import { friendGroupID } from './friends-groups.mjs';
 
 export const STANDING_FILES = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'MEMORY.md'];
 const ROOT_FILES = [...STANDING_FILES, 'BOOTSTRAP.md', 'HEARTBEAT.md', 'TOOLS.md'];
@@ -112,7 +111,7 @@ export class AgentWorkspaces {
         !Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start ||
         typeof text !== 'string' || text.length > 4000 || !text.trim() || !text.isWellFormed() ||
         typeof clientId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(clientId) ||
-        typeof groupId !== 'string' || !friendGroupID.test(groupId) ||
+        typeof groupId !== 'string' || !/^fg_[0-9a-f-]{36}$/.test(groupId) ||
         typeof audienceVersion !== 'string' || !/^[a-f0-9]{64}$/.test(audienceVersion)) {
       workspaceError(400, 'workspace_invalid_excerpt', '请选择已保存的记忆片段和目标群聊');
     }
