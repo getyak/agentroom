@@ -19,6 +19,7 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.throws(() => liveActivityPushFromEnv({ AGENTROOM_APNS_LIVE_ACTIVITIES: '1' }), /APNs configuration/);
 
   const captures = [], seconds = 1_800_000_000;
+  let answer = { status: 200, chunks: [] };
   const options = { clock: () => seconds * 1000, openSession(endpoint) {
     const stream = new EventEmitter();
     stream.setTimeout = () => {};
@@ -28,7 +29,12 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
       request.resume = () => {};
       request.end = body => {
         captures.push({ endpoint, headers, body: JSON.parse(body) });
-        queueMicrotask(() => { request.emit('response', { ':status': 200 }); request.emit('close'); });
+        queueMicrotask(() => {
+          request.emit('response', { ':status': answer.status });
+          for (const chunk of answer.chunks) request.emit('data', Buffer.from(chunk));
+          request.emit('end');
+          request.emit('close');
+        });
       };
       return request;
     };
@@ -38,8 +44,8 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   const relay = liveActivityPushFromEnv({ ...env, AGENTROOM_APNS_LIVE_ACTIVITIES: '1' }, options);
   assert.equal(relay.environment, 'sandbox');
   const update = { token, phase: 'waiting_for_input', event: 'update', timestamp: seconds, staleDate: seconds + 75 };
-  assert.equal(await relay.send(update), 200);
-  assert.equal(await relay.send({ token, phase: 'completed', event: 'end', timestamp: seconds + 1 }), 200);
+  assert.deepEqual(await relay.send(update), { status: 200 });
+  assert.deepEqual(await relay.send({ token, phase: 'completed', event: 'end', timestamp: seconds + 1 }), { status: 200 });
   assert.throws(() => relay.send({ ...update, event: 'start' }), { status: 400 });
   assert.throws(() => relay.send({ ...update, staleDate: seconds }), { status: 400 });
   assert.throws(() => relay.send({ ...update, phase: 'Private command' }), { status: 400 });
@@ -62,4 +68,16 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.equal(alert.headers['apns-topic'], 'com.example.AgentRoom');
   assert.equal(alert.headers['apns-push-type'], 'alert');
   assert.equal(alert.headers['apns-expiration'], String(seconds + 3600));
+
+  answer = { status: 400, chunks: ['{"reason":"BadDevice', 'Token","extra":"private"}'] };
+  assert.deepEqual(await relay.send(update), { status: 400, reason: 'BadDeviceToken' });
+  answer = { status: 400, chunks: ['{"reason":"DeviceTokenNotForTopic"}'] };
+  assert.deepEqual(await relay.send(update), { status: 400, reason: 'DeviceTokenNotForTopic' });
+  answer = { status: 403, chunks: ['{"reason":"ExpiredProviderToken"}'] };
+  assert.deepEqual(await relay.send(update), { status: 403 });
+  answer = { status: 400, chunks: ['{"reason":"BadDeviceToken","padding":"', 'x'.repeat(1024), '"}'] };
+  assert.deepEqual(await relay.send(update), { status: 400 });
+  answer = { status: 400, chunks: ['not JSON'] };
+  assert.deepEqual(await relay.send(update), { status: 400 });
+  assert.equal(await mobilePushFromEnv(env, options)(token, { aps: { alert: 'Generic notification' } }), 400);
 });

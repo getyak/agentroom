@@ -10,6 +10,8 @@ const pushVersion = '1';
 const retryDelays = [1000, 5000, 30_000, 120_000];
 const retryable = status => status == null || status === 429 || status >= 500;
 const invalid = () => new APIError(400, 'mobile_push_invalid', '通知参数无效');
+const retiredActivityTokenReasons = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken']);
+const maxApplePushErrorBytes = 1024;
 const deliveryTables = ['mobile_push_delivery', 'mobile_push_group_delivery'];
 const queuedDeliveries = deliveryTables.map((table, index) => `SELECT ${index} AS queue, * FROM ${table}`).join(' UNION ALL ');
 
@@ -186,7 +188,7 @@ function applePushTransport(env, { openSession = connect, clock = Date.now } = {
   const endpoint = environment === 'sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
   const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid })).toString('base64url');
   let cached;
-  const send = (token, payload, headers) => {
+  const send = (token, payload, headers, readActivityError = false) => {
     const now = Math.floor(clock() / 1000);
     if (!cached || now - cached.issued >= 45 * 60) {
       const claims = Buffer.from(JSON.stringify({ iss: issuer, iat: now })).toString('base64url');
@@ -202,9 +204,33 @@ function applePushTransport(env, { openSession = connect, clock = Date.now } = {
         ':method': 'POST', ':path': `/3/device/${token}`, authorization: `bearer ${cached.token}`,
         ...headers,
       });
-      request.once('response', headers => { resolve(headers[':status']); });
+      let status, bytes = 0;
+      const chunks = [];
+      request.once('response', headers => {
+        status = headers[':status'];
+        if (!readActivityError) resolve(status);
+        else if (status < 400) resolve({ status });
+      });
+      if (readActivityError) {
+        request.on('data', chunk => {
+          if (status < 400 || bytes > maxApplePushErrorBytes) return;
+          bytes += chunk.length;
+          if (bytes <= maxApplePushErrorBytes) chunks.push(chunk);
+          else chunks.length = 0;
+        });
+        request.once('end', () => {
+          let reason;
+          if (chunks.length) {
+            try { reason = JSON.parse(Buffer.concat(chunks).toString('utf8'))?.reason; } catch { /* Status is sufficient. */ }
+          }
+          resolve({ status, ...(retiredActivityTokenReasons.has(reason) && { reason }) });
+        });
+      }
       request.once('error', reject);
-      request.once('close', () => session.close());
+      request.once('close', () => {
+        session.close();
+        if (readActivityError) reject(new Error('APNs request closed before the response completed'));
+      });
       request.resume();
       request.end(JSON.stringify(payload));
     });
@@ -243,7 +269,7 @@ export function liveActivityPushFromEnv(env, options) {
       }, {
         'apns-topic': `${transport.topic}.push-type.liveactivity`, 'apns-push-type': 'liveactivity',
         'apns-expiration': '0', 'apns-priority': final ? '10' : '5',
-      });
+      }, true);
     },
   };
 }
