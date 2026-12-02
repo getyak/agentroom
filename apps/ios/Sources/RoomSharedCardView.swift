@@ -385,7 +385,7 @@ private struct RoomReceivedAgentRow: View {
                     Text("Accept").frame(minHeight: 44)
                 }
                 .roomProminentButtonStyle()
-                .accessibilityHint(Text(grantContext))
+                .accessibilityLabel(Text("Accept \(grantContext)"))
                 .accessibilityIdentifier("room-received-agent-accept-\(invitation.id)")
                 Button {
                     Task { await store.answerReceivedAgent(invitation.id, from: route, decision: .decline) }
@@ -393,12 +393,13 @@ private struct RoomReceivedAgentRow: View {
                     Text("Decline").frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
-                .accessibilityHint(Text(grantContext))
+                .accessibilityLabel(Text("Decline \(grantContext)"))
                 .accessibilityIdentifier("room-received-agent-decline-\(invitation.id)")
             }
         } else if invitation.canOpenChat, status != .declined {
             let mayChat = status == .accepted
             let title: LocalizedStringKey = mayChat ? "Open Agent conversation" : "View access"
+            let actionLabel: LocalizedStringKey = mayChat ? "Open Agent conversation for \(grantContext)" : "View access for \(grantContext)"
             Button {
                 Task {
                     if let chat = await store.openReceivedAgent(invitation.id, from: route) { openChat(chat) }
@@ -408,7 +409,7 @@ private struct RoomReceivedAgentRow: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .accessibilityHint(Text(grantContext))
+            .accessibilityLabel(Text(actionLabel))
             .accessibilityIdentifier(mayChat ? "room-received-agent-open-\(invitation.id)" : "room-received-agent-access-\(invitation.id)")
         }
     }

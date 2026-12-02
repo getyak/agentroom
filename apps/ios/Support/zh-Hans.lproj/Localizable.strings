@@ -14,6 +14,10 @@
 "Shared Agents" = "共享的 Agent";
 "Friend share" = "好友分享";
 "Email share" = "邮箱分享";
+"Accept %@" = "接受%@";
+"Decline %@" = "拒绝%@";
+"Open Agent conversation for %@" = "打开 %@ 的对话";
+"View access for %@" = "查看 %@ 的访问权限";
 "Shared Agents from %@" = "%@ 共享的 Agent";
 "Agent invitations" = "Agent 邀请";
 "Agent invitations unavailable" = "Agent 邀请已不可用";
