@@ -10,6 +10,7 @@ import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
+import { OwnedWorkspaceRelay, ownedWorkspaceRelayActions } from './owned-workspace-relay.mjs';
 import { FriendsMobilePush, mobilePushFromEnv } from './friends-mobile-push.mjs';
 import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEnv, providerStartPath, providerCallbackPath,
   providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
@@ -56,6 +57,7 @@ const actionFields = {
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
   ...agentCardActions,
+  ...ownedWorkspaceRelayActions,
 };
 const failure = (status, code, message) => new APIError(status, code, message);
 const invalid = () => failure(400, 'invalid_input', '请检查填写的内容');
@@ -809,6 +811,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock);
+  const ownedWorkspaceRelay = new OwnedWorkspaceRelay(directory);
   const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
@@ -935,11 +938,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input && Object.hasOwn(ownedWorkspaceRelayActions, input.action)) {
+        if (!session) throw mustLogin();
+        checkRate(buckets, `owned-workspace:${session.device}`, 180);
+        return json(response, 200, ownedWorkspaceRelay.act(input, session, accountIdentity.browser, accountIdentity.token));
+      }
       if (input?.action === 'owned-agent-sources') {
         if (!session) throw mustLogin();
         checkRate(buckets, `owned-agent-sources:${session.device}`, 120);
         if (input.actorCode !== session.code) throw loginChanged();
-        return json(response, 200, mobileSources.list(session.code));
+        return json(response, 200, { sources: ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources) });
       }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();
@@ -970,7 +978,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         }
         if (input.action === 'mobile-proof') return json(response, 200, mobileSources.mint(accountIdentity.token, sourceOrigin));
         if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
-        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
+        if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input, session.device));
         if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
         return json(response, 200, mobileSources.list(session.code, { includeOrigin: true }));
       }

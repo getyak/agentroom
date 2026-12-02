@@ -13,7 +13,11 @@ const statusLabels = new Map([
   ["unsupported", "发布时不支持执行"],
 ]);
 
-export function WebOwnedAgentSources({ actorCode, onSessionChanged }: { actorCode: string; onSessionChanged: () => void }) {
+export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat }: {
+  actorCode: string;
+  onSessionChanged: () => void;
+  onOpenChat: (sourceId: string, agentId: string) => void;
+}) {
   const { getSnapshot } = useFriendsAccount();
   const [sources, setSources] = useState<OwnedAgentSource[]>();
   const [failed, setFailed] = useState(false);
@@ -81,7 +85,9 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged }: { actorCod
       {source.agents.length === 0 ? <p>这个工作区暂无已发布的 Agent。</p> : <ul className="web-owned-agent-list">
         {source.agents.map(agent => <li key={agent.id} data-testid="web-owned-agent" data-agent-id={agent.id} data-status={agent.status}>
           <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>
-          <small>{statusLabels.get(agent.status) ?? "状态未知"}</small>
+          {source.webChat ? <button type="button" className="web-button" data-testid="web-owned-agent-open"
+            onClick={() => onOpenChat(source.id, agent.id)}>{source.webChat.online ? "打开对话" : "来源离线"}</button>
+            : <small>{statusLabels.get(agent.status) ?? "状态未知"}</small>}
         </li>)}
       </ul>}
     </li>)}</ul>}

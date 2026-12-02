@@ -102,6 +102,21 @@ test('the private mobile directory is scoped to the same account and pins source
   assert.deepEqual((await call('mobile-source-list', owner.token)).sources, []);
 });
 
+test('repeated publication of a source uses the original workspace device', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const source = await login('owner');
+  addTime(61_000);
+  const otherDevice = await login('owner');
+  assert.equal(otherDevice.code, source.code);
+  const published = { sourceId, sourceOrigin, sourceName: 'My Mac', agents: [] };
+  assert.equal((await call('mobile-source-publish', source.token, published)).status, 200);
+  assert.equal((await call('mobile-source-publish', otherDevice.token, { ...published, sourceName: 'Other Mac' })).status, 409);
+  assert.equal((await call('mobile-source-publish', source.token, { ...published, sourceName: 'Renamed Mac' })).status, 200);
+  const { sources } = await call('owned-agent-sources', otherDevice.token, { actorCode: source.code });
+  assert.equal(sources[0].name, 'Renamed Mac');
+  assert.equal(Object.hasOwn(sources[0], 'publisherDevice'), false);
+});
+
 test('only the pinned verified account can read the owned Agent catalog', async t => {
   const { call, login, now, addTime } = await fixture(t);
   const owner = await login('owner');
@@ -160,6 +175,73 @@ test('the owned catalog reflects renames and removal by source ID and keeps dupl
   ]);
   assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
   assert.deepEqual((await list()).sources, [result.sources[0]]);
+});
+
+test('a verified Web session receives the result only from its opted-in workspace device', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('workspace-owner');
+  addTime(61_000);
+  const otherMac = await login('workspace-owner');
+  addTime(61_000);
+  const web = await login('workspace-owner', true);
+  addTime(61_000);
+  const secondTab = await login('workspace-owner', true);
+  const outsider = await login('outsider', true);
+  const actor = { actorCode: mac.code, sourceId };
+  const worker = (action, values, device = mac) => call('owned-workspace-' + action, device.token, { ...actor, ...values });
+  const browser = (action, values, device = web, profile = actor) =>
+    call('owned-workspace-' + action, null, { ...profile, ...values }, device);
+  const hello = { ...actor, epoch: 1, claim: randomToken() };
+  const selected = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Mac source', agents: [selected] });
+  const open = { agentId: selected.id, operation: 'open', clientId: randomUUID() };
+  assert.equal((await browser('submit', open)).status, 503);
+  assert.equal((await worker('claim', hello, otherMac)).status, 404);
+  assert.equal((await browser('claim', hello)).status, 401);
+  assert.deepEqual(await worker('claim', hello), { status: 200, request: null });
+  assert.equal((await worker('submit', open)).status, 401);
+  assert.equal((await browser('submit', open, outsider, { ...actor, actorCode: outsider.code })).status, 404);
+  assert.equal((await browser('submit', { ...open, agentId: 'unpublished' })).status, 404);
+  const admitted = await browser('submit', open);
+  assert.equal(admitted.status, 200);
+  assert.equal((await browser('submit', open)).requestId, admitted.requestId);
+  assert.equal((await browser('submit', { ...open, operation: 'read', threadId: 'other' })).status, 409);
+  const scope = { requestId: admitted.requestId };
+  assert.equal((await browser('result', scope, secondTab)).status, 404);
+  assert.deepEqual(await browser('result', scope), { status: 200, state: 'waiting' });
+  const claimed = await worker('claim', hello);
+  assert.deepEqual(claimed.request, { id: admitted.requestId, ...open });
+  assert.deepEqual(await worker('claim', { ...hello, claim: randomToken() }), { status: 200, request: null });
+
+  const thread = { id: 'thread_owner', agentId: selected.id, title: 'Mac thread', messages: [] };
+  const answer = { ...hello, ...scope, result: { thread: { ...thread, privateMetadata: 'ignored' } } };
+  assert.equal((await worker('finish', { ...answer, claim: randomToken() })).status, 404);
+  assert.equal((await worker('finish', answer)).status, 200);
+  assert.equal((await worker('finish', answer)).status, 200);
+  assert.deepEqual(await browser('result', scope), { status: 200, state: 'complete', thread });
+
+  const send = { ...open, operation: 'send', threadId: thread.id, clientId: randomUUID(), text: 'Continue on the same Mac' };
+  const withdrawn = await browser('submit', send);
+  assert.equal(withdrawn.status, 200);
+  assert.equal((await worker('withdraw', { epoch: 1 })).status, 200);
+  assert.equal((await browser('result', scope)).status, 404);
+  assert.equal((await browser('result', { requestId: withdrawn.requestId })).status, 404);
+  assert.equal((await browser('submit', send)).status, 404);
+  assert.equal((await worker('claim', hello)).status, 409);
+  const reenrolled = { ...hello, epoch: 2 };
+  assert.deepEqual(await worker('claim', reenrolled), { status: 200, request: null });
+  const queued = await browser('submit', send);
+  const nextClaim = await worker('claim', reenrolled);
+  assert.equal(nextClaim.request.id, queued.requestId);
+  assert.equal((await call('auth-logout', null, { actorCode: mac.code }, web)).status, 200);
+  assert.equal((await worker('finish', { ...answer, epoch: 2, requestId: queued.requestId })).status, 404);
+  assert.deepEqual(await worker('claim', reenrolled), { status: 200, request: null });
+  assert.equal((await browser('result', scope)).status, 401);
+  const sourceLogoutRequest = await browser('submit', open, secondTab);
+  assert.equal(sourceLogoutRequest.status, 200);
+  assert.equal((await call('auth-logout', mac.token, { actorCode: mac.code })).status, 200);
+  assert.equal((await browser('result', { requestId: sourceLogoutRequest.requestId }, secondTab)).status, 404);
+  assert.equal((await browser('submit', { ...open, clientId: randomUUID() }, secondTab)).status, 404);
 });
 
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {

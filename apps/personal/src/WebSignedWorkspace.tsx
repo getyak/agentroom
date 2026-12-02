@@ -13,6 +13,7 @@ import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-ap
 const Friends = lazy(() => import("./Friends").then(module => ({ default: module.Friends })));
 const PairedRunnerPanel = lazy(() => import("./PairedRunnerPanel").then(module => ({ default: module.PairedRunnerPanel })));
 const WebAgentChat = lazy(() => import("./WebAgentChat").then(module => ({ default: module.WebAgentChat })));
+const WebOwnedWorkspaceChat = lazy(() => import("./WebOwnedWorkspaceChat").then(module => ({ default: module.WebOwnedWorkspaceChat })));
 
 const navigation = [
   { id: "chats", label: "会话", icon: MessageCircle },
@@ -22,7 +23,7 @@ const navigation = [
 ] as const;
 
 type View = (typeof navigation)[number]["id"];
-const destinationKinds = ["agent", "runner", "group", "person"] as const;
+const destinationKinds = ["agent", "runner", "group", "person", "workspace"] as const;
 type Destination = (typeof destinationKinds)[number];
 type Route = { view: View } & Partial<Record<Destination, string>>;
 type Catalog = { agents: WebAgent[] };
@@ -175,7 +176,8 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     {route.view === "agents" && <main className="web-page" data-testid="web-agents">
       <div className="web-page-inner">
         <header className="web-page-header"><h1>Agent</h1></header>
-        <WebOwnedAgentSources actorCode={code} onSessionChanged={onSessionChanged} />
+        <WebOwnedAgentSources actorCode={code} onSessionChanged={onSessionChanged}
+          onOpenChat={(sourceId, agentId) => go({ view: "chats", workspace: `${sourceId}.${agentId}` })} />
         <section className="web-agent-catalog" aria-label="远程 Agent">
           <header><h2>远程 Agent</h2><button type="button" className="web-button" onClick={reload}>刷新</button></header>
           {error && <p className="web-action-error" role="alert">{error}</p>}
@@ -211,6 +213,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, runners,
   const term = query.trim().toLocaleLowerCase();
   const agent = agents.find(agent => agent.id === route.agent);
   const person = people.find(person => person.code === route.person);
+  const [, workspaceSource, workspaceAgent] = route.workspace?.match(/^([A-Za-z0-9_-]{1,128})\.([A-Za-z0-9_-]{1,128})$/) ?? [];
   const hasSelection = destinationKinds.some(kind => route[kind]);
   const back = () => go(newChats);
   const openGroup = (group: string) => go({ view: "chats", group });
@@ -254,6 +257,9 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, runners,
     </aside>
     <div className="web-conversation-detail">
       {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
+        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={route.workspace} actorCode={profile.code}
+          sourceId={workspaceSource} agentId={workspaceAgent}
+          onClose={() => go({ view: "agents" })} onSessionChanged={onSessionChanged} /> :
         person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
           webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :

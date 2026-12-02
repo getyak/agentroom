@@ -19,9 +19,14 @@ export class FriendsMobileSources {
       CREATE TABLE IF NOT EXISTS mobile_sources (
         owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL, source_origin TEXT NOT NULL,
         source_name TEXT NOT NULL, agents TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        publisher_device TEXT,
         PRIMARY KEY(owner, source_id)
       );
     `);
+    const columns = db.prepare('PRAGMA table_info(mobile_sources)').all();
+    if (!columns.some(column => column.name === 'publisher_device')) {
+      db.exec('ALTER TABLE mobile_sources ADD COLUMN publisher_device TEXT');
+    }
   }
 
   mint(sessionToken, sourceOrigin) {
@@ -45,7 +50,7 @@ export class FriendsMobileSources {
     return { profile };
   }
 
-  publish(owner, sourceOrigin, { sourceId, sourceName, agents }) {
+  publish(owner, sourceOrigin, { sourceId, sourceName, agents }, publisherDevice) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId) ||
         typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 80 ||
         !Array.isArray(agents) || agents.length > 100) throw invalid();
@@ -62,11 +67,12 @@ export class FriendsMobileSources {
     const present = this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
     if (!present && this.db.prepare('SELECT count(*) AS count FROM mobile_sources WHERE owner=?').get(owner).count >= 20) throw invalid();
     const result = this.db.prepare(`
-      INSERT INTO mobile_sources VALUES (?,?,?,?,?,?)
+      INSERT INTO mobile_sources (owner,source_id,source_origin,source_name,agents,updated_at,publisher_device) VALUES (?,?,?,?,?,?,?)
       ON CONFLICT(owner,source_id) DO UPDATE SET source_name=excluded.source_name,
-        agents=excluded.agents,updated_at=excluded.updated_at
-      WHERE mobile_sources.source_origin=excluded.source_origin
-    `).run(owner, sourceId, sourceOrigin, sourceName.trim(), JSON.stringify(projection), this.clock());
+        agents=excluded.agents,updated_at=excluded.updated_at,publisher_device=excluded.publisher_device
+      WHERE mobile_sources.source_origin=excluded.source_origin AND
+        (mobile_sources.publisher_device IS NULL OR mobile_sources.publisher_device=excluded.publisher_device)
+    `).run(owner, sourceId, sourceOrigin, sourceName.trim(), JSON.stringify(projection), this.clock(), publisherDevice);
     if (!result.changes) throw new APIError(409, 'mobile_source_changed', '请先移除旧的工作区地址');
     return { ok: true };
   }
