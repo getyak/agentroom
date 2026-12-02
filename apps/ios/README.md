@@ -33,6 +33,12 @@ The paperclip appears after a [Friends server](../../docs/personal/friends.md#å¥
 
 Tap **Open photo** to fetch a historical photo. Before presenting it, the app checks that the current account remains signed in and the friendship is unchanged. The system share sheet is available after the photo opens. Images stay downloadable when the server pauses new photo sending. The app clears its private photo state when the account, conversation or friendship changes. Older servers continue with the text composer.
 
+## Send text files to your Agent
+
+In an owned Agent conversation on a paired Mac that supports text attachments, choose **Attach text files**. Add a message and up to three nonempty UTF-8 files, with each file up to 8 KiB and 16 KiB total. The conversation shows the names and sizes. File contents travel directly to the paired Mac with the message, and the composer keeps selected contents in memory for the open conversation.
+
+When a send can't be confirmed, **Retry message with attachments** resends the original message and files with the same request ID. When the source pauses attachments, the draft stays in place until retry or explicit removal. Older Mac sources keep the ordinary text composer.
+
 ## Track an Agent run
 
 In a paired Mac Agent conversation, choose **Track run** below the owner message that started an eligible run. One run can be tracked at a time. When iOS allows Live Activities, its phase appears on the Lock Screen and Dynamic Island. **Stop tracking run** in the conversation ends the activity. Sources without run status support keep the usual conversation controls.
@@ -57,7 +63,7 @@ Encrypted image messages with a Matrix encrypted file descriptor appear as attac
 
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
 
-On the Mac, compile `apps/ios/Sources/RoomModels.swift` and `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex`. Include `dev/agentroom-ios-read-position-test.swift` to check the inbox fallback, or `apps/ios/Tests/RoomFriendsHistoryModelsTest.swift` to check page decoding, cursor validation, latest-window overlap, and membership cutoff resets. Run the resulting executable.
+On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/Sources/RoomOwnedTextAttachments.swift`, and `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex`. Include one of `dev/agentroom-ios-read-position-test.swift`, `apps/ios/Tests/RoomFriendsHistoryModelsTest.swift`, or `apps/ios/Tests/RoomOwnedTextAttachmentsTest.swift` as the entry point, then run the resulting executable. These cover the inbox fallback, scoped history paging, and attachment content, retry snapshots, and metadata compatibility.
 
 The `AgentRoomUITests` scheme target exercises the client against isolated loopback Friends and companion services. On the managed Mac, use a registered `ai-test-agentroom-iosâ€¦` artifact, start `node dev/agentroom-ios-fixture.mjs` with its path as `DEV_ARTIFACT_DIR`, and run the AgentRoom scheme on the selected simulator with `AGENTROOM_UI_FIXTURE_URL` set to the contents of the artifact's private `fixture-url` file. Keep simulator app signing enabled so the test exercises the normal Keychain path. Create a fresh fixture for each run. To add the Matrix round trip, set `AGENTROOM_MATRIX_TEST_PYTHON` to a Synapse-capable Python interpreter and install the desktop workspace dependencies. That test uses a separate loopback homeserver and verifies the ciphertext type and plaintext readback across the iPhone and a JavaScript SDK peer.
 
@@ -71,7 +77,7 @@ Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a s
 
 ### Live Activity acceptance
 
-On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` and `apps/ios/Tests/RoomLiveActivityModelsTest.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex` and run the resulting executable. This covers mixed service versions, environment mapping, exact session and pairing scope, token rotation receipts, and startup recovery after an interrupted binding.
+On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/Sources/RoomOwnedTextAttachments.swift`, `apps/ios/LiveActivityShared/AgentRunActivityAttributes.swift` and `apps/ios/Tests/RoomLiveActivityModelsTest.swift` with `swiftc -swift-version 6 -enable-bare-slash-regex` and run the resulting executable. This covers mixed service versions, environment mapping, exact session and pairing scope, token rotation receipts, and startup recovery after an interrupted binding.
 
 Use a fresh fixture with `AGENTROOM_IOS_TEST_LIVE_ACTIVITY=1` and select only `AgentRoomUITests/AgentRoomAcceptanceTests/testExactRunLiveActivity`. This run uses the deterministic fixture and requires `AGENTROOM_IOS_REAL_MODEL` to be unset. The test signs in and pairs normally, holds one source run to queue a second, and selects the second run's Track button. The fixture waits for the app's authenticated exact-run reads in both queued and running phases. The Stop button appears only after ActivityKit accepts the request. Stopping tracking restores the second run's button while its source execution is still active. The fixture then serves the older companion response, verifies the conversation still loads without a Track button, and finishes the run.
 

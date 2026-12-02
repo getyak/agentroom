@@ -172,10 +172,10 @@ final class RoomStore {
     }
     @ObservationIgnored private var didRestoreAccountCaches = false
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
-    @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
+    private var sourceStates: [String: SourceState] = [:]
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
     @ObservationIgnored private var retiredSourceIds = Set<String>()
-    @ObservationIgnored private var onlineSources: Set<String> = []
+    private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
     @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
@@ -645,10 +645,9 @@ final class RoomStore {
             var sources = self.sourceCredentials.filter { $0.sourceId != source.sourceId }
             sources.append(source)
             try RoomKeychain.save(sources, key: "sources")
-            if self.agentRunActivities.route?.sourceID == source.sourceId,
-               let prior = self.sourceCredentials.first(where: { $0.sourceId == source.sourceId }),
+            if let prior = self.sourceCredentials.first(where: { $0.sourceId == source.sourceId }),
                prior.deviceToken != source.deviceToken || prior.url != source.url {
-                self.stopAgentRunActivity()
+                self.discardSourceState(source.sourceId)
             }
             self.sourceCredentials = sources
             self.finishReceipt(key)
@@ -1092,7 +1091,7 @@ final class RoomStore {
         guard let route = threadRoutes[chat.id], let transport = source(route.sourceId) else { return }
         do {
             let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
-            guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread else { return }
+            guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread, thread.id == route.value else { return }
             _ = retain(thread, sourceId: route.sourceId)
         } catch {
             guard !Task.isCancelled, isCurrentSource(transport) else { return }
@@ -1410,6 +1409,50 @@ final class RoomStore {
         } else if status == 403 || status == 404 {
             await refreshFriends(current)
         }
+    }
+
+    func ownedTextAttachmentScope(in chat: RoomChat) -> RoomOwnedTextAttachmentScope? {
+        guard chat.kind == .agent, let route = threadRoutes[chat.id],
+              chat.id == "workspace/" + route.sourceId + "/" + route.value,
+              let transport = source(route.sourceId), session?.code == transport.account.profile.code else { return nil }
+        return .init(sessionID: accountSessionID, sourceID: route.sourceId, sourceURL: transport.source.url,
+                     deviceDigest: Self.fingerprint(transport.source.deviceToken), threadID: route.value)
+    }
+
+    func canSendOwnedTextAttachments(in chat: RoomChat, scope: RoomOwnedTextAttachmentScope) -> Bool {
+        ownedTextAttachmentScope(in: chat) == scope && onlineSources.contains(scope.sourceID)
+            && sourceStates[scope.sourceID]?.textAttachments == true
+    }
+
+    func sendOwnedTextAttachments(_ request: RoomOwnedTextAttachmentSend, chat: RoomChat,
+                                  scope: RoomOwnedTextAttachmentScope) async throws {
+        try Task.checkCancellation()
+        guard canSendOwnedTextAttachments(in: chat, scope: scope), let transport = source(scope.sourceID) else {
+            throw RoomOwnedTextAttachmentError.unavailable
+        }
+        guard !busy, receipts["message/" + chat.id] == nil else {
+            throw RoomOwnedTextAttachmentError.unavailable
+        }
+        busy = true
+        defer { busy = false }
+        let proof = try await transport.proof()
+        try Task.checkCancellation()
+        guard isCurrentSource(transport), canSendOwnedTextAttachments(in: chat, scope: scope) else {
+            throw RoomOwnedTextAttachmentError.unavailable
+        }
+        let result = try await http.call(SourceThread.self, origin: transport.source.url, path: "api/mobile/v1/threads",
+            token: proof.proof, deviceToken: transport.source.deviceToken,
+            body: ["text": request.text, "clientId": request.clientId], objectListFields: ["attachments": request.attachmentFields],
+            pathComponents: [scope.threadID, "messages"])
+        try Task.checkCancellation()
+        guard isCurrentSource(transport), ownedTextAttachmentScope(in: chat) == scope else { throw CancellationError() }
+        let expectedAttachments = request.files.map(\.summary)
+        guard let thread = result.thread, thread.id == scope.threadID,
+              thread.messages?.contains(where: { message in
+                  ["owner", "user", "human"].contains(message.role) && message.text == request.text
+                      && message.textAttachments == expectedAttachments
+              }) == true else { throw RoomOwnedTextAttachmentError.unconfirmed }
+        _ = retain(thread, sourceId: scope.sourceID)
     }
 
     func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil, replyTo: String? = nil) async -> Bool {
@@ -2349,7 +2392,8 @@ final class RoomStore {
             messages[chat.id] = details.map { item in
                 let mine = ["owner", "user", "human"].contains(item.role)
                 return RoomMessage(id: item.id, text: item.text, sender: mine ? session?.name ?? "You" : thread.title,
-                                   isMine: mine, time: item.createdAt, trackableRun: mine ? runsByMessage[item.id] : nil)
+                                   isMine: mine, time: item.createdAt, trackableRun: mine ? runsByMessage[item.id] : nil,
+                                   textAttachments: item.textAttachments)
             }
         }
         if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = chat }

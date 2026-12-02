@@ -91,6 +91,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var replyTo: String? = nil
     var trackableRun: RoomAgentRunStatus? = nil
     var friendImage: RoomFriendImageDescriptor? = nil
+    var textAttachments: [RoomOwnedTextAttachmentSummary] = []
 }
 
 struct RoomFriendsMessageHistory {
@@ -556,6 +557,19 @@ struct SourceState: Decodable, Sendable {
             let role: String
             let text: String
             let createdAt: Date?
+            let textAttachments: [RoomOwnedTextAttachmentSummary]
+
+            private enum CodingKeys: String, CodingKey { case id, role, text, createdAt, textAttachments }
+
+            init(from decoder: any Decoder) throws {
+                let value = try decoder.container(keyedBy: CodingKeys.self)
+                id = try value.decode(String.self, forKey: .id)
+                role = try value.decode(String.self, forKey: .role)
+                text = try value.decode(String.self, forKey: .text)
+                createdAt = try value.decodeIfPresent(Date.self, forKey: .createdAt)
+                let attachments = try? value.decode([RoomOwnedTextAttachmentSummary].self, forKey: .textAttachments)
+                textAttachments = Array((attachments ?? []).prefix(20).filter(\.isValid))
+            }
         }
 
         let id: String
@@ -596,6 +610,7 @@ struct SourceState: Decodable, Sendable {
     let sourceName: String
     let explicitShareAudience: Bool?
     let liveActivityBinding: Bool?
+    let textAttachments: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]
