@@ -692,12 +692,12 @@ Paths below are relative to `/api/mobile/v1`.
 | Method | Path | Contract |
 | --- | --- | --- |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
-| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing and exact run binding respectively |
+| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,textAttachments?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing, exact run binding and bounded text attachments |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
 | POST | `/threads/:id/runs/:runId/live-activity` | `{registrationId,bindSecret}` binds a Friends reservation to the exact active run and returns `{ok:true}`. Requires both the source binding capability and Friends Live Activity registration |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
-| POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
+| POST | `/threads/:id/messages` | `{text,clientId,attachments?}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
 | POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?}` returns `{url,cardId}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Omitting `audience` uses the original friend-code or public-link behavior, supported by previous Mac versions. The default description is empty. Replaying the exact request for a revoked link returns `409 card_share_revoked` |
 | GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
@@ -715,6 +715,8 @@ The response is `{runId,phase,createdAt?,startedAt?,finishedAt?}`. The phase is 
 The paired listener reserves an exact run, handset credential and publishing session locally before it asks Friends to bind. An uncertain receipt can be retried for that same binding. Other runs cannot use the reservation. The source sends coarse phases and a monotonic version to Friends. Run and thread IDs, message content, decision details and ActivityKit tokens stay with their originating client or source. The source renews the lease while the run and pairing remain eligible. Confirmed completion publishes one final phase. Removing the handset credential or access attempts a neutral end while the original publisher is still authorized. An unavailable source stops renewing its lease.
 
 Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
+
+When the paired source advertises `textAttachments`, an owned direct Agent message can include up to three `{name,text}` attachments along with the owner's nonempty message. Each UTF-8 attachment is at most 8 KiB with a combined limit of 16 KiB. Names are safe basenames of at most 120 UTF-8 bytes. The source preserves file text, including surrounding spaces, tabs and line endings, and sends it through the existing selected Agent chat operation. The file text follows the original conversation's workspace policy. Recent messages return optional `textAttachments: [{name,byteSize}]` summaries. A successful attachment POST also returns `sentMessage: {clientId,messageId,textAttachments}`, including when the original message has aged out of the recent 100. An unchanged retry uses the same `clientId` and exact attachment snapshots. The attachment bodies remain in the source workspace.
 
 The optional companion leaves the desktop worker available if its config is invalid or the port is occupied. The desktop-only `GET /api/workspace/status` reports `mobileCompanion` as `disabled`, `starting`, `listening`, `invalid_configuration`, or `listener_unavailable`.
 
