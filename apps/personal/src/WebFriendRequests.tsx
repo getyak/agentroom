@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
+import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 
 type Decision =
   | { action: "respond"; code: string; version: number; decision: "accept" | "decline" }
@@ -17,6 +18,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
   const [busy, setBusy] = useState(false);
   const [decisionError, setDecisionError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reloadVersion, setReloadVersion] = useState(0);
   const [committed, setCommitted] = useState<ReadonlySet<string>>(() => new Set());
   const heading = useRef<HTMLHeadingElement>(null);
 
@@ -72,6 +74,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
         <button type="button" className="web-button" data-testid="web-requests-refresh" disabled={busy} onClick={() => {
           setDecisionError("");
           setNotice("");
+          setReloadVersion(current => current + 1);
           void refresh({ fresh: true });
         }}>刷新</button>
       </header>
@@ -112,6 +115,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
             </div>;
           })}
         </section>}
+        <ReceivedAgentInvitations actorCode={actorCode} revision={state.revision} scope="pending" reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
       </div>
     </div>
   </main>;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -17,10 +17,17 @@ let service, browser;
 
 const friendsRequest = request => new URL(request.url()).pathname === '/api/friends';
 const snapshotRequest = request => friendsRequest(request) && request.method() === 'GET';
+const friendsPost = request => {
+  if (!friendsRequest(request) || request.method() !== 'POST') return undefined;
+  return request.postDataJSON();
+};
+const pendingAgentRequest = request => {
+  const body = friendsPost(request);
+  return body?.action === 'card-received' && body.scope === 'pending';
+};
 const decisionRequest = (request, action, id) => {
-  if (!friendsRequest(request) || request.method() !== 'POST') return false;
-  const body = request.postDataJSON();
-  return body?.action === action && (body.code ?? body.groupId) === id;
+  const body = friendsPost(request);
+  return body?.action === action && (body.code ?? body.groupId ?? body.cardId) === id;
 };
 
 try {
@@ -30,9 +37,9 @@ try {
     sendCode: async (email, code) => { codes.set(email, code); },
   });
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
-  const call = async (context, action, fields) => {
+  const call = async (context, action, fields, bearer) => {
     const response = await context.request.post(service.origin + '/api/friends', {
-      headers: { Origin: service.origin },
+      headers: { Origin: service.origin, ...(bearer && { Authorization: 'Bearer ' + bearer }) },
       data: { ...fields, action },
     });
     assert.equal(response.status(), 200, 'Friends fixture action ' + action);
@@ -45,7 +52,7 @@ try {
     const signed = await call(context, 'auth-verify', { challengeId, code: codes.get(email), name });
     assert.equal(signed.auth.signedIn, true);
     assert.equal(signed.requestActors, true);
-    return { context, code: signed.profile.code };
+    return { context, code: signed.profile.code, email };
   };
   const [viewer, other, inviter, acceptPeer, declinePeer] = await Promise.all([
     account('requests-viewer', 'Inbox Viewer'),
@@ -76,17 +83,47 @@ try {
   })).room;
   const joinGroup = await group('Join This Group');
   const declineGroup = await group('Decline This Group');
+  const ownerContext = await browser.newContext();
+  const ownerEmail = 'requests-agent-owner@example.test';
+  const ownerDevice = randomBytes(32).toString('base64url');
+  const { challengeId: ownerChallenge } = await call(ownerContext, 'auth-start', { email: ownerEmail }, ownerDevice);
+  const nativeOwner = await call(ownerContext, 'auth-verify', {
+    challengeId: ownerChallenge, code: codes.get(ownerEmail), name: 'Agent Card Owner',
+  }, ownerDevice);
+  assert.equal(nativeOwner.auth.signedIn, true);
+  assert.ok(typeof nativeOwner.sessionToken === 'string' && nativeOwner.sessionToken.length > 0);
+  const publish = async (name, recipient) => (await call(ownerContext, 'card-create', {
+    clientId: randomUUID(), localAgentId: randomUUID(), name, description: 'An isolated addressed Agent invitation.',
+    audience: 'email', recipient,
+  }, nativeOwner.sessionToken)).card;
+  const acceptedAgent = await publish('Accept This Agent', viewer.email);
+  const declinedAgent = await publish('Decline This Agent', viewer.email);
+  const otherAgent = await publish('Only For The Other Account', other.email);
+  const received = (account, fields = {}) => call(account.context, 'card-received', { actorCode: account.code, ...fields });
+  const agentRow = (container, card) => container.getByTestId('received-agent-row')
+    .and(container.locator(`[data-invitation-id="${card.id}"]`));
 
   const page = await viewer.context.newPage();
   page.setDefaultTimeout(8000);
   page.on('pageerror', error => errors.push(error.message));
+  await page.bringToFront();
   await page.goto(service.origin + '/app');
   await expect(page.getByTestId('web-workspace')).toBeVisible();
   const nav = page.getByTestId('web-nav-requests');
-  await nav.click();
+  const [pendingAgents] = await Promise.all([
+    page.waitForResponse(response => pendingAgentRequest(response.request())),
+    nav.click(),
+  ]);
+  assert.equal(pendingAgents.status(), 200);
+  assert.deepEqual(pendingAgents.request().postDataJSON(), { action: 'card-received', actorCode: viewer.code, scope: 'pending' });
+  const { invitations: initialAgents } = await pendingAgents.json();
+  assert.deepEqual(initialAgents.map(item => item.id).sort(), [acceptedAgent.id, declinedAgent.id].sort());
+  assert.ok(initialAgents.every(item => item.owner.code === nativeOwner.profile.code && item.status === 'pending' &&
+    !item.url && !item.conversationId));
   await expect(page).toHaveURL(/\/app\?view=requests$/);
   await expect(nav).toHaveAttribute('aria-current', 'page');
   const inbox = page.getByTestId('web-requests');
+  const agentInbox = inbox.getByTestId('web-agent-requests');
   const friendRow = peer => inbox.getByTestId('web-friend-request-' + peer.code);
   const groupRow = entry => inbox.getByTestId('web-group-invitation-' + entry.id);
   await expect(friendRow(acceptPeer)).toContainText('Accept This Friend');
@@ -94,6 +131,11 @@ try {
   await expect(friendRow(other)).toHaveCount(0);
   await expect(groupRow(joinGroup)).toContainText('Group Inviter');
   await expect(groupRow(declineGroup)).toContainText('Decline This Group');
+  await expect(agentInbox.getByTestId('received-agent-row')).toHaveCount(2);
+  await expect(agentRow(agentInbox, acceptedAgent)).toContainText('Accept This Agent');
+  await expect(agentRow(agentInbox, declinedAgent)).toHaveAttribute('data-status', 'pending');
+  await expect(agentRow(agentInbox, otherAgent)).toHaveCount(0);
+  await expect(agentInbox.getByTestId('received-agent-open')).toHaveCount(0);
 
   // Keep the displayed account fixed until the stale action reaches Friends.
   const originalCookies = await viewer.context.cookies(service.origin);
@@ -109,6 +151,12 @@ try {
   try {
     await viewer.context.addCookies(await other.context.cookies(service.origin));
     assert.equal((await snapshot(viewer.context)).profile.code, other.code);
+    const staleAgent = await viewer.context.request.post(service.origin + '/api/friends', {
+      headers: { Origin: service.origin },
+      data: { action: 'card-received-answer', cardId: acceptedAgent.id, decision: 'accept', actorCode: viewer.code },
+    });
+    assert.equal(staleAgent.status(), 409);
+    assert.equal((await staleAgent.json()).error.code, 'friend_login_changed');
     const [rejected] = await Promise.all([
       page.waitForResponse(response => stale(response.request())),
       groupRow(joinGroup).getByTestId('web-group-invitation-join').click(),
@@ -127,9 +175,13 @@ try {
   }
   await expect(friendRow(viewer)).toContainText('Inbox Viewer');
   await expect(friendRow(acceptPeer)).toHaveCount(0);
+  await expect(agentRow(agentInbox, otherAgent)).toContainText('Only For The Other Account');
+  await expect(agentInbox.getByTestId('received-agent-row')).toHaveCount(1);
   await viewer.context.addCookies(originalCookies);
   await page.getByTestId('web-requests-refresh').click();
   await expect(friendRow(acceptPeer)).toBeVisible();
+  await expect(agentRow(agentInbox, acceptedAgent)).toBeVisible();
+  await expect(agentRow(agentInbox, otherAgent)).toHaveCount(0);
   assert.equal(roomState(await snapshot(viewer.context), joinGroup), 'invited');
   console.log('PASS stale account action rejected and the request list rebound to the current cookie');
 
@@ -171,24 +223,91 @@ try {
   assert.equal(roomState(untouched, declineGroup), 'invited');
   console.log('PASS friend and group accept/decline, keyboard focus, empty state, and authenticated readback');
 
+  const decideAgent = async (card, decision, status, notice) => {
+    const row = agentRow(agentInbox, card);
+    const control = row.getByTestId('received-agent-' + decision);
+    const label = decision === 'accept' ? '接受' : '拒绝';
+    await expect(control).toHaveAccessibleName(`${label} ${card.name} 的 Agent 邀请`);
+    await control.focus();
+    await expect(control).toBeFocused();
+    const [response] = await Promise.all([
+      page.waitForResponse(reply => decisionRequest(reply.request(), 'card-received-answer', card.id)),
+      control.press('Enter'),
+    ]);
+    assert.equal(response.status(), 200);
+    assert.deepEqual(response.request().postDataJSON(), {
+      action: 'card-received-answer', actorCode: viewer.code, cardId: card.id, decision,
+    });
+    const { invitation } = await response.json();
+    assert.equal(invitation.id, card.id);
+    assert.equal(invitation.status, status);
+    assert.equal(Boolean(invitation.conversationId), decision === 'accept');
+    await expect(row).toHaveCount(0);
+    await expect(agentInbox).toContainText(notice);
+    await expect.poll(() => page.evaluate(() => ({
+      tag: document.activeElement?.tagName, text: document.activeElement?.textContent,
+    }))).toEqual({ tag: 'H2', text: 'Agent 邀请' });
+  };
+  await decideAgent(acceptedAgent, 'accept', 'accepted', '已接受。可从联系人中的 Agent 邀请查看后续状态。');
+  await decideAgent(declinedAgent, 'decline', 'declined', '已拒绝 Agent 邀请。');
+  await expect(agentInbox).toContainText('没有待处理的 Agent 邀请。');
+  await expect(agentInbox.getByTestId('received-agent-row')).toHaveCount(0);
+  assert.deepEqual((await received(viewer, { scope: 'pending' })).invitations, []);
+  const personalHistory = (await received(viewer)).invitations;
+  assert.deepEqual(personalHistory.map(({ id, status }) => [id, status]).sort(), [
+    [acceptedAgent.id, 'accepted'], [declinedAgent.id, 'declined'],
+  ].sort());
+  assert.deepEqual((await received(other, { scope: 'pending' })).invitations.map(({ id }) => id), [otherAgent.id]);
+
+  await page.getByTestId('web-nav-contacts').click();
+  const history = page.getByTestId('web-contacts').getByTestId('received-agent-invitations');
+  const restoredAccepted = agentRow(history, acceptedAgent);
+  const restoredDeclined = agentRow(history, declinedAgent);
+  await expect(restoredAccepted).toHaveAttribute('data-status', 'accepted');
+  await expect(restoredAccepted).toContainText('可对话');
+  await expect(restoredAccepted.getByTestId('received-agent-open')).toBeVisible();
+  await expect(restoredDeclined).toHaveAttribute('data-status', 'declined');
+  await expect(restoredDeclined).toContainText('已拒绝');
+  await expect(restoredDeclined.getByTestId('received-agent-open')).toHaveCount(0);
+  await expect(agentRow(history, otherAgent)).toHaveCount(0);
+  if (process.env.AGENTROOM_REQUESTS_CAPTURE === '1') {
+    await history.screenshot({ path: join(evidence, 'agent-invitation-history.png'), animations: 'disabled' });
+  }
+  console.log('PASS addressed Agent invitations are actor-scoped, keyboard decisions remove pending rows, and Contacts retains the authorized history');
+
   await page.close();
   const legacy = await other.context.newPage();
+  legacy.setDefaultTimeout(8000);
+  await legacy.bringToFront();
   await legacy.route('**/api/friends', async route => {
+    if (pendingAgentRequest(route.request())) return route.fulfill({
+      status: 400, json: { error: { code: 'invalid_input', message: 'Old service does not support pending scope' } },
+    });
     if (!snapshotRequest(route.request())) return route.continue();
     const response = await route.fetch();
     const state = await response.json();
     delete state.requestActors;
     return route.fulfill({ response, json: state });
   });
-  await legacy.goto(service.origin + '/app?view=requests');
+  const [unsupportedScope] = await Promise.all([
+    legacy.waitForResponse(response => pendingAgentRequest(response.request())),
+    legacy.goto(service.origin + '/app?view=requests'),
+  ]);
+  assert.equal(unsupportedScope.status(), 400);
   const oldInbox = legacy.getByTestId('web-requests');
   await expect(oldInbox.getByTestId('web-friend-request-' + viewer.code)).toContainText('在联系人中处理');
   await expect(oldInbox.getByTestId('web-group-invitation-' + joinGroup.id)).toContainText('打开邀请');
   for (const button of ['web-friend-request-accept', 'web-friend-request-decline', 'web-group-invitation-join', 'web-group-invitation-decline']) {
     await expect(oldInbox.getByTestId(button)).toHaveCount(0);
   }
+  await expect(oldInbox).toContainText('在联系人中查看');
+  await expect(oldInbox.getByTestId('received-agent-row')).toHaveCount(0);
+  await legacy.getByTestId('web-nav-contacts').click();
+  const legacyHistory = legacy.getByTestId('web-contacts').getByTestId('received-agent-invitations');
+  await expect(agentRow(legacyHistory, otherAgent)).toHaveAttribute('data-status', 'pending');
+  await expect(legacyHistory.getByTestId('received-agent-row')).toHaveCount(1);
   assert.deepEqual(errors, []);
-  console.log('PASS older capability fallback displays handoff links instead of mutation buttons');
+  console.log('PASS older capability and pending-scope fallback keeps Agent invitations accessible through Contacts');
 } finally {
   await browser?.close();
   await service?.close();

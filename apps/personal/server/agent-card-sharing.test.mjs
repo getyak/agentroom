@@ -418,6 +418,18 @@ test('received Agent invitations page by timestamp and id across friend and emai
   assert.equal(lastPage.nextCursor, undefined);
   assert.equal(lastPage.revision, firstPage.revision);
   assert.deepEqual([...firstPage.invitations, ...lastPage.invitations].map(({ id }) => id), ids.sort().reverse());
+
+  const actorCode = recipient.profile.code;
+  for (const [index, invitation] of firstPage.invitations.entries()) {
+    await f.ok('card-received-answer', { actorCode, cardId: invitation.id, decision: index % 2 ? 'accept' : 'decline' }, recipient.auth);
+  }
+  const pending = await f.ok('card-received', { actorCode, scope: 'pending' }, recipient.auth);
+  assert.deepEqual(pending.invitations.map(({ id }) => id), lastPage.invitations.map(({ id }) => id));
+  assert.ok(pending.invitations.every(item => item.status === 'pending' && !item.url));
+  assert.equal(pending.nextCursor, undefined);
+  assert.equal((await f.received(recipient)).invitations.length, 40);
+  assert.equal((await f.raw('card-received', { actorCode, scope: 'pending' }, first.auth)).status, 409);
+  assert.equal((await f.raw('card-received', { actorCode, scope: 'accepted' }, recipient.auth)).status, 400);
 });
 
 test('received-card windows remain bound to the verified native login', async t => {
