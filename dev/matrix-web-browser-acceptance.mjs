@@ -225,7 +225,7 @@ try {
   await page.getByText('设备与安全').click();
   await expect(page.getByTestId('matrix-web-device')).toHaveText(device, { timeout: 16_000 });
   await page.getByTestId('matrix-web-room').press('Enter');
-  await expect(timeline).toContainText('Encrypted message from desktop.', { timeout: 16_000 });
+  await expect(timeline).toContainText(historical + '44', { timeout: 16_000 });
   assert.equal(repeatedLogin, false);
   console.log('PASS same-tab reload restores the original device and decrypts previously received history');
 
@@ -237,20 +237,20 @@ try {
   const canceledSync = page.waitForEvent('requestfailed', request => request === oldSync);
   await page.evaluate(() => document.dispatchEvent(new Event('freeze')));
   await canceledSync;
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   assert.equal(await fixture.hasPreviewDevice(device), true);
   assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
   const resumedSync = page.waitForRequest(longPoll);
   await page.evaluate(() => document.dispatchEvent(new Event('resume')));
   await resumedSync;
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS freeze cancels authenticated sync, retains the trusted device, and resume reauthorizes before restarting');
 
   await page.evaluate(() => {
     Object.defineProperty(document, 'hidden', { configurable: true, value: true });
     document.dispatchEvent(new Event('visibilitychange'));
   });
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   const restoredAdmission = page.waitForRequest(request => request.method() === 'POST' &&
     request.url() === `${friendsOrigin}/api/friends/matrix-web/authorize`);
   await page.evaluate(() => {
@@ -258,7 +258,7 @@ try {
     document.dispatchEvent(new Event('visibilitychange'));
   });
   await restoredAdmission;
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS hiding clears the timeline and showing it requires another Friends admission');
 
   admissionFailure = 503;
@@ -268,7 +268,7 @@ try {
   assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
   admissionFailure = 0;
   await page.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(timeline).toContainText('Encrypted message from desktop.');
+  await expect(timeline).toContainText(historical + '44');
   console.log('PASS a transient Friends failure stops display and sync while preserving the trusted Matrix device');
 
   const policyDenied = await page.evaluate(() => new Promise(resolve => {
@@ -299,7 +299,7 @@ try {
   assert.equal(eventProofs, 2);
   assert.equal(await page.evaluate(() => window.agentroomFixtureImagePublished), false);
   await expect(preview).not.toBeVisible();
-  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  await expect(timeline).not.toContainText(historical + '44');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
   await expect.poll(() => fixture.hasPreviewDevice(device)).toBe(false);
   console.log('PASS a Friends rebind during the last Matrix proof cannot publish decrypted pixels');
