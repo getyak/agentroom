@@ -20,10 +20,14 @@ struct AgentRoomApp: App {
                     guard phase == .active else { return }
                     await store.restoreNotificationRegistration()
                     repeat {
-                        await store.refresh()
+                        await store.refreshCompanions()
                         do { try await Task.sleep(for: .seconds(9)) }
                         catch { return }
                     } while !Task.isCancelled
+                }
+                .task(id: FriendsSyncKey(phase: phase, accountSession: store.accountSessionID)) {
+                    guard phase == .active else { return }
+                    await store.watchFriends()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .agentRoomDeviceToken)) { notice in
                     guard let token = notice.object as? String else { return }
@@ -37,6 +41,11 @@ struct AgentRoomApp: App {
                 }
         }
     }
+}
+
+private struct FriendsSyncKey: Equatable {
+    let phase: ScenePhase
+    let accountSession: UUID
 }
 
 struct RoomPushNotice: Equatable, Sendable {
