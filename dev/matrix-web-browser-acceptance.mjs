@@ -117,6 +117,31 @@ try {
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
 
+  const mediaRequests = [];
+  page.on('request', request => {
+    if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/_matrix/client/v1/media/download/')) mediaRequests.push(request);
+  });
+  await fixture.sendImages();
+  const imageOpen = timeline.getByTestId('matrix-web-image-open');
+  await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
+  assert.equal(mediaRequests.length, 0);
+  await imageOpen.press('Enter');
+  const preview = page.getByTestId('matrix-web-image-preview');
+  const previewImage = preview.getByTestId('matrix-web-image-content');
+  await expect(previewImage).toHaveAttribute('src', /^blob:/, { timeout: 18_000 });
+  await expect.poll(() => previewImage.evaluate(node => [node.naturalWidth, node.naturalHeight])).toEqual([2, 3]);
+  assert.equal(mediaRequests.length, 1);
+  assert.equal(new URL(mediaRequests[0].url()).origin, homeserver);
+  const mediaHeaders = await mediaRequests[0].allHeaders();
+  assert.ok(mediaHeaders.authorization?.startsWith('Bearer '));
+  assert.equal(mediaHeaders.cookie, undefined);
+  assert.equal(mediaHeaders.referer, undefined);
+  assert.equal(await fixture.redactImage(), true);
+  await expect(preview).not.toBeVisible({ timeout: 18_000 });
+  await expect(previewImage).not.toHaveAttribute('src');
+  await expect(imageOpen).toHaveCount(0);
+  console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction');
+
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });
   await page.reload();

@@ -17,8 +17,10 @@ const trust = element('trust'), friends = element<HTMLAnchorElement>('friends-li
 const composer = element<HTMLFormElement>('composer'), message = element<HTMLTextAreaElement>('message');
 const send = element<HTMLButtonElement>('send'), note = element('chat-note');
 const verification = element('verification');
+const imageDialog = element<HTMLDialogElement>('image-preview'), imageStatus = element('image-status');
+const imageContent = element<HTMLImageElement>('image-content'), imageClose = element<HTMLButtonElement>('image-close');
 const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
-const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement }>();
+const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement; image: HTMLButtonElement }>();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const accessText: Record<WorkspaceView['state'], string> = {
   checking: '正在核对会话…', login: '用 Matrix 账号登录。这个浏览器会登记为单独的设备。',
@@ -32,6 +34,7 @@ let activeRoom: string | undefined;
 let pendingSend: { room: string } | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
+let imageOpener: HTMLButtonElement | undefined;
 
 for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
 friends.href = `${policy.friendsOrigin}/app`;
@@ -73,18 +76,28 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean) {
     let item = messageItems.get(row.id);
     if (!item) {
       const node = document.createElement('article'), author = document.createElement('strong'),
-        body = document.createElement('p'), time = document.createElement('time');
+        body = document.createElement('p'), time = document.createElement('time'), image = document.createElement('button');
       const meta = document.createElement('div');
       meta.className = 'message-meta';
       meta.append(author, time);
       node.dataset.testid = 'matrix-web-message';
-      node.append(meta, body);
-      item = { node, author, body, time };
+      image.type = 'button';
+      image.dataset.testid = 'matrix-web-image-open';
+      image.textContent = '查看加密图片';
+      image.addEventListener('click', () => {
+        if (!activeRoom || !controller) return;
+        imageOpener = image;
+        void controller.openImage(activeRoom, row.id);
+      });
+      node.append(meta, body, image);
+      item = { node, author, body, time, image };
       messageItems.set(row.id, item);
     }
     item.node.className = `message${row.from === owner ? ' mine' : ''}`;
     setText(item.author, row.from);
-    setText(item.body, row.text ?? '等待解密');
+    item.body.hidden = row.image === true;
+    item.image.hidden = row.image !== true;
+    setText(item.body, row.image ? '' : row.text ?? '等待解密');
     item.body.classList.toggle('muted', row.text === undefined);
     item.time.hidden = row.time === undefined;
     if (row.time !== undefined) {
@@ -96,6 +109,25 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean) {
     position = item.node.nextElementSibling;
   }
   if (follow && timeline.scrollTop !== timeline.scrollHeight) timeline.scrollTop = timeline.scrollHeight;
+}
+
+function showImage(image: WorkspaceView['image'], allowFocus: boolean) {
+  const url = image?.state === 'ready' ? image.url : undefined;
+  imageContent.hidden = !url;
+  if (url) {
+    if (imageContent.getAttribute('src') !== url) imageContent.src = url;
+  } else imageContent.removeAttribute('src');
+  setText(imageStatus, image?.state === 'loading' ? '正在核验并解密图片…' : image?.state === 'unavailable' ? '暂时无法查看此加密图片。' : '');
+  imageStatus.hidden = !imageStatus.textContent;
+  if (image && !imageDialog.open) {
+    imageDialog.showModal();
+    imageClose.focus();
+  } else if (!image && imageDialog.open) {
+    imageDialog.close();
+    const opener = imageOpener;
+    imageOpener = undefined;
+    if (allowFocus && opener?.isConnected && !opener.hidden) opener.focus();
+  }
 }
 
 function showVerification(view: WorkspaceView) {
@@ -136,6 +168,7 @@ function render(view: WorkspaceView) {
   const live = view.state === 'live' && view.device;
   workspace.hidden = !live;
   access.hidden = Boolean(live);
+  if (!live) showImage(undefined, false);
   login.hidden = view.state !== 'login';
   retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
   setText(accessStatus, view.note ?? accessText[view.state]);
@@ -169,6 +202,7 @@ function render(view: WorkspaceView) {
   setText(trust, trustText[live.trust]);
   showVerification(view);
   showMessages(view.messages ?? [], live.mxid, changedRoom);
+  showImage(view.image, !changedRoom);
   composer.hidden = !activeRoom;
   send.disabled = Boolean(pendingSend) || !message.value.trim();
   if (view.note || changedRoom) setText(note, view.note ?? '');
@@ -207,6 +241,8 @@ retry.addEventListener('click', () => {
   else controller?.recheck();
 });
 disconnect.addEventListener('click', () => { void controller?.disconnect(); });
+imageClose.addEventListener('click', () => controller?.closeImage());
+imageDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeImage(); });
 element('back').addEventListener('click', () => { controller?.select(undefined); list.querySelector('button')?.focus(); });
 message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });
 composer.addEventListener('submit', async event => {

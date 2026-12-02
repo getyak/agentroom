@@ -3,11 +3,13 @@ import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, RoomEvent, R
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type ShowSasCallbacks, type VerificationRequest, type Verifier } from 'matrix-js-sdk/lib/crypto-api/index.js';
-import { eligibleRoom, messageRow, roomRow, type MessageRow, type RoomRow } from './rooms.ts';
+import { eligibleRoom, messageRow, roomRow, selectedImage, timelineLimit, type MessageRow, type RoomRow } from './rooms.ts';
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
 import { expiredPermit, requestPermit, type Permit } from './permit.ts';
 import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
+import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof } from './encrypted-image.ts';
+import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
 type ViewState = 'checking' | 'login' | 'connecting' | 'live' | 'paused' | 'locked' | 'ended';
@@ -15,7 +17,7 @@ type VerificationView = { device?: string; phase: 'incoming' | 'waiting' | 'read
   emoji?: [string, string][]; decimal?: number[] };
 export type WorkspaceView = {
   state: ViewState; note?: string; rooms?: RoomRow[]; messages?: MessageRow[]; roomId?: string;
-  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView;
+  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView; image?: ImagePreviewView;
 };
 
 const quiet = () => {};
@@ -53,6 +55,7 @@ export class MatrixWorkspace {
   private discard = false;
   private revoke = false;
   private explicitDisconnect = false;
+  private readonly imagePreview = new ImagePreview(() => this.publish());
   private request?: VerificationRequest;
   private verifier?: Verifier;
   private sas?: ShowSasCallbacks;
@@ -221,9 +224,47 @@ export class MatrixWorkspace {
       const room = this.client?.getRoom(id);
       if (!room || !eligibleRoom(room)) return;
     }
+    if (this.roomId !== id) this.imagePreview.close();
     this.roomId = id;
     this.publish();
   }
+
+  async openImage(roomId: string, eventId: string) {
+    const client = this.client, session = this.session, wave = this.foreground.signal;
+    const room = client?.getRoom(roomId);
+    if (!client || !session || !room || this.roomId !== roomId || this.current !== 'live' || !this.hasAuthority()) return;
+    const anchor = selectedImage(room, session.mxid, eventId);
+    if (!anchor) return;
+    const current = () => {
+      if (!this.isForeground(wave) || !this.hasAuthority() || this.current !== 'live' || !this.synchronized ||
+          this.client !== client || this.session !== session || this.roomId !== roomId || client.getRoom(roomId) !== room) return false;
+      const latest = selectedImage(room, session.mxid, eventId);
+      return Boolean(latest && latest.from === anchor.from && latest.ciphertext === anchor.ciphertext &&
+        latest.attachment.revision === anchor.attachment.revision && latest.generation.creation === anchor.generation.creation &&
+        latest.generation.encryption === anchor.generation.encryption && latest.generation.membership === anchor.generation.membership);
+    };
+    await this.imagePreview.open(current, async previewSignal => {
+      const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(25_000)]);
+      const guard = () => { if (!current()) throw expiredPermit(); };
+      const renew = async () => {
+        try { await this.checkSession(session, wave, signal); }
+        catch (error) { if (!signal.aborted && current()) this.authorizationError(error); throw error; }
+        guard();
+      };
+      await renew();
+      await matrixImageProof(session, anchor, signal, guard);
+      const ciphertext = await downloadMatrixImage(session, anchor.attachment, signal, guard);
+      const { bytes, extent } = await decryptMatrixImage(anchor.attachment, ciphertext, signal);
+      guard();
+      const thumbnail = await imageThumbnail(bytes, extent, signal);
+      guard();
+      await renew();
+      await matrixImageProof(session, anchor, signal, guard);
+      return thumbnail;
+    });
+  }
+
+  closeImage() { this.imagePreview.close(); }
 
   async send(roomId: string, input: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
@@ -271,9 +312,9 @@ export class MatrixWorkspace {
     finally { this.verificationBusy = false; }
   }
 
-  private async matchingPermit(wave: AbortSignal, session = this.session) {
+  private async matchingPermit(wave: AbortSignal, session = this.session, signal = wave) {
     this.assertForeground(wave);
-    const permit = await requestPermit(this.policy, wave);
+    const permit = await requestPermit(this.policy, signal);
     this.assertForeground(wave);
     if ((this.binding && !matchesBinding(this.binding, permit.binding)) || (session && !matchesBinding(session, permit.binding))) {
       throw new AuthorityFailure('Friends 登录已变化，请重新连接 Matrix。', true, true);
@@ -282,9 +323,10 @@ export class MatrixWorkspace {
     return permit;
   }
 
-  private async checkSession(session: Session, wave: AbortSignal) {
-    const permit = await this.matchingPermit(wave, session);
-    await verifyMatrixIdentity(session, wave);
+  private async checkSession(session: Session, wave: AbortSignal, signal = wave) {
+    const permit = await this.matchingPermit(wave, session, signal);
+    await verifyMatrixIdentity(session, signal);
+    signal.throwIfAborted();
     this.assertForeground(wave);
     const remaining = permit.remaining();
     if (!remaining) throw expiredPermit();
@@ -340,6 +382,7 @@ export class MatrixWorkspace {
       client.on(ClientEvent.Sync, phase => {
         if (this.client !== client || sync.signal.aborted) return;
         this.synchronized = phase === 'PREPARED' || phase === 'SYNCING';
+        this.imagePreview.revalidate();
         if (phase === 'ERROR') this.authorizationError(new AuthorityFailure('Matrix 同步连接中断。', false));
         else if (this.hasAuthority()) this.schedulePublish();
       });
@@ -347,11 +390,14 @@ export class MatrixWorkspace {
         if (this.client === client && !sync.signal.aborted) this.stop('Matrix 设备已失效，请重新连接。', 'forget');
       });
       client.on(ClientEvent.Room, this.schedulePublish);
-      client.on(RoomEvent.MyMembership, this.schedulePublish);
-      client.on(RoomEvent.Timeline, this.schedulePublish);
-      client.on(RoomStateEvent.Events, this.schedulePublish);
-      client.on(MatrixEventEvent.Decrypted, this.schedulePublish);
-      client.on(RoomEvent.Redaction, this.schedulePublish);
+      client.on(RoomEvent.MyMembership, this.timelineChanged);
+      client.on(RoomEvent.Timeline, this.timelineChanged);
+      client.on(RoomEvent.TimelineReset, this.timelineChanged);
+      client.on(RoomStateEvent.Events, this.timelineChanged);
+      client.on(MatrixEventEvent.Decrypted, this.timelineChanged);
+      client.on(MatrixEventEvent.Replaced, this.timelineChanged);
+      client.on(MatrixEventEvent.VisibilityChange, this.timelineChanged);
+      client.on(RoomEvent.Redaction, this.timelineChanged);
       client.on(CryptoEvent.VerificationRequestReceived, request => {
         if (this.hasAuthority() && this.client === client && request.otherUserId === session.mxid && request.otherDeviceId && request.otherDeviceId !== session.device) {
           this.useRequest(request);
@@ -422,6 +468,7 @@ export class MatrixWorkspace {
 
   private quiesce() {
     this.visibleAuthority = false;
+    this.imagePreview.close();
     this.synchronized = false;
     this.trust = 'unknown';
     this.foreground.abort();
@@ -476,13 +523,19 @@ export class MatrixWorkspace {
     this.frame = window.requestAnimationFrame(() => { this.frame = undefined; this.publish(); });
   };
 
+  private timelineChanged = () => {
+    this.imagePreview.revalidate();
+    this.schedulePublish();
+  };
+
   private publish(note?: string) {
+    this.imagePreview.revalidate();
     if (!this.hasAuthority() || !this.client || !this.session) return;
     if (!this.synchronized) { this.show('connecting', note); return; }
     const rooms = this.client.getRooms().filter(eligibleRoom);
     const room = rooms.find(item => item.roomId === this.roomId);
     if (!room) this.roomId = undefined;
-    const messages = room?.getLiveTimeline().getEvents().slice(-150).flatMap(event => {
+    const messages = room?.getLiveTimeline().getEvents().slice(-timelineLimit).flatMap(event => {
       const row = messageRow(event);
       return row ? [row] : [];
     });
@@ -495,6 +548,6 @@ export class MatrixWorkspace {
     };
     this.current = 'live';
     this.render({ state: 'live', note, rooms: rooms.map(roomRow), roomId: room?.roomId, messages,
-      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification });
+      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification, image: this.imagePreview.view });
   }
 }

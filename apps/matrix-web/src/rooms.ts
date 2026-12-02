@@ -1,9 +1,11 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
+import { parseEncryptedImage, type ImageAnchor } from './encrypted-image.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
-export type MessageRow = { id: string; from: string; time?: number; text?: string };
+export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true };
+export const timelineLimit = 150;
 
 export function eligibleRoom(room: Room) {
   if (room.getMyMembership() !== 'join') return false;
@@ -29,7 +31,33 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
   const time = Number.isFinite(timestamp) && Math.abs(timestamp) <= 8.64e15 ? timestamp : undefined;
   if (!event.getClearContent() || event.isDecryptionFailure()) return { id, from, time };
   const content = event.getOriginalContent();
+  if (content.msgtype === 'm.image') return imageEvent(event) ? { id, from, time, image: true } : null;
   if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.text' ||
       typeof content.body !== 'string' || !content.body || content['m.relates_to']?.rel_type === 'm.replace') return null;
   return { id, from, time, text: content.body.slice(0, 16_000).toWellFormed() };
+}
+
+export function imageEvent(event: MatrixEvent) {
+  const eventId = event.getId(), from = event.getSender(), wire = event.getWireContent();
+  if (!eventId?.startsWith('$') || !isMXID(from) || event.status !== null || event.isState() || event.isRedacted() || event.replacingEvent() ||
+      !event.messageVisibility().visible || event.getWireType() !== 'm.room.encrypted' || wire.algorithm !== megolm || typeof wire.ciphertext !== 'string' ||
+      !wire.ciphertext || wire.ciphertext.length > 128 * 1024 || event.getType() !== 'm.room.message' ||
+      !event.getClearContent() || event.isDecryptionFailure()) return undefined;
+  const original = event.getOriginalContent();
+  if (original['m.relates_to']?.rel_type === 'm.replace') return undefined;
+  const attachment = parseEncryptedImage(original);
+  return attachment && { eventId, from, ciphertext: wire.ciphertext, attachment };
+}
+
+export function selectedImage(room: Room, mxid: string, eventId: string): ImageAnchor | undefined {
+  if (!eligibleRoom(room)) return undefined;
+  const own = room.currentState.getStateEvents('m.room.member', mxid);
+  const creation = room.currentState.getStateEvents('m.room.create', '')?.getId();
+  const encryption = room.currentState.getStateEvents('m.room.encryption', '')?.getId();
+  const membership = own?.getId();
+  if (!creation?.startsWith('$') || !encryption?.startsWith('$') || !membership?.startsWith('$') || own?.isRedacted() ||
+      own?.getSender() !== mxid || own.getOriginalContent().membership !== 'join') return undefined;
+  const event = room.getLiveTimeline().getEvents().slice(-timelineLimit).find(candidate => candidate.getId() === eventId);
+  const image = event && imageEvent(event);
+  return image && { ...image, roomId: room.roomId, generation: { creation, encryption, membership } };
 }

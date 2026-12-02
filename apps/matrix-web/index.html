@@ -52,6 +52,14 @@
           </form>
         </section>
       </section>
+      <dialog id="image-preview" aria-labelledby="image-title" data-testid="matrix-web-image-preview">
+        <header>
+          <h2 id="image-title">加密图片</h2>
+          <button type="button" id="image-close" data-testid="matrix-web-image-close" autofocus>关闭</button>
+        </header>
+        <p id="image-status" role="status" data-testid="matrix-web-image-status"></p>
+        <img id="image-content" alt="加密图片预览" data-testid="matrix-web-image-content" draggable="false" hidden>
+      </dialog>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
