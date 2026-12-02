@@ -1,4 +1,5 @@
 import './style.css';
+import { RoomSendUnconfirmed } from './outbound.ts';
 import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
 import type { Policy } from './transport.ts';
@@ -33,13 +34,24 @@ let running: Promise<void> | undefined;
 let accessState: WorkspaceView['state'] = 'checking';
 let activeRoom: string | undefined;
 let historyRevision = 0;
-let pendingSend: { room: string } | undefined;
+let pendingSend: { room: string; draftId: string } | undefined;
+let draftIdentity: string | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
 
 for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
 friends.href = `${policy.friendsOrigin}/app`;
+
+function retireDraft() {
+  if (draftIdentity) controller?.discardSendDraft(draftIdentity);
+  draftIdentity = undefined;
+}
+
+function clearDraft() {
+  retireDraft();
+  message.value = '';
+}
 
 function roomList(rooms: RoomRow[], selected?: string) {
   const ids = new Set(rooms.map(room => room.id));
@@ -237,7 +249,7 @@ function render(view: WorkspaceView) {
       setText(element('device-user'), ''); setText(element('device-id'), ''); setText(element('device-home'), '');
       setText(heading, '选择一个会话'); setText(note, ''); setText(trust, '');
       verification.replaceChildren(); verificationSignature = '';
-      message.value = '';
+      clearDraft();
       if (view.state === 'ended') element('access-title').focus();
     }
     return;
@@ -248,7 +260,7 @@ function render(view: WorkspaceView) {
   activeRoom = view.roomId;
   if (changedRoom) {
     pendingSend = undefined;
-    message.value = '';
+    clearDraft();
   }
   workspace.classList.toggle('has-room', Boolean(activeRoom));
   roomList(rooms, activeRoom);
@@ -310,22 +322,29 @@ element('back').addEventListener('click', () => {
   controller?.select(undefined);
   (opener || list.querySelector('button'))?.focus();
 });
-message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });
+message.addEventListener('input', () => {
+  if (!message.value.trim()) retireDraft();
+  send.disabled = Boolean(pendingSend) || !message.value.trim();
+});
 composer.addEventListener('submit', async event => {
   event.preventDefault();
   const room = activeRoom, client = controller, draft = message.value;
   if (!room || pendingSend || !client || !draft.trim()) return;
-  const attempt = { room };
+  const draftId = draftIdentity ??= crypto.randomUUID();
+  const attempt = { room, draftId };
   pendingSend = attempt;
   send.disabled = true;
   setText(note, '正在加密发送…');
   try {
-    const sent = await client.send(room, draft);
-    if (pendingSend !== attempt || controller !== client || activeRoom !== room) return;
-    if (sent && draft === message.value) message.value = '';
+    const sent = await client.send(room, draft, draftId, () => draftIdentity === draftId && controller === client);
+    if (pendingSend !== attempt || controller !== client || activeRoom !== room || draftIdentity !== draftId) return;
+    if (sent && draft === message.value) clearDraft();
     setText(note, sent ? '' : '暂时无法发送。');
-  } catch {
-    if (pendingSend === attempt && controller === client && activeRoom === room) setText(note, '发送失败，草稿已保留。');
+  } catch (error) {
+    if (pendingSend === attempt && controller === client && activeRoom === room && draftIdentity === draftId) {
+      setText(note, error instanceof RoomSendUnconfirmed ? (error.canRetry ? '发送结果尚未确认，重试会核对同一条消息。'
+        : '原发送尚未确认。清空输入框可开始新消息。') : '发送失败，草稿已保留。');
+    }
   } finally {
     if (pendingSend === attempt) { pendingSend = undefined; send.disabled = !message.value.trim(); }
   }

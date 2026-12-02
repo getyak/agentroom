@@ -143,14 +143,72 @@ try {
   const timeline = page.getByTestId('matrix-web-timeline');
   await expect(timeline).toContainText('Encrypted message from desktop.', { timeout: 20_000 });
   await page.setViewportSize({ width: 430, height: 780 });
-  const outbound = 'Encrypted message from Web.';
-  await page.getByTestId('matrix-web-message-input').fill(outbound);
+  const wireWrites = [];
+  const sendsToRoom = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\//;
+  page.on('request', request => {
+    if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) {
+      const segments = new URL(request.url()).pathname.split('/');
+      wireWrites.push({ event: segments.at(-2), transaction: segments.at(-1), fields: Object.keys(request.postDataJSON()).sort() });
+    }
+  });
+  const composerInput = page.getByTestId('matrix-web-message-input');
   const send = page.getByTestId('matrix-web-send');
+  const roomStateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
+  const cancelBeforeDispatch = async cancel => {
+    const dispatchProof = Promise.withResolvers();
+    const releaseDispatch = Promise.withResolvers();
+    const holdOutboundState = async route => {
+      dispatchProof.resolve();
+      await releaseDispatch.promise;
+      await route.continue().catch(() => {});
+    };
+    await page.route(roomStateEndpoint, holdOutboundState, { times: 1 });
+    try {
+      await composerInput.fill('Synthetic outbound draft that must not be dispatched.');
+      await send.press('Enter');
+      await Promise.race([dispatchProof.promise, new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('Final outbound Matrix proof was not received')), 14_000);
+        timer.unref();
+      })]);
+      assert.equal(wireWrites.length, 0);
+      await cancel();
+    } finally {
+      releaseDispatch.resolve();
+      await page.unroute(roomStateEndpoint, holdOutboundState);
+    }
+  };
+  await cancelBeforeDispatch(() => composerInput.fill(''));
+  await expect(send).toBeDisabled();
+  await cancelBeforeDispatch(() => page.getByTestId('matrix-web-back').press('Enter'));
+  await page.getByTestId('matrix-web-room').press('Enter');
+  await expect(timeline).not.toContainText('Synthetic outbound draft that must not be dispatched.');
+  assert.equal(wireWrites.length, 0);
+
+  const outbound = 'Encrypted message from Web.';
+  const limited = 'A synthetic draft the server refused to accept.';
+  const throttleWrite = route => route.request().method() !== 'PUT' ? route.continue() : route.fulfill({
+    status: 429, headers: { 'Retry-After': '120', 'Access-Control-Allow-Origin': '*' },
+    json: { errcode: 'M_LIMIT_EXCEEDED', error: 'Synthetic limit', retry_after_ms: 120_000 },
+  });
+  await page.route(sendsToRoom, throttleWrite);
+  await composerInput.fill(limited);
+  await send.press('Enter');
+  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留', { timeout: 3500 });
+  await expect(composerInput).toHaveValue(limited);
+  await expect(send).toBeEnabled();
+  assert.equal(wireWrites.length, 1);
+  wireWrites.length = 0;
+  await page.unroute(sendsToRoom, throttleWrite);
+
+  await composerInput.fill(outbound);
   await expect(send).toHaveCSS('white-space', 'nowrap');
   assert.ok((await send.boundingBox())?.height >= 44);
   await send.press('Enter');
   assert.equal(await fixture.verify(outbound), true);
   await expect(timeline).toContainText(outbound);
+  assert.deepEqual(wireWrites.map(write => write.event), ['m.room.encrypted']);
+  assert.ok(wireWrites[0].fields.includes('ciphertext') && !wireWrites[0].fields.includes('body'));
+  console.log('PASS Web send delegates an exact ciphertext event only after live room and session proof');
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
 
@@ -176,6 +234,96 @@ try {
   await expect(jump).not.toBeVisible();
   await expect(timeline).not.toContainText(privateFallback);
   console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
+
+  const uncertain = 'Synthetic Matrix send with a lost receipt.';
+  const delivered = Promise.withResolvers();
+  const releaseReceipt = Promise.withResolvers();
+  let heldReceipt = false;
+  const loseReceipt = async route => {
+    if (route.request().method() !== 'PUT' || heldReceipt) return route.continue();
+    heldReceipt = true;
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    delivered.resolve();
+    await releaseReceipt.promise;
+    await route.fulfill({ response }).catch(() => {});
+  };
+  await page.route(sendsToRoom, loseReceipt);
+  const firstUncertain = wireWrites.length;
+  try {
+    await composerInput.fill(uncertain);
+    await send.press('Enter');
+    await Promise.race([delivered.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Synthetic Matrix event was not stored')), 14_000);
+      timer.unref();
+    })]);
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('发送结果尚未确认', { timeout: 31_000 });
+    await expect(composerInput).toHaveValue(uncertain);
+    assert.equal(await fixture.verify(uncertain), true);
+    await send.press('Enter');
+    await expect(composerInput).toHaveValue('');
+    const transactions = new Set(wireWrites.slice(firstUncertain).map(write => write.transaction));
+    assert.equal(transactions.size, 1);
+    await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: uncertain })).toHaveCount(1);
+  } finally {
+    releaseReceipt.resolve();
+    await page.unroute(sendsToRoom, loseReceipt);
+  }
+  console.log('PASS a lost encrypted send receipt keeps one Matrix transaction and the peer receives one message');
+
+  const freshText = 'Synthetic Matrix text deliberately composed twice.';
+  const firstAccepted = Promise.withResolvers();
+  const releaseAfterMembership = Promise.withResolvers();
+  const holdAfterCommit = async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    firstAccepted.resolve();
+    await releaseAfterMembership.promise;
+    await route.fulfill({ response }).catch(() => {});
+  };
+  await page.route(sendsToRoom, holdAfterCommit);
+  const firstFresh = wireWrites.length;
+  try {
+    await composerInput.fill(freshText);
+    await send.press('Enter');
+    await Promise.race([firstAccepted.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Synthetic Matrix event was not accepted')), 14_000);
+      timer.unref();
+    })]);
+    assert.equal(await fixture.verify(freshText), true);
+    const profileName = 'Synthetic changed Matrix profile';
+    const sawCurrentMember = page.waitForResponse(async response => {
+      if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
+      try {
+        const { rooms } = await response.json();
+        return Object.values(rooms?.join ?? {}).some(room =>
+          [...(room.timeline?.events ?? []), ...(room.state?.events ?? []), ...(room['org.matrix.msc4222.state_after']?.events ?? [])]
+            .some(event => event.type === 'm.room.member' && event.state_key === userId && event.content?.displayname === profileName));
+      } catch { return false; }
+    });
+    await fixture.changePhoneDisplayName(profileName);
+    await sawCurrentMember;
+    const applied = 'Synthetic member refresh was applied before the held receipt.';
+    await fixture.sendTextMarker(applied);
+    await expect(timeline).toContainText(applied);
+    releaseAfterMembership.resolve();
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+    await expect(composerInput).toHaveValue(freshText);
+    await send.press('Enter');
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+    assert.equal(wireWrites.length, firstFresh + 1);
+  } finally {
+    releaseAfterMembership.resolve();
+    await page.unroute(sendsToRoom, holdAfterCommit);
+  }
+  await composerInput.fill('');
+  await composerInput.fill(freshText);
+  await send.press('Enter');
+  await expect(composerInput).toHaveValue('');
+  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
+  await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(2);
+  console.log('PASS a successful receipt held across membership change cannot duplicate the retained draft and a separately composed draft can send');
 
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);
@@ -389,6 +537,37 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS off-policy connections are blocked and Friends rebinding retires established and newly issued Matrix devices');
 
+  await next.getByRole('button', { name: '重新核对' }).click();
+  await expect(next.getByTestId('matrix-web-login')).toBeVisible();
+  await next.getByLabel('完整 Matrix ID').fill(userId);
+  await next.getByLabel('Matrix 密码').fill(password);
+  await next.getByTestId('matrix-web-login').press('Enter');
+  await next.getByText('设备与安全').click();
+  const deniedDevice = await next.getByTestId('matrix-web-device').textContent();
+  assert.match(deniedDevice, /^ARWEB_[a-f0-9]{32}$/);
+  await next.getByTestId('matrix-web-room').press('Enter');
+  const writesAfterDenial = [];
+  next.on('request', request => {
+    if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) writesAfterDenial.push(true);
+  });
+  let finalProofRead = false;
+  await next.route(roomStateEndpoint, async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    finalProofRead = true;
+    admissionFailure = 403;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await next.getByTestId('matrix-web-message-input').fill('Synthetic draft after definitive Friends denial.');
+  await next.getByTestId('matrix-web-send').press('Enter');
+  await expect(next.getByTestId('matrix-web-access-status')).toHaveText('无法确认 Friends 浏览器会话。', { timeout: 3500 });
+  assert.equal(finalProofRead, true);
+  assert.deepEqual(writesAfterDenial, []);
+  await expect(next.getByTestId('matrix-web-room')).toHaveCount(0);
+  await expect.poll(() => fixture.hasPreviewDevice(deniedDevice)).toBe(false);
+  console.log('PASS final Friends denial hides the workspace and stops the scoped write without waiting for SDK retries');
+
+  admissionFailure = 0;
   await next.getByRole('button', { name: '重新核对' }).click();
   await expect(next.getByTestId('matrix-web-login')).toBeVisible();
   await next.getByLabel('完整 Matrix ID').fill(userId);
