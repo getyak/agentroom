@@ -49,5 +49,14 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     return threadDetail(requireThread(threadId));
   }
 
-  return { availableAgent, requireAgent, threadAgent, requireThread, threadDetail, open, send };
+  function run(request) {
+    if (request.operation === 'open') return open(request.agentId, request.clientId);
+    const thread = requireThread(request.threadId);
+    if (threadAgent(thread) !== request.agentId) throw missing();
+    if (request.operation === 'read') return threadDetail(thread);
+    if (request.operation === 'send') return send(thread.id, { clientId: request.clientId, text: request.text });
+    throw missing();
+  }
+
+  return { availableAgent, requireAgent, threadAgent, requireThread, threadDetail, open, send, run };
 }

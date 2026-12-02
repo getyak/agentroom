@@ -5,6 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { APIError, digest, now } from './store.mjs';
 import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './workspace-agent-chats.mjs';
+import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 
 const prefix = '/api/mobile/v1';
@@ -43,16 +44,16 @@ function sourceOrigin(value) {
 
 function checkConfig(value, allowEphemeralPort = false) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'agentIds', 'allowApprovals', 'allowSharing', 'accessEpoch'].includes(key))
+    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'agentIds', 'allowApprovals', 'allowSharing', 'allowWebChats', 'accessEpoch'].includes(key))
     || !Number.isInteger(value.port) || value.port < (allowEphemeralPort ? 0 : 1024) || value.port > 65_535
     || !profilePattern.test(value.ownerCode || '')
     || !/^[a-f0-9]{64}$/.test(value.pairingCodeHash || '')
     || typeof value.sourceName !== 'string' || !value.sourceName.trim() || value.sourceName.length > 80
     || !Array.isArray(value.agentIds) || value.agentIds.length < 1 || value.agentIds.length > 100
     || value.agentIds.some(id => typeof id !== 'string' || !identifierPattern.test(id))
-    || ['allowApprovals', 'allowSharing'].some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
+    || ['allowApprovals', 'allowSharing', 'allowWebChats'].some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
     || Object.hasOwn(value, 'accessEpoch') && (!Number.isSafeInteger(value.accessEpoch) || value.accessEpoch < 1)) throw invalidConfig();
-  return { allowApprovals: false, allowSharing: false, accessEpoch: 1, ...value, publicOrigin: sourceOrigin(value.publicOrigin), sourceName: value.sourceName.trim(), agentIds: new Set(value.agentIds) };
+  return { allowApprovals: false, allowSharing: false, allowWebChats: false, accessEpoch: 1, ...value, publicOrigin: sourceOrigin(value.publicOrigin), sourceName: value.sourceName.trim(), agentIds: new Set(value.agentIds) };
 }
 
 export async function readMobileCompanionConfig(dataDir) {
@@ -155,7 +156,7 @@ function projectCardRequest(request) {
 export function createMobileCompanion({
   config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
-  guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice,
+  guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay,
 }) {
   const config = checkConfig(input, true);
   let closing = false;
@@ -169,6 +170,9 @@ export function createMobileCompanion({
   };
   const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
   const { availableAgent, requireAgent, threadAgent, requireThread, threadDetail } = chats;
+  const webChats = config.allowWebChats && ownedWorkspaceRelay ? createOwnedWorkspaceWorker({
+    ...ownedWorkspaceRelay, source, epoch: config.accessEpoch, authorize, refreshAgents, beginMutation, chats,
+  }) : null;
 
   function authorize(stillCurrent) {
     if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
@@ -229,6 +233,7 @@ export function createMobileCompanion({
       if (catalogQueued) {
         catalogQueued = false;
         publish();
+        webChats?.start();
       }
     });
   }
@@ -473,6 +478,7 @@ export function createMobileCompanion({
     async close() {
       closing = true;
       clearInterval(catalogTimer);
+      await webChats?.stop();
       clearTimeout(noticeTimer);
       if (server.listening) await new Promise(resolve => server.close(resolve));
       await Promise.all([catalogTask, noticeTask]);

@@ -1,0 +1,146 @@
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { ArrowLeft, ArrowUp, Bot } from "lucide-react";
+import { RequestError } from "./api";
+import { submitComposerOnEnter } from "./ComposerEmojiButton";
+import { RichText } from "./Markdown";
+import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
+
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, onSessionChanged }: {
+  actorCode: string;
+  sourceId: string;
+  agentId: string;
+  onClose: () => void;
+  onSessionChanged: () => void;
+}) {
+  const [thread, setThread] = useState<OwnedWorkspaceThread>();
+  const [draft, setDraft] = useState("");
+  const [pending, setPending] = useState<{ clientId: string; text: string }>();
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const threadRef = useRef<OwnedWorkspaceThread | undefined>(undefined);
+  const lifecycle = useRef<AbortController | undefined>(undefined);
+  const busy = useRef(false);
+  const mutation = useRef(0);
+  const timeline = useRef<HTMLDivElement>(null);
+  const stickToBottom = useRef(true);
+
+  const replace = useCallback((next?: OwnedWorkspaceThread) => {
+    threadRef.current = next;
+    setThread(next);
+  }, []);
+
+  const report = useCallback((error: unknown) => {
+    if (webSessionChanged(error)) {
+      replace(undefined);
+      onSessionChanged();
+      return;
+    }
+    if (error instanceof RequestError && error.status === 404) replace(undefined);
+    setError(error instanceof RequestError ? error.message : "工作区连接中断，请重试。");
+  }, [onSessionChanged, replace]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifecycle.current = controller;
+    let timer: number | undefined;
+    let loading = false;
+    const read = async (first = false) => {
+      if (controller.signal.aborted || loading || busy.current || (!first && document.hidden)) return;
+      window.clearTimeout(timer);
+      loading = true;
+      const version = mutation.current;
+      const previous = threadRef.current;
+      try {
+        const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, previous
+          ? { operation: "read", threadId: previous.id, clientId: crypto.randomUUID() }
+          : { operation: "open", clientId: crypto.randomUUID() }, controller.signal);
+        if (controller.signal.aborted || version !== mutation.current) return;
+        replace(next);
+        setError("");
+      } catch (failure) {
+        if (!controller.signal.aborted && version === mutation.current) report(failure);
+      } finally {
+        loading = false;
+        if (!controller.signal.aborted) timer = window.setTimeout(wake, 3500);
+      }
+    };
+    const wake = () => { void read(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    void read(true);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [actorCode, sourceId, agentId, retry, report, replace]);
+
+  useLayoutEffect(() => {
+    if (timeline.current && stickToBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
+  }, [thread?.messages.length, thread?.id]);
+
+  async function send(event: FormEvent) {
+    event.preventDefault();
+    const signal = lifecycle.current?.signal;
+    if (!thread || !signal || busy.current || (!pending && !draft.trim())) return;
+    const attempt = pending ?? { clientId: crypto.randomUUID(), text: draft.trim() };
+    busy.current = true;
+    mutation.current++;
+    setSending(true);
+    setPending(attempt);
+    setError("");
+    try {
+      const result = await openOwnedWorkspaceThread(actorCode, sourceId, agentId,
+        { operation: "send", threadId: thread.id, ...attempt }, signal);
+      if (signal.aborted) return;
+      replace(result);
+      setDraft("");
+      setPending(undefined);
+    } catch (failure) {
+      if (!signal.aborted) report(failure);
+    } finally {
+      busy.current = false;
+      if (!signal.aborted) {
+        setSending(false);
+        setRetry(value => value + 1);
+      }
+    }
+  }
+
+  return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
+    <header className="web-chat-header">
+      <button className="web-icon-button web-chat-back" type="button" onClick={onClose} aria-label="返回 Agent 列表"
+        data-testid="web-owned-chat-back"><ArrowLeft size={20} aria-hidden="true" /></button>
+      <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
+      <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
+    </header>
+    <div className="web-chat-scroll" ref={timeline} onScroll={event => {
+      const pane = event.currentTarget;
+      stickToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
+    }}>
+      <div className="web-chat-content" role="log" aria-label="会话消息">
+        {!thread && !error && <p role="status">正在连接来源 Mac…</p>}
+        {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-author={message.role}
+          className={`web-message ${message.role === "user" ? "web-user-message" : "web-agent-reply"}`}>
+          <RichText text={message.text} />
+        </div>)}
+      </div>
+    </div>
+    <form className="web-composer" onSubmit={send}>
+      {error && <div className="web-inline-status" role="alert"><p>{error}</p>
+        {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
+      {pending && !sending && <p role="status">重试会继续发送同一条消息。</p>}
+      <div className="web-composer-box">
+        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={draft}
+          onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} disabled={Boolean(pending)}
+          data-testid="web-owned-chat-input" placeholder="输入消息" />
+        <button type="submit" className="web-send" aria-label={pending && !sending ? "重试发送" : "发送"}
+          disabled={sending || !thread || (!pending && !draft.trim())} data-testid="web-owned-chat-send">
+          {pending && !sending ? "重试发送" : <ArrowUp size={21} aria-hidden="true" />}
+        </button>
+      </div>
+    </form>
+  </section>;
+}

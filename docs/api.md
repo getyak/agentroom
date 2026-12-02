@@ -636,9 +636,18 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
 
-`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。读取目录只提供发现能力，iPhone 访问来源仍使用原生 `mobile-source-list` 与独立配对授权。
+`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt,webChat?}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。iPhone 仍通过原生 `mobile-source-list` 和独立配对访问来源。
 
 Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此来源下一次发布时记录设备身份。迁移到新 Mac 或新地址时，先移除旧目录记录，再从新来源发布。
+
+在 Mac 伴侣配置中显式设置 `allowWebChats: true`，可让同账号 Web 会话打开已选 Agent 的原有私聊。启用后目录附带 `webChat:{online}`。来源 Mac 向 Friends 发起连接，浏览器通过同源服务提交操作与读取回执。Web 无需访问来源的私有域名。命令与结果在 Friends 中最多可读取两分钟，过期记录在后续中继操作时清理。退出该浏览器会话或移除目录会结束未完成的传输。来源检查当前选中的 Agent 并保留原始会话及历史。
+
+| Action | Fields and response |
+| --- | --- |
+| `owned-workspace-submit` | Browser only. `{actorCode,sourceId,agentId,operation,clientId,threadId?,text?}` returns `{requestId}`. Operations are `open`, `read`, and `send`. Request retries use the same `clientId` and content. |
+| `owned-workspace-result` | Same browser login that submitted the command. `{actorCode,sourceId,requestId}` returns `{state,thread?}`. Results include a bounded window of recent text messages. |
+| `owned-workspace-claim` | Published native source only. `{actorCode,sourceId,epoch,claim}` returns `{request}` and refreshes the source heartbeat. |
+| `owned-workspace-finish` | Native source with the current claim. `{actorCode,sourceId,epoch,claim,requestId,result}` acknowledges the projected result. |
 
 ### 临时组队
 

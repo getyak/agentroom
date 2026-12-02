@@ -103,6 +103,15 @@ export class OwnedWorkspaceRelay {
       .get(source.owner, source.source_id);
   }
 
+  browserSources(owner, sources) {
+    const seen = new Map(this.db.prepare('SELECT source_id,seen_at FROM owned_workspace_presence WHERE owner=?')
+      .all(owner).map(row => [row.source_id, row.seen_at]));
+    const now = this.clock();
+    return sources.map(source => seen.has(source.id)
+      ? { ...source, webChat: { online: now - seen.get(source.id) < heartbeatLifetime } }
+      : source);
+  }
+
   submit(source, agents, input, browserSession, now) {
     const operation = command(input);
     if (!agents.has(operation.agentId)) throw unavailable();

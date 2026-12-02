@@ -927,7 +927,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (!session) throw mustLogin();
         checkRate(buckets, `owned-agent-sources:${session.device}`, 120);
         if (input.actorCode !== session.code) throw loginChanged();
-        return json(response, 200, mobileSources.list(session.code));
+        return json(response, 200, { sources: ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources) });
       }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();

@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import { createServer } from 'node:net';
+import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
 import { createPersonalServer } from './index.mjs';
@@ -158,6 +159,88 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   await ok(friendsAction('auth-logout', {}, phone.sessionToken));
   assert.equal((await mobile('/state')).status, 401);
 });
+
+test('an opted-in Mac reopens its original thread through the Web relay', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agentroom-owner-workspace-http-'));
+  const codes = new Map();
+  const email = 'web-workspace-owner@example.test';
+  let clock = Date.now();
+  let friends, app;
+  t.after(async () => {
+    try { await app?.close(); } finally {
+      await friends?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  friends = await openFriendsService({ dataDir: join(directory, 'friends'), clock: () => clock,
+    sendCode: async (email, code) => { codes.set(email, code); } });
+  const endpoint = friends.origin + '/api/friends';
+  const action = (action, fields, { token, cookie } = {}) => request(endpoint, { action, ...fields }, {
+    token, headers: { Origin: friends.origin, ...(cookie && { Cookie: cookie }) },
+  });
+  const bootstrap = token();
+  const start = await ok(action('auth-start', { email }, { token: bootstrap }));
+  const source = await ok(action('auth-verify', { challengeId: start.challengeId, code: codes.get(email) }, { token: bootstrap }));
+  clock += 61_000;
+  app = await createPersonalServer({
+    dataDir: join(directory, 'mac'), port: 0, friendsOrigin: friends.origin,
+    discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
+      execution: { supported: true } }] }),
+    executeLocalAgent: async () => ({ markdown: 'Reply in the original workspace' }),
+    mobileCompanion: { port: 0, publicOrigin: 'https://web-workspace.example.test', ownerCode: source.profile.code,
+      pairingCodeHash: digest(token()), sourceName: 'Mac workspace', agentIds: ['agent_pi'], allowWebChats: true },
+  });
+  const local = await app.listen();
+  const desktop = (path, body) => request('http://127.0.0.1:' + local.port + '/api' + path, body);
+  const macStart = await ok(desktop('/friends', { action: 'auth-start', email }));
+  await ok(desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(email) }));
+  await ok(desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() }));
+  const original = await ok(desktop('/chats', { kind: 'direct', memberIds: ['agent_pi'], clientId: randomUUID() }));
+  await ok(desktop('/threads/' + original.id + '/messages', { clientId: randomUUID(), text: 'Message from the Mac' }));
+
+  clock += 61_000;
+  const browserStart = await ok(action('auth-start', { email }));
+  const browser = await action('auth-verify', { challengeId: browserStart.challengeId, code: codes.get(email) });
+  assert.equal(browser.status, 200);
+  const cookie = browser.cookie.split(';')[0];
+  const settings = { cookie };
+  const actorCode = source.profile.code;
+  const observed = await eventually(() => action('owned-agent-sources', { actorCode }, settings),
+    reply => reply.body.sources?.[0]?.agents.some(agent => agent.id === 'agent_pi'));
+  const sourceId = observed.body.sources[0].id;
+  const scope = { actorCode, sourceId };
+  const execute = async operation => {
+    const admitted = await eventually(() => action('owned-workspace-submit', { ...scope, agentId: 'agent_pi', ...operation }, settings),
+      reply => reply.status === 200);
+    const { requestId } = admitted.body;
+    const result = await eventually(() => action('owned-workspace-result', { ...scope, requestId }, settings),
+      reply => reply.body.state === 'complete');
+    return result.body;
+  };
+  const viewed = await execute({ operation: 'open', clientId: randomUUID() });
+  assert.equal(viewed.thread.id, original.id);
+  assert.ok(viewed.thread.messages.some(message => message.text === 'Message from the Mac'));
+  const send = { operation: 'send', threadId: original.id, clientId: randomUUID(), text: 'Continue from Web' };
+  const sent = await execute(send);
+  assert.equal(sent.thread.id, original.id);
+  await execute(send);
+  const current = await eventually(() => desktop('/threads/' + original.id), reply =>
+    reply.body.messages?.filter(message => message.role === 'assistant' && message.text === 'Reply in the original workspace').length === 2);
+  assert.equal(current.body.messages.filter(message => message.text === 'Continue from Web').length, 1);
+  const history = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
+  assert.deepEqual(history.thread.messages.map(message => message.text), current.body.messages
+    .filter(message => ['user', 'assistant'].includes(message.role)).map(message => message.text));
+});
+
+async function eventually(read, matches) {
+  const deadline = Date.now() + 12_000;
+  do {
+    const response = await read();
+    if (matches(response)) return response;
+    await delay(125);
+  } while (Date.now() < deadline);
+  assert.fail('Timed out waiting for the workspace operation');
+}
 
 function until(events, event, ready) {
   return new Promise((resolve, reject) => {
