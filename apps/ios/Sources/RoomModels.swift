@@ -865,7 +865,6 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let expiresAt: Date?
     let requiresApproval: Bool?
     let url: URL?
-    let expiresAt: Date?
     let shareExpiresAt: Date?
 
     var canOpenChat: Bool { url != nil && conversationId != nil }
