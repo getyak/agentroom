@@ -84,8 +84,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(title)
         title.tap()
         title.typeText("iPhone acceptance group")
-        tap(identified("room-group-member-" + fixture.peerCode, in: app))
-        tap(app.buttons["room-group-create-submit"])
+        tap(app.buttons["room-group-member-" + fixture.peerCode])
+        let createGroup = app.buttons["room-group-create-submit"]
+        XCTAssertTrue(createGroup.isEnabled)
+        tap(createGroup)
         wait(identified("room-chat-detail", in: app))
         let group: Group = try await read("accept-group", at: endpoint)
         XCTAssertTrue(group.ok)
@@ -144,6 +146,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["room-choice-once"])
         let confirm = app.sheets.buttons["room-confirm-choice"].firstMatch
         tap(confirm)
+        wait(identified("room-approval-resolved-state", in: app))
         let decided: Status = try await read("check-approval", at: endpoint)
         XCTAssertTrue(decided.ok)
     }
@@ -154,7 +157,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         filter.correctionLevel = "M"
         let image = try XCTUnwrap(filter.outputImage)
         let scaled = image.transformed(by: CGAffineTransform(scaleX: 8, y: 8))
-        let qr = try XCTUnwrap(CIContext().createCGImage(scaled, from: scaled.extent))
+        let bounds = scaled.extent.insetBy(dx: -32, dy: -32)
+        let background = CIImage(color: .white).cropped(to: bounds)
+        let qr = try XCTUnwrap(CIContext().createCGImage(scaled.composited(over: background), from: bounds))
         let data = try XCTUnwrap(UIImage(cgImage: qr).pngData())
         let payload = try RoomQRDecoder.decode(data)
         XCTAssertEqual(payload, invitation)

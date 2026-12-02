@@ -60,6 +60,7 @@ struct RoomChatView: View {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
                 }
             }
+            .accessibilityIdentifier("room-chat-detail")
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
         }
         .background(RoomTheme.page.ignoresSafeArea())
@@ -92,7 +93,6 @@ struct RoomChatView: View {
                 await store.loadMessages(chat: chat)
             }
         }
-        .accessibilityIdentifier("room-chat-detail")
     }
 
     private var emptyChat: some View {
@@ -471,6 +471,7 @@ struct RoomApprovalView: View {
                 Label(approval.roomStateTitle, systemImage: "info.circle")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-approval-resolved-state")
             }
             if !approval.isRoomPending, let execution = approval.executionState {
                 LabeledContent("Execution", value: execution.replacingOccurrences(of: "_", with: " ").capitalized)

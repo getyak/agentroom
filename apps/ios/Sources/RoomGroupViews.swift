@@ -24,9 +24,26 @@ struct RoomCreateGroupView: View {
                 }
                 Section {
                     ForEach(store.groupInvitees) { friend in
-                        Toggle(isOn: selection(for: friend.id)) {
-                            RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                        Button {
+                            if selected.contains(friend.id) {
+                                selected.remove(friend.id)
+                            } else if selected.count < 7 {
+                                selected.insert(friend.id)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                                Spacer(minLength: 0)
+                                Image(systemName: selected.contains(friend.id) ? "checkmark.circle.fill" : "circle")
+                                    .font(.title3)
+                                    .foregroundStyle(selected.contains(friend.id) ? RoomTheme.accent : Color.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(.rect)
                         }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(selected.contains(friend.id) ? .isSelected : [])
                         .disabled(creating || (selected.count >= 7 && !selected.contains(friend.id)))
                         .accessibilityIdentifier("room-group-member-\(friend.id)")
                     }
@@ -60,16 +77,6 @@ struct RoomCreateGroupView: View {
             }
             .interactiveDismissDisabled(creating)
         }
-    }
-
-    private func selection(for id: String) -> Binding<Bool> {
-        Binding(get: { selected.contains(id) }, set: { selectedValue in
-            if selectedValue {
-                if selected.count < 7 { selected.insert(id) }
-            } else {
-                selected.remove(id)
-            }
-        })
     }
 
     private func create() {
