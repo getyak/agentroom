@@ -88,9 +88,9 @@ try {
 
   const recipient = 'native-card-recipient@example.test';
   const outsider = 'native-card-outsider@example.test';
-  async function shareWith(email, name) {
+  async function shareWith(email, name, requireApproval = false) {
     const { card } = await action('card-create', {
-      clientId: randomUUID(), localAgentId: 'agent_codex', audience: 'email', recipient: email, name,
+      clientId: randomUUID(), localAgentId: 'agent_codex', audience: 'email', recipient: email, name, requireApproval,
     });
     return card;
   }
@@ -194,7 +194,34 @@ try {
   await expect.poll(() => receivedChat.isClosed()).toBe(true);
   await expect(reopened.getByTestId('agent-share-message-visitor')).toContainText(visitorMessage);
 
+  const gatedCard = await shareWith(recipient, 'Approval required Agent', true);
+  await page.getByTestId('friends-refresh').click();
+  await row(gatedCard).getByTestId('received-agent-accept').click();
+  const [gatedChat] = await Promise.all([
+    application.waitForEvent('window'),
+    row(gatedCard).getByTestId('received-agent-open').click(),
+  ]);
+  const question = 'Withdraw this request from the native approvals list';
+  await gatedChat.getByTestId('agent-share-message-input').fill(question);
+  await gatedChat.getByTestId('agent-share-send').click();
+  await expect(gatedChat.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'pending');
+  await gatedChat.close();
   await page.getByTestId('personal-modal-close').click();
+  await page.getByTestId('im-nav-approvals').click();
+  await page.getByTestId('im-filter-outgoing').click();
+  const receipt = page.getByTestId('sent-agent-request').filter({ hasText: question });
+  await expect(receipt).toHaveAttribute('data-status', 'pending');
+  await expect(page.getByTestId('im-approval-empty')).toHaveCount(0);
+  await receipt.getByTestId('sent-agent-withdraw').click();
+  await expect(receipt).toHaveAttribute('data-status', 'withdrawn');
+  const [reopenedRequest] = await Promise.all([
+    application.waitForEvent('window'),
+    receipt.getByTestId('sent-agent-open').click(),
+  ]);
+  await expect(reopenedRequest.getByTestId('agent-share-message-withdrawn')).toContainText(question);
+  await reopenedRequest.close();
+  console.log('PASS Electron outgoing list withdraws the request and opens the exact original conversation');
+
   await page.getByTestId('im-profile').click();
   await page.getByTestId('im-me-account-settings').click();
   await page.getByTestId('friends-account-logout').click();
