@@ -566,7 +566,7 @@ export function createMobileCompanion({
     const review = input.consentDigest;
     if (review !== undefined && (typeof review !== 'string' || !approvalConsentPattern.test(review))) throw invalid();
     const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId),
-      ...(review && { consentDigest: review }) };
+      ...(review && { consentDigest: review, consentDeviceId: deviceId }) };
     if (cardRequestPattern.test(id)) {
       if (review) throw new APIError(400, 'mobile_approval_consent_unsupported', '访客请求不支持来源精确确认');
       return cardApprovals(id, command, access);

@@ -543,6 +543,9 @@ test('paired consent rejects same-version drift and replays its exact accepted r
   const changedReplay = await f.api(route, command('0'.repeat(64)), later);
   assert.equal(changedReplay.status, 409);
   assert.equal(changedReplay.value.error.code, 'idempotency_conflict');
+  const otherDeviceReplay = await f.api(route, exact, { ...later, ...secondDevice });
+  assert.equal(otherDeviceReplay.status, 409);
+  assert.equal(otherDeviceReplay.value.error.code, 'idempotency_conflict');
 });
 
 test('paired consent with an unavailable vault omits tags and refuses new guarded writes', async t => {
