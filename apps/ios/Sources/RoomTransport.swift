@@ -216,6 +216,16 @@ struct FriendsTransport: Sendable {
                                    body: body, includeOrigin: true, maximumResponseBytes: limit)
     }
 
+    func liveActivity<Response: Decodable & Sendable>(
+        _ type: Response.Type, _ action: String, account: AccountCredentials, fields: [String: String], numbers: [String: Int] = [:]
+    ) async throws -> Response {
+        var body = fields
+        body["action"] = action
+        body["actorCode"] = account.profile.code
+        return try await http.call(type, origin: origin, path: "api/friends/live-activity", token: account.token,
+                                   body: body, numberFields: numbers, maximumResponseBytes: 4096)
+    }
+
     func receivedAgents(
         _ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil, verifyConversationIds: [String]? = nil
     ) async throws -> RoomReceivedAgentPage {
@@ -225,6 +235,16 @@ struct FriendsTransport: Sendable {
         return try await action(RoomReceivedAgentPage.self, "card-received", token: account.token,
                                 fields: ["actorCode": account.profile.code], lists: lists, objects: objects)
     }
+}
+
+struct RoomAgentRunPushPreparation: Decodable, Sendable {
+    let registrationId: String
+    let bindSecret: String
+    let expiresAt: Date
+}
+
+struct RoomAgentRunPushReply: Decodable, Sendable {
+    let ok: Bool
 }
 
 struct SourceProof: Decodable, Sendable { let proof: String }
