@@ -1316,6 +1316,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code),
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
+          receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
           mobileCardWriteScope: true,

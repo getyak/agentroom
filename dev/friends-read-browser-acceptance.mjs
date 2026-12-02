@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
@@ -180,6 +180,41 @@ try {
   await focus(page);
   await groupUnread(page, true);
   console.log('PASS separate same-account browser sessions sync pin, archive and restore while preserving unread state');
+
+  const peerEmail = 'friends-read-peer@example.test';
+  let nativePeerToken = randomBytes(32).toString('base64url');
+  const nativePeer = async (action, fields) => {
+    const response = await fetch(service.origin + '/api/friends', { method: 'POST', headers: {
+      Authorization: 'Bearer ' + nativePeerToken, 'Content-Type': 'application/json', Origin: service.origin,
+    }, body: JSON.stringify({ action, ...fields }) });
+    assert.equal(response.status, 200, action);
+    return response.json();
+  };
+  clock += 61_000;
+  const startPeer = await nativePeer('auth-start', { email: peerEmail });
+  const verifiedPeer = await nativePeer('auth-verify', { challengeId: startPeer.challengeId, code: codes.get(peerEmail) });
+  assert.equal(verifiedPeer.profile.code, peer.code);
+  nativePeerToken = verifiedPeer.sessionToken;
+  const { card } = await nativePeer('card-create', { clientId: randomUUID(), localAgentId: 'fixture-agent',
+    name: 'Shared research Agent', audience: 'friend', recipient: owner.code });
+  const { invitation } = await act(owner.context, 'card-received-answer', { actorCode: owner.code, cardId: card.id, decision: 'accept' });
+  const shared = tab => tab.getByTestId('web-shared-conversation');
+  await expect(shared(page)).toContainText('Read Peer');
+  await organize(page, shared(page), 'archived');
+  await expect(shared(page)).toHaveCount(0);
+  const archivedTab = await inboxPage(reader);
+  await archivedTab.goto(service.origin + '/app');
+  await focus(archivedTab);
+  await archivedTab.getByTestId('web-chat-archive').click();
+  await expect(shared(archivedTab)).toHaveAttribute('href', invitation.url);
+  const reopening = archivedTab.waitForResponse(response => response.ok() && actionBody(response.request())?.action === 'card-open');
+  await shared(archivedTab).click();
+  assert.equal((await (await reopening).json()).conversation.id, invitation.conversationId);
+  await expect(archivedTab.getByTestId('agent-share-conversation')).toBeVisible();
+  await archivedTab.close();
+  await focus(page);
+  await assertBareInbox(page);
+  console.log('PASS an archived received Agent reopens the original authorized conversation in a second browser session');
 
   await focus(page);
   await direct(page).click();

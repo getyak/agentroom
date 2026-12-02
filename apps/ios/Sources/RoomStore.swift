@@ -379,6 +379,9 @@ final class RoomStore {
         applyContactPreferences(result)
         applyConversationPreferences(result)
         restoreAccountSources(credentials)
+        if let page = result.receivedConversations {
+            hydrateReceivedConversations(page.invitations, revision: page.revision, account: credentials)
+        }
         rebuild()
     }
 
@@ -527,6 +530,9 @@ final class RoomStore {
             if !observeSharedCardRevision(state.revision),
                let verifiedAt = sharedCardsFallbackCheckedAt, Date().timeIntervalSince(verifiedAt) >= 60 {
                 markSharedCardsForVerification()
+            }
+            if let page = state.receivedConversations {
+                hydrateReceivedConversations(page.invitations, revision: page.revision, account: current)
             }
             rebuild()
             return state
@@ -1661,6 +1667,8 @@ final class RoomStore {
             receivedAgentPageCount = pageCount
             receivedAgentInvitationError = nil
             _ = observeSharedCardRevision(page.revision)
+            hydrateReceivedConversations(receivedAgentInvitations, revision: page.revision, account: current)
+            rebuild()
             await verifySharedCards(current, using: service)
         } catch {
             guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
@@ -2050,7 +2058,24 @@ final class RoomStore {
         let id = "shared/" + card.conversationId
         let last = messages[id]?.last
         return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
-                        kind: .agent, time: last?.time, unreadCount: 0)
+                        kind: .agent, time: last?.time ?? card.lastActivityAt, unreadCount: 0)
+    }
+
+    private func hydrateReceivedConversations(_ invitations: [RoomReceivedAgentInvitation], revision: Int, account current: AccountCredentials) {
+        guard account?.token == current.token, sharedCardRevision.map({ revision >= $0 }) ?? true else { return }
+        var cards = sharedCards
+        for invitation in invitations {
+            guard let id = invitation.conversationId, let url = invitation.url,
+                  let token = Self.serviceLink(url, origin: current.origin, field: "card"),
+                  cards["shared/" + id] == nil else { continue }
+            let card = RoomSharedCard(conversationId: id, token: token, name: invitation.agent.name,
+                description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt)
+            cards["shared/" + id] = CachedSharedCard(card: card, verification: .verified)
+        }
+        if cards.count != sharedCards.count {
+            sharedCards = cards
+            try? saveSharedCards(cards, account: current)
+        }
     }
 
     private func saveSharedCards(_ cards: [String: CachedSharedCard], account: AccountCredentials) throws {

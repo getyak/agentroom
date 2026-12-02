@@ -200,6 +200,9 @@ test('conversation preferences disappear when group, received Agent or owned wor
   });
   const { invitation } = await phone.act('card-received-answer', { actorCode: phone.code, cardId: card.id, decision: 'accept' });
   const sharedKey = 'shared/' + invitation.conversationId;
+  const received = await web.act('card-received', { actorCode: web.code, scope: 'conversations' });
+  assert.equal(received.invitations[0].conversationId, invitation.conversationId);
+  assert.deepEqual((await mac.act('card-received', { actorCode: mac.code, scope: 'conversations' })).invitations, []);
   assert.equal((await update(mac, sharedKey)).status, 403);
   assert.equal((await update(phone, sharedKey)).status, 200);
 
@@ -219,6 +222,7 @@ test('conversation preferences disappear when group, received Agent or owned wor
   await phone.act('mobile-source-remove', { sourceId });
   assert.deepEqual(await watched, { revision: before + 1 });
   assert.deepEqual(await keys(), []);
+  assert.deepEqual((await web.act('card-received', { actorCode: web.code, scope: 'conversations' })).invitations, []);
   assert.deepEqual((await web.act()).conversationPreferenceSources, []);
   for (const oldKey of [groupKey, sharedKey, workspaceKey]) assert.equal((await update(web, oldKey, 1)).status, 403);
 });

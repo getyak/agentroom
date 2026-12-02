@@ -25,6 +25,7 @@ import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, ty
 import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
 import type { ConversationPreference } from "./conversation-preferences";
+import type { ReceivedAgentPage } from "./received-agent-api";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 import type { FriendImageDescriptor } from "./friend-image-contract";
@@ -65,6 +66,7 @@ export type FriendsState = {
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
   conversationPreferences?: ConversationPreference[];
   conversationPreferenceSources?: string[];
+  receivedConversations?: ReceivedAgentPage;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];

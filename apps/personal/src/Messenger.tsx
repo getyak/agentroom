@@ -40,6 +40,7 @@ import { FriendDraftHandoff, Friends } from "./Friends";
 import { friendDraftScope } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { useConversationPreferences } from "./conversation-preferences";
+import { useReceivedConversations } from "./use-received-conversations";
 import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { createMatrixMediaDrafts } from "./MatrixMedia";
@@ -154,6 +155,10 @@ function Messenger() {
   const { state: accountState, error: friendsError, refresh: refreshFriends } = useFriendsAccount();
   const friendsState = accountState ?? undefined;
   const conversationOrganization = useConversationPreferences(friendsState?.profile?.code);
+  const receivedIndex = useReceivedConversations(
+    desktop?.openReceivedAgentCard && conversationOrganization.preferences ? friendsState?.profile?.code : undefined,
+    friendsState?.receivedConversations,
+  );
   const friendsOffline = Boolean(friendsError);
   const [selected, setSelected] = useState<string | null>(selectedId);
   const currentId = useRef(selected); currentId.current = selected;
@@ -811,7 +816,14 @@ function Messenger() {
   }
   const directInbox = friendsState?.friendInbox?.direct ?? (friendsState?.socialContacts ?? []).flatMap(contact =>
     contact.canMessage && contact.lastMessageAt ? [{ code: contact.person.code, lastMessageAt: contact.lastMessageAt, unread: false }] : []);
-  const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats" ? directInbox.flatMap(({ code, lastMessageAt, unread }) => {
+  const indexedDirect = new Map(directInbox.map(item => [item.code, item]));
+  for (const code of officialFriends.keys()) {
+    const preference = conversationOrganization.preferences?.get(`direct/${code}`);
+    if (!indexedDirect.has(code) && (preference?.pinned || preference?.archived)) {
+      indexedDirect.set(code, { code, lastMessageAt: 0, unread: false });
+    }
+  }
+  const socialConversations: ConversationEntry[] = friendsActorCode && screen === "chats" ? [...indexedDirect.values()].flatMap(({ code, lastMessageAt, unread }) => {
     const person = officialFriends.get(code);
     if (!person) return [];
     return [{ id: JSON.stringify(["friends-social", friendsActorCode, code]), testId: `friends-social-chat-${code}`,
@@ -821,6 +833,16 @@ function Messenger() {
       onOpen: () => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsGroup(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
     }];
   }) : [];
+  const receivedConversations: ConversationEntry[] = desktop && friendsActorCode && screen === "chats" ? receivedIndex.chats.map(item => ({
+    id: JSON.stringify(["received-agent", friendsActorCode, item.conversationId]), testId: `im-received-chat-${item.conversationId}`,
+    preferenceKey: `shared/${item.conversationId}`, title: item.agent.name, searchTerms: item.owner.name, kind: "agent",
+    fallback: item.owner.name, updatedAt: item.conversationUpdatedAt ?? item.createdAt, selected: false,
+    onOpen: () => {
+      cancelNotificationRouting();
+      void desktop.openReceivedAgentCard?.({ actorCode: friendsActorCode, conversationId: item.conversationId, url: item.url })
+        .catch(error => setError(error instanceof Error ? error.message : "暂时无法打开这段会话。"));
+    },
+  })) : [];
   const friendsGroups: ConversationEntry[] = friendsActorCode && screen === "chats" ? (friendsState?.rooms ?? []).flatMap(room => {
     if (room.membership !== "joined") return [];
     return [{ id: JSON.stringify(["friends-group", friendsActorCode, room.id]), testId: `im-friends-group-${room.id}`,
@@ -994,12 +1016,15 @@ function Messenger() {
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
-        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups]}
+        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups, ...receivedConversations]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
           onOpen={openThread} onNew={() => setNewChat(true)} organization={conversationOrganization} notifications={notificationPrefs && {
             modes: notificationPrefs.modes,
             setMode: (threadId, value) => changeNotificationSettings({ kind: "mode", threadId, value }),
           }} />}
+        {screen === "chats" && receivedIndex.error && <p className="im-list-note" role="alert">{receivedIndex.error}</p>}
+        {screen === "chats" && receivedIndex.hasMore && <button type="button" className="im-secondary im-chat-archive-toggle"
+          data-testid="im-shared-conversations-more" onClick={receivedIndex.loadMore}>更多共享会话</button>}
         {screen === "contacts" && available.map(contactRow)}
         {screen === "contacts" && !search && !hasLabelFilter && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsOpen(true); }}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>

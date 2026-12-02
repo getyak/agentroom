@@ -668,6 +668,8 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 会话键形式为 `direct/<好友码>`、`group/<群 ID>`、`shared/<接收对话 ID>` 或 `workspace/<来源 ID>/<原会话 ID>`。操作复用当前私聊关系、已加入群成员、定向 Agent 接收者和已发布来源的权限。整理状态由当前账号持有，变更仅推进该账号的修订号。归档和恢复保留原会话、置顶和未读状态。来源退役后快照收起相应设置。
 
+Friends 快照的 `receivedConversations` 带当前账号仍可查看的已接收 Agent 对话首页，含原始会话 ID、所有者和可续聊的链接。`card-received` 的 `scope: "conversations"` 可按 `nextCursor` 续页。尚未接受、已拒绝及撤销的邀请不会成为会话行。
+
 ## iPhone companion
 
 The Mac workspace can serve the iPhone through a separate loopback listener. Put a regular file named `mobile-companion.json` in the selected personal workspace directory with mode `0600` and the same OS owner as AgentRoom. AgentRoom loads the file when the workspace starts. The settings are:

@@ -85,6 +85,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   const [saveError, setSaveError] = useState(false);
   const [notificationError, setNotificationError] = useState(false);
   const [showArchive, setShowArchive] = useState(false);
+  useEffect(() => setShowArchive(false), [organization?.actorCode]);
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; trigger: HTMLElement } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const rows = useRef(new Map<string, HTMLButtonElement>());

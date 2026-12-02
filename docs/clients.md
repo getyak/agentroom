@@ -705,6 +705,8 @@ Mac 和 Web 的已验证好友私信在服务允许时显示 `friends-image-inpu
 
 Web 会话列表行使用 `web-conversation-row`。整理入口使用 `web-chat-organization-menu`，两个动作分别使用 `web-chat-organization-pinned` 和 `web-chat-organization-archived`。归档入口为 `web-chat-archive`。Mac 侧使用 `im-chat-archive` 和右键菜单中的 `im-menu-archive`。iPhone 侧使用 `room-chat-archive`、`room-chat-pin` 和 `room-chat-archive-action`。
 
+已接收的 Agent 对话在会话列表使用 `web-shared-conversation` 或 `im-received-chat-<conversationId>`，续页入口为 `web-shared-conversations-more` 或 `im-shared-conversations-more`。归档中的链接继续打开原授权会话。
+
 Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-older-messages`。加载会保留当前可见消息的位置，加载到历史开头时，按钮的键盘焦点移到原先可见的消息。翻看历史时收到新消息会保留阅读位置。通过 `friends-group-leave` 和 `friends-group-leave-confirm` 退出成功后立即关闭群聊并清除当前历史。
 
 `web-nav-requests` 打开 `/app?view=requests`。待处理页使用 `web-requests`，手动刷新使用 `web-requests-refresh`，空状态使用 `web-requests-empty`。好友申请行 `web-friend-request-<code>` 使用 `web-friend-request-accept` 和 `web-friend-request-decline`。群邀请行 `web-group-invitation-<groupId>` 使用 `web-group-invitation-join` 和 `web-group-invitation-decline`。处理后从服务端重新读取列表，键盘焦点回到请求页标题。

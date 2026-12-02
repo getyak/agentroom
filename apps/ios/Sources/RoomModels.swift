@@ -338,6 +338,7 @@ struct FriendState: Decodable, Sendable {
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
     let conversationPreferences: [RoomConversationPreference]?
+    let receivedConversations: RoomReceivedAgentPage?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 
@@ -550,6 +551,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let agent: Agent
     let status: Status
     let conversationId: String?
+    let conversationUpdatedAt: Date?
     let url: URL?
 
     var canOpenChat: Bool { url != nil && conversationId != nil }
@@ -573,6 +575,7 @@ struct RoomSharedCard: Codable, Sendable {
     let name: String
     let description: String
     let ownerName: String?
+    var lastActivityAt: Date?
 }
 
 struct RoomSharedConversation: Decodable, Sendable {

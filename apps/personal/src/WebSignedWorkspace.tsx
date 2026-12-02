@@ -10,6 +10,8 @@ import { WebOwnedAgentSources } from "./WebOwnedAgentSources";
 import { WebFriendRequests } from "./WebFriendRequests";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
+import { useReceivedConversations } from "./use-received-conversations";
+import { readFriendShareUrl } from "./friend-share-links";
 import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
 import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
 
@@ -169,7 +171,8 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
         onClick={event => intercept(event, { view: "settings" }, go)}><span aria-hidden="true">{Array.from(profile.name).slice(0, 1).join("") || "我"}</span><strong>{profile.name}</strong></a>
     </header>
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
-      agents={agents} people={people} rooms={state.rooms ?? []} friendInbox={state.friendInbox} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
+      agents={agents} people={people} rooms={state.rooms ?? []} friendInbox={state.friendInbox} receivedConversations={state.receivedConversations}
+      runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
     {route.view === "requests" && <WebFriendRequests actorCode={code} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
@@ -207,17 +210,20 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   </div>;
 }
 
-type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode; preferenceKey?: string };
+type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode; preferenceKey?: string; href?: string };
+type InboxKind = Destination | "shared";
 
-function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
+function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
   route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
   friendInbox?: FriendsState["friendInbox"];
+  receivedConversations?: FriendsState["receivedConversations"];
   loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
   onReload: () => void; onRead: () => void; onSessionChanged: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [archived, setArchived] = useState(false);
   const organization = useConversationPreferences(profile.code);
+  const shared = useReceivedConversations(profile.code, receivedConversations);
   const preferenceFor = (row: InboxRow) => row.preferenceKey ? organization.preferences?.get(row.preferenceKey) : undefined;
   const term = query.trim().toLocaleLowerCase();
   const agent = agents.find(agent => agent.id === route.agent);
@@ -228,7 +234,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
   const openGroup = (group: string) => go({ view: "chats", group });
   const unreadPeople = new Set(friendInbox?.direct.filter(item => item.unread).map(item => item.code));
   const unreadGroups = new Set(friendInbox?.groupUnread);
-  const sections: { kind: Destination; title: string; rows: InboxRow[] }[] = [
+  const sections: { kind: InboxKind; title: string; rows: InboxRow[] }[] = [
     { kind: "agent", title: "远程 Agent", rows: agents.map(agent => ({ ...agent, symbol: <Bot size={19} aria-hidden="true" /> })) },
     { kind: "runner", title: "本机 Agent", rows: runners.map(runner => ({ id: runner.id, name: runner.name, description: pairedRunnerSummary(runner),
       status: runner.status, symbol: <Laptop size={19} aria-hidden="true" /> })) },
@@ -239,6 +245,12 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     { kind: "person", title: "联系人", rows: people.map(person => ({ id: person.code, name: person.name,
       preferenceKey: `direct/${person.code}`,
       unread: unreadPeople.has(person.code), symbol: Array.from(person.name)[0] })) },
+    { kind: "shared", title: "与我共享", rows: shared.chats.flatMap(item => {
+      const link = readFriendShareUrl(item.url, location.origin);
+      if (link?.kind !== "card") return [];
+      return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href: item.url,
+        preferenceKey: `shared/${item.conversationId}`, symbol: <Bot size={19} aria-hidden="true" /> }];
+    }) },
   ];
   const hasArchive = sections.some(section => section.rows.some(row => preferenceFor(row)?.archived));
   const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
@@ -248,13 +260,13 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
   const recent = matches.map(section => ({ ...section, rows: section.rows.filter(row => !preferenceFor(row)?.pinned) }))
     .filter(section => section.rows.length > 0);
 
-  const renderRow = (kind: Destination, row: InboxRow) => {
-    const next: Route = { view: "chats", [kind]: row.id };
-    return <li key={kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={routeHref(next)} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
+  const renderRow = (kind: InboxKind, row: InboxRow) => {
+    const next: Route | undefined = kind === "shared" ? undefined : { view: "chats", [kind]: row.id };
+    return <li key={kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={next ? routeHref(next) : row.href} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
       data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
       data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
       aria-label={row.unread ? `${row.name}，未读消息` : undefined}
-      aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
+      aria-current={kind !== "shared" && route[kind] === row.id ? "page" : undefined} onClick={next ? event => intercept(event, next, go) : undefined}>
       <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
       <span><span className="web-inbox-title"><strong>{row.name}</strong>
         {preferenceFor(row)?.pinned && <Pin size={13} aria-label="已置顶" data-testid="web-chat-pinned" />}
@@ -281,6 +293,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         {(error || runnerError) && <div className="web-inline-status" role="alert">{[error, runnerError].filter(Boolean).join(" ")}
           <button type="button" className="web-button" onClick={onReload}>重试</button></div>}
         {organization.error && <p role="alert">{organization.error}</p>}
+        {shared.error && <p role="alert">{shared.error}</p>}
         {!loadingAgents && !loadingRunners && !error && !runnerError && pinned.length === 0 && recent.length === 0 &&
           <p>{term ? "没有匹配的会话。" : archived ? "没有归档会话。" : "你可从 Agent 或联系人开始新会话。"}</p>}
         {pinned.length > 0 && <section aria-label="置顶会话" data-testid="web-chat-pinned-section"><h2>置顶</h2>
@@ -289,6 +302,8 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         {recent.map(({ kind, title, rows }) => <section key={kind}><h2>{title}</h2>
           <ul>{rows.map(row => renderRow(kind, row))}</ul>
         </section>)}
+        {shared.hasMore && <button className="web-button" type="button" data-testid="web-shared-conversations-more"
+          onClick={shared.loadMore}>更多共享会话</button>}
       </div>
     </aside>
     <div className="web-conversation-detail">

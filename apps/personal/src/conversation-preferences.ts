@@ -43,7 +43,7 @@ export function useConversationPreferences(actorCode: string | undefined) {
   const workspaceIds = new Set(state?.conversationPreferenceSources);
   const available = (key?: string): key is string => Boolean(preferences && key &&
     (!key.startsWith("workspace/") || workspaceIds.has(key.split("/")[1]!)));
-  return { preferences, available, pending, update, error: failure?.actor === actorCode ? failure?.message : undefined };
+  return { actorCode, preferences, available, pending, update, error: failure?.actor === actorCode ? failure?.message : undefined };
 }
 
 export type ConversationOrganization = ReturnType<typeof useConversationPreferences>;
