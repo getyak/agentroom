@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { api, key, RequestError } from "./api";
 import { AgentWorkspaceActions } from "./AgentWorkspaceActions";
+import { WorkspaceExcerptShare, type WorkspaceExcerpt } from "./WorkspaceExcerptShare";
 
 export type WorkspaceFile = { path: string; revision: number; text: string; updatedAt: string };
 type Workspace = { files: WorkspaceFile[] };
@@ -24,17 +25,21 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
+  const [selection, setSelection] = useState<WorkspaceExcerpt | null>(null);
+  const [excerpt, setExcerpt] = useState<WorkspaceExcerpt | null>(null);
   const request = useRef<{ value: string; clientId: string } | null>(null);
   const busy = useRef(false);
   const mounted = useRef(false);
   const file = files.find(item => item.path === path);
   const changed = draft !== (file?.text ?? "");
+  const savedMemory = file && (path === "MEMORY.md" || path.startsWith("memory/"));
   const currentEditor = useRef({ path, changed });
   currentEditor.current = { path, changed };
   const paths = [...new Set([...standingFiles, ...files.map(item => item.path)])];
   const selectPath = (next: string) => {
     setPath(next);
     setDraft(files.find(item => item.path === next)?.text ?? "");
+    setSelection(null);
     setConflict(false);
     setError("");
     setMessage("");
@@ -43,6 +48,7 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
   function receiveFile(saved: WorkspaceFile) {
     setFiles(previous => [...previous.filter(item => item.path !== saved.path), saved]);
     if (currentEditor.current.path === saved.path) setDraft(saved.text);
+    setSelection(null);
     onFileChanged?.(saved.path);
   }
 
@@ -90,6 +96,7 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
       if (!mounted.current) return;
       setFiles(value.files);
       setDraft(value.files.find(item => item.path === path)?.text ?? "");
+      setSelection(null);
       setConflict(false);
       setLoaded(true);
       request.current = null;
@@ -128,11 +135,19 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
         </select>
       </label>
       <label className="im-agent-field">{file ? `正文 · 第 ${file.revision} 版` : "正文 · 尚未保存"}
-        <textarea className="im-agent-workspace-text" value={draft} data-testid="im-agent-workspace-text" rows={8}
-          disabled={loading || saving} onChange={event => { setDraft(event.target.value); setMessage(""); }} />
+        <textarea className="im-agent-workspace-text" value={draft.replace(/\r\n?/g, "\n")} data-testid="im-agent-workspace-text" rows={8}
+          disabled={loading || saving} onChange={event => { setDraft(event.target.value); setSelection(null); setMessage(""); }}
+          onSelect={event => {
+            const { value, selectionStart: start, selectionEnd: end } = event.currentTarget;
+            const text = value.slice(start, end);
+            setSelection(savedMemory && !changed && text.trim() && text.length <= 4000 && !/[\uD800-\uDFFF]/u.test(text)
+              ? { path, revision: file.revision, start, end, text } : null);
+          }} />
       </label>
       <div className="im-agent-actions">
         <button className="im-primary" type="submit" data-testid="im-agent-workspace-save" disabled={loading || saving || !changed || conflict}>{saving ? "正在保存…" : "保存资料"}</button>
+        {savedMemory && <button className="im-secondary" type="button" data-testid="im-agent-workspace-share"
+          disabled={!selection || changed || loading || saving || conflict} onClick={() => setExcerpt(selection)}>分享所选记忆</button>}
         {changed && !conflict && <button className="im-text-button" type="button" data-testid="im-agent-workspace-reset" disabled={saving} onClick={() => { setDraft(file?.text ?? ""); setError(""); }}>放弃本次编辑</button>}
       </div>
     </form>
@@ -151,5 +166,14 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
     {error && <div className="im-agent-error" role="alert"><p>{error}</p>{(conflict || !loaded) &&
       <button className="im-text-button" type="button" data-testid="im-agent-workspace-reload" disabled={loading || saving} onClick={() => void reload()}>{conflict ? "载入最新版本并替换草稿" : "重试读取"}</button>}</div>}
     {message && <p className="im-agent-notice" role="status">{message}</p>}
+    {excerpt && <WorkspaceExcerptShare endpoint={endpoint} excerpt={excerpt} onClose={() => setExcerpt(null)}
+      onShared={title => {
+        setExcerpt(null);
+        setSelection(null);
+        setMessage(`已分享到「${title}」`);
+      }} onSourceChanged={() => {
+        setConflict(true);
+        setError("记忆已更新，请载入最新版本后重新选择片段。");
+      }} />}
   </section>;
 }

@@ -7,6 +7,7 @@ export const friendGroupActions = {
   'group-answer': ['groupId', 'decision', 'actorCode'],
   'group-view': ['groupId', 'actorCode'],
   'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
+  'group-share-excerpt': ['groupId', 'text', 'clientId', 'actorCode', 'audienceVersion'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients'],
   'group-agent-remove': ['groupId', 'agentId'],
@@ -62,7 +63,7 @@ export class FriendGroups {
         sender TEXT NOT NULL REFERENCES people(code), agent_id TEXT REFERENCES friend_group_agents(id),
         text TEXT NOT NULL, client_id TEXT, target_agent_id TEXT REFERENCES friend_group_agents(id),
         created_at INTEGER NOT NULL, source_seq INTEGER,
-        reply_to TEXT REFERENCES friend_group_messages(id) ON DELETE SET NULL, UNIQUE(sender,client_id)
+        reply_to TEXT REFERENCES friend_group_messages(id) ON DELETE SET NULL, share_audience TEXT, UNIQUE(sender,client_id)
       );
       CREATE INDEX IF NOT EXISTS friend_group_messages_by_group ON friend_group_messages(group_id,seq);
       CREATE TABLE IF NOT EXISTS friend_group_message_reactions (
@@ -77,8 +78,12 @@ export class FriendGroups {
       );
       CREATE INDEX IF NOT EXISTS friend_group_jobs_by_owner ON friend_group_jobs(owner,state,created_at);
     `);
-    if (!this.db.prepare('PRAGMA table_info(friend_group_messages)').all().some(column => column.name === 'reply_to')) {
+    const messageColumns = this.db.prepare('PRAGMA table_info(friend_group_messages)').all().map(column => column.name);
+    if (!messageColumns.includes('reply_to')) {
       this.db.exec('ALTER TABLE friend_group_messages ADD COLUMN reply_to TEXT REFERENCES friend_group_messages(id) ON DELETE SET NULL');
+    }
+    if (!messageColumns.includes('share_audience')) {
+      this.db.exec('ALTER TABLE friend_group_messages ADD COLUMN share_audience TEXT');
     }
     const columns = this.db.prepare('PRAGMA table_info(friend_group_agents)').all().map(column => column.name);
     if (!columns.includes('device_key')) {
@@ -149,6 +154,13 @@ export class FriendGroups {
     return this.db.prepare(`
       SELECT code FROM friend_group_members WHERE group_id=? AND state='joined' AND code<>? ORDER BY code
     `).all(groupId, owner).map(member => member.code);
+  }
+
+  members(groupId) {
+    return this.db.prepare(`
+      SELECT p.code,p.name,m.joined_after FROM friend_group_members m JOIN people p ON p.code=m.code
+      WHERE m.group_id=? AND m.state='joined' ORDER BY p.code
+    `).all(groupId);
   }
 
   shareRecipients(groupId, owner) {
@@ -304,9 +316,8 @@ export class FriendGroups {
   view(code, groupId, verified) {
     return this.directory.transaction(() => {
       const group = this.joined(code, groupId);
-      const people = this.db.prepare(`
-        SELECT p.code,p.name FROM friend_group_members m JOIN people p ON p.code=m.code WHERE m.group_id=? AND m.state='joined'
-      `).all(group.id);
+      const members = this.members(group.id);
+      const people = members.map(({ code, name }) => ({ code, name }));
       const agents = this.db.prepare('SELECT id,name,owner,recipients FROM friend_group_agents WHERE group_id=? AND removed=0 ORDER BY name,id').all(group.id)
         .flatMap(({ id, name, owner, recipients: grant }) => {
           if (!grant) return [{ id, name, owner }];
@@ -316,7 +327,7 @@ export class FriendGroups {
         });
       return { room: this.summary(group, 'joined'), people, agents,
         shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified),
-        ...(verified && { dining: this.dining.group(group, code),
+        ...(verified && { shareAudience: shareAudience(group.id, members), dining: this.dining.group(group, code),
           ...(group.owner === code && { diningAreas: this.dining.areas() }) }) };
     }, false);
   }
@@ -343,8 +354,11 @@ export class FriendGroups {
     });
   }
 
-  send(code, input) {
-    const text = clean(input.text, 4000), clientId = id(input.clientId);
+  send(code, input, sharingExcerpt = false) {
+    const trimmed = clean(input.text, 4000), clientId = id(input.clientId);
+    const text = sharingExcerpt ? input.text : trimmed;
+    const audienceVersion = sharingExcerpt ? id(input.audienceVersion, /^[a-f0-9]{64}$/) : null;
+    if (sharingExcerpt && (!text.isWellFormed() || text.includes('\0'))) throw invalid();
     const target = input.targetAgentId == null ? null : id(input.targetAgentId);
     const replyTo = input.replyTo ?? null;
     return this.directory.transaction(() => {
@@ -356,8 +370,12 @@ export class FriendGroups {
         WHERE m.sender=? AND m.client_id=?
       `).get(code, clientId);
       if (old) {
-        if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target || old.reply_to !== replyTo) throw conflict();
+        if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target ||
+            old.reply_to !== replyTo || old.share_audience !== audienceVersion) throw conflict();
         return { message: this.rowMessage(old) };
+      }
+      if (sharingExcerpt && audienceVersion !== shareAudience(group.id, this.members(group.id))) {
+        throw new APIError(409, 'group_share_audience_changed', '群成员已变化，请核对后重新确认分享');
       }
       const agent = target && this.db.prepare('SELECT * FROM friend_group_agents WHERE id=? AND group_id=? AND removed=0').get(target, group.id);
       if (target && !agent) throw conflict();
@@ -370,8 +388,9 @@ export class FriendGroups {
         throw new APIError(409, 'group_agent_busy', '这位 Agent 有待处理消息，请稍后再试');
       }
       this.db.prepare(`
-        INSERT INTO friend_group_messages(id,group_id,sender,text,client_id,target_agent_id,created_at,reply_to) VALUES (?,?,?,?,?,?,?,?)
-      `).run(messageId, group.id, code, text, clientId, target, stamp, replyTo);
+        INSERT INTO friend_group_messages(id,group_id,sender,text,client_id,target_agent_id,created_at,reply_to,share_audience)
+        VALUES (?,?,?,?,?,?,?,?,?)
+      `).run(messageId, group.id, code, text, clientId, target, stamp, replyTo, audienceVersion);
       if (agent) this.db.prepare(`
         INSERT INTO friend_group_jobs(id,group_id,agent_id,trigger_id,owner,state,created_at) VALUES (?,?,?,?,?,'queued',?)
       `).run(randomUUID(), group.id, agent.id, messageId, agent.owner, stamp);
@@ -484,4 +503,8 @@ export class FriendGroups {
       return { replyId, state };
     });
   }
+}
+
+function shareAudience(groupId, members) {
+  return digest(JSON.stringify([groupId, members.map(({ code, joined_after }) => [code, joined_after])]));
 }

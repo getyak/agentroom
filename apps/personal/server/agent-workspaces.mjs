@@ -25,6 +25,7 @@ function workspaceError(status, code, message) {
 }
 
 const onDemandPath = path => path === 'TOOLS.md' || SCOPED_PATH.test(path);
+const excerptFields = new Set(['path', 'revision', 'start', 'end', 'text', 'clientId', 'actorCode', 'groupId', 'audienceVersion']);
 
 function validateFile({ path, expectedRevision, text }) {
   if (typeof path !== 'string' || path.length > 200 || (!ROOT_FILES.includes(path) && !SCOPED_PATH.test(path))) {
@@ -100,6 +101,48 @@ export class AgentWorkspaces {
       return { path: filePath, revision, text, updatedAt };
     });
     return { agentId, files };
+  }
+
+  async shareExcerpt(agentId, input, friends) {
+    this.ownerAgent(agentId);
+    const { path, revision, start, end, text, clientId, actorCode, groupId, audienceVersion } = input;
+    if (Object.keys(input).some(key => !excerptFields.has(key)) ||
+        typeof path !== 'string' || path.length > 200 || !(path === 'MEMORY.md' || path.startsWith('memory/') && SCOPED_PATH.test(path)) ||
+        !Number.isSafeInteger(revision) || revision < 1 || !Number.isSafeInteger(start) || start < 0 || !Number.isSafeInteger(end) || end <= start ||
+        typeof text !== 'string' || text.length > 4000 || !text.trim() || !text.isWellFormed() ||
+        typeof clientId !== 'string' || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(clientId) ||
+        typeof groupId !== 'string' || !/^fg_[0-9a-f-]{36}$/.test(groupId) ||
+        typeof audienceVersion !== 'string' || !/^[a-f0-9]{64}$/.test(audienceVersion)) {
+      workspaceError(400, 'workspace_invalid_excerpt', '请选择已保存的记忆片段和目标群聊');
+    }
+    friends.requireSessionActor(actorCode);
+    const kind = 'agent_workspace_excerpt_share';
+    const requestHash = digest(JSON.stringify([friends.origin, actorCode, agentId, path, revision, start, end, text, groupId, audienceVersion]));
+    const attempt = this.store.transaction(() => {
+      const previous = this.store.get(kind, clientId);
+      if (previous) {
+        if (previous.requestHash !== requestHash) workspaceError(409, 'workspace_excerpt_request_changed', '分享内容已变化，请重新确认');
+        return previous;
+      }
+      const reference = fileKey(agentId, path, revision);
+      if (this.manifest(agentId).files[path] !== reference) {
+        workspaceError(409, 'workspace_revision_conflict', '记忆已更新，请重新载入后选择要分享的文字');
+      }
+      // Textarea offsets are UTF-16 and use LF for line breaks.
+      const source = this.store.require('agent_workspace_revision', reference).text.replace(/\r\n?/g, '\n');
+      if (end > source.length || source.slice(start, end) !== text || this.store.vault.redact(text) !== text) {
+        workspaceError(400, 'workspace_invalid_excerpt', '片段与保存的原文不一致，或包含受保护的内容');
+      }
+      return this.store.put(kind, { id: clientId, requestHash });
+    });
+    if (attempt.receipt) return attempt.receipt;
+    const { message } = await friends.act({ action: 'group-share-excerpt', actorCode, groupId, audienceVersion, clientId, text });
+    if (typeof message?.id !== 'string' || message.from !== actorCode || message.text !== text) {
+      workspaceError(503, 'workspace_excerpt_unconfirmed', '暂时无法确认已发送，请用原分享请求重试');
+    }
+    const receipt = { groupId, messageId: message.id };
+    this.store.put(kind, { ...attempt, receipt });
+    return receipt;
   }
 
   index(agentId) {
