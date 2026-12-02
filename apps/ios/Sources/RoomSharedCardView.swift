@@ -5,13 +5,20 @@ struct RoomContactAgentsView: View {
     let store: RoomStore
     let ownerCode: String
     let openChat: (RoomChat) -> Void
-    @State private var editing = false
+
+    private struct Editor: Identifiable {
+        let id: UUID
+        let preference: RoomContactPreference
+    }
+
+    @State private var editor: Editor?
 
     var body: some View {
         let invitations = store.receivedAgentInvitations.filter { $0.owner.code == ownerCode }
         let friend = store.friends.first { $0.id == ownerCode }
         let owner = invitations.first?.owner ?? friend.map { RoomAccount(name: $0.name, code: $0.id) }
         let preference = store.contactPreferences?[ownerCode]
+        let accountSessionID = store.accountSessionID
         List {
             if let owner {
                 Section {
@@ -33,8 +40,11 @@ struct RoomContactAgentsView: View {
                         .accessibilityIdentifier("room-agent-owner-message")
                     }
                     if store.contactPreferences != nil {
-                        Button("Edit contact", systemImage: "person.crop.circle.badge.checkmark") { editing = true }
-                            .accessibilityIdentifier("room-edit-contact")
+                        Button("Edit contact", systemImage: "person.crop.circle.badge.checkmark") {
+                            guard store.accountSessionID == accountSessionID else { return }
+                            editor = Editor(id: accountSessionID, preference: preference ?? .init(code: ownerCode))
+                        }
+                        .accessibilityIdentifier("room-edit-contact")
                     }
                 }
                 .listRowBackground(RoomTheme.surface)
@@ -58,8 +68,8 @@ struct RoomContactAgentsView: View {
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.refreshReceivedAgents() }
-        .sheet(isPresented: $editing) {
-            RoomContactPreferencesEditor(store: store, preference: preference ?? .init(code: ownerCode))
+        .sheet(item: $editor) { draft in
+            RoomContactPreferencesEditor(store: store, preference: draft.preference, accountSessionID: draft.id)
         }
         .accessibilityIdentifier("room-agent-owner-detail")
     }
@@ -67,6 +77,7 @@ struct RoomContactAgentsView: View {
 
 private struct RoomContactPreferencesEditor: View {
     let store: RoomStore
+    let accountSessionID: UUID
 
     @State private var preference: RoomContactPreference
     @State private var newLabel = ""
@@ -74,8 +85,9 @@ private struct RoomContactPreferencesEditor: View {
     @State private var error: String?
     @Environment(\.dismiss) private var dismiss
 
-    init(store: RoomStore, preference: RoomContactPreference) {
+    init(store: RoomStore, preference: RoomContactPreference, accountSessionID: UUID) {
         self.store = store
+        self.accountSessionID = accountSessionID
         _preference = State(initialValue: preference)
     }
 
@@ -151,7 +163,9 @@ private struct RoomContactPreferencesEditor: View {
             }
         }
         .interactiveDismissDisabled(saving)
-        .onChange(of: store.session?.code) { dismiss() }
+        .onChange(of: store.accountSessionID, initial: true) {
+            if store.accountSessionID != accountSessionID { dismiss() }
+        }
     }
 
     private func addLabel() {
@@ -163,10 +177,11 @@ private struct RoomContactPreferencesEditor: View {
     private func save() {
         saving = true
         error = nil
+        let draft = preference
         Task {
             defer { saving = false }
             do {
-                try await store.saveContactPreference(preference)
+                try await store.saveContactPreference(draft, expectedSessionID: accountSessionID)
                 dismiss()
             } catch is CancellationError {
                 dismiss()

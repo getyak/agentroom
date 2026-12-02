@@ -9,6 +9,7 @@ import UserNotifications
 @Observable
 final class RoomStore {
     private(set) var session: RoomAccount?
+    private(set) var accountSessionID = UUID()
     private(set) var busy = false
     var errorMessage: String?
     private(set) var serviceAddress: String
@@ -144,7 +145,9 @@ final class RoomStore {
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
 
     private let http = RoomHTTP()
-    @ObservationIgnored private var account: AccountCredentials?
+    @ObservationIgnored private var account: AccountCredentials? {
+        didSet { accountSessionID = UUID() }
+    }
     @ObservationIgnored private var didRestoreAccountCaches = false
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
     @ObservationIgnored private var sourceStates: [String: SourceState] = [:]
@@ -987,7 +990,8 @@ final class RoomStore {
         contactPreferencesRevision = revision
     }
 
-    func saveContactPreference(_ preference: RoomContactPreference) async throws {
+    func saveContactPreference(_ preference: RoomContactPreference, expectedSessionID: UUID) async throws {
+        guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
         guard let current = account, contactPreferences != nil else {
             throw RoomServerError(status: 401, message: String(localized: "Sign in again to edit this contact."))
         }
@@ -997,13 +1001,16 @@ final class RoomStore {
                 fields: ["actorCode": current.profile.code, "code": preference.code, "alias": preference.alias, "note": preference.note],
                 numbers: ["version": preference.version], flags: ["favorite": preference.favorite, "hidden": preference.hidden],
                 lists: ["labels": preference.labels])
-            guard account?.token == current.token, result.contactPreference.code == preference.code else { throw CancellationError() }
+            guard accountSessionID == expectedSessionID, !Task.isCancelled,
+                  result.contactPreference.code == preference.code else { throw CancellationError() }
             if (contactPreferences?[preference.code]?.version ?? 0) <= result.contactPreference.version {
                 contactPreferences?[preference.code] = result.contactPreference
             }
             contactPreferencesRevision = max(contactPreferencesRevision, result.revision)
         } catch let problem as RoomServerError where problem.status == 409 {
+            guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
             await refresh()
+            guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
             throw RoomServerError(status: 409, message: String(localized: "This contact changed on another device. Reopen the editor to update it."))
         }
     }
