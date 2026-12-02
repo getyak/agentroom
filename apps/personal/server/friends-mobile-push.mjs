@@ -171,7 +171,7 @@ export class FriendsMobilePush {
   }
 }
 
-export function mobilePushFromEnv(env) {
+function applePushTransport(env, { openSession = connect, clock = Date.now } = {}) {
   const { AGENTROOM_APNS_KEY_PATH: path, AGENTROOM_APNS_KEY_ID: kid, AGENTROOM_APNS_TEAM_ID: issuer,
     AGENTROOM_APNS_ENV: environment, AGENTROOM_APNS_TOPIC: topic = 'com.getyak.agentroom.ios' } = env;
   if (![path, kid, issuer, environment].some(Boolean)) return undefined;
@@ -186,8 +186,8 @@ export function mobilePushFromEnv(env) {
   const endpoint = environment === 'sandbox' ? 'https://api.sandbox.push.apple.com' : 'https://api.push.apple.com';
   const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid })).toString('base64url');
   let cached;
-  return (token, payload) => {
-    const now = Math.floor(Date.now() / 1000);
+  const send = (token, payload, headers) => {
+    const now = Math.floor(clock() / 1000);
     if (!cached || now - cached.issued >= 45 * 60) {
       const claims = Buffer.from(JSON.stringify({ iss: issuer, iat: now })).toString('base64url');
       const body = `${header}.${claims}`;
@@ -195,12 +195,12 @@ export function mobilePushFromEnv(env) {
       cached = { issued: now, token: `${body}.${signature}` };
     }
     return new Promise((resolve, reject) => {
-      const session = connect(endpoint);
+      const session = openSession(endpoint);
       session.once('error', reject);
       session.setTimeout(5000, () => { session.destroy(); reject(new Error('APNs request timed out')); });
       const request = session.request({
         ':method': 'POST', ':path': `/3/device/${token}`, authorization: `bearer ${cached.token}`,
-        'apns-topic': topic, 'apns-push-type': 'alert', 'apns-expiration': String(now + 3600),
+        ...headers,
       });
       request.once('response', headers => { resolve(headers[':status']); });
       request.once('error', reject);
@@ -208,5 +208,42 @@ export function mobilePushFromEnv(env) {
       request.resume();
       request.end(JSON.stringify(payload));
     });
+  };
+  return { environment, topic, send };
+}
+
+export function mobilePushFromEnv(env, options) {
+  const transport = applePushTransport(env, options);
+  if (!transport) return;
+  const clock = options?.clock ?? Date.now;
+  return (token, payload) => transport.send(token, payload, {
+    'apns-topic': transport.topic, 'apns-push-type': 'alert', 'apns-expiration': String(Math.floor(clock() / 1000) + 3600),
+  });
+}
+
+const runActivityPhases = new Set(['queued', 'running', 'waiting_for_input', 'verifying', 'stopping',
+  'completed', 'failed', 'blocked', 'cancelled', 'unknown']);
+
+export function liveActivityPushFromEnv(env, options) {
+  if (env.AGENTROOM_APNS_LIVE_ACTIVITIES !== '1') return;
+  const transport = applePushTransport(env, options);
+  if (!transport) throw new Error('Live Activities require AgentRoom APNs configuration');
+  return {
+    environment: transport.environment,
+    send({ token, phase, event, timestamp, staleDate }) {
+      if (typeof token !== 'string' || !tokenPattern.test(token) || !runActivityPhases.has(phase) ||
+          (event !== 'update' && event !== 'end') || !Number.isSafeInteger(timestamp) || timestamp <= 0 ||
+          (event === 'update' && (!Number.isSafeInteger(staleDate) || staleDate <= timestamp))) throw invalid();
+      const final = event === 'end';
+      return transport.send(token, {
+        aps: {
+          timestamp, event, 'content-state': { phase },
+          ...(final ? { 'dismissal-date': timestamp - 1 } : { 'stale-date': staleDate }),
+        },
+      }, {
+        'apns-topic': `${transport.topic}.push-type.liveactivity`, 'apns-push-type': 'liveactivity',
+        'apns-expiration': '0', 'apns-priority': final ? '10' : '5',
+      });
+    },
   };
 }
