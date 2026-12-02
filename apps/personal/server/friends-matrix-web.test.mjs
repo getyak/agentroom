@@ -210,14 +210,18 @@ test('cancel consumes an attempt before or after reserve, and expired attempts c
   assert.equal((await act('reserve', randomUUID())).status, 403);
 });
 
-test('reservation caps bound terminal storage, and pruning waits until the originating cookie expires', async t => {
+test('reservation caps recover after short retention even while the original cookie remains signed in', async t => {
   const f = await fixture(t, encrypted, { matrixWebManagedEligibility: true, managedMatrix: managedConfig });
   let owner = await f.login();
   f.enroll(owner.actorCode);
+  const original = owner;
+  const originalBinding = await admittedBinding(f, original);
+  let originalAttempt;
   const rows = () => f.fixtureDB(db => db.prepare('SELECT count(*) AS count FROM friend_matrix_web_reservations').get().count);
   for (let session = 0; session < 4; session++) {
     const binding = await admittedBinding(f, owner);
     const recorded = randomUUID();
+    originalAttempt ??= recorded;
     assert.equal((await f.managedAction(owner.cookie, binding, 'cancel', recorded)).status, 200);
     for (let attempt = 1; attempt < 8; attempt++) {
       assert.equal((await f.managedAction(owner.cookie, binding, 'cancel', randomUUID())).status, 200);
@@ -230,11 +234,14 @@ test('reservation caps bound terminal storage, and pruning waits until the origi
   assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 429);
   assert.equal(rows(), 32);
 
-  f.advance(30 * 24 * 60 * 60 * 1000);
-  owner = await f.login();
+  f.advance(10 * 60 * 1000);
+  owner = await f.login(false, 'reservation-cleanup@example.test');
+  f.enroll(owner.actorCode);
   binding = await admittedBinding(f, owner);
   assert.equal((await f.managedAction(owner.cookie, binding, 'reserve', randomUUID())).status, 200);
   assert.equal(rows(), 1);
+  assert.equal((await f.authorize(original.cookie)).status, 200);
+  assert.equal((await f.managedAction(original.cookie, originalBinding, 'reserve', originalAttempt)).status, 403);
 });
 
 test('reservation changes roll back together when SQLite rejects the new row', async t => {

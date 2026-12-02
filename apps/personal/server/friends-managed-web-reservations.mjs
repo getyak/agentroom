@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 const attemptLimitPerSession = 8;
 const attemptLimitPerAccount = 32;
 const reservationLifetime = 120_000;
+const postEligibilityRetention = 5 * 60_000;
 const clearReservation = `UPDATE friend_matrix_web_reservations
   SET reservation_id=NULL, device_id=NULL, homeserver=NULL, mxid=NULL, expires_at=NULL`;
 
@@ -64,14 +65,15 @@ export class FriendsManagedWebReservations {
     if (action === 'reserve' && this.findActive.get(sessionScope)) return 'busy';
     if (this.countSession.get(sessionScope).count >= attemptLimitPerSession ||
         this.countAccount.get(accountScope).count >= attemptLimitPerAccount) return 'limit';
+    const retainUntil = Math.min(cookieExpiresAt, recentUntil + postEligibilityRetention);
     if (action === 'cancel') {
-      this.insert.run(attemptId, accountScope, sessionScope, cookieExpiresAt, null, null, null, null, null);
+      this.insert.run(attemptId, accountScope, sessionScope, retainUntil, null, null, null, null, null);
       return { cancelled: true };
     }
     const reservationId = randomUUID();
     const deviceId = 'ARWEB_' + randomBytes(16).toString('hex');
     const expiresAt = Math.min(now + reservationLifetime, recentUntil, cookieExpiresAt);
-    this.insert.run(attemptId, accountScope, sessionScope, cookieExpiresAt, reservationId, deviceId, homeserver, mxid, expiresAt);
+    this.insert.run(attemptId, accountScope, sessionScope, retainUntil, reservationId, deviceId, homeserver, mxid, expiresAt);
     return { reservationId, deviceId, expiresAt };
   }
 }
