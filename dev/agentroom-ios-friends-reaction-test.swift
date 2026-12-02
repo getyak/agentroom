@@ -47,6 +47,12 @@ struct FriendsReactionContractTest {
         for status in [400, 401, 403, 404, 409, 410] {
             precondition(!RoomFriendReactionIntent.needsRetry(status: status))
         }
+        precondition(RoomFriendReactionFailure(status: 403, code: "friend_access_denied") == .invalidateConversation)
+        precondition(RoomFriendReactionFailure(status: 401, code: "friend_login_required") == .expireAccount)
+        precondition(RoomFriendReactionFailure(status: 409, code: "friend_login_changed") == .refreshAccount)
+        precondition(RoomFriendReactionFailure(status: 409, code: "friend_state_changed") == .report)
+        precondition(RoomFriendReactionFailure(status: 503, code: nil) == .retry)
+        verifyGroupDenialBeforeRefresh()
 
         func row(_ id: String) -> RoomMessage {
             RoomMessage(id: id, text: id, sender: "Peer", isMine: false, time: nil)
@@ -64,5 +70,23 @@ struct FriendsReactionContractTest {
         precondition(timeline.latest.last?.friendReactions.isEmpty == true &&
                      timeline.cursor == "old-first" && timeline.generation == 2)
         print("Friends reaction capability, direct/group projection, exact request and retry checks passed.")
+    }
+
+    private static func verifyGroupDenialBeforeRefresh() {
+        let room = FriendGroupSummary(id: "group", title: "Group", owner: "owner", membership: "joined")
+        let other = FriendGroupSummary(id: "other", title: "Other", owner: "owner", membership: "joined")
+        var access = RoomFriendsGroupAccess()
+        _ = access.applyDirectory([room, other], retaining: nil, startedAt: access.revision)
+        let pending = access.scope(for: room.id)
+        let unaffected = access.scope(for: other.id)
+        let olderDirectoryRequest = access.revision
+
+        // A failed follow-up refresh contributes no new membership proof.
+        if RoomFriendReactionFailure(status: 403, code: "group_access_denied") == .invalidateConversation {
+            access.revoke(room.id)
+        }
+        precondition(!access.permits(room.id, scope: pending) && access.scope(for: room.id) == nil)
+        precondition(access.applyDirectory([room, other], retaining: nil, startedAt: olderDirectoryRequest) == nil)
+        precondition(access.permits(other.id, scope: unaffected))
     }
 }

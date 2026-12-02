@@ -173,6 +173,19 @@ struct RoomFriendReactionIntent: Equatable, Codable, Sendable {
     }
 }
 
+enum RoomFriendReactionFailure: Equatable {
+    case retry, invalidateConversation, expireAccount, refreshAccount, report
+
+    init(status: Int?, code: String?) {
+        switch (status, code) {
+        case (403, _): self = .invalidateConversation
+        case (401, "friend_login_required"): self = .expireAccount
+        case (401, _), (409, "friend_login_changed"): self = .refreshAccount
+        default: self = RoomFriendReactionIntent.needsRetry(status: status) ? .retry : .report
+        }
+    }
+}
+
 struct RoomFriendsMessageHistory {
     private(set) var latest: [RoomMessage] = []
     private(set) var older: [RoomMessage] = []

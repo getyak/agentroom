@@ -1361,7 +1361,12 @@ final class RoomStore {
     }
 
     func friendReactionContext(in chat: RoomChat) -> RoomFriendReactionContext? {
-        guard supportsFriendReactions, let session, let scope = friendsConversationScope(in: chat) else { return nil }
+        guard supportsFriendReactions else { return nil }
+        return reactionConversationContext(in: chat)
+    }
+
+    private func reactionConversationContext(in chat: RoomChat) -> RoomFriendReactionContext? {
+        guard let session, let scope = friendsConversationScope(in: chat) else { return nil }
         let destination: RoomFriendReactionDestination
         let groupScope: UUID?
         switch scope {
@@ -1437,14 +1442,11 @@ final class RoomStore {
             try await service.react(intent, account: current, clientID: clientID)
         } catch {
             guard accountSessionID == context.sessionID, receipts[key]?.requestId == clientID else { return }
-            let status = (error as? RoomServerError)?.status
-            if RoomFriendReactionIntent.needsRetry(status: status) { return }
+            let failure = error as? RoomServerError
+            let recovery = RoomFriendReactionFailure(status: failure?.status, code: failure?.code)
+            guard recovery != .retry else { return }
             finishReceipt(key)
-            guard !Task.isCancelled, friendReactionContext(in: chat) == context else { return }
-            errorMessage = error.localizedDescription
-            if status == 401 || status == 403 {
-                await refreshFriendsState(current)
-            }
+            recoverFromReactionFailure(recovery, in: chat, account: current, context: context, message: error.localizedDescription)
             return
         }
         guard accountSessionID == context.sessionID, receipts[key]?.requestId == clientID else { return }
@@ -1470,9 +1472,38 @@ final class RoomStore {
             friendsMessageHistory[chat.id] = history
             messages[chat.id]?[index].friendReactions = fresh.friendReactions
         } catch {
-            guard !Task.isCancelled, friendReactionContext(in: chat) == context else { return }
-            let status = (error as? RoomServerError)?.status
-            if status == 401 || status == 403 { await refreshFriendsState(current) }
+            let failure = error as? RoomServerError
+            let recovery = RoomFriendReactionFailure(status: failure?.status, code: failure?.code)
+            recoverFromReactionFailure(recovery, in: chat, account: current, context: context)
+        }
+    }
+
+    private func recoverFromReactionFailure(_ recovery: RoomFriendReactionFailure, in chat: RoomChat,
+                                            account current: AccountCredentials, context: RoomFriendReactionContext,
+                                            message: String? = nil) {
+        guard accountSessionID == context.sessionID, account?.token == current.token else { return }
+        let currentConversation = reactionConversationContext(in: chat) == context
+        switch recovery {
+        case .retry: return
+        case .expireAccount:
+            clearAccount()
+            errorMessage = String(localized: "Your account session expired. Sign in again to continue.")
+            return
+        case .invalidateConversation:
+            guard currentConversation else { return }
+            if chat.kind == .group { invalidateGroup(chat.id) }
+            else { discardFriendTimeline(chat.id) }
+            rebuild()
+        case .refreshAccount, .report: break
+        }
+        if currentConversation, !Task.isCancelled, let message { errorMessage = message }
+        if recovery == .invalidateConversation || recovery == .refreshAccount {
+            // Clearing the conversation or showing a notice can end its view task.
+            // The account refresh belongs to the still-current session.
+            Task { [weak self] in
+                guard let self, self.accountSessionID == context.sessionID, self.account?.token == current.token else { return }
+                _ = await self.refreshFriendsState(current)
+            }
         }
     }
 
