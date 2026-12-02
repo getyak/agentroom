@@ -5,7 +5,7 @@ export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
   'group-answer': ['groupId', 'decision'],
   'group-view': ['groupId', 'actorCode'],
-  'group-send': ['groupId', 'text', 'clientId', 'targetAgentId'],
+  'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'replyTo'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients'],
   'group-agent-remove': ['groupId', 'agentId'],
@@ -59,7 +59,8 @@ export class FriendGroups {
         seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, group_id TEXT NOT NULL REFERENCES friend_groups(id),
         sender TEXT NOT NULL REFERENCES people(code), agent_id TEXT REFERENCES friend_group_agents(id),
         text TEXT NOT NULL, client_id TEXT, target_agent_id TEXT REFERENCES friend_group_agents(id),
-        created_at INTEGER NOT NULL, source_seq INTEGER, UNIQUE(sender,client_id)
+        created_at INTEGER NOT NULL, source_seq INTEGER,
+        reply_to TEXT REFERENCES friend_group_messages(id) ON DELETE SET NULL, UNIQUE(sender,client_id)
       );
       CREATE INDEX IF NOT EXISTS friend_group_messages_by_group ON friend_group_messages(group_id,seq);
       CREATE TABLE IF NOT EXISTS friend_group_message_reactions (
@@ -74,6 +75,9 @@ export class FriendGroups {
       );
       CREATE INDEX IF NOT EXISTS friend_group_jobs_by_owner ON friend_group_jobs(owner,state,created_at);
     `);
+    if (!this.db.prepare('PRAGMA table_info(friend_group_messages)').all().some(column => column.name === 'reply_to')) {
+      this.db.exec('ALTER TABLE friend_group_messages ADD COLUMN reply_to TEXT REFERENCES friend_group_messages(id) ON DELETE SET NULL');
+    }
     const columns = this.db.prepare('PRAGMA table_info(friend_group_agents)').all().map(column => column.name);
     if (!columns.includes('device_key')) {
       this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN device_key TEXT');
@@ -242,18 +246,22 @@ export class FriendGroups {
     return { id: row.id, from: row.sender, name: row.author_name, text: row.text, createdAt: format(row.created_at),
       ...(row.agent_id && { agentId: row.agent_id }),
       ...(row.target_agent_id && { targetAgentId: row.target_agent_id }),
+      ...(row.visible_reply_to && { replyTo: row.visible_reply_to }),
       ...(row.job_state && { jobState: expired ? 'failed' : row.job_state }) };
   }
 
   history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER) {
     return this.db.prepare(`
-      SELECT m.*,COALESCE(a.name,p.name) AS author_name,j.state AS job_state,j.claimed_at,target.recipients IS NOT NULL AS source_job
+      SELECT m.*,COALESCE(a.name,p.name) AS author_name,j.state AS job_state,j.claimed_at,
+        target.recipients IS NOT NULL AS source_job,parent.id AS visible_reply_to
       FROM friend_group_messages m JOIN people p ON p.code=m.sender
       LEFT JOIN friend_group_agents a ON a.id=m.agent_id
       LEFT JOIN friend_group_jobs j ON j.trigger_id=m.id
       LEFT JOIN friend_group_agents target ON target.id=j.agent_id
+      LEFT JOIN friend_group_messages parent ON parent.id=m.reply_to AND parent.group_id=m.group_id
+        AND parent.seq>? AND (parent.source_seq IS NULL OR parent.source_seq>?)
       WHERE m.group_id=? AND m.seq>? AND (m.source_seq IS NULL OR m.source_seq>?) AND m.seq<=? ORDER BY m.seq DESC LIMIT ?
-    `).all(groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row));
+    `).all(after, after, groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row));
   }
 
   view(code, groupId, verified) {
@@ -300,14 +308,17 @@ export class FriendGroups {
   send(code, input) {
     const text = clean(input.text, 4000), clientId = id(input.clientId);
     const target = input.targetAgentId == null ? null : id(input.targetAgentId);
+    const replyTo = input.replyTo ?? null;
     return this.directory.transaction(() => {
       const group = this.joined(code, input.groupId);
+      if (replyTo && !this.visibleMessage(group, replyTo)) throw forbidden();
       const old = this.db.prepare(`
-        SELECT m.*, p.name AS author_name FROM friend_group_messages m JOIN people p ON p.code=m.sender
+        SELECT m.*, p.name AS author_name, m.reply_to AS visible_reply_to
+        FROM friend_group_messages m JOIN people p ON p.code=m.sender
         WHERE m.sender=? AND m.client_id=?
       `).get(code, clientId);
       if (old) {
-        if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target) throw conflict();
+        if (old.group_id !== group.id || old.text !== text || old.target_agent_id !== target || old.reply_to !== replyTo) throw conflict();
         return { message: this.rowMessage(old) };
       }
       const agent = target && this.db.prepare('SELECT * FROM friend_group_agents WHERE id=? AND group_id=? AND removed=0').get(target, group.id);
@@ -321,8 +332,8 @@ export class FriendGroups {
         throw new APIError(409, 'group_agent_busy', '这位 Agent 有待处理消息，请稍后再试');
       }
       this.db.prepare(`
-        INSERT INTO friend_group_messages(id,group_id,sender,text,client_id,target_agent_id,created_at) VALUES (?,?,?,?,?,?,?)
-      `).run(messageId, group.id, code, text, clientId, target, stamp);
+        INSERT INTO friend_group_messages(id,group_id,sender,text,client_id,target_agent_id,created_at,reply_to) VALUES (?,?,?,?,?,?,?,?)
+      `).run(messageId, group.id, code, text, clientId, target, stamp, replyTo);
       if (agent) this.db.prepare(`
         INSERT INTO friend_group_jobs(id,group_id,agent_id,trigger_id,owner,state,created_at) VALUES (?,?,?,?,?,'queued',?)
       `).run(randomUUID(), group.id, agent.id, messageId, agent.owner, stamp);
@@ -332,7 +343,8 @@ export class FriendGroups {
         }
       }
       this.bump(group.id);
-      return { message: this.rowMessage({ id: messageId, sender: code, author_name: this.directory.person(code).name, text, created_at: stamp, target_agent_id: target }) };
+      return { message: this.rowMessage({ id: messageId, sender: code, author_name: this.directory.person(code).name,
+        text, created_at: stamp, target_agent_id: target, visible_reply_to: replyTo }) };
     });
   }
 
