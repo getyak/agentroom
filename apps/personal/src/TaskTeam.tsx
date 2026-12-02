@@ -114,16 +114,26 @@ export function TaskTeamProgress({ thread, onUpdated }: { thread: Thread; onUpda
     || run.requiresReconciliation || run.cancelPending) || thread.decisions.some(decision => decision.state === "pending");
   const unconfirmedStop = thread.runs.find(run => run.mode === "connection" && (!run.externalTaskId || run.phase === "reconcile") &&
     (run.status === "unknown" || run.requiresReconciliation));
-  const update = async (runId?: string) => {
+  const resumable = runs.find(run => run.mode === "connection" && run.status === "blocked" && run.phase === "prepare" &&
+    run.deliveryState === "not_sent" && run.actionState === "not_started" && !run.taskTeamBlock &&
+    !run.externalTaskId && !run.stopUnconfirmed && !run.cancelPending && !run.requiresReconciliation &&
+    (run.taskTeamRetries ?? 0) < 2 && !thread.decisions.some(decision => decision.runId === run.id) &&
+    run.groupTask?.prerequisiteRunIds.every(id => runs.some(prior => prior.id === id && prior.status === "completed")));
+  const stepCount = `完成 ${completed} / ${runs.length} 步`;
+  const progress = team.finishedAt
+    ? team.outcome === "completed" ? "任务已完成" : `已结束 · ${stepCount}`
+    : resumable ? `${stepCount} · 第 ${resumable.groupTask?.step} 步未发送`
+      : !waiting && completed === runs.length ? "交付已就绪" : stepCount;
+  const update = async (action: "retry" | "acknowledge-task-team-stop" | "finish-task-team", runId?: string) => {
     if (locked.current) return;
     locked.current = true;
-    const action = runId ? "acknowledge-task-team-stop" : "finish-task-team";
     const requestKey = runId ? `${action}:${runId}` : action;
     if (request.current?.action !== requestKey) request.current = { action: requestKey, clientId: key() };
     setBusy(true);
     setError("");
     try {
-      const saved = await api<Thread>(`/chats/${thread.id}/${action}`, { clientId: request.current.clientId, ...(runId ? { runId } : {}) });
+      const resource = action === "retry" ? "threads" : "chats";
+      const saved = await api<Thread>(`/${resource}/${thread.id}/${action}`, { clientId: request.current.clientId, ...(runId ? { runId } : {}) });
       setConfirmStop("");
       request.current = null;
       onUpdated(saved);
@@ -135,16 +145,19 @@ export function TaskTeamProgress({ thread, onUpdated }: { thread: Thread; onUpda
     }
   };
   return <div className="im-task-team-progress" data-testid="im-task-team-progress">
-    <span>{team.finishedAt ? team.outcome === "completed" ? "任务已完成" : "任务已结束" : waiting
-      ? `完成 ${completed} / ${runs.length} 步` : completed === runs.length ? "交付已就绪" : `完成 ${completed} / ${runs.length} 步`}</span>
-    {!team.finishedAt && <button type="button" className="im-text-button" disabled={waiting || busy} data-testid="im-task-team-finish" onClick={() => void update()}>
+    <span>{progress}</span>
+    {resumable && !team.finishedAt && <button type="button" className="im-text-button" disabled={busy}
+      data-testid="im-task-team-retry" onClick={() => void update("retry", resumable.id)}>
+      继续第 {resumable.groupTask?.step} 步
+    </button>}
+    {!team.finishedAt && <button type="button" className="im-text-button" disabled={waiting || busy} data-testid="im-task-team-finish" onClick={() => void update("finish-task-team")}>
       {completed === runs.length ? "完成任务" : "结束任务"}</button>}
     {unconfirmedStop && !team.finishedAt && <button type="button" className="im-text-button" disabled={busy}
       data-testid="im-task-team-check-stop" onClick={() => setConfirmStop(unconfirmedStop.id)}>原任务停止确认</button>}
     {confirmStop && <Modal title="确认原任务已停止" className="im-dialog" onClose={() => { if (!busy) setConfirmStop(""); }}>
       <p>先尝试核查原任务。若仍无法读回，请在原服务检查。确认它已停止或不存在后，AgentRoom 将结束该步骤并阻塞依赖它的后续步骤。</p>
       <button type="button" className="im-primary" data-testid="im-task-team-confirm-stop" disabled={busy}
-        onClick={() => void update(confirmStop)}>已核对，任务已停止或不存在</button>
+        onClick={() => void update("acknowledge-task-team-stop", confirmStop)}>已核对，任务已停止或不存在</button>
     </Modal>}
     {error && <p role="alert" className="im-error">{error}</p>}
   </div>;

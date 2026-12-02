@@ -8,6 +8,7 @@ export const now = () => new Date().toISOString();
 export const id = (prefix) => `${prefix}_${randomUUID()}`;
 export const digest = (text) => createHash('sha256').update(text).digest('hex');
 export const matrixOwnAgentPurpose = 'matrix_dm_agent';
+export const groupTaskMissingResult = '前一步没有可见的答复，这一步没有执行。';
 export const connectionIdentity = connection => ({ connectionId: connection.id, url: connection.url,
   credentialRef: connection.credentialRef || null, credentialVersion: connection.credentialVersion || 0 });
 
@@ -208,7 +209,8 @@ export class PersonalStore {
       if (state !== 'membership_changed' && state !== 'missing_result') continue;
       run.status = 'blocked';
       run.finishedAt = now();
-      run.error = state === 'membership_changed' ? '伙伴已离开群聊、重新加入或暂停回应，这一步没有执行。' : '前一步没有可见的答复，这一步没有执行。';
+      if (thread.taskTeam?.runIds.includes(run.id)) run.taskTeamBlock = state;
+      run.error = state === 'membership_changed' ? '伙伴已离开群聊、重新加入或暂停回应，这一步没有执行。' : groupTaskMissingResult;
       thread.summary = run.error;
       this.event(thread, 'blocked', run.error, { runId: run.id });
     }

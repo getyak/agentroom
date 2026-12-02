@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
-import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, groupTaskMissingResult, id, now } from './store.mjs';
 import { imSettings, addReaction, REACTIONS } from './im-participation.mjs';
 import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
@@ -328,6 +328,57 @@ export class Messenger {
     this.store.refreshThread(thread);
     thread.updatedAt = now();
     return this.store.put('thread', thread);
+  }
+
+  retryTaskTeamStep(thread, run) {
+    const error = '此步骤无法安全续跑。请保留已完成的交付并核对原服务。';
+    if (!thread.taskTeam.runIds.includes(run.id) || run.mode !== 'connection' ||
+        !run.groupTask || !this.isUnsentTeamStep(thread, run) || run.taskTeamBlock ||
+        (run.taskTeamRetries ?? 0) >= 2 || this.store.groupTaskState(thread, run) !== 'ready') {
+      fail(error, 409, 'task_team_retry_unavailable');
+    }
+    const contact = this.store.get('contact', run.contactId);
+    const connection = this.store.get('connection', run.connectionId);
+    const binding = this.store.get('message_identity', run.id);
+    if (contact?.binding?.type !== 'connection' || contact.binding.connectionId !== run.connectionId ||
+        contact.version !== run.contactSnapshot?.version || connection?.type !== 'a2a' || nativeSource(this.store, connection) ||
+        !binding || Object.entries(connectionIdentity(connection)).some(([key, value]) => binding[key] !== value)) {
+      fail('联系人或连接身份已改变，请重新核对授权。', 409, 'approval_identity_changed');
+    }
+    const dependents = thread.taskTeam.runIds.map(id => thread.runs.find(item => item.id === id)).filter(next => {
+      if (!next?.groupTask?.prerequisiteRunIds.includes(run.id) || !this.isUnsentTeamStep(thread, next)) return false;
+      if (next.taskTeamBlock) return next.taskTeamBlock === 'missing_result';
+      // Older snapshots stored a blocked step without a machine-readable cause.
+      return !next.startedAt && next.error === groupTaskMissingResult;
+    });
+    this.queueTeamStep(thread, run, '继续原步骤。此前未发送，已完成的交付继续保留。');
+    run.taskTeamRetries = (run.taskTeamRetries ?? 0) + 1;
+    for (const next of dependents) {
+      const state = this.store.groupTaskState(thread, next);
+      if (state === 'waiting' || state === 'ready') this.queueTeamStep(thread, next, '原前置步骤已恢复，继续等待交付。');
+    }
+    this.store.refreshThread(thread);
+    thread.updatedAt = now();
+    return this.store.put('thread', thread);
+  }
+
+  isUnsentTeamStep(thread, run) {
+    return run.status === 'blocked' && run.phase === 'prepare' && run.deliveryState === 'not_sent' &&
+      run.actionState === 'not_started' && !run.dispatchMessageId && !run.externalTaskId && !run.remoteToolRound &&
+      !run.requiresReconciliation && !run.stopUnconfirmed && !run.cancelPending &&
+      !thread.decisions.some(decision => decision.runId === run.id) &&
+      !thread.messages.some(message => message.runId === run.id && message.role === 'assistant') &&
+      !thread.artifacts.some(artifact => artifact.runId === run.id);
+  }
+
+  queueTeamStep(thread, run, message) {
+    run.status = 'queued';
+    delete run.startedAt;
+    delete run.finishedAt;
+    delete run.error;
+    delete run.progress;
+    delete run.taskTeamBlock;
+    this.store.event(thread, 'queued', message, { runId: run.id });
   }
 
   finishTaskTeam(threadId) {

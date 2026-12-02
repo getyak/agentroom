@@ -271,6 +271,80 @@ test('a later A2A step receives only the approved preceding result and selected 
   }
 });
 
+for (const snapshot of ['current', 'legacy', 'legacy with previously paused participant']) test(`a task team resumes an unsent follow-up after restart (${snapshot})`, async t => {
+  const localCalls = [], remoteCalls = [];
+  const reminders = new Map();
+  const f = await fixture(t, {
+    execute: async request => {
+      const isReview = request.prompt.includes('核对跟进回执');
+      localCalls.push(isReview ? 'review' : 'save');
+      return { markdown: isReview ? '已核对：跟进提醒已创建。' : '会议纪要已保存到隔离项目。', identity: { agent: 'codex' } };
+    },
+    remoteHandler: async rpc => {
+      if (rpc.method === 'tasks/get') {
+        const reminder = reminders.get(rpc.params.id);
+        assert.ok(reminder, 'read back the original reminder');
+        return reminder;
+      }
+      assert.equal(rpc.method, 'message/send');
+      const received = JSON.parse(rpc.params.message.parts[0].text);
+      assert.equal(received.request, '创建一次跟进提醒');
+      assert.match(JSON.stringify(received.context.previousResults), /会议纪要已保存到隔离项目/);
+      remoteCalls.push(rpc.params.message.messageId);
+      const reminder = { kind: 'task', id: rpc.params.message.messageId, status: { state: 'completed' },
+        artifacts: [{ parts: [{ kind: 'text', text: '跟进提醒已创建。' }] }] };
+      reminders.set(reminder.id, reminder);
+      return { kind: 'task', id: reminder.id, status: { state: 'submitted' } };
+    },
+  });
+  const originalAuthorization = f.app.store.vault.authorization.bind(f.app.store.vault);
+  f.app.store.vault.authorization = connection => {
+    if (connection.id === f.actor.binding.connectionId) throw new Error('The reminder account is temporarily unavailable.');
+    return originalAuthorization(connection);
+  };
+  const created = await f.api(`/chats/${f.chat.id}/task-team`, { clientId: key(), title: '会议跟进', text: '整理会议记录、保存到项目，再创建跟进提醒。',
+    steps: [{ contactId: f.peer.id, instruction: '保存会议纪要' },
+      { contactId: f.actor.id, instruction: '创建一次跟进提醒', sharePrevious: true },
+      { contactId: f.peer.id, instruction: '核对跟进回执' }] });
+  assert.equal(created.status, 201, JSON.stringify(created.body));
+  const partial = await f.wait(created.body.id, thread => thread.runs[2]?.status === 'blocked');
+  assert.deepEqual(partial.runs.map(run => run.status), ['completed', 'blocked', 'blocked']);
+  assert.equal(partial.runs[1].deliveryState, 'not_sent');
+  assert.deepEqual(localCalls, ['save']);
+  assert.equal(remoteCalls.length, 0);
+  const saved = partial.artifacts.find(artifact => artifact.runId === partial.runs[0].id);
+  assert.ok(saved?.verifiedAt);
+  assert.equal(partial.runs[2].taskTeamBlock, 'missing_result');
+  const paused = snapshot === 'legacy with previously paused participant';
+  if (snapshot !== 'current') f.app.store.updateThread(partial.id, thread => {
+    delete thread.runs[2].taskTeamBlock;
+    if (paused) thread.runs[2].error = '伙伴已离开群聊、重新加入或暂停回应，这一步没有执行。';
+  });
+
+  await f.restart();
+  const binding = f.app.store.require('connection', f.actor.binding.connectionId);
+  f.app.store.put('connection', { ...binding, credentialVersion: 1 });
+  const changed = await f.api(`/threads/${partial.id}/retry`, { clientId: key(), runId: partial.runs[1].id });
+  assert.equal(changed.status, 409);
+  assert.equal(changed.body.error.code, 'approval_identity_changed');
+  assert.equal(remoteCalls.length, 0);
+  f.app.store.put('connection', binding);
+  const retry = { clientId: key(), runId: partial.runs[1].id };
+  const repeated = await f.api(`/threads/${partial.id}/retry`, retry);
+  assert.equal(repeated.status, 200, JSON.stringify(repeated.body));
+  assert.equal((await f.api(`/threads/${partial.id}/retry`, retry)).status, 200);
+  const recovered = await f.wait(partial.id, thread =>
+    thread.runs[1].status === 'completed' && thread.runs[2].status === (paused ? 'blocked' : 'completed'));
+  assert.deepEqual(recovered.runs.map(run => run.id), partial.runs.map(run => run.id));
+  assert.deepEqual(recovered.artifacts.filter(artifact => artifact.runId === partial.runs[0].id), [saved]);
+  assert.deepEqual(localCalls, paused ? ['save'] : ['save', 'review']);
+  assert.equal(remoteCalls.length, 1);
+  assert.equal(reminders.size, 1);
+  assert.equal((await f.api(`/threads/${partial.id}/retry`, { ...retry, clientId: key() })).status, 409);
+  const closed = await f.api(`/chats/${partial.id}/finish-task-team`, { clientId: key() });
+  assert.equal(closed.body.taskTeam.outcome, paused ? 'partial' : 'completed');
+});
+
 test('an uninvited Agent cannot discover another task team', async t => {
   let roomId, observed;
   const f = await fixture(t, { execute: async request => {
@@ -311,6 +385,9 @@ for (const remoteNode of [false, true]) test(`a lost A2A receipt (${remoteNode ?
   const team = await f.wait(created.body.id, thread => thread.runs[0]?.status === 'unknown');
   assert.equal(team.runs[1].status, 'queued');
   assert.equal(Boolean(team.runs[0].externalTaskId), remoteNode);
+  const replay = await f.api(`/threads/${team.id}/retry`, { runId: team.runs[0].id, clientId: key() });
+  assert.equal(replay.status, 409);
+  assert.equal(replay.body.error.code, 'task_team_retry_unavailable');
   assert.equal((await f.api(`/threads/${team.id}/reconcile`, { runId: team.runs[0].id, clientId: key() })).status, remoteNode ? 200 : 409);
   if (remoteNode) await f.wait(team.id, thread => ['unknown', 'blocked'].includes(thread.runs[0]?.status) && thread.runs[0]?.phase === 'reconcile');
   assert.equal((await f.api(`/chats/${team.id}/finish-task-team`, { clientId: key() })).status, 409);
