@@ -905,6 +905,36 @@ test('the desktop client drops an email result from an ended session before deli
   }
 });
 
+test('the desktop client drops a read position from an ended session', async t => {
+  const f = await fixture(t);
+  const { promise: responded, resolve: didRespond } = Promise.withResolvers();
+  const { promise: deliver, resolve: release } = Promise.withResolvers();
+  const client = f.desktop().client(async (url, options) => {
+    const response = await fetch(url, options);
+    if (options.body && JSON.parse(options.body).action === 'read-position') {
+      didRespond(response.status);
+      await deliver;
+    }
+    return response;
+  });
+  const peer = f.desktop().client();
+  const { profile } = await login(client, f.outbox, 'previous-reader@example.test');
+  const { profile: sender } = await login(peer, f.outbox, 'read-position-peer@example.test');
+  const { relationship } = await peer.act({ action: 'request', code: profile.code, version: 0 });
+  await client.act({ action: 'respond', code: sender.code, version: relationship.version, decision: 'accept' });
+  const { message } = await peer.act({ action: 'send', code: profile.code, text: 'First', clientId: randomUUID() });
+  const pending = client.act({ action: 'read-position', actorCode: profile.code, code: sender.code, messageId: message.id });
+  const completion = assert.rejects(pending, { code: 'friend_login_changed' });
+  try {
+    assert.equal(await responded, 200);
+    await client.act({ action: 'auth-logout' });
+    await login(client, f.outbox, 'next-reader@example.test');
+  } finally {
+    release();
+    await completion;
+  }
+});
+
 test('a stale browser tab cannot look up friends, change privacy or sign out for the current cookie', async t => {
   const f = await fixture(t);
   const browserLogin = async (email, name) => {

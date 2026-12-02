@@ -275,13 +275,17 @@ export class FriendGroups {
     }, false);
   }
 
+  visibleMessage(group, messageId) {
+    return this.db.prepare(`
+      SELECT id,seq,source_seq FROM friend_group_messages
+      WHERE id=? AND group_id=? AND seq>? AND (source_seq IS NULL OR source_seq>?)
+    `).get(messageId, group.id, group.joined_after, group.joined_after);
+  }
+
   react(code, input) {
     return this.directory.transaction(() => {
       const group = this.joined(code, input.groupId);
-      const message = this.db.prepare(`
-        SELECT seq,source_seq FROM friend_group_messages
-        WHERE id=? AND group_id=? AND seq>? AND (source_seq IS NULL OR source_seq>?)
-      `).get(input.messageId, group.id, group.joined_after, group.joined_after);
+      const message = this.visibleMessage(group, input.messageId);
       if (!message) throw forbidden();
       if (this.directory.setReaction('group', code, input)) {
         const audience = this.db.prepare(`
