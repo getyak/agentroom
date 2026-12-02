@@ -41,6 +41,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   const operation = useRef(false);
+  const reconcileAfterOperation = useRef(false);
   const requestVersion = useRef(0);
   const loadedPages = useRef(1);
   const refresh = () => setAttempt(value => value + 1);
@@ -90,6 +91,8 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
       if (document.hidden && scope === "pending") {
         requestVersion.current++;
         setPage(undefined);
+      } else if (operation.current) {
+        reconcileAfterOperation.current = true;
       } else reconcile();
     };
     const timer = window.setInterval(reconcile, 60_000);
@@ -119,6 +122,10 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     } finally {
       operation.current = false;
       setBusy("");
+      if (reconcileAfterOperation.current) {
+        reconcileAfterOperation.current = false;
+        if (!document.hidden) refresh();
+      }
     }
   };
   const respond = (id: string, decision: "accept" | "decline") => run(id, async () => {
