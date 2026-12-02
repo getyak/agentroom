@@ -731,19 +731,23 @@ Paths below are relative to `/api/mobile/v1`.
 | Method | Path | Contract |
 | --- | --- | --- |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
-| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,textAttachments?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing, exact run binding and bounded text attachments |
+| GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,textAttachments?,approvalConsentDigests?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing, exact run binding, bounded text attachments and exact approval consent |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
 | POST | `/threads/:id/runs/:runId/live-activity` | `{registrationId,bindSecret}` binds a Friends reservation to the exact active run and returns `{ok:true}`. Requires both the source binding capability and Friends Live Activity registration |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId,attachments?}` appends to the existing conversation through its durable idempotent command |
-| POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
+| POST | `/decisions/:id` | `{choice,version,clientId,consentDigest?}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
 | POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?,shareDuration?,requireApproval?}` returns `{url,cardId,expiresAt?,expired?,requiresApproval?}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Omitting `audience` uses the original friend-code or public-link behavior, supported by previous Mac versions. `shareDuration` requires both companion `shareExpiration` and Friends `cardShareExpiration`. Directed `requireApproval` requires companion `shareApproval` and Friends `cardShareApproval`. Replaying the exact request for a revoked link returns `409 card_share_revoked` |
 | GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?,expiresAt?,expired?,requiresApproval?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
 | POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
 | DELETE | `/device` | Revokes the current phone credential |
 
 A decision includes `id`, `threadId`, `title`, `summary`, `version`, `state`, `choices`, and the exact preview when available. Original-app-only cards have an empty choice list. A share trial decision has an ID starting with `card_`, uses the durable first-request ID, and returns `{thread:null}` on completion. The Mac's existing Agent Card worker handles approved work. A pending approval can emit a Friends mobile push event carrying only its source ID and opaque decision ID.
+
+A source advertising `approvalConsentDigests: true` includes a per-pairing `consentDigest` on eligible pending local decisions. Send that digest with the reviewed choice and version. The source checks the current projected details and choices inside the decision transaction. Changed details or choices return `409 mobile_approval_consent_changed`, and version changes keep the existing conflict. The same paired device can replay the accepted request with the original `clientId` and digest. Legacy clients can continue sending the original fields. Guest Agent Card requests use the existing Friends decision path and return `400 mobile_approval_consent_unsupported` if given a digest.
+
+The signing key is derived from the source workspace's private local credential vault and cached for the current process. Pending digests survive a source restart with the same vault and source binding. The source looks up an accepted request using its original fields and pairing before checking the current signing key. A process that cannot derive its signing key keeps serving the legacy approval projection without the capability or digests. A new write that includes a digest requires a fresh review once the source can attest it again. Clients should retain the original choice, version, `clientId` and digest presence and value together for any unconfirmed request.
 
 The run status route requires the source-bound owner proof and current paired device. The ID must identify a run in the specified allowlisted direct Agent conversation, tied to a message sent by the owner. Shared runs, scheduled messages and child tool operations are ineligible. Unknown IDs and ineligible runs return `404`.
 
