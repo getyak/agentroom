@@ -35,6 +35,7 @@ const interval = 20_000;
 const retryDelay = 6000;
 const sasMethod = 'm.sas.v1';
 const replyProofMs = 4_000;
+const attachmentFinalProofMs = 4_000;
 type TimelineFrontier = { recent: RecentFrontier; generation: RoomGeneration };
 type RoomHistory = { room: Room; generation: RoomGeneration; window: MatrixHistoryWindow; allowOlder: boolean };
 type RoomMessageDraft = { kind: 'text'; text: string; replyTo?: string } | { kind: 'image'; content: MatrixImageContent };
@@ -372,9 +373,13 @@ export class MatrixWorkspace {
       const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(10_000)]);
       await matrixImageProof(session, anchor, signal, guard);
       await verify(signal, () => verifyMatrixIdentity(session, signal));
-      // Check the browser account after the last Matrix response, just before revealing the attachment.
-      await verify(signal, async () => {
-        const permit = await this.matchingPermit(wave, session, signal);
+      const deadline = permitDeadline(undefined, attachmentFinalProofMs);
+      const finalSignal = AbortSignal.any([signal, AbortSignal.timeout(attachmentFinalProofMs)]);
+      await verify(finalSignal, async () => {
+        const permit = await this.matchingPermit(wave, session, finalSignal);
+        // A delayed session response cannot reopen an attachment already withdrawn on Matrix.
+        await matrixEncryptedEventProof(session, anchor, finalSignal, guard);
+        if (!deadline()) throw expiredPermit();
         guard();
         this.installPermit(permit, wave, signal);
       });

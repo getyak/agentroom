@@ -650,6 +650,64 @@ try {
   await expect(fileOpen).toHaveCount(0);
   console.log('PASS federated encrypted text file opens explicitly, renders literal content, and clears on remote redaction with sync held');
 
+  const waitingName = '延迟核验.md';
+  const waitingText = 'Synthetic plaintext must never reach the pending viewer.';
+  const waitingFileId = await fixture.sendTextFile(waitingName, waitingText);
+  const waitingOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${waitingFileId}"]`))
+    .getByTestId('matrix-web-file-open');
+  const heldFileAdmission = Promise.withResolvers();
+  const waitingEvent = url => decodeURIComponent(url.pathname).endsWith('/event/' + waitingFileId);
+  let waitingProofs = 0, waitingAdmissionHeld = false;
+  const trackFileProof = async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    waitingProofs++;
+    await route.fulfill({ response });
+  };
+  const holdFileAdmission = async route => {
+    if (route.request().method() !== 'POST' || waitingProofs < 2 || waitingAdmissionHeld) return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    waitingAdmissionHeld = true;
+    await heldFileAdmission.promise;
+    await route.fulfill({ response });
+  };
+  await page.route(waitingEvent, trackFileProof);
+  await page.route(admissionPattern, holdFileAdmission);
+  await page.evaluate(() => {
+    window.agentroomFixtureHoldSync = true;
+    const file = document.querySelector('[data-testid="matrix-web-file-content"]');
+    window.agentroomFixtureFilePublished = false;
+    new MutationObserver(() => { window.agentroomFixtureFilePublished ||= Boolean(file.textContent); })
+      .observe(file, { childList: true, characterData: true, subtree: true });
+  });
+  try {
+    await waitingOpen.press('Enter');
+    await expect.poll(() => waitingAdmissionHeld).toBe(true);
+    await expect(renderedText).toBeEmpty();
+    assert.equal(await fixture.redactOriginal(waitingFileId), true);
+    heldFileAdmission.resolve();
+    const outcome = await Promise.race([
+      expect(filePreview.getByTestId('matrix-web-file-status')).toContainText('暂时无法查看').then(() => 'rejected'),
+      page.waitForFunction(() => window.agentroomFixtureFilePublished).then(() => 'published'),
+    ]);
+    assert.equal(outcome, 'rejected', 'An already-redacted attachment entered the DOM after a delayed admission');
+    await expect(renderedText).toBeEmpty();
+    assert.equal(waitingProofs, 3);
+  } finally {
+    heldFileAdmission.resolve();
+    await page.unroute(admissionPattern, holdFileAdmission);
+    await page.unroute(waitingEvent, trackFileProof);
+    await page.evaluate(() => {
+      window.agentroomFixtureHoldSync = false;
+      dispatchEvent(new Event('agentroom-fixture-release-sync'));
+    });
+  }
+  await expect(waitingOpen).toHaveCount(0);
+  await expect(filePreview).not.toBeVisible();
+  console.log('PASS a file redacted during a delayed approval response never publishes plaintext');
+
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });
   await page.reload();
