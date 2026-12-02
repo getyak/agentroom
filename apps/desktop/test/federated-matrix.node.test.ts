@@ -7,11 +7,25 @@ import {
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
 import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
+import { matrixAgentMentionAt } from "../../personal/src/matrix-draft";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
 const carol = "@carol:b.example";
 const roomId = "!contact";
+
+test("Agent mentions accept multi-word queries and identify only the active token", () => {
+  const draft = "试试＠Travel Research 这位助手";
+  assert.deepEqual(matrixAgentMentionAt(draft, "试试＠Travel Research".length), {
+    query: "Travel Research", start: "试试".length, end: "试试＠Travel Research".length,
+  });
+  assert.deepEqual(matrixAgentMentionAt("@", 1), { query: "", start: 0, end: 1 });
+  assert.equal(matrixAgentMentionAt("alice@example.org", 17), undefined);
+  assert.deepEqual(matrixAgentMentionAt("@Travel ", 8), { query: "Travel ", start: 0, end: 8 });
+  assert.equal(matrixAgentMentionAt("@Travel\n", 8), undefined);
+  assert.equal(matrixAgentMentionAt("@Travel\nResearch", 16), undefined);
+  assert.equal(matrixAgentMentionAt("@Travel", 4), undefined);
+});
 
 test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {
   const base = { title: "Friend", kind: "contact", membership: "join", encrypted: true, accepted: true, peerMxid: bob } as const;

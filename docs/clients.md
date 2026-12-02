@@ -297,7 +297,7 @@ Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天�
 
 ## Agent cards in encrypted friend chats
 
-In an accepted Matrix friend chat, type `@` or use `matrix-mention-open` to search saved Agent contacts. Choosing a contact attaches a removable preview (`matrix-agent-card-draft`, `matrix-agent-card-remove`). Send the card on its own or add a caption. Agents whose owner has turned off friend sharing stay out of the picker. The independent `matrix-ask-agent` control lets the sender ask a local Agent to answer in the conversation.
+In an accepted Matrix friend chat, type `@` or use `matrix-mention-open` to search saved Agent contacts by name, including names with spaces. Choosing a contact attaches a removable preview (`matrix-agent-card-draft`, `matrix-agent-card-remove`). Send the card on its own or add a caption. Agents whose owner has turned off friend sharing stay out of the picker. The independent `matrix-ask-agent` control lets the sender ask a local Agent to answer in the conversation.
 
 The chat timeline shows the received card in `matrix-agent-card`. If the sender already shared that Agent with the recipient, `matrix-agent-card-open` opens its conversation through the existing friend Agent permission flow. Older clients receive a readable text fallback.
 

@@ -787,7 +787,7 @@ async function exercise(stage, { a, b, evaluationId }) {
     if (testAgentCardMention) {
       await page.getByTestId('im-refresh').click();
       const composer = page.getByTestId('matrix-composer');
-      await composer.fill(`${mentionedCardCaption} @Travel`);
+      await composer.fill(`${mentionedCardCaption} @Travel Research`);
       const choice = page.getByTestId('matrix-mention-option').filter({ hasText: mentionedCardName });
       await choice.waitFor();
       await composer.press('Enter');

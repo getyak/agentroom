@@ -18,6 +18,14 @@ export function matrixDraftKey(mxid: string, roomId: string) {
   return `agentstudio.messenger.matrix-draft.${JSON.stringify([mxid, roomId])}`;
 }
 
+export function matrixAgentMentionAt(text: string, caret: number | undefined) {
+  if (caret === undefined || (caret !== text.length && !/\s/u.test(text[caret] ?? ""))) return;
+  const match = /(?:^|[\s\p{Script=Han}，。！？、：（「])[@＠]([^\s@＠]+(?:[ \t]+[^\s@＠]+)*[ \t]*)?$/u.exec(text.slice(0, caret));
+  if (!match || match.index + match[0].length !== caret) return;
+  const query = match[1] ?? "";
+  return { query, start: caret - query.length - 1, end: caret };
+}
+
 function fields(value: unknown): value is MatrixDraftFields & Record<string, unknown> {
   if (!value || typeof value !== "object") return false;
   const data = value as Record<string, unknown>;

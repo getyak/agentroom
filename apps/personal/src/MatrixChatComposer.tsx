@@ -8,15 +8,10 @@ import { MatrixAgentCard } from "./MatrixAgentCard";
 import { Modal } from "./ConversationPanels";
 import type { MatrixAction } from "./MatrixConversations";
 import { matrixAgentCardBody, readMatrixAgentCard, type MatrixMessage, type MatrixSnapshot } from "./matrix-contract";
-import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
+import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, matrixAgentMentionAt, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
 import type { Contact } from "./types";
 
 type MentionMode = "share" | "ask";
-
-function mentionAt(text: string, caret: number | undefined) {
-  if (caret === undefined || (caret !== text.length && !/\s/u.test(text[caret] ?? ""))) return null;
-  return /(?:^|[\s\p{Script=Han}，。！？、：（「])[@＠]([^\s@＠]*)$/u.exec(text.slice(0, caret));
-}
 
 export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, agents, shareAgents, act, draftKey, draft, mediaDrafts, original, onSent }: {
   inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; mxid: string; deviceId: string;
@@ -39,8 +34,8 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   const { text, agentId, agentCard, cardContactId, replyTo, attempt } = draft;
   const agent = agents?.find(contact => contact.id === agentId);
   const includeHistory = Boolean(agent && draft.includeHistory);
-  const mention = mentionAt(text, caret);
-  const query = mention?.[1]?.toLowerCase() ?? "";
+  const mention = matrixAgentMentionAt(text, caret);
+  const query = mention?.query.trim().toLowerCase().replace(/\s+/g, " ") ?? "";
   const mode = !agentId && !agentCard ? manualMode ?? (mention && !dismissed ? shareAgents ? "share" : "ask" : undefined) : undefined;
   const source = mode === "share" ? shareAgents : mode === "ask" ? agents : undefined;
   const pickerOpen = source !== undefined;
@@ -76,8 +71,8 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   }
 
   function choose(contact: Contact) {
-    const end = caret ?? text.length;
-    const start = mention ? end - (mention[1]?.length ?? 0) - 1 : end;
+    const end = mention?.end ?? caret ?? text.length;
+    const start = mention?.start ?? end;
     const before = text.slice(0, start);
     const after = text.slice(end);
     const next = mention ? before + after.replace(/^ /, "") : text;
@@ -233,7 +228,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
           onChange={event => {
             const { value, selectionStart, selectionEnd } = event.currentTarget;
             save({ text: value });
-            if (!mentionAt(value, selectionStart === selectionEnd ? selectionStart : undefined)) setManualMode(undefined);
+            if (!matrixAgentMentionAt(value, selectionStart === selectionEnd ? selectionStart : undefined)) setManualMode(undefined);
             setDismissed(false); setActiveIndex(0);
             locateCaret(event.currentTarget);
           }} onKeyDown={keyDown} />
