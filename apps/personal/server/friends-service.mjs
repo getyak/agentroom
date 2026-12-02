@@ -974,7 +974,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock);
   const ownedWorkspaceRelay = new OwnedWorkspaceRelay(directory);
-  const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
+  const mobilePush = new FriendsMobilePush(directory, sendPush, () => origin);
   directory.mobilePush = mobilePush;
   const matrix = matrixConfig && accounts.required ? new FriendsManagedMatrix(accounts, matrixConfig) : null;
   const pairedRunners = new PairedRunnerService(directory.db, clock);
@@ -1256,7 +1256,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           return json(response, 200, result);
         }
         if (input.action === 'mobile-push-unregister') return json(response, 200, mobilePush.remove(accountIdentity.token));
-        const result = directory.transaction(() => mobilePush.sourceNotice(session.code, input));
+        const result = directory.transaction(() => mobilePush.sourceNotice(session, input));
         mobilePush.kick();
         return json(response, 200, result);
       }
@@ -1537,6 +1537,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     try { directory.groups.dining.expire(); } catch { /* The expiry is enforced on read and delivery. */ }
   }, 60_000);
   diningExpiry.unref();
+  mobilePush.kick();
   liveActivities.kick();
   return {
     origin, port: server.address().port,
