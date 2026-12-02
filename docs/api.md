@@ -638,7 +638,9 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 `POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt,webChat?}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。iPhone 仍通过原生 `mobile-source-list` 和独立配对访问来源。
 
-Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此来源下一次发布时记录设备身份。迁移到新 Mac 或新地址时，先移除旧目录记录，再从新来源发布。
+Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此来源下一次发布时记录设备身份。`owned-agent-source-remove` 接收 `{actorCode,sourceId}`，原生客户端也可用 `mobile-source-remove` 接收 `{sourceId}`。撤回会持久保留已撤回的标识，移除目录和 Web 中继队列，并拒绝旧标识重新发布。有效的手机证明同样会被拒绝，重连时需要新的来源标识与配对码。支持 `mobileSourceRetirement` 的服务允许 `mobile-source-list` 接收最多 100 个 `knownSourceIds`，在 `retiredSourceIds` 中返回当前账号已撤回的交集。迁移地址或重新开放时，在 Mac 上配置新的 `sourceId`，原本机对话仍保留在其工作区。
+
+Mac 在提交手机发起的消息、审批或分享前重新验证来源权限。支持 `mobileCardWriteScope` 的 Friends 服务在同一事务内检查手机发起的分享创建、撤销和访问审批。已提交的操作保留。启用撤回功能后，Friends 服务回滚也需要保留对撤回记录的检查。旧版本会跳过这项检查。
 
 在 Mac 伴侣配置中显式设置 `allowWebChats: true`，可让同账号 Web 会话打开已选 Agent 的原有私聊。启用后目录附带 `webChat:{online}`。来源 Mac 向 Friends 发起连接，浏览器通过同源服务提交操作与读取回执。Web 无需访问来源的私有域名。命令与结果在 Friends 中最多可读取两分钟，过期记录在后续中继操作时清理。退出该浏览器会话或移除目录会结束未完成的传输。来源检查当前选中的 Agent 并保留原始会话及历史。
 
@@ -671,6 +673,7 @@ The Mac workspace can serve the iPhone through a separate loopback listener. Put
 | `ownerCode` | The logged-in AgentRoom owner's profile code |
 | `pairingCodeHash` | Lowercase SHA-256 hex digest of a one-time, cryptographically random 32-byte code encoded as base64url |
 | `sourceName` | Name shown for the Mac workspace in the iPhone app |
+| `sourceId` | Optional fresh lowercase UUIDv4 for re-enrolling or moving a workspace after retirement. Use a new pairing code with it. A source that keeps the same ID keeps its existing device scope |
 | `agentIds` | IDs of already adopted Agent contacts that this owner allows the iPhone to use. `GET /api/contacts` on the Mac lists these IDs |
 | `allowApprovals` | Enables scoped decision previews and responses when true |
 | `allowSharing` | Enables publishing and managing eligible Agent cards when true |
@@ -678,7 +681,7 @@ The Mac workspace can serve the iPhone through a separate loopback listener. Put
 
 Route the private HTTPS origin to this dedicated listener. Share only the raw pairing code with the intended owner for use in the iPhone app. The file holds its digest. A fresh code hash allows another enrollment after the Mac app restarts. The same authenticated pairing request with the same `clientId` returns its original device credential while it remains active. The phone can revoke its own credential through `DELETE /device`. An independent epoch change lets the owner revoke lost devices.
 
-The Mac publishes a private Agent catalog to the configured Friends service under the same logged-in owner. The catalog contains basic Agent labels and source connection details. The user must separately enroll the iPhone to open chats, send messages, or process decisions. Use Friends action `mobile-proof` with `{sourceOrigin}` to get a short-lived source-bound proof. Send `Authorization: Bearer <proof>` to the Mac listener and `X-AgentRoom-Device: <deviceToken>` after pairing. The Mac checks both the mobile proof and its current source account with Friends. Source requests use native clients. Browser-origin requests are rejected.
+The Mac publishes a private Agent catalog to the configured Friends service under the same logged-in owner. The catalog contains basic Agent labels and source connection details. The user must separately enroll the iPhone to open chats, send messages, or process decisions. Use Friends action `mobile-proof` with `{sourceOrigin}` to get a short-lived source-bound proof. Send `Authorization: Bearer <proof>` to the Mac listener and `X-AgentRoom-Device: <deviceToken>` after pairing. The Mac checks both the mobile proof and its current source account with Friends. When Friends advertises `mobileSourceRetirement`, the Mac also supplies its `sourceId` with `mobile-proof-check`. Legacy checks at a retired address are denied because they cannot distinguish a new source from a retired one. Upgrade the Mac before re-enrolling at the same address. Source requests use native clients. Browser-origin requests are rejected.
 
 Paths below are relative to `/api/mobile/v1`.
 

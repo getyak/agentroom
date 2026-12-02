@@ -14,14 +14,14 @@ const publicOrigin = 'https://source.example';
 const friendCode = 'AR-3210-7654-BA98';
 const key = () => randomBytes(32).toString('base64url');
 
-async function fixture(t, configChanges = {}) {
+async function fixture(t, configChanges = {}, { refreshAgents } = {}) {
   const path = await mkdtemp(join(tmpdir(), 'agentroom-companion-'));
   const store = new PersonalStore(path);
   const messenger = new Messenger(store);
   const decisions = new Decisions(store, { messenger });
   const pairingCode = key();
   const ownerToken = key();
-  let checkedToken = ownerToken, ownerActive = true;
+  let checkedToken = ownerToken, ownerActive = true, sourceRetired = false;
   for (const id of ['agent_a', 'agent_b']) store.put('contact', {
     id, kind: 'agent', name: id, added: true, availability: 'ready',
     description: 'private role note', instructions: 'private profile instructions',
@@ -33,7 +33,8 @@ async function fixture(t, configChanges = {}) {
   const requests = [{ id: conversationId, requestId, localAgentId: 'agent_a', agentName: 'agent_a', nickname: 'Alice', text: 'can we talk', status: 'pending' }];
   const cardCalls = [];
   const sharing = {
-    async create(body) {
+    async create(body, authorizeSource) {
+      await authorizeSource();
       cardCalls.push(body);
       return { card: { id: cardId, localAgentId: body.localAgentId }, url: cardUrl };
     },
@@ -52,9 +53,11 @@ async function fixture(t, configChanges = {}) {
     messenger,
     decisions,
     sharing,
+    refreshAgents,
     async verifyOwner(token, expected) {
       if (token !== checkedToken || expected !== ownerCode || !ownerActive) throw new APIError(401, 'mobile_owner_required', 'Test account unavailable');
-      return () => ownerActive;
+      if (sourceRetired) throw new APIError(403, 'mobile_source_retired', 'Test source retired');
+      return { stillCurrent: () => ownerActive };
     },
     appendMessage(thread, body) {
       const message = { id: randomUUID(), role: 'user', text: body.text, createdAt: new Date().toISOString(), attachments: [{ text: 'private attachment' }] };
@@ -86,8 +89,29 @@ async function fixture(t, configChanges = {}) {
     return result;
   }
   return { store, visible, hidden, api, pair, pairInput, cardCalls, cardId, cardUrl, requestId,
-    invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); } };
+    invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); },
+    retireSource: () => { sourceRetired = true; } };
 }
+
+test('a native message delayed by Agent discovery cannot commit after the source is retired', { timeout: 5_000 }, async t => {
+  const refreshing = Promise.withResolvers();
+  const finishDiscovery = Promise.withResolvers();
+  const f = await fixture(t, {}, {
+    async refreshAgents() {
+      refreshing.resolve();
+      await finishDiscovery.promise;
+    },
+  });
+  await f.pair();
+  const pending = f.api('/threads/' + f.visible.id + '/messages', { text: 'Queued before retirement', clientId: randomUUID() });
+  await refreshing.promise;
+  f.retireSource();
+  finishDiscovery.resolve();
+  const result = await pending;
+  assert.equal(result.status, 403);
+  assert.equal(result.value.error.code, 'mobile_source_retired');
+  assert.deepEqual(f.store.get('thread', f.visible.id).messages, []);
+});
 
 function ownerRun(store, threadId, contactId) {
   const thread = store.get('thread', threadId);
@@ -340,9 +364,10 @@ test('owner verification compares two authenticated Friends sessions against the
     },
   };
   const owner = await verifyCompanionOwner(friends, phoneToken, ownerCode, publicOrigin);
-  assert.equal(owner(), true);
+  assert.equal(owner.stillCurrent(), true);
+  assert.equal(owner.cardScope, undefined);
   reference = 'source-v2';
-  assert.equal(owner(), false);
+  assert.equal(owner.stillCurrent(), false);
   friends.fetch = async () => Response.json({ auth: { signedIn: true }, profile: { code: friendCode } });
   await assert.rejects(verifyCompanionOwner(friends, phoneToken, ownerCode, publicOrigin), { code: 'mobile_owner_required' });
 });

@@ -146,6 +146,9 @@
 "Decline" = "拒绝";
 "Account" = "账号";
 "Workspaces" = "工作区";
+"Revoke access" = "撤回访问";
+"Revoke access on all devices?" = "撤回所有设备的访问？";
+"This workspace will disappear from Web and iPhone. Its chats will stay on your Mac." = "该工作区将从 Web 和 iPhone 消失。原会话保留在 Mac 上。";
 "Workspace" = "工作区";
 "Pair a workspace" = "配对工作区";
 "Pair workspace" = "配对工作区";

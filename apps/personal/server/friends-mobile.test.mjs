@@ -177,6 +177,54 @@ test('the owned catalog reflects renames and removal by source ID and keeps dupl
   assert.deepEqual((await list()).sources, [result.sources[0]]);
 });
 
+test('retirement persists past publisher retries and revokes the Web relay and iPhone proof', async t => {
+  const { call, login, restart, addTime } = await fixture(t);
+  const mac = await login('owner');
+  addTime(61_000);
+  const web = await login('owner', true);
+  const outsider = await login('outsider', true);
+  const actor = { actorCode: mac.code, sourceId };
+  const agent = { id: 'roo', name: 'Roo', description: '', status: 'ready' };
+  const snapshot = { sourceId, sourceOrigin, sourceName: 'Mac source', agents: [agent] };
+  const hello = { ...actor, epoch: 1, claim: randomToken() };
+  const submit = { ...actor, agentId: agent.id, operation: 'open', clientId: randomUUID() };
+  const remove = session => call('owned-agent-source-remove', null, actor, session);
+  const publish = (fields = snapshot) => call('mobile-source-publish', mac.token, fields);
+  const verify = (proof, id) => call('mobile-proof-check', proof, { sourceOrigin, ...(id && { sourceId: id }) });
+
+  assert.equal((await publish()).status, 200);
+  const { proof } = await call('mobile-proof', mac.token, { sourceOrigin });
+  assert.equal((await verify(proof)).status, 200);
+  assert.equal((await call('owned-workspace-claim', mac.token, hello)).status, 200);
+  const { requestId } = await call('owned-workspace-submit', null, submit, web);
+  assert.equal((await call('owned-workspace-claim', mac.token, hello)).request.id, requestId);
+  assert.equal((await remove({ ...web, origin: 'https://other.example' })).status, 403);
+  assert.equal((await remove(outsider)).status, 409);
+  assert.equal((await remove(web)).status, 200);
+  assert.equal((await remove(web)).status, 200);
+
+  assert.deepEqual((await call('mobile-source-list', mac.token)).sources, []);
+  assert.equal((await call('owned-workspace-result', null, { ...actor, requestId }, web)).status, 404);
+  assert.equal((await call('owned-workspace-claim', mac.token, { ...hello, epoch: 2 })).status, 404);
+  assert.equal((await call('owned-workspace-finish', mac.token, { ...hello, requestId, result: { unavailable: true } })).status, 404);
+  assert.equal((await verify(proof)).status, 403);
+  assert.equal((await verify(proof, sourceId)).error?.code, 'mobile_source_retired');
+  assert.deepEqual((await call('mobile-source-list', mac.token, { knownSourceIds: ['other', sourceId, sourceId] })).retiredSourceIds, [sourceId]);
+  assert.equal((await call('mobile-source-list', mac.token, { knownSourceIds: [false] })).status, 400);
+  assert.deepEqual((await call('mobile-source-list', (await login('another-native')).token, { knownSourceIds: [sourceId] })).retiredSourceIds, []);
+  assert.equal((await publish()).error?.code, 'mobile_source_retired');
+
+  await restart();
+  assert.equal((await publish({ ...snapshot, sourceOrigin: 'https://new-address.example' })).error?.code, 'mobile_source_retired');
+  const fresh = { ...snapshot, sourceId: 'fresh-source' };
+  assert.equal((await verify(proof, fresh.sourceId)).status, 403);
+  assert.equal((await publish(fresh)).status, 200);
+  assert.equal((await verify(proof, fresh.sourceId)).status, 200);
+  assert.equal((await verify(proof)).status, 403, 'a legacy proof must not restore access to a retired source at the same address');
+  assert.equal((await verify(proof, sourceId)).status, 403);
+  assert.deepEqual((await call('mobile-source-list', mac.token)).sources.map(source => source.id), [fresh.sourceId]);
+});
+
 test('a verified Web session receives the result only from its opted-in workspace device', async t => {
   const { call, login, addTime } = await fixture(t);
   const mac = await login('workspace-owner');
@@ -416,4 +464,26 @@ test('transient APNs errors retry an existing delivery without duplicating a suc
   await call('mobile-push-event', owner.token, event);
   assert.equal(notices.length, 2);
   assert.deepEqual(notices[0], notices[1]);
+});
+
+test('a queued approval notification is dropped when its source is retired', async t => {
+  const { call, login, notices, addTime, restart, databasePath } = await fixture(t, () => 503);
+  const owner = await login('owner');
+  await call('mobile-push-register', owner.token, { token: 'aa'.repeat(32) });
+  await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+  const event = { sourceId, noticeId: 'queued-before-removal', kind: 'approval' };
+  assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
+  assert.equal(notices.length, 1);
+  const deliveryCount = () => {
+    const db = new DatabaseSync(databasePath, { readOnly: true });
+    try { return db.prepare('SELECT count(*) AS count FROM mobile_push_delivery').get().count; }
+    finally { db.close(); }
+  };
+  assert.equal(deliveryCount(), 1);
+  assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
+  addTime(1001);
+  await restart();
+  assert.equal(deliveryCount(), 0);
+  assert.equal((await call('mobile-push-event', owner.token, event)).status, 400);
+  assert.equal(notices.length, 1);
 });

@@ -61,6 +61,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
     private struct Code: Decodable { let code: String? }
     private struct Status: Decodable { let ok: Bool }
+    private struct SourceIdentity: Decodable { let sourceId: String }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
     private struct ReceivedAgents: Decodable {
         let ownerCode: String
@@ -283,6 +284,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         } else {
             back(in: app)
         }
+        try await retireWorkspace(at: endpoint, in: app)
         try await verifyAccountSwitch(fixture.alternateEmail, received: received, previousChat: sharedConversationId, at: endpoint, in: app)
     }
 
@@ -485,6 +487,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(retainedChat)
         wait(message("Continue this shared conversation.", in: app))
         back(in: app)
+    }
+
+    @MainActor
+    private func retireWorkspace(at endpoint: URL, in app: XCUIApplication) async throws {
+        let identity: SourceIdentity = try await read("source-identity", at: endpoint)
+        tap(tab("Agents", in: app))
+        tap(identified("room-account", in: app))
+        let source = identified("room-source-workspace-" + identity.sourceId, in: app)
+        wait(source)
+        source.swipeLeft()
+        tap(identified("room-source-revoke-access", in: app))
+        let confirm = identified("room-source-revoke-confirm", in: app)
+        wait(confirm)
+        capture("Account-wide workspace revocation", in: app)
+        tap(confirm)
+        XCTAssertTrue(source.waitForNonExistence(timeout: 25))
+        let retired: Status = try await read("check-source-retired", at: endpoint)
+        XCTAssertTrue(retired.ok)
+        tap(app.buttons["Done"].firstMatch)
     }
 
     @MainActor

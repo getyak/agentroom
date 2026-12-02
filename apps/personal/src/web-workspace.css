@@ -187,6 +187,10 @@
 .web-owned-source-list > li { border-top: 1px solid var(--web-line); padding: 10px 5px; }
 .web-owned-source-heading, .web-owned-agent-list > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
 .web-owned-source-heading h3 { margin: 0; font-size: 15px; }
+.web-owned-source-confirm { padding-block: 8px; }
+.web-owned-source-confirm p { margin: 0 0 8px; }
+.web-owned-source-confirm .web-button + .web-button { margin-inline-start: 8px; }
+.web-owned-source-confirm .web-owned-source-revoke-confirm { color: var(--web-danger); }
 .web-owned-source-list .web-owned-agent-list { margin-top: 4px; }
 .web-owned-agent-list > li { align-items: baseline; padding: 6px 0; }
 .web-owned-source-list li :is(strong, small) { white-space: normal; }

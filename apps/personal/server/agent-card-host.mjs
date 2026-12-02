@@ -91,7 +91,7 @@ export class AgentCardHost {
     return null;
   }
 
-  async create(input) {
+  async create(input, authorizeSource) {
     const owner = this.ownerKey;
     const sessionRef = this.friends.session?.credentialRef;
     if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号。');
@@ -102,6 +102,7 @@ export class AgentCardHost {
     let binding;
     try { binding = await this.resolveBinding(input.localAgentId); }
     catch { throw unavailable(); }
+    const mobileSource = authorizeSource ? await authorizeSource() : undefined;
     if (this.ownerKey !== owner || this.friends.session?.credentialRef !== sessionRef) throw sessionChanged();
     const id = bindingKey(owner, input.clientId);
     const previous = this.store.get(bindings, id);
@@ -113,7 +114,8 @@ export class AgentCardHost {
     }
     // The owner list can reconcile this pin if the service creates a card but the response is lost.
     this.store.put(publishers, { id: owner });
-    const result = await this.friends.act({ ...card, ...(pinned.profile && { profile: pinned.profile }) }, this.stop.signal);
+    const result = await this.friends.act({ ...card, ...(pinned.profile && { profile: pinned.profile }),
+      ...(mobileSource && { mobileSource }) }, this.stop.signal);
     this.store.put(bindings, { ...pinned, cardId: result.card.id });
     if (this.timer) this.kick();
     return result;

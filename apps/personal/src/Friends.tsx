@@ -58,6 +58,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   messageReplies?: boolean;
   readPositions?: boolean;
+  mobileSourceRetirement?: boolean;
   directImageWrites?: boolean;
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
   requestActors?: boolean;

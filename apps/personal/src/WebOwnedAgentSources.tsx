@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useFriendsAccount } from "./FriendsAccount";
-import { readOwnedAgentSources, webSessionChanged, type OwnedAgentSource } from "./web-agent-api";
+import { readOwnedAgentSources, removeOwnedAgentSource, webSessionChanged, type OwnedAgentSource } from "./web-agent-api";
 
 const sourceDate = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const statusLabels = new Map([
@@ -18,14 +18,20 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat }
   onSessionChanged: () => void;
   onOpenChat: (sourceId: string, agentId: string) => void;
 }) {
-  const { getSnapshot } = useFriendsAccount();
+  const { state, getSnapshot } = useFriendsAccount();
   const [sources, setSources] = useState<OwnedAgentSource[]>();
   const [failed, setFailed] = useState(false);
   const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState<string>();
+  const [removing, setRemoving] = useState(false);
+  const [removeError, setRemoveError] = useState(false);
+  const catalogRead = useRef<AbortController | null>(null);
+  const removal = useRef<AbortController | null>(null);
   const loading = !sources && !failed;
 
   useEffect(() => {
     const controller = new AbortController();
+    catalogRead.current = controller;
     let timer: number | undefined;
     let inFlight = false;
     const current = () => {
@@ -64,10 +70,37 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat }
     };
   }, [actorCode, getSnapshot, onSessionChanged, revision]);
 
+  useEffect(() => () => removal.current?.abort(), [actorCode]);
+
   function refresh() {
     setFailed(false);
     setSources(undefined);
     setRevision(value => value + 1);
+  }
+
+  async function retire(sourceId: string) {
+    if (removal.current) return;
+    const controller = new AbortController();
+    removal.current = controller;
+    setRemoving(true);
+    setRemoveError(false);
+    const current = () => !controller.signal.aborted && getSnapshot().state?.auth?.signedIn === true &&
+      getSnapshot().state?.profile?.code === actorCode;
+    try {
+      await removeOwnedAgentSource(actorCode, sourceId, controller.signal);
+      if (!current()) return;
+      catalogRead.current?.abort();
+      setSources(previous => previous?.filter(source => source.id !== sourceId));
+      setSelected(undefined);
+      setRevision(value => value + 1);
+    } catch (error) {
+      if (!current()) return;
+      if (webSessionChanged(error)) onSessionChanged();
+      else setRemoveError(true);
+    } finally {
+      removal.current = null;
+      if (current()) setRemoving(false);
+    }
   }
 
   return <section className="web-agent-catalog" aria-label="我的工作区" data-testid="web-owned-agent-sources">
@@ -81,7 +114,18 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat }
       <div className="web-owned-source-heading">
         <h3>{source.name}</h3>
         <small>最近发布 <time dateTime={source.updatedAt}>{sourceDate.format(new Date(source.updatedAt))}</time></small>
+        {state?.mobileSourceRetirement && <button type="button" className="web-button" disabled={removing}
+          data-testid="web-owned-source-remove" aria-label={`撤回 ${source.name} 的访问`} aria-expanded={selected === source.id}
+          onClick={() => { setSelected(selected === source.id ? undefined : source.id); setRemoveError(false); }}>撤回访问</button>}
       </div>
+      {selected === source.id && <div className="web-owned-source-confirm" data-testid="web-owned-source-confirm">
+        <p>此工作区将从账号目录移除，Web 和已配对 iPhone 的访问会停止。Mac 上的会话会保留。</p>
+        {removeError && <p className="web-action-error" role="alert">暂时无法确认撤回，请重试。</p>}
+        <button type="button" className="web-button" disabled={removing} data-testid="web-owned-source-remove-cancel"
+          onClick={() => setSelected(undefined)}>取消</button>
+        <button type="button" className="web-button web-owned-source-revoke-confirm" disabled={removing} data-testid="web-owned-source-remove-confirm"
+          onClick={() => void retire(source.id)}>{removing ? "正在撤回…" : "确认撤回"}</button>
+      </div>}
       {source.agents.length === 0 ? <p>这个工作区暂无已发布的 Agent。</p> : <ul className="web-owned-agent-list">
         {source.agents.map(agent => <li key={agent.id} data-testid="web-owned-agent" data-agent-id={agent.id} data-status={agent.status}>
           <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>

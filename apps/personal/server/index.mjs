@@ -417,7 +417,7 @@ export async function createPersonalServer(options = {}) {
   try {
     mobileCompanion = mobileConfig && createMobileCompanion({
       config: mobileConfig, store, messenger, decisions,
-      verifyOwner: (proof, ownerCode) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin),
+      verifyOwner: (proof, ownerCode, sourceId) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin, sourceId),
       appendMessage: appendChatMessage,
       refreshAgents: async () => { const detected = await localAgents(); if (!switchPrepared && !shuttingDown) messenger.sync(detected); },
       onThreadChanged: (threadId, send) => { notify({ threadId }); if (send) worker.kick(); },
@@ -442,16 +442,16 @@ export async function createPersonalServer(options = {}) {
         return friends.act({ action: 'mobile-push-event', ...notice });
       },
       sharing: {
-        create: input => agentCardHost.create(input),
+        create: (input, authorizeSource) => agentCardHost.create(input, authorizeSource),
         list: () => friends.act({ action: 'card-list' }),
         inbox: () => friends.act({ action: 'card-inbox' }),
-        async revoke(cardId, localAgentId) {
-          await friends.act({ action: 'card-revoke', cardId, localAgentId });
+        async revoke(cardId, localAgentId, mobileSource) {
+          await friends.act({ action: 'card-revoke', cardId, localAgentId, ...(mobileSource && { mobileSource }) });
           agentCardHost.kick();
           notify({ agentCardInbox: true });
         },
-        async decide(input) {
-          await friends.act({ action: 'card-decide', ...input });
+        async decide(input, mobileSource) {
+          await friends.act({ action: 'card-decide', ...input, ...(mobileSource && { mobileSource }) });
           agentCardHost.kick();
           notify({ agentCardInbox: true });
         },
