@@ -1,5 +1,5 @@
 import type { MatrixOwnAgentScope } from "../main/personal-host";
-import { matrixReactionEmoji, type MatrixAgentCommand, type MatrixCommand, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import { matrixMediaLimit, matrixReactionEmoji, matrixVoiceMaxMs, type MatrixAgentCommand, type MatrixCommand, type MatrixMediaData, type MatrixOwnAgentPresentation, type MatrixRoomSummary, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { MatrixAgentAuthority } from "./matrix-agent-authority";
 import { identityPath, readAgentIdentityProposal, type AgentDeviceAck, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "./matrix-agent-device";
 import type { AgentTemplateImport, FederatedAgentSelection, FederatedInvitationSelection } from "../../../personal/src/federated-agent-contract";
@@ -66,7 +66,7 @@ export type MatrixRuntimeCommand =
 
 export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; draftId?: string; preview?: true; selections: FederatedInvitationSelection[] };
 
-export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
+export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; mediaData?: MatrixMediaData; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
   ownAgentScope?: MatrixOwnAgentScope | null;
   ownAgentReceipt?: MatrixOwnAgentReceipt;
   agentPackets?: Array<{ inboxId: string; packet: AgentDeviceIncoming }>; deviceAck?: AgentDeviceAck; shareDrafts?: MatrixShareDraft[]; shareDraft?: MatrixShareDraft };
@@ -343,6 +343,24 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       const replyTo = raw.replyTo === undefined ? undefined : field(raw.replyTo, "原消息标识", 255, false);
       if (replyTo !== undefined && !isMatrixMessageId(replyTo)) throw new Error("无效的 Matrix 消息标识");
       return { action, roomId: readRoomId(raw.roomId), text: field(raw.text, "消息", 32768, false), transactionId, ...(replyTo ? { replyTo } : {}) };
+    }
+    case "media-send": {
+      checkKeys("roomId", "media", "transactionId");
+      const transactionId = verificationId(raw.transactionId);
+      if (!raw.media || typeof raw.media !== "object" || Array.isArray(raw.media)) throw new Error("请选择附件");
+      const { kind, name, mime, bytes, duration, ...extra } = raw.media as Record<string, unknown>;
+      if (Object.keys(extra).length || (kind !== "image" && kind !== "audio" && kind !== "file") ||
+          !(bytes instanceof ArrayBuffer) || bytes.byteLength > matrixMediaLimit || (kind !== "file" && !bytes.byteLength) ||
+          typeof mime !== "string" || mime.length > 128 ||
+          (duration !== undefined && (kind !== "audio" || typeof duration !== "number" ||
+            !Number.isSafeInteger(duration) || duration < 0 || duration > matrixVoiceMaxMs))) throw new Error("附件格式无效或超过 20 MB");
+      return { action, roomId: readRoomId(raw.roomId), transactionId, media: { kind, name: field(name, "文件名", 768), mime, bytes, duration } };
+    }
+    case "media-preview":
+    case "media-save": {
+      checkKeys("roomId", "eventId");
+      if (!isMatrixMessageId(raw.eventId)) throw new Error("无效的 Matrix 消息标识");
+      return { action, roomId: readRoomId(raw.roomId), eventId: raw.eventId };
     }
     case "react": {
       checkKeys("roomId", "eventId", "emoji");

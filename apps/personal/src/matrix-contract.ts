@@ -21,6 +21,20 @@ export type MatrixAgentCommand =
   | { action: "agent-workspace-edit-preview"; roomId: string; groupRoomId?: string; draftId: string }
   | { action: "agent-workspace-edit-review"; roomId: string; groupRoomId?: string; draftId: string; version: number; decision: "apply" | "dismiss" };
 
+export const matrixMediaLimit = 20 * 1024 * 1024;
+export const matrixVoiceMaxMs = 5 * 60 * 1000;
+
+export interface MatrixMedia {
+  kind: "image" | "audio" | "file";
+  name: string;
+  mime: string;
+  size?: number;
+  duration?: number;
+}
+
+export type MatrixMediaInput = Omit<MatrixMedia, "size"> & { bytes: ArrayBuffer };
+export type MatrixMediaData = { info: MatrixMedia; bytes: ArrayBuffer };
+
 export type MatrixCommand = (MatrixAgentCommand
   | { action: "connect-managed" }
   | { action: "status" | "logout" }
@@ -45,6 +59,8 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
   | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string }
+  | { action: "media-send"; roomId: string; media: MatrixMediaInput; transactionId: string }
+  | { action: "media-preview" | "media-save"; roomId: string; eventId: string }
   | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
   | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string; expectedDeviceId?: string };
 
@@ -102,6 +118,7 @@ export interface MatrixMessage {
   replyTo?: string;
   agent?: MatrixOwnAgentPresentation;
   text: string | null;
+  media?: MatrixMedia;
   sentAt: number;
   reactions?: { sender: string; senderName: string; emoji: MatrixReactionEmoji }[];
 }
@@ -121,6 +138,7 @@ export interface MatrixSnapshot {
   agentConversations?: FederatedAgentConversation[];
   agentApprovals?: FederatedApproval[];
   notice?: string;
+  mediaData?: MatrixMediaData;
 }
 
 export interface MatrixBridge {

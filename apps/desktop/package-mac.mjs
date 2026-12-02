@@ -63,7 +63,7 @@ try {
     asar: false, prune: false, overwrite: false,
     darwinDarkModeSupport: true,
     protocols: [{ name: "AgentRoom invitation", schemes: ["agentroom"] }],
-    extendInfo: { AgentRoomUpdateArchitecture: process.arch },
+    extendInfo: { AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
     osxSign: macSigningOptions(signing, Boolean(notaryProfile)),
     ...(notaryProfile ? { osxNotarize: { keychainProfile: notaryProfile } } : {}),
   });

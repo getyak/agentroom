@@ -13,7 +13,7 @@ const detected = { checkedAt: new Date().toISOString(), agents: [
   { id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true } },
   { id: 'pi', name: 'Pi', installed: true, auth: { status: 'unknown' }, execution: { supported: false, reason: '尚未支持执行' } },
 ] };
-const fake = `let p='';for await(const c of process.stdin)p+=c;let x=JSON.parse(p.split('<untrusted_thread_context>\\n')[1].split('\\n</untrusted_thread_context>')[0]);if(p.includes('planning ONE explicit MCP'))x={toolName:'echo',arguments:{text:JSON.stringify(x)}};console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(p.includes('Group participation:')?{action:'reply',text:JSON.stringify(x)}:x)}}));console.log(JSON.stringify({type:'turn.completed'}));`;
+const fake = `import {readFileSync} from 'node:fs';let p='';for await(const c of process.stdin)p+=c;let x=JSON.parse(p.split('<untrusted_thread_context>\\n')[1].split('\\n</untrusted_thread_context>')[0]);if(p.includes('Current message files.'))x.actualFiles=JSON.parse(p.split('Current message files.').at(-1).split('\\n').at(-1)).map(({path})=>readFileSync(path).toString('base64'));if(p.includes('planning ONE explicit MCP'))x={toolName:'echo',arguments:{text:JSON.stringify(x)}};console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:JSON.stringify(p.includes('Group participation:')?{action:'reply',text:JSON.stringify(x)}:x)}}));console.log(JSON.stringify({type:'turn.completed'}));`;
 async function fixture(t, inventory = detected) {
   const dir = await mkdtemp(join(tmpdir(), 'agentstudio-messenger-'));
   const changes = new EventEmitter(); let app;
@@ -273,11 +273,15 @@ test('addressed remote group chat sends immediately with scoped identity and a n
   const connection = (await f.api('/connections', { name: 'Synthetic', type: 'a2a', url: `http://127.0.0.1:${server.address().port}/rpc` })).body;
   const a = (await f.api('/contacts', { kind: 'agent', name: 'Remote A', handle: 'remote-a', binding: { type: 'connection', connectionId: connection.id }, clientId: key() })).body;
   const chat = await legacyGroup(f, { kind: 'group', title: 'Approvals', memberIds: [a.id, 'agent_codex'], clientId: key() });
-  await f.api(`/threads/${chat.id}/messages`, { text: '@remote-a Please help', clientId: key() });
+  const file = { name: 'report.pdf', mimeType: 'application/pdf', bytes: Buffer.from('synthetic PDF attachment').toString('base64') };
+  const upload = await f.api(`/threads/${chat.id}/attachments`, { name: file.name, mime: file.mimeType, data: file.bytes });
+  assert.equal(upload.status, 201);
+  await f.api(`/threads/${chat.id}/messages`, { text: '@remote-a Please help', attachments: [{ mediaId: upload.body.media.id }], clientId: key() });
   const done = await f.wait(chat.id, x => ['completed', 'needs_input'].includes(x.runs[0]?.status));
   assert.equal(done.runs[0].status, 'completed', 'addressing a contact already authorizes ordinary chat');
   assert.equal(done.decisions.length, 0);
   const payload = JSON.parse(submissions[0].params.message.parts[0].text);
+  assert.deepEqual(submissions[0].params.message.parts[1], { kind: 'file', file });
   assert.equal(payload.context.agentIdentity.name, a.name);
   assert.equal(payload.context.conversation.kind, 'group');
   assert.equal(done.messages.at(-1).text, 'Synthetic chat reply');
@@ -624,4 +628,34 @@ test('A2A working messages are visible as progress and repeated polls do not dup
   assert.ok(reads >= 2);
   assert.equal(done.events.filter(event => event.text === '已核对笔记统计。').length, 1);
   assert.equal(done.messages.at(-1).text, '已交付带引用的结果。');
+});
+
+test('native chat attachments store original bytes separately and reach only the accepted run', async t => {
+  const f = await fixture(t);
+  const direct = (await f.api('/chats', { kind: 'direct', memberIds: ['agent_codex'], clientId: key() })).body;
+  const person = (await f.api('/contacts', { kind: 'human', name: 'Attachment Peer', handle: 'attachment-peer', clientId: key() })).body;
+  const other = (await f.api('/chats', { kind: 'direct', memberIds: [person.id], clientId: key() })).body;
+  const path = `/threads/${direct.id}`;
+  const data = Buffer.from('synthetic audio bytes').toString('base64');
+  const uploaded = await f.api(`${path}/attachments`, { name: '语音.webm', mime: 'audio/webm', data });
+  assert.equal(uploaded.status, 201);
+  const { media } = uploaded.body;
+  assert.equal(media.kind, 'audio');
+  assert.equal(JSON.stringify(uploaded.body).includes(data), false);
+  assert.equal((await f.api(`/threads/${other.id}/attachments/${media.id}`)).status, 404);
+  const request = { clientId: key(), attachments: [{ mediaId: media.id }] };
+  assert.equal((await f.api(`/threads/${other.id}/messages`, request)).status, 404);
+  const sent = await f.api(`${path}/messages`, request);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.body.messages[0].attachments[0].media.id, media.id);
+  assert.equal(JSON.stringify(sent.body).includes(data), false);
+  assert.equal((await f.api(`${path}/messages`, request)).status, 200);
+  assert.equal((await f.api(`${path}/messages`, { ...request, clientId: key() })).status, 409);
+  const finished = await f.wait(direct.id, value => value?.runs[0]?.status === 'completed');
+  const reply = JSON.parse(finished.messages.at(-1).text);
+  assert.equal(reply.messages[0].attachments[0].name, '语音.webm');
+  assert.equal(reply.messages[0].attachments[0].media.kind, 'audio');
+  assert.deepEqual(reply.actualFiles, [data]);
+  await f.restart();
+  assert.equal((await f.api(`${path}/attachments/${media.id}`)).body.data, data);
 });

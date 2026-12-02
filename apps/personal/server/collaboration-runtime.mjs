@@ -2,7 +2,7 @@ import { APIError, id, now } from './store.mjs';
 import { ToolSessions } from './tool-sessions.mjs';
 import { artifactTools } from './artifact-tools.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
-import { CHAT_TOOLS } from './chat-tools.mjs';
+import { CHAT_TOOLS, readMessageAttachmentTool } from './chat-tools.mjs';
 import { MCP_AGENT_TOOLS } from './mcp-access.mjs';
 
 const fail = (code, message) => { throw new APIError(409, code, message); };
@@ -198,16 +198,18 @@ export class CollaborationRuntime {
     const context = this.service.context(threadId, runId), mcp = context.mode === 'conversation' && !context.sharedGroup ? this.options.mcpAccess : null;
     const chat = context.mode === 'conversation' && !context.sharedGroup ? this.options.chatTools : null;
     const workspace = chat?.messenger.workspaces;
+    const attachments = chat?.attachmentTools({ threadId, runId }) || [];
     if (chat) { chat.context({ threadId, runId }); this.store.updateThread(threadId, thread => { thread.runs.find(r => r.id === runId).chatToolsEnabled = true; }); }
-    const session = this.broker.open({ threadId, runId }, [...this.service.tools(context), ...(chat ? CHAT_TOOLS : []), ...(mcp ? MCP_AGENT_TOOLS : []), ...(workspace?.runTools(threadId, runId) || [])], (trusted, name, args, callId) => {
+    const session = this.broker.open({ threadId, runId }, [...this.service.tools(context), ...attachments, ...(chat ? CHAT_TOOLS : []), ...(mcp ? MCP_AGENT_TOOLS : []), ...(workspace?.runTools(threadId, runId) || [])], (trusted, name, args, callId) => {
+      if (chat && name === readMessageAttachmentTool.name) return chat.readMessageAttachment(trusted, args);
       if (workspace && name === 'workspace_read') return workspace.readRunFile(threadId, runId, args);
       if (chat && CHAT_TOOLS.some(tool => tool.name === name)) return chat.call(trusted, name, args, callId);
       if (mcp && name === 'mcp_search') return mcp.search(trusted, args);
       if (mcp && name === 'mcp_request') return mcp.request(trusted, args, callId);
       return this.service.call({ ...trusted, signal: trusted.signal }, name, args, callId);
     }, {
-      retainResult: name => !CHAT_TOOLS.some(tool => tool.name === name && tool.annotations.readOnlyHint) && !['artifact_read', 'mcp_search', 'mcp_request', 'workspace_read'].includes(name) && !name.startsWith('group_') && !name.startsWith('project_'),
-      validate: (_trusted, name, args, callId) => chat && (name === 'workspace_read' || CHAT_TOOLS.some(tool => tool.name === name)) ? chat.context({ threadId, runId }) : mcp && ['mcp_search', 'mcp_request'].includes(name) ? mcp.context({ threadId, runId }) : this.service.validateSessionCall(threadId, runId, name, args, callId),
+      retainResult: name => !CHAT_TOOLS.some(tool => tool.name === name && tool.annotations.readOnlyHint) && !['artifact_read', 'mcp_search', 'mcp_request', 'workspace_read', readMessageAttachmentTool.name].includes(name) && !name.startsWith('group_') && !name.startsWith('project_'),
+      validate: (_trusted, name, args, callId) => chat && (name === 'workspace_read' || name === readMessageAttachmentTool.name || CHAT_TOOLS.some(tool => tool.name === name)) ? chat.context({ threadId, runId }) : mcp && ['mcp_search', 'mcp_request'].includes(name) ? mcp.context({ threadId, runId }) : this.service.validateSessionCall(threadId, runId, name, args, callId),
     });
     this.activeSessions.set(runId, session);
     const abort = () => session.close(); signal?.addEventListener('abort', abort, { once: true });

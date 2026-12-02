@@ -1,3 +1,4 @@
+import { localAttachmentContext } from './chat-attachments.mjs';
 import { randomUUID } from 'node:crypto';
 import { PI_CONVERSATION_VERSION, piBindingFingerprint, validatePiSession, inspectPiTurn } from './conversation-pi.mjs';
 import { CODEX_CONVERSATION_INPUT_LIMIT, CODEX_CONVERSATION_VERSION, codexConversationHome, codexDialogue, codexFileReceipt, validCodexHistory } from './conversation-codex.mjs';
@@ -109,11 +110,11 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
     const decoder = new StringDecoder('utf8'); let framed = '';
     const stdout = [], stderr = [], cap = probe ? deps.maxProbeBytes : deps.maxOutputBytes;
     // The app-server echoes the accepted input in item and turn notifications.
-    const transportCap = piCapture ? cap * 8 : cap + 4 * inputEchoBytes;
+    const transportCap = piCapture ? cap * 8 + 4 * inputEchoBytes : cap + 4 * inputEchoBytes;
     // Pi repeats messages/tool results in turn_end/agent_end. Stream those
     // records without retaining them; only the last authoritative assistant
     // text/error and settled marker are needed (pi docs/json.md). The answer
-    // and each JSON line retain cap; total transport has an 8x hard bound.
+    // retains cap. Large user echoes are bounded by the admitted image input.
     let piMessage, piSettled = false;
     const acceptsLines = onLine || responseId || piCapture || dialogue;
     const sendPacket = packet => child.stdin.write(JSON.stringify(packet) + '\n');
@@ -124,7 +125,15 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
         catch { stop('execution_failed'); }
         return;
       }
-      if (piCapture && Buffer.byteLength(line) > cap) { stop('output_limit'); return; }
+      if (piCapture && Buffer.byteLength(line) > cap) {
+        if (Buffer.byteLength(line) > cap + inputEchoBytes) { stop('output_limit'); return; }
+        try {
+          const event = JSON.parse(line);
+          if (event.type === 'agent_end' || (['message_start', 'message_end'].includes(event.type) && event.message?.role === 'user')) return;
+        } catch { /* oversized malformed frames are rejected */ }
+        stop('output_limit');
+        return;
+      }
       try { onLine?.(line, data => child.stdin.write(data)); if (responseId && JSON.parse(line)?.id === responseId) child.stdin.end(); } catch {}
       if (piCapture) {
         let event; try { event = JSON.parse(line); } catch { return; }
@@ -139,7 +148,7 @@ function run(command, args, deps, { cwd, input = '', signal, probe = false, onLi
     const deliver = chunk => {
       framed += chunk; let at;
       while (!failure && (at = framed.indexOf('\n')) >= 0) { const line = framed.slice(0, at); framed = framed.slice(at + 1); lineReceived(line); }
-      if (piCapture && Buffer.byteLength(framed) > cap) stop('output_limit');
+      if (piCapture && Buffer.byteLength(framed) > cap + inputEchoBytes) stop('output_limit');
       if (dialogue && Buffer.byteLength(framed) > cap + inputEchoBytes) stop('output_limit');
     };
     const cleanup = () => {
@@ -506,7 +515,7 @@ async function restrictedCodexMcp(command, deps, disabled, signal, cwd) {
   return `mcp_servers={${servers.map(server => `${JSON.stringify(server.name)}={enabled=false}`).join(',')}}`;
 }
 
-export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, beforeDispatch, isolateUserContext = false, deps: injected = {} } = {}) {
+export async function executeLocalAgent({ id, prompt, mediaFiles = [], workspace, signal, onEvent, onProcess, executionSnapshot, toolSession, conversationSession, deviceAccess, assertDeviceAccess, beforeDispatch, isolateUserContext = false, deps: injected = {} } = {}) {
   const deps = options(injected);
   const runtime = executionSnapshot?.runtime || await deps.assistantManager?.launch(id);
   if (runtime?.protocol === 'acp') {
@@ -515,11 +524,11 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
       const { executeManagedACP } = await import('./acp-runtime.mjs');
       const { session, beforeDispatch, assertActive, requestPermission, redact, redactRecord } = conversationSession;
       return executeManagedACP({ launch: runtime, workspace, directory: session.directory, sessionKey: session.id,
-        previous: session.receipt, prompt, signal, onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact, redactRecord, env: deps.env,
+        previous: session.receipt, prompt, mediaFiles, signal, onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact, redactRecord, env: deps.env,
         maxBytes: deps.maxOutputBytes, timeoutMs: deps.executionTimeoutMs,
       });
     }
-    return executeACP({ launch: runtime, prompt, workspace, signal, onEvent, onProcess, env: deps.env, spawn: deps.spawn,
+    return executeACP({ launch: runtime, prompt, mediaFiles, workspace, signal, onEvent, onProcess, env: deps.env, spawn: deps.spawn,
       timeoutMs: deps.executionTimeoutMs, maxBytes: deps.maxOutputBytes, allowAgentTools: deviceAccess === 'tools', assertDeviceAccess });
   }
   const agent = definition(id);
@@ -552,10 +561,12 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
     try { selection = resolveExecution(profile, selection ? { modelMode: 'fixed', provider: selection.provider, model: selection.model, thinking: selection.thinking || 'follow' } : {}); } catch { throw new LocalAgentError('model_unavailable'); }
   }
   const nativeCodex = id === 'codex' && Boolean(conversationSession);
+  const images = mediaFiles.filter(file => file.media.kind === 'image');
   let args, claudeHelp, nativeDisabled;
   const brokerArgs = [];
   if (nativeCodex) args = ['app-server', '--stdio', '--strict-config'];
-  else if (id === 'codex') args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-C', workspace, '-'];
+  else if (id === 'codex') args = ['exec', '--json', '--ephemeral', '--skip-git-repo-check', '-s', 'read-only', '-C', workspace,
+    ...images.flatMap(file => ['--image', file.path]), '-'];
   else if (id === 'pi') args = ['--mode', 'json', '--print', '--no-session', '--no-tools', '--no-extensions', '--no-skills', '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', ...PI_PROMPT_ARGS, '--provider', selection.provider, '--model', selection.model, '--thinking', selection.thinking];
   else {
     const help = await probe(command, ['--help'], { ...deps, maxProbeBytes: 65_536 }, signal);
@@ -666,10 +677,10 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
       if (capability.serviceTier) args.push('-c',`service_tier=${JSON.stringify(capability.serviceTier)}`);
       const env = toolSession ? { ...isolated.deps.env, AGENTROOM_TOOL_ENDPOINT:toolSession.endpoint, AGENTROOM_TOOL_TOKEN:toolSession.token, ELECTRON_RUN_AS_NODE:'1' } : isolated.deps.env;
       let text = '';
-      const dialogue = codexDialogue({conversation:conversationSession,selection,workspace:cwd,home:isolated.deps.home,sessionsRoot,serviceTier:capability.serviceTier,prompt,
+      const dialogue = codexDialogue({conversation:conversationSession,selection,workspace:cwd,home:isolated.deps.home,sessionsRoot,serviceTier:capability.serviceTier,prompt,mediaFiles,
         onProgress:delta => { text += delta; if (Buffer.byteLength(text) <= deps.maxOutputBytes) emit('progress',{phase:'writing',text}); }});
       emit('started'); emit('progress',{phase:'thinking',text});
-      const outcome = await run(command,args,{...isolated.deps,env},{cwd,signal,dialogue,onSpawn:onProcess,inputEchoBytes:Buffer.byteLength(JSON.stringify(prompt))});
+      const outcome = await run(command,args,{...isolated.deps,env},{cwd,signal,dialogue,onSpawn:onProcess,inputEchoBytes:Buffer.byteLength(JSON.stringify(prompt + localAttachmentContext(mediaFiles)))});
       if (outcome.code !== 0) throw new LocalAgentError('execution_failed');
       const result = dialogue.result();
       if (Buffer.byteLength(result.markdown) > deps.maxOutputBytes) throw new LocalAgentError('output_limit');
@@ -678,11 +689,21 @@ export async function executeLocalAgent({ id, prompt, workspace, signal, onEvent
       return { markdown:result.markdown, identity, conversationReceipt, verification:{scope:'cli_document_output',externalEffectsVerified:false} };
     } finally { await isolated.close(); }
   }
+  if (id === 'pi') args.push(...images.map(file => '@' + file.path));
+  const claudeBlocks = id === 'claude' ? mediaFiles.flatMap(file => {
+    const type = file.media.kind === 'image' ? 'image' : file.media.mime === 'application/pdf' ? 'document' : null;
+    return type ? [{ type, source: { type: 'base64', media_type: file.media.mime, data: file.bytes.toString('base64') } }] : [];
+  }) : [];
+  const turnText = prompt + localAttachmentContext(mediaFiles);
+  if (claudeBlocks.length) args[args.indexOf('--input-format') + 1] = 'stream-json';
+  const input = claudeBlocks.length ? JSON.stringify({ type: 'user', message: { role: 'user',
+    content: [{ type: 'text', text: turnText }, ...claudeBlocks] }, parent_tool_use_id: null }) + '\n' : turnText;
   if (beforeDispatch) await beforeDispatch();
   assertDeviceAccess?.();
   emit('started');
   const stream = liveEvents(id, emit);
-  const result = await run(command, args, deps, { cwd: workspace, input: prompt, signal, onLine: stream, piCapture: id === 'pi', onSpawn: onProcess });
+  const inputEchoBytes = id === 'pi' && images.length ? images.reduce((total, image) => total + Math.ceil(image.bytes.length / 3) * 4, 4096) : 0;
+  const result = await run(command, args, deps, { cwd: workspace, input, signal, onLine: stream, piCapture: id === 'pi', onSpawn: onProcess, inputEchoBytes });
   const markdown = finalMarkdown(id, result, selection);
   let conversationReceipt;
   if(conversationSession){const checked=await inspectPiTurn(conversationSession.session,conversationSession.manifest,conversationSession.session.receipt,{maxOutputBytes:deps.maxOutputBytes});if(checked.state!=='completed' || checked.markdown!==markdown)throw new LocalAgentError('execution_failed');conversationReceipt=checked.receipt;}

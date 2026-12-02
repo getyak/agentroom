@@ -184,7 +184,9 @@ export async function callStandardA2A(connection, method, params, signal, vault,
     }
     const message = vault.redact(params.message);
     const result = await client.sendMessage({ message: { messageId: message.messageId, role: Role.ROLE_USER,
-      parts: message.parts.map(part => ({ content: { $case: 'text', value: part.text } })) } }, { signal });
+      parts: message.parts.map(part => part.kind === 'file'
+        ? { content: { $case: 'raw', value: Buffer.from(part.file.bytes, 'base64') }, filename: part.file.name, mediaType: part.file.mimeType }
+        : { content: { $case: 'text', value: part.text } }) } }, { signal });
     return vault.redact('messageId' in result ? messageView(result, viewPart) : taskView(result, viewPart));
   } catch (error) {
     if (error instanceof APIError) throw error;

@@ -103,6 +103,7 @@ describe("trusted bundled document", () => {
     const csp = personalCsp();
     expect(csp).toContain("connect-src 'none'"); expect(csp).toContain("default-src 'none'"); expect(csp).not.toContain("unsafe-eval");
     expect(csp).not.toContain("http:");
+    expect(csp).toContain("media-src blob:");
     expect(personalCsp("http://127.0.0.1:5173")).toContain("connect-src http://127.0.0.1:5173 ws://127.0.0.1:5173");
   });
 });

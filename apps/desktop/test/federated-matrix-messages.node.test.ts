@@ -3,6 +3,8 @@ import { test, vi } from "vitest";
 import { EventStatus, EventTimeline, EventType, MatrixError, MatrixEvent, MsgType, RelationType, Room, createClient } from "matrix-js-sdk";
 import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, setMatrixReaction } from "../src/renderer/matrix/messages";
 
+import { downloadMatrixMedia, matrixMediaEvent, sendMatrixMedia } from "../src/renderer/matrix/media";
+
 const own = "@alice:alpha.example";
 const roomId = "!example:alpha.example";
 const transactionId = "same-send";
@@ -308,4 +310,38 @@ test("a quoted message cannot recover an unrelated owned-Agent prompt by transac
   });
   vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([confirmed]);
   assert.equal(acknowledgedMatrixText(room, own, transactionId), undefined);
+});
+
+
+test("an uploaded attachment survives a lost message receipt without a second upload", async () => {
+  const { client, room } = fixture();
+  const payload = new TextEncoder().encode("synthetic recording").buffer;
+  const media = { kind: "audio" as const, name: "recording.webm", mime: "audio/webm", duration: 1200, bytes: payload };
+  const upload = vi.fn(async (_path: string, _init: RequestInit) =>
+    Response.json({ content_uri: "mxc://alpha.example/media_1" }));
+  const send = vi.spyOn(client, "sendMessage").mockRejectedValueOnce(new Error("lost receipt"))
+    .mockResolvedValue({ event_id: "$media" });
+  const sendAttachment = () => sendMatrixMedia(client, room, media, "media-transaction", upload, () => {});
+  await assert.rejects(sendAttachment(), /lost receipt/);
+  await sendAttachment();
+  assert.equal(upload.mock.calls.length, 1);
+  const [path, init] = upload.mock.calls[0]!;
+  assert.equal(path, "/_matrix/media/v3/upload");
+  assert.deepEqual(init.headers, { "Content-Type": "application/octet-stream" });
+  assert.notDeepEqual(init.body, payload);
+  assert.deepEqual(send.mock.calls[0], send.mock.calls[1]);
+  const event = encryptedEvent("$media", own, send.mock.calls[0]![1] as unknown as Record<string, unknown>);
+  const pending = encryptedEvent("~pending-media", own, event.getOriginalContent());
+  pending.setStatus(EventStatus.NOT_SENT);
+  assert.deepEqual(readEncryptedMatrixMessages([pending]), []);
+  const [row] = readEncryptedMatrixMessages([event]);
+  assert.deepEqual(row?.media, { kind: "audio", name: media.name, mime: media.mime, duration: media.duration, size: payload.byteLength });
+  assert.ok(!JSON.stringify(row).includes("mxc:"));
+  const download = vi.fn(async () => new Response(init.body));
+  const attachment = matrixMediaEvent(event);
+  assert.ok(attachment);
+  assert.deepEqual(await downloadMatrixMedia(attachment, download), { info: row?.media, bytes: payload });
+  assert.deepEqual(download.mock.calls, [["/_matrix/client/v1/media/download/alpha.example/media_1", {}]]);
+  await assert.rejects(sendMatrixMedia(client, room, { ...media, name: "changed.webm" }, "media-transaction", upload, () => {}), /发送标识/);
+  assert.equal(upload.mock.calls.length, 1);
 });

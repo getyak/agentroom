@@ -43,6 +43,9 @@ export class PersonalStore {
       chmodSync(this.databasePath, 0o600);
       this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS documents(kind TEXT NOT NULL, id TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(kind,id));
+      CREATE TABLE IF NOT EXISTS chat_attachments(id TEXT PRIMARY KEY,thread_id TEXT NOT NULL,message_id TEXT,name TEXT NOT NULL,
+        mime TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL,sha TEXT NOT NULL,bytes BLOB NOT NULL,created_at INTEGER NOT NULL);
+      CREATE INDEX IF NOT EXISTS chat_attachments_drafts ON chat_attachments(message_id,created_at);
       CREATE TABLE IF NOT EXISTS idempotency(route TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(route,key));`);
       if (!this.db.prepare('PRAGMA table_info(documents)').all().some(column => column.name === 'thread_id')) this.db.exec('ALTER TABLE documents ADD COLUMN thread_id TEXT;');
       // An interrupted migration may already have added the column. Version the
@@ -255,7 +258,7 @@ export class PersonalStore {
     }
     const message = input.reuseMessageId ? thread.messages.find((item) => item.id === input.reuseMessageId) : {
       id: id('msg'), role: 'user', text: input.text, createdAt: now(),
-      attachments: (input.attachments || []).map((item) => ({ id: id('att'), name: item.name, text: item.text, size: Buffer.byteLength(item.text) })),
+      attachments: (input.attachments || []).map((item) => ({ id: id('att'), name: item.name, text: item.text, size: item.media?.size ?? Buffer.byteLength(item.text), ...(item.media ? { media: item.media } : {}) })),
     };
     if (!input.reuseMessageId) thread.messages.push(message);
     const run = { id: id('run'), status: 'queued', mode: input.mode || 'codex', connectionId: input.connectionId || null,
