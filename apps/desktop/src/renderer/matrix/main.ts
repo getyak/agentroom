@@ -256,16 +256,22 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
       if (users.includes(session.userId)) invalidateAuthority("owner");
       else if (users.some(tracked)) invalidateAuthority("rooms");
     });
+    const cancelStaleCompatibility = (roomId: string) => {
+      if (client !== next) return;
+      const job = compatibilityJobs.get(roomId);
+      if (job && !job.isCurrent()) job.abort.abort();
+    };
     const changedRoom = (room: Room | undefined) => {
       if (client !== next || !room) return;
-      const job = compatibilityJobs.get(room.roomId);
-      if (job && !job.isCurrent()) job.abort.abort();
+      cancelStaleCompatibility(room.roomId);
       if (contactParticipants(room) || groupPolicyAllows(room) || room.currentState.getStateEvents(MATRIX_GROUP_AGENT).length) invalidateAuthority("rooms");
     };
     next.on(RoomStateEvent.Events, (event, roomState) => {
       if ([EventType.RoomMember, EventType.RoomCreate, EventType.RoomJoinRules, EventType.RoomHistoryVisibility, EventType.RoomEncryption, EventType.RoomPowerLevels, MATRIX_GROUP_AGENT]
         .some(type => type === event.getType())) changedRoom(next.getRoom(roomState.roomId) ?? undefined);
     });
+    // The SDK emits Events before updating RoomMember and Members after the update.
+    next.on(RoomStateEvent.Members, (_event, roomState) => cancelStaleCompatibility(roomState.roomId));
     next.on(RoomEvent.MyMembership, changedRoom);
     next.on(RoomEvent.TimelineReset, changedRoom);
     next.on(RoomEvent.Redaction, (_event, room) => changedRoom(room));

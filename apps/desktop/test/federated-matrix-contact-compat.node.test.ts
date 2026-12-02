@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "vitest";
-import { EventType, MatrixEvent, MsgType } from "matrix-js-sdk";
+import { EventType, MatrixEvent, MsgType, RoomState, RoomStateEvent } from "matrix-js-sdk";
 import {
   compatibilityNotice, contactCompatibilityField, isExactEncryptedContactEvent, matchesCompatibilityNotice,
   matchesCompatibilityRoomState, matrixContactRecipientField, publishCompatibilityAttempt, sameContactMembership, type ContactCompatibility,
@@ -115,4 +115,17 @@ test("a changed login or redacted legacy receipt cannot index an uploaded notice
     assert.equal(hints, 0);
     assert.equal(sends, revoked === "before-send" ? 0 : 1);
   }
+});
+
+test("the SDK member notification sees a joined third account before the next async turn", () => {
+  const state = new RoomState(proof.roomId);
+  const other = "@third:b.example";
+  const observations: string[] = [];
+  state.on(RoomStateEvent.Events, () => observations.push(state.getMember(other)?.membership ?? "missing"));
+  state.on(RoomStateEvent.Members, () => observations.push(state.getMember(other)?.membership ?? "missing"));
+  state.setStateEvents([new MatrixEvent({
+    room_id: proof.roomId, event_id: "$third", type: EventType.RoomMember, state_key: other, sender: other,
+    content: { membership: "join" },
+  })]);
+  assert.deepEqual(observations, ["missing", "join"]);
 });
