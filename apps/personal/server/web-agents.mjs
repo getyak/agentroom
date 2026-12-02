@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs';
 import { APIError } from './store.mjs';
 
-export const webAgentPath = '/api/web-agents';
 const agentId = /^[a-z0-9][a-z0-9_-]{0,63}$/;
 const jobId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const fields = {

@@ -12,10 +12,9 @@ import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedM
 import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
-import { pairedRunnerArchive } from './paired-runner-distribution.mjs';
-import { WebAgentService, webAgentPath, webAgentsFromEnv } from './web-agents.mjs';
 
 const API = '/api/friends';
+const webAgentPath = '/api/web-agents';
 const runnerAPI = '/api/agent-runner';
 const runnerDownload = '/downloads/agentroom-runner.tar.gz';
 const runnerChecksum = '/downloads/agentroom-runner.sha256';
@@ -639,6 +638,8 @@ function staticFile(response, directory, pathname) {
 }
 
 export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, webAgents = [] }) {
+  // Desktop uses the request helpers from this module without running the standalone service.
+  const { WebAgentService } = await import('./web-agents.mjs');
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -665,6 +666,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (url.origin !== origin || request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       if ([runnerDownload, runnerChecksum].includes(url.pathname) && !url.search && ['GET', 'HEAD'].includes(request.method)) {
+        const { pairedRunnerArchive } = await import('./paired-runner-distribution.mjs');
         const archive = await pairedRunnerArchive();
         if (response.destroyed) return;
         const checksum = url.pathname === runnerChecksum;
@@ -954,6 +956,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { webAgentsFromEnv } = await import('./web-agents.mjs');
   const appDir = dirname(dirname(fileURLToPath(import.meta.url)));
   const service = await openFriendsService({
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
