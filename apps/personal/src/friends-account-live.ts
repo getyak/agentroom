@@ -1,10 +1,25 @@
-import { api, RequestError } from "./api";
 import type { createFriendsAccountState } from "./friends-account-state";
 
 type Account = ReturnType<typeof createFriendsAccountState>;
+type WatchResult = number | "expired" | "unsupported" | "retry";
 const fallbackInterval = 5000;
 const isRevision = (revision: unknown): revision is number =>
   typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0;
+
+async function watchRevision(revision: number, signal: AbortSignal): Promise<WatchResult> {
+  const response = await fetch("/api/friends", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action: "watch", revision }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+  });
+  if ([204, 404, 405, 501].includes(response.status)) return "unsupported";
+  const result: { revision?: unknown; error?: { code?: unknown } } | null = await response.json();
+  if (response.status === 401 && result?.error?.code === "friend_login_required") return "expired";
+  if (response.status === 400 && result?.error?.code === "invalid_input") return "unsupported";
+  if (!response.ok) return "retry";
+  return isRevision(result?.revision) ? result.revision : "unsupported";
+}
 
 function waitForRetry(signal: AbortSignal) {
   return new Promise<void>(resolve => {
@@ -18,7 +33,7 @@ function waitForRetry(signal: AbortSignal) {
   });
 }
 
-async function follow(account: Account, signal: AbortSignal) {
+async function follow(account: Account, code: string, signal: AbortSignal) {
   let watchSupported = true;
   while (!signal.aborted) {
     const revision = account.getSnapshot().state?.revision;
@@ -27,22 +42,24 @@ async function follow(account: Account, signal: AbortSignal) {
       if (!signal.aborted) await account.refresh();
       continue;
     }
-    let observedRevision: number | undefined;
-    try {
-      const update = await api<{ revision: number }>("/friends", { action: "watch", revision }, undefined, signal);
-      if (isRevision(update?.revision)) observedRevision = update.revision;
-      else watchSupported = false;
-    } catch (error) {
-      if (error instanceof RequestError && ([404, 405, 501].includes(error.status) || error.code === "invalid_input")) {
-        watchSupported = false;
-      }
-    }
+    const result = await watchRevision(revision, signal).catch(() => "retry" as const);
     if (signal.aborted) return;
-    // A watch only wakes the reader. A fresh snapshot confirms the account
-    // and the revision, even after a heartbeat or an authorization error.
+    if (result === "expired") {
+      const current = account.getSnapshot().state;
+      if (current?.profile?.code !== code || current.auth?.signedIn !== true) return;
+      // Fence older reads before removing private data and checking the current cookie.
+      account.setState({
+        enabled: current.enabled, profile: null, relationships: [], invitation: null,
+        auth: { ...current.auth, signedIn: false }, sessionExpired: true,
+      });
+      await account.refresh({ fresh: true });
+      return;
+    }
+    if (result === "unsupported") watchSupported = false;
+    // A fresh snapshot confirms the current revision after delivery or heartbeat.
     const state = await account.refresh({ fresh: true });
     if (watchSupported && !signal.aborted &&
-        (observedRevision === undefined || !isRevision(state?.revision) || state.revision < observedRevision)) {
+        (!isRevision(result) || !isRevision(state?.revision) || state.revision < result)) {
       await waitForRetry(signal);
     }
   }
@@ -61,7 +78,7 @@ export function startBrowserFriendsWatch(account: Account) {
     }
     const controller = new AbortController();
     active = { code, controller };
-    void follow(account, controller.signal);
+    void follow(account, code, controller.signal);
   };
   const onVisibility = () => {
     reconcile();

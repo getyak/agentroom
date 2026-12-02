@@ -17,12 +17,15 @@ const peerEmail = 'web-peer@example.test';
 const isFriends = request => new URL(request.url()).pathname === '/api/friends';
 const isWatch = request => isFriends(request) &&
   request.method() === 'POST' && request.postDataJSON()?.action === 'watch';
+const isSnapshot = request => isFriends(request) && request.method() === 'GET';
 let service, browser;
+let clock = Date.now();
 
 try {
   service = await openFriendsService({
     dataDir,
     staticDir: resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist'),
+    clock: () => clock,
     sendCode: async (email, code) => { codes.set(email, code); },
     webAgents: [{ id: 'test-remote', name: 'Fixture Agent', url: 'http://127.0.0.1:1', emails: [ownerEmail] }],
   });
@@ -124,27 +127,73 @@ try {
   await owner.addCookies(await peer.cookies());
   await Promise.all([watch(), page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
   await expect(page.getByTestId('friends-account-signed-in')).toContainText('Peer');
+  await page.getByTestId('web-nav-chats').click();
+  await page.getByTestId('web-friend-conversation').click();
+  const privateMessage = page.getByTestId('friends-message').filter({ hasText: text });
+  await expect(privateMessage).toBeVisible();
+
+  const replacement = await browser.newContext();
+  clock += 61_000;
+  assert.equal(await signIn(replacement, peerEmail, 'Peer'), peerCode);
+  let releaseRecovery;
+  const recoveryHeld = new Promise(resolve => { releaseRecovery = resolve; });
+  await page.route('**/api/friends', async route => {
+    if (!isSnapshot(route.request())) return route.continue();
+    await recoveryHeld;
+    return route.abort();
+  });
+  try {
+    const response = page.waitForResponse(reply => isWatch(reply.request()) && reply.status() === 401, { timeout: 3500 });
+    const recoveryStarted = page.waitForRequest(isSnapshot, { timeout: 3500 });
+    await act(peer, 'auth-logout', { actorCode: peerCode });
+    await act(replacement, 'send', { code: ownerCode, text: 'Wake the revoked watch', clientId: randomUUID() });
+    const [rejected] = await Promise.all([response, recoveryStarted]);
+    assert.equal((await rejected.json()).error.code, 'friend_login_required');
+    await expect(page.getByTestId('web-sign-in')).toBeVisible({ timeout: 2500 });
+    await expect(privateMessage).toHaveCount(0);
+    await Promise.all([
+      page.waitForEvent('requestfailed', { predicate: isSnapshot, timeout: 3500 }),
+      releaseRecovery(),
+    ]);
+    await expect(privateMessage).toHaveCount(0);
+  } finally {
+    releaseRecovery();
+    await page.unrouteAll({ behavior: 'wait' });
+  }
+  await owner.addCookies(await replacement.cookies());
+  await Promise.all([watch(), page.evaluate(() => window.dispatchEvent(new Event('focus')))]);
+  await expect(privateMessage).toBeVisible();
   await page.close();
 
-  const legacy = await owner.newPage();
-  let legacyWatches = 0;
-  legacy.on('request', request => { if (isWatch(request)) legacyWatches++; });
-  await legacy.route('**/api/friends', async route => {
-    if (route.request().method() !== 'GET') return route.continue();
-    const response = await route.fetch();
-    const state = await response.json();
-    delete state.revision;
-    return route.fulfill({ response, json: state });
-  });
-  await legacy.goto(service.origin + '/app');
-  await expect(legacy.getByTestId('web-workspace')).toBeVisible();
-  const { room } = await act(peer, 'group-create', { title: 'Legacy fallback only', people: [ownerCode], clientId: randomUUID() });
-  const fallback = legacy.getByTestId('web-group-conversation').filter({ hasText: 'Legacy fallback only' });
-  await expect(fallback).toHaveCount(0);
-  await expect(fallback).toHaveAttribute('data-group-id', room.id, { timeout: 8000 });
-  assert.equal(legacyWatches, 0);
+  for (const proxyRejectsWatch of [false, true]) {
+    const legacy = await owner.newPage();
+    let legacyWatches = 0;
+    await legacy.route('**/api/friends', async route => {
+      if (isWatch(route.request())) {
+        legacyWatches++;
+        if (proxyRejectsWatch) return route.fulfill({ status: 405, contentType: 'text/html', body: '<p>Method not allowed</p>' });
+      }
+      if (proxyRejectsWatch || !isSnapshot(route.request())) return route.continue();
+      const response = await route.fetch();
+      const state = await response.json();
+      delete state.revision;
+      return route.fulfill({ response, json: state });
+    });
+    const reread = proxyRejectsWatch && legacy.waitForResponse(reply =>
+      isSnapshot(reply.request()) && legacyWatches === 1, { timeout: 3500 });
+    await legacy.goto(service.origin + '/app');
+    await expect(legacy.getByTestId('web-workspace')).toBeVisible();
+    if (reread) await reread;
+    const title = proxyRejectsWatch ? 'HTML proxy fallback' : 'Legacy revision fallback';
+    const { room } = await act(replacement, 'group-create', { title, people: [ownerCode], clientId: randomUUID() });
+    const fallback = legacy.getByTestId('web-group-conversation').filter({ hasText: title });
+    await expect(fallback).toHaveCount(0);
+    await expect(fallback).toHaveAttribute('data-group-id', room.id, { timeout: 8000 });
+    assert.equal(legacyWatches, proxyRejectsWatch ? 1 : 0, 'Unsupported watch must fall back to snapshot reads');
+    await legacy.close();
+  }
   assert.deepEqual(errors, []);
-  console.log('PASS Web Friends watch updates inbox and Agent routes, shares one subscription, follows visibility and login, and supports older services');
+  console.log('PASS Web Friends watch shares one foreground subscription, clears a revoked workspace before readback, rebinds, and supports older services');
 } finally {
   await browser?.close();
   await service?.close();
