@@ -25,6 +25,7 @@ const model = 'qwen2.5-0.5b-instruct';
 const contextWindow = 32_768;
 const generationLimit = 512;
 const prompt = 'What is the English word for the number after three? Reply with just one word.';
+const remotePrompt = 'The experiment record lists the label RIVER-26. What label does the experiment record list?';
 const piConfig = join(work, 'pi');
 const runnerPath = join(work, 'agentroom-runner', 'runner.mjs');
 const stateDir = join(work, 'runner-state');
@@ -126,6 +127,8 @@ async function verifyRunner(page, origin) {
   const pairCode = await panel.getByTestId('runner-pair-code').inputValue();
   await runCLI(['pair', '--harness', 'pi', '--origin', origin, '--name', 'Real model runner'], pairCode + '\n');
   const runnerProcess = start(process.execPath, [runnerPath, 'run', '--state-dir', stateDir], { env: runnerEnv, cwd: dirname(runnerPath) });
+  let runnerExit;
+  void runnerProcess.then(code => { runnerExit = code; });
   const runner = panel.getByTestId(/^runner-open-/);
   await Promise.race([
     expect(runner).toContainText('Pi · 在线 · 就绪', { timeout: 30_000 }),
@@ -141,18 +144,26 @@ async function verifyRunner(page, origin) {
   await page.reload();
   await expect(chat.getByTestId('runner-messages')).toContainText(prompt);
   await expect(reply).toContainText(/\b(four|4)\b/i);
-  console.log('PASS downloaded runner, pairing, real Pi model reply, and reload persistence');
+  assert.equal(runnerExit, undefined, 'The paired runner had already exited before revocation');
+  await chat.getByTestId('runner-ask-revoke').click();
+  await chat.getByTestId('runner-revoke').click();
+  await expect(chat).toContainText('已撤销');
+  await expect(chat.getByTestId('runner-send')).toHaveCount(0);
+  await expect.poll(() => runnerExit, { timeout: 15_000, message: 'Wait for the revoked runner process to exit' }).toBe(1);
+  const revoked = JSON.parse(await runCLI(['doctor', '--harness', 'pi', '--json']));
+  assert.equal(revoked.pairing.status, 'revoked');
+  console.log('PASS downloaded runner, pairing, real Pi model reply, reload persistence, and revocation with process exit');
 }
 
 async function verifyA2A(page) {
   await page.getByTestId('web-nav-agents').click();
   await page.getByTestId('web-agent-open').click();
   const remoteChat = page.getByTestId('web-agent-chat');
-  await remoteChat.getByTestId('web-agent-input').fill(prompt);
+  await remoteChat.getByTestId('web-agent-input').fill(remotePrompt);
   await remoteChat.getByTestId('web-agent-send').click();
   const remoteTurn = remoteChat.getByTestId('web-agent-turn');
   await expect(remoteTurn.getByTestId('web-agent-message')).toHaveCount(2, { timeout: 90_000 });
-  await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\b(four|4)\b/i);
+  await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\bRIVER-26\b/i);
   await expect(remoteTurn.getByTestId('web-agent-status')).toHaveCount(0);
   console.log('PASS real A2A Agent Node reply');
 }

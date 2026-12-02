@@ -268,7 +268,7 @@ function RunnerPanel({ initiallyExpanded = false, accountScope, conversationId, 
           <span><strong>{chat.runner.name}</strong><small>{pairedRunnerSummary(chat.runner)}</small>
             {chat.runner.lastSeenAt && <small>上次连接 <time dateTime={chat.runner.lastSeenAt}>{new Date(chat.runner.lastSeenAt).toLocaleString()}</time></small>}
           </span>
-          {!chat.runner.revoked && !confirm && <button type="button" className="friends-text" disabled={busy} onClick={() => setConfirm(true)}>撤销配对</button>}
+          {!chat.runner.revoked && !confirm && <button type="button" className="friends-text" disabled={busy} data-testid="runner-ask-revoke" onClick={() => setConfirm(true)}>撤销配对</button>}
           {confirm && <div className="friends-actions">
             <button type="button" className="friends-button" disabled={busy} data-testid="runner-revoke"
               onClick={() => void apply(async () => {
