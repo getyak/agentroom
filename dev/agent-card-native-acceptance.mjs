@@ -218,7 +218,8 @@ try {
     application.waitForEvent('window'),
     receipt.getByTestId('sent-agent-open').click(),
   ]);
-  await expect(reopenedRequest.getByTestId('agent-share-message-withdrawn')).toContainText(question);
+  const reopenedMessage = reopenedRequest.getByTestId('agent-share-message-visitor').filter({ hasText: question });
+  await expect(reopenedMessage.getByTestId('agent-share-message-withdrawn')).toBeVisible();
   await reopenedRequest.close();
   console.log('PASS Electron outgoing list withdraws the request and opens the exact original conversation');
 

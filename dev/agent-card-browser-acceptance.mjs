@@ -551,7 +551,7 @@ try {
   } finally {
     finishLogout();
   }
-  await expect(verifiedRecipient.getByTestId('friends-account-email-option')).toBeVisible();
+  await expect(verifiedRecipient.getByTestId('friends-account-email')).toBeVisible();
   assert.ok(withdrawHeight >= 44, 'the receipt withdraw action has a full touch target');
   await signOutPage.close();
   console.log('PASS signing out in a second browser tab removes the outgoing receipts before logout returns');
