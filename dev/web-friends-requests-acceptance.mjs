@@ -94,11 +94,11 @@ try {
   }, ownerDevice);
   assert.equal(nativeOwner.auth.signedIn, true);
   assert.ok(typeof nativeOwner.sessionToken === 'string' && nativeOwner.sessionToken.length > 0);
-  const publish = async (name, recipient) => (await call(ownerContext, 'card-create', {
+  const publish = async (name, recipient, shareDuration) => (await call(ownerContext, 'card-create', {
     clientId: randomUUID(), localAgentId: randomUUID(), name, description: 'An isolated addressed Agent invitation.',
-    audience: 'email', recipient,
+    audience: 'email', recipient, ...(shareDuration && { shareDuration }),
   }, nativeOwner.sessionToken)).card;
-  const acceptedAgent = await publish('Accept This Agent', viewer.email);
+  const acceptedAgent = await publish('Accept This Agent', viewer.email, '1d');
   const declinedAgent = await publish('Decline This Agent', viewer.email);
   const otherAgent = await publish('Only For The Other Account', other.email);
   const received = (account, fields = {}) => call(account.context, 'card-received', { actorCode: account.code, ...fields });
@@ -265,9 +265,13 @@ try {
   const history = page.getByTestId('web-contacts').getByTestId('received-agent-invitations');
   const restoredAccepted = agentRow(history, acceptedAgent);
   const restoredDeclined = agentRow(history, declinedAgent);
+  const granted = personalHistory.find(item => item.id === acceptedAgent.id);
+  assert.ok(granted?.expiresAt && granted.shareExpiresAt < granted.expiresAt && granted.url && granted.conversationId);
   await expect(restoredAccepted).toHaveAttribute('data-status', 'accepted');
-  await expect(restoredAccepted).toContainText('可对话');
-  await expect(restoredAccepted.getByTestId('received-agent-open')).toBeVisible();
+  await expect(restoredAccepted.getByTestId('received-agent-access-state')).toHaveText('访客聊天已开放');
+  await expect(restoredAccepted.getByTestId('received-agent-access-expiry')).toHaveAttribute('datetime', new Date(granted.shareExpiresAt).toISOString());
+  await expect(restoredAccepted.getByTestId('received-agent-open')).toHaveAccessibleName('打开对话');
+  await expect(history.getByTestId('received-agent-owner-code')).toContainText(nativeOwner.profile.code);
   await expect(restoredDeclined).toHaveAttribute('data-status', 'declined');
   await expect(restoredDeclined).toContainText('已拒绝');
   await expect(restoredDeclined.getByTestId('received-agent-open')).toHaveCount(0);
@@ -391,6 +395,22 @@ try {
   await summaryPage.goto(`${service.origin}/app?workspace=${sources.ready}.${agentId}&thread=${threadId}`);
   await expect(summaryPage.getByTestId('web-owned-workspace-chat')).toContainText('这个工作区或 Agent 当前不可用');
   console.log('PASS Web approval summaries use the owned relay, hide sensitive fields, and open the exact authorized thread');
+
+  clock = granted.shareExpiresAt + 1;
+  const afterExpiry = await account('requests-viewer', 'Inbox Viewer');
+  assert.equal(afterExpiry.code, viewer.code);
+  const expiredPage = await afterExpiry.context.newPage();
+  await expiredPage.goto(service.origin + '/app?view=contacts');
+  const expired = agentRow(expiredPage.getByTestId('received-agent-invitations'), acceptedAgent);
+  await expect(expired).toHaveAttribute('data-status', 'expired');
+  await expect(expired.getByTestId('received-agent-access-state')).toHaveText('分享已到期');
+  await expect(expired.getByTestId('received-agent-open')).toHaveCount(0);
+  await expect(expired.getByTestId('received-agent-access-expiry')).toHaveCount(0);
+  const access = expired.getByTestId('received-agent-access');
+  await expect(access).toHaveAccessibleName('查看访问权限');
+  await expect(access).toHaveAttribute('href', granted.url);
+  assert.equal((await received(afterExpiry)).invitations.find(item => item.id === acceptedAgent.id)?.conversationId, granted.conversationId);
+  console.log('PASS a received Agent card identifies its exact owner and expiry, then routes expired access to its original conversation');
 } finally {
   await browser?.close();
   await service?.close();

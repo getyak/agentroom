@@ -10,6 +10,7 @@ export type ReceivedAgentInvitation = {
   createdAt: number;
   conversationId?: string;
   conversationUpdatedAt?: number;
+  shareExpiresAt?: number | null;
   expiresAt?: number | null;
   requiresApproval?: boolean;
   url?: string;

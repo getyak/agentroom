@@ -276,29 +276,51 @@ private struct RoomReceivedAgentRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
+        TimelineView(.explicit(accessDates)) { context in
+            invitationCard(status: invitation.accessStatus(at: context.date), shareExpired: invitation.isShareExpired(at: context.date))
+        }
+    }
+
+    private var accessDates: [Date] {
+        let now = Date()
+        let deadlines = invitation.status == .accepted ? [invitation.guestChatDeadline, invitation.shareExpiresAt] : [invitation.shareExpiresAt]
+        return [now] + Set(deadlines.compactMap { $0 }.filter { $0 > now }).sorted()
+    }
+
+    private func invitationCard(status: RoomReceivedAgentInvitation.Status, shareExpired: Bool) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             RoomIdentityRow(name: invitation.agent.name, detail: invitation.agent.description, kind: .agent)
-            Text(status)
+            Text(shareExpired ? "Sharing link expired" : statusTitle(status))
                 .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(status == .accepted ? RoomTheme.accent : Color.secondary)
                 .accessibilityIdentifier("room-received-agent-status-\(invitation.id)")
             if invitation.requiresApproval == true &&
-                (invitation.status == .pending || (invitation.status == .accepted && invitation.expiresAt == nil)) {
+                (status == .pending || (status == .accepted && invitation.waitsForFirstApproval)) {
                 Text("First message requires owner approval")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("room-received-agent-approval-policy")
             }
-            actions
+            if status == .accepted, let expiry = invitation.guestChatDeadline {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Chat available until")
+                    Text(expiry, format: .dateTime.year().month().day().hour().minute())
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("room-received-agent-expiry-\(invitation.id)")
+            }
+            actions(for: status)
                 .disabled(store.receivedAgentInvitationActions.contains(invitation.id))
         }
         .padding(.vertical, 4)
     }
 
-    private var status: LocalizedStringKey {
-        switch invitation.status {
+    private func statusTitle(_ status: RoomReceivedAgentInvitation.Status) -> LocalizedStringKey {
+        switch status {
         case .pending: "Pending"
-        case .accepted: "Invitation accepted"
+        case .accepted: invitation.waitsForFirstApproval ? "Invitation accepted" : "Guest chat available"
         case .declined: "Declined"
         case .awaitingApproval: "Awaiting owner approval"
         case .denied: "Access denied"
@@ -307,8 +329,8 @@ private struct RoomReceivedAgentRow: View {
     }
 
     @ViewBuilder
-    private var actions: some View {
-        if invitation.status == .pending {
+    private func actions(for status: RoomReceivedAgentInvitation.Status) -> some View {
+        if status == .pending {
             let layout = dynamicTypeSize.isAccessibilitySize
                 ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
                 : AnyLayout(HStackLayout(spacing: 8))
@@ -328,16 +350,19 @@ private struct RoomReceivedAgentRow: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("room-received-agent-decline-\(invitation.id)")
             }
-        } else if invitation.canOpenChat {
+        } else if invitation.canOpenChat, status != .declined {
+            let mayChat = status == .accepted
+            let title: LocalizedStringKey = mayChat ? "Open Agent conversation" : "View access"
             Button {
                 Task {
                     if let chat = await store.openReceivedAgent(invitation.id, from: route) { openChat(chat) }
                 }
             } label: {
-                Label("Open chat", systemImage: "bubble.left").frame(minHeight: 44)
+                Label(title, systemImage: mayChat ? "bubble.left" : "lock.shield")
+                    .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
-            .accessibilityIdentifier("room-received-agent-open-\(invitation.id)")
+            .accessibilityIdentifier(mayChat ? "room-received-agent-open-\(invitation.id)" : "room-received-agent-access-\(invitation.id)")
         }
     }
 }

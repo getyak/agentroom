@@ -25,6 +25,11 @@
 "Access denied" = "访问已拒绝";
 "Access expired" = "访问已过期";
 "Open chat" = "打开聊天";
+"Guest chat available" = "访客聊天已开放";
+"Chat available until" = "可对话至";
+"Open Agent conversation" = "打开对话";
+"View access" = "查看访问权限";
+"Sharing link expired" = "分享已到期";
 "This Agent invitation changed. Refresh and try again." = "Agent 邀请已变化，请刷新后重试。";
 "Couldn’t update this Agent invitation. Refresh and try again." = "无法更新这份 Agent 邀请，请刷新后重试。";
 "Couldn’t open this shared conversation. Refresh and try again." = "无法打开共享聊天，请刷新后重试。";
