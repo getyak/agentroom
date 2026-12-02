@@ -5,7 +5,7 @@ import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { SharedAgentProfile, sharedAgentPortrait } from "./SharedAgentProfile";
-import { friendsBrowserAuthChannel, RequestError } from "./api";
+import { RequestError } from "./api";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { readReceivedAgentConversation, readReceivedAgentResumeHash, type ReceivedAgentResume } from "./received-agent-resume";
 import "./agent-share-card.css";
@@ -98,13 +98,6 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
       clear();
       if (inScope()) { setLoading(true); void read(); }
     };
-    const authChannel = typeof BroadcastChannel !== "undefined" ? new BroadcastChannel(friendsBrowserAuthChannel) : undefined;
-    if (authChannel) authChannel.onmessage = event => {
-      if (event.data !== "changing") return;
-      terminal = true;
-      clear();
-      setLoading(false);
-    };
     document.addEventListener("visibilitychange", wake);
     document.addEventListener("freeze", clear);
     window.addEventListener("pagehide", clear);
@@ -117,7 +110,6 @@ function ReadOnlyConversation({ actorCode, conversationId }: { actorCode: string
       current?.abort();
       window.clearTimeout(timer);
       window.clearTimeout(lease);
-      authChannel?.close();
       document.removeEventListener("visibilitychange", wake);
       document.removeEventListener("freeze", clear);
       window.removeEventListener("pagehide", clear);

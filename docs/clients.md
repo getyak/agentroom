@@ -759,7 +759,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 `web-agent-unread` 统计远程 Agent 的未读终态结果。浏览器获得焦点并在会话时间线中实际显示对应回复或终态提示后，才会提交逐条已读回执。查看搜索结果保留原来的未读状态。
 
-设置页使用 `friends-account-logout` 退出当前浏览器。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。
+设置页使用 `friends-account-logout` 退出当前浏览器。一个标签页发起登录或退出时，同一源站的其他标签页会收起原账号页面。完成后，各前台标签页从 Friends 重新核对当前账号，再恢复会话、联系人与审批。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。
 
 远程会话的文本附件使用 `web-agent-attach` 和 `web-agent-file-input`。记录导出使用 `web-agent-export`，单条完成的回复用 `web-agent-download-reply` 下载 Markdown。清空和确认使用 `web-agent-clear`、`web-agent-clear-confirm`。
 

@@ -1,8 +1,10 @@
 import type { createFriendsAccountState } from "./friends-account-state";
+import { subscribeBrowserFriendsAuth } from "./friends-browser-auth";
 
 type Account = ReturnType<typeof createFriendsAccountState>;
 type WatchResult = number | "expired" | "unsupported" | "retry";
 const fallbackInterval = 5000;
+const browserAuthDeadline = 18_000;
 const isRevision = (revision: unknown): revision is number =>
   typeof revision === "number" && Number.isSafeInteger(revision) && revision >= 0;
 
@@ -85,10 +87,29 @@ export function startBrowserFriendsWatch(account: Account) {
     if (!document.hidden) void account.refresh({ fresh: true });
   };
   const unsubscribe = account.subscribe(reconcile);
+  const pendingAuth = new Map<string, number>();
+  const settleAuth = (id: string) => {
+    window.clearTimeout(pendingAuth.get(id));
+    pendingAuth.delete(id);
+    if (pendingAuth.size) return;
+    account.setBrowserAuthPending(false);
+    if (!document.hidden) void account.refresh({ fresh: true });
+  };
+  const unsubscribeBrowserAuth = subscribeBrowserFriendsAuth(event => {
+    if (event.phase === "settled") {
+      settleAuth(event.id);
+    } else if (!pendingAuth.has(event.id)) {
+      account.setBrowserAuthPending(true);
+      pendingAuth.set(event.id, window.setTimeout(() => settleAuth(event.id), browserAuthDeadline));
+    }
+  });
   document.addEventListener("visibilitychange", onVisibility);
   reconcile();
   return () => {
     unsubscribe();
+    unsubscribeBrowserAuth?.();
+    for (const timer of pendingAuth.values()) window.clearTimeout(timer);
+    account.setBrowserAuthPending(false);
     document.removeEventListener("visibilitychange", onVisibility);
     active?.controller.abort();
   };

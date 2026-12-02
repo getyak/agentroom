@@ -81,6 +81,30 @@ test('a fresh post-change read cannot be overwritten by an earlier private respo
   assert.equal(account.getSnapshot().state.profile.code, 'Bob');
 });
 
+test('a peer browser authentication transition clears private state and defers older results until settled', async () => {
+  const previous = deferred();
+  const following = deferred();
+  const reads = [previous, following];
+  const account = createFriendsAccountState(() => reads.shift().promise);
+  account.setState(signedIn('Alice'));
+  const initialEpoch = account.getSnapshot().browserAuthEpoch;
+  const earlier = account.refresh();
+  account.setBrowserAuthPending(true);
+  assert.equal(account.getSnapshot().state, null);
+  account.setState(signedIn('Alice'));
+  assert.equal(await account.refresh({ fresh: true }), null);
+  previous.resolve(signedIn('Alice'));
+  assert.equal(await earlier, null);
+  assert.equal(account.getSnapshot().state, null);
+  account.setBrowserAuthPending(false);
+  const settled = account.refresh({ fresh: true });
+  following.resolve(signedIn('Bob'));
+  assert.equal((await settled).profile.code, 'Bob');
+  account.setState(signedIn('Alice'), initialEpoch);
+  assert.equal(account.getSnapshot().state.profile.code, 'Bob');
+  assert.equal(reads.length, 0);
+});
+
 test('successful account reads refresh the open conversation even when its revision stays the same', async () => {
   const state = { ...signedIn('Alice'), revision: 5 };
   let unavailable = false;

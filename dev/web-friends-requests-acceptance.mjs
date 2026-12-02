@@ -420,6 +420,53 @@ try {
   await expect(originalChat.getByTestId('received-agent-resume-empty')).toHaveText('暂无历史消息');
   await expiredPage.screenshot({ path: join(evidence, 'expired-agent-access.png') });
   console.log('PASS a received Agent card identifies its exact owner and expiry, then routes expired access to its original conversation');
+
+  const authSwitcher = await afterExpiry.context.newPage();
+  await authSwitcher.goto(service.origin + '/app?view=settings');
+  const authReaders = [];
+  for (const [path, pageID] of [['/app', 'web-conversations'], ['/app?view=contacts', 'web-contacts'], ['/app?view=requests', 'web-requests']]) {
+    const reader = await afterExpiry.context.newPage();
+    await reader.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => false }));
+    await reader.goto(service.origin + path);
+    await expect(reader.getByTestId('web-workspace')).toContainText('Inbox Viewer');
+    await expect(reader.getByTestId(pageID)).toBeVisible();
+    authReaders.push(reader);
+  }
+  const releaseLogout = Promise.withResolvers();
+  let logoutHeld = false;
+  await authSwitcher.route('**/api/friends', async route => {
+    if (friendsPost(route.request())?.action !== 'auth-logout') return route.continue();
+    logoutHeld = true;
+    await releaseLogout.promise;
+    await route.continue();
+  });
+  const logout = authSwitcher.getByTestId('friends-account-logout');
+  try {
+    await logout.click();
+    await expect.poll(() => logoutHeld).toBe(true);
+    for (const reader of authReaders) {
+      await expect(reader.getByTestId('web-sign-in')).toBeVisible();
+      await expect(reader.getByTestId('web-workspace')).toHaveCount(0);
+    }
+    assert.equal((await snapshot(afterExpiry.context)).profile.code, afterExpiry.code);
+  } finally {
+    releaseLogout.resolve();
+  }
+  await expect(logout).toHaveCount(0);
+  const signIn = authSwitcher.getByTestId('friends-account-login');
+  await expect(signIn).toBeVisible();
+  await signIn.getByTestId('friends-account-email').fill(other.email);
+  await signIn.getByTestId('friends-account-start').click();
+  await expect(signIn.getByTestId('friends-account-code')).toBeVisible();
+  await signIn.getByTestId('friends-account-code').fill(codes.get(other.email));
+  await signIn.getByTestId('friends-account-verify').click();
+  for (const reader of authReaders) {
+    await expect(reader.getByTestId('web-workspace')).toContainText('Different Account');
+    await expect(reader.getByTestId('web-workspace')).not.toContainText('Inbox Viewer');
+  }
+  assert.equal((await snapshot(afterExpiry.context)).profile.code, other.code);
+  assert.equal((await snapshot(viewer.context)).profile.code, viewer.code);
+  console.log('PASS chats, contacts and requests hide the former account before logout completes and converge on the verified new account');
 } finally {
   await browser?.close();
   await service?.close();
