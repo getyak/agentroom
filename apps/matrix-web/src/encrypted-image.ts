@@ -15,9 +15,8 @@ export type EncryptedImage = {
   server: string; mediaId: string; key: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; digest: Uint8Array<ArrayBuffer>;
   revision: string; size?: number; width?: number; height?: number; type?: ImageType;
 };
-export type ImageAnchor = {
-  roomId: string; eventId: string; from: string; ciphertext: string; generation: RoomGeneration; attachment: EncryptedImage;
-};
+export type EncryptedEventAnchor = { roomId: string; eventId: string; from: string; ciphertext: string };
+export type ImageAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedImage };
 
 const unavailable = () => new Error('Encrypted Matrix image unavailable');
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
@@ -251,18 +250,25 @@ export async function matrixRoomProof(session: Pick<Session, 'home' | 'token' | 
   guard();
 }
 
-export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, anchor: ImageAnchor,
+export async function matrixEncryptedEventProof(session: Pick<Session, 'home' | 'token'>, anchor: EncryptedEventAnchor,
   signal: AbortSignal, guard: () => void, transport = fetch) {
   const path = '/_matrix/client/v3/rooms/' + encodeURIComponent(anchor.roomId) + '/event/' + encodeURIComponent(anchor.eventId);
-  const [, wire] = await Promise.all([
-    matrixRoomProof(session, anchor.roomId, anchor.generation, signal, guard, transport),
-    readMatrixJSON(session, path, 128 * 1024, signal, guard, transport),
-  ]);
+  const wire = await readMatrixJSON(session, path, 128 * 1024, signal, guard, transport);
   const event = object(wire), content = object(event?.content);
   const relations = object(object(event?.unsigned)?.['m.relations']);
   if (!event || !unredacted(event) || (relations && Object.hasOwn(relations, 'm.replace')) || event.event_id !== anchor.eventId || event.sender !== anchor.from ||
       event.type !== 'm.room.encrypted' || Object.hasOwn(event, 'state_key') || event.room_id !== anchor.roomId ||
       content?.algorithm !== megolm || content?.ciphertext !== anchor.ciphertext) throw unavailable();
+  signal.throwIfAborted();
+  guard();
+}
+
+export async function matrixImageProof(session: Pick<Session, 'home' | 'token' | 'mxid'>, anchor: ImageAnchor,
+  signal: AbortSignal, guard: () => void, transport = fetch) {
+  await Promise.all([
+    matrixRoomProof(session, anchor.roomId, anchor.generation, signal, guard, transport),
+    matrixEncryptedEventProof(session, anchor, signal, guard, transport),
+  ]);
   signal.throwIfAborted();
   guard();
 }

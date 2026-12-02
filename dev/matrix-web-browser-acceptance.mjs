@@ -159,7 +159,8 @@ try {
   page.on('request', request => {
     if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) {
       const segments = new URL(request.url()).pathname.split('/');
-      wireWrites.push({ event: segments.at(-2), transaction: segments.at(-1), fields: Object.keys(request.postDataJSON()).sort() });
+      const encrypted = request.postDataJSON();
+      wireWrites.push({ event: segments.at(-2), transaction: segments.at(-1), fields: Object.keys(encrypted).sort(), relation: encrypted['m.relates_to'] });
     }
   });
   const composerInput = page.getByTestId('matrix-web-message-input');
@@ -239,11 +240,62 @@ try {
   await jump.press('Enter');
   await expect(originalMessage).toBeFocused();
   await page.screenshot({ path: join(directory, 'matrix-reply-430.png') });
+  const startReply = originalMessage.getByTestId('matrix-web-message-reply');
+  const replyDraft = page.getByTestId('matrix-web-reply-draft');
+  const typedReply = 'Synthetic Web reply with no duplicated quotation.';
+  await startReply.press('Enter');
+  await expect(composerInput).toBeFocused();
+  await expect(replyDraft).toContainText(replyOriginal);
+  await composerInput.fill(typedReply);
+  const replyStart = wireWrites.length;
+  await send.press('Enter');
+  assert.equal(await fixture.verify(typedReply, originalId), true);
+  await expect(replyDraft).toBeHidden();
+  await expect(composerInput).toHaveValue('');
+  const sentReply = wireWrites.slice(replyStart);
+  assert.equal(sentReply.length, 1);
+  assert.equal(sentReply[0].event, 'm.room.encrypted');
+  assert.deepEqual(sentReply[0].relation, { 'm.in_reply_to': { event_id: originalId } });
+  assert.ok(sentReply[0].fields.includes('ciphertext') && !sentReply[0].fields.includes('body'));
+  await expect(messageRow(typedReply).getByTestId('matrix-web-reply-jump')).toHaveText(replyOriginal);
+  console.log('PASS Web rich reply encrypts only the typed body and federates the exact public original event reference');
+
+  const retained = 'Synthetic draft retained after the original is redacted.';
+  await startReply.press('Enter');
+  await composerInput.fill(retained);
+  await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
   assert.equal(await fixture.redactReplyOriginal(originalId), true);
+  const rejectedReplies = wireWrites.length;
+  try {
+    await expect(replyDraft).toContainText(replyOriginal);
+    const originalProof = page.waitForResponse(response =>
+      decodeURIComponent(new URL(response.url()).pathname).endsWith('/event/' + originalId));
+    await send.press('Enter');
+    await originalProof;
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留');
+    assert.equal(wireWrites.length, rejectedReplies);
+    await expect(composerInput).toHaveValue(retained);
+  } finally {
+    await page.evaluate(() => {
+      window.agentroomFixtureHoldSync = false;
+      dispatchEvent(new Event('agentroom-fixture-release-sync'));
+    });
+  }
   await expect(originalMessage).toHaveCount(0);
   await expect(replyMessage.getByTestId('matrix-web-reply-missing')).toBeVisible();
   await expect(jump).not.toBeVisible();
   await expect(timeline).not.toContainText(privateFallback);
+  await expect(replyDraft).toContainText('原消息已不可查看');
+  await expect(replyDraft).not.toContainText(replyOriginal);
+  await expect(send).toBeDisabled();
+  await page.getByTestId('matrix-web-remove-reply').press('Enter');
+  await expect(composerInput).toBeFocused();
+  await expect(replyDraft).toBeHidden();
+  await expect(composerInput).toHaveValue(retained);
+  await send.press('Enter');
+  assert.equal(await fixture.verify(retained), true);
+  assert.equal(wireWrites.at(-1).relation, undefined);
+  console.log('PASS a redacted original aborts the reply while sync is held and the retained draft can send without its quotation');
   console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
 
   const uncertain = 'Synthetic Matrix send with a lost receipt.';

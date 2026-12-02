@@ -1,6 +1,7 @@
 import './style.css';
 import { bindImageComposer } from './image-composer.ts';
 import { RoomSendUnconfirmed } from './outbound.ts';
+import { replyExcerpt } from './replies.ts';
 import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
 import type { Policy } from './transport.ts';
@@ -19,12 +20,13 @@ const timeline = element('timeline'), list = element('rooms'), heading = element
 const trust = element('trust'), friends = element<HTMLAnchorElement>('friends-link');
 const composer = element<HTMLFormElement>('composer'), message = element<HTMLTextAreaElement>('message');
 const send = element<HTMLButtonElement>('send'), note = element('chat-note');
+const replyDraft = element('reply-draft'), replyLabel = element('reply-draft-label'), removeReply = element<HTMLButtonElement>('remove-reply');
 const verification = element('verification');
 const imageDialog = element<HTMLDialogElement>('image-preview'), imageStatus = element('image-status');
 const imageContent = element<HTMLImageElement>('image-content'), imageClose = element<HTMLButtonElement>('image-close');
 const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
 const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement; image: HTMLButtonElement;
-  quote: HTMLElement; quoteJump: HTMLButtonElement; quoteMissing: HTMLElement; target?: string }>();
+  quote: HTMLElement; quoteJump: HTMLButtonElement; quoteMissing: HTMLElement; reply: HTMLButtonElement; replyText?: string; target?: string }>();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const accessText: Record<WorkspaceView['state'], string> = {
   checking: '正在核对会话…', login: '用 Matrix 账号登录。这个浏览器会登记为单独的设备。',
@@ -38,6 +40,7 @@ let activeRoom: string | undefined;
 let historyRevision = 0;
 let pendingSend: { room: string; draftId: string } | undefined;
 let draftIdentity: string | undefined;
+let replyTarget: string | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
@@ -64,6 +67,21 @@ function retireDraft() {
 function clearDraft() {
   retireDraft();
   message.value = '';
+  replyTarget = undefined;
+  refreshComposer();
+}
+
+function selectedReplyText() {
+  const item = replyTarget && messageItems.get(replyTarget);
+  return item && item.replyText ? item.author.textContent + ' · ' + item.replyText : '';
+}
+
+function refreshComposer() {
+  const text = selectedReplyText();
+  replyDraft.hidden = replyTarget === undefined;
+  removeReply.disabled = Boolean(pendingSend);
+  setText(replyLabel, replyTarget === undefined ? '' : text ? '回复 ' + text : '原消息已不可查看。移除引用后可以发送。');
+  send.disabled = Boolean(pendingSend) || !message.value.trim() || Boolean(replyTarget && !text);
 }
 
 function roomList(rooms: RoomRow[], selected?: string) {
@@ -138,12 +156,27 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         imageOpener = image;
         void controller.openImage(activeRoom, row.id);
       });
-      node.append(meta, quote, body, image);
-      item = { node, author, body, time, image, quote, quoteJump, quoteMissing };
+      const reply = document.createElement('button');
+      reply.type = 'button';
+      reply.className = 'message-reply';
+      reply.dataset.testid = 'matrix-web-message-reply';
+      reply.textContent = '回复';
+      reply.addEventListener('click', () => {
+        const selected = messageItems.get(row.id);
+        if (!activeRoom || pendingSend || selected?.node !== node || !selected.replyText) return;
+        replyTarget = row.id;
+        refreshComposer();
+        message.focus();
+      });
+      node.append(meta, quote, body, image, reply);
+      item = { node, author, body, time, image, quote, quoteJump, quoteMissing, reply };
       messageItems.set(row.id, item);
     }
     item.node.className = `message${row.from === owner ? ' mine' : ''}`;
     setText(item.author, row.from);
+    item.replyText = replyExcerpt(row);
+    item.reply.hidden = !item.replyText;
+    item.reply.setAttribute('aria-label', '回复 ' + row.from + ' 的消息');
     item.target = row.quote?.target;
     item.quote.hidden = row.replyTo === undefined;
     item.quoteJump.hidden = row.quote === undefined;
@@ -290,7 +323,7 @@ function render(view: WorkspaceView) {
   showImage(view.image, !changedRoom);
   composer.hidden = !activeRoom;
   imageComposer?.sync();
-  send.disabled = Boolean(pendingSend) || !message.value.trim();
+  refreshComposer();
   if (view.note || changedRoom) setText(note, view.note ?? '');
 }
 
@@ -340,19 +373,27 @@ element('back').addEventListener('click', () => {
 });
 message.addEventListener('input', () => {
   if (!message.value.trim()) retireDraft();
-  send.disabled = Boolean(pendingSend) || !message.value.trim();
+  refreshComposer();
+});
+removeReply.addEventListener('click', () => {
+  if (pendingSend) return;
+  replyTarget = undefined;
+  refreshComposer();
+  message.focus();
 });
 composer.addEventListener('submit', async event => {
   event.preventDefault();
   const room = activeRoom, client = controller, draft = message.value;
-  if (!room || pendingSend || !client || !draft.trim()) return;
+  if (!room || pendingSend || !client || !draft.trim() || replyTarget && !selectedReplyText()) return;
+  const target = replyTarget;
   const draftId = draftIdentity ??= crypto.randomUUID();
   const attempt = { room, draftId };
   pendingSend = attempt;
-  send.disabled = true;
+  refreshComposer();
   setText(note, '正在加密发送…');
   try {
-    const sent = await client.send(room, draft, draftId, () => draftIdentity === draftId && controller === client);
+    const sent = await client.send(room, draft, draftId,
+      () => draftIdentity === draftId && controller === client && replyTarget === target, target);
     if (pendingSend !== attempt || controller !== client || activeRoom !== room || draftIdentity !== draftId) return;
     if (sent && draft === message.value) clearDraft();
     setText(note, sent ? '' : '暂时无法发送。');
@@ -362,7 +403,7 @@ composer.addEventListener('submit', async event => {
         : '原发送尚未确认。清空输入框可开始新消息。') : '发送失败，草稿已保留。');
     }
   } finally {
-    if (pendingSend === attempt) { pendingSend = undefined; send.disabled = !message.value.trim(); }
+    if (pendingSend === attempt) { pendingSend = undefined; refreshComposer(); }
   }
 });
 window.addEventListener('pagehide', () => { imageComposer?.clear(); controller?.stop(); });

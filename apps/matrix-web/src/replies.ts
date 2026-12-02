@@ -1,3 +1,4 @@
+import type { MsgType } from 'matrix-js-sdk';
 import type { MessageRow } from './rooms.ts';
 
 const replyWithoutFallback = 'com.agentstudio.reply_without_fallback.v1';
@@ -7,6 +8,17 @@ const isEventId = (value: unknown): value is string =>
 
 const record = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
   ? value as Record<string, unknown> : undefined;
+
+export function matrixReplyContent(body: string, eventId: string) {
+  return { msgtype: 'm.text' as MsgType.Text, body, [replyWithoutFallback]: true, 'm.relates_to': { 'm.in_reply_to': { event_id: eventId } } };
+}
+
+export function matchesReplyRelation(value: unknown, target?: string) {
+  if (target === undefined) return value === undefined;
+  const relation = record(value), reply = record(relation?.['m.in_reply_to']);
+  return isEventId(target) && relation && Object.keys(relation).length === 1 &&
+    reply && Object.keys(reply).length === 1 && reply.event_id === target;
+}
 
 export function matrixReply(body: string, content: unknown, wire: unknown, source: string) {
   const plain = record(content);
@@ -30,6 +42,14 @@ export function matrixReply(body: string, content: unknown, wire: unknown, sourc
 
 export type ReplyQuote = { target: string; text: string };
 
+export function replyExcerpt(original: MessageRow) {
+  if (!original.original || !isEventId(original.id)) return '';
+  if (original.image) return '加密图片';
+  const chars = Array.from(original.text ?? '');
+  const excerpt = chars.slice(0, 160).join('').replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
+  return excerpt && (chars.length > 160 ? excerpt + '…' : excerpt);
+}
+
 export function withReplyQuotes(rows: MessageRow[]) {
   const originals = new Map<string, MessageRow | undefined>();
   const references = new Set(rows.map(row => row.replyTo));
@@ -39,9 +59,7 @@ export function withReplyQuotes(rows: MessageRow[]) {
   return rows.map(row => {
     const original = row.original && row.replyTo && row.replyTo !== row.id ? originals.get(row.replyTo) : undefined;
     if (!original) return row;
-    const chars = Array.from(original.text ?? '');
-    const excerpt = chars.slice(0, 160).join('').replace(/[\s\p{Cc}\p{Cf}]+/gu, ' ').trim();
-    const text = original.image ? '加密图片' : excerpt && (chars.length > 160 ? excerpt + '…' : excerpt);
+    const text = replyExcerpt(original);
     return text ? { ...row, quote: { target: original.id, text } } : row;
   });
 }

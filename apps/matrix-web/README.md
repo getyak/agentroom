@@ -31,6 +31,8 @@ In a joined standard encrypted room, **加载更早消息** opens an earlier pag
 
 Encrypted replies show a short reference when the original has already loaded in the same room. Select the reference to focus the original. An unavailable or removed original shows a generic state. The page omits legacy quoted fallback and does not retrieve a message on selecting its reference.
 
+Choose **回复** on an original loaded message to quote it in the composer. Sending rechecks the exact original encrypted event and the current room and account. The typed body is encrypted. Matrix servers see the related event ID as part of the standard relationship. If the original is removed, the text stays in the composer and the reply is blocked. Select **移除引用** to send the draft as a new message. [Matrix rich replies](https://spec.matrix.org/v1.19/client-server-api/#rich-replies) · [Matrix event relationships](https://spec.matrix.org/v1.19/client-server-api/#forming-relationships-between-events)
+
 Text writes leave the browser as scoped Megolm room events. The transport checks the exact room and transaction, rejects plaintext event paths or extra clear content, and rechecks current room membership, Matrix device and Friends account immediately before dispatch. Leaving the conversation cancels a pending local write. If the send response is lost, retry the unchanged draft in its original authorized room to reuse the exact Matrix transaction. The browser can confirm its own matching event once it arrives. Clearing the editor starts a separate draft. An already-dispatched write is subject to Matrix server handling.
 
 ### Send an encrypted photo

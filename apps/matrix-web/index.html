@@ -50,6 +50,10 @@
           <div id="timeline" class="timeline" role="log" aria-label="加密消息" aria-live="polite" data-testid="matrix-web-timeline"></div>
           <p id="chat-note" class="chat-note" data-testid="matrix-web-chat-note" role="status"></p>
           <form id="composer" class="composer" hidden>
+            <div id="reply-draft" class="reply-draft" data-testid="matrix-web-reply-draft" hidden>
+              <span id="reply-draft-label" role="status"></span>
+              <button type="button" id="remove-reply" data-testid="matrix-web-remove-reply">移除引用</button>
+            </div>
             <button type="button" id="pick-image" data-testid="matrix-web-pick-image" hidden>添加图片</button>
             <input type="file" id="image-file" data-testid="matrix-web-image-file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" hidden>
             <label class="sr-only" for="message">消息</label>

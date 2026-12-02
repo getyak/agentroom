@@ -333,7 +333,9 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         return { originalId };
       },
       async redactReplyOriginal(originalId) {
-        return Boolean((await peer.redactEvent(roomId, originalId)).event_id);
+        const redacted = Boolean((await peer.redactEvent(roomId, originalId)).event_id);
+        if (redacted) await assertOnBothHomeservers(originalId, EventType.RoomMessageEncrypted, content => !content.ciphertext);
+        return redacted;
       },
       async sendTextMarker(text) {
         const { event_id: eventId } = await peer.sendTextMessage(roomId, text);
@@ -414,13 +416,17 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       async hasPreviewDevice(deviceId) {
         return (await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
       },
-      async verify(expectedText = 'Encrypted message from iPhone.') {
+      async verify(expectedText = 'Encrypted message from iPhone.', replyTo) {
         const eventId = await until(async () => {
           const events = peer.getRoom(roomId)?.getLiveTimeline().getEvents() || [];
           for (const event of events) {
             if (event.getSender() !== phone.userId || event.getWireType() !== EventType.RoomMessageEncrypted) continue;
             await peer.decryptEventIfNeeded(event);
-            if (event.getContent().body === expectedText) return event.getId();
+            const content = event.getContent();
+            if (content.body !== expectedText) continue;
+            if (replyTo && (event.getWireContent()['m.relates_to']?.['m.in_reply_to']?.event_id !== replyTo ||
+                content.formatted_body || content['com.agentstudio.reply_without_fallback.v1'] !== true)) continue;
+            return event.getId();
           }
           return false;
         }, 'The peer did not decrypt the phone message.');

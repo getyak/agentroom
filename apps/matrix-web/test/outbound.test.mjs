@@ -52,6 +52,27 @@ test('withholds authenticated ciphertext until the exact final proof completes',
   assert.equal(network, 0);
 });
 
+test('encrypted sends permit only the selected rich reply event ID in the public relation', async () => {
+  let writes = 0;
+  const target = '$exact-original-fixture';
+  const reply = { 'm.in_reply_to': { event_id: target } };
+  const permit = { path, device, replyTo: target, signal: new AbortController().signal, authorize: async () => {} };
+  const transport = protectMatrixRoomMessages(async () => { writes++; return Response.json({}); }, () => permit);
+  for (const content of [
+    body,
+    { ...body, 'm.relates_to': { 'm.in_reply_to': { event_id: '$other' } } },
+    { ...body, 'm.relates_to': { ...reply, rel_type: 'm.thread' } },
+    { ...body, 'm.relates_to': { 'm.in_reply_to': { event_id: target, body: 'a quoted secret' } } },
+    { ...body, 'm.relates_to': reply, body: 'a reply secret' },
+  ]) await assert.rejects(transport(home + path, put(content)));
+  assert.equal(writes, 0);
+  await transport(home + path, put({ ...body, 'm.relates_to': reply }));
+  assert.equal(writes, 1);
+  permit.replyTo = undefined;
+  await assert.rejects(transport(home + path, put({ ...body, 'm.relates_to': reply })));
+  assert.equal(writes, 1);
+});
+
 test('ordinary Matrix sync and device traffic retain the existing transport', async () => {
   const paths = [];
   const transport = protectMatrixRoomMessages(async url => {
