@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | 1 | Friends 真人群消息推送及 iPhone 安全打开 | 消息、修订号与推送记录同事务提交。新旧客户端、重启补投、退出群、切账号和失效设备通过验证。 |
 | 2 | 三端 Friends 前台同步、会话历史与个人已读 | 已读和前台修订跟随账号。历史续读按权限分页，翻页、重连、各端同时写入和更换账号均有回归覆盖。 |
-| 3 | 扩大标准 Matrix 房间媒体能力，并兼容 Mac 现有加密好友房 | 两个 homeserver 的同步、恢复、撤回和历史边界逐项验收。现有好友房先验证历史回执并只读，再放行发送和接受邀请。 |
+| 3 | 扩大标准 Matrix 房间媒体能力，逐步接入 Mac 加密好友房 | 两个 homeserver 的同步、恢复、撤回和历史边界逐项验收。先在新接受的好友房确认凭证，随后在可信设备验收历史和只读访问。发送、接受邀请及旧房迁移分别放行。 |
 | 4 | 扩大 Agent 名片、调用、审批和运行活动 | 原执行端核验授权和版本。后台活动在已签名真机核对投递、点击、令牌轮换和撤销。Web 先核对实际来源及可审批范围。 |
 
 ## 账号、工作区与多服务器
@@ -27,9 +27,13 @@ Friends 自建实例各自持有账号和关系。跨服务器聊天走 Matrix �
 
 ### 现有 Mac 加密好友房
 
-账号数据中的联系人索引给出房间和接受回执的事件 ID。原房间的已解密事件提供证明。现用 Swift SDK 的历史按 ID 接口会丢失自定义内容和解密来源，实时订阅只覆盖之后的事件。iPhone 可在固定的 SDK 版本增加一个按房间和事件 ID 读取的窄接口，只从 Rust 的 `TimelineEventKind::Decrypted` 投影原始事件类型、发送者、回执字段和加密来源。Swift 保留现有工作区联系人规则，复核双方加入代际、原邀请和当前两人房间，并在事件撤回或来源变化后重新检查。 [当前 SDK 版本](https://github.com/matrix-org/matrix-rust-components-swift/releases/tag/26.11.23) · [当前事件接口](https://github.com/matrix-org/matrix-rust-sdk/blob/f4a94ad6141846f9ddaa8be5117260d1311196b9/bindings/matrix-sdk-ffi/src/room/mod.rs#L1431)
+只有在房间内解密并复核的事件才可证明联系人接受。账号数据里的事件 ID 用于定位。用两台隔离 Synapse 和原版 MatrixRustSDK 26.11.23 的 macOS 组件实测，旧自定义事件在按 ID 定位的时间线中缺席，标准加密 `m.notice` 则在实时及按 ID 定位的时间线上均有可读的类型与完整扩展。同内容的明文事件可识别并排除。原生发布仍需验收 iPhone 端的历史密钥恢复、设备信任和切账号。 [SDK 版本](https://github.com/matrix-org/matrix-rust-components-swift/releases/tag/26.11.23) · [Matrix 通知型事件](https://spec.matrix.org/v1.19/client-server-api/#mnotice)
 
-先用源代码固定的 SwiftPM 产物放行已有好友房的只读访问。发送和接受需要确认当前成员及加密对象，重试使用绑定原发送意图的事务 ID。Web 接入时为浏览器建立独立 Matrix 设备，连接用户选中的 homeserver，通过客户端解密。Friends Web 登录负责自己的会话及邀请呈现；加密密钥和 Matrix 用户凭据由相应设备管理。
+先由接受邀请的 Mac 验证并保存原加密回执，再在同一房间发布一条标准加密通知。版本化扩展绑定该回执、原邀请、双方加入事件、双方 MXID 和房间 ID。通知正文只描述接受动作。发布使用由原回执确定的事务 ID，失败后按有限次数重试。接收账户可在自己的房间账号数据中定位该通知，初版从这个账户打开。 [房间账号数据](https://spec.matrix.org/v1.19/client-server-api/#put_matrixclientv3useruseridroomsroomidaccount_datatype) · [事务标识](https://spec.matrix.org/v1.19/client-server-api/#transaction-identifiers)
+
+读端按当前账号、房间和两个事件 ID 向原 homeserver 取证。房间须保持仅邀请加入、加入后历史可见、Megolm 加密和原两人范围。接收方须是加密通知及原回执的确切作者。读端核对原回执未撤回，当前成员事件能追溯到凭证中的加入与邀请，并在解密后再次核对房间状态。成员增减、重新加入、事件编辑或撤回、账号切换、密钥缺失及证据超时均收起受保护内容。浏览先开放只读核验，后续读消息或发送各自验收。
+
+旧房延续原回执规则。后续可让接受邀请的账号逐房生成兼容通知。若需要直接读取已有自定义回执，可评估由固定版本 SwiftPM 提供的窄接口，只投影 Rust `TimelineEventKind::Decrypted` 中证实的事件。需换对话时由用户明确创建新房，原对话继续保留。独立 Web 先支持标准加密房间，每个浏览器作为独立 Matrix 设备连接所选服务器。 [现有事件接口](https://github.com/matrix-org/matrix-rust-sdk/blob/f4a94ad6141846f9ddaa8be5117260d1311196b9/bindings/matrix-sdk-ffi/src/room/mod.rs#L1431)
 
 ## 时间线、已读与漫游
 
