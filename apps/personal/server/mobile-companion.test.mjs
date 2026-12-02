@@ -217,6 +217,33 @@ test('a pending Live Activity binding survives a lost acknowledgment and holds i
   assert.ok(!JSON.stringify(f.store.list('mobile_run_live_activity')).includes(binding.bindSecret));
 });
 
+test('retirement during an accepted upstream bind prevents a phase sample', { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers(), released = Promise.withResolvers(), withdrawn = Promise.withResolvers();
+  const session = { id: 'synthetic-live-publisher', current: () => true };
+  const binding = { registrationId: randomUUID(), bindSecret: key() };
+  const actions = [];
+  const activityRelay = { captureSession: () => session, async send(input) {
+    actions.push(input.action);
+    if (input.action === 'bind') {
+      started.resolve();
+      await released.promise;
+    }
+    if (input.action === 'withdraw') withdrawn.resolve(input.registrationId);
+    return { ok: true };
+  } };
+  const f = await fixture(t, {}, { activityRelay });
+  await f.pair();
+  const run = ownerRun(f.store, f.visible.id, 'agent_a');
+  const request = f.api(runPath(f.visible, run) + '/live-activity', binding);
+  await started.promise;
+  f.retireSource();
+  released.resolve();
+  assert.equal((await request).status, 403);
+  assert.equal(await withdrawn.promise, binding.registrationId);
+  assert.deepEqual(actions, ['bind', 'withdraw']);
+  assert.equal(f.store.get('mobile_run_live_activity', binding.registrationId)?.retired, true);
+});
+
 test('run status projects the selected run and its own pending decision', async t => {
   const f = await fixture(t, { agentIds: ['agent_a', 'agent_b'], allowApprovals: false });
   const first = ownerRun(f.store, f.visible.id, 'agent_a');
