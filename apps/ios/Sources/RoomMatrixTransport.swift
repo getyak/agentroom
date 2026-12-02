@@ -1,0 +1,599 @@
+import CryptoKit
+import Foundation
+import MatrixRustSDK
+import Observation
+import Security
+import Synchronization
+
+struct RoomMatrixOwner: Codable, Hashable, Sendable {
+    let origin: URL
+    let code: String
+}
+
+struct RoomMatrixAccount: Codable, Equatable, Sendable {
+    let homeserver: URL
+    let userId: String
+    let deviceId: String
+}
+
+struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+}
+
+enum RoomMatrixMessageState: Equatable, Sendable {
+    case sent, sending, failed, unavailable
+}
+
+struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
+    let id: String
+    let text: String?
+    let sender: String
+    let isMine: Bool
+    let time: Date?
+    let state: RoomMatrixMessageState
+}
+
+@MainActor
+@Observable
+final class RoomMatrixTransport {
+    private(set) var account: RoomMatrixAccount?
+    private(set) var rooms: [RoomMatrixRoom] = []
+    private(set) var messages: [String: [RoomMatrixMessage]] = [:]
+    private(set) var isBusy = false
+    var errorMessage: String?
+
+    @ObservationIgnored private var owner: RoomMatrixOwner?
+    @ObservationIgnored private var session: MatrixSavedSession?
+    @ObservationIgnored private var client: Client?
+    @ObservationIgnored private var syncHandle: TaskHandle?
+    @ObservationIgnored private var roomRefresh: Task<Void, Never>?
+    @ObservationIgnored private var needsRoomRefresh = false
+    @ObservationIgnored private var epoch = UUID()
+    @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
+
+    func restore(owner: RoomMatrixOwner?) async {
+        if self.owner != owner { detach(owner: owner) }
+        guard let owner, account == nil, !isBusy else { return }
+        let currentEpoch = epoch
+        isBusy = true
+        defer { finish(currentEpoch) }
+
+        do {
+            guard let saved = try MatrixSavedSession.read(owner: owner) else { return }
+            guard Self.isValid(saved, for: owner) else {
+                throw MatrixLocalError.invalidSession
+            }
+            errorMessage = nil
+            let matrix = try await Self.makeClient(home: saved.account.homeserver, device: saved.device)
+            try Task.checkCancellation()
+            try await matrix.restoreSession(session: saved.sdkSession)
+            try Task.checkCancellation()
+            guard epoch == currentEpoch else { return }
+            activate(matrix, saved: saved, epoch: currentEpoch)
+        } catch {
+            report("Couldn’t restore Matrix on this iPhone.", epoch: currentEpoch)
+        }
+    }
+
+    @discardableResult
+    func login(owner: RoomMatrixOwner, homeserver: String, userId: String, password: String) async -> Bool {
+        guard self.owner == owner, account == nil, !isBusy else { return false }
+        let mxid = userId.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let home = RoomHTTP.origin(homeserver), Self.isExactUserId(mxid), !password.isEmpty else {
+            errorMessage = "Enter an HTTPS homeserver, your full Matrix ID and password."
+            return false
+        }
+
+        let currentEpoch = epoch
+        isBusy = true
+        errorMessage = nil
+        defer { finish(currentEpoch) }
+
+        var createdDevice: MatrixLocalDevice?
+        var signedInClient: Client?
+        do {
+            guard try MatrixSavedSession.read(owner: owner) == nil else {
+                errorMessage = "Restore or sign out of this iPhone’s existing Matrix session first."
+                return false
+            }
+            let device = try MatrixLocalDevice()
+            createdDevice = device
+            let matrix = try await Self.makeClient(home: home, device: device)
+            try Task.checkCancellation()
+            guard epoch == currentEpoch else { throw CancellationError() }
+            // Never reuse a desktop device ID or its access token.
+            try await matrix.login(username: mxid, password: password, initialDeviceName: "AgentRoom on iPhone",
+                                   deviceId: device.localDeviceId)
+            let issued = try matrix.session()
+            if issued.deviceId == device.localDeviceId { signedInClient = matrix }
+            try Task.checkCancellation()
+            guard epoch == currentEpoch else { throw CancellationError() }
+            guard issued.userId == mxid, issued.deviceId == device.localDeviceId,
+                  !issued.accessToken.isEmpty, issued.slidingSyncVersion == .none,
+                  RoomHTTP.origin(issued.homeserverUrl) == home else {
+                throw MatrixLocalError.invalidSession
+            }
+            let saved = MatrixSavedSession(owner: owner, account: .init(homeserver: home, userId: mxid,
+                                                                       deviceId: issued.deviceId),
+                                           device: device, accessToken: issued.accessToken,
+                                           refreshToken: issued.refreshToken)
+            try saved.insert()
+            activate(matrix, saved: saved, epoch: currentEpoch)
+            return true
+        } catch {
+            report("Couldn’t connect that Matrix account. Check the homeserver, Matrix ID and password.",
+                   epoch: currentEpoch)
+            if let signedInClient { try? await signedInClient.logout() }
+            try? createdDevice?.removeFiles()
+            return false
+        }
+    }
+
+    @discardableResult
+    func loadMessages(roomId: String) async -> Bool {
+        guard let client, rooms.contains(where: { $0.id == roomId }) else { return false }
+        let currentEpoch = epoch
+        if let selectedTimeline, selectedTimeline.roomId == roomId, selectedTimeline.timeline != nil {
+            return true
+        }
+        clearTimeline()
+        let selection = MatrixOpenTimeline(roomId: roomId)
+        selectedTimeline = selection
+        defer {
+            if isCurrent(currentEpoch, selection: selection), selection.timeline == nil { clearTimeline() }
+        }
+
+        do {
+            guard let room = try client.getRoom(roomId: roomId), await Self.isEligible(room),
+                  isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
+            selection.room = room
+            let timeline = try await room.timeline()
+            guard isCurrent(currentEpoch, selection: selection), !Task.isCancelled else { return false }
+            let listener = MatrixTimelineListener { [weak self, selectionId = selection.id] version, items in
+                Task { @MainActor in
+                    self?.applyMessages(items, version: version, epoch: currentEpoch, selectionId: selectionId)
+                }
+            }
+            let handle = await timeline.addListener(listener: listener)
+            guard isCurrent(currentEpoch, selection: selection), !Task.isCancelled else {
+                handle.cancel()
+                return false
+            }
+            selection.timeline = timeline
+            selection.handle = handle
+            // sync supplies the newest window. Paginate once to populate the first
+            // visible conversation with a useful recent history.
+            _ = try? await timeline.paginateBackwards(numEvents: 30)
+            return isCurrent(currentEpoch, selection: selection) && !Task.isCancelled
+        } catch {
+            report("Couldn’t open that encrypted room.", epoch: currentEpoch, selection: selection)
+            return false
+        }
+    }
+
+    func closeMessages(roomId: String) {
+        if selectedTimeline?.roomId == roomId { clearTimeline() }
+    }
+
+    @discardableResult
+    func send(roomId: String, text: String) async -> Bool {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let client, let selection = selectedTimeline, selection.roomId == roomId,
+              let timeline = selection.timeline else { return false }
+        let currentEpoch = epoch
+
+        do {
+            guard let room = try client.getRoom(roomId: roomId),
+                  try await room.latestEncryptionState() == .encrypted, await Self.isEligible(room),
+                  isCurrent(currentEpoch, selection: selection), !Task.isCancelled else {
+                report("This room is no longer available for encrypted messages.",
+                       epoch: currentEpoch, selection: selection)
+                return false
+            }
+            // The Rust SDK send queue handles Megolm encryption and local echo.
+            let content = try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
+            _ = try await timeline.send(msg: content)
+            return isCurrent(currentEpoch, selection: selection) && !Task.isCancelled
+        } catch {
+            report("Couldn’t queue the encrypted message.", epoch: currentEpoch, selection: selection)
+            return false
+        }
+    }
+
+    @discardableResult
+    func recover(key: String) async -> Bool {
+        let recoveryKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let client, !isBusy, !recoveryKey.isEmpty else { return false }
+        let currentEpoch = epoch
+        isBusy = true
+        errorMessage = nil
+        defer { finish(currentEpoch) }
+
+        do {
+            let encryption = client.encryption()
+            guard try await encryption.backupExistsOnServer() else {
+                report("There’s no existing Matrix key backup on this homeserver.", epoch: currentEpoch)
+                return false
+            }
+            guard epoch == currentEpoch, !Task.isCancelled else { return false }
+            try await encryption.recover(recoveryKey: recoveryKey)
+            return epoch == currentEpoch && !Task.isCancelled
+        } catch {
+            report("Couldn’t recover the existing backup. Check the recovery key and try again.",
+                   epoch: currentEpoch)
+            return false
+        }
+    }
+
+    func signOut() async {
+        guard let owner, !isBusy else { return }
+        let matrix = client
+
+        // Also allow forgetting a saved session that failed to restore.
+        do {
+            guard let saved = try session ?? MatrixSavedSession.read(owner: owner) else { return }
+            guard Self.isValid(saved, for: owner) else { throw MatrixLocalError.invalidSession }
+            try MatrixSavedSession.delete(owner: owner)
+            detach(owner: owner)
+            let currentEpoch = epoch
+            isBusy = true
+            defer { finish(currentEpoch) }
+
+            do {
+                let connected: Client
+                if let matrix {
+                    connected = matrix
+                } else {
+                    connected = try await Self.makeClient(home: saved.account.homeserver, device: saved.device)
+                    try await connected.restoreSession(session: saved.sdkSession)
+                }
+                // Logout uses this session's access token and revokes this iPhone only.
+                try await connected.logout()
+            } catch {
+                report("Signed out locally. This iPhone’s Matrix device couldn’t be removed from the server.",
+                       epoch: currentEpoch)
+            }
+            do {
+                try saved.device.removeFiles()
+            } catch {
+                report("Signed out. The protected local Matrix cache couldn’t be removed.", epoch: currentEpoch)
+            }
+        } catch {
+            errorMessage = "Couldn’t remove the Matrix session from this iPhone."
+        }
+    }
+
+    private func detach(owner: RoomMatrixOwner?) {
+        epoch = UUID()
+        syncHandle?.cancel()
+        syncHandle = nil
+        roomRefresh?.cancel()
+        roomRefresh = nil
+        needsRoomRefresh = false
+        clearTimeline()
+        client = nil
+        session = nil
+        self.owner = owner
+        account = nil
+        rooms = []
+        errorMessage = nil
+        isBusy = false
+    }
+
+    private func activate(_ client: Client, saved: MatrixSavedSession, epoch currentEpoch: UUID) {
+        self.client = client
+        session = saved
+        account = saved.account
+        let listener = MatrixSyncListener { [weak self] in
+            Task { @MainActor in self?.scheduleRoomRefresh(epoch: currentEpoch) }
+        }
+        syncHandle = client.syncV2(settings: .init(fullState: true), listener: listener)
+        scheduleRoomRefresh(epoch: currentEpoch)
+    }
+
+    private func scheduleRoomRefresh(epoch currentEpoch: UUID) {
+        guard epoch == currentEpoch, let client else { return }
+        needsRoomRefresh = true
+        guard roomRefresh == nil else { return }
+        roomRefresh = Task { [weak self] in
+            await self?.refreshRooms(client, epoch: currentEpoch)
+        }
+    }
+
+    private func refreshRooms(_ client: Client, epoch currentEpoch: UUID) async {
+        while epoch == currentEpoch, needsRoomRefresh, !Task.isCancelled {
+            needsRoomRefresh = false
+            var available: [RoomMatrixRoom] = []
+            for room in client.rooms() {
+                guard epoch == currentEpoch, !Task.isCancelled else { return }
+                if await Self.isEligible(room) {
+                    available.append(.init(id: room.id(), title: room.displayName() ?? "Encrypted room"))
+                }
+            }
+            guard epoch == currentEpoch, !Task.isCancelled else { return }
+            rooms = available.sorted {
+                let titleOrder = $0.title.localizedStandardCompare($1.title)
+                return titleOrder == .orderedSame ? $0.id < $1.id : titleOrder == .orderedAscending
+            }
+            if let selectedTimeline, !rooms.contains(where: { $0.id == selectedTimeline.roomId }) {
+                clearTimeline()
+            }
+        }
+        if epoch == currentEpoch { roomRefresh = nil }
+    }
+
+    private func clearTimeline() {
+        selectedTimeline?.handle?.cancel()
+        selectedTimeline = nil
+        messages.removeAll()
+    }
+
+    private func applyMessages(_ items: [RoomMatrixMessage], version: UInt64, epoch currentEpoch: UUID,
+                               selectionId: UUID) {
+        guard epoch == currentEpoch, let current = selectedTimeline, current.id == selectionId,
+              current.snapshotVersion < version, current.room?.membership() == .joined,
+              current.room?.encryptionState() == .encrypted, rooms.contains(where: { $0.id == current.roomId }) else { return }
+        current.snapshotVersion = version
+        messages[current.roomId] = items
+    }
+
+    private func isCurrent(_ currentEpoch: UUID, selection: MatrixOpenTimeline) -> Bool {
+        epoch == currentEpoch && selectedTimeline === selection
+    }
+
+    private func finish(_ currentEpoch: UUID) {
+        if epoch == currentEpoch { isBusy = false }
+    }
+
+    private func report(_ message: String, epoch currentEpoch: UUID, selection: MatrixOpenTimeline? = nil) {
+        guard epoch == currentEpoch, !Task.isCancelled else { return }
+        if let selection, selectedTimeline !== selection { return }
+        errorMessage = message
+    }
+
+    private static func makeClient(home: URL, device: MatrixLocalDevice) async throws -> Client {
+        let paths = try device.paths()
+        return try await ClientBuilder()
+            .homeserverUrl(url: home.absoluteString)
+            .disableWellKnownLookup(disableWellKnownLookup: true)
+            .sqliteStore(config: SqliteStoreBuilder(dataPath: paths.data.path, cachePath: paths.cache.path)
+                .key(key: device.key))
+            .slidingSyncVersionBuilder(versionBuilder: .none)
+            .autoEnableBackups(autoEnableBackups: false)
+            .autoEnableCrossSigning(autoEnableCrossSigning: false)
+            .build()
+    }
+
+    private static func isValid(_ saved: MatrixSavedSession, for owner: RoomMatrixOwner) -> Bool {
+        saved.owner == owner && saved.account.deviceId == saved.device.localDeviceId &&
+            isExactUserId(saved.account.userId) && !saved.accessToken.isEmpty &&
+            RoomHTTP.origin(saved.account.homeserver.absoluteString) == saved.account.homeserver
+    }
+
+    private static func isExactUserId(_ input: String) -> Bool {
+        guard input.hasPrefix("@"), !input.contains(where: \.isWhitespace),
+              let separator = input.firstIndex(of: ":") else { return false }
+        return input.index(after: input.startIndex) < separator && input.index(after: separator) < input.endIndex
+    }
+
+    private static func isEligible(_ room: Room) async -> Bool {
+        guard room.membership() == .joined, !room.isSpace(), room.encryptionState() == .encrypted,
+              let creation = try? await room.stateEvents(eventType: .roomCreate),
+              let creationContent = Self.stateContent(creation), creationContent["type"] == nil,
+              let encryption = try? await room.stateEvents(eventType: .roomEncryption),
+              let encryptionContent = Self.stateContent(encryption),
+              encryptionContent["algorithm"] as? String == "m.megolm.v1.aes-sha2" else { return false }
+
+        // Creation state is immutable. AgentRoom contact rooms use a custom type
+        // and require friendship/receipt validation before exposure.
+        return room.membership() == .joined && room.encryptionState() == .encrypted
+    }
+
+    private static func stateContent(_ events: [RoomStateEvent]) -> [String: Any]? {
+        guard let event = events.first(where: { $0.stateKey.isEmpty && $0.eventId != nil }),
+              let data = event.contentJson.data(using: .utf8) else { return nil }
+        return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+    }
+}
+
+@MainActor
+private final class MatrixOpenTimeline {
+    let id = UUID()
+    let roomId: String
+    var room: Room?
+    var timeline: Timeline?
+    var handle: TaskHandle?
+    var snapshotVersion: UInt64 = 0
+
+    init(roomId: String) { self.roomId = roomId }
+}
+
+private final class MatrixSyncListener: SyncListenerV2 {
+    private let update: @Sendable () -> Void
+
+    init(update: @escaping @Sendable () -> Void) { self.update = update }
+
+    func onUpdate(response: SyncResponseV2) { update() }
+}
+
+private final class MatrixTimelineListener: TimelineListener {
+    private struct Snapshot {
+        var revision: UInt64 = 0
+        var items: [RoomMatrixMessage?] = []
+    }
+
+    private let snapshot = Mutex(Snapshot())
+    private let update: @Sendable (UInt64, [RoomMatrixMessage]) -> Void
+
+    init(update: @escaping @Sendable (UInt64, [RoomMatrixMessage]) -> Void) { self.update = update }
+
+    func onUpdate(diff: [TimelineDiff]) {
+        let (version, visible) = snapshot.withLock { state in
+            for change in diff { Self.apply(change, to: &state.items) }
+            state.revision += 1
+            return (state.revision, state.items.compactMap { $0 })
+        }
+        update(version, visible)
+    }
+
+    private static func apply(_ diff: TimelineDiff, to items: inout [RoomMatrixMessage?]) {
+        // Slots for virtual, unsupported and filtered events preserve SDK indices.
+        switch diff {
+        case .append(let values): items.append(contentsOf: values.map(message))
+        case .clear: items.removeAll()
+        case .pushFront(let value): items.insert(message(value), at: 0)
+        case .pushBack(let value): items.append(message(value))
+        case .popFront: if !items.isEmpty { items.removeFirst() }
+        case .popBack: _ = items.popLast()
+        case .insert(let index, let value):
+            if index <= items.count { items.insert(message(value), at: Int(index)) }
+        case .set(let index, let value):
+            if index < items.count { items[Int(index)] = message(value) }
+        case .remove(let index):
+            if index < items.count { items.remove(at: Int(index)) }
+        case .truncate(let length):
+            if length < items.count { items.removeLast(items.count - Int(length)) }
+        case .reset(let values): items = values.map(message)
+        }
+    }
+
+    private static func message(_ source: TimelineItem) -> RoomMatrixMessage? {
+        guard let event = source.asEvent(), case .msgLike(let content) = event.content else { return nil }
+        let id: String
+        switch event.eventOrTransactionId {
+        case .eventId(let eventId): id = eventId
+        case .transactionId(let transactionId): id = transactionId
+        }
+
+        let text: String?
+        let state: RoomMatrixMessageState
+        switch content.kind {
+        case .message(let message):
+            guard case .text = message.msgType else { return nil }
+            // SDK marks successfully parsed remote plaintext posted to an encrypted room.
+            if event.isRemote {
+                // The SDK shield describes the original event, not its aggregated edit.
+                guard !message.isEdited else { return nil }
+                if case .red(code: .sentInClear) = event.lazyProvider.getShields(strict: true) { return nil }
+            }
+            text = message.body
+            switch event.localSendState {
+            case .some(.notSentYet): state = .sending
+            case .some(.sendingFailed): state = .failed
+            case .some(.sent), .none: state = .sent
+            }
+        case .unableToDecrypt(.megolmV1AesSha2):
+            text = nil
+            state = .unavailable
+        default:
+            return nil
+        }
+        return RoomMatrixMessage(id: id, text: text, sender: event.sender, isMine: event.isOwn,
+                                 time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state)
+    }
+}
+
+private enum MatrixLocalError: Error {
+    case invalidSession, secureStorage
+}
+
+private struct MatrixLocalDevice: Codable, Sendable {
+    let storeId: UUID
+    let localDeviceId: String
+    let key: Data
+
+    init() throws {
+        storeId = UUID()
+        localDeviceId = "AGENTROOMIOS" + UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        var bytes = Data(count: 32)
+        let status = bytes.withUnsafeMutableBytes { buffer -> OSStatus in
+            guard let address = buffer.baseAddress else { return errSecParam }
+            return SecRandomCopyBytes(kSecRandomDefault, buffer.count, address)
+        }
+        guard status == errSecSuccess else { throw MatrixLocalError.secureStorage }
+        key = bytes
+    }
+
+    private var folder: URL {
+        get throws {
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask,
+                                                   appropriateFor: nil, create: true)
+            return base.appending(path: "AgentRoomMatrix", directoryHint: .isDirectory)
+                .appending(path: storeId.uuidString, directoryHint: .isDirectory)
+        }
+    }
+
+    func paths() throws -> (data: URL, cache: URL) {
+        guard key.count == 32 else { throw MatrixLocalError.secureStorage }
+        var folder = try folder
+        let data = folder.appending(path: "data", directoryHint: .isDirectory)
+        let cache = folder.appending(path: "cache", directoryHint: .isDirectory)
+        let protection = [FileAttributeKey.protectionKey: FileProtectionType.complete]
+        for path in [folder, data, cache] {
+            try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true,
+                                                    attributes: protection)
+        }
+        var resource = URLResourceValues()
+        resource.isExcludedFromBackup = true
+        try folder.setResourceValues(resource)
+        return (data, cache)
+    }
+
+    func removeFiles() throws {
+        let folder = try folder
+        if FileManager.default.fileExists(atPath: folder.path) {
+            try FileManager.default.removeItem(at: folder)
+        }
+    }
+}
+
+private struct MatrixSavedSession: Codable, Sendable {
+    let owner: RoomMatrixOwner
+    let account: RoomMatrixAccount
+    let device: MatrixLocalDevice
+    let accessToken: String
+    let refreshToken: String?
+
+    var sdkSession: Session {
+        Session(accessToken: accessToken, refreshToken: refreshToken, userId: account.userId,
+                deviceId: account.deviceId, homeserverUrl: account.homeserver.absoluteString,
+                oauthData: nil, slidingSyncVersion: .none)
+    }
+
+    static func read(owner: RoomMatrixOwner) throws -> Self? {
+        var request = query(owner)
+        request[kSecReturnData as String] = true
+        request[kSecMatchLimit as String] = kSecMatchLimitOne
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw MatrixLocalError.secureStorage }
+        return try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    func insert() throws {
+        var request = Self.query(owner)
+        request[kSecValueData as String] = try JSONEncoder().encode(self)
+        request[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        guard SecItemAdd(request as CFDictionary, nil) == errSecSuccess else { throw MatrixLocalError.secureStorage }
+    }
+
+    static func delete(owner: RoomMatrixOwner) throws {
+        let status = SecItemDelete(query(owner) as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw MatrixLocalError.secureStorage }
+    }
+
+    private static func query(_ owner: RoomMatrixOwner) -> [String: Any] {
+        var service = "com.getyak.agentroom.ios.matrix"
+        #if DEBUG
+        if let raw = ProcessInfo.processInfo.environment["AGENTROOM_UI_TEST_SCOPE"], let scope = UUID(uuidString: raw) {
+            service += ".acceptance." + scope.uuidString
+        }
+        #endif
+        let identity = Data((owner.origin.absoluteString + "\0" + owner.code).utf8)
+        let ownerKey = SHA256.hash(data: identity).map { String(format: "%02x", $0) }.joined()
+        return [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                kSecAttrAccount as String: ownerKey, kSecAttrSynchronizable as String: false]
+    }
+}
