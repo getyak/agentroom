@@ -118,7 +118,7 @@ const room = events => ({ roomId, getMyMembership: () => 'join', getLiveTimeline
 } });
 
 test('projects only original remote Megolm images without exposing attachment metadata', () => {
-  assert.deepEqual(messageRow(projected()), { id: eventId, from: sender, time: 123, image: true });
+  assert.deepEqual(messageRow(projected()), { id: eventId, from: sender, time: 123, image: true, original: true });
   assert.ok(selectedImage(room([projected()]), session.mxid, eventId));
   assert.equal(imageEvent(projected({ ...wire, type: 'm.room.message' })), undefined);
   for (const extra of [{ status: 'sent' }, { isRedacted: () => true }, { replacingEvent: () => ({}) },

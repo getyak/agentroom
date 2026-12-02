@@ -20,7 +20,8 @@ const verification = element('verification');
 const imageDialog = element<HTMLDialogElement>('image-preview'), imageStatus = element('image-status');
 const imageContent = element<HTMLImageElement>('image-content'), imageClose = element<HTMLButtonElement>('image-close');
 const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
-const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement; image: HTMLButtonElement }>();
+const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement; image: HTMLButtonElement;
+  quote: HTMLElement; quoteJump: HTMLButtonElement; quoteMissing: HTMLElement; target?: string }>();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const accessText: Record<WorkspaceView['state'], string> = {
   checking: '正在核对会话…', login: '用 Matrix 账号登录。这个浏览器会登记为单独的设备。',
@@ -83,9 +84,26 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
       const node = document.createElement('article'), author = document.createElement('strong'),
         body = document.createElement('p'), time = document.createElement('time'), image = document.createElement('button');
       const meta = document.createElement('div');
+      const quote = document.createElement('aside'), quoteJump = document.createElement('button'), quoteMissing = document.createElement('small');
+      quote.className = 'reply-quote';
+      quoteJump.type = 'button';
+      quoteJump.dataset.testid = 'matrix-web-reply-jump';
+      quoteMissing.dataset.testid = 'matrix-web-reply-missing';
+      quoteMissing.textContent = '原消息暂不可查看';
+      quote.append(quoteJump, quoteMissing);
+      quoteJump.addEventListener('click', () => {
+        const current = messageItems.get(row.id);
+        if (!activeRoom || current?.node !== node || !current.target) return;
+        const target = messageItems.get(current.target)?.node;
+        if (!target?.isConnected) return;
+        target.focus({ preventScroll: true });
+        target.scrollIntoView({ block: 'nearest' });
+      });
       meta.className = 'message-meta';
       meta.append(author, time);
       node.dataset.testid = 'matrix-web-message';
+      node.tabIndex = -1;
+      body.dataset.testid = 'matrix-web-message-body';
       image.type = 'button';
       image.dataset.testid = 'matrix-web-image-open';
       image.textContent = '查看加密图片';
@@ -94,12 +112,19 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         imageOpener = image;
         void controller.openImage(activeRoom, row.id);
       });
-      node.append(meta, body, image);
-      item = { node, author, body, time, image };
+      node.append(meta, quote, body, image);
+      item = { node, author, body, time, image, quote, quoteJump, quoteMissing };
       messageItems.set(row.id, item);
     }
     item.node.className = `message${row.from === owner ? ' mine' : ''}`;
     setText(item.author, row.from);
+    item.target = row.quote?.target;
+    item.quote.hidden = row.replyTo === undefined;
+    item.quoteJump.hidden = row.quote === undefined;
+    item.quoteMissing.hidden = row.quote !== undefined;
+    const label = row.quote?.text ?? '';
+    setText(item.quoteJump, label);
+    item.quoteJump.setAttribute('aria-label', label ? '定位原消息 ' + label : '定位原消息');
     item.body.hidden = row.image === true;
     item.image.hidden = row.image !== true;
     setText(item.body, row.image ? '' : row.text ?? '等待解密');

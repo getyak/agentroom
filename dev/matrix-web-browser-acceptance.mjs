@@ -128,6 +128,29 @@ try {
   await page.screenshot({ path: join(directory, 'conversation-430.png') });
   console.log('PASS both homeservers stored Megolm ciphertext and the browser exchanged decrypted text with the peer');
 
+  const replyOriginal = 'Original synthetic reply anchor.';
+  const replyBody = 'Reply body from the federated peer.';
+  const privateFallback = 'Legacy synthetic fallback must stay concealed.';
+  const { originalId } = await fixture.sendReply(replyOriginal, replyBody, privateFallback);
+  const messageRow = text => timeline.getByTestId('matrix-web-message').filter({
+    has: page.getByTestId('matrix-web-message-body').filter({ hasText: text }),
+  });
+  const originalMessage = messageRow(replyOriginal);
+  const replyMessage = messageRow(replyBody);
+  const jump = replyMessage.getByTestId('matrix-web-reply-jump');
+  await expect(jump).toHaveText(replyOriginal, { timeout: 16_000 });
+  await expect(jump).toHaveAccessibleName('定位原消息 ' + replyOriginal);
+  await expect(timeline).not.toContainText(privateFallback);
+  await jump.press('Enter');
+  await expect(originalMessage).toBeFocused();
+  await page.screenshot({ path: join(directory, 'matrix-reply-430.png') });
+  assert.equal(await fixture.redactReplyOriginal(originalId), true);
+  await expect(originalMessage).toHaveCount(0);
+  await expect(replyMessage.getByTestId('matrix-web-reply-missing')).toBeVisible();
+  await expect(jump).not.toBeVisible();
+  await expect(timeline).not.toContainText(privateFallback);
+  console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
+
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);
   await expect(timeline).toContainText(historical + '44', { timeout: 18_000 });

@@ -1,10 +1,11 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { parseEncryptedImage, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
+import { matrixReply, type ReplyQuote } from './replies.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
-export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true };
+export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; original?: boolean; replyTo?: string; quote?: ReplyQuote };
 export const timelineLimit = 150;
 
 export function eligibleRoom(room: Room) {
@@ -31,10 +32,17 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
   const time = Number.isFinite(timestamp) && Math.abs(timestamp) <= 8.64e15 ? timestamp : undefined;
   if (!event.getClearContent() || event.isDecryptionFailure()) return { id, from, time };
   const content = event.getOriginalContent();
-  if (content.msgtype === 'm.image') return imageEvent(event) ? { id, from, time, image: true } : null;
+  const wire = event.getWireContent();
+  if (content.msgtype === 'm.image') {
+    if (!imageEvent(event)) return null;
+    const { replyTo } = matrixReply('', content, wire, id);
+    return { id, from, time, image: true, original: true, ...(replyTo && { replyTo }) };
+  }
   if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.text' ||
       typeof content.body !== 'string' || !content.body || content['m.relates_to']?.rel_type === 'm.replace') return null;
-  return { id, from, time, text: content.body.slice(0, 16_000).toWellFormed() };
+  const { body, replyTo } = matrixReply(content.body, content, wire, id);
+  const original = event.status === null && !event.isState() && event.messageVisibility().visible && !event.replacingEvent();
+  return { id, from, time, text: body.slice(0, 16_000).toWellFormed(), ...(original && { original }), ...(replyTo && { replyTo }) };
 }
 
 export function imageEvent(event: MatrixEvent) {

@@ -10,6 +10,7 @@ import { expiredPermit, permitDeadline, requestPermit, type Permit } from './per
 import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof, matrixRoomProof, type RoomGeneration } from './encrypted-image.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
+import { withReplyQuotes } from './replies.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -658,10 +659,11 @@ export class MatrixWorkspace {
     const room = rooms.find(item => item.roomId === this.roomId);
     if (!room) this.roomId = undefined;
     const history = this.historyFor(room, this.session);
-    const messages = room && history?.visible().flatMap(event => {
+    const visible = room && history?.visible().flatMap(event => {
       const row = event.getRoomId() === room.roomId ? messageRow(event) : null;
       return row ? [row] : [];
     });
+    const messages = visible && withReplyQuotes(visible);
     const request = this.request;
     const verification: VerificationView | undefined = request && {
       device: request.otherDeviceId,
