@@ -7,6 +7,7 @@ import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions"
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction, friendError } from "./friend-api";
 import { friendShareUrl } from "./friend-share-links";
+import { useFriendReadPosition } from "./use-friend-read-position";
 
 export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
@@ -103,8 +104,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, onSwitchAccount, back, refreshState }: {
-  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, onSwitchAccount, back, refreshState }: {
+  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState(shareAgentId || "");
@@ -133,6 +134,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const replyUnavailable = Boolean(replyTarget && !messageReplies);
   const linkedAgent = requestedAgent && view?.agents.find(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall);
   const showRoom = view && (!requestedAgent || linkedAgent);
+  useFriendReadPosition(readPositions && showRoom ? profile.code : undefined, { groupId }, view?.messages.at(-1)?.id, timeline, refreshCount);
   const refresh = useCallback(async () => {
     const turn = ++epoch.current;
     try {
@@ -258,8 +260,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           <small>{message.name}{message.agentId && " · Agent"}</small>
           {message.replyTo && <FriendReplyQuote target={view.messages.find(item => item.id === message.replyTo)}
             onJump={id => jumpToFriendMessage(timeline.current, id)} />}
-          <span>{message.text}</span>
-          {message.jobState && message.jobState !== "finished" && <small>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
+          <span data-friend-message-body={message.text ? true : undefined}>{message.text}</span>
+          {message.jobState && message.jobState !== "finished" && <small data-friend-message-body={message.text ? undefined : true}>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
           <div className="friends-message-tools">
             {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
               setReplyTarget(message);
