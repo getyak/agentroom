@@ -409,14 +409,15 @@ try {
   await expect(expired.getByTestId('received-agent-access-expiry')).toHaveCount(0);
   const access = expired.getByTestId('received-agent-access');
   await expect(access).toHaveAccessibleName('查看访问权限');
-  await expect(access).toHaveAttribute('href', granted.url);
+  await expect(access).toHaveAttribute('href', '/friends#received=' + granted.conversationId);
   assert.equal((await received(afterExpiry)).invitations.find(item => item.id === acceptedAgent.id)?.conversationId, granted.conversationId);
   await access.click();
-  const originalChat = expiredPage.getByTestId('agent-share-conversation');
+  const originalChat = expiredPage.getByTestId('received-agent-resume');
+  await expect(originalChat).toHaveAttribute('data-conversation-id', granted.conversationId);
   await expect(originalChat.getByTestId('agent-share-name')).toContainText(acceptedAgent.name);
-  await expect(originalChat.getByTestId('agent-share-status')).toContainText('分享已到期');
+  await expect(originalChat.getByTestId('received-agent-resume-access')).toContainText('分享已到期');
   await expect(originalChat.getByTestId('agent-share-message-input')).toHaveCount(0);
-  await expect(originalChat.getByTestId('agent-share-empty-title')).toHaveText('暂无历史消息');
+  await expect(originalChat.getByTestId('received-agent-resume-empty')).toHaveText('暂无历史消息');
   await expiredPage.screenshot({ path: join(evidence, 'expired-agent-access.png') });
   console.log('PASS a received Agent card identifies its exact owner and expiry, then routes expired access to its original conversation');
 } finally {

@@ -1397,7 +1397,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
-          ...(accountIdentity.browser && { ownedAgentThreads: mobileSources.readThreadIndex(person.code,
+          ...(accountIdentity.browser && { receivedAgentResume: true, ownedAgentThreads: mobileSources.readThreadIndex(person.code,
             ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
@@ -1498,6 +1498,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           request, session, browser: accountIdentity.browser, origin, cookie, cookieKey, macDownloadUrl: download?.href,
           authorizeSource,
           accountSessionHash: session && !accountIdentity.browser ? digest(accountIdentity.token) : null,
+          browserSessionHash: session && accountIdentity.browser && input.action === 'card-received-resume' ? digest(accountIdentity.token) : null,
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });
         return json(response, 200, result, headers);

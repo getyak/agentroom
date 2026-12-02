@@ -8,6 +8,7 @@ export const agentCardActions = {
   'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
+  'card-received-resume': ['actorCode', 'conversationId', 'sessionBinding'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
   'card-handoff': ['token', 'conversationId'],
@@ -18,7 +19,7 @@ export const agentCardActions = {
 export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-handoff']);
 export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
-const receivedAgentCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
+const receivedAgentCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff', 'card-received-resume']);
 
 const hour = 3600_000;
 const day = 24 * hour;
@@ -206,6 +207,7 @@ export class AgentCardSharing {
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
       if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
       if (action === 'card-received-answer') return this.answerReceived(input, ctx.session, ctx.origin);
+      if (action === 'card-received-resume') return this.resumeReceived(input, ctx);
       if (!ctx.accountSessionHash || ctx.browser) throw denied();
       const card = this.card(input.token);
       const conversation = this.conversation(validate(uuidPattern, input.conversationId));
@@ -371,6 +373,27 @@ export class AgentCardSharing {
       .all(session.code, ...ids);
     const valid = new Set(rows.filter(card => this.eligible(card, session)).map(card => card.conversation_id));
     return ids.filter(id => valid.has(id));
+  }
+
+  resumeReceived(input, ctx) {
+    if (!ctx.browserSessionHash) throw denied();
+    const conversationId = validate(uuidPattern, input.conversationId);
+    return this.directory.transaction(() => {
+      const conversation = this.conversation(conversationId);
+      if (conversation?.account !== ctx.session.code) throw unavailable();
+      const card = this.db.prepare("SELECT * FROM agent_cards WHERE id=? AND revoked=0 AND audience<>'public' AND owner<>?")
+        .get(conversation.card_id, ctx.session.code);
+      if (!card || !this.validIdentity(card, conversation, ctx.session)) throw unavailable();
+      const sessionBinding = this.accounts.mac('received-card-browser-session-v1', ctx.browserSessionHash, card.id, conversation.id);
+      if (input.sessionBinding !== undefined) {
+        if (validate(/^[a-f0-9]{64}$/, input.sessionBinding) !== sessionBinding) {
+          throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+        }
+        return { confirmed: true };
+      }
+      return { cardId: card.id, ownerCode: card.owner, card: this.publicCard(card, true),
+        view: this.projectView(card, conversation), sessionBinding };
+    }, false);
   }
 
   answerReceived(input, session, origin) {
@@ -644,9 +667,19 @@ export class AgentCardSharing {
       this.expireJobs(conversation.id);
       return this.conversation(conversation.id);
     });
-    const access = shareExpired ? 'denied' : this.access(conversation);
-    const messages = this.db.prepare('SELECT id, role, text, status, created_at AS createdAt FROM agent_card_messages WHERE conversation_id=? ORDER BY seq')
-      .all(conversation.id);
+    return this.projectView(card, conversation);
+  }
+
+  projectView(card, conversation) {
+    const now = this.clock();
+    const shareExpired = this.shareExpired(card, now);
+    const access = shareExpired ? 'denied' : this.access(conversation, now);
+    const expiredRequest = conversation.access === 'pending' && (shareExpired || access === 'unrequested') ? conversation.request_id : null;
+    const messages = this.db.prepare(`SELECT m.id, m.role, m.text, m.created_at AS createdAt,
+      CASE WHEN m.id=? OR j.status IN ('queued','running') AND j.deadline<=? THEN 'failed' ELSE m.status END AS status
+      FROM agent_card_messages m LEFT JOIN agent_card_jobs j ON j.id=m.id
+      WHERE m.conversation_id=? ORDER BY m.seq`)
+      .all(expiredRequest, now, conversation.id);
     return { conversation: { id: conversation.id, nickname: conversation.nickname },
       access, expiresAt: access === 'allowed' ? conversation.expires_at : null, ...(shareExpired && { shareExpired: true }),
       busy: this.busy(conversation.id), messages };

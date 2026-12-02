@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
-import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
+import { ChatSendButton } from "./ChatMessage";
+import { AgentShareMessages } from "./AgentShareMessages";
 import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
 import { SharedAgentProfile, sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import { api, key, RequestError } from "./api";
 import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
 import { friendError } from "./friend-api";
-import { RichText } from "./Markdown";
+import type { AgentCardConversation as CardConversation } from "./received-agent-resume";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import "./styles.css";
@@ -27,22 +28,6 @@ type CardPreview = {
   authProviders?: FriendsProvider[];
   macDownloadUrl?: string;
 };
-type CardMessage = {
-  id: string;
-  role: "visitor" | "agent";
-  text: string;
-  createdAt?: number;
-  status?: "pending" | "queued" | "running" | "sent" | "failed" | "denied";
-};
-type CardConversation = {
-  conversation: { id: string; nickname: string };
-  messages: CardMessage[];
-  access: "unrequested" | "pending" | "allowed" | "denied";
-  expiresAt: number | null;
-  shareExpired?: boolean;
-  busy: boolean;
-};
-
 const releaseUrl = "https://github.com/getyak/agentroom/releases";
 const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
 const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
@@ -287,7 +272,6 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   </>;
   const portrait = sharedAgentPortrait(card);
   const avatar = <Avatar contact={portrait} />;
-  const date = (value: number) => new Date(value).toLocaleDateString("zh-CN", { month: "long", day: "numeric" });
 
   if (view) return <section className="im-app agent-share-shell" data-testid="agent-share-card">
     <aside className="im-list-panel agent-share-inbox" data-testid="agent-share-inbox" aria-label="会话列表">
@@ -311,20 +295,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
         nearBottom.current = node.scrollHeight - node.scrollTop - node.clientHeight < 100;
         if (nearBottom.current) setNewMessages(false);
       }}>
-        {view.messages.map((message, index) => {
-          const incoming = message.role === "agent";
-          const day = message.createdAt ? date(message.createdAt) : null;
-          const previousAt = view.messages[index - 1]?.createdAt;
-          return <div key={message.id} className="agent-share-message-group">
-            {day && (!previousAt || day !== date(previousAt)) && <div className="im-date"><span>{day}</span></div>}
-            <ChatBubble incoming={incoming} label={incoming ? `${card.name} 的回复` : "你的消息"}
-              messageId={message.id} testId={`agent-share-message-${message.role}`}
-              avatar={incoming && <button type="button" className="im-message-avatar" aria-label="查看 Agent 名片" onClick={() => setProfileOpen(true)}><Avatar contact={portrait} size="small" /></button>}
-              actions={<div className="im-message-actions"><CopyMessageButton text={message.text} onError={setProblem} onCopied={() => setCopyNotice("已复制消息")} /></div>}>
-              {incoming ? <RichText text={message.text} /> : <span className="agent-share-plain-message">{message.text}</span>}
-            </ChatBubble>
-          </div>;
-        })}
+        <AgentShareMessages card={card} messages={view.messages} onProfile={() => setProfileOpen(true)}
+          onError={setProblem} onCopied={() => setCopyNotice("已复制消息")} />
         {!view.messages.length && <div className="im-conversation-start">
           {avatar}<h2 data-testid="agent-share-empty-title">{view.shareExpired ? "暂无历史消息" : <>和 {card.name} 聊聊</>}</h2>
           {!view.shareExpired && card.description && <p data-testid="agent-share-description">{card.description}</p>}

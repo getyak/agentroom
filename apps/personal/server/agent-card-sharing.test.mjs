@@ -29,7 +29,7 @@ async function fixture(t) {
       method: action ? 'POST' : 'GET', headers: { Origin: service.origin, 'Content-Type': 'application/json', ...authorization },
       body: action ? JSON.stringify({ action, ...fields }) : undefined,
     });
-    return { status: res.status, body: await res.json(), cookie: res.headers.get('set-cookie') };
+    return { status: res.status, body: await res.json(), cookie: res.headers.get('set-cookie'), cache: res.headers.get('cache-control') };
   }
   async function ok(...args) {
     const res = await raw(...args);
@@ -234,6 +234,92 @@ test('a person can feature only an active public Agent conversation link they ow
   assert.equal((await preview()).cardToken, published.token);
   await f.ok('card-revoke', { cardId: published.id }, owner.auth);
   assert.deepEqual(await preview(), { name: '书友', description: '聊聊书', sample: '阅读笔记' });
+});
+
+test('the browser resumes only the exact existing addressed Agent conversation under its current session', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('resume-owner@example.test');
+  const recipient = await f.login('resume-recipient@example.test', true);
+  const other = await f.login('resume-other@example.test', true);
+  assert.equal(recipient.receivedAgentResume, true);
+  assert.equal(owner.receivedAgentResume, undefined);
+  const { card } = await f.create(owner.auth, { audience: 'email', recipient: 'resume-recipient@example.test', shareDuration: '1d' });
+  const { card: sameName } = await f.create(owner.auth, { audience: 'email', recipient: 'resume-recipient@example.test' });
+  const { card: publicCard } = await f.create(owner.auth);
+  const { card: unopened } = await f.create(owner.auth, { audience: 'email', recipient: 'resume-recipient@example.test' });
+  const opened = await f.open(card, {}, recipient.auth);
+  const otherConversation = await f.open(sameName, {}, recipient.auth);
+  const anonymous = await f.open(publicCard);
+  await f.ok('card-send', { token: card.token, conversationId: opened.conversation.id, clientId: randomUUID(),
+    text: 'Retain this exact message' }, recipient.auth);
+  const exact = { actorCode: recipient.profile.code, conversationId: opened.conversation.id };
+  const resume = (fields = exact, auth = recipient.auth) => f.raw('card-received-resume', fields, auth);
+  const cardCounts = () => {
+    const db = new DatabaseSync(f.databasePath, { readOnly: true });
+    try {
+      return ['conversations', 'sessions', 'handoffs', 'messages', 'jobs'].map(table =>
+        db.prepare(`SELECT COUNT(*) AS count FROM agent_card_${table}`).get().count);
+    } finally { db.close(); }
+  };
+  const before = cardCounts();
+  const first = await resume();
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.cookie, null);
+  assert.equal(first.cache, 'no-store');
+  assert.equal(first.body.cardId, card.id);
+  assert.equal(first.body.ownerCode, owner.profile.code);
+  assert.equal(first.body.view.conversation.id, exact.conversationId);
+  assert.deepEqual(first.body.view.messages.map(message => message.text), ['Retain this exact message']);
+  assert.match(first.body.sessionBinding, /^[a-f0-9]{64}$/);
+  const confirm = { ...exact, sessionBinding: first.body.sessionBinding };
+  assert.deepEqual((await resume(confirm)).body, { confirmed: true });
+  const denied = [
+    await resume(exact, {}),
+    await resume(exact, other.auth),
+    await resume({ ...exact, actorCode: other.profile.code }, other.auth),
+    await resume({ ...exact, actorCode: owner.profile.code }, owner.auth),
+    await resume({ ...exact, conversationId: randomUUID() }),
+    await resume({ ...exact, conversationId: anonymous.conversation.id }, { Cookie: recipient.auth.Cookie + '; ' + anonymous.auth.Cookie }),
+    await resume({ ...confirm, conversationId: otherConversation.conversation.id }),
+  ];
+  for (const result of denied) {
+    assert.ok([401, 403, 404, 409].includes(result.status), JSON.stringify(result.body));
+    assert.equal(result.cookie, null);
+    assert.equal(result.body.view, undefined);
+  }
+  const pending = await f.ok('card-received', { actorCode: recipient.profile.code, scope: 'pending' }, recipient.auth);
+  assert.deepEqual(pending.invitations.map(item => item.id), [unopened.id]);
+  assert.deepEqual(cardCounts(), before);
+  f.advance(60_000);
+  const replacement = await f.login('resume-recipient@example.test', true);
+  assert.equal(replacement.profile.code, recipient.profile.code);
+  assert.equal((await resume(confirm, replacement.auth)).status, 409);
+  f.advance(card.expiresAt - f.now);
+  const expired = await resume();
+  assert.equal(expired.body.view.shareExpired, true);
+  assert.equal(expired.body.view.access, 'denied');
+  assert.equal(expired.body.view.messages[0].text, 'Retain this exact message');
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.equal((await resume(confirm)).status, 404);
+  assert.equal((await resume()).body.view, undefined);
+});
+
+test('the exact browser route loses Friends-only history immediately when the relationship is removed', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('resume-friend-owner@example.test');
+  const recipient = await f.login('resume-friend-recipient@example.test', true);
+  const { relationship } = await f.ok('request', { code: recipient.profile.code, version: 0 }, owner.auth);
+  const friends = await f.ok('respond', { code: owner.profile.code, version: relationship.version, decision: 'accept' }, recipient.auth);
+  const { card } = await f.create(owner.auth, { audience: 'friend', recipient: recipient.profile.code });
+  const opened = await f.open(card, {}, recipient.auth);
+  const exact = { actorCode: recipient.profile.code, conversationId: opened.conversation.id };
+  const first = await f.ok('card-received-resume', exact, recipient.auth);
+  await f.ok('respond', { code: owner.profile.code, version: friends.relationship.version, decision: 'remove' }, recipient.auth);
+  for (const fields of [exact, { ...exact, sessionBinding: first.sessionBinding }]) {
+    const denied = await f.raw('card-received-resume', fields, opened.auth);
+    assert.equal(denied.status, 404);
+    assert.equal(denied.body.view, undefined);
+  }
 });
 
 test('shared profile is scoped to the intended recipient and pinned at creation', async t => {

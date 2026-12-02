@@ -744,6 +744,13 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 定向 Agent 邀请的待处理区域为 `web-agent-requests`，沿用 `received-agent-row`、`received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。明确处理后焦点返回该区标题，可从联系人查看后续状态。
 
+有权查看的待批准、拒绝或到期会话可打开 `/friends#received=<conversationId>`。页面两次核对当前登录与原对话后显示记录，并移除失去授权的内容。已授权的普通「打开对话」仍然进入原发送界面。
+
+- `received-agent-access` — 待批准、拒绝或到期名片的只读入口。
+- `received-agent-resume` — 精确原对话状态，获得授权后才带 `data-conversation-id`。
+- `received-agent-resume-history` / `received-agent-resume-access` — 原记录和当前访问状态。
+- `received-agent-resume-profile` / `received-agent-resume-back` — 查看名片和返回会话列表。
+
 远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息。`web-agent-search-toggle` 和 `web-agent-search` 搜索完整聊天记录，匹配项在 `web-agent-search-results` 中以 `web-agent-search-turn` 展示，`web-agent-search-more` 加载更早的匹配项。
 
 `web-agent-unread` 统计远程 Agent 的未读终态结果。浏览器获得焦点并在会话时间线中实际显示对应回复或终态提示后，才会提交逐条已读回执。查看搜索结果保留原来的未读状态。

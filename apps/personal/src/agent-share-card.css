@@ -34,6 +34,10 @@
 .friends-page:has(.agent-share-shell) { padding: 0; }
 .friends-page body > main:has(.agent-share-shell) { max-width: none; margin: 0; padding: 0; border: 0; border-radius: 0; }
 .im-app.agent-share-shell { grid-template-columns: clamp(196px, 22vw, 282px) minmax(0, 1fr); background: var(--im-sidebar); }
+.im-app.agent-share-resume { grid-template-columns: minmax(0, 1fr); }
+.agent-share-return { display: inline-flex; flex: none; align-items: center; gap: 6px; min-height: 44px; }
+.agent-share-resume-status { padding-block: 6px 16px; }
+.agent-share-resume-status h1 { font-size: 1.25rem; }
 .agent-share-inbox { padding: 5px 7px; }
 .agent-share-inbox-title { display: flex; align-items: center; gap: 8px; min-height: 53px; padding: 0 9px; color: var(--im-muted); font-weight: 600; }
 .agent-share-inbox .im-chat-row { min-height: 54px; gap: 8px; padding: 6px 9px; }

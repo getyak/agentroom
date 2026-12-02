@@ -70,6 +70,7 @@ export type FriendsState = {
   conversationMute?: boolean;
   conversationPreferenceSources?: string[];
   receivedConversations?: ReceivedAgentPage;
+  receivedAgentResume?: true;
   ownedAgentThreads?: OwnedThreadPage;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
