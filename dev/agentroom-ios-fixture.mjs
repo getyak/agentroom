@@ -102,6 +102,7 @@ const cardOwner = await enroll(emails.owner, 'Agent Owner');
 const peerAuth = { bearer: peer.sessionToken };
 const groupAgentId = randomUUID();
 let acceptedGroupId;
+let directReplyTarget;
 let receivedCards;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
@@ -146,6 +147,7 @@ control = createServer(async (request, response) => {
   try {
     if (command === 'contract') {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
+        messageReplies: phone.messageReplies === true,
         friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
         ...(matrix && { matrix: matrix.contract }) });
     }
@@ -218,12 +220,18 @@ control = createServer(async (request, response) => {
       if (lookup.relationship?.state === 'pending') {
         await friend({ action: 'respond', code: phone.profile.code, version: lookup.relationship.version, decision: 'accept' }, peerAuth);
       }
-      await friend({ action: 'send', code: phone.profile.code, text: 'Hello from the desktop account.', clientId: randomUUID() }, peerAuth);
+      const { message } = await friend({ action: 'send', code: phone.profile.code, text: 'Hello from the desktop account.', clientId: randomUUID() }, peerAuth);
+      directReplyTarget = message.id;
       return responseJSON(response, { ok: true });
     }
     if (command === 'read-friend') {
       const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
       return responseJSON(response, { ok: messages.some(message => message.text === 'Hello from the iPhone account.') });
+    }
+    if (command === 'read-friend-reply') {
+      const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
+      return responseJSON(response, { ok: Boolean(directReplyTarget) && messages.some(message =>
+        message.from === phone.profile.code && message.replyTo === directReplyTarget && message.text === 'Reply from the iPhone.') });
     }
     if (command === 'live-friend-message') {
       await friend({ action: 'send', code: phone.profile.code, text: 'Desktop followed up while the chat was open.',

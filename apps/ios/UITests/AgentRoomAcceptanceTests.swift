@@ -7,6 +7,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let run: String
         let email: String
         let peerCode: String
+        let messageReplies: Bool?
         let invitation: String
         let friendsOrigin: String
         let sourceOrigin: String
@@ -102,6 +103,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(message("Hello from the iPhone account.", in: app))
         let crossed: Status = try await read("read-friend", at: endpoint)
         XCTAssertTrue(crossed.ok)
+        if fixture.messageReplies == true {
+            message("Hello from the desktop account.", in: app).press(forDuration: 0.8)
+            tap(identified("room-message-reply", in: app))
+            wait(identified("room-reply-preview", in: app))
+            send("Reply from the iPhone.", in: app)
+            wait(identified("room-reply-quote", in: app))
+            let reply: Status = try await read("read-friend-reply", at: endpoint)
+            XCTAssertTrue(reply.ok)
+        }
         let live: Status = try await read("live-friend-message", at: endpoint)
         XCTAssertTrue(live.ok)
         wait(message("Desktop followed up while the chat was open.", in: app))
