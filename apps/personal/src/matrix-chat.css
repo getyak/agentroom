@@ -182,3 +182,22 @@
 .matrix-media-message .im-icon, .matrix-media-message .im-text-button { color: inherit; }
 .matrix-media-message .im-text-button { justify-self: start; }
 .matrix-media-draft audio, .matrix-media-message audio { width: min(100%, 16rem); height: 36px; }
+
+.matrix-agent-checklist {
+  display: grid;
+  gap: 6px;
+  padding: 8px 12px;
+}
+.matrix-agent-checklist > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.matrix-agent-checklist pre {
+  max-height: 8rem;
+  margin: 0;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

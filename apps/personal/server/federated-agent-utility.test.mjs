@@ -9,6 +9,7 @@ import { Messenger } from './messenger.mjs';
 import { digest } from './store.mjs';
 import { ProjectResources } from './project-resources.mjs';
 import { createPersonalServer } from './index.mjs';
+import { matrixAgentRequestText, readMatrixAgentChecklist } from '../src/matrix-agent-checklist.ts';
 
 const owner = { ownerMxid: '@owner:beta.test', sourceDeviceId: 'DEVICE-A', sourceGeneration: 'owner-signing-key-a' };
 const peerMxid = '@peer:alpha.test';
@@ -1009,7 +1010,14 @@ test('a withdrawn publication returns a body-free refusal only to the original d
 });
 
 test('a verified Agent result writes only to the caller-selected project and replays its receipt', async t => {
-  const source = await fixture(t, { output: () => ({ markdown: '- 验证项目清单' }) });
+  const file = new File(['- 核验项目清单\n- 保留指定内容\n'], '核验.md');
+  const checklist = await readMatrixAgentChecklist(file);
+  const purpose = matrixAgentRequestText('把整理好的清单交回我的项目', checklist);
+  const source = await fixture(t, { output: ({ context }) => {
+    assert.equal(context.task, purpose);
+    assert.deepEqual(context.sources, []);
+    return { markdown: context.task.includes(checklist.text) ? checklist.text.trim() : 'missing checklist' };
+  } });
   const caller = await fixture(t);
   const projects = await mkdtemp(join(tmpdir(), 'agentroom-caller-projects-'));
   t.after(() => rm(projects, { recursive: true, force: true }));
@@ -1043,18 +1051,21 @@ test('a verified Agent result writes only to the caller-selected project and rep
   const view = () => local({ action: 'device-view' });
   const { targetKey } = (await view()).cards[0];
   const opts = { action: 'device-project-save', targetKey, requestId, directory: callerPath,
-    expectedResultHash: digest('- 验证项目清单') };
-  const input = { requestId, publicationId: card.publicationId, targetKey, purpose: '把整理好的清单交回我的项目' };
+    expectedResultHash: digest(checklist.text.trim()) };
+  const input = { requestId, publicationId: card.publicationId, targetKey, purpose };
   await assert.rejects(local(opts), { code: 'agent_call_access_changed' });
   const delivery = await local({ action: 'prepare-device-call', input });
   await local({ action: 'device-call-sent', requestId });
   const pending = await source.packet(delivery.envelope);
   assert.equal(pending.state, 'pending');
+  assert.equal(pending.purpose, purpose);
+  assert.equal(source.executed.length, 0);
   await fromSource({ kind: 'receipt', event: { version: 1, requestId, publicationId: card.publicationId, requestVersion: 1, state: 'pending' } });
   await assert.rejects(local(opts), { code: 'agent_call_access_changed' });
   await source.command({ action: 'decide', requestKey: pending.id, decision: { version: pending.version, action: 'allow', duration: 'once' } });
   await source.application.worker.promise;
   await source.application.federatedAgentHost.flush();
+  assert.equal(source.executed.length, 1);
   const completed = source.sent.find(row => row.event.requestId === requestId && row.event.state === 'succeeded');
   assert.ok(completed);
   await fromSource({ kind: 'receipt', event: completed.event });
@@ -1086,6 +1097,7 @@ test('a verified Agent result writes only to the caller-selected project and rep
   await fromSource({ kind: 'receipt', event: { version: 1, requestId: deniedId, publicationId: card.publicationId,
     requestVersion: decision.version, state: 'denied' } });
   await assert.rejects(local({ ...opts, requestId: deniedId }), { code: 'agent_call_access_changed' });
+  assert.equal(source.executed.length, 1);
   assert.deepEqual(await readdir(callerPath), [receipt.filename]);
   assert.equal(caller.application.store.list('caller_project_result_save').length, 1);
 
