@@ -24,26 +24,28 @@ async function fixture(t, push = null) {
   });
   t.after(async () => { await service.close(); await rm(dataDir, { recursive: true, force: true }); });
 
-  async function call(action, token, values = {}) {
+  async function call(action, token, values = {}, { cookie, origin = service.origin } = {}) {
     const response = await fetch(service.origin + '/api/friends', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', Origin: service.origin,
+      headers: { 'Content-Type': 'application/json', ...(origin && { Origin: origin }),
+        ...(cookie && { Cookie: cookie }),
         ...(token && { Authorization: 'Bearer ' + token }) },
       body: JSON.stringify({ action, ...values }),
     });
-    return { status: response.status, ...(await response.json()) };
+    const accountCookie = response.headers.getSetCookie()[0]?.split(';')[0];
+    return { status: response.status, ...(await response.json()), ...(accountCookie && { cookie: accountCookie }) };
   }
 
-  async function login(name) {
-    const proof = randomToken();
+  async function login(name, browser = false) {
+    const proof = browser ? null : randomToken();
     const email = name + '@example.test';
     const { challengeId } = await call('auth-start', proof, { email });
     const result = await call('auth-verify', proof, { challengeId, code: codes.get(email), name });
     assert.equal(result.status, 200);
-    return { token: result.sessionToken, code: result.profile.code };
+    return { token: result.sessionToken, code: result.profile.code, cookie: result.cookie };
   }
 
-  return { call, login, notices, addTime: ms => { clock += ms; } };
+  return { call, login, notices, now: () => clock, addTime: ms => { clock += ms; } };
 }
 
 test('mobile proof is usable only to verify the named source and ends at logout or expiry', async t => {
@@ -79,6 +81,66 @@ test('the private mobile directory is scoped to the same account and pins source
   assert.equal((await call('mobile-source-list', owner.token)).sources.length, 1);
   assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
   assert.deepEqual((await call('mobile-source-list', owner.token)).sources, []);
+});
+
+test('only the pinned verified account can read the owned Agent catalog', async t => {
+  const { call, login, now, addTime } = await fixture(t);
+  const owner = await login('owner');
+  addTime(60_001);
+  const browser = await login('owner', true);
+  const stranger = await login('stranger', true);
+  const agents = [{ id: 'roo', name: 'Roo', description: 'Research Agent', status: 'ready' }];
+  assert.equal(browser.code, owner.code);
+  assert.equal((await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'My Mac', agents })).status, 200);
+
+  const actor = { actorCode: owner.code };
+  const native = await call('owned-agent-sources', owner.token, actor, { origin: null });
+  const web = await call('owned-agent-sources', null, actor, browser);
+  const expected = [{ id: sourceId, name: 'My Mac', agents, updatedAt: new Date(now()).toISOString() }];
+  assert.deepEqual(native, { status: 200, sources: expected });
+  assert.deepEqual(web, { status: 200, sources: expected });
+  assert.deepEqual((await call('mobile-source-list', owner.token)).sources, [{ ...expected[0], origin: sourceOrigin }]);
+  assert.equal((await call('mobile-source-list', null, {}, browser)).status, 401);
+
+  assert.equal((await call('owned-agent-sources', null, actor)).status, 401);
+  const { proof } = await call('mobile-proof', owner.token, { sourceOrigin });
+  assert.equal((await call('owned-agent-sources', proof, actor)).status, 401);
+  assert.equal((await call('owned-agent-sources', owner.token)).status, 409);
+  assert.equal((await call('owned-agent-sources', null, { actorCode: owner.code.toLowerCase() }, browser)).status, 409);
+  assert.equal((await call('owned-agent-sources', null, actor, stranger)).status, 409);
+  assert.deepEqual((await call('owned-agent-sources', null, { actorCode: stranger.code }, stranger)).sources, []);
+  assert.equal((await call('owned-agent-sources', null, actor, { ...browser, origin: null })).status, 403);
+  assert.equal((await call('owned-agent-sources', null, actor, { ...browser, origin: 'https://unrelated.example' })).status, 403);
+  assert.equal((await call('owned-agent-sources', null, { ...actor, sourceOrigin }, browser)).status, 400);
+  assert.equal((await call('auth-logout', null, actor, browser)).status, 200);
+  assert.equal((await call('owned-agent-sources', null, actor, browser)).status, 401);
+});
+
+test('the owned catalog reflects renames and removal by source ID and keeps duplicate names', async t => {
+  const { call, login, now, addTime } = await fixture(t);
+  const owner = await login('owner');
+  const agent = { id: 'roo', name: 'Roo', description: '', status: 'unknown' };
+  const first = { sourceId, sourceOrigin, sourceName: 'My Mac', agents: [agent, { ...agent, id: 'roo-copy' }] };
+  const second = { ...first, sourceId: 'second-source', sourceOrigin: 'https://another.example' };
+  const publish = snapshot => call('mobile-source-publish', owner.token, snapshot);
+  const list = () => call('owned-agent-sources', owner.token, { actorCode: owner.code });
+  assert.equal((await publish(first)).status, 200);
+  assert.equal((await publish(second)).status, 200);
+  let result = await list();
+  assert.deepEqual(result.sources?.map(source => [source.id, source.name]), [[sourceId, 'My Mac'], ['second-source', 'My Mac']]);
+  assert.deepEqual(result.sources[0].agents, first.agents);
+  const originalObservation = result.sources[1].updatedAt;
+
+  addTime(1000);
+  const renamed = { ...first, sourceName: 'Renamed Mac', agents: [{ ...agent, name: 'Renamed Roo' }] };
+  assert.equal((await publish(renamed)).status, 200);
+  result = await list();
+  assert.deepEqual(result.sources, [
+    { id: 'second-source', name: 'My Mac', agents: second.agents, updatedAt: originalObservation },
+    { id: sourceId, name: 'Renamed Mac', agents: renamed.agents, updatedAt: new Date(now()).toISOString() },
+  ]);
+  assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
+  assert.deepEqual((await list()).sources, [result.sources[0]]);
 });
 
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {

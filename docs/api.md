@@ -622,6 +622,8 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
 
+`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。读取目录只提供发现能力，iPhone 访问来源仍使用原生 `mobile-source-list` 与独立配对授权。
+
 ### 临时组队
 
 在个人工作区从自己的普通私聊发起。MCP、原生个人服务会话和访客身份不参与自动派工。本机助手及已经连接的 A2A 联系人使用现有执行队列。

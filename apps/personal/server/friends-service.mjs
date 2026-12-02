@@ -48,6 +48,7 @@ const actionFields = {
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
+  'owned-agent-sources': ['actorCode'],
   'mobile-push-register': ['token'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
@@ -812,6 +813,12 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      if (input?.action === 'owned-agent-sources') {
+        if (!session) throw mustLogin();
+        checkRate(buckets, `owned-agent-sources:${session.device}`, 120);
+        if (input.actorCode !== session.code) throw loginChanged();
+        return json(response, 200, mobileSources.list(session.code));
+      }
       if (input?.action === 'mobile-inbox') {
         if (accountIdentity.browser || !session) throw mustLogin();
         checkRate(buckets, `mobile-inbox:${session.device}`, 90);
@@ -838,7 +845,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (input.action === 'mobile-proof-check') return json(response, 200, mobileSources.verify(accountIdentity.token, sourceOrigin));
         if (input.action === 'mobile-source-publish') return json(response, 200, mobileSources.publish(session.code, sourceOrigin, input));
         if (input.action === 'mobile-source-remove') return json(response, 200, mobileSources.remove(session.code, input.sourceId));
-        return json(response, 200, mobileSources.list(session.code));
+        return json(response, 200, mobileSources.list(session.code, { includeOrigin: true }));
       }
 
       if (input && !publicAgentCardActions.has(input.action)) {

@@ -71,9 +71,10 @@ export class FriendsMobileSources {
     return { ok: true };
   }
 
-  list(owner) {
+  list(owner, { includeOrigin = false } = {}) {
     const sources = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
-    return { sources: sources.map(row => ({ id: row.source_id, name: row.source_name, origin: row.source_origin,
+    return { sources: sources.map(row => ({ id: row.source_id, name: row.source_name,
+      ...(includeOrigin && { origin: row.source_origin }),
       agents: JSON.parse(row.agents), updatedAt: new Date(row.updated_at).toISOString() })) };
   }
 

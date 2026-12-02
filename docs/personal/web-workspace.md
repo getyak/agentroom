@@ -2,6 +2,7 @@
 
 在配置了邮箱投递的 Friends 服务上打开 `/` 或 `/app`。用现有 AgentRoom 邮箱账号登录，查看好友、群聊、Agent 和登录会话。原有 `/friends` 入口和邀请链接继续可用。
 
+- **我的工作区** 显示同一账号的 Mac 伴侣目录，包括已选 Agent、发布时的状态和最近发布时间。在 Mac 上启用 iPhone 伴侣后才能发布目录。Web 在这里提供查看和刷新。
 - **远程 Agent** 由部署者配置，只有被授予访问的已验证邮箱账号能看到。浏览器登录后即可发起 A2A 对话。
 - **本机 Agent** 在 Agent 页下载约 100 KB 的运行器。解压后运行 `node runner.mjs doctor` 检查本机配置，再根据页面配对并启动。Linux、WSL 2 和 macOS 走同一套协议。参见[运行器安装与诊断](paired-runner.md)。
 - **登录会话** 在账号设置中可以查看并撤销其他 Web 或桌面 Friends 会话。Matrix 设备由其 homeserver 和客户端管理。
