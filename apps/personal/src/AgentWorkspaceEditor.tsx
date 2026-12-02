@@ -135,7 +135,7 @@ export function AgentWorkspaceEditor({ contactId, onFileChanged, updatedSoul }: 
         </select>
       </label>
       <label className="im-agent-field">{file ? `正文 · 第 ${file.revision} 版` : "正文 · 尚未保存"}
-        <textarea className="im-agent-workspace-text" value={draft} data-testid="im-agent-workspace-text" rows={8}
+        <textarea className="im-agent-workspace-text" value={draft.replace(/\r\n?/g, "\n")} data-testid="im-agent-workspace-text" rows={8}
           disabled={loading || saving} onChange={event => { setDraft(event.target.value); setSelection(null); setMessage(""); }}
           onSelect={event => {
             const { value, selectionStart: start, selectionEnd: end } = event.currentTarget;
