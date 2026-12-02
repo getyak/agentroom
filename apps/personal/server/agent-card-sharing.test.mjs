@@ -261,6 +261,23 @@ test('sent receipts recover expired prior requests and jobs completed during a d
   await send('Current request');
   assert.deepEqual((await list({ status: 'expired' })).requests.map(item => item.requestId), [first.pendingRequestId]);
   assert.deepEqual((await list({ status: 'approved' })).requests.map(item => item.requestId), [second.pendingRequestId]);
+
+  const { card: closedCard } = await f.create(owner.auth, {
+    audience: 'email', recipient: 'expired-sent-peer@example.test', requireApproval: true,
+  });
+  const closed = await f.open(closedCard, {}, peer.auth);
+  const pending = await f.ok('card-send', { token: closedCard.token, conversationId: closed.conversation.id,
+    clientId: randomUUID(), text: 'Approved and later withdrawn by the owner' }, peer.auth);
+  const decision = { conversationId: closed.conversation.id, requestId: pending.pendingRequestId };
+  await f.ok('card-decide', { ...decision, decision: 'once' }, owner.auth);
+  const approvedAt = f.now;
+  clearMarker(pending.pendingRequestId, 'pending');
+  f.advance(10);
+  await f.ok('card-decide', { ...decision, decision: 'deny' }, owner.auth);
+  await f.restart();
+  const historical = (await list({ status: 'approved' })).requests.find(item => item.requestId === pending.pendingRequestId);
+  assert.equal(historical?.decidedAt, approvedAt);
+  assert.equal(historical?.expiresAt, undefined);
 });
 
 test('a visitor can withdraw the exact pending approval and retry in the same shared conversation', async t => {

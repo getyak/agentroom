@@ -167,8 +167,13 @@ export class AgentCardSharing {
     }
     // Old runtimes only retained the latest identifiable request on the conversation.
     this.db.exec(`UPDATE agent_card_messages AS m
-      SET approval_status=CASE c.decision WHEN 'deny' THEN 'denied'
-        ELSE CASE WHEN c.decision IS NOT NULL THEN 'approved' ELSE 'pending' END END,
+      SET approval_status=CASE
+        WHEN m.approval_status='pending' AND EXISTS(SELECT 1 FROM agent_card_jobs j WHERE j.id=m.id) THEN 'approved'
+        WHEN c.decision='deny' THEN 'denied'
+        WHEN c.decision IS NOT NULL THEN 'approved'
+        ELSE 'pending' END,
+        approval_at=COALESCE(m.approval_at, CASE WHEN m.approval_status='pending'
+          THEN (SELECT j.created_at FROM agent_card_jobs j WHERE j.id=m.id) END),
         approval_expires_at=c.expires_at
       FROM agent_card_conversations AS c
       WHERE m.id=c.request_id AND m.role='visitor' AND c.account IS NOT NULL
