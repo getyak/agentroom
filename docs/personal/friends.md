@@ -119,6 +119,14 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 Web 请求页从账号快照读取好友申请和群聊邀请。支持账号绑定的服务向已登录账号返回 `requestActors: true`。`respond` 和 `group-answer` 随请求提交的 `actorCode` 必须与当前验证会话一致。服务仍按实际关系版本或群成员状态处理接受和拒绝。已有客户端可沿用不带该字段的请求。
 
+### 好友私信图片
+
+好友服务可通过 `AGENTROOM_FRIENDS_DIRECT_IMAGE_WRITES=1` 开启私信图片写入。开启后向已验证会话返回 `directImageWrites: true`。此服务端试点默认关闭写入。关闭写入后，当前仍是好友的双方可以读取已提交的图片。解除好友关系会停止从服务取得图片，即使双方仍能通过互关收发文字。图片保存在好友服务的 SQLite 中，沿用好友服务的备份和隐私边界。
+
+`POST /api/friends/direct-image` 接受同源的浏览器 Cookie 或已验证的原生 Bearer 登录。`send-direct-image` 提供当前账号的 `actorCode`、好友码 `code`、稳定的 `clientId` 和标准 Base64 JPEG `base64`，可附上 `caption` 与当前私聊中的 `replyTo`。每次只接收一张图，源文件最多 512 KiB、400 万像素。服务重新编码为最长边 1600 像素的 JPEG，移除原有元数据。存储默认每个发送账号最多 64 MiB，全服务最多 1 GiB。
+
+成功返回带 `image: {contentType, width, height, bytes}` 的普通消息。时间线只返回描述，旧客户端可显示「[图片]」和说明。`read-direct-image` 提供 `actorCode`、`code` 和确切 `messageId`，返回不允许缓存的 `{image, base64}`。每次读取重新核对双方账号、当前好友关系和原消息。图片、消息、修订和私信推送一起提交，推送沿用通用提醒。相同请求重试返回原消息 ID。
+
 ### 私有已读位置
 
 好友服务用已登录状态中的 `readPositions: true` 声明此接口。验证账号提供本人的 `actorCode`，并指定一个私聊对方的名片码 `code` 或一个 `groupId`。省略 `messageId` 时查询当前已读位置，提供可见消息的 ID 时推进位置。返回 `{messageId}`，此前没有有效位置时为 `null`。服务按数据库中的消息顺序比较，重复或较早的请求返回当前值。位置推进与本人的订阅修订号一起提交。

@@ -20,6 +20,15 @@ import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './ag
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
 const API = '/api/friends';
+const directImagePath = '/api/friends/direct-image';
+const directImageLimit = 512 * 1024;
+const directImageBodyLimit = Math.ceil(directImageLimit / 3) * 4 + 32 * 1024;
+const directImageAccountLimit = 64 * 1024 * 1024;
+const directImageServiceLimit = 1024 * 1024 * 1024;
+const directImageFields = {
+  'send-direct-image': ['action', 'actorCode', 'code', 'clientId', 'caption', 'replyTo', 'base64'],
+  'read-direct-image': ['action', 'actorCode', 'code', 'messageId'],
+};
 const webAgentPath = '/api/web-agents';
 const runnerAPI = '/api/agent-runner';
 const runnerDownload = '/downloads/agentroom-runner.tar.gz';
@@ -67,6 +76,8 @@ const forbidden = () => failure(403, 'friend_access_denied', '你无法进行这
 const mustLogin = () => failure(401, 'friend_login_required', '请先登录 AgentRoom 账号');
 const conflict = () => failure(409, 'friend_state_changed', '状态已变化，请刷新后重试');
 const loginChanged = () => failure(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+const imageTooLarge = () => failure(413, 'friend_image_too_large', '图片最大支持 512 KiB');
+const imageUnavailable = () => failure(404, 'friend_image_unavailable', '无法打开这张图片');
 const secureHeaders = {
   'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
@@ -130,11 +141,12 @@ function readAccountToken(request, cookieName) {
   return { token: tokenPattern.test(token || '') ? token : null, browser: true };
 }
 
-async function readJSON(request, limit = 80_000) {
+async function readJSON(request, limit = 80_000, keepStreamOnLimit = false) {
   if (request.headers['content-type']?.split(';')[0].trim() !== 'application/json') throw invalid();
   const bytes = [];
   let size = 0;
-  for await (const chunk of request) {
+  const stream = keepStreamOnLimit ? request.iterator({ destroyOnReturn: false }) : request;
+  for await (const chunk of stream) {
     size += chunk.length;
     if (size > limit) throw failure(413, 'body_too_large', '请求内容过长');
     bytes.push(chunk);
@@ -142,6 +154,26 @@ async function readJSON(request, limit = 80_000) {
   let value;
   try { value = JSON.parse(Buffer.concat(bytes).toString('utf8')); } catch { throw invalid(); }
   return value;
+}
+
+function directImageInput(input) {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' ||
+      !Object.hasOwn(directImageFields, input.action) ||
+      Object.keys(input).some(field => !directImageFields[input.action].includes(field))) throw invalid();
+  return input;
+}
+
+function directImageBytes(base64) {
+  if (typeof base64 !== 'string') throw invalid();
+  if (base64.length > Math.ceil(directImageLimit / 3) * 4) throw imageTooLarge();
+  const data = Buffer.from(base64, 'base64');
+  if (data.byteLength > directImageLimit) throw imageTooLarge();
+  if (data[0] !== 0xff || data[1] !== 0xd8 || data[2] !== 0xff || data.toString('base64') !== base64) throw invalid();
+  return data;
+}
+
+function directImageDescriptor(row) {
+  return { contentType: 'image/jpeg', width: row.width, height: row.height, bytes: row.byte_size };
 }
 
 class FriendDirectory {
@@ -204,6 +236,25 @@ class FriendDirectory {
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
+      CREATE TABLE IF NOT EXISTS friend_direct_images (
+        message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+        sender TEXT NOT NULL REFERENCES people(code), input_hash TEXT NOT NULL,
+        width INTEGER NOT NULL CHECK(width BETWEEN 1 AND 1600),
+        height INTEGER NOT NULL CHECK(height BETWEEN 1 AND 1600),
+        byte_size INTEGER NOT NULL CHECK(byte_size BETWEEN 1 AND ${directImageLimit} AND byte_size=length(data)),
+        data BLOB NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS friend_direct_image_usage (
+        owner TEXT PRIMARY KEY NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>=0)
+      );
+      CREATE TRIGGER IF NOT EXISTS friend_direct_image_charge AFTER INSERT ON friend_direct_images BEGIN
+        INSERT INTO friend_direct_image_usage VALUES (NEW.sender, NEW.byte_size), ('', NEW.byte_size)
+          ON CONFLICT(owner) DO UPDATE SET bytes=bytes+excluded.bytes;
+      END;
+      CREATE TRIGGER IF NOT EXISTS friend_direct_image_credit AFTER DELETE ON friend_direct_images BEGIN
+        UPDATE friend_direct_image_usage SET bytes=bytes-OLD.byte_size WHERE owner IN ('', OLD.sender);
+        DELETE FROM friend_direct_image_usage WHERE owner IN ('', OLD.sender) AND bytes=0;
+      END;
       CREATE TABLE IF NOT EXISTS friend_read_positions (
         reader TEXT NOT NULL REFERENCES people(code),
         scope TEXT NOT NULL CHECK(scope IN ('direct','group')), conversation TEXT NOT NULL,
@@ -638,6 +689,26 @@ class FriendDirectory {
     return pair;
   }
 
+  directImagePair(code, peer) {
+    const pair = this.pair(code, peer);
+    if (this.row(code, peer)?.state !== 'accepted' ||
+        !this.db.prepare('SELECT 1 FROM friend_accounts WHERE code=?').get(peer)) throw imageUnavailable();
+    return pair;
+  }
+
+  readDirectImage(code, peer, messageId) {
+    if (typeof messageId !== 'string' || !messagePattern.test(messageId)) throw invalid();
+    return this.transaction(() => {
+      const [low, high] = this.directImagePair(code, peer);
+      const image = this.db.prepare(`
+        SELECT image.width, image.height, image.byte_size, image.data FROM friend_direct_images image
+        JOIN messages message ON message.id=image.message_id WHERE message.id=? AND message.low=? AND message.high=?
+      `).get(messageId, low, high);
+      if (!image) throw imageUnavailable();
+      return { image: directImageDescriptor(image), base64: Buffer.from(image.data).toString('base64') };
+    }, false);
+  }
+
   mobileInbox(code) {
     const rows = this.db.prepare(`
       WITH contacts(peer) AS (
@@ -667,7 +738,17 @@ class FriendDirectory {
       const pair = this.messagePair(code, peer);
       const messages = this.db.prepare('SELECT * FROM messages WHERE low=? AND high=? ORDER BY seq DESC LIMIT 100')
         .all(...pair).reverse().map(message => this.message(message));
-      if (verified) this.attachReactions('direct', messages);
+      if (verified) {
+        this.attachReactions('direct', messages);
+        if (messages.length && this.row(code, peer)?.state === 'accepted') {
+          const byId = new Map(messages.map(message => [message.id, message]));
+          const rows = this.db.prepare(`
+            SELECT message_id, width, height, byte_size FROM friend_direct_images
+            WHERE message_id IN (${messages.map(() => '?').join(',')})
+          `).all(...byId.keys());
+          for (const row of rows) byId.get(row.message_id).image = directImageDescriptor(row);
+        }
+      }
       return { messages };
     }, false);
   }
@@ -745,15 +826,17 @@ class FriendDirectory {
     });
   }
 
-  send(code, input) {
+  send(code, input, image) {
     const peer = peerCode(input.code), text = validString(input.text, 4000), clientId = receiptKey(input.clientId);
     const replyTo = input.replyTo ?? null;
     return this.transaction(() => {
-      const [low, high] = this.messagePair(code, peer);
+      const [low, high] = image ? this.directImagePair(code, peer) : this.messagePair(code, peer);
       const old = this.db.prepare('SELECT * FROM messages WHERE sender=? AND client_id=?').get(code, clientId);
       if (old) {
-        if (old.low !== low || old.high !== high || old.text !== text || old.reply_to !== replyTo) throw conflict();
-        return { message: this.message(old) };
+        const stored = this.db.prepare('SELECT input_hash, width, height, byte_size FROM friend_direct_images WHERE message_id=?').get(old.id);
+        if (old.low !== low || old.high !== high || old.text !== text || old.reply_to !== replyTo ||
+            stored?.input_hash !== image?.inputHash) throw conflict();
+        return { message: { ...this.message(old), ...(stored && { image: directImageDescriptor(stored) }) } };
       }
       if (replyTo && !this.db.prepare('SELECT 1 FROM messages WHERE id=? AND low=? AND high=?').get(replyTo, low, high)) {
         throw forbidden();
@@ -764,9 +847,18 @@ class FriendDirectory {
         .run(low, high, code, peer, message.created_at);
       this.db.prepare('INSERT INTO messages(id, low, high, sender, client_id, text, created_at, reply_to) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
         .run(message.id, low, high, code, clientId, text, message.created_at, replyTo);
+      if (image) {
+        const usage = this.db.prepare('SELECT bytes FROM friend_direct_image_usage WHERE owner=?');
+        if ((usage.get(code)?.bytes ?? 0) + image.byte_size > directImageAccountLimit ||
+            (usage.get('')?.bytes ?? 0) + image.byte_size > directImageServiceLimit) {
+          throw failure(409, 'friend_image_storage_full', '图片存储空间不足');
+        }
+        this.db.prepare('INSERT INTO friend_direct_images VALUES (?, ?, ?, ?, ?, ?, ?)')
+          .run(message.id, code, image.inputHash, image.width, image.height, image.byte_size, image.data);
+      }
       this.mobilePush.enqueue(peer, { kind: 'friend', noticeId: code, eventId: message.id });
       this.bump(code, peer);
-      return { message: this.message(message) };
+      return { message: { ...this.message(message), ...(image && { image: directImageDescriptor(image) }) } };
     });
   }
 }
@@ -803,9 +895,10 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, iosAppId, providers, providerFetch, webAgents = [] }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false }) {
   // Desktop uses the request helpers from this module without running the standalone service.
   const { WebAgentService } = await import('./web-agents.mjs');
+  const imageCodec = directImageWrites ? await import('./friends-direct-image-codec.mjs') : null;
   const download = macDownloadUrl ? new URL(macDownloadUrl) : null;
   if (download && (download.protocol !== 'https:' || download.username || download.password || download.hash)) {
     throw new Error('客户端安装包需要公开的 HTTPS 下载地址');
@@ -834,6 +927,75 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   directory.agentCards = agentCards;
   const buckets = new Map();
   const shutdown = new AbortController();
+  const imageBodies = new Map();
+  let activeImageBodies = 0, activeImageEncodes = 0;
+
+  async function readDirectImageRequest(request, response, code, ip) {
+    const keys = [`account:${code}`, `ip:${ip}`];
+    const [accountBodies = 0, ipBodies = 0] = keys.map(key => imageBodies.get(key));
+    if (activeImageBodies >= 16 || accountBodies >= 2 || ipBodies >= 6) {
+      response.setHeader('Connection', 'close');
+      throw failure(429, 'friends_busy', '操作频繁，请稍后再试');
+    }
+    imageBodies.set(keys[0], accountBodies + 1);
+    imageBodies.set(keys[1], ipBodies + 1);
+    activeImageBodies++;
+    const deadline = setTimeout(() => request.destroy(), 5000);
+    try {
+      if (Number(request.headers['content-length']) > directImageBodyLimit) throw imageTooLarge();
+      return directImageInput(await readJSON(request, directImageBodyLimit, true));
+    } catch (error) {
+      if (!request.complete && !response.destroyed) response.setHeader('Connection', 'close');
+      throw error;
+    } finally {
+      clearTimeout(deadline);
+      activeImageBodies--;
+      for (const key of keys) {
+        const count = imageBodies.get(key) - 1;
+        if (count) imageBodies.set(key, count);
+        else imageBodies.delete(key);
+      }
+    }
+  }
+
+  async function handleDirectImage(request, response, identity, ip) {
+    const session = accounts.session(identity);
+    if (!session) throw mustLogin();
+    checkRate(buckets, `direct-image-ip:${ip}`, 60);
+    checkRate(buckets, `direct-image-account:${session.code}`, 24);
+    const input = await readDirectImageRequest(request, response, session.code, ip);
+    if (!accounts.session(identity)) throw mustLogin();
+    if (input.actorCode !== session.code) throw loginChanged();
+    const peer = peerCode(input.code);
+    if (input.action === 'read-direct-image') {
+      return json(response, 200, directory.readDirectImage(session.code, peer, input.messageId));
+    }
+    if (!imageCodec) throw failure(403, 'friend_image_writes_disabled', '此服务暂未开放图片发送');
+    directory.directImagePair(session.code, peer);
+    if (input.replyTo !== undefined && (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
+    receiptKey(input.clientId);
+    const caption = input.caption === undefined ? '' : profileText(input.caption, 3990);
+    const data = directImageBytes(input.base64);
+    if (activeImageEncodes >= 2) throw failure(429, 'friends_busy', '操作频繁，请稍后再试');
+    let normalized;
+    activeImageEncodes++;
+    try {
+      normalized = await imageCodec.normalizeDirectImage(data);
+      if (normalized.data.byteLength > directImageLimit) throw imageTooLarge();
+    } catch (error) {
+      throw error instanceof APIError ? error : invalid();
+    } finally {
+      activeImageEncodes--;
+    }
+    if (response.destroyed) return;
+    if (!accounts.session(identity)) throw mustLogin();
+    const text = caption ? `[图片]\n${caption}` : '[图片]';
+    const result = directory.send(session.code, { code: peer, text, clientId: input.clientId, replyTo: input.replyTo },
+      { ...normalized, inputHash: digest(data), byte_size: normalized.data.byteLength });
+    mobilePush.kick();
+    return json(response, 200, result);
+  }
+
   const server = createServer({ requestTimeout: 15000, headersTimeout: 8000 }, async (request, response) => {
     try {
       const url = new URL(request.url, origin);
@@ -884,8 +1046,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const runner = url.pathname === runnerAPI && request.method === 'POST';
       const webAgent = url.pathname === webAgentPath && request.method === 'POST';
+      const directImage = url.pathname === directImagePath && request.method === 'POST';
       const matrixSession = url.pathname === managedMatrixPath && request.method === 'POST' && !url.hash;
-      if (url.search || !runner && !webAgent && !matrixSession && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
+      if (url.search || !runner && !webAgent && !matrixSession && !directImage && (url.pathname !== API || !['GET', 'POST'].includes(request.method))) throw failure(404, 'not_found', '未找到这个页面');
       const https = origin.startsWith('https:');
       const cookieKey = name => https ? `__Host-${name}` : name;
       const cookie = (name, token, seconds) => `${cookieKey(name)}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`;
@@ -893,6 +1056,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (request.method === 'POST') {
         if (!matrixSession && (runner || webAgent || !request.headers.authorization) && request.headers.origin !== origin) throw forbidden();
         checkRate(buckets, `ingress:${ip}`, 1200);
+        if (directImage) return await handleDirectImage(request, response, readAccountToken(request, cookieKey(accountCookieName)), ip);
         if (matrixSession) {
           if (!request.headers.authorization) throw mustLogin();
           if (request.headers.origin !== undefined || request.headers['sec-fetch-site'] !== undefined) throw forbidden();
@@ -1011,6 +1175,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           requestActors: true,
           readPositions: true,
           mobileInboxReadPositions: true,
+          ...(imageCodec && { directImageWrites: true }),
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
           contactPreferences: directory.contactPreferences(person.code),
@@ -1240,6 +1405,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     providers: friendsProvidersFromEnv(process.env),
     managedMatrix: managedMatrixFromEnv(process.env),
     webAgents: webAgentsFromEnv(process.env),
+    directImageWrites: process.env.AGENTROOM_FRIENDS_DIRECT_IMAGE_WRITES === '1',
     origin: process.env.AGENTROOM_FRIENDS_URL,
     dataDir: process.env.AGENTROOM_FRIENDS_DATA_DIR || join(appDir, '..', '..', '.local', 'friends'),
     staticDir: process.env.AGENTROOM_FRIENDS_STATIC_DIR || join(appDir, 'dist'),
