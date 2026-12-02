@@ -5,7 +5,7 @@ export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
   'group-answer': ['groupId', 'decision'],
   'group-view': ['groupId', 'actorCode'],
-  'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'replyTo'],
+  'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients'],
   'group-agent-remove': ['groupId', 'agentId'],

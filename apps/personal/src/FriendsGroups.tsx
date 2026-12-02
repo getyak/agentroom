@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
+import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { ShareField, SharedAgentIdentity } from "./FriendShare";
 import { friendAction, friendError } from "./friend-api";
@@ -11,7 +12,7 @@ export type FriendPerson = { code: string; name: string };
 export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
 type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
 export type FriendReaction = { from: string; emoji: string };
-type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[] };
+type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null; messages: RoomMessage[] };
 export type SourceAgent = { id: string; name: string };
 
@@ -102,8 +103,8 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, onSwitchAccount, back, refreshState }: {
-  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, onSwitchAccount, back, refreshState }: {
+  groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState(shareAgentId || "");
@@ -111,12 +112,13 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const [copyNotice, setCopyNotice] = useState("");
   const [bindings, setBindings] = useState<{ contactId: string; agentId: string; pendingRemove: boolean }[]>([]);
   const [draft, setDraft] = useState("");
+  const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [target, setTarget] = useState(requestedAgent || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const epoch = useRef(0);
-  const pending = useRef<{ text: string; target: string; clientId: string }>(null);
+  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string }>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -128,6 +130,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
     a.name.localeCompare(b.name, "zh-CN") || a.id.localeCompare(b.id));
   const targets = roster.filter(agent => agent.canCall !== false);
   const targetUnavailable = Boolean(target && !targets.some(agent => agent.id === target));
+  const replyUnavailable = Boolean(replyTarget && !messageReplies);
   const linkedAgent = requestedAgent && view?.agents.find(agent => agent.id === requestedAgent && agent.access === "source" && agent.canCall);
   const showRoom = view && (!requestedAgent || linkedAgent);
   const refresh = useCallback(async () => {
@@ -137,7 +140,11 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
       if (turn === epoch.current) setView(room);
     } catch (error) {
       if (turn === epoch.current) {
-        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) setView(null);
+        if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
+          setView(null);
+          setReplyTarget(null);
+          pending.current = null;
+        }
         setError(friendError(error));
       }
     }
@@ -159,14 +166,19 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const send = (e: FormEvent) => {
     e.preventDefault();
     const text = draft.trim();
-    if (!text || busy || targetUnavailable) return;
+    if (!text || busy || targetUnavailable || replyUnavailable) return;
     const destination = target;
-    if (pending.current?.text !== text || pending.current.target !== destination) pending.current = { text, target: destination, clientId: key() };
+    const replyTo = messageReplies ? replyTarget?.id : undefined;
+    if (pending.current?.text !== text || pending.current.target !== destination || pending.current.replyTo !== replyTo) {
+      pending.current = { text, target: destination, clientId: key(), replyTo };
+    }
     const clientId = pending.current.clientId;
     void run(async () => {
-      await friendAction("group-send", { groupId, text, clientId, ...(destination && { targetAgentId: destination }) });
+      await friendAction("group-send", { groupId, text, clientId,
+        ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo, actorCode: profile.code }) });
       pending.current = null;
       setDraft(current => current.trim() === text ? "" : current);
+      setReplyTarget(current => current?.id === replyTo ? null : current);
       follow.current = true;
       await refresh();
     });
@@ -241,14 +253,24 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
         const list = e.currentTarget; follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
       }}>
         {view.messages.length ? view.messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}
-          key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}>
-          <small>{message.name}{message.agentId && " · Agent"}</small><span>{message.text}</span>
+          key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}
+          data-friend-message-id={message.id} tabIndex={-1}>
+          <small>{message.name}{message.agentId && " · Agent"}</small>
+          {message.replyTo && <FriendReplyQuote target={view.messages.find(item => item.id === message.replyTo)}
+            onJump={id => jumpToFriendMessage(timeline.current, id)} />}
+          <span>{message.text}</span>
           {message.jobState && message.jobState !== "finished" && <small>{({ queued: "等待来源设备", running: "Agent 正在回复", failed: "本次调用未完成" })[message.jobState]}</small>}
-          {messageReactions && <FriendMessageReactions message={message} profile={profile} name={code => agentOwners.get(code) || "群成员"}
-            submit={async (emoji, clientId) => {
-              await friendAction("group-react", { groupId, actorCode: profile.code, messageId: message.id, emoji, clientId });
-              await refresh();
+          <div className="friends-message-tools">
+            {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
+              setReplyTarget(message);
+              composerInput.current?.focus();
             }} />}
+            {messageReactions && <FriendMessageReactions message={message} profile={profile} name={code => agentOwners.get(code) || "群成员"}
+              submit={async (emoji, clientId) => {
+                await friendAction("group-react", { groupId, actorCode: profile.code, messageId: message.id, emoji, clientId });
+                await refresh();
+              }} />}
+          </div>
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
       <form className="friends-field" onSubmit={send}>
@@ -257,9 +279,14 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
           <option value="">全体群友</option>{targetUnavailable && <option value={target} disabled>Agent 已不可用，请重新选择</option>}
           {targets.map(agent => <option key={agent.id} value={agent.id}>@{agent.name} · {agentOwners.get(agent.owner)}</option>)}
         </select></label>
+        {replyTarget && <FriendReplyPreview target={replyTarget} disabled={busy} onCancel={() => {
+          setReplyTarget(null);
+          composerInput.current?.focus();
+        }} />}
+        {replyUnavailable && <small role="status">当前服务无法发送引用。可等服务恢复，或取消引用后发送。</small>}
         <div className="friends-row"><textarea ref={composerInput} aria-label="发送好友群消息" onKeyDown={submitComposerOnEnter} data-testid="friends-group-input" value={draft} maxLength={4000} rows={2} onChange={e => setDraft(e.target.value)} />
           <ComposerEmojiButton input={composerInput} onChange={setDraft} />
-          <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || targetUnavailable || !draft.trim()}><Send size={16} />发送</button></div>
+          <button type="submit" className="friends-button primary" data-testid="friends-group-send" disabled={busy || targetUnavailable || replyUnavailable || !draft.trim()}><Send size={16} />发送</button></div>
       </form>
     </>}
   </section>;

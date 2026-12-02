@@ -1,0 +1,179 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { join, resolve } from 'node:path';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
+
+const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
+assert.ok(evidence, 'Set AGENTROOM_EVIDENCE_DIR to an isolated evidence directory');
+const staticDir = resolve(process.env.AGENTROOM_FRIENDS_STATIC_DIR || 'apps/personal/dist');
+const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
+const { chromium, expect } = requireDesktop('@playwright/test');
+await mkdir(evidence, { recursive: true, mode: 0o700 });
+const dataDir = await mkdtemp(join(evidence, 'friends-replies-'));
+const codes = new Map();
+const errors = [];
+let service, browser;
+
+try {
+  service = await openFriendsService({
+    dataDir,
+    staticDir,
+    sendCode: async (email, code) => { codes.set(email, code); },
+  });
+  browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+  const viewer = await browser.newContext({ viewport: { width: 1240, height: 900 } });
+  const peer = await browser.newContext();
+  const act = async (context, action, fields) => {
+    const response = await context.request.post(service.origin + '/api/friends', {
+      headers: { Origin: service.origin },
+      data: { ...fields, action },
+    });
+    assert.equal(response.status(), 200, 'Friends fixture action ' + action);
+    return response.json();
+  };
+  const signIn = async (context, email, name) => {
+    const { challengeId } = await act(context, 'auth-start', { email });
+    const { profile, messageReplies } = await act(context, 'auth-verify', { challengeId, code: codes.get(email), name });
+    assert.equal(messageReplies, true, 'Friends service must advertise structured replies');
+    return profile.code;
+  };
+  const [viewerCode, peerCode] = await Promise.all([
+    signIn(viewer, 'reply-viewer@example.test', 'Reply Viewer'),
+    signIn(peer, 'reply-peer@example.test', 'Reply Peer'),
+  ]);
+  const { relationship } = await act(peer, 'request', { code: viewerCode, version: 0 });
+  await act(viewer, 'respond', { code: peerCode, version: relationship.version, decision: 'accept' });
+  const sourceText = async (action, fields, text) =>
+    (await act(peer, action, { ...fields, text, clientId: randomUUID() })).message;
+  const dm = await sourceText('send', { code: viewerCode }, 'The original direct message');
+  const dmCancel = await sourceText('send', { code: viewerCode }, 'The direct quote to cancel');
+
+  const title = 'Structured reply group';
+  const { room } = await act(peer, 'group-create', { title, people: [viewerCode], clientId: randomUUID() });
+  await act(viewer, 'group-answer', { groupId: room.id, decision: 'join' });
+  const group = await sourceText('group-send', { groupId: room.id }, 'The original group message');
+  const groupCancel = await sourceText('group-send', { groupId: room.id }, 'The group quote to cancel');
+
+  const page = await viewer.newPage();
+  page.setDefaultTimeout(8000);
+  page.on('pageerror', error => errors.push(error.message));
+  await page.goto(service.origin + '/app');
+  await expect(page.getByTestId('web-workspace')).toBeVisible();
+
+  const verify = async ({ rowId, inputId, sendId, original, canceled, label, read }) => {
+    const row = text => page.getByTestId(rowId).filter({ hasText: text });
+    const preview = page.getByTestId('friends-reply-preview');
+    const composer = page.getByTestId(inputId);
+    const send = page.getByTestId(sendId);
+    const response = 'A structured reply in ' + label;
+    await row(original.text).getByTestId('friends-reply-message').click();
+    await expect(preview).toContainText(original.text);
+    await composer.fill(response);
+    await send.click();
+    const quote = row(response).getByTestId('friends-reply-quote');
+    await expect(quote).toContainText(original.text);
+    await quote.click();
+    await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('data-friend-message-id'))).toBe(original.id);
+    await expect(preview).toBeHidden();
+
+    const plain = 'Plain text after canceling in ' + label;
+    await row(canceled.text).getByTestId('friends-reply-message').click();
+    await expect(preview).toContainText(canceled.text);
+    await composer.fill(plain);
+    await page.getByTestId('friends-cancel-reply').click();
+    await expect(preview).toBeHidden();
+    await expect(composer).toHaveValue(plain);
+    await send.click();
+    await expect(row(plain)).toBeVisible();
+    await expect(row(plain).getByTestId('friends-reply-quote')).toHaveCount(0);
+
+    const { messages } = await read();
+    assert.deepEqual(messages.filter(message => message.text === response).map(({ from, replyTo }) => ({ from, replyTo })),
+      [{ from: viewerCode, replyTo: original.id }]);
+    assert.deepEqual(messages.filter(message => message.text === plain).map(({ from, replyTo }) => ({ from, replyTo })),
+      [{ from: viewerCode, replyTo: undefined }]);
+    console.log('PASS ' + label + ' reply, cancel, and authenticated peer readback');
+  };
+
+  await page.getByTestId('web-friend-conversation').filter({ hasText: 'Reply Peer' }).click();
+  await expect(page.getByTestId('friends-chat')).toBeVisible();
+  await verify({
+    rowId: 'friends-message', inputId: 'friends-message-input', sendId: 'friends-send', original: dm, canceled: dmCancel, label: 'direct chat',
+    read: () => act(peer, 'messages', { code: viewerCode, actorCode: peerCode }),
+  });
+
+  const groupRow = page.getByTestId('web-group-conversation').filter({ hasText: title });
+  await expect(groupRow).toHaveAttribute('data-group-id', room.id);
+  await groupRow.click();
+  await expect(page.getByTestId('friends-group-chat')).toBeVisible();
+  await verify({
+    rowId: 'friends-group-message', inputId: 'friends-group-input', sendId: 'friends-group-send', original: group, canceled: groupCancel, label: 'group chat',
+    read: () => act(peer, 'group-view', { groupId: room.id, actorCode: peerCode }),
+  });
+
+  const stale = 'A group reply drafted before switching accounts';
+  const groupMessage = text => page.getByTestId('friends-group-message').filter({ hasText: text });
+  const groupComposer = page.getByTestId('friends-group-input');
+  const groupSend = page.getByTestId('friends-group-send');
+  const preview = page.getByTestId('friends-reply-preview');
+  const peerView = () => act(peer, 'group-view', { groupId: room.id, actorCode: peerCode });
+  const browserProfile = async () => {
+    const response = await viewer.request.get(service.origin + '/api/friends');
+    assert.equal(response.status(), 200);
+    return (await response.json()).profile.code;
+  };
+  const isStaleSend = request => new URL(request.url()).pathname === '/api/friends' &&
+    request.method() === 'POST' && request.postDataJSON()?.action === 'group-send' &&
+    request.postDataJSON()?.text === stale;
+
+  await groupMessage(groupCancel.text).getByTestId('friends-reply-message').click();
+  await groupComposer.fill(stale);
+  await expect(preview).toContainText(groupCancel.text);
+  const viewerCookies = await viewer.cookies(service.origin);
+  let releaseReads;
+  const holdReads = new Promise(resolve => { releaseReads = resolve; });
+  // Keep the existing composer mounted until its stale send reaches Friends.
+  await page.route('**/api/**', async route => {
+    if (isStaleSend(route.request())) return route.continue();
+    await holdReads;
+    return route.abort();
+  });
+  try {
+    await viewer.addCookies(await peer.cookies(service.origin));
+    assert.equal(await browserProfile(), peerCode);
+    const [rejected] = await Promise.all([
+      page.waitForResponse(response => isStaleSend(response.request())),
+      groupSend.click(),
+    ]);
+    const submitted = rejected.request().postDataJSON();
+    assert.equal(submitted.actorCode, viewerCode);
+    assert.equal(submitted.replyTo, groupCancel.id);
+    assert.equal(rejected.status(), 409);
+    const { error } = await rejected.json();
+    assert.equal(error.code, 'friend_state_changed');
+    await expect(page.getByTestId('friends-group-error')).toContainText(error.message);
+    await expect(groupComposer).toHaveValue(stale);
+    await expect(preview).toContainText(groupCancel.text);
+    assert.equal((await peerView()).messages.some(message => message.text === stale), false);
+  } finally {
+    try {
+      await viewer.addCookies(viewerCookies);
+    } finally {
+      releaseReads();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+  }
+  assert.equal(await browserProfile(), viewerCode);
+  await groupSend.click();
+  await expect(groupMessage(stale).getByTestId('friends-reply-quote')).toContainText(groupCancel.text);
+  assert.deepEqual((await peerView()).messages.filter(message => message.text === stale).map(({ from, replyTo }) => ({ from, replyTo })),
+    [{ from: viewerCode, replyTo: groupCancel.id }]);
+  console.log('PASS stale group reply rejected under the replacement account and sent once after restoring its original account');
+  assert.deepEqual(errors, []);
+} finally {
+  await browser?.close();
+  await service?.close();
+  await rm(dataDir, { recursive: true, force: true });
+}

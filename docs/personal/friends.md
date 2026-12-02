@@ -113,7 +113,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 支持表情回应的服务向已登录账号返回 `messageReactions: true`。`emoji` 可取 👍、❤️、😂、🎉、🤔、👀、✅ 或 `null`，其中 `null` 移除自己的回应。`messages` 和 `group-view` 在相关消息上返回 `reactions: [{from, emoji}]`。同一个 `clientId` 重试原操作不会改变已提交的结果。服务对每次提交重新核对身份和消息可见性，只更新能读取该消息的会话成员的订阅版本。群聊按加入时间和消息来源的可见范围判定权限。
 
-`messageReplies: true` 表示私信和好友群支持结构化回复。发送时可提供同会话内可见的消息 ID `replyTo`，接收方有权读取被引用的消息时会在时间线收到该 ID。群聊按接收者加入位置和被引用消息的来源计算可见性。回复正文沿用原消息字段，旧客户端仍可以显示正文。
+`messageReplies: true` 表示私信和好友群支持结构化回复。Mac 和 Web 在消息下方提供回复按钮，在输入框上方显示引用并可取消。发送回复时同时提供当前账号的 `actorCode` 和同会话内可见的消息 ID `replyTo`。接收方有权读取被引用的消息时，时间线会收到该 ID。群聊按接收者加入位置和被引用消息的来源计算可见性。回复正文沿用原消息字段，旧客户端仍可以显示正文。
 
 ### 私有已读位置
 
@@ -135,7 +135,7 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
 
-`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
+`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
 
 ## Agent 名片和访客对话
 

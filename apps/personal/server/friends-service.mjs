@@ -1078,15 +1078,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (!profile) throw accounts.required ? mustLogin() : failure(401, 'friend_profile_required', '请先创建好友名片');
       const code = profile.code;
       const reacting = input.action === 'react' || input.action === 'group-react';
+      const replying = (input.action === 'send' || input.action === 'group-send') && input.replyTo !== undefined;
       if (reacting && !session) throw mustLogin();
-      if ((input.actorCode !== undefined || reacting || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
+      if ((input.actorCode !== undefined || reacting || replying || ['follow', 'profile-view', 'profile-update'].includes(input.action)) &&
           input.actorCode !== code) throw conflict();
       if (reacting) {
         if (typeof input.messageId !== 'string' || !messagePattern.test(input.messageId) || (input.emoji !== null && !reactionEmoji.has(input.emoji))) throw invalid();
         receiptKey(input.clientId);
       }
-      if ((input.action === 'send' || input.action === 'group-send') && input.replyTo !== undefined &&
-          (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
+      if (replying && (typeof input.replyTo !== 'string' || !messagePattern.test(input.replyTo))) throw invalid();
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
