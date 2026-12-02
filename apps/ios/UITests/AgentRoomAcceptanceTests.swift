@@ -423,9 +423,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
         tap(identified("room-received-agent-accept-" + received.accepted, in: app))
         let accessExpiry = identified("room-received-agent-expiry-" + received.accepted, in: app)
-        wait(accessExpiry)
-        XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
         let open = identified("room-received-agent-open-" + received.accepted, in: app)
+        wait(open)
+        if inference != nil {
+            let accepted = identified("room-received-agent-status-" + received.accepted, in: app)
+            XCTAssertTrue(accepted.wait(for: \.label, toEqual: "Invitation accepted", timeout: 25))
+            wait(identified("room-received-agent-approval-policy", in: app))
+            XCTAssertFalse(accessExpiry.exists)
+        } else {
+            wait(accessExpiry)
+            XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
+        }
         tap(open)
         wait(identified("room-chat-detail", in: app))
         let first: SharedChat = try await read("check-received", at: endpoint)
@@ -467,6 +475,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         }
         back(in: app)
         wait(identified("room-agent-owner-detail", in: app))
+        if inference != nil {
+            wait(accessExpiry)
+            XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
+        }
         tap(tab("Chats", in: app))
         wait(identified("room-chat-shared/" + first.conversationId, in: app))
 
