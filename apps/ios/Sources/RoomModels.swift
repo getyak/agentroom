@@ -25,6 +25,8 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     let source: String
     let status: String
     var isShared = false
+    var canShare = false
+    var explicitShareAudience = false
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -78,10 +80,52 @@ struct RoomInvitePreview: Hashable, Sendable {
     let code: String
 }
 
-struct RoomShare: Identifiable, Hashable, Sendable {
+enum RoomShareAudience: String, CaseIterable, Sendable {
+    case friend, email
+    case publicLink = "public"
+}
+
+enum RoomShareTarget {
+    case friend(RoomFriend)
+    case email(String)
+    case publicLink
+
+    var audience: RoomShareAudience {
+        switch self {
+        case .friend: .friend
+        case .email: .email
+        case .publicLink: .publicLink
+        }
+    }
+
+    var recipient: String? {
+        switch self {
+        case .friend(let friend): friend.id
+        case .email(let email): email
+        case .publicLink: nil
+        }
+    }
+
+    static func normalizedEmail(_ input: String) -> String? {
+        let email = input.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let pattern = /^[a-z0-9!#$%&'*+\/=?^_`{|}~-]+(?:\.[a-z0-9!#$%&'*+\/=?^_`{|}~-]+)*@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/
+        guard email.utf16.count <= 254, email.prefix(while: { $0 != "@" }).utf16.count <= 64,
+              email.wholeMatch(of: pattern) != nil else { return nil }
+        return email
+    }
+}
+
+struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let url: URL
     let recipient: String?
+    let audience: String?
+
+    var resolvedAudience: RoomShareAudience? {
+        if let audience { return RoomShareAudience(rawValue: audience) }
+        // Older Macs return friend codes but omit the scope of public and email cards.
+        return recipient == nil ? nil : .friend
+    }
 }
 
 struct AccountCredentials: Codable, Sendable {
@@ -206,6 +250,7 @@ struct SourceState: Decodable, Sendable {
         let name: String
         let description: String
         let status: String
+        let canShare: Bool?
     }
 
     struct Thread: Decodable, Sendable {
@@ -251,6 +296,7 @@ struct SourceState: Decodable, Sendable {
 
     let sourceId: String
     let sourceName: String
+    let explicitShareAudience: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]

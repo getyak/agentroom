@@ -21,7 +21,8 @@ final class RoomStore {
     private(set) var chats: [RoomChat] = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
-    private(set) var groupInvitees: [RoomFriend] = []
+    private(set) var acceptedFriends: [RoomFriend] = []
+    var groupInvitees: [RoomFriend] { acceptedFriends }
     private(set) var groupDetails: [String: FriendGroupDetail] = [:]
     private(set) var approvals: [RoomApproval] = []
     private(set) var sources: [RoomSource] = []
@@ -135,10 +136,7 @@ final class RoomStore {
     }
     private struct AgentShareReply: Decodable { let url: URL; let cardId: String }
     private struct ReceivedAgentReply: Decodable { let invitation: RoomReceivedAgentInvitation }
-    private struct AgentSharesReply: Decodable {
-        struct Share: Decodable { let id: String; let url: URL; let recipient: String? }
-        let shares: [Share]
-    }
+    private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
 
     private let http = RoomHTTP()
     @ObservationIgnored private var account: AccountCredentials?
@@ -717,41 +715,95 @@ final class RoomStore {
         }
     }
 
-    func shareAgent(_ agent: RoomAgent, recipient: RoomFriend? = nil, name: String? = nil, description: String? = nil) async -> URL? {
-        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return nil }
-        let key = "share/" + agent.id
-        return await perform(default: nil, receiptKey: key) {
-            var body: [String: String] = [:]
-            body["recipient"] = recipient?.id
-            body["name"] = name
-            body["description"] = description
-            body["clientId"] = try self.receipt(key, material: [recipient?.id, name, description].map { $0 ?? "" }.joined(separator: "\u{1f}"))
-            let response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
-            guard self.account?.token == transport.account.token,
-                  Self.serviceLink(response.url, origin: transport.account.origin, field: "card") != nil else { return nil }
+    func canShareAgent(_ agent: RoomAgent) -> Bool {
+        agents.first { $0.id == agent.id }?.canShare == true
+    }
+
+    func supportsEmailSharing(_ agent: RoomAgent) -> Bool {
+        agents.first { $0.id == agent.id }?.explicitShareAudience == true
+    }
+
+    func canManageShares(_ agent: RoomAgent) -> Bool {
+        // A binding change can prevent new links while existing links remain revocable.
+        agents.contains { $0.id == agent.id } && agentRoutes[agent.id] != nil
+    }
+
+    func shareAgent(
+        _ agent: RoomAgent, target: RoomShareTarget, name: String, description: String,
+        reportError: @escaping (String) -> Void
+    ) async -> RoomShare? {
+        let audience = target.audience
+        let recipient = target.recipient
+        let legacyKey = "share/" + agent.id
+        let legacyMaterial = [recipient ?? "", name, description].joined(separator: "\u{1f}")
+        // Replay an unfinished receipt from before explicit audiences when the submitted fields match.
+        let legacyMatch = audience != .email && receipts[legacyKey]?.fingerprint == Self.fingerprint(legacyMaterial)
+        let key = legacyMatch ? legacyKey : legacyKey + "/" + audience.rawValue + "/" + Self.fingerprint(recipient ?? "")
+        return await perform(default: nil, receiptKey: key, reportError: reportError) {
+            guard self.canShareAgent(agent) else {
+                throw RoomServerError(status: 0, message: String(localized: "Sharing is unavailable on the source Mac."))
+            }
+            let (route, transport) = try self.sharingSource(agent)
+            if case .friend(let friend) = target, !self.acceptedFriends.contains(where: { $0.id == friend.id }) {
+                throw RoomServerError(status: 400, message: String(localized: "Choose a current friend."))
+            }
+            let explicitAudience = self.supportsEmailSharing(agent)
+            if case .email(let email) = target {
+                guard explicitAudience else {
+                    throw RoomServerError(status: 0, message: String(localized: "Update the source Mac to share by email."))
+                }
+                guard RoomShareTarget.normalizedEmail(email) == email else {
+                    throw RoomServerError(status: 400, message: String(localized: "Enter a valid email address."))
+                }
+            }
+            let material = legacyMatch ? legacyMaterial : String(
+                decoding: try JSONEncoder().encode([audience.rawValue, recipient ?? "", name, description]), as: UTF8.self
+            )
+            var body = ["name": name, "description": description, "clientId": try self.receipt(key, material: material)]
+            // Older sources deterministically map a friend code to a friend link and omission to a public link.
+            if explicitAudience { body["audience"] = audience.rawValue }
+            body["recipient"] = recipient
+            let response: AgentShareReply
+            do {
+                response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
+            } catch let error as RoomServerError where error.status == 409 && error.code == "card_share_revoked" {
+                guard self.account?.token == transport.account.token else { return nil }
+                self.finishReceipt(key)
+                throw RoomServerError(status: 409, message: String(localized: "The previous link was revoked. You can create a new one."))
+            }
+            guard self.account?.token == transport.account.token else { return nil }
+            guard Self.serviceLink(response.url, origin: transport.account.origin, field: "card") != nil else {
+                throw RoomServerError(status: 0, message: String(localized: "Could not verify the share link. Retry the same request."))
+            }
             self.finishReceipt(key)
-            return response.url
+            return RoomShare(id: response.cardId, url: response.url, recipient: recipient, audience: audience.rawValue)
         }
     }
 
-    func listShares(_ agent: RoomAgent) async -> [RoomShare] {
-        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return [] }
-        return await perform(default: []) {
+    func listShares(_ agent: RoomAgent, reportError: @escaping (String) -> Void) async -> [RoomShare]? {
+        await perform(default: nil, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
             let result = try await transport.call(AgentSharesReply.self, "agents/\(route.value)/shares")
-            guard self.account?.token == transport.account.token else { return [] }
-            return result.shares.compactMap { share in
-                guard Self.serviceLink(share.url, origin: transport.account.origin, field: "card") != nil else { return nil }
-                return RoomShare(id: share.id, url: share.url, recipient: share.recipient)
+            guard self.account?.token == transport.account.token else { return nil }
+            return result.shares.filter { share in
+                Self.serviceLink(share.url, origin: transport.account.origin, field: "card") != nil
             }
         }
     }
 
-    func revokeShare(_ share: RoomShare, agent: RoomAgent) async -> Bool {
-        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else { return false }
-        return await perform(default: false) {
+    func revokeShare(_ share: RoomShare, agent: RoomAgent, reportError: @escaping (String) -> Void) async -> Bool {
+        await perform(default: false, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
             _ = try await transport.call(Success.self, "agents/\(route.value)/shares/\(share.id)/revoke", body: [:])
             return self.account?.token == transport.account.token
         }
+    }
+
+    private func sharingSource(_ agent: RoomAgent) throws -> (SourceRoute, SourceTransport) {
+        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else {
+            throw RoomServerError(status: 0, message: String(localized: "Sharing is unavailable on the source Mac."))
+        }
+        return (route, transport)
     }
 
     func decide(_ approval: RoomApproval, choice: String) async -> Bool {
@@ -1345,7 +1397,7 @@ final class RoomStore {
                                          state: "pending", version: relationship.version))
             }
         }
-        groupInvitees = contacts.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
+        acceptedFriends = contacts.values.sorted { $0.name.localizedCompare($1.name) == .orderedAscending }
             .map { RoomFriend(id: $0.code, name: $0.name, summary: $0.code) }
         for contact in contactState?.socialContacts ?? [] where contact.canMessage {
             contacts[contact.person.code] = contact.person
@@ -1393,7 +1445,9 @@ final class RoomStore {
                     let id = state.sourceId + "/" + agent.id
                     agentRoutes[id] = SourceRoute(sourceId: state.sourceId, value: agent.id)
                     return RoomAgent(id: id, name: agent.name, summary: agent.description,
-                                     source: state.sourceName, status: online ? agent.status : "offline")
+                                     source: state.sourceName, status: online ? agent.status : "offline",
+                                     canShare: online && agent.canShare == true,
+                                     explicitShareAudience: state.explicitShareAudience == true)
                 }
                 rows += state.threads.map { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)
@@ -1443,8 +1497,12 @@ final class RoomStore {
         RoomServerError(status: 409, message: String(localized: "This Agent invitation changed. Refresh and try again."))
     }
 
+    private static func fingerprint(_ material: String) -> String {
+        SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
     private func receipt(_ key: String, material: String) throws -> String {
-        let fingerprint = SHA256.hash(data: Data(material.utf8)).map { String(format: "%02x", $0) }.joined()
+        let fingerprint = Self.fingerprint(material)
         if let receipt = receipts[key] {
             if receipt.fingerprint != fingerprint {
                 throw RoomServerError(status: 0, message: "The previous request is unconfirmed. Retry the same request first.")
@@ -1465,9 +1523,13 @@ final class RoomStore {
     }
 
     private func perform<Value>(
-        default fallback: Value, receiptKey: String? = nil, _ run: () async throws -> Value
+        default fallback: Value, receiptKey: String? = nil, reportError: ((String) -> Void)? = nil,
+        _ run: () async throws -> Value
     ) async -> Value {
-        guard !busy else { return fallback }
+        guard !busy else {
+            reportError?(String(localized: "AgentRoom is busy. Try again."))
+            return fallback
+        }
         busy = true
         let priorReceipt = receiptKey.flatMap { receipts[$0] }
         defer { busy = false }
@@ -1478,7 +1540,8 @@ final class RoomStore {
                (400...499).contains(status), status != 408, status != 429 {
                 finishReceipt(receiptKey)
             }
-            errorMessage = error.localizedDescription
+            if let reportError { reportError(error.localizedDescription) }
+            else { errorMessage = error.localizedDescription }
             return fallback
         }
     }
