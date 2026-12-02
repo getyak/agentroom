@@ -650,7 +650,7 @@ function json(response, status, result, headers = {}) {
 }
 
 function staticFile(response, directory, pathname) {
-  const file = pathname === '/friends' ? 'friends.html' : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
+  const file = ['/friends', '/privacy'].includes(pathname) ? pathname.slice(1) + '.html' : /^\/assets\/[A-Za-z0-9_.-]+$/.test(pathname) ? pathname.slice(1) : null;
   const mime = file && contentTypes[extname(file)];
   const path = file && join(directory, file);
   if (!mime || !existsSync(path) || !statSync(path).isFile()) return false;
