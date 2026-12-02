@@ -4,6 +4,7 @@ import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { APIError, digest, now } from './store.mjs';
+import { normalizeEmail } from './friends-account.mjs';
 
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -373,16 +374,24 @@ export function createMobileCompanion({
   }
 
   async function createShare(request, id, current) {
-    const input = await body(request, ['clientId', 'recipient', 'name', 'description']);
+    const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description']);
     await refreshAgents();
     authorize(current);
     const contact = requireSharing(id);
-    const recipient = input.recipient === undefined ? undefined : field(input.recipient, 40);
-    if (recipient && !profilePattern.test(recipient)) throw invalid();
+    const audience = input.audience === undefined ? (input.recipient === undefined ? 'public' : 'friend') : input.audience;
+    let recipient;
+    if (audience === 'friend') {
+      recipient = field(input.recipient, 40);
+      if (!profilePattern.test(recipient)) throw invalid();
+    } else if (audience === 'email') {
+      recipient = normalizeEmail(input.recipient);
+    } else if (audience !== 'public' || input.recipient !== undefined) {
+      throw invalid();
+    }
     const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
     const result = await sharing.create({ action: 'card-create', localAgentId: id, clientId: clientId(input.clientId, 22, 80),
       name, description: input.description === undefined ? '' : field(input.description, 400, true),
-      audience: recipient ? 'friend' : 'public', ...(recipient && { recipient }) });
+      audience, ...(recipient && { recipient }) });
     requireWriteReceipt(current);
     return { url: result.url, cardId: result.card.id };
   }
@@ -422,7 +431,9 @@ export function createMobileCompanion({
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, current);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, current);
-      return { shares: cards.map(({ id, url, recipient }) => ({ id, url, ...(recipient && { recipient }) })) };
+      return { shares: cards.map(({ id, url, audience, recipient }) => ({
+        id, url, ...(audience && { audience }), ...(recipient && { recipient }),
+      })) };
     }
     const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);
     if (revoke && method === 'POST') return revokeShare(request, id, revoke[1], current);

@@ -655,8 +655,8 @@ Paths below are relative to `/api/mobile/v1`.
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
-| POST | `/agents/:id/share` | `{clientId,recipient?,name?,description?}` returns `{url,cardId}`. A recipient code limits the card to that verified friend. The default description is empty |
-| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,recipient?}]}` for cards owned by the current Mac device |
+| POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?}` returns `{url,cardId}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Older clients that omit `audience` use the original friend-code or public-link behavior. The default description is empty |
+| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
 | POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
 | DELETE | `/device` | Revokes the current phone credential |
 

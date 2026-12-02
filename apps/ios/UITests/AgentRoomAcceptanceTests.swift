@@ -140,8 +140,37 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Agents", in: app))
         if !app.buttons["room-share-agent"].exists { tap(agent) }
         tap(app.buttons["room-share-agent"])
-        tap(app.buttons["room-create-agent-share"])
+        let createShare = app.buttons["room-create-agent-share"]
+        wait(createShare)
+        XCTAssertFalse(createShare.isEnabled)
+        tap(identified("room-agent-share-choose-friend", in: app))
+        tap(app.buttons["room-agent-share-friend-" + fixture.peerCode])
+        tap(createShare)
         wait(identified("room-agent-share-link", in: app))
+        let friendReceipt = identified("room-agent-share-receipt-friend", in: app)
+        wait(friendReceipt)
+        XCTAssertTrue(friendReceipt.label.contains(fixture.peerCode))
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(app.buttons["room-share-agent"])
+        tap(app.buttons["room-agent-share-audience-email"])
+        let shareEmail = app.textFields["room-agent-share-email"]
+        tap(shareEmail)
+        shareEmail.typeText("GUEST")
+        XCTAssertFalse(createShare.isEnabled)
+        shareEmail.typeText("@example.test")
+        tap(createShare)
+        wait(identified("room-agent-share-link", in: app))
+        let emailReceipt = identified("room-agent-share-receipt-email", in: app)
+        wait(emailReceipt)
+        XCTAssertTrue(emailReceipt.label.contains("guest@example.test"))
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(app.buttons["room-share-agent"])
+        tap(app.buttons["room-agent-share-audience-public"])
+        tap(createShare)
+        wait(identified("room-agent-share-link", in: app))
+        wait(identified("room-agent-share-receipt-public", in: app))
         let visitor: Status = try await read("visitor-request", at: endpoint)
         XCTAssertTrue(visitor.ok)
         tap(app.buttons["Done"].firstMatch)
@@ -158,7 +187,23 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-approval-resolved-state", in: app))
         let decided: Status = try await read("check-approval", at: endpoint)
         XCTAssertTrue(decided.ok)
+
+        tap(tab("Agents", in: app))
+        tap(app.buttons["room-manage-shares"])
+        for audience in ["friend", "email", "public"] {
+            wait(app.descendants(matching: .any)
+                .matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-agent-share-active-" + audience + "-"))
+                .firstMatch)
+        }
+        let revoke = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-revoke-share-")).firstMatch
+        wait(revoke)
+        let revokedID = revoke.identifier
+        revoke.tap()
+        tap(app.sheets.buttons["room-confirm-share-revoke"].firstMatch)
+        XCTAssertTrue(app.buttons[revokedID].waitForNonExistence(timeout: 25))
+        tap(app.buttons["Done"].firstMatch)
         if let matrix = fixture.matrix {
+            tap(tab("Inbox", in: app))
             try await runMatrixJourney(matrix, at: endpoint, in: app)
         }
     }

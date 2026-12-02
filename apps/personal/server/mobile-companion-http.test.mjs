@@ -47,10 +47,10 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const endpoint = friends.origin + '/api/friends';
   const email = 'source-fixture@example.test';
   const friendsAction = (action, input, credential) => request(endpoint, { action, ...input }, { token: credential });
-  async function login() {
+  async function login(address = email, name = 'Fixture Owner') {
     const identity = token();
-    const { challengeId } = await ok(friendsAction('auth-start', { email }, identity));
-    return ok(friendsAction('auth-verify', { challengeId, code: codes.get(email), name: 'Fixture Owner' }, identity));
+    const { challengeId } = await ok(friendsAction('auth-start', { email: address }, identity));
+    return ok(friendsAction('auth-verify', { challengeId, code: codes.get(address), name }, identity));
   }
   const phone = await login();
   const pushToken = randomBytes(32).toString('hex');
@@ -130,6 +130,19 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   await ok(mobile(revokePath, {}));
   await ok(mobile(revokePath, {}));
   assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares, []);
+
+  const recipientEmail = 'mobile-share-recipient@example.test';
+  const recipient = await login(recipientEmail, 'Fixture Recipient');
+  const input = { clientId: randomUUID(), audience: 'email', recipient: recipientEmail };
+  const restricted = await ok(mobile('/agents/agent_pi/share', input));
+  assert.deepEqual(await ok(mobile('/agents/agent_pi/share', input)), restricted);
+  const { cards: [restrictedCard] } = await ok(desktop('/friends', { action: 'card-list' }));
+  assert.equal(restricted.cardId, restrictedCard.id);
+  assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares,
+    [{ id: restricted.cardId, url: restricted.url, audience: 'email' }]);
+  assert.equal((await friendsAction('card-open', { token: restrictedCard.token }, phone.sessionToken)).status, 403);
+  const recipientChat = await ok(friendsAction('card-open', { token: restrictedCard.token }, recipient.sessionToken));
+  assert.equal(recipientChat.access, 'allowed');
 
   await ok(friendsAction('auth-logout', {}, phone.sessionToken));
   assert.equal((await mobile('/state')).status, 401);
