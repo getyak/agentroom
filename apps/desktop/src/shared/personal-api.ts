@@ -1,7 +1,6 @@
 import { matrixMediaLimit } from "../../../personal/src/matrix-contract";
 import type { PersonalDesktopBridge, DesktopCommand } from "@agentstudio/personal/desktop-contract";
 import type { NativeIntegrationRequest } from "@agentstudio/personal/desktop-contract";
-import { readFriendShareUrl } from "@agentstudio/personal/friend-share-links";
 export type { PersonalDesktopBridge as AgentStudioPersonal, DesktopMethod } from "@agentstudio/personal/desktop-contract";
 export type PersonalCommand = DesktopCommand;
 export type PersonalRequest = Parameters<PersonalDesktopBridge["request"]>[0];
@@ -154,20 +153,6 @@ export function readPersonalRequest(value: unknown): PersonalRequest {
 
 export function isArtifactId(value: unknown): value is string {
   return typeof value === "string" && /^art_[A-Za-z0-9_-]{1,155}$/.test(value);
-}
-
-export function readReceivedAgentCard(value: unknown, configuredOrigin: string) {
-  const invalid = () => new Error("邀请地址或对话标识无效");
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw invalid();
-  const input = value as Record<string, unknown>;
-  if (Object.keys(input).some(key => !["actorCode", "conversationId", "url"].includes(key))) throw invalid();
-  const { actorCode, conversationId, url } = input;
-  if (typeof actorCode !== "string" || !/^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/.test(actorCode) ||
-      typeof conversationId !== "string" || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(conversationId) ||
-      typeof url !== "string" || url.length > 512) throw invalid();
-  const target = readFriendShareUrl(url, new URL(configuredOrigin).origin);
-  if (target?.kind !== "card" || target.handoff) throw invalid();
-  return { actorCode, conversationId, token: target.token };
 }
 
 /** A pathname, origin and top-frame check belong at the main-process IPC boundary. */

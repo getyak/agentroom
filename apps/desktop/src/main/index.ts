@@ -46,7 +46,8 @@ import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } 
 import { resolveAutomation } from "./automation";
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import { defaultFriendsOrigin, friendShareUrl, readDesktopFriendShareUrl, type AgentCardShareTarget, type FriendShareTarget } from "@agentstudio/personal/friend-share-links";
-import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, readReceivedAgentCard, type PersonalCommand } from "../shared/personal-api";
+import { PERSONAL_IPC, isTrustedDocument, personalCsp, readNativeIntegration, readPersonalRequest, type PersonalCommand } from "../shared/personal-api";
+import { readReceivedAgentCard } from "./received-agent-card";
 import { ArtifactPreviewChecker } from "./artifact-preview-check";
 import { artifactFileAction, readArtifactFileAction } from "./artifact-files";
 import { artifactPreviewResponse } from "./artifact-preview";

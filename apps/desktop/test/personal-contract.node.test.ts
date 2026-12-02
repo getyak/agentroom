@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { isArtifactId, isTrustedDocument, personalCsp, readPersonalRequest, readNativeIntegration, readReceivedAgentCard } from "../src/shared/personal-api";
+import { isArtifactId, isTrustedDocument, personalCsp, readPersonalRequest, readNativeIntegration } from "../src/shared/personal-api";
+import { readReceivedAgentCard } from "../src/main/received-agent-card";
 
 describe("personal IPC capabilities", () => {
   it("opens received Agent chats only on the configured origin and hides the private handoff route", () => {
