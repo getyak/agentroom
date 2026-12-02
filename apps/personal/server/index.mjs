@@ -161,7 +161,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['contact-labels.mjs', 'contact-label-name.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL('./' + file, import.meta.url), 'utf8'));
   }
-  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-live-activities.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'mobile-run-live-activity.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-relay.mjs', 'owned-workspace-worker.mjs', 'friends-mobile-push.mjs']) {
+  for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-live-activities.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-dining.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'mobile-run-live-activity.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-relay.mjs', 'owned-workspace-worker.mjs', 'friends-mobile-push.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
   for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'caller-project-result.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
@@ -523,7 +523,7 @@ export async function createPersonalServer(options = {}) {
                 ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
-          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish'].includes(body.action)) invalid('请通过好友群的本机授权操作');
+          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke',
             'card-received', 'card-received-answer'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');

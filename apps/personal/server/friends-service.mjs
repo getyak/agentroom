@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
 import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
+import { diningActions, loadDiningCatalog } from './friends-dining.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
 import { OwnedWorkspaceRelay, ownedWorkspaceRelayActions } from './owned-workspace-relay.mjs';
@@ -76,6 +77,7 @@ const actionFields = {
   'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
   ...friendGroupActions,
+  ...diningActions,
   ...agentCardActions,
   ...ownedWorkspaceRelayActions,
 };
@@ -188,7 +190,7 @@ function directImageDescriptor(row) {
 }
 
 class FriendDirectory {
-  constructor(dataDir, clock) {
+  constructor(dataDir, clock, diningCatalog) {
     mkdirSync(dataDir, { mode: 0o700, recursive: true });
     chmodSync(dataDir, 0o700);
     const path = join(dataDir, 'friends.sqlite');
@@ -293,7 +295,7 @@ class FriendDirectory {
     }
     this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('browser_key', ?)").run(randomBytes(32).toString('base64url'));
     this.browserKey = this.db.prepare("SELECT value FROM settings WHERE key='browser_key'").get().value;
-    this.groups = new FriendGroups(this);
+    this.groups = new FriendGroups(this, dataDir, diningCatalog);
   }
 
   revision(code) {
@@ -940,7 +942,7 @@ function staticFile(response, directory, pathname) {
   return true;
 }
 
-export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, liveActivityPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false }) {
+export async function openFriendsService({ dataDir, port = 0, origin: publicOrigin, staticDir, macDownloadUrl, clock = Date.now, proxyIpHeader = null, sendCode, managedMatrix, sendPush, liveActivityPush, iosAppId, providers, providerFetch, webAgents = [], directImageWrites = false, diningCatalogFile }) {
   // Desktop uses the request helpers from this module without running the standalone service.
   const { WebAgentService } = await import('./web-agents.mjs');
   const imageCodec = directImageWrites ? await import('./friends-direct-image-codec.mjs') : null;
@@ -956,7 +958,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   let origin = publicOrigin && friendsOrigin(publicOrigin);
   const providerConfigs = await configureFriendsProviders(providers, providerFetch);
   if (providerConfigs.size && !origin?.startsWith('https:')) throw new Error('Friends identity providers require a public HTTPS origin');
-  const directory = new FriendDirectory(dataDir, clock);
+  let diningCatalog;
+  try { diningCatalog = loadDiningCatalog(diningCatalogFile); }
+  catch {
+    console.warn('Friends dining catalog could not be loaded. Dining is disabled.');
+    diningCatalog = loadDiningCatalog();
+  }
+  const directory = new FriendDirectory(dataDir, clock, diningCatalog);
+  directory.groups.dining.expire();
   const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock);
@@ -1271,7 +1280,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position', 'message-history'].includes(input.action);
+      const accountAction = emailDiscoveryAction || sessionAction || Object.hasOwn(diningActions, input.action) ||
+        ['contact-preferences-set', 'read-position', 'message-history'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
@@ -1449,6 +1459,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           mobilePush.kick();
           break;
         case 'group-react': result = directory.groups.react(code, input); break;
+        case 'dining-start': result = directory.groups.dining.start(code, input); break;
+        case 'dining-submit': result = directory.groups.dining.submit(code, input); break;
+        case 'dining-withdraw': result = directory.groups.dining.withdraw(code, input); break;
         case 'group-agent-add':
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
@@ -1461,6 +1474,11 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           if (identity.browser) throw forbidden();
           result = input.action === 'group-work' ? directory.groups.work(code, device) :
             input.action === 'group-claim' ? directory.groups.claim(code, device, input) : directory.groups.finish(code, device, input);
+          break;
+        case 'group-dining-search':
+          if (identity.browser) throw forbidden();
+          if (!session) throw mustLogin();
+          result = directory.groups.finish(code, device, { ...input, failed: false }, true);
           break;
         default: throw invalid();
       }
@@ -1477,10 +1495,15 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     });
   } catch (error) { liveActivities.close(); mobilePush.close(); await webAgentService.close(); directory.db.close(); throw error; }
   origin ||= `http://127.0.0.1:${server.address().port}`;
+  const diningExpiry = setInterval(() => {
+    try { directory.groups.dining.expire(); } catch { /* The expiry is enforced on read and delivery. */ }
+  }, 60_000);
+  diningExpiry.unref();
   liveActivities.kick();
   return {
     origin, port: server.address().port,
     async close() {
+      clearInterval(diningExpiry);
       shutdown.abort();
       mobilePush.close();
       liveActivities.close();
@@ -1495,6 +1518,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const { webAgentsFromEnv } = await import('./web-agents.mjs');
   const appDir = dirname(dirname(fileURLToPath(import.meta.url)));
   const service = await openFriendsService({
+    diningCatalogFile: process.env.AGENTROOM_DINING_CATALOG_FILE,
     port: Number(process.env.AGENTROOM_FRIENDS_PORT || 18753),
     sendCode: friendsMailFromEnv(process.env),
     sendPush: mobilePushFromEnv(process.env),
