@@ -266,10 +266,11 @@ try {
   const restoredAccepted = agentRow(history, acceptedAgent);
   const restoredDeclined = agentRow(history, declinedAgent);
   const granted = personalHistory.find(item => item.id === acceptedAgent.id);
-  assert.ok(granted?.expiresAt && granted.shareExpiresAt < granted.expiresAt && granted.url && granted.conversationId);
+  assert.ok(granted?.expiresAt && granted?.shareExpiresAt && granted.url && granted.conversationId);
+  assert.ok(granted.expiresAt <= granted.shareExpiresAt);
   await expect(restoredAccepted).toHaveAttribute('data-status', 'accepted');
   await expect(restoredAccepted.getByTestId('received-agent-access-state')).toHaveText('访客聊天已开放');
-  await expect(restoredAccepted.getByTestId('received-agent-access-expiry')).toHaveAttribute('datetime', new Date(granted.shareExpiresAt).toISOString());
+  await expect(restoredAccepted.getByTestId('received-agent-access-expiry')).toHaveAttribute('datetime', new Date(Math.min(granted.shareExpiresAt, granted.expiresAt)).toISOString());
   await expect(restoredAccepted.getByTestId('received-agent-open')).toHaveAccessibleName('打开对话');
   await expect(history.getByTestId('received-agent-owner-code')).toContainText(nativeOwner.profile.code);
   await expect(restoredDeclined).toHaveAttribute('data-status', 'declined');
@@ -410,6 +411,12 @@ try {
   await expect(access).toHaveAccessibleName('查看访问权限');
   await expect(access).toHaveAttribute('href', granted.url);
   assert.equal((await received(afterExpiry)).invitations.find(item => item.id === acceptedAgent.id)?.conversationId, granted.conversationId);
+  await access.click();
+  const originalChat = expiredPage.getByTestId('agent-share-conversation');
+  await expect(originalChat.getByTestId('agent-share-name')).toContainText(acceptedAgent.name);
+  await expect(originalChat.getByTestId('agent-share-status')).toContainText('分享已到期');
+  await expect(originalChat.getByTestId('agent-share-message-input')).toHaveCount(0);
+  await expiredPage.screenshot({ path: join(evidence, 'expired-agent-access.png') });
   console.log('PASS a received Agent card identifies its exact owner and expiry, then routes expired access to its original conversation');
 } finally {
   await browser?.close();

@@ -20,7 +20,9 @@ struct RoomRootView: View {
             if store.session == nil {
                 RoomLoginView(store: store)
             } else {
-                workspace
+                TimelineView(.explicit(inboxRefreshDates)) { context in
+                    workspace(at: context.date)
+                }
             }
         }
         .tint(RoomTheme.accent)
@@ -82,7 +84,16 @@ struct RoomRootView: View {
         }
     }
 
-    private var workspace: some View {
+    private var inboxRefreshDates: [Date] {
+        let now = Date()
+        let pendingExpiry = store.receivedAgentInvitations
+            .filter { $0.status == .pending }
+            .compactMap(\.shareExpiresAt)
+            .filter { $0 > now }
+        return [now] + Set(pendingExpiry).sorted()
+    }
+
+    private func workspace(at now: Date) -> some View {
         TabView(selection: $tab) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: RoomTab.chats) {
                 NavigationStack(path: $chatPath) {
@@ -112,7 +123,7 @@ struct RoomRootView: View {
             }
             Tab("Inbox", systemImage: "tray", value: RoomTab.inbox) {
                 NavigationStack(path: $approvalPath) {
-                    RoomApprovalList(store: store) {
+                    RoomApprovalList(store: store, now: now) {
                         friendPath.removeAll()
                         tab = .friends
                     }
@@ -124,7 +135,7 @@ struct RoomRootView: View {
                         }
                 }
             }
-            .badge(store.approvals.filter(\.isRoomPending).count + store.pendingReceivedAgentCount)
+            .badge(store.approvals.filter(\.isRoomPending).count + store.pendingReceivedAgentCount(at: now))
             Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
                 NavigationStack(path: $friendPath) {
                     RoomFriendsList(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
@@ -650,13 +661,14 @@ private struct RoomAgentList: View {
 
 private struct RoomApprovalList: View {
     let store: RoomStore
+    let now: Date
     let showAgentInvitations: () -> Void
 
     var body: some View {
         List {
             let pending = store.approvals.filter(\.isRoomPending)
             let resolved = store.approvals.filter { !$0.isRoomPending }
-            let receivedCount = store.pendingReceivedAgentCount
+            let receivedCount = store.pendingReceivedAgentCount(at: now)
             let hasInvitations = receivedCount > 0 || store.receivedAgentInvitationCursor != nil || store.receivedAgentInvitationError != nil
             if pending.isEmpty && !hasInvitations {
                 if store.busy && resolved.isEmpty {

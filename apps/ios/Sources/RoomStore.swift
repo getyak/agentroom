@@ -56,8 +56,8 @@ final class RoomStore {
     var isStartingAgentRunActivity: Bool { startingAgentRunActivity != nil }
     var agentRunActivityRouteID: UUID? { agentRunActivities.route?.id }
 
-    var pendingReceivedAgentCount: Int {
-        receivedAgentInvitations.count { $0.status == .pending }
+    func pendingReceivedAgentCount(at date: Date) -> Int {
+        receivedAgentInvitations.count { $0.accessStatus(at: date) == .pending }
     }
 
     var matrixOwner: RoomMatrixOwner? {
