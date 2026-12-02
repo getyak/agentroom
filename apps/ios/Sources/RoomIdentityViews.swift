@@ -253,6 +253,14 @@ struct RoomAccountView: View {
                         } label: {
                             Label("My friend code", systemImage: "qrcode")
                         }
+                        if let route = store.accountSessionsRoute {
+                            NavigationLink {
+                                RoomAccountSessionsView(store: store, route: route)
+                            } label: {
+                                Label("Sign-in devices", systemImage: "rectangle.connected.to.line.below")
+                            }
+                            .accessibilityIdentifier("room-account-sessions-open")
+                        }
                     }
                     .listRowBackground(RoomTheme.surface)
                 }
@@ -386,6 +394,115 @@ struct RoomAccountView: View {
             notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
             requestingNotifications = false
         }
+    }
+}
+
+private struct RoomAccountSessionsView: View {
+    let store: RoomStore
+    let route: RoomAccountSessionsRoute
+
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var visible = false
+    @State private var revision = UUID()
+    @State private var result: (id: UUID, state: State)?
+
+    private enum State {
+        case loaded([RoomAccountLoginSession])
+        case unsupported, failed
+    }
+
+    private var loadID: UUID? {
+        visible && scenePhase == .active && store.accountSessionsRoute == route ? revision : nil
+    }
+
+    var body: some View {
+        List {
+            Section {
+                if store.accountSessionsRoute != route {
+                    Label("Your sign-in has changed.", systemImage: "person.crop.circle.badge.exclamationmark")
+                } else if let loadID, let result, result.id == loadID {
+                    switch result.state {
+                    case .loaded(let rows) where rows.isEmpty:
+                        Label("No active sign-ins", systemImage: "person.crop.circle")
+                            .accessibilityIdentifier("room-account-sessions-empty")
+                    case .loaded(let rows):
+                        ForEach(rows) { row in sessionRow(row) }
+                    case .unsupported:
+                        Label("This Friends service does not list sign-in devices.", systemImage: "info.circle")
+                            .accessibilityIdentifier("room-account-sessions-unsupported")
+                    case .failed:
+                        Label("Could not load sign-in devices.", systemImage: "exclamationmark.circle")
+                            .accessibilityIdentifier("room-account-sessions-error")
+                    }
+                } else {
+                    ProgressView("Loading sign-in devices")
+                }
+            }
+            .listRowBackground(RoomTheme.surface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(RoomTheme.page.ignoresSafeArea())
+        .navigationTitle("Sign-in devices")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Button("Refresh", systemImage: "arrow.clockwise") { invalidate() }
+                    .disabled(loadID == nil || result?.id != loadID)
+                    .accessibilityIdentifier("room-account-sessions-refresh")
+            }
+        }
+        .accessibilityIdentifier("room-account-sessions")
+        .onAppear { visible = true }
+        .onDisappear { visible = false; invalidate() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { invalidate() } }
+        .onChange(of: store.accountSessionID) { _, _ in invalidate() }
+        .task(id: loadID) {
+            guard let id = loadID else { return }
+            await read(id)
+        }
+    }
+
+    private func sessionRow(_ row: RoomAccountLoginSession) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            switch row.kind {
+            case .currentPhone: Label("This iPhone", systemImage: "iphone")
+            case .app: Label("AgentRoom app", systemImage: "app")
+            case .browser: Label("Browser", systemImage: "globe")
+            case .other: Label("Other device", systemImage: "rectangle")
+            }
+            if let created = row.createdAt {
+                Text("Signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Text("Expires on \(row.expiresAt.formatted(date: .abbreviated, time: .shortened))")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(row.kind == .currentPhone ? "room-account-session-current" : "room-account-session-other")
+    }
+
+    private func invalidate() {
+        revision = UUID()
+        result = nil
+    }
+
+    private func read(_ id: UUID) async {
+        let state: State
+        do {
+            state = .loaded(try await store.readAccountSessions(route))
+        } catch is CancellationError {
+            return
+        } catch let problem as RoomServerError where [404, 405, 501].contains(problem.status)
+                || (problem.status == 400 && problem.code == "invalid_input") {
+            state = .unsupported
+        } catch {
+            state = .failed
+        }
+        guard !Task.isCancelled, loadID == id else { return }
+        result = (id, state)
     }
 }
 

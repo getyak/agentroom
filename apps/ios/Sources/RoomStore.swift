@@ -451,6 +451,20 @@ final class RoomStore {
         catch {}
     }
 
+    var accountSessionsRoute: RoomAccountSessionsRoute? {
+        guard let account, session?.code == account.profile.code else { return nil }
+        return .init(sessionID: accountSessionID, origin: account.origin, actorCode: account.profile.code,
+                     tokenFingerprint: Self.fingerprint(account.token))
+    }
+
+    func readAccountSessions(_ route: RoomAccountSessionsRoute) async throws -> [RoomAccountLoginSession] {
+        guard !Task.isCancelled, accountSessionsRoute == route, let current = account else { throw CancellationError() }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let rows = try await service.accountSessions(current)
+        guard !Task.isCancelled, accountSessionsRoute == route else { throw CancellationError() }
+        return rows
+    }
+
     func refresh() async {
         guard let current = account else { return }
         await refreshFriends(current)

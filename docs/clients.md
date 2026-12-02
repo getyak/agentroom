@@ -8,6 +8,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 |---|---|
 | Apple and Google login | `room-login-apple`, `room-login-google`, `room-login-email-option` |
 | Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
+| Account sign-in devices | `room-account-sessions-open`, `room-account-sessions`, `room-account-session-current`, `room-account-session-other`, `room-account-sessions-refresh`, `room-account-sessions-empty`, `room-account-sessions-unsupported`, `room-account-sessions-error` |
 | Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-message-composer`, `room-message-send` |
 | Friends message history | `room-chat-load-older`, `room-chat-load-older-error` |
 | Friends direct photos | `room-friend-photo-picker`, `room-friend-photo-draft`, `room-friend-photo-remove`, `room-friend-photo-error`, `room-friend-photo-open-<messageId>`, `room-friend-photo-preview`, `room-friend-photo-retry`, `room-friend-photo-share` |
