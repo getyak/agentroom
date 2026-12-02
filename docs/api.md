@@ -640,6 +640,8 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此来源下一次发布时记录设备身份。`owned-agent-source-remove` 接收 `{actorCode,sourceId}`，原生客户端也可用 `mobile-source-remove` 接收 `{sourceId}`。撤回会持久保留已撤回的标识，移除目录和 Web 中继队列，并拒绝旧标识重新发布。有效的手机证明同样会被拒绝，重连时需要新的来源标识与配对码。支持 `mobileSourceRetirement` 的服务允许 `mobile-source-list` 接收最多 100 个 `knownSourceIds`，在 `retiredSourceIds` 中返回当前账号已撤回的交集。迁移地址或重新开放时，在 Mac 上配置新的 `sourceId`，原本机对话仍保留在其工作区。
 
+Mac 在提交手机发起的消息、审批或分享前重新验证来源权限，已提交的操作保留。启用撤回功能后，Friends 服务回滚也需要保留对撤回记录的检查。旧版本会跳过这项检查。
+
 在 Mac 伴侣配置中显式设置 `allowWebChats: true`，可让同账号 Web 会话打开已选 Agent 的原有私聊。启用后目录附带 `webChat:{online}`。来源 Mac 向 Friends 发起连接，浏览器通过同源服务提交操作与读取回执。Web 无需访问来源的私有域名。命令与结果在 Friends 中最多可读取两分钟，过期记录在后续中继操作时清理。退出该浏览器会话或移除目录会结束未完成的传输。来源检查当前选中的 Agent 并保留原始会话及历史。
 
 | Action | Fields and response |

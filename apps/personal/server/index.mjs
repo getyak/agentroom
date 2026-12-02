@@ -442,7 +442,7 @@ export async function createPersonalServer(options = {}) {
         return friends.act({ action: 'mobile-push-event', ...notice });
       },
       sharing: {
-        create: input => agentCardHost.create(input),
+        create: (input, authorizeSource) => agentCardHost.create(input, authorizeSource),
         list: () => friends.act({ action: 'card-list' }),
         inbox: () => friends.act({ action: 'card-inbox' }),
         async revoke(cardId, localAgentId) {

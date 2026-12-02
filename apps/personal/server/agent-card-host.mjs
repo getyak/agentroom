@@ -91,7 +91,7 @@ export class AgentCardHost {
     return null;
   }
 
-  async create(input) {
+  async create(input, authorizeSource) {
     const owner = this.ownerKey;
     const sessionRef = this.friends.session?.credentialRef;
     if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号。');
@@ -102,6 +102,7 @@ export class AgentCardHost {
     let binding;
     try { binding = await this.resolveBinding(input.localAgentId); }
     catch { throw unavailable(); }
+    if (authorizeSource) await authorizeSource();
     if (this.ownerKey !== owner || this.friends.session?.credentialRef !== sessionRef) throw sessionChanged();
     const id = bindingKey(owner, input.clientId);
     const previous = this.store.get(bindings, id);

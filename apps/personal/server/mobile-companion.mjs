@@ -340,12 +340,10 @@ export function createMobileCompanion({
     }
   }
 
-  async function snapshot(current) {
+  async function snapshot({ current, revalidate }) {
     await refreshAgents();
     authorize(current);
     const agents = catalog();
-    publish(agents);
-    changed();
     const threads = store.list('thread').flatMap(thread => {
       const agent = threadAgent(thread);
       return agent ? [projectWorkspaceAgentThread(thread, agent)] : [];
@@ -361,46 +359,48 @@ export function createMobileCompanion({
         if (![401, 429, 503].includes(error?.status)) throw error;
       }
     }
-    authorize(current);
+    await revalidate();
+    publish(agents);
+    changed();
     return { ...source(), explicitShareAudience: true, agents, threads, approvals };
   }
 
-  async function openAgent(request, id, current) {
+  async function openAgent(request, id, { revalidate }) {
     const input = await body(request, ['clientId']);
     await refreshAgents();
-    authorize(current);
+    await revalidate();
     return chats.open(id, clientId(input.clientId));
   }
 
-  async function sendMessage(request, id, current) {
+  async function sendMessage(request, id, { revalidate }) {
     const input = await body(request, ['text', 'clientId']);
     await refreshAgents();
-    authorize(current);
     const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId) };
+    await revalidate();
     return chats.send(id, command);
   }
 
-  async function cardApprovals(id, command, current) {
+  async function cardApprovals(id, command, { current, revalidate }) {
     if (!config.allowSharing || !sharing) throw forbidden();
     const requestId = id.match(cardRequestPattern)[1];
     const { requests } = await sharing.inbox();
-    authorize(current);
     const record = requests.find(item => item.requestId === requestId && availableAgent(item.localAgentId));
     if (!record) throw missing();
     if (command.version !== 1) throw new APIError(409, 'version_conflict', '确认卡已更新，请刷新后操作');
     if (!defaultChoices.some(choice => choice.key === command.choice)) throw invalid();
+    await revalidate();
     await sharing.decide({ conversationId: record.id, requestId, decision: command.choice, expectedStatus: 'pending' });
     requireWriteReceipt(current);
     return { thread: null };
   }
 
-  async function answerDecision(request, id, current) {
+  async function answerDecision(request, id, access) {
     if (!config.allowApprovals) throw forbidden();
     const input = await body(request, ['choice', 'version', 'clientId']);
-    authorize(current);
     if (!Number.isInteger(input.version) || input.version < 1) throw invalid();
     const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId) };
-    if (cardRequestPattern.test(id)) return cardApprovals(id, command, current);
+    if (cardRequestPattern.test(id)) return cardApprovals(id, command, access);
+    await access.revalidate();
     const thread = store.list('thread').find(row => row.decisions?.some(decision => decision.id === id) && threadAgent(row));
     if (!thread) throw missing();
     if (originalOnly(thread.decisions.find(record => record.id === id))) throw forbidden();
@@ -421,7 +421,7 @@ export function createMobileCompanion({
     }
   }
 
-  async function createShare(request, id, current) {
+  async function createShare(request, id, { current, revalidate }) {
     const input = await body(request, ['clientId', 'audience', 'recipient', 'name', 'description']);
     await refreshAgents();
     authorize(current);
@@ -439,32 +439,32 @@ export function createMobileCompanion({
     const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
     const result = await sharing.create({ action: 'card-create', localAgentId: id, clientId: clientId(input.clientId, 22, 80),
       name, description: input.description === undefined ? '' : field(input.description, 400, true),
-      audience, ...(recipient && { recipient }) });
+      audience, ...(recipient && { recipient }) }, revalidate);
     requireWriteReceipt(current);
     return { url: result.url, cardId: result.card.id };
   }
 
-  async function listShares(id, current) {
+  async function listShares(id, { revalidate }) {
     requireSharing(id);
     const { cards } = await sharing.list();
-    authorize(current);
+    await revalidate();
     requireSharing(id);
     return cards.filter(card => card.localAgentId === id);
   }
 
-  async function revokeShare(request, id, cardId, current) {
+  async function revokeShare(request, id, cardId, { current, revalidate }) {
     if (request.headers['content-type']) await body(request, []);
-    authorize(current);
+    await revalidate();
     requireSharing(id);
     await sharing.revoke(cardId, id);
     authorize(current);
     return { ok: true };
   }
 
-  async function dispatch(request, path, token, deviceId, current) {
+  async function dispatch(request, path, token, deviceId, access) {
     const method = request.method;
     if (path === '/pair' && method === 'POST') return pair(request, token);
-    if (path === '/state' && method === 'GET') return snapshot(current);
+    if (path === '/state' && method === 'GET') return snapshot(access);
     if (path === '/device' && method === 'DELETE') {
       store.delete(accessKind, deviceId);
       return { ok: true };
@@ -475,18 +475,18 @@ export function createMobileCompanion({
     if (type === 'threads' && !suffix && method === 'GET') return trackedThreadDetail(requireThread(id));
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
-    if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, current);
-    if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, current);
-    if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, current);
-    if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, current);
+    if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
+    if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access);
+    if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, access);
+    if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
-      const cards = await listShares(id, current);
+      const cards = await listShares(id, access);
       return { shares: cards.map(({ id, url, audience, recipient }) => ({
         id, url, ...(audience && { audience }), ...(recipient && { recipient }),
       })) };
     }
     const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);
-    if (revoke && method === 'POST') return revokeShare(request, id, revoke[1], current);
+    if (revoke && method === 'POST') return revokeShare(request, id, revoke[1], access);
     throw missing();
   }
 
@@ -498,20 +498,30 @@ export function createMobileCompanion({
       const path = request.url.slice(prefix.length);
       const token = request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : null;
       if (!token || !tokenPattern.test(token)) throw invalidOwner();
-      let current, deviceId;
+      let access, deviceId;
       if (!(path === '/pair' && request.method === 'POST')) {
         const credential = request.headers['x-agentroom-device'];
         if (typeof credential !== 'string' || !tokenPattern.test(credential)) throw invalidDevice();
         deviceId = digest(credential);
         if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
-        const verified = await verifyOwner(token, config.ownerCode, source().sourceId);
-        current = () => {
+        const verify = () => verifyOwner(token, config.ownerCode, source().sourceId);
+        const verified = await verify();
+        const current = () => {
           if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
           return verified();
         };
         authorize(current);
+        access = {
+          current,
+          async revalidate() {
+            authorize(current);
+            const latest = await verify();
+            authorize(current);
+            if (!latest()) throw invalidOwner();
+          },
+        };
       }
-      const result = await dispatch(request, path, token, deviceId, current);
+      const result = await dispatch(request, path, token, deviceId, access);
       if (!response.destroyed) json(response, 200, result);
     } catch (error) {
       // Internal failures may carry upstream URLs or private request details.

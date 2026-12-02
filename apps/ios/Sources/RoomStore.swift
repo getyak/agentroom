@@ -538,8 +538,9 @@ final class RoomStore {
             ? ["knownSourceIds": sourceCredentials.prefix(100).map(\.sourceId)] : [:]
         if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token, fields: fields),
            account?.token == current.token {
-            forgetRetiredSources(directory.retiredSourceIds ?? [])
+            let removed = forgetRetiredSources(directory.retiredSourceIds ?? [])
             accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }
+            if removed { rebuild() }
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
@@ -559,7 +560,7 @@ final class RoomStore {
                 guard isCurrentSource(transport) else { continue }
                 let problem = error as? RoomServerError
                 if problem?.code == "mobile_source_retired" {
-                    forgetRetiredSources([source.sourceId])
+                    if forgetRetiredSources([source.sourceId]) { rebuild() }
                 } else if problem?.status == 401 || problem?.status == 403 {
                     discardSourceState(source.sourceId)
                 } else {
@@ -584,7 +585,7 @@ final class RoomStore {
                 .action(SourceProof.self, "mobile-proof", token: current.token, fields: ["sourceOrigin": origin.absoluteString])
             let result = try await self.http.call(PairReply.self, origin: origin, path: "api/mobile/v1/pair", token: proof.proof,
                                                   body: ["pairingCode": pairingCode, "deviceName": "iPhone", "clientId": clientId])
-            guard self.account?.token == current.token else { return false }
+            guard self.account?.token == current.token, !self.retiredSourceIds.contains(result.sourceId) else { return false }
             let source = SourceCredentials(url: origin, sourceId: result.sourceId, sourceName: result.sourceName,
                                            deviceToken: result.deviceToken, accountCode: current.profile.code, accountOrigin: current.origin)
             var sources = self.sourceCredentials.filter { $0.sourceId != source.sourceId }
@@ -634,13 +635,16 @@ final class RoomStore {
         }
     }
 
-    private func forgetRetiredSources(_ sourceIds: [String]) {
-        guard !sourceIds.isEmpty else { return }
-        retiredSourceIds.formUnion(sourceIds)
+    @discardableResult
+    private func forgetRetiredSources(_ sourceIds: [String]) -> Bool {
+        let newlyRetired = Set(sourceIds).subtracting(retiredSourceIds)
+        guard !newlyRetired.isEmpty else { return false }
+        retiredSourceIds.formUnion(newlyRetired)
         sourceCredentials.removeAll { retiredSourceIds.contains($0.sourceId) }
         accountSources.removeAll { retiredSourceIds.contains($0.id) }
         try? RoomKeychain.save(sourceCredentials, key: "sources")
-        for id in sourceIds { discardSourceState(id) }
+        for id in newlyRetired { discardSourceState(id) }
+        return true
     }
 
     func openAgent(_ agent: RoomAgent) async -> RoomChat? {
@@ -655,7 +659,7 @@ final class RoomStore {
         return await perform(default: nil) {
             let result = try await transport.call(SourceThread.self, "agents/\(route.value)/open",
                                                   body: ["clientId": UUID().uuidString])
-            guard self.account?.token == transport.account.token, let thread = result.thread else { return nil }
+            guard self.isCurrentSource(transport), let thread = result.thread else { return nil }
             return self.retain(thread, sourceId: route.sourceId)
         }
     }
@@ -827,14 +831,13 @@ final class RoomStore {
             await loadFriendMessages(chat, account: current)
             return
         }
+        guard let route = threadRoutes[chat.id], let transport = source(route.sourceId) else { return }
         do {
-            if let route = threadRoutes[chat.id], let transport = source(route.sourceId) {
-                let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
-                guard !Task.isCancelled, account?.token == current.token, let thread = result.thread else { return }
-                _ = retain(thread, sourceId: route.sourceId)
-            }
+            let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
+            guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread else { return }
+            _ = retain(thread, sourceId: route.sourceId)
         } catch {
-            guard !Task.isCancelled, account?.token == current.token else { return }
+            guard !Task.isCancelled, isCurrentSource(transport) else { return }
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
@@ -1091,7 +1094,7 @@ final class RoomStore {
                 }
                 let result = try await transport.call(SourceThread.self, "threads/\(route.value)/messages",
                     body: ["text": trimmed, "clientId": receipt])
-                guard self.account?.token == current.token, let thread = result.thread else { return false }
+                guard self.isCurrentSource(transport), let thread = result.thread else { return false }
                 _ = self.retain(thread, sourceId: route.sourceId)
             }
             self.finishReceipt(key)
@@ -1223,11 +1226,11 @@ final class RoomStore {
             do {
                 response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
             } catch let error as RoomServerError where error.status == 409 && error.code == "card_share_revoked" {
-                guard self.account?.token == transport.account.token else { return nil }
+                guard self.isCurrentSource(transport) else { return nil }
                 self.finishReceipt(key)
                 throw RoomServerError(status: 409, message: String(localized: "The previous link was revoked. You can create a new one."))
             }
-            guard self.account?.token == transport.account.token else { return nil }
+            guard self.isCurrentSource(transport) else { return nil }
             guard Self.serviceLink(response.url, origin: transport.account.origin, field: "card") != nil else {
                 throw RoomServerError(status: 0, message: String(localized: "Could not verify the share link. Retry the same request."))
             }
@@ -1240,7 +1243,7 @@ final class RoomStore {
         await perform(default: nil, reportError: reportError) {
             let (route, transport) = try self.sharingSource(agent)
             let result = try await transport.call(AgentSharesReply.self, "agents/\(route.value)/shares")
-            guard self.account?.token == transport.account.token else { return nil }
+            guard self.isCurrentSource(transport) else { return nil }
             return result.shares.filter { share in
                 Self.serviceLink(share.url, origin: transport.account.origin, field: "card") != nil
             }
@@ -1251,7 +1254,7 @@ final class RoomStore {
         await perform(default: false, reportError: reportError) {
             let (route, transport) = try self.sharingSource(agent)
             _ = try await transport.call(Success.self, "agents/\(route.value)/shares/\(share.id)/revoke", body: [:])
-            return self.account?.token == transport.account.token
+            return self.isCurrentSource(transport)
         }
     }
 
@@ -1288,7 +1291,7 @@ final class RoomStore {
                 let receipt = try self.receipt(key, material: "\(route.version)/\(choice)")
                 let result = try await transport.call(SourceThread.self, "decisions/\(route.source.value)",
                     body: ["choice": choice, "clientId": receipt], numbers: ["version": route.version])
-                guard self.account?.token == current.token else { return false }
+                guard self.isCurrentSource(transport) else { return false }
                 if let thread = result.thread { _ = self.retain(thread, sourceId: route.source.sourceId) }
                 self.finishReceipt(key)
             } else { return false }
@@ -1577,7 +1580,8 @@ final class RoomStore {
     }
 
     private func source(_ id: String) -> SourceTransport? {
-        guard let account, let credentials = sourceCredentials.first(where: { $0.sourceId == id }) else { return nil }
+        guard !retiredSourceIds.contains(id), let account,
+              let credentials = sourceCredentials.first(where: { $0.sourceId == id }) else { return nil }
         return SourceTransport(http: http, account: account, source: credentials)
     }
 
