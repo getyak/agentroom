@@ -122,6 +122,9 @@
 "Confirm your decision" = "确认决定";
 "Continue in the original app" = "在原 App 中处理";
 "This request changed. Review the latest details before deciding." = "请求已变化，请核对最新详情后再决定。";
+"Request unavailable" = "暂时无法处理此请求";
+"The previous request is unconfirmed. Retry the same request first." = "上次提交结果尚未确认，请先重试原请求。";
+"Check the previous decision on the source Mac." = "请在来源 Mac 上核对上一次审批的结果。";
 "Needs a decision" = "待决定";
 "Approved" = "已批准";
 "Decision recorded" = "决定已记录";

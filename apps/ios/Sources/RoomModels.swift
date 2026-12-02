@@ -106,6 +106,12 @@ struct RoomApprovalChoice: Identifiable, Hashable, Sendable {
     let title: String
 }
 
+enum RoomSourceApprovalConsentEvidence: Hashable, Sendable {
+    case legacy
+    case digest(String)
+    case unavailable
+}
+
 struct RoomApproval: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
@@ -120,6 +126,7 @@ struct RoomApproval: Identifiable, Hashable, Sendable {
     var responseState: String? = nil
     var executionState: String? = nil
     var verificationState: String? = nil
+    var sourceConsent: RoomSourceApprovalConsentEvidence? = nil
 }
 
 struct RoomSource: Identifiable, Hashable, Sendable {
@@ -786,6 +793,24 @@ struct SourceState: Decodable, Sendable {
     }
 
     struct Approval: Decodable, Sendable {
+        struct ConsentDigest: Decodable, Sendable {
+            let value: String?
+
+            init(from decoder: any Decoder) throws {
+                let raw = try? decoder.singleValueContainer().decode(String.self)
+                value = raw.flatMap { Self.isValid($0) ? $0 : nil }
+            }
+
+            static func isValid(_ raw: String) -> Bool {
+                raw.utf8.prefix(65).count == 64 &&
+                    raw.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+            }
+        }
+
+        static func isGuestCardRequest(_ id: String) -> Bool {
+            id.wholeMatch(of: /card_[a-f0-9-]{36}/) != nil
+        }
+
         struct Choice: Decodable, Sendable {
             let key: String
             let label: String
@@ -807,6 +832,7 @@ struct SourceState: Decodable, Sendable {
         let preview: String?
         let originalAppOnly: Bool?
         let facts: Facts?
+        let consentDigest: ConsentDigest?
     }
 
     let sourceId: String
@@ -817,6 +843,8 @@ struct SourceState: Decodable, Sendable {
     let liveActivityBinding: Bool?
     let indexedThreadIds: [String]?
     let textAttachments: Bool?
+    let approvalConsentDigests: Bool?
+    let approvalConsentLegacyReplacement: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]
