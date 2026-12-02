@@ -8,6 +8,7 @@ export type OwnedAgentSource = {
   updatedAt: string;
   webChat?: { online: boolean };
   webApprovalPreview?: { online: boolean };
+  webApprovalDecisions?: { online: boolean };
 };
 
 type WorkspaceCommand =
@@ -45,7 +46,27 @@ export type OwnedApprovalPreview = {
   category: "tool" | "agent" | "provider" | "permission" | "action";
   originalAppOnly: boolean;
   createdAt?: string;
+  canReview?: true;
 };
+
+export type OwnedApprovalDetail = {
+  id: string;
+  agentId: string;
+  threadId: string;
+  version: number;
+  kind: "create-local-group";
+  title: string;
+  members: { id: string; name: string }[];
+};
+export type OwnedApprovalChoice = "approve" | "reject";
+export type OwnedApprovalAnswer = { reviewRequestId: string; version: number; choice: OwnedApprovalChoice; clientId: string };
+export type OwnedApprovalReceipt =
+  | { state: "recorded"; choice: OwnedApprovalChoice; version: number; decidedAt: string }
+  | { state: "changed" | "unavailable" };
+type OwnedWorkspaceCommand = (WorkspaceCommand & { agentId: string }) |
+  { operation: "approval-preview"; clientId: string } |
+  { operation: "approval-detail"; agentId: string; threadId: string; decisionId: string; clientId: string } |
+  ({ operation: "approval-answer" } & OwnedApprovalAnswer);
 
 export async function readOwnedAgentSources(actorCode: string, signal: AbortSignal) {
   const { sources } = await api<{ sources: OwnedAgentSource[] }>("/friends", { action: "owned-agent-sources", actorCode }, "POST", signal);
@@ -71,10 +92,35 @@ export async function readOwnedApprovalPreview(actorCode: string, sourceId: stri
   return result.approvals;
 }
 
+export async function readOwnedApprovalDetail(actorCode: string, sourceId: string, approval: OwnedApprovalPreview,
+  clientId: string, signal: AbortSignal) {
+  const result = await ownedWorkspaceRequest(actorCode, sourceId, {
+    operation: "approval-detail", agentId: approval.agentId, threadId: approval.threadId, decisionId: approval.id, clientId,
+  }, signal);
+  const detail = result.approvalDetail;
+  if (!detail || detail.kind !== "create-local-group" || detail.id !== approval.id ||
+      detail.agentId !== approval.agentId || detail.threadId !== approval.threadId ||
+      !Number.isSafeInteger(detail.version) || detail.version < 1 || typeof detail.title !== "string" || !detail.title.trim() ||
+      !Array.isArray(detail.members) || !detail.members.length ||
+      detail.members.some(member => !member || typeof member.name !== "string" || !member.name.trim() ||
+        typeof member.id !== "string" || !member.id.trim())) throw ownedWorkspaceRejected();
+  return { detail, reviewRequestId: result.requestId };
+}
+
+export async function answerOwnedApproval(actorCode: string, sourceId: string, command: OwnedApprovalAnswer, signal: AbortSignal) {
+  const result = await ownedWorkspaceRequest(actorCode, sourceId, { operation: "approval-answer", ...command }, signal);
+  const receipt = result.approvalReceipt;
+  if (!receipt || !["recorded", "changed", "unavailable"].includes(receipt.state) || receipt.state === "recorded" && (receipt.choice !== command.choice ||
+      !Number.isSafeInteger(receipt.version) || receipt.version < command.version || !Number.isFinite(Date.parse(receipt.decidedAt)))) {
+    throw new RequestError("来源 Mac 未返回可核对的审批结果。", "owned_workspace_timeout", 503);
+  }
+  return receipt;
+}
+
 const ownedWorkspaceRejected = () => new RequestError("来源 Mac 未执行此操作。", "owned_workspace_command_rejected", 404);
 
 async function ownedWorkspaceRequest(actorCode: string, sourceId: string,
-  command: (WorkspaceCommand & { agentId: string }) | { operation: "approval-preview"; clientId: string }, signal: AbortSignal) {
+  command: OwnedWorkspaceCommand, signal: AbortSignal) {
   const scope = { actorCode, sourceId };
   const { requestId } = await api<{ requestId: string }>("/friends", {
     action: "owned-workspace-submit", ...scope, ...command,
@@ -83,10 +129,11 @@ async function ownedWorkspaceRequest(actorCode: string, sourceId: string,
   let pollDelay = 500;
   do {
     signal.throwIfAborted();
-    const result = await api<{ state: "waiting" | "complete"; thread?: OwnedWorkspaceThread; approvals?: OwnedApprovalPreview[] }>("/friends", {
+    const result = await api<{ state: "waiting" | "complete"; thread?: OwnedWorkspaceThread; approvals?: OwnedApprovalPreview[];
+      approvalDetail?: OwnedApprovalDetail; approvalReceipt?: OwnedApprovalReceipt }>("/friends", {
       action: "owned-workspace-result", ...scope, requestId,
     }, "POST", signal);
-    if (result.state === "complete") return result;
+    if (result.state === "complete") return { ...result, requestId };
     const delay = Math.min(pollDelay, Math.max(0, deadline - Date.now()));
     await new Promise<void>(resolve => window.setTimeout(resolve, delay));
     if (command.operation === "approval-preview") pollDelay = Math.min(3_000, pollDelay * 2);

@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { RequestError } from "./api";
 import { useFriendsAccount } from "./FriendsAccount";
+import { WebOwnedApprovalReview } from "./WebOwnedApprovalReview";
 import { readOwnedAgentSources, readOwnedApprovalPreview, webSessionChanged,
-  type OwnedAgentSource, type OwnedApprovalPreview } from "./web-agent-api";
+  type OwnedAgentSource, type OwnedApprovalPreview, type OwnedApprovalReceipt } from "./web-agent-api";
 
 const labels: Record<OwnedApprovalPreview["category"], string> = {
   tool: "工具调用授权", agent: "Agent 操作授权", provider: "应用确认", permission: "本机权限申请", action: "会话操作确认",
@@ -17,6 +18,11 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
   const { getSnapshot } = useFriendsAccount();
   const [previews, setPreviews] = useState<Preview[]>();
   const [catalogError, setCatalogError] = useState("");
+  const [reviewing, setReviewing] = useState<{ actorCode: string; sourceId: string; approvalId: string }>();
+  const [notice, setNotice] = useState<{ actorCode: string; text: string }>();
+  const [answerRefresh, setAnswerRefresh] = useState(0);
+  const openButton = useRef<HTMLButtonElement>(null);
+  const result = useRef<HTMLParagraphElement>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -32,6 +38,8 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
     const sessionChanged = () => {
       controller.abort();
       setPreviews(undefined);
+      setReviewing(undefined);
+      setNotice(undefined);
       onSessionChanged();
     };
     const update = (next: Preview) => setPreviews(previous => previous?.map(item => item.source.id === next.source.id ? next : item));
@@ -104,12 +112,41 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
     };
-  }, [actorCode, getSnapshot, onSessionChanged, reloadVersion]);
+  }, [actorCode, answerRefresh, getSnapshot, onSessionChanged, reloadVersion]);
+
+  useEffect(() => {
+    if (!reviewing) return;
+    const available = reviewing.actorCode === actorCode && previews?.some(item => item.state === "ready" &&
+      item.source.id === reviewing.sourceId && item.source.webApprovalDecisions?.online === true &&
+      item.approvals.some(approval => approval.id === reviewing.approvalId && approval.canReview === true && !approval.originalAppOnly));
+    if (!available) setReviewing(undefined);
+  }, [actorCode, previews, reviewing]);
+
+  const closeReview = () => {
+    setReviewing(undefined);
+    requestAnimationFrame(() => {
+      if (getSnapshot().state?.profile?.code === actorCode) openButton.current?.focus();
+    });
+  };
+  const finishReview = (sourceId: string, approvalId: string, receipt: OwnedApprovalReceipt) => {
+    if (getSnapshot().state?.profile?.code !== actorCode) return;
+    const text = receipt.state === "recorded"
+      ? receipt.choice === "approve" ? "来源 Mac 已记录创建群聊的决定。" : "来源 Mac 已记录不执行。"
+      : receipt.state === "changed" ? "审批已变更，请从来源核对。" : "来源无法确认这次审批，请从原应用核对。";
+    setNotice({ actorCode, text });
+    setReviewing(undefined);
+    if (receipt.state !== "unavailable") setPreviews(previous => previous?.map(item =>
+      item.source.id === sourceId && item.state === "ready"
+        ? { ...item, approvals: item.approvals.filter(approval => approval.id !== approvalId) } : item));
+    setAnswerRefresh(count => count + 1);
+    requestAnimationFrame(() => {
+      if (getSnapshot().state?.profile?.code === actorCode) result.current?.focus();
+    });
+  };
 
   return <section className="friends-list" aria-labelledby="web-owned-approval-heading" data-testid="web-owned-approval-preview">
     <h2 id="web-owned-approval-heading">工作区审批</h2>
-    {previews?.some(item => item.state === "ready" && item.approvals.length > 0) &&
-      <p className="friends-muted">在来源 Mac 或原应用处理审批。</p>}
+    {notice?.actorCode === actorCode && <p role="status" tabIndex={-1} ref={result} data-testid="web-owned-approval-answer-status">{notice.text}</p>}
     {catalogError ? <p role="status" className="friends-muted">{catalogError}</p> : !previews
       ? <p role="status" className="friends-muted">正在读取工作区审批…</p>
       : previews.length === 0 ? <p className="friends-muted">当前账号没有发布的工作区。</p> : previews.map(item =>
@@ -123,17 +160,34 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
           {item.state === "deferred" && <p role="status" className="friends-muted">预览请求较多，稍后自动重试。</p>}
           {item.state === "ready" && (item.approvals.length === 0
             ? <p className="friends-muted">没有待处理的工作区审批。</p>
-            : <ul>{item.approvals.map(approval => <li key={approval.id} className="friends-row"
-              data-testid="web-owned-approval-row" data-approval-id={approval.id}>
-              <span><strong>{labels[approval.category]}</strong><small>{item.source.agents.find(agent => agent.id === approval.agentId)?.name ?? "工作区 Agent"}
-                {approval.createdAt && Number.isFinite(Date.parse(approval.createdAt)) &&
-                  <> · <time dateTime={approval.createdAt}>{dates.format(new Date(approval.createdAt))}</time></>}</small></span>
-              {approval.originalAppOnly ? <small>在原应用处理</small>
-                : <a className="web-button" data-testid="web-owned-approval-open"
-                  href={`/app?workspace=${encodeURIComponent(`${item.source.id}.${approval.agentId}`)}&thread=${encodeURIComponent(approval.threadId)}`}>
-                  查看原会话
-                </a>}
-            </li>)}</ul>)}
+            : <ul>{item.approvals.map(approval => {
+              const canReview = item.source.webApprovalDecisions?.online === true && approval.canReview === true && !approval.originalAppOnly;
+              const reviewOpen = canReview && reviewing?.actorCode === actorCode &&
+                reviewing.sourceId === item.source.id && reviewing.approvalId === approval.id;
+              return <li key={approval.id} className="web-owned-approval-item"
+                data-testid="web-owned-approval-row" data-approval-id={approval.id}>
+                <div className="friends-row">
+                  <span><strong>{labels[approval.category]}</strong><small>{item.source.agents.find(agent => agent.id === approval.agentId)?.name ?? "工作区 Agent"}
+                    {approval.createdAt && Number.isFinite(Date.parse(approval.createdAt)) &&
+                      <> · <time dateTime={approval.createdAt}>{dates.format(new Date(approval.createdAt))}</time></>}</small></span>
+                  {approval.originalAppOnly ? <small>在原应用处理</small> : <div className="friends-actions">
+                    {canReview && <button type="button" className="web-button" aria-expanded={reviewOpen} data-testid="web-owned-approval-review-open"
+                      onClick={event => {
+                        openButton.current = event.currentTarget;
+                        setNotice(undefined);
+                        setReviewing({ actorCode, sourceId: item.source.id, approvalId: approval.id });
+                      }}>查看详情</button>}
+                    <a className="web-button" data-testid="web-owned-approval-open"
+                      href={`/app?workspace=${encodeURIComponent(`${item.source.id}.${approval.agentId}`)}&thread=${encodeURIComponent(approval.threadId)}`}>
+                      查看原会话
+                    </a>
+                  </div>}
+                </div>
+                {reviewOpen && <WebOwnedApprovalReview key={JSON.stringify([actorCode, item.source.id, approval.id])}
+                  actorCode={actorCode} sourceId={item.source.id} approval={approval} onClose={closeReview}
+                  onFinish={receipt => finishReview(item.source.id, approval.id, receipt)} onSessionChanged={onSessionChanged} />}
+              </li>;
+            })}</ul>)}
         </section>)}
   </section>;
 }
