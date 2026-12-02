@@ -35,9 +35,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct MatrixContract: Decodable {
         let homeserver: String
         let userId: String
+        let federatedPeerUserId: String?
         let password: String
         let roomId: String
         let recoveryKey: String?
+    }
+
+    private struct MatrixImageEvents: Decodable {
+        let encryptedImageId: String
+        let clearAttachmentId: String
     }
 
     private struct LiveActivityContract: Decodable {
@@ -512,6 +518,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
     @MainActor
     private func runMatrixJourney(_ matrix: MatrixContract, at endpoint: URL, in app: XCUIApplication) async throws {
+        if let peer = matrix.federatedPeerUserId {
+            let phoneAuthority = try XCTUnwrap(matrix.userId.split(separator: ":", maxSplits: 1).dropFirst().first)
+            let peerAuthority = try XCTUnwrap(peer.split(separator: ":", maxSplits: 1).dropFirst().first)
+            XCTAssertNotEqual(phoneAuthority, peerAuthority)
+        }
         back(in: app)
         tap(identified("room-account", in: app))
         tap(identified("room-matrix-account", in: app))
@@ -541,6 +552,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let peerSent: Status = try await read("matrix-peer-send", at: endpoint)
         XCTAssertTrue(peerSent.ok)
         wait(app.staticTexts["Encrypted message from desktop."])
+        let images: MatrixImageEvents = try await read("matrix-peer-send-images", at: endpoint)
+        let receivedImage = identified("room-matrix-message-" + images.encryptedImageId, in: app)
+        wait(receivedImage)
+        wait(app.staticTexts["Image attachment"])
+        wait(app.staticTexts["federated-image.png"])
+        wait(app.staticTexts["A caption from the Matrix peer."])
+        XCTAssertFalse(identified("room-matrix-message-" + images.clearAttachmentId, in: app).exists)
+        let redaction: Status = try await read("matrix-peer-redact-image", at: endpoint)
+        XCTAssertTrue(redaction.ok)
+        XCTAssertTrue(receivedImage.waitForNonExistence(timeout: 25))
+
         let composer = app.textFields["room-matrix-message-composer"]
         tap(composer)
         composer.typeText("Encrypted message from iPhone.")

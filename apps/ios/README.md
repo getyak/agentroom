@@ -43,6 +43,8 @@ Private workspaces are intended for an authorized Tailnet or equivalent private 
 
 The app keeps Friends messaging and Matrix encrypted conversations under their respective accounts. In Account → Matrix, enter the existing password-enabled Matrix homeserver and full Matrix ID. The iPhone signs in as its own Matrix device and uses an encrypted local SDK store. Chats → Encrypted Chats shows joined standard Megolm rooms. Restore History uses an existing homeserver key backup and its recovery key. Desktop AgentRoom contact rooms require their separate encrypted acceptance receipt, and old room-key file import and device verification remain desktop workflows.
 
+Encrypted image messages with a Matrix encrypted file descriptor appear as attachment rows with any filename and caption. The row indicates that preview is unavailable on iPhone.
+
 For server verification, run `node --test apps/personal/server/friends-mobile.test.mjs apps/personal/server/mobile-companion.test.mjs apps/personal/server/mobile-companion-http.test.mjs` after installing workspace dependencies.
 
 The Friends inbox fallback can also be checked on the Mac by compiling `apps/ios/Sources/RoomModels.swift` together with `dev/agentroom-ios-read-position-test.swift` using `swiftc` and running the resulting executable.
@@ -54,6 +56,8 @@ For the real-inference run, set `AGENTROOM_IOS_REAL_MODEL` to a Codex model avai
 Keep the `.xcresult` bundle in the managed artifact. The test attaches screenshots of chat, the Agent owner's profile, sharing and the approval receipt for visual review.
 
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
+
+Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the same encrypted event on both servers. The UI test checks the image type, filename and caption, hides an image with a clear attachment descriptor, and removes the image after redaction. The peer exercises Matrix JS SDK interoperability. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
 
 ### Live Activity acceptance
 

@@ -294,8 +294,9 @@ codes.delete(emails.phone);
 
 if (process.env.AGENTROOM_MATRIX_TEST_PYTHON) {
   const { openMatrixFixture } = await import('./agentroom-ios-matrix-fixture.mjs');
-  matrix = await openMatrixFixture(directory, process.env.AGENTROOM_MATRIX_TEST_PYTHON, await freePort(), {
+  matrix = await openMatrixFixture(directory, process.env.AGENTROOM_MATRIX_TEST_PYTHON, freePort, {
     prepareBackup: process.env.AGENTROOM_MATRIX_TEST_BACKUP === '1',
+    federated: process.env.AGENTROOM_MATRIX_TEST_FEDERATION === '1',
   });
 }
 
@@ -556,6 +557,8 @@ control = createServer(async (request, response) => {
       return;
     }
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
+    if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
+    if (command === 'matrix-peer-redact-image' && matrix) return responseJSON(response, { ok: await matrix.redactImage() });
     if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
     return responseJSON(response, {}, 404);
   } catch {
