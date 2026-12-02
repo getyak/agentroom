@@ -741,7 +741,7 @@ function Messenger() {
   };
   const labelNames = new Map(labels?.snapshot.labels.map(label => [label.id, label.name]));
   const targetLabels = (target?: string) => target && labels?.snapshot.assignments[target]?.map(id => labelNames.get(id)).join(" ") || "";
-  const withinLabels = (target?: string) => !labels || labels.matches(target);
+  const withinLabels = (target?: string, synced?: string[]) => !labels || labels.matches(target, synced);
   const people = directoryContacts(contacts).filter(c => {
     const target = contactLabelTarget(c.id);
     return c.id !== "self" && withinLabels(target) && matches(`${c.name} ${c.sourceName || ""} ${c.handle} ${c.description} ${targetLabels(target)}`) &&
@@ -812,11 +812,17 @@ function Messenger() {
   for (const item of friendsState?.socialContacts || []) {
     if (item.canMessage) officialFriends.set(item.person.code, item.person);
   }
+  const friendPreferences = new Map(friendsState?.contactPreferences?.map(value => [value.code, value]));
   const matchedFriends = (search || hasLabelFilter) && filter !== "agent" && friendsActorCode && friendsState?.auth?.signedIn
-    ? [...officialFriends.values()].filter(friend => {
+    ? [...officialFriends.values()].flatMap(friend => {
         const target = friendLabelTarget(friendsState.origin, friendsActorCode, friend.code);
-        return withinLabels(target) && matches(`${friend.name} ${friend.code} ${targetLabels(target)}`);
-      }).sort((a, b) => a.name.localeCompare(b.name, "zh-CN")) : [];
+        const preferences = friendPreferences.get(friend.code);
+        const name = preferences?.alias || friend.name;
+        return withinLabels(target, preferences?.labels) &&
+          matches(`${name} ${friend.name} ${friend.code} ${targetLabels(target)} ${preferences?.labels.join(" ") ?? ""}`)
+          ? [{ ...friend, name }] : [];
+      }).sort((a, b) => Number(Boolean(friendPreferences.get(b.code)?.favorite)) -
+        Number(Boolean(friendPreferences.get(a.code)?.favorite)) || a.name.localeCompare(b.name, "zh-CN")) : [];
   const taggedMatrixAgents = new Map<string, (typeof matrix.agentConversations)[number]>();
   if (screen === "contacts" && (hasLabelFilter || search.trim()) && filter !== "human" && matrixAccount) {
     for (const agent of matrix.agentConversations) {

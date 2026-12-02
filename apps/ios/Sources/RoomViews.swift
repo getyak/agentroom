@@ -511,32 +511,50 @@ private struct RoomFriendsList: View {
     let showQR: () -> Void
 
     @State private var search = ""
+    @State private var showHidden = false
+    @State private var selectedLabel: String?
 
     private struct Contact: Identifiable {
         let id: String
         let name: String
         let friend: RoomFriend?
         let invitations: [RoomReceivedAgentInvitation]
+        let preference: RoomContactPreference?
     }
 
-    private var results: [Contact] {
+    private var contacts: [Contact] {
         let friends = Dictionary(uniqueKeysWithValues: store.friends.map { ($0.id, $0) })
         let invitations = Dictionary(grouping: store.receivedAgentInvitations, by: \.owner.code)
         return Set(friends.keys).union(invitations.keys).compactMap { id in
             let friend = friends[id]
             let shares = invitations[id] ?? []
             guard let name = friend?.name ?? shares.first?.owner.name else { return nil }
-            guard search.isEmpty || name.localizedStandardContains(search) || id.localizedStandardContains(search) ||
+            let preference = store.contactPreferences?[id]
+            let alias = preference?.alias.isEmpty == false ? preference?.alias : nil
+            guard search.isEmpty || name.localizedStandardContains(search) || alias?.localizedStandardContains(search) == true ||
+                    id.localizedStandardContains(search) ||
                     shares.contains(where: { $0.agent.name.localizedStandardContains(search) }) else { return nil }
-            return Contact(id: id, name: name, friend: friend, invitations: shares)
+            return Contact(id: id, name: alias ?? name, friend: friend, invitations: shares, preference: preference)
         }.sorted { lhs, rhs in
+            let leftFavorite = lhs.preference?.favorite == true
+            let rightFavorite = rhs.preference?.favorite == true
+            if leftFavorite != rightFavorite { return leftFavorite }
             let order = lhs.name.localizedCompare(rhs.name)
             return order == .orderedSame ? lhs.id < rhs.id : order == .orderedAscending
         }
     }
 
     var body: some View {
-        let contacts = results
+        let allContacts = contacts
+        let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
+            .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let label = selectedLabel.flatMap { labels[$0] == nil ? nil : $0 }
+        let hasHidden = allContacts.contains { $0.preference?.hidden == true }
+        let visible = allContacts.filter { contact in
+            (showHidden || contact.preference?.hidden != true) && (label.map { key in
+                contact.preference?.labels.contains { RoomContactPreference.labelKey($0) == key } == true
+            } ?? true)
+        }
         List {
             Section {
                 Button(action: addFriend) {
@@ -549,8 +567,32 @@ private struct RoomFriendsList: View {
                 .accessibilityIdentifier("room-my-qr")
             }
             .listRowBackground(RoomTheme.surface)
-            if contacts.isEmpty {
-                if !search.isEmpty {
+            if !labels.isEmpty || hasHidden {
+                Section {
+                    if !labels.isEmpty {
+                        Menu {
+                            Button("All contacts") { selectedLabel = nil }
+                            ForEach(labels.keys.sorted(), id: \.self) { key in
+                                Button(labels[key] ?? key) { selectedLabel = key }
+                            }
+                        } label: {
+                            Label(label.flatMap { labels[$0] } ?? String(localized: "Contact tags"), systemImage: "tag")
+                        }
+                        .accessibilityIdentifier("room-contact-tag-filter")
+                    }
+                    if hasHidden {
+                        Toggle("Show hidden contacts", isOn: $showHidden)
+                            .accessibilityIdentifier("room-show-hidden-contacts")
+                    }
+                }
+                .listRowBackground(RoomTheme.surface)
+            }
+            if visible.isEmpty {
+                if !allContacts.isEmpty {
+                    RoomEmptyView(title: "No matching contacts", symbol: "person.crop.circle.badge.questionmark",
+                                  detail: "Change the tag or show hidden contacts.")
+                        .listRowBackground(Color.clear)
+                } else if !search.isEmpty {
                     ContentUnavailableView.search(text: search)
                         .listRowBackground(Color.clear)
                 } else if store.busy || store.receivedAgentInvitationLoad != nil {
@@ -563,7 +605,7 @@ private struct RoomFriendsList: View {
                 }
             } else {
                 Section("Contacts") {
-                    ForEach(contacts) { contact in
+                    ForEach(visible) { contact in
                         contactRow(contact)
                             .listRowBackground(Color.clear)
                     }
@@ -578,6 +620,10 @@ private struct RoomFriendsList: View {
             await store.refreshReceivedAgents()
             await store.refresh()
         }
+        .onChange(of: store.session?.code) {
+            showHidden = false
+            selectedLabel = nil
+        }
         .accessibilityIdentifier("room-friend-list")
     }
 
@@ -590,19 +636,19 @@ private struct RoomFriendsList: View {
                         if let chat = await store.openFriend(friend) { openChat(chat) }
                     }
                 } label: {
-                    RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                    RoomIdentityRow(name: contact.name, detail: friend.summary, kind: .person)
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("room-friend-\(friend.id)")
-                if !contact.invitations.isEmpty {
+                if !contact.invitations.isEmpty || store.contactPreferences != nil {
                     NavigationLink(value: contact.id) {
-                        Image(systemName: "sparkles")
+                        Image(systemName: contact.invitations.isEmpty ? "person.crop.circle" : "sparkles")
                             .foregroundStyle(RoomTheme.accent)
                             .frame(width: 44, height: 44)
                             .background(RoomTheme.avatarSurface, in: .circle)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Shared Agents from \(contact.name)")
+                    .accessibilityLabel("Contact details for \(contact.name)")
                     .accessibilityIdentifier("room-agent-owner-\(contact.id)")
                 }
             }

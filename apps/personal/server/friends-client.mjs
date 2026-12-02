@@ -121,12 +121,12 @@ export class FriendsClient {
   }
 
   async call(input, signal) {
-    const receivedCard = receivedCardActions.has(input?.action);
-    const sessionRef = receivedCard ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
+    const checksActor = receivedCardActions.has(input?.action) || input?.action === 'contact-preferences-set';
+    const sessionRef = checksActor ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
       (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
     if (sessionRef && usesProvider) throw loginChanged();
-    const checksSession = receivedCard || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
+    const checksSession = checksActor || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };

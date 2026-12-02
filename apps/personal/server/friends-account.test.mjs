@@ -61,6 +61,52 @@ async function login(client, outbox, email, name = '新账号') {
   return state;
 }
 
+test('private contact preferences follow the owner between sessions and can classify a received Agent owner', async t => {
+  const f = await fixture(t);
+  const mac = f.desktop().client(), friend = f.desktop().client(), inviter = f.desktop().client();
+  const ownerEmail = 'contact-preferences-owner@example.test';
+  const { profile: owner } = await login(mac, f.outbox, ownerEmail, 'Owner');
+  const { profile: peer } = await login(friend, f.outbox, 'contact-preferences-peer@example.test', 'Friend');
+  const { profile: agentOwner } = await login(inviter, f.outbox, 'contact-preferences-inviter@example.test', 'Agent owner');
+  const { relationship } = await mac.act({ action: 'request', code: peer.code, version: 0 });
+  await friend.act({ action: 'respond', code: owner.code, version: relationship.version, decision: 'accept' });
+
+  const preference = {
+    code: peer.code, alias: '林同学', note: '下周确认资料', labels: ['研究', '朋友'],
+    favorite: true, hidden: false,
+  };
+  const command = { action: 'contact-preferences-set', actorCode: owner.code, version: 0, ...preference };
+  const first = await mac.act(command);
+  const stored = { ...preference, version: 1 };
+  assert.deepEqual(first.contactPreference, stored);
+  assert.equal((await mac.act(command)).revision, first.revision);
+  assert.deepEqual((await friend.state()).contactPreferences, []);
+
+  f.advance(61_000);
+  const start = await f.raw('auth-start', { email: ownerEmail });
+  const verified = await f.raw('auth-verify', { challengeId: start.body.challengeId, code: f.outbox.get(ownerEmail) });
+  const browser = { Cookie: verified.cookie.split(';')[0] };
+  assert.deepEqual(verified.body.contactPreferences, [stored]);
+  const { action, ...fields } = command;
+  assert.equal((await f.raw(action, { ...fields, actorCode: peer.code }, browser)).status, 409);
+  assert.equal((await f.raw(action, { ...fields, note: 'stale edit' }, browser)).status, 409);
+
+  const receivedOwner = { code: agentOwner.code, alias: 'Agent 来源', note: '', labels: ['研究'], favorite: false, hidden: true };
+  assert.equal((await f.raw(action, { ...receivedOwner, actorCode: owner.code, version: 0 }, browser)).status, 404);
+  await inviter.act({ action: 'card-create', audience: 'email', recipient: ownerEmail, clientId: randomUUID(),
+    localAgentId: 'agent_pi', name: 'Research Agent' });
+  assert.equal((await f.raw(action, { ...receivedOwner, actorCode: owner.code, version: 0 }, browser)).status, 200);
+
+  const hidden = await f.raw(action, { ...fields, version: 1, hidden: true }, browser);
+  assert.deepEqual(hidden.body.contactPreference, { ...stored, version: 2, hidden: true });
+  assert.deepEqual((await inviter.state()).contactPreferences, []);
+  assert.equal((await friend.state()).relationships.find(item => item.person.code === owner.code).state, 'accepted');
+  await f.restart(true);
+  const restored = (await f.raw(undefined, {}, browser)).body.contactPreferences;
+  assert.equal(restored.find(item => item.code === peer.code).hidden, true);
+  assert.equal(restored.find(item => item.code === agentOwner.code).alias, 'Agent 来源');
+});
+
 test('desktop distinguishes an expired local session from signing out', async t => {
   const f = await fixture(t);
   const client = f.desktop().client();

@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { Check, Plus, Tag, X } from "lucide-react";
 import { api } from "./api";
+import { useFriendsAccount } from "./FriendsAccount";
 import "./contact-labels.css";
 
 type Label = { id: string; name: string };
@@ -12,7 +13,7 @@ type LabelAction =
   | { action: "delete"; labelId: string };
 
 const empty: LabelSnapshot = { revision: -1, labels: [], assignments: {} };
-const labelKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
+export const contactLabelNameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
 const message = (error: unknown) => error instanceof Error ? error.message : "标签暂时无法保存，请重试。";
 
 export const contactLabelTarget = (id: string) => JSON.stringify(["contact", id]);
@@ -25,11 +26,12 @@ export const friendLabelTarget = (origin: string | undefined, account: string | 
 
 const LabelContext = createContext<{
   snapshot: LabelSnapshot;
+  filterLabels: Label[];
   active: string[];
   focusRequest: number;
   loadError: boolean;
   reload: () => void;
-  matches: (target?: string) => boolean;
+  matches: (target?: string, sharedLabels?: string[]) => boolean;
   change: (action: LabelAction) => Promise<void>;
   focus: (id: string) => void;
   toggle: (id: string) => void;
@@ -37,6 +39,7 @@ const LabelContext = createContext<{
 } | null>(null);
 
 export function ContactLabelsProvider({ children }: { children: ReactNode }) {
+  const { state: friends } = useFriendsAccount();
   const [snapshot, setSnapshot] = useState(empty);
   const [selected, setSelected] = useState<string[]>([]);
   const [focusRequest, setFocusRequest] = useState(0);
@@ -69,18 +72,30 @@ export function ContactLabelsProvider({ children }: { children: ReactNode }) {
     accept(await api<LabelSnapshot>("/contact-labels", action));
     if (action.action === "delete") setSelected(current => current.filter(id => id !== action.labelId));
   }, [accept]);
-  const active = selected.filter(id => snapshot.labels.some(label => label.id === id));
+  const labelsByName = new Map(snapshot.labels.map(label => [contactLabelNameKey(label.name), label]));
+  if (friends?.auth?.signedIn) {
+    for (const preference of friends.contactPreferences ?? []) {
+      for (const name of preference.labels) {
+        const key = contactLabelNameKey(name);
+        if (!labelsByName.has(key)) labelsByName.set(key, { id: `friends-label/${friends.profile?.code}/${key}`, name });
+      }
+    }
+  }
+  const filterLabels = [...labelsByName.values()];
+  const filterKeys = new Map(filterLabels.map(label => [label.id, contactLabelNameKey(label.name)]));
+  const active = selected.filter(id => filterKeys.has(id));
   const toggle = (id: string) => setSelected(current => current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
   const focus = (id: string) => {
     setSelected([id]);
     setFocusRequest(value => value + 1);
   };
-  const matches = (target?: string) => {
+  const matches = (target?: string, sharedLabels: string[] = []) => {
     const assigned = target ? snapshot.assignments[target] : undefined;
-    return active.every(id => assigned?.includes(id));
+    const shared = new Set(sharedLabels.map(contactLabelNameKey));
+    return active.every(id => assigned?.includes(id) || shared.has(filterKeys.get(id) ?? ""));
   };
 
-  return <LabelContext.Provider value={{ snapshot, active, focusRequest, loadError, reload, matches, change, focus, toggle, clear: () => setSelected([]) }}>
+  return <LabelContext.Provider value={{ snapshot, filterLabels, active, focusRequest, loadError, reload, matches, change, focus, toggle, clear: () => setSelected([]) }}>
     {children}
   </LabelContext.Provider>;
 }
@@ -107,9 +122,9 @@ export function ContactLabels({ target }: { target?: string }) {
   const { snapshot, change, focus, loadError, reload } = context;
   const assigned = snapshot.assignments[target] || [];
   const shown = snapshot.labels.filter(label => assigned.includes(label.id));
-  const queryKey = labelKey(query);
-  const choices = snapshot.labels.filter(label => labelKey(label.name).includes(queryKey));
-  const existing = choices.find(label => labelKey(label.name) === queryKey);
+  const queryKey = contactLabelNameKey(query);
+  const choices = snapshot.labels.filter(label => contactLabelNameKey(label.name).includes(queryKey));
+  const existing = choices.find(label => contactLabelNameKey(label.name) === queryKey);
   const update = async (action: LabelAction) => {
     setBusy(true);
     setError("");
@@ -165,7 +180,8 @@ export function ContactLabelFilters() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   if (!context) return null;
-  const { snapshot, active, change, toggle, clear, loadError, reload } = context;
+  const { snapshot, filterLabels, active, change, toggle, clear, loadError, reload } = context;
+  const visibleLabels = manage ? snapshot.labels : filterLabels;
   const affected = removing && Object.values(snapshot.assignments).filter(ids => ids.includes(removing.id)).length;
   const update = async (action: LabelAction) => {
     setBusy(true);
@@ -183,8 +199,8 @@ export function ContactLabelFilters() {
       <summary data-testid="contact-label-filter-toggle"><Tag size={14} aria-hidden="true" />标签{active.length ? ` · ${active.length}` : ""}</summary>
       <div className="contact-label-panel">
         {loadError && <LabelLoadNotice reload={reload} />}
-        {snapshot.labels.length ? <div className="contact-label-choices">
-          {snapshot.labels.map(label => <div className="contact-label-management-row" key={label.id}>
+        {visibleLabels.length ? <div className="contact-label-choices">
+          {visibleLabels.map(label => <div className="contact-label-management-row" key={label.id}>
             {manage ? <>
               <span>{label.name}</span>
               <button type="button" onClick={() => { setDraft(label); setRemoving(undefined); setError(""); }}
@@ -201,11 +217,11 @@ export function ContactLabelFilters() {
         </button>}
         {manage && draft && <form className="contact-label-form" onSubmit={event => {
           event.preventDefault();
-          if (labelKey(draft.name) && !busy) void update({ action: "rename", labelId: draft.id, name: draft.name });
+          if (contactLabelNameKey(draft.name) && !busy) void update({ action: "rename", labelId: draft.id, name: draft.name });
         }}>
           <input value={draft.name} maxLength={48} aria-label="新的标签名称" data-testid="contact-label-new-name"
             onChange={event => setDraft({ ...draft, name: event.target.value })} />
-          <button type="submit" className="contact-label-action" disabled={busy || !labelKey(draft.name)} data-testid="contact-label-save-name">保存</button>
+          <button type="submit" className="contact-label-action" disabled={busy || !contactLabelNameKey(draft.name)} data-testid="contact-label-save-name">保存</button>
         </form>}
         {manage && removing && <div className="contact-label-confirm" data-testid="contact-label-delete-confirm">
           <p>删除「{removing.name}」会从 {affected} 张卡片移除此标签。</p>
@@ -217,7 +233,7 @@ export function ContactLabelFilters() {
       </div>
     </details>
     {active.length > 0 && <div className="contact-label-row" aria-label="使用中的标签筛选">
-      {snapshot.labels.filter(label => active.includes(label.id)).map(label => <button type="button" className="contact-label-chip"
+      {filterLabels.filter(label => active.includes(label.id)).map(label => <button type="button" className="contact-label-chip"
         key={label.id} aria-label={`移除「${label.name}」筛选`} onClick={() => toggle(label.id)}>{label.name}<X size={11} aria-hidden="true" /></button>)}
       {active.length > 1 && <button className="contact-label-edit" type="button" onClick={clear}>清除筛选</button>}
     </div>}
