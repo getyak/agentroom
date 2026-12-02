@@ -147,6 +147,8 @@ Personal JSON uses **camelCase**, independently of the Matrix `/v1` contract bel
 
 ### Personal contacts and messaging
 
+In a personal group, an explicit handoff such as `@资料 Agent 找三个方案，@预算 Agent 算费用，最后由我的 Agent 汇总` queues ordered assignments for the named members. Mention handles are authoritative, and a display name must identify one group member. Each step starts after the preceding replies are available to it. Ambiguous assignments require a unique mention before any of the steps are accepted.
+
 Configured [Friends service](personal/friends.md#接口) requests use the fixed `GET /api/friends` and `POST /api/friends` endpoints. The [live updates and friend group contract](personal/friends.md#实时投递和好友群) specifies the native watch and Codex consent routes. Existing local human contacts keep using the local address book and thread APIs below.
 
 The default personal homepage is an IM. Its contacts and conversations live in the same profile database as existing tasks; no Matrix data is imported. All mutations below require `clientId` (same body replays the accepted response, changed body returns 409).

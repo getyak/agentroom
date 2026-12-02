@@ -35,7 +35,7 @@ async function fixture(t, execute = () => ({ action: 'silence', reason: '没有�
   await api('/contacts');
   return { app, api, wait, contexts };
 }
-const contact = async (f, handle) => (await f.api('/contacts', { kind: 'agent', name: handle, handle, instructions: `职责 ${handle}`, binding: { type: 'local', localAgentId: 'codex' }, clientId: key() })).body;
+const contact = async (f, handle, name = handle) => (await f.api('/contacts', { kind: 'agent', name, handle, instructions: `职责 ${handle}`, binding: { type: 'local', localAgentId: 'codex' }, clientId: key() })).body;
 const group = async (f, members) => {
  if (new Set(members.filter(id=>id!=='self')).size<2) {
   const person=(await f.api('/contacts',{kind:'human',name:'旁听伙伴',handle:'peer-'+key(),clientId:key()})).body;
@@ -135,6 +135,58 @@ test('failed or reaction-only group steps do not dispatch the dependent step', a
   assert.deepEqual(f.contexts.map(context => context.agentIdentity.handle), ['reviewer']);
   const retry = await f.api(`/threads/${chat.id}/retry`, { clientId: key(), runId: stopped.runs[1].id });
   assert.equal(retry.status, 409);
+});
+
+test('display-name mentions dispatch research, budgeting and the named summary in order', async t => {
+  const candidates = 'A 河畔步道、B 城市博物馆、C 社区市集';
+  const costs = 'A 0 元、B 40 元、C 25 元';
+  const f = await fixture(t, context => {
+    const replies = context.messages.filter(message => message.role === 'assistant').map(message => message.text);
+    switch (context.agentIdentity.handle) {
+      case 'research':
+        assert.deepEqual(replies, []);
+        return { action: 'reply', text: candidates };
+      case 'budget':
+        assert.deepEqual(replies, [candidates]);
+        return { action: 'reply', text: costs };
+      case 'owner-agent':
+        assert.deepEqual(replies, [candidates, costs]);
+        return { action: 'reply', text: '建议去 B 城市博物馆，费用 40 元。' };
+      default:
+        assert.fail('an unassigned Agent received this task');
+    }
+  });
+  const research = await contact(f, 'research', '资料 Agent');
+  const budget = await contact(f, 'budget', '预算 Agent');
+  const coordinator = await contact(f, 'owner-agent', '我的 Agent');
+  const other = await contact(f, 'observer');
+  const chat = await group(f, [research.id, budget.id, coordinator.id, other.id]);
+  const input = { text: '@资料 Agent 找三个方案，@预算 Agent 算费用，最后由我的 Agent 汇总', clientId: key() };
+  const accepted = await f.api(`/threads/${chat.id}/messages`, input);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const [first, second, third] = accepted.body.runs;
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [research.id, budget.id, coordinator.id]);
+  assert.deepEqual(second.groupTask.prerequisiteRunIds, [first.id]);
+  assert.deepEqual(third.groupTask.prerequisiteRunIds, [first.id, second.id]);
+  const finished = await f.wait(chat.id, thread => thread.runs.every(run => run.status === 'completed'));
+  const retried = await f.api(`/threads/${chat.id}/messages`, input);
+  assert.deepEqual(retried.body.runs.map(run => run.id), [first.id, second.id, third.id]);
+  assert.equal(finished.messages.at(-1).text, '建议去 B 城市博物馆，费用 40 元。');
+  assert.equal(finished.messages.at(-1).contactId, coordinator.id);
+  assert.deepEqual(f.contexts.map(context => context.groupTask.instruction), ['找三个方案', '算费用', '汇总']);
+});
+
+test('ambiguous display-name assignments require a unique mention before starting any step', async t => {
+  const f = await fixture(t);
+  const first = await contact(f, 'first-researcher', '资料 Agent');
+  const second = await contact(f, 'second-researcher', '资料 Agent');
+  const coordinator = await contact(f, 'owner-agent', '我的 Agent');
+  const chat = await group(f, [first.id, second.id, coordinator.id]);
+  const accepted = await send(f, chat, '@资料 Agent 找三个方案，最后由我的 Agent 汇总');
+  assert.equal(accepted.status, 400);
+  assert.equal(accepted.body.error.code, 'invalid_group_task');
+  assert.deepEqual(f.app.store.require('thread', chat.id).runs, []);
+  assert.deepEqual(f.contexts, []);
 });
 
 test('parallel assignments are independent and an unnamed final summary goes to the first assignee', async t => {
