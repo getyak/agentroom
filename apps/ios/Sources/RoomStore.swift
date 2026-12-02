@@ -33,6 +33,7 @@ final class RoomStore {
     private(set) var incomingSharedCard: RoomSharedPreview?
     private(set) var noticeFocus: RoomPushNotice?
     private(set) var friendsTimelineGeneration = 0
+    private(set) var supportsFriendReplies = false
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
     private(set) var receivedAgentInvitationLoad: UUID?
@@ -329,6 +330,7 @@ final class RoomStore {
         challenge = nil
         providerLink = nil
         contactState = result
+        supportsFriendReplies = result.messageReplies == true
         applyContactPreferences(result)
         restoreAccountSources(credentials)
         rebuild()
@@ -455,6 +457,7 @@ final class RoomStore {
             if !didRestoreAccountCaches { restoreAccountSources(current, restoreLegacySharedCards: true) }
             session = profile
             contactState = state
+            supportsFriendReplies = state.messageReplies == true
             applyContactPreferences(state)
             if priorGroupRevision == groupRevision {
                 groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
@@ -622,7 +625,7 @@ final class RoomStore {
     }
 
     func canTargetGroupAgent(_ agentId: String, in groupId: String) -> Bool {
-        if receipts["message/" + groupId] != nil { return true }
+        if receipts["message/" + groupId] != nil || receipts["message-reply/" + groupId] != nil { return true }
         return groupDetails[groupId]?.agents.contains { $0.id == agentId && $0.canCall != false } == true
     }
 
@@ -717,13 +720,14 @@ final class RoomStore {
         }
     }
 
-    func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil) async -> Bool {
+    func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil, replyTo: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let current = account, targetGroupAgentId == nil || chat.kind == .group else { return false }
+        guard replyTo == nil || (supportsFriendReplies && chat.kind != .agent) else { return false }
         let shared = sharedCards[chat.id].flatMap { $0.canRead ? $0 : nil }
         guard !chat.id.hasPrefix("shared/") || shared != nil else { return false }
         let sharedRevision = sharedCardRevision
-        let key = "message/" + chat.id
+        let key = (replyTo == nil ? "message/" : "message-reply/") + chat.id
         return await perform(default: false, receiptKey: key) {
             if chat.kind == .group {
                 guard self.groupSummaries[chat.id]?.membership == "joined" else {
@@ -732,10 +736,16 @@ final class RoomStore {
                 if let targetGroupAgentId, !self.canTargetGroupAgent(targetGroupAgentId, in: chat.id) {
                     throw RoomServerError(status: 403, message: String(localized: "This Agent is no longer available in the group."))
                 }
-                let material = String(decoding: try JSONEncoder().encode([trimmed, targetGroupAgentId ?? ""]), as: UTF8.self)
+                var parts = [trimmed, targetGroupAgentId ?? ""]
+                if let replyTo { parts.append(replyTo) }
+                let material = String(decoding: try JSONEncoder().encode(parts), as: UTF8.self)
                 let requestId = try self.receipt(key, material: material).lowercased()
                 var fields = ["groupId": chat.id, "text": trimmed, "clientId": requestId]
                 if let targetGroupAgentId { fields["targetAgentId"] = targetGroupAgentId }
+                if let replyTo {
+                    fields["replyTo"] = replyTo
+                    fields["actorCode"] = current.profile.code
+                }
                 let service = FriendsTransport(http: self.http, origin: current.origin)
                 let result = try await service.action(SentGroupMessage.self, "group-send", token: current.token, fields: fields)
                 guard self.account?.token == current.token, self.groupSummaries[chat.id]?.membership == "joined" else { return false }
@@ -748,7 +758,10 @@ final class RoomStore {
                 self.rebuild()
                 return true
             }
-            let receipt = try self.receipt(key, material: trimmed)
+            let material = if let replyTo {
+                String(decoding: try JSONEncoder().encode([trimmed, replyTo]), as: UTF8.self)
+            } else { trimmed }
+            let receipt = try self.receipt(key, material: material)
             if let shared {
                 let card = shared.card
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
@@ -760,9 +773,13 @@ final class RoomStore {
                     self.retainSharedMessages(result, card: card)
                 }
             } else if chat.kind == .friend {
+                var fields = ["code": chat.id, "text": trimmed, "clientId": receipt]
+                if let replyTo {
+                    fields["replyTo"] = replyTo
+                    fields["actorCode"] = current.profile.code
+                }
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
-                    .action(SentMessage.self, "send", token: current.token,
-                            fields: ["code": chat.id, "text": trimmed, "clientId": receipt])
+                    .action(SentMessage.self, "send", token: current.token, fields: fields)
                 guard self.account?.token == current.token else { return false }
                 self.friendLoads.removeValue(forKey: chat.id)
                 let message = self.friendMessage(result.message, chat: chat, account: current)
@@ -1319,6 +1336,7 @@ final class RoomStore {
         friendsWatchRevision = nil
         deferredInviteURL = nil
         contactState = nil
+        supportsFriendReplies = false
         contactPreferences = nil
         contactPreferencesRevision = 0
         friendPreviews = [:]
@@ -1380,13 +1398,13 @@ final class RoomStore {
         let target = message.targetAgentId.map { id in agents.first { $0.id == id }?.name ?? String(localized: "Group Agent") }
         return RoomMessage(id: message.id, text: message.text, sender: message.name, isMine: !isAgent && message.from == account.profile.code,
                            time: message.createdAt, isAgent: isAgent, senderId: message.agentId ?? message.from,
-                           targetAgentName: target, agentJobState: message.jobState)
+                           targetAgentName: target, agentJobState: message.jobState, replyTo: message.replyTo)
     }
 
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
         let mine = message.from == account.profile.code
         return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
-                           isMine: mine, time: message.createdAt)
+                           isMine: mine, time: message.createdAt, replyTo: message.replyTo)
     }
 
     private func sharedChat(_ card: RoomSharedCard) -> RoomChat {
