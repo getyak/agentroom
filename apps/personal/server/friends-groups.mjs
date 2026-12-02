@@ -3,7 +3,7 @@ import { APIError, digest } from './store.mjs';
 
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
-  'group-answer': ['groupId', 'decision'],
+  'group-answer': ['groupId', 'decision', 'actorCode'],
   'group-view': ['groupId', 'actorCode'],
   'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],

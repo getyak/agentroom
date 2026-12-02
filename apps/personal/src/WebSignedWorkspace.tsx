@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Bot, Laptop, MessageCircle, Search, Settings2, Users } from "lucide-react";
+import { ArrowLeft, ArrowRight, Bot, Inbox, Laptop, MessageCircle, Search, Settings2, Users } from "lucide-react";
 import type { FriendsState } from "./Friends";
 import type { FriendRoomSummary } from "./FriendsGroups";
 import type { Person } from "./SocialProfile";
@@ -7,6 +7,7 @@ import { WebAccountSessions } from "./WebAccountSessions";
 import { Brand } from "./WebBrand";
 import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import { WebOwnedAgentSources } from "./WebOwnedAgentSources";
+import { WebFriendRequests } from "./WebFriendRequests";
 import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
 import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
 
@@ -17,6 +18,7 @@ const WebOwnedWorkspaceChat = lazy(() => import("./WebOwnedWorkspaceChat").then(
 
 const navigation = [
   { id: "chats", label: "会话", icon: MessageCircle },
+  { id: "requests", label: "请求", icon: Inbox },
   { id: "contacts", label: "联系人", icon: Users },
   { id: "agents", label: "Agent", icon: Bot },
   { id: "settings", label: "设置", icon: Settings2 },
@@ -32,7 +34,7 @@ const newChats: Route = { view: "chats" };
 function readRoute(): Route {
   const params = new URLSearchParams(location.search);
   const view = params.get("view");
-  if (view === "agents" || view === "contacts" || view === "settings") return { view };
+  if (view === "requests" || view === "agents" || view === "contacts" || view === "settings") return { view };
   for (const kind of destinationKinds) {
     const id = params.get(kind);
     if (id) return { view: "chats", [kind]: id };
@@ -159,7 +161,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
       <a className="web-home" href="/app" aria-label="AgentRoom 首页" onClick={event => intercept(event, newChats, go)}><Brand /></a>
       <nav aria-label="工作区导航" className="web-nav">
         {navigation.map(({ id, label, icon: Icon }) => <a key={id} href={routeHref({ view: id })} onClick={event => intercept(event, { view: id }, go)}
-          aria-current={route.view === id ? "page" : undefined} data-testid={`web-nav-${id}`}><Icon size={18} aria-hidden="true" />{label}</a>)}
+          aria-current={route.view === id ? "page" : undefined} data-testid={`web-nav-${id}`}><Icon size={18} aria-hidden="true" /><span>{label}</span></a>)}
       </nav>
       <a className="web-account-link" href={routeHref({ view: "settings" })} aria-label={`${profile.name}，账号设置`}
         onClick={event => intercept(event, { view: "settings" }, go)}><span aria-hidden="true">{Array.from(profile.name).slice(0, 1).join("") || "我"}</span><strong>{profile.name}</strong></a>
@@ -167,6 +169,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
       agents={agents} people={people} rooms={state.rooms ?? []} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
+    {route.view === "requests" && <WebFriendRequests actorCode={code} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
       <div className="web-page-inner"><header className="web-page-header"><h1>联系人</h1></header>
         <section className="friends-panel web-received-agents"><ReceivedAgentInvitations actorCode={code} revision={state.revision} /></section>

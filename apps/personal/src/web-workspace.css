@@ -158,6 +158,13 @@
 .web-page, .web-conversation-pane { min-height: 0; overflow: auto; }
 .web-page-inner, .web-conversation-pane { width: min(100%, 800px); margin-inline: auto; padding: clamp(16px, 4vw, 36px); }
 .web-page-header { margin-bottom: 18px; }
+.web-requests-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.web-requests-header h1 { margin: 0; }
+.web-requests h2 { margin: 0; font-size: 16px; }
+.web-requests .friends-row > span { display: grid; }
+.web-requests .friends-row > span small { color: var(--web-muted); overflow-wrap: anywhere; }
+.web-requests .friends-actions { flex: none; }
+.web-requests :is(.web-button, .friends-button) { min-height: 44px; }
 .web-received-agents:has(.received-agent-invitations) { margin-bottom: 14px; }
 .web-page .friends-panel, .web-conversation-pane .friends-panel { --friends-accent: var(--web-accent); --friends-border: var(--web-line); }
 .web-page .friends-panel > :is(.friends-card, .friends-list), .web-page .friends-panel > .friends-field { background: var(--web-panel); }
@@ -256,7 +263,7 @@
   .web-entry-grid { grid-template-columns: 1fr; }
   .web-entry-intro { min-height: auto; gap: 22px; }
   .web-topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: 3px; padding: 6px 11px 4px; }
-  .web-nav { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .web-nav { grid-column: 1 / -1; grid-row: 2; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .web-nav a { justify-content: center; gap: 4px; padding-inline: 3px; font-size: 13px; }
   .web-brand img { width: 27px; height: 27px; }
   .web-conversations { grid-template-columns: minmax(0, 1fr); }
@@ -266,6 +273,11 @@
   .web-composer-box textarea { font-size: 16px; }
   .web-page .friends-row, .web-conversation-pane .friends-row { flex-wrap: wrap; }
   .web-conversation-pane .friends-row textarea { flex: 1 0 55%; }
+}
+
+@media (max-width: 440px) {
+  .web-nav a { flex-direction: column; gap: 1px; }
+  .web-requests .friends-actions { flex-basis: 100%; }
 }
 
 .web-workspace .web-file-list { display: flex; flex-wrap: wrap; gap: .35rem; margin: .35rem 0; padding: 0; list-style: none; }

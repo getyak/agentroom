@@ -61,6 +61,61 @@ async function login(client, outbox, email, name = '新账号') {
   return state;
 }
 
+test('request inbox decisions stay bound to the displayed browser account', async t => {
+  const f = await fixture(t);
+  const browser = async name => {
+    const email = `${name}@example.test`;
+    const started = await f.raw('auth-start', { email });
+    const signed = await f.raw('auth-verify', { challengeId: started.body.challengeId, code: f.outbox.get(email), name });
+    assert.equal(signed.status, 200);
+    assert.equal(signed.body.requestActors, true);
+    const auth = { Cookie: signed.cookie.split(';')[0] };
+    return { code: signed.body.profile.code, call: (action, fields) => f.raw(action, fields, auth) };
+  };
+  const [owner, other, inviter, requester] = await Promise.all(
+    ['request-owner', 'request-other', 'request-inviter', 'request-sender'].map(browser));
+  for (const person of [owner, other]) {
+    const friend = await inviter.call('request', { code: person.code, version: 0 });
+    assert.equal(friend.status, 200);
+    const accepted = await person.call('respond', { code: inviter.code, version: friend.body.relationship.version, decision: 'accept' });
+    assert.equal(accepted.status, 200); // Older clients can omit actorCode.
+    assert.equal((await requester.call('request', { code: person.code, version: 0 })).status, 200);
+  }
+  const create = title => inviter.call('group-create', { title, people: [owner.code, other.code], clientId: randomUUID() });
+  const [first, second] = await Promise.all([create('Join this group'), create('Decline this group')]);
+  assert.equal(first.status, 200);
+  assert.equal(second.status, 200);
+  const firstGroup = first.body.room.id, secondGroup = second.body.room.id;
+  const current = await owner.call();
+  const incoming = current.body.relationships.find(item => item.person.code === requester.code);
+  assert.equal(incoming.direction, 'incoming');
+  assert.equal(current.body.rooms.filter(room => room.membership === 'invited').length, 2);
+  const friendDecision = { actorCode: owner.code, code: requester.code, version: incoming.version, decision: 'accept' };
+  const groupDecision = { actorCode: owner.code, groupId: firstGroup, decision: 'join' };
+
+  for (const [action, fields] of [['respond', friendDecision], ['group-answer', groupDecision]]) {
+    const stale = await other.call(action, fields);
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.error.code, 'friend_login_changed');
+    const anonymous = await f.raw(action, fields);
+    assert.equal(anonymous.status, 409);
+    assert.equal(anonymous.body.error.code, 'friend_login_changed');
+  }
+  assert.equal((await owner.call('respond', { ...friendDecision, version: incoming.version + 1 })).status, 409);
+  assert.equal((await owner.call('respond', friendDecision)).body.relationship.state, 'accepted');
+  assert.equal((await owner.call('group-answer', groupDecision)).body.room.membership, 'joined');
+  assert.equal((await owner.call('group-answer', { ...groupDecision, groupId: secondGroup, decision: 'decline' })).body.room.membership, 'declined');
+  const fresh = (await owner.call()).body;
+  assert.equal(fresh.rooms.some(room => room.id === secondGroup), false);
+  assert.equal(fresh.relationships.some(item => item.person.code === requester.code && item.state === 'pending'), false);
+
+  const untouched = (await other.call()).body;
+  assert.equal(untouched.relationships.some(item => item.person.code === requester.code && item.state === 'pending'), true);
+  assert.equal(untouched.rooms.some(room => room.id === firstGroup && room.membership === 'invited'), true);
+  assert.equal((await other.call('respond', { ...friendDecision, actorCode: other.code, decision: 'decline' })).body.relationship.state, 'declined');
+  assert.equal((await other.call('group-answer', { groupId: firstGroup, decision: 'join' })).status, 200);
+});
+
 test('private contact preferences follow the owner between sessions and can classify a received Agent owner', async t => {
   const f = await fixture(t);
   const mac = f.desktop().client(), friend = f.desktop().client(), inviter = f.desktop().client();
