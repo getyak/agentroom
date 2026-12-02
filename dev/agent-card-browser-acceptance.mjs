@@ -243,7 +243,7 @@ try {
     }
     const response = await route.fetch();
     if (!response.ok() || (!write && route.request().method() !== 'GET')) return route.fulfill({ response });
-    const { contactLabelOverrides, contactPreferences, contactPreference, ...legacy } = await response.json();
+    const { contactLabelOverrides, contactLabelsSet, labelsSet, contactPreferences, contactPreference, ...legacy } = await response.json();
     if (write) legacySave = true;
     return route.fulfill({ response, json: { ...legacy,
       ...(contactPreferences && { contactPreferences: contactPreferences.map(legacyPrefs) }),
@@ -259,7 +259,8 @@ try {
   await expect(preferences.getByTestId('friend-contact-preferences-summary')).toContainText('兼容旧版好友服务');
   assert.equal(legacySave, true);
   await target.unroute(endpoint, legacyServer);
-  await ownerSettings.click();
+  await target.reload();
+  await expect(ownerGroup).toContainText('研究伙伴');
   console.log('PASS the new contact editor saves through the previous Friends response and request contract');
   const targeted = await createCard('email', recipient);
   const targetedRow = receivedRow(targeted.card.id);

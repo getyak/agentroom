@@ -10,7 +10,8 @@ import { ContactLabels, friendLabelTarget } from "./ContactLabels";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
-import { SyncedFriendContactPreferences, type FriendContactPreference } from "./FriendContactPreferences";
+import { SyncedFriendContactPreferences } from "./FriendContactPreferences";
+import type { FriendContactPreference } from "./friends-account-state";
 import { friendAction as act, friendError as errorText } from "./friend-api";
 import { friendDraftRecipients, friendDraftScope } from "./friend-draft-handoff";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
@@ -57,6 +58,7 @@ export type FriendsState = {
   socialContacts?: SocialContact[];
   contactPreferences?: FriendContactPreference[];
   contactLabelOverrides?: boolean;
+  contactLabelsSet?: string[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[]; replyTo?: string };
@@ -352,6 +354,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       ...current, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
       socialProfile: undefined, socialContacts: undefined, contactPreferences: undefined, contactLabelOverrides: undefined,
+      contactLabelsSet: undefined,
       messageReactions: undefined, emailDiscovery: undefined,
       auth: { ...current.auth, required: true, available: current.auth?.available ?? false, signedIn: false },
       sessionExpired: true,

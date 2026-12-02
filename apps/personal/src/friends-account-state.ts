@@ -1,5 +1,28 @@
 import type { FriendsState } from "./Friends";
 
+export type FriendContactPreference = {
+  code: string;
+  version: number;
+  alias: string;
+  note: string;
+  labels: string[];
+  labelsSet?: boolean;
+  favorite: boolean;
+  hidden: boolean;
+};
+
+export function hasSyncedContactLabels(preference: FriendContactPreference | undefined, envelope?: boolean) {
+  return (envelope ?? preference?.labelsSet) === true || Boolean(preference?.labels.length);
+}
+
+export function contactPreferenceRequest(value: FriendContactPreference, labelsEdited: boolean, state: FriendsState) {
+  const { code, version, alias, note, labels, favorite, hidden } = value;
+  const contact = { code, version, alias, note, favorite, hidden };
+  if (state.contactLabelOverrides) return { ...contact, labels: labelsEdited ? labels : [], labelsSet: labelsEdited };
+  const previous = state.contactPreferences?.find(item => item.code === code)?.labels ?? [];
+  return { ...contact, labels: labelsEdited ? labels : previous };
+}
+
 type Snapshot = { state: FriendsState | null; error: string; refreshCount: number };
 type StateUpdate = FriendsState | null | ((state: FriendsState | null) => FriendsState | null);
 
