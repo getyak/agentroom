@@ -73,6 +73,16 @@ process.parentPort.on('message', async ({ data }) => {
     }
     return;
   }
+  if (data?.type === 'received-agent-card-command' && application && data.ownerId === ownerId && requestIdentifier(data.requestId) && !closing) {
+    const { requestId, input } = data;
+    try {
+      const { handoff } = await application.openReceivedAgentCard(input);
+      if (!closing) send({ type: 'received-agent-card-reply', requestId, handoff });
+    } catch {
+      if (!closing) send({ type: 'received-agent-card-reply', requestId });
+    }
+    return;
+  }
   if (data?.type === 'artifact-preview-result' && application && !closing) {
     try { application.creation.runtime.recordPreviewCheck(data.workId, data.revisionId, data.checks); } catch { /* An old check cannot complete a changed work. */ }
     return;

@@ -29,6 +29,15 @@ final class RoomStore {
     private(set) var incomingInvite: RoomInvitePreview?
     private(set) var incomingSharedCard: RoomSharedPreview?
     private(set) var noticeFocus: RoomPushNotice?
+    private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
+    private(set) var receivedAgentInvitationError: String?
+    private(set) var receivedAgentInvitationLoad: UUID?
+    private(set) var receivedAgentInvitationActions: Set<String> = []
+    private(set) var receivedAgentInvitationCursor: RoomReceivedAgentPage.Cursor?
+
+    var pendingReceivedAgentCount: Int {
+        receivedAgentInvitations.count { $0.status == .pending }
+    }
 
     var matrixOwner: RoomMatrixOwner? {
         guard let account, session?.code == account.profile.code else { return nil }
@@ -74,6 +83,12 @@ final class RoomStore {
         let requestId: String
     }
 
+    private struct SavedSharedCards: Codable {
+        let origin: URL
+        let accountCode: String
+        let cards: [String: RoomSharedCard]
+    }
+
     private struct Success: Decodable {}
     private struct ChallengeReply: Decodable { let challengeId: String }
     private struct FriendMessages: Decodable { let messages: [FriendMessage] }
@@ -106,8 +121,10 @@ final class RoomStore {
         }
         let card: Card
         let eligible: Bool
+        let declined: Bool?
     }
     private struct AgentShareReply: Decodable { let url: URL; let cardId: String }
+    private struct ReceivedAgentReply: Decodable { let invitation: RoomReceivedAgentInvitation }
     private struct AgentSharesReply: Decodable {
         struct Share: Decodable { let id: String; let url: URL; let recipient: String? }
         let shares: [Share]
@@ -136,6 +153,11 @@ final class RoomStore {
     @ObservationIgnored private var pendingInvite: PendingInvite?
     @ObservationIgnored private var deferredInviteURL: URL?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var refreshID: UUID?
+    @ObservationIgnored private var receivedAgentRevision: Int?
+    @ObservationIgnored private var receivedAgentPageCount = 0
+    @ObservationIgnored private var receivedAgentMutation = 0
+    @ObservationIgnored private var receivedAgentLastAttempt: Date?
     @ObservationIgnored private var registeredPushToken: String?
     @ObservationIgnored private var receipts: [String: Receipt] = [:]
 
@@ -294,7 +316,8 @@ final class RoomStore {
         clearAccount()
         let service = FriendsTransport(http: http, origin: current.origin)
         do { _ = try await service.action(Success.self, "auth-logout", token: current.token) }
-        catch { errorMessage = "This iPhone has signed out. The service could not confirm logout." }
+        catch where account == nil { errorMessage = "This iPhone has signed out. The service could not confirm logout." }
+        catch {}
     }
 
     func refresh() async {
@@ -303,12 +326,17 @@ final class RoomStore {
             return
         }
         guard let account else { return }
+        let id = UUID()
+        refreshID = id
         let task = Task { @MainActor in
             await self.refreshState(account)
         }
         refreshTask = task
         await task.value
-        refreshTask = nil
+        if refreshID == id {
+            refreshTask = nil
+            refreshID = nil
+        }
     }
 
     private func refreshState(_ current: AccountCredentials) async {
@@ -322,7 +350,7 @@ final class RoomStore {
                 errorMessage = "Your account session expired. Sign in again to continue."
                 return
             }
-            if session == nil { restoreAccountSources(current) }
+            if session == nil { restoreAccountSources(current, restoreLegacySharedCards: true) }
             session = profile
             contactState = state
             if priorGroupRevision == groupRevision {
@@ -331,6 +359,10 @@ final class RoomStore {
                 for id in Set(groupDetails.keys).union(groupLoads.keys).subtracting(joined) { discardGroup(id) }
             }
             rebuild()
+            let timeSinceAttempt = receivedAgentLastAttempt.map { Date().timeIntervalSince($0) } ?? .infinity
+            if timeSinceAttempt >= 60 || (receivedAgentInvitationError == nil && state.revision != receivedAgentRevision) {
+                await loadReceivedAgents(current, more: false)
+            }
         } catch {
             guard account?.token == current.token else { return }
             if (error as? RoomServerError)?.status == 401 {
@@ -344,6 +376,7 @@ final class RoomStore {
                 errorMessage = error.localizedDescription
             }
         }
+        guard account?.token == current.token else { return }
         if let inbox = try? await service.action(FriendInbox.self, "mobile-inbox", token: current.token),
            account?.token == current.token {
             friendPreviews = Dictionary(inbox.entries.map { ($0.code, $0) }, uniquingKeysWith: { newer, _ in newer })
@@ -475,7 +508,7 @@ final class RoomStore {
                 let result = try await FriendsTransport(http: http, origin: current.origin)
                     .action(RoomSharedConversation.self, "card-view", token: current.token,
                             fields: ["token": card.token, "conversationId": card.conversationId])
-                guard account?.token == current.token else { return }
+                guard account?.token == current.token, sharedCards[chat.id]?.token == card.token else { return }
                 retainSharedMessages(result, card: card)
             } else if chat.kind == .friend {
                 let result = try await FriendsTransport(http: self.http, origin: current.origin)
@@ -493,7 +526,11 @@ final class RoomStore {
                 _ = self.retain(thread, sourceId: route.sourceId)
             }
         } catch {
-            if (error as? RoomServerError)?.status == 401 || (error as? RoomServerError)?.status == 403 {
+            guard account?.token == current.token else { return }
+            let status = (error as? RoomServerError)?.status
+            if sharedCards[chat.id] != nil, status == 403 || status == 404 {
+                discardSharedCard(chat.id, account: current)
+            } else if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
         }
@@ -754,7 +791,7 @@ final class RoomStore {
             guard self.account?.token == current.token else { return nil }
             return RoomSharedPreview(url: url, name: result.card.name, description: result.card.description,
                 ownerName: result.card.ownerName, canOpenNatively: result.eligible && result.card.audience != "public",
-                isPublic: result.card.audience == "public")
+                isPublic: result.card.audience == "public", declined: result.declined == true)
         }
     }
 
@@ -768,13 +805,112 @@ final class RoomStore {
             guard self.account?.token == current.token else { return nil }
             let entry = RoomSharedCard(conversationId: result.conversation.id, token: token, name: preview.name,
                                       description: preview.description, ownerName: preview.ownerName)
-            let key = self.sharedChat(entry).id
-            var next = self.sharedCards
-            next[key] = entry
-            try RoomKeychain.save(next, key: "shared-cards")
-            self.sharedCards = next
-            self.retainSharedMessages(result, card: entry)
-            return self.sharedChat(entry)
+            return try self.retainSharedCard(result, card: entry, account: current)
+        }
+    }
+
+    func refreshReceivedAgents(more: Bool = false) async {
+        guard let current = account, session?.code == current.profile.code else { return }
+        await loadReceivedAgents(current, more: more)
+    }
+
+    private func loadReceivedAgents(_ current: AccountCredentials, more: Bool) async {
+        guard account?.token == current.token, receivedAgentInvitationLoad == nil,
+              !more || receivedAgentInvitationCursor != nil else { return }
+        let request = UUID()
+        let mutation = receivedAgentMutation
+        receivedAgentInvitationLoad = request
+        receivedAgentLastAttempt = Date()
+        defer {
+            if receivedAgentInvitationLoad == request { receivedAgentInvitationLoad = nil }
+        }
+
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            var page = try await service.receivedAgents(current, before: more ? receivedAgentInvitationCursor : nil)
+            guard account?.token == current.token, !Task.isCancelled else { return }
+            let targetPageCount = max(1, receivedAgentPageCount + (more ? 1 : 0))
+            var pageCount = 1
+            var invitations = page.invitations
+            if more && page.revision == receivedAgentRevision {
+                pageCount = targetPageCount
+                invitations = receivedAgentInvitations + page.invitations
+            } else {
+                if more {
+                    page = try await service.receivedAgents(current)
+                    invitations = page.invitations
+                }
+                let revision = page.revision
+                while pageCount < targetPageCount, let cursor = page.nextCursor {
+                    guard account?.token == current.token, !Task.isCancelled else { return }
+                    page = try await service.receivedAgents(current, before: cursor)
+                    guard page.revision == revision else { throw Self.receivedAgentChanged() }
+                    invitations += page.invitations
+                    pageCount += 1
+                }
+            }
+            guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
+            var seen = Set<String>()
+            receivedAgentInvitations = invitations.filter { seen.insert($0.id).inserted }
+            receivedAgentInvitationCursor = page.nextCursor
+            receivedAgentRevision = page.revision
+            receivedAgentPageCount = pageCount
+            receivedAgentInvitationError = nil
+        } catch {
+            guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
+            receivedAgentInvitationError = String(localized: "Couldn’t load Agent invitations.")
+        }
+    }
+
+    func answerReceivedAgent(_ id: String, decision: RoomReceivedAgentInvitation.Decision) async {
+        guard let current = account, let invitation = receivedAgentInvitations.first(where: { $0.id == id }),
+              invitation.status == .pending, receivedAgentInvitationActions.insert(id).inserted else { return }
+        defer {
+            if account?.token == current.token { receivedAgentInvitationActions.remove(id) }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let answer = try await service.action(ReceivedAgentReply.self, "card-received-answer", token: current.token,
+                fields: ["actorCode": current.profile.code, "cardId": id, "decision": decision.rawValue])
+            guard account?.token == current.token else { return }
+            guard answer.invitation.id == id, answer.invitation.owner.code == invitation.owner.code,
+                  answer.invitation.status != .pending else { throw Self.receivedAgentChanged() }
+            receivedAgentMutation += 1
+            if let index = receivedAgentInvitations.firstIndex(where: { $0.id == id }) {
+                receivedAgentInvitations[index] = answer.invitation
+            }
+        } catch {
+            guard account?.token == current.token, !Task.isCancelled else { return }
+            errorMessage = String(localized: "Couldn’t update this Agent invitation. Refresh and try again.")
+            await loadReceivedAgents(current, more: false)
+        }
+    }
+
+    func openReceivedAgent(_ id: String) async -> RoomChat? {
+        guard let current = account, let invitation = receivedAgentInvitations.first(where: { $0.id == id }),
+              let conversationId = invitation.conversationId, let url = invitation.url,
+              receivedAgentInvitationActions.insert(id).inserted else { return nil }
+        defer {
+            if account?.token == current.token { receivedAgentInvitationActions.remove(id) }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            guard let token = Self.serviceLink(url, origin: current.origin, field: "card") else { throw Self.receivedAgentChanged() }
+            let result = try await service.action(RoomSharedConversation.self, "card-view", token: current.token,
+                fields: ["token": token, "conversationId": conversationId])
+            guard account?.token == current.token, !Task.isCancelled else { return nil }
+            guard result.conversation.id == conversationId else { throw Self.receivedAgentChanged() }
+            let card = RoomSharedCard(conversationId: conversationId, token: token, name: invitation.agent.name,
+                description: invitation.agent.description, ownerName: invitation.owner.name)
+            return try retainSharedCard(result, card: card, account: current)
+        } catch {
+            guard account?.token == current.token, !Task.isCancelled else { return nil }
+            if let status = (error as? RoomServerError)?.status, [403, 404].contains(status) {
+                discardSharedCard("shared/" + conversationId, account: current)
+            }
+            errorMessage = String(localized: "Couldn’t open this shared conversation. Refresh and try again.")
+            await loadReceivedAgents(current, more: false)
+            return nil
         }
     }
 
@@ -838,17 +974,28 @@ final class RoomStore {
         return SourceTransport(http: http, account: account, source: credentials)
     }
 
-    private func restoreAccountSources(_ current: AccountCredentials) {
+    private func restoreAccountSources(_ current: AccountCredentials, restoreLegacySharedCards: Bool = false) {
         let stored = RoomKeychain.data([SourceCredentials].self, key: "sources") ?? []
         sourceCredentials = stored.filter { $0.accountCode == current.profile.code && $0.accountOrigin == current.origin }
         receipts = RoomKeychain.data([String: Receipt].self, key: "receipts") ?? [:]
-        sharedCards = RoomKeychain.data([String: RoomSharedCard].self, key: "shared-cards") ?? [:]
+        if let cached = RoomKeychain.data(SavedSharedCards.self, key: "shared-cards"),
+           cached.origin == current.origin, cached.accountCode == current.profile.code {
+            sharedCards = cached.cards
+        } else if restoreLegacySharedCards,
+                  let legacy = RoomKeychain.data([String: RoomSharedCard].self, key: "shared-cards") {
+            sharedCards = legacy
+            try? saveSharedCards(legacy, account: current)
+        } else {
+            sharedCards = [:]
+            RoomKeychain.remove("shared-cards")
+        }
         friendRead = RoomKeychain.data([String: String].self, key: "friend-read") ?? [:]
     }
 
     private func clearAccount() {
         account = nil
         session = nil
+        errorMessage = nil
         challenge = nil
         providerLink = nil
         pendingInvite = nil
@@ -856,6 +1003,18 @@ final class RoomStore {
         incomingSharedCard = nil
         sharedCards = [:]
         sharedAccess = [:]
+        receivedAgentInvitations = []
+        receivedAgentInvitationCursor = nil
+        receivedAgentInvitationLoad = nil
+        receivedAgentInvitationActions = []
+        receivedAgentInvitationError = nil
+        receivedAgentRevision = nil
+        receivedAgentPageCount = 0
+        receivedAgentMutation = 0
+        receivedAgentLastAttempt = nil
+        refreshTask?.cancel()
+        refreshTask = nil
+        refreshID = nil
         deferredInviteURL = nil
         contactState = nil
         friendPreviews = [:]
@@ -930,6 +1089,28 @@ final class RoomStore {
         let last = messages[id]?.last
         return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
                         kind: .agent, time: last?.time, unreadCount: 0)
+    }
+
+    private func saveSharedCards(_ cards: [String: RoomSharedCard], account: AccountCredentials) throws {
+        try RoomKeychain.save(SavedSharedCards(origin: account.origin, accountCode: account.profile.code, cards: cards),
+                              key: "shared-cards")
+    }
+
+    private func retainSharedCard(_ result: RoomSharedConversation, card: RoomSharedCard, account: AccountCredentials) throws -> RoomChat {
+        var next = sharedCards
+        next[sharedChat(card).id] = card
+        try saveSharedCards(next, account: account)
+        sharedCards = next
+        retainSharedMessages(result, card: card)
+        return sharedChat(card)
+    }
+
+    private func discardSharedCard(_ id: String, account: AccountCredentials) {
+        guard sharedCards.removeValue(forKey: id) != nil else { return }
+        try? saveSharedCards(sharedCards, account: account)
+        sharedAccess.removeValue(forKey: id)
+        messages.removeValue(forKey: id)
+        rebuild()
     }
 
     private func retainSharedMessages(_ result: RoomSharedConversation, card: RoomSharedCard) {
@@ -1072,6 +1253,10 @@ final class RoomStore {
 
     private static func staleApproval() -> RoomServerError {
         RoomServerError(status: 409, message: "This request has changed. Reopen it to review the current details.")
+    }
+
+    private static func receivedAgentChanged() -> RoomServerError {
+        RoomServerError(status: 409, message: String(localized: "This Agent invitation changed. Refresh and try again."))
     }
 
     private func receipt(_ key: String, material: String) throws -> String {

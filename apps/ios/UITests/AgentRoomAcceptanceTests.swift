@@ -12,6 +12,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let alternateEmail: String
         let matrix: MatrixContract?
     }
 
@@ -26,6 +27,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct Code: Decodable { let code: String? }
     private struct Status: Decodable { let ok: Bool }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
+    private struct ReceivedAgents: Decodable { let ownerCode: String; let accepted: String; let declined: String; let alternate: String }
+    private struct SharedChat: Decodable { let conversationId: String; let hasMessage: Bool }
 
     @MainActor
     func testFriendsAndSourceJourney() async throws {
@@ -59,6 +62,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(tab("Chats", in: app))
         let signedIn: Status = try await read("check-login", at: endpoint)
         XCTAssertTrue(signedIn.ok)
+
+        let received: ReceivedAgents = try await read("publish-received", at: endpoint)
+        let sharedConversationId = try await runReceivedAgentsJourney(received, at: endpoint, in: app)
 
         tap(tab("Friends", in: app))
         tap(identified("room-my-qr", in: app))
@@ -160,7 +166,71 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(decided.ok)
         if let matrix = fixture.matrix {
             try await runMatrixJourney(matrix, at: endpoint, in: app)
+            back(in: app)
+            back(in: app)
+        } else {
+            back(in: app)
         }
+        try await verifyAccountSwitch(fixture.alternateEmail, received: received, previousChat: sharedConversationId, at: endpoint, in: app)
+    }
+
+    @MainActor
+    private func runReceivedAgentsJourney(_ received: ReceivedAgents, at endpoint: URL, in app: XCUIApplication) async throws -> String {
+        tap(tab("Inbox", in: app))
+        tap(identified("room-received-agent-inbox", in: app))
+        tap(identified("room-agent-owner-" + received.ownerCode, in: app))
+        wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        tap(identified("room-received-agent-decline-" + received.declined, in: app))
+        let declined = identified("room-received-agent-status-" + received.declined, in: app)
+        XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
+        tap(identified("room-received-agent-accept-" + received.accepted, in: app))
+        let open = identified("room-received-agent-open-" + received.accepted, in: app)
+        tap(open)
+        wait(identified("room-chat-detail", in: app))
+        let first: SharedChat = try await read("check-received", at: endpoint)
+        send("Continue this shared conversation.", in: app)
+        wait(message("Continue this shared conversation.", in: app))
+        back(in: app)
+        wait(identified("room-chat-shared/" + first.conversationId, in: app))
+
+        tap(tab("Friends", in: app))
+        tap(open)
+        wait(message("Continue this shared conversation.", in: app))
+        let resumed: SharedChat = try await read("check-received", at: endpoint)
+        XCTAssertEqual(resumed.conversationId, first.conversationId)
+        XCTAssertTrue(resumed.hasMessage)
+        back(in: app)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "room-chat-shared/" + first.conversationId).count, 1)
+        tap(tab("Friends", in: app))
+        back(in: app)
+        return first.conversationId
+    }
+
+    @MainActor
+    private func verifyAccountSwitch(_ email: String, received: ReceivedAgents, previousChat: String, at endpoint: URL, in app: XCUIApplication) async throws {
+        tap(identified("room-account", in: app))
+        let signOut = identified("room-sign-out", in: app)
+        wait(signOut)
+        for _ in 0..<3 where !signOut.isHittable { app.swipeUp() }
+        tap(signOut)
+        tap(app.sheets.buttons["Sign out"].firstMatch)
+        let emailField = app.textFields["room-login-email"]
+        tap(emailField)
+        emailField.typeText(email)
+        tap(app.buttons["room-login-submit"])
+        let codeField = identified("room-login-code", in: app)
+        wait(codeField)
+        let verification: Code = try await read("alternate-code", at: endpoint)
+        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        tap(app.buttons["room-login-submit"])
+        tap(tab("Friends", in: app))
+        tap(identified("room-agent-owner-" + received.ownerCode, in: app))
+        wait(identified("room-received-agent-accept-" + received.alternate, in: app))
+        XCTAssertFalse(identified("room-received-agent-open-" + received.accepted, in: app).exists)
+        XCTAssertFalse(identified("room-received-agent-status-" + received.declined, in: app).exists)
+        tap(tab("Chats", in: app))
+        wait(identified("room-chat-list", in: app))
+        XCTAssertFalse(identified("room-chat-shared/" + previousChat, in: app).exists)
     }
 
     @MainActor

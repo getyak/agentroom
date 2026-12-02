@@ -124,6 +124,65 @@ test('a late account-bound invitation result is discarded after signing into ano
   assert.equal((await client.state()).invitation, null);
 });
 
+test('desktop reads and answers received Agent invitations only for its verified account', async t => {
+  const f = await fixture(t);
+  const client = f.desktop().client();
+  const owner = f.desktop().client();
+  await login(owner, f.outbox, 'received-owner@example.test');
+  const { card } = await owner.act({
+    action: 'card-create', clientId: randomUUID(), localAgentId: 'synthetic-agent', name: '书友',
+    audience: 'email', recipient: 'received-user@example.test',
+  });
+  const other = await login(f.desktop().client(), f.outbox, 'received-other@example.test');
+  const read = actorCode => client.act({ action: 'card-received', actorCode });
+  const answer = actorCode => client.act({ action: 'card-received-answer', actorCode, cardId: card.id, decision: 'accept' });
+  await assert.rejects(read(other.profile.code), { code: 'friend_login_required' });
+  await assert.rejects(answer(other.profile.code), { code: 'friend_login_required' });
+  const recipient = await login(client, f.outbox, 'received-user@example.test');
+  await assert.rejects(read(other.profile.code), { code: 'friend_login_changed' });
+  await assert.rejects(answer(other.profile.code), { code: 'friend_login_changed' });
+  const { invitations } = await read(recipient.profile.code);
+  assert.deepEqual(invitations.map(({ id, status }) => [id, status]), [[card.id, 'pending']]);
+  const { invitation } = await answer(recipient.profile.code);
+  assert.equal(invitation.status, 'accepted');
+  const token = new URLSearchParams(new URL(invitation.url).hash.slice(1)).get('card');
+  const { handoff } = await client.openReceivedCard({ actorCode: recipient.profile.code, token, conversationId: invitation.conversationId });
+  const opened = await f.raw('card-open', { token, handoff });
+  assert.equal(opened.status, 200);
+  assert.equal(opened.body.conversation.id, invitation.conversationId);
+  assert.equal((await f.raw('card-open', { token, handoff })).status, 409);
+});
+
+for (const action of ['card-received', 'card-received-answer', 'card-handoff']) {
+  test(`desktop discards a late ${action} result after the credential changes`, async t => {
+    const f = await fixture(t);
+    const received = Promise.withResolvers();
+    const deliver = Promise.withResolvers();
+    const client = f.desktop().client(async (url, options) => {
+      if (options.body && JSON.parse(options.body).action === action) {
+        received.resolve();
+        await deliver.promise;
+        return Response.json({ invitations: [], invitation: {}, handoff: 'a'.repeat(43) });
+      }
+      return fetch(url, options);
+    });
+    const first = await login(client, f.outbox, 'received-session@example.test');
+    const actorCode = first.profile.code;
+    const pending = Promise.resolve().then(() => action === 'card-handoff'
+      ? client.openReceivedCard({ actorCode, token: 'a'.repeat(43), conversationId: randomUUID() })
+      : client.act({ action, actorCode, ...(action === 'card-received-answer' && { cardId: randomUUID(), decision: 'decline' }) }));
+    const rejection = assert.rejects(pending, { code: 'friend_login_changed' });
+    try {
+      await Promise.race([received.promise, rejection]);
+      await client.act({ action: 'auth-logout' });
+      f.advance(60_000);
+      const second = await login(client, f.outbox, 'received-session@example.test');
+      assert.equal(second.profile.code, actorCode);
+    } finally { deliver.resolve(); }
+    await rejection;
+  });
+}
+
 test('a confirmed display name updates the same account and its existing invitations', async t => {
   const f = await fixture(t);
   const client = f.desktop().client();

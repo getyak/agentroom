@@ -1,7 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { isArtifactId, isTrustedDocument, personalCsp, readPersonalRequest, readNativeIntegration } from "../src/shared/personal-api";
+import { isArtifactId, isTrustedDocument, personalCsp, readPersonalRequest, readNativeIntegration, readReceivedAgentCard } from "../src/shared/personal-api";
 
 describe("personal IPC capabilities", () => {
+  it("opens received Agent chats only on the configured origin and hides the private handoff route", () => {
+    const origin = "https://friends.example.test";
+    const token = "A".repeat(43);
+    const url = `${origin}/friends#card=${token}`;
+    const actorCode = "AR-ABCD-1234-FFFF";
+    const conversationId = "456789ab-cdef-1234-5678-90abcdef1234";
+    const input = { actorCode, conversationId, url };
+    expect(readReceivedAgentCard(input, origin)).toEqual({ actorCode, conversationId, token });
+    for (const bad of [
+      { ...input, url: url.replace("friends.example.test", "friends.example.test.other.test") },
+      { ...input, url: url.replace("/friends#", "/friends?next=other#") },
+      { ...input, url: url.replace("https://", "https://user@") },
+      { ...input, url: `${url}&handoff=${token}` },
+      { ...input, url: `${origin}/friends#invite=${token}` },
+      { ...input, actorCode: "foo" }, { ...input, conversationId: "other" },
+      { ...input, handoff: token },
+    ]) expect(() => readReceivedAgentCard(bad, origin)).toThrow();
+    expect(() => readPersonalRequest({ path: "/api/friends/card-handoff", method: "POST", body: input })).toThrow();
+  });
+
   it("allows only the fixed contact label route", () => {
     const path = "/api/contact-labels";
     const body = { action: "assign", target: JSON.stringify(["contact", "contact-owned"]), name: "Team" };

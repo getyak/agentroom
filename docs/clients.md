@@ -673,6 +673,8 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 - 桌面 Agent 名字旁 `im-agent-share`，聊天页 `im-chat-agent-share`。分享表单 `im-agent-sharing`，创建链接 `im-agent-sharing-create`，恢复和复制 `im-agent-sharing-link-<id>`。原好友群入口为 `im-agent-group-share`。
 - 访客审批列表 `im-agent-visitor-request-<id>`，详情 `im-agent-visitor-approval`，决定 `im-agent-visitor-once`、`im-agent-visitor-1d`、`im-agent-visitor-7d`、`im-agent-visitor-30d`、`im-agent-visitor-deny`、`im-agent-visitor-withdraw`。
 - 网页名片 `agent-share-card`、`agent-share-name`、`agent-share-start`，进入名片对话后使用 AgentRoom 的双栏 IM 布局，窄屏显示单栏。对话 `agent-share-conversation`、`agent-share-timeline`、`agent-share-message-input`、`agent-share-send`、`agent-share-message-agent`，Mac 交接 `agent-share-open-mac`。
+- 收到的定向分享使用 `received-agent-invitations`。每位分享者为 `received-agent-owner`，`data-owner-code` 为其账号标识。邀请 `received-agent-row` 的 `data-invitation-id` 标识分享，`data-status` 表示其当前状态。使用 `received-agent-accept`、`received-agent-decline`、`received-agent-open` 和 `received-agent-more` 操作。
+- iPhone 的待处理分享入口为 `room-received-agent-inbox`，在联系人中使用 `room-agent-owner-<ownerCode>` 打开 `room-agent-owner-detail`。接受、拒绝、打开和状态分别为 `room-received-agent-accept-<id>`、`room-received-agent-decline-<id>`、`room-received-agent-open-<id>` 和 `room-received-agent-status-<id>`。分页和重试使用 `room-received-agent-more` 与 `room-received-agent-retry`。
 - 运行器配对 `runner-panel`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 、`runner-ask-revoke` 和 `runner-revoke`。
 
 ## 浏览器工作区

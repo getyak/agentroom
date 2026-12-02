@@ -19,7 +19,7 @@ const directory = join(artifact, 'fixture-' + run);
 await mkdir(directory, { mode: 0o700 });
 
 const token = () => randomBytes(32).toString('base64url');
-const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test' };
+const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test', owner: 'owner@example.test', alternate: 'alternate@example.test' };
 const codes = new Map();
 let timeOffset = 0;
 let workspace, friends, control, matrix;
@@ -62,9 +62,11 @@ async function enroll(email, name) {
 }
 const phone = await enroll(emails.phone, 'Mobile Tester');
 const peer = await enroll(emails.peer, 'Desktop Tester');
+const cardOwner = await enroll(emails.owner, 'Agent Owner');
 const peerAuth = { bearer: peer.sessionToken };
 const groupAgentId = randomUUID();
 let acceptedGroupId;
+let receivedCards;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
 
@@ -108,12 +110,38 @@ control = createServer(async (request, response) => {
   try {
     if (command === 'contract') {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
-        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id,
+        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
       const code = codes.get(emails.phone);
       return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'publish-received') {
+      if (!receivedCards) {
+        const share = async (name, recipient) => (await friend({ action: 'card-create', clientId: randomUUID(),
+          localAgentId: randomUUID(), name, description: 'Shared by the fixture owner.', audience: 'email', recipient },
+        { bearer: cardOwner.sessionToken })).card;
+        receivedCards = {
+          accepted: await share('Research Agent', emails.phone),
+          declined: await share('Planner Agent', emails.phone),
+          alternate: await share('Alternate Agent', emails.alternate),
+        };
+      }
+      return responseJSON(response, { ownerCode: cardOwner.profile.code, accepted: receivedCards.accepted.id,
+        declined: receivedCards.declined.id, alternate: receivedCards.alternate.id });
+    }
+    if (command === 'check-received' && receivedCards) {
+      const auth = { bearer: phone.sessionToken };
+      const { invitations } = await friend({ action: 'card-received', actorCode: phone.profile.code }, auth);
+      const accepted = invitations.find(item => item.id === receivedCards.accepted.id);
+      const declined = invitations.find(item => item.id === receivedCards.declined.id);
+      if (accepted?.status !== 'accepted' || declined?.status !== 'declined') return responseJSON(response, {}, 409);
+      const { conversation, messages } = await friend({ action: 'card-view', token: receivedCards.accepted.token,
+        conversationId: accepted.conversationId }, auth);
+      return responseJSON(response, { conversationId: conversation.id,
+        hasMessage: messages.some(message => message.text === 'Continue this shared conversation.') });
     }
     if (command === 'check-login') {
       const db = new DatabaseSync(join(directory, 'friends', 'friends.sqlite'), { readOnly: true });

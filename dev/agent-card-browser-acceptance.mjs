@@ -196,6 +196,35 @@ try {
   await expect(target.getByTestId('agent-share-message-agent')).toContainText('已接上好友对话。');
   console.log('PASS verified email and existing friend invitations, and wrong-account recovery');
 
+  const contactsURL = `${service.origin}/app?view=contacts`;
+  await target.goto(contactsURL);
+  const inbox = target.getByTestId('received-agent-invitations').first();
+  const receivedRow = id => inbox.getByTestId('received-agent-row').and(target.locator(`[data-invitation-id="${id}"]`));
+  // An accepted legacy link is recovered by the verified recipient account.
+  await expect(receivedRow(emailShare.card.id)).toHaveAttribute('data-status', 'accepted');
+  await expect(inbox.getByTestId('received-agent-owner').and(target.locator(`[data-owner-code="${owner.code}"]`))).toContainText(owner.name);
+  const targeted = await createCard('email', recipient);
+  const targetedRow = receivedRow(targeted.card.id);
+  await expect(targetedRow).toHaveAttribute('data-status', 'pending');
+  await targetedRow.getByTestId('received-agent-accept').click();
+  await expect(targetedRow).toHaveAttribute('data-status', 'accepted');
+  await targetedRow.getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-conversation')).toHaveAttribute('data-access', 'allowed');
+  await send(target, '从联系人里接受邀请。');
+  await reply('从联系人里接受邀请。', '这段对话可以从联系人继续打开。');
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('这段对话可以从联系人继续打开。');
+  await target.goto(contactsURL);
+  await targetedRow.getByTestId('received-agent-open').click();
+  await expect(target.getByTestId('agent-share-message-agent')).toContainText('这段对话可以从联系人继续打开。');
+  await target.goto(contactsURL);
+  const declined = await createCard('friend', friend.code);
+  const declinedRow = receivedRow(declined.card.id);
+  await declinedRow.getByTestId('received-agent-decline').click();
+  await expect(declinedRow).toHaveAttribute('data-status', 'declined');
+  await ownerAction('card-revoke', { cardId: targeted.card.id });
+  await expect(targetedRow).toHaveCount(0);
+  console.log('PASS account inbox receives an unopened share, groups by owner, continues the same chat, declines and removes revocations');
+
   await ownerAction('card-revoke', { cardId: publicShare.card.id });
   await guest.bringToFront();
   await expect(guest.getByTestId('agent-share-error')).toBeVisible();
