@@ -35,7 +35,7 @@ async function fixture(t, execute = () => ({ action: 'silence', reason: '没有�
   await api('/contacts');
   return { app, api, wait, contexts };
 }
-const contact = async (f, handle) => (await f.api('/contacts', { kind: 'agent', name: handle, handle, instructions: `职责 ${handle}`, binding: { type: 'local', localAgentId: 'codex' }, clientId: key() })).body;
+const contact = async (f, handle, name = handle) => (await f.api('/contacts', { kind: 'agent', name, handle, instructions: `职责 ${handle}`, binding: { type: 'local', localAgentId: 'codex' }, clientId: key() })).body;
 const group = async (f, members) => {
  if (new Set(members.filter(id=>id!=='self')).size<2) {
   const person=(await f.api('/contacts',{kind:'human',name:'旁听伙伴',handle:'peer-'+key(),clientId:key()})).body;
@@ -76,6 +76,10 @@ test('a single named partner can receive multiple instructions in the same messa
   const pronoun = await send(f, chat, '@reviewer 检查履历，最后由你给出结论');
   assert.equal(pronoun.status, 200);
   assert.deepEqual(pronoun.body.runs.map(run => run.contactId), [reviewer.id, reviewer.id]);
+  const repeated = await send(f, chat, '@reviewer 查看报告，再由 @reviewer 汇总');
+  assert.equal(repeated.status, 200);
+  assert.deepEqual(repeated.body.runs.map(run => run.contactId), [reviewer.id, reviewer.id, reviewer.id]);
+  assert.equal(repeated.body.runs.at(-1).groupTask, undefined);
 });
 
 test('a misspelled username does not accept or truncate a named group plan', async t => {
@@ -135,6 +139,85 @@ test('failed or reaction-only group steps do not dispatch the dependent step', a
   assert.deepEqual(f.contexts.map(context => context.agentIdentity.handle), ['reviewer']);
   const retry = await f.api(`/threads/${chat.id}/retry`, { clientId: key(), runId: stopped.runs[1].id });
   assert.equal(retry.status, 409);
+});
+
+test('display-name mentions dispatch research, budgeting and the named summary in order', async t => {
+  const candidates = 'A 河畔步道、B 城市博物馆、C 社区市集';
+  const costs = 'A 0 元、B 40 元、C 25 元';
+  const f = await fixture(t, context => {
+    const replies = context.messages.filter(message => message.role === 'assistant').map(message => message.text);
+    switch (context.agentIdentity.handle) {
+      case 'research':
+        assert.deepEqual(replies, []);
+        return { action: 'reply', text: candidates };
+      case 'budget':
+        assert.deepEqual(replies, [candidates]);
+        return { action: 'reply', text: costs };
+      case 'owner-agent':
+        assert.deepEqual(replies, [candidates, costs]);
+        return { action: 'reply', text: '建议去 B 城市博物馆，费用 40 元。' };
+      default:
+        assert.fail('an unassigned Agent received this task');
+    }
+  });
+  const research = await contact(f, 'research', '资料 Agent');
+  const budget = await contact(f, 'budget', '预算 Agent');
+  const coordinator = await contact(f, 'owner-agent', '我的 Agent');
+  const other = await contact(f, 'observer');
+  const chat = await group(f, [research.id, budget.id, coordinator.id, other.id]);
+  const input = { text: '@资料 Agent 找三个方案，@预算 Agent 算费用，最后由我的 Agent 汇总', clientId: key() };
+  const accepted = await f.api(`/threads/${chat.id}/messages`, input);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  const [first, second, third] = accepted.body.runs;
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [research.id, budget.id, coordinator.id]);
+  assert.deepEqual(second.groupTask.prerequisiteRunIds, [first.id]);
+  assert.deepEqual(third.groupTask.prerequisiteRunIds, [first.id, second.id]);
+  const finished = await f.wait(chat.id, thread => thread.runs.every(run => run.status === 'completed'));
+  const retried = await f.api(`/threads/${chat.id}/messages`, input);
+  assert.deepEqual(retried.body.runs.map(run => run.id), [first.id, second.id, third.id]);
+  assert.equal(finished.messages.at(-1).text, '建议去 B 城市博物馆，费用 40 元。');
+  assert.equal(finished.messages.at(-1).contactId, coordinator.id);
+  assert.deepEqual(f.contexts.map(context => context.groupTask.instruction), ['找三个方案', '算费用', '汇总']);
+});
+
+test('ambiguous display-name assignments require a unique mention before starting any step', async t => {
+  const f = await fixture(t);
+  const first = await contact(f, 'first-researcher', '资料 Agent');
+  const second = await contact(f, 'second-researcher', '资料 Agent');
+  const coordinator = await contact(f, 'owner-agent', '我的 Agent');
+  const chat = await group(f, [first.id, second.id, coordinator.id]);
+  const accepted = await send(f, chat, '@资料 Agent 找三个方案，最后由我的 Agent 汇总');
+  assert.equal(accepted.status, 400);
+  assert.equal(accepted.body.error.code, 'invalid_group_task');
+  assert.deepEqual(f.app.store.require('thread', chat.id).runs, []);
+  assert.deepEqual(f.contexts, []);
+});
+
+test('repeated display-name assignments stay with the one resolved Agent', async t => {
+  const f = await fixture(t, context => ({ action: 'reply', text: context.groupTask?.instruction || 'outside the plan' }));
+  const researcher = await contact(f, 'research', '资料 Agent');
+  const observer = await contact(f, 'observer');
+  const chat = await group(f, [researcher.id, observer.id]);
+  const accepted = await send(f, chat, '@资料 Agent 搜集方案，@资料 Agent 检查资料，最后由资料 Agent 汇总');
+  assert.equal(accepted.status, 200);
+  const [first, second, third] = accepted.body.runs;
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [researcher.id, researcher.id, researcher.id]);
+  assert.deepEqual(second.groupTask.prerequisiteRunIds, [first.id]);
+  assert.deepEqual(third.groupTask.prerequisiteRunIds, [first.id, second.id]);
+  await f.wait(chat.id, thread => thread.runs.every(run => run.status === 'completed'));
+  assert.deepEqual(f.contexts.map(context => context.groupTask.instruction), ['搜集方案', '检查资料', '汇总']);
+});
+
+test('comma-separated mentions and an unnamed final request keep ordinary group routing', async t => {
+  const f = await fixture(t);
+  const reviewer = await contact(f, 'reviewer');
+  const writer = await contact(f, 'writer');
+  const observer = await contact(f, 'observer');
+  const chat = await group(f, [reviewer.id, writer.id, observer.id]);
+  const accepted = await send(f, chat, '@reviewer 阅读报告，@writer 整理意见，最后给我建议');
+  assert.equal(accepted.status, 200);
+  assert.deepEqual(accepted.body.runs.map(run => run.contactId), [reviewer.id, writer.id, observer.id]);
+  assert.ok(accepted.body.runs.every(run => !run.groupTask));
 });
 
 test('parallel assignments are independent and an unnamed final summary goes to the first assignee', async t => {
