@@ -623,6 +623,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 `cardShareApproval: true` 表示创建好友或邮箱名片时可以传入 `requireApproval: true`。定向邀请可先接受，原会话等到用户发出首问后才生成审批请求，批准后才进入 Agent 执行队列。创建、预览和接收的邀请返回 `requiresApproval: true`。公开分享始终需要首问审批。未设置该选项的定向分享保留直接开始聊天的行为。审批时按最新账号、关系、来源和有效期检查权限。
 
+待批准的会话响应带有 `pendingRequestId`。当前获准访问该会话的收件人或原访客可调用 `card-withdraw`，传入 `token`、`conversationId` 和该请求 ID。撤回会清除待批请求、保留原会话及标记为 `withdrawn` 的本条消息，之后可再次申请。重放已撤回的请求返回当前会话且不影响后来发起的申请。主人先批准或请求已变更时返回 `409 card_request_changed`。过期、撤销和会话身份使用现有校验。撤回内容不进入 Agent 执行上下文。
+
 网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 
 后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。

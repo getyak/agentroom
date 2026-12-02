@@ -426,6 +426,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(open)
         wait(identified("room-chat-detail", in: app))
         let first: SharedChat = try await read("check-received", at: endpoint)
+        if inference != nil {
+            send("Please withdraw this approval request.", in: app)
+            let withdraw = identified("room-shared-chat-withdraw-request", in: app)
+            wait(withdraw)
+            capture("Shared Agent withdrawal action", in: app)
+            tap(withdraw)
+            XCTAssertTrue(withdraw.waitForNonExistence(timeout: 25))
+            wait(message("Request withdrawn", in: app))
+            let unchanged: SharedChat = try await read("check-received", at: endpoint)
+            XCTAssertEqual(unchanged.conversationId, first.conversationId)
+        }
         let prompt = inference?.prompt ?? "Continue this shared conversation."
         send(prompt, in: app)
         wait(message(prompt, in: app))

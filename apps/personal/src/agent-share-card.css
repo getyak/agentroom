@@ -50,8 +50,11 @@
 .agent-share-copy-notice { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .agent-share-shell .im-timeline { display: flex; flex-direction: column; gap: 9px; }
 
-.agent-share-status { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 10px 16px; border-top: 1px solid var(--im-line); color: var(--im-muted); background: var(--im-sidebar); font-size: 12px; text-align: center; }
+.agent-share-status { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 5px 12px; padding: 10px 16px; border-top: 1px solid var(--im-line); color: var(--im-muted); background: var(--im-sidebar); font-size: 12px; text-align: center; }
+.agent-share-status > span { display: inline-flex; align-items: center; gap: 7px; }
 .agent-share-status svg { flex: none; }
+.agent-share-status button { min-height: 44px; }
+.agent-share-message-receipt { display: block; margin-top: 4px; opacity: .8; }
 .agent-share-shell .agent-share-chat { display: flex; }
 .agent-share-message-group .im-message-actions:focus-within { opacity: 1; }
 .agent-share-shell .im-composer-area { background: var(--im-paper); }

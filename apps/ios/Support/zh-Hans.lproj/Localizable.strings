@@ -327,3 +327,6 @@
 "The Agent owner did not approve this request." = "Agent 分享人未批准这次请求。";
 "First-message approval is unavailable on the source Mac." = "来源 Mac 暂不支持首问审批。";
 "Could not verify the share approval rule. Retry the same request." = "暂时无法确认这条分享的审批规则，请重试。";
+
+"Withdraw request" = "撤回申请";
+"Request withdrawn" = "申请已撤回";

@@ -10,12 +10,13 @@ export const agentCardActions = {
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
+  'card-withdraw': ['token', 'conversationId', 'requestId'],
   'card-handoff': ['token', 'conversationId'],
   'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus', 'mobileSource'],
   'card-work': [], 'card-claim': ['jobId', 'claim'],
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
-export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-handoff']);
+export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-withdraw', 'card-handoff']);
 export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
 const receivedAgentCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
@@ -188,6 +189,7 @@ export class AgentCardSharing {
         throw error(409, 'card_conversation_changed', '当前对话已切换，请重新打开名片');
       }
       if (action === 'card-view') return this.view(card, conversation);
+      if (action === 'card-withdraw') return this.withdraw(conversation, input, ctx.session, credential);
       if (action === 'card-send') {
         const scope = input.excerptScope;
         if (scope === undefined) return this.send(card, conversation, input);
@@ -647,6 +649,7 @@ export class AgentCardSharing {
       .all(conversation.id);
     return { conversation: { id: conversation.id, nickname: conversation.nickname },
       access, expiresAt: access === 'allowed' ? conversation.expires_at : null, ...(shareExpired && { shareExpired: true }),
+      ...(access === 'pending' && { pendingRequestId: conversation.request_id }),
       busy: this.busy(conversation.id), messages };
   }
 
@@ -721,6 +724,28 @@ export class AgentCardSharing {
           .run(id, now, conversation.id);
       }
       this.directory.bump(card.owner, ...(current.account ? [current.account] : []));
+    });
+    return this.view(card, this.conversation(conversation.id));
+  }
+
+  withdraw(conversation, input, session, credential) {
+    if (validate(uuidPattern, input.conversationId) !== conversation.id) throw stale();
+    const requestId = validate(uuidPattern, input.requestId);
+    const card = this.directory.transaction(() => {
+      const now = this.clock();
+      const liveCard = this.card(input.token);
+      if (this.shareExpired(liveCard, now)) throw shareEnded();
+      const current = this.resume(liveCard, session, credential);
+      if (current?.id !== conversation.id) throw denied();
+      const request = this.db.prepare(`SELECT status FROM agent_card_messages
+        WHERE id=? AND conversation_id=? AND role='visitor'`).get(requestId, current.id);
+      if (request?.status === 'withdrawn') return liveCard;
+      if (request?.status !== 'pending' || current.request_id !== requestId || this.access(current, now) !== 'pending') throw stale();
+      this.setMessage(requestId, 'withdrawn');
+      this.db.prepare("UPDATE agent_card_conversations SET access='unrequested',request_id=NULL,updated_at=? WHERE id=?")
+        .run(now, current.id);
+      this.directory.bump(liveCard.owner, ...(current.account ? [current.account] : []));
+      return liveCard;
     });
     return this.view(card, this.conversation(conversation.id));
   }

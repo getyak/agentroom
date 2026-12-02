@@ -144,6 +144,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var textAttachments: [RoomOwnedTextAttachmentSummary] = []
     var friendReactions: [RoomFriendReaction] = []
     var ownedAgentReplyID: String? = nil
+    var sharedRequestWithdrawn = false
 }
 
 enum RoomFriendReactionEmoji: String, CaseIterable, Codable, Sendable {
@@ -898,11 +899,13 @@ struct RoomSharedConversation: Decodable, Sendable {
         let role: String
         let text: String
         let createdAt: Date?
+        let status: String?
     }
 
     let conversation: Reference
     let access: String
     let shareExpired: Bool?
+    let pendingRequestId: String?
     let messages: [Message]
     let expiresAt: Date?
 }
