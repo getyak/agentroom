@@ -170,6 +170,7 @@ export type Decision = {
 export type GroupAvatar = { kind: "preset"; icon: "room" | "spark" | "code" | "compass" | "leaf" | "coffee"; color: "teal" | "blue" | "violet" | "orange" | "rose" } | { kind: "image"; dataUrl: string };
 export type ThreadSummary = {
   conversationPreferenceKey?: string;
+  conversationPreferenceReady?: boolean;
   taskTeam?: { sourceThreadId: string; sourceMessageId: string | null; runIds: string[]; finishedAt?: string; outcome?: "completed" | "partial" };
   id: string;
   title: string;

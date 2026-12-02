@@ -196,7 +196,7 @@ export class FriendsMobileSources {
     const active = new Map(this.db.prepare('SELECT source_id,active FROM mobile_source_thread_indexes WHERE owner=?').all(owner)
       .map(row => [row.source_id, row.active]));
     const snapshot = digest(JSON.stringify([...sourcesById.values()].map(source =>
-      [source.id, source.name, source.webChat.online, active.get(source.id), source.agents.map(agent => agent.id)])));
+      [source.id, source.name, active.get(source.id), source.agents.map(agent => agent.id)])));
     if (!sourcesById.size) return { threads: [], snapshot };
     const position = before ? 'AND (thread.updated_at,thread.source_id,thread.thread_id)<(?,?,?)' : '';
     const rows = this.db.prepare(`

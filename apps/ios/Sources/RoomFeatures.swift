@@ -14,6 +14,9 @@ struct RoomChatView: View {
     @State private var sending = false
     @State private var nearBottom = true
     @State private var visibleTailID: String?
+    @State private var topVisibleMessageID: String?
+    @State private var olderHistoryRequest: OlderHistoryRequest?
+    @State private var olderHistoryError: RoomFriendsHistoryContext?
     @State private var attemptedLoad = false
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
@@ -40,6 +43,21 @@ struct RoomChatView: View {
         let synchronizes: Bool
     }
 
+    private struct OlderHistoryRequest: Equatable {
+        let context: RoomFriendsHistoryContext
+        let attempt = UUID()
+    }
+
+    private var historyContext: RoomFriendsHistoryContext? {
+        guard isActiveChat, scenePhase == .active else { return nil }
+        return store.friendsHistoryContext(in: chat)
+    }
+
+    private var activeHistoryRequest: OlderHistoryRequest? {
+        guard let olderHistoryRequest, olderHistoryRequest.context == historyContext else { return nil }
+        return olderHistoryRequest
+    }
+
     private var photoScope: RoomFriendImageScope? {
         isActiveChat ? store.friendImageScope(in: chat) : nil
     }
@@ -57,9 +75,8 @@ struct RoomChatView: View {
 
     private var visibleRead: VisibleRead? {
         guard allowReadObservation, scenePhase == .active, !showsGroupRoster, viewingPhoto == nil,
-              store.canObserveFriendsRead(chat),
-              let last = messages.last, visibleTailID == last.id else { return nil }
-        return VisibleRead(messageId: last.id, sessionID: store.accountSessionID,
+              let tail = store.friendsReadTailID(in: chat), visibleTailID == tail else { return nil }
+        return VisibleRead(messageId: tail, sessionID: store.accountSessionID,
                            generation: store.friendsTimelineGeneration,
                            synchronizes: store.supportsPrivateReadPositions)
     }
@@ -70,6 +87,11 @@ struct RoomChatView: View {
         store.messages[chat.id] ?? []
     }
 
+    private var replyTargetIsVisible: Bool {
+        guard let replyTarget else { return false }
+        return messages.contains { $0.id == replyTarget.id }
+    }
+
     private var pending: [RoomApproval] {
         store.approvals.filter { $0.threadId == chat.id && $0.isRoomPending }
     }
@@ -77,42 +99,14 @@ struct RoomChatView: View {
     var body: some View {
         let tailID = messages.last?.id
         let read = visibleRead
+        let olderRequest = activeHistoryRequest
         ScrollViewReader { scroll in
             ScrollView {
-                LazyVStack(spacing: 10) {
-                    if messages.isEmpty && pending.isEmpty {
-                        emptyChat
-                    }
-                    ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                        messageRow(message, previous: index > 0 ? messages[index - 1] : nil, scroll: scroll)
-                            .id(message.id)
-                    }
-                    ForEach(pending, id: \.id) { approval in
-                        NavigationLink {
-                            RoomApprovalView(store: store, initialApproval: approval)
-                        } label: {
-                            RoomIdentityRow(name: approval.title, detail: String(localized: "Review request"), kind: .inbox)
-                                .padding(12)
-                                .background(RoomTheme.surface, in: .rect(cornerRadius: 20))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("room-chat-approval-\(approval.id)")
-                    }
-                    ZStack {
-                        Color.clear.frame(height: 1)
-                            .onScrollVisibilityChange(threshold: 0.5) { visible in
-                                guard messages.last?.id == tailID else { return }
-                                nearBottom = visible
-                                visibleTailID = visible ? tailID : nil
-                            }
-                            .id(tailID)
-                    }
-                        .id("timeline-bottom")
-                        .accessibilityHidden(true)
-                }
-                .padding(.horizontal, 17)
-                .padding(.vertical, 16)
+                timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil)
+                    .padding(.horizontal, 17)
+                    .padding(.vertical, 16)
             }
+            .scrollPosition(id: $topVisibleMessageID, anchor: .top)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.last?.id) { _, _ in
@@ -159,6 +153,10 @@ struct RoomChatView: View {
         .task(id: RoomChatPhotoTaskKey(scope: photoScope,
                                       attempt: RoomChatPhotoReadKey(messageID: viewingPhoto?.id, attempt: photoViewer.attempt))) { await readPhoto() }
         .refreshable { await store.loadMessages(chat: chat) }
+        .task(id: olderRequest) {
+            guard let olderRequest else { return }
+            await loadOlderHistory(olderRequest)
+        }
         .task(id: read) {
             guard let read else { return }
             await store.observeFriendsRead(chat, messageId: read.messageId, sessionID: read.sessionID)
@@ -168,6 +166,9 @@ struct RoomChatView: View {
                 replyTarget = nil
                 clearPhotoAccess()
             }
+        }
+        .onChange(of: replyTargetIsVisible) { _, visible in
+            if !visible { replyTarget = nil }
         }
         .task(id: TimelineLoad(phase: scenePhase,
                                friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
@@ -183,6 +184,84 @@ struct RoomChatView: View {
                 }
                 guard !Task.isCancelled else { return }
                 await store.loadMessages(chat: chat)
+            }
+        }
+    }
+
+    private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool) -> some View {
+        LazyVStack(spacing: 10) {
+            if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
+            if messages.isEmpty && pending.isEmpty {
+                emptyChat
+            }
+            ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
+                messageRow(message, previous: index > 0 ? messages[index - 1] : nil, scroll: scroll)
+                    .id(message.id)
+            }
+            ForEach(pending, id: \.id) { approval in
+                NavigationLink {
+                    RoomApprovalView(store: store, initialApproval: approval)
+                } label: {
+                    RoomIdentityRow(name: approval.title, detail: String(localized: "Review request"), kind: .inbox)
+                        .padding(12)
+                        .background(RoomTheme.surface, in: .rect(cornerRadius: 20))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("room-chat-approval-\(approval.id)")
+            }
+            ZStack {
+                Color.clear.frame(height: 1)
+                    .onScrollVisibilityChange(threshold: 0.5) { visible in
+                        guard messages.last?.id == tailID else { return }
+                        nearBottom = visible
+                        visibleTailID = visible ? tailID : nil
+                    }
+                    .id(tailID)
+            }
+            .id("timeline-bottom")
+            .accessibilityHidden(true)
+        }
+        .scrollTargetLayout(isEnabled: chat.kind != .agent)
+    }
+
+    private func olderHistoryControl(_ context: RoomFriendsHistoryContext, loading: Bool) -> some View {
+        VStack(spacing: 4) {
+            Button {
+                olderHistoryError = nil
+                olderHistoryRequest = OlderHistoryRequest(context: context)
+            } label: {
+                Group {
+                    if loading {
+                        ProgressView().accessibilityLabel("Loading older messages")
+                    } else {
+                        Label("Load older messages", systemImage: "arrow.up")
+                    }
+                }
+                .frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+            .disabled(loading)
+            .accessibilityIdentifier("room-chat-load-older")
+            if olderHistoryError == context {
+                Text("Couldn’t load older messages. Try again.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-chat-load-older-error")
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func loadOlderHistory(_ request: OlderHistoryRequest) async {
+        defer { if olderHistoryRequest == request { olderHistoryRequest = nil } }
+        do {
+            try await store.loadOlderFriendsMessages(in: chat, context: request.context)
+            if !Task.isCancelled, olderHistoryRequest == request, topVisibleMessageID == nil {
+                topVisibleMessageID = request.context.cursor
+            }
+        } catch {
+            if !Task.isCancelled, !(error is CancellationError), historyContext == request.context {
+                olderHistoryError = request.context
             }
         }
     }

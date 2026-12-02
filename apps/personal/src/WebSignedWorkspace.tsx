@@ -32,7 +32,7 @@ const navigation = [
 type View = (typeof navigation)[number]["id"];
 const destinationKinds = ["agent", "runner", "group", "person", "workspace"] as const;
 type Destination = (typeof destinationKinds)[number];
-type Route = { view: View; workspaceThread?: string } & Partial<Record<Destination, string>>;
+type Route = { view: View; thread?: string; fromInbox?: boolean } & Partial<Record<Destination, string>>;
 type Catalog = { agents: WebAgent[] };
 const newChats: Route = { view: "chats" };
 
@@ -43,7 +43,7 @@ function readRoute(): Route {
   for (const kind of destinationKinds) {
     const id = params.get(kind);
     if (id) return { view: "chats", [kind]: id,
-      ...(kind === "workspace" && params.has("thread") && { workspaceThread: params.get("thread") ?? "" }) };
+      ...(kind === "workspace" && params.has("thread") && { thread: params.get("thread") ?? "", fromInbox: params.get("from") === "inbox" }) };
   }
   return newChats;
 }
@@ -54,7 +54,10 @@ function routeHref(route: Route) {
   else {
     const kind = destinationKinds.find(kind => route[kind]);
     if (kind) params.set(kind, route[kind]!);
-    if (kind === "workspace" && route.workspaceThread !== undefined) params.set("thread", route.workspaceThread);
+    if (kind === "workspace" && route.thread !== undefined) {
+      params.set("thread", route.thread);
+      if (route.fromInbox) params.set("from", "inbox");
+    }
   }
   return params.size ? `/app?${params}` : "/app";
 }
@@ -207,6 +210,10 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     </main>}
     {route.view === "settings" && <main className="web-page" data-testid="web-settings">
       <div className="web-page-inner"><header className="web-page-header"><h1>账号设置</h1></header>
+        {state.matrixWebOrigin && <section className="web-session-list">
+          <header><h2>加密会话</h2><a className="web-button" href={state.matrixWebOrigin} target="_blank" rel="noopener noreferrer"
+            data-testid="web-matrix-open">打开 Matrix <ArrowRight size={15} aria-hidden="true" /></a></header>
+        </section>}
         <Friends browser accountOnly shareProfile webWorkspace={{}} />
         <WebAccountSessions actorCode={code} onSessionChanged={onSessionChanged} />
       </div>
@@ -247,7 +254,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     { kind: "workspace", title: "我的工作区", rows: owned.threads.map(item => ({
       id: item.id, name: item.title, description: item.online ? item.sourceName : `${item.sourceName} · 离线`,
       preferenceKey: `workspace/${item.sourceId}/${item.id}`, status: item.online ? "online" : "offline",
-      route: { view: "chats", workspace: `${item.sourceId}.${item.agentId}`, workspaceThread: item.id },
+      route: { view: "chats", workspace: `${item.sourceId}.${item.agentId}`, thread: item.id, fromInbox: true },
       symbol: <Bot size={19} aria-hidden="true" />,
     })) },
     { kind: "group", title: "好友群", rows: rooms.map(room => ({ id: room.id, name: room.title,
@@ -276,7 +283,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
 
   const renderRow = (kind: InboxKind, row: InboxRow) => {
     const next: Route | undefined = kind === "shared" ? undefined : row.route ?? { view: "chats", [kind]: row.id };
-    const active = kind === "workspace" ? route.workspace === next?.workspace && route.workspaceThread === row.id
+    const active = kind === "workspace" ? route.workspace === next?.workspace && route.thread === row.id
       : kind !== "shared" && route[kind] === row.id;
     return <li key={row.preferenceKey ?? kind + "/" + row.id} className="web-inbox-row" data-testid="web-conversation-row"><a href={next ? routeHref(next) : row.href} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
       data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
@@ -328,9 +335,10 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     </aside>
     <div className="web-conversation-detail">
       {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
-        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([route.workspace, route.workspaceThread])} actorCode={profile.code}
-          sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.workspaceThread}
-          onClose={route.workspaceThread === undefined ? () => go({ view: "agents" }) : back} onSessionChanged={onSessionChanged} /> :
+        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([route.workspace, route.thread])} actorCode={profile.code}
+          sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.thread} returnToInbox={route.fromInbox}
+          onClose={route.fromInbox ? back : () => go({ view: route.thread === undefined ? "agents" : "requests" })}
+          onSessionChanged={onSessionChanged} /> :
         person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
           webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :

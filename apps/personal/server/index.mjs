@@ -943,6 +943,7 @@ export async function createPersonalServer(options = {}) {
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
           threads: store.list('thread').filter(visibleThread).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(thread => { const { id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions } = thread; return { id: threadId, title, status, summary, updatedAt,
             conversationPreferenceKey: mobileCompanion?.conversationPreferenceKey(thread),
+            conversationPreferenceReady: mobileCompanion?.conversationPreferenceReady(threadId),
             ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), ...(thread.taskTeam ? { taskTeam: thread.taskTeam } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
             pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.state(thread) }; }),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),

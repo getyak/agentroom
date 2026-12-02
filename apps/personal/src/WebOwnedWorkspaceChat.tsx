@@ -7,11 +7,12 @@ import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread 
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
   agentId: string;
   initialThreadId?: string;
+  returnToInbox?: boolean;
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
@@ -54,9 +55,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       window.clearTimeout(timer);
       loading = true;
       const version = mutation.current;
-      const previous = threadRef.current;
+      const threadId = threadRef.current?.id ?? initialThreadId;
       try {
-        const threadId = previous?.id ?? initialThreadId;
         const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, threadId !== undefined
           ? { operation: "read", threadId, clientId: crypto.randomUUID() }
           : { operation: "open", clientId: crypto.randomUUID() }, controller.signal);
@@ -120,8 +120,9 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
 
   return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
     <header className="web-chat-header">
-      <button className="web-icon-button web-chat-back" type="button" onClick={onClose} aria-label={initialThreadId === undefined ? "返回 Agent 列表" : "返回会话列表"}
-        data-testid="web-owned-chat-back"><ArrowLeft size={20} aria-hidden="true" /></button>
+      <button className="web-icon-button web-chat-back" type="button" onClick={onClose}
+        aria-label={initialThreadId === undefined ? "返回 Agent 列表" : returnToInbox ? "返回会话列表" : "返回请求"}
+        data-testid="web-owned-chat-back" data-exact-thread={initialThreadId !== undefined || undefined}><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
       <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
       {thread && <WebConversationOptions organization={organization} title={thread.title} inHeader

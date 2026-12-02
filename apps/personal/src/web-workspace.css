@@ -179,6 +179,10 @@
 .web-requests .friends-actions { flex: none; }
 .web-requests :is(.web-button, .friends-button) { min-height: 44px; }
 .web-received-agents:has(.received-agent-invitations) { margin-bottom: 14px; }
+.web-approval-source h3, .web-approval-source p { margin: 0; }
+.web-approval-source h3 { font-size: 14px; overflow-wrap: anywhere; }
+.web-approval-source ul { list-style: none; margin: 0; padding: 0; }
+.web-approval-source li > small { color: var(--web-muted); }
 .web-page .friends-panel, .web-conversation-pane .friends-panel { --friends-accent: var(--web-accent); --friends-border: var(--web-line); }
 .web-page .friends-panel > :is(.friends-card, .friends-list), .web-page .friends-panel > .friends-field { background: var(--web-panel); }
 .web-page .friends-panel > .friends-field { border: 1px solid var(--web-line); border-radius: 13px; padding: 12px; }
@@ -228,6 +232,7 @@
 .web-icon-button { flex: none; display: grid; place-items: center; width: 42px; height: 42px; padding: 0; color: var(--web-muted); background: transparent; border: 1px solid transparent; border-radius: 8px; }
 .web-icon-button:hover { color: var(--web-accent); border-color: var(--web-line); background: var(--web-bg); }
 .web-chat-back { display: none; }
+.web-chat-back[data-exact-thread] { display: inline-flex; }
 .web-message-search { margin: 9px clamp(12px, 3vw, 30px) 0; }
 .web-chat-scroll { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; overflow-anchor: none; }
 .web-chat-content { width: min(100%, 746px); margin-inline: auto; padding: 21px clamp(12px, 3vw, 28px); }

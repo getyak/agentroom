@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { APIError, digest, now } from './store.mjs';
 import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './workspace-agent-chats.mjs';
 import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
+import { maximumOwnedApprovalPreviews } from './owned-workspace-relay.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
 import { mobileThreadIndexBatchSize } from './friends-mobile-sources.mjs';
@@ -52,8 +53,9 @@ function sourceOrigin(value) {
 }
 
 function checkConfig(value, allowEphemeralPort = false) {
+  const flags = ['allowApprovals', 'allowSharing', 'allowWebChats', 'allowWebApprovalPreview'];
   if (!value || typeof value !== 'object' || Array.isArray(value)
-    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'sourceId', 'agentIds', 'allowApprovals', 'allowSharing', 'allowWebChats', 'accessEpoch'].includes(key))
+    || Object.keys(value).some(key => !['port', 'publicOrigin', 'ownerCode', 'pairingCodeHash', 'sourceName', 'sourceId', 'agentIds', ...flags, 'accessEpoch'].includes(key))
     || !Number.isInteger(value.port) || value.port < (allowEphemeralPort ? 0 : 1024) || value.port > 65_535
     || !profilePattern.test(value.ownerCode || '')
     || !/^[a-f0-9]{64}$/.test(value.pairingCodeHash || '')
@@ -61,9 +63,11 @@ function checkConfig(value, allowEphemeralPort = false) {
     || Object.hasOwn(value, 'sourceId') && (typeof value.sourceId !== 'string' || !sourceIdentifierPattern.test(value.sourceId))
     || !Array.isArray(value.agentIds) || value.agentIds.length < 1 || value.agentIds.length > 100
     || value.agentIds.some(id => typeof id !== 'string' || !identifierPattern.test(id))
-    || ['allowApprovals', 'allowSharing', 'allowWebChats'].some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
+    || flags.some(key => Object.hasOwn(value, key) && typeof value[key] !== 'boolean')
+    || value.allowWebApprovalPreview === true && value.allowWebChats !== true
     || Object.hasOwn(value, 'accessEpoch') && (!Number.isSafeInteger(value.accessEpoch) || value.accessEpoch < 1)) throw invalidConfig();
-  return { allowApprovals: false, allowSharing: false, allowWebChats: false, accessEpoch: 1, ...value, publicOrigin: sourceOrigin(value.publicOrigin), sourceName: value.sourceName.trim(), agentIds: new Set(value.agentIds) };
+  return { allowApprovals: false, allowSharing: false, allowWebChats: false, allowWebApprovalPreview: false, accessEpoch: 1,
+    ...value, publicOrigin: sourceOrigin(value.publicOrigin), sourceName: value.sourceName.trim(), agentIds: new Set(value.agentIds) };
 }
 
 export async function readMobileCompanionConfig(dataDir) {
@@ -165,6 +169,19 @@ function originalOnly(decision) {
     || decision.providerSource === 'original' || decision.capabilities?.response === 'original_app';
 }
 
+function approvalCategory(decision) {
+  switch (decision.kind) {
+    case 'provider_approval': return 'provider';
+    case 'acp_permission': return 'permission';
+    case 'chat_action': return 'action';
+    default:
+      if (decision.kind !== undefined) return undefined;
+      if (decision.operationType === 'mcp') return 'tool';
+      if (decision.operationType === 'a2a') return 'agent';
+      return undefined;
+  }
+}
+
 function projectDecision(decision, thread) {
   const { id, version, state } = decision;
   const restricted = originalOnly(decision);
@@ -210,8 +227,26 @@ export function createMobileCompanion({
   });
   const webChats = config.allowWebChats && ownedWorkspaceRelay ? createOwnedWorkspaceWorker({
     ...ownedWorkspaceRelay, source, nextEpoch: nextWebEpoch, authorize, refreshAgents, beginMutation, chats,
+    approvalPreview: config.allowWebApprovalPreview ? ownedApprovalPreview : undefined,
   }) : null;
   let withdrawalTask, withdrawnEpoch;
+
+  function ownedApprovalPreview() {
+    const approvals = store.list('thread').flatMap(thread => {
+      const agentId = !thread.sharedAgent && threadAgent(thread);
+      if (!agentId || !identifierPattern.test(thread.id)) return [];
+      return (thread.decisions ?? []).flatMap(decision => {
+        if (decision.state !== 'pending' || typeof decision.id !== 'string' || !identifierPattern.test(decision.id)) return [];
+        const category = approvalCategory(decision);
+        if (!category) return [];
+        const createdAt = runTime(decision.createdAt);
+        return [{ id: decision.id, threadId: thread.id, agentId, category, originalAppOnly: originalOnly(decision),
+          ...(createdAt?.length === 24 && { createdAt }) }];
+      });
+    });
+    approvals.sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? '') || a.id.localeCompare(b.id));
+    return { approvals: approvals.slice(0, maximumOwnedApprovalPreviews) };
+  }
 
   function withdrawDisabledWebAccess() {
     if (config.allowWebChats || !ownedWorkspaceRelay || closing || withdrawalTask || !canPublishCatalog()) return;
@@ -603,8 +638,9 @@ export function createMobileCompanion({
 
   return {
     address: () => server.address(),
-    conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread) && indexedThreads.has(thread.id)
+    conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread)
       ? `workspace/${source().sourceId}/${thread.id}` : undefined,
+    conversationPreferenceReady: threadId => indexedThreads.has(threadId),
     publish, changed, scheduleThreadIndex,
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);

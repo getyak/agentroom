@@ -55,13 +55,18 @@ try {
 
   const pairingCode = token();
   const rejectedPublications = new Set();
+  let heldThreadIndex;
   const workspaceOptions = {
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
     friendsFetch: async (url, init) => {
+      const input = typeof init?.body === 'string' ? JSON.parse(init.body) : null;
+      if (heldThreadIndex && input?.action === 'mobile-source-thread-index') {
+        heldThreadIndex.started = true;
+        await heldThreadIndex.resume.promise;
+      }
       const response = await fetch(url, init);
-      if (response.status === 403 && typeof init?.body === 'string') {
-        const input = JSON.parse(init.body);
-        if (input.action === 'mobile-source-publish' && (await response.clone().json()).error?.code === 'mobile_source_retired') {
+      if (response.status === 403) {
+        if (input?.action === 'mobile-source-publish' && (await response.clone().json()).error?.code === 'mobile_source_retired') {
           rejectedPublications.add(input.sourceId);
         }
       }
@@ -167,6 +172,30 @@ try {
   await expect(page.getByTestId('web-chat-pinned-section').getByTestId('web-workspace-conversation')).toHaveCount(1);
   await organize(page, 'archived');
   await expect(threadLink(page)).toHaveCount(0);
+
+  await workspace.close();
+  const held = { started: false, resume: Promise.withResolvers() };
+  heldThreadIndex = held;
+  try {
+    workspace = await createPersonalServer(workspaceOptions);
+    await workspace.listen();
+    await expect.poll(() => held.started, { timeout: 12_000 }).toBe(true);
+    const archivedKey = `workspace/${source.id}/${original.id}`;
+    const localState = await (await fetch(desktopUrl('/bootstrap'))).json();
+    const localThread = localState.threads.find(item => item.id === original.id);
+    assert.equal(localThread.conversationPreferenceKey, archivedKey);
+    assert.equal(localThread.conversationPreferenceReady, false);
+    const awaitingIndex = await (await mobile('/state', phone.deviceToken)).json();
+    assert.ok(awaitingIndex.threads.some(thread => thread.id === original.id));
+    assert.equal(awaitingIndex.indexedThreadIds, undefined);
+    const accountState = await (await fetch(endpoint, { headers: { Authorization: 'Bearer ' + owner.sessionToken } })).json();
+    assert.ok(accountState.conversationPreferences.some(pref => pref.key === archivedKey && pref.archived && pref.pinned));
+  } finally {
+    held.resume.resolve();
+    heldThreadIndex = undefined;
+  }
+  await expect.poll(async () => (await (await mobile('/state', phone.deviceToken)).json()).indexedThreadIds).toContain(original.id);
+  console.log('PASS a source restart preserves the exact archived preference while its new index is still uploading');
 
   clock += 61_000;
   const independentContext = await browser.newContext({ viewport: { width: 390, height: 844 } });

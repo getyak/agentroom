@@ -59,6 +59,7 @@ const readPins = () => { try { return normalizePins(JSON.parse(localStorage.getI
 export type ConversationEntry = {
   id: string; testId: string; title: string; searchTerms?: string;
   preferenceKey?: string;
+  preferenceReady?: boolean;
   kind?: "group" | "agent" | "human"; participantKinds?: Contact["kind"][]; updatedAt: number;
   contact?: AvatarContact; members?: AvatarContact[]; preview?: string; fallback?: string;
   status?: ThreadSummary["status"]; attentionKind?: ThreadSummary["attentionKind"]; unreadCount?: number; unread?: boolean; pendingApprovals?: number; encrypted?: boolean;
@@ -99,6 +100,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     return {
       id: chat.id, testId: `im-chat-${chat.id}`, title: contact?.name || chat.title,
       preferenceKey: chat.conversationPreferenceKey,
+      preferenceReady: chat.conversationPreferenceReady,
       searchTerms: `${contact?.sourceName || ""} ${chat.title} ${chat.lastMessage?.text || chat.summary}`,
       kind: chat.kind === "group" ? "group" : contact?.kind, updatedAt: Date.parse(chat.updatedAt),
       contact, participantKinds: participants.map(person => person.kind),
@@ -114,6 +116,8 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     const key = syncedKey(chat);
     return key && organization?.preferences?.get(key) || undefined;
   };
+  const awaitingRegistration = (chat: ConversationEntry) =>
+    Boolean(syncedKey(chat) && chat.preferenceReady === false && !preference(chat));
   const pinnedOnDevice = new Set(pins);
   const pinnedIds = new Set(allConversations.filter(chat => preference(chat)?.pinned ?? pinnedOnDevice.has(chat.id)).map(chat => chat.id));
   const archiveAvailable = allConversations.some(chat => preference(chat)?.archived) ||
@@ -149,6 +153,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     try { localStorage.setItem(pinsKey, JSON.stringify(next)); setSaveError(false); } catch { setSaveError(true); }
   };
   const changePin = async (chat: ConversationEntry) => {
+    if (awaitingRegistration(chat)) return;
     const key = syncedKey(chat);
     if (!key || !organization) {
       save(togglePin(pins, chat.id));
@@ -222,7 +227,8 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
       </button>
       <button type="button" className={`im-row-pin ${pinnedRow ? "is-pinned" : ""}`}
         aria-label={`${pinnedRow ? "取消置顶" : "置顶"}：${chat.title}`} title={pinnedRow ? "取消置顶" : "置顶"}
-        aria-pressed={pinnedRow} data-testid={`im-pin-${chat.id}`} disabled={organization?.pending.has(chat.preferenceKey ?? "")}
+        aria-pressed={pinnedRow} data-testid={`im-pin-${chat.id}`}
+        disabled={awaitingRegistration(chat) || organization?.pending.has(chat.preferenceKey ?? "")}
         onClick={e => {
           const trigger = e.currentTarget;
           void changePin(chat);
@@ -253,9 +259,9 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault(); const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")]; const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[e.key === "Home" ? 0 : e.key === "End" ? buttons.length - 1 : (index + (e.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length]?.focus();
-    }}><button role="menuitem" data-testid="im-menu-pin" disabled={organization?.pending.has(menuKey ?? "")}
+    }}><button role="menuitem" data-testid="im-menu-pin" disabled={awaitingRegistration(menuChat) || organization?.pending.has(menuKey ?? "")}
       onClick={() => { void changePin(menuChat); closeMenu(true); }}>{pinnedIds.has(menu.id) ? <PinOff size={16} /> : <Pin size={16} />}{pinnedIds.has(menu.id) ? "取消置顶" : "置顶会话"}</button>
-    {menuKey && organization && <button role="menuitem" data-testid="im-menu-archive" disabled={organization.pending.has(menuKey)}
+    {menuKey && organization && <button role="menuitem" data-testid="im-menu-archive" disabled={awaitingRegistration(menuChat) || organization.pending.has(menuKey)}
       onClick={() => { void organization.update(menuKey, "archived", !preference(menuChat)?.archived); closeMenu(true); }}>
       {preference(menuChat)?.archived ? <><ArchiveRestore size={16} />恢复会话</> : <><Archive size={16} />归档会话</>}
     </button>}
