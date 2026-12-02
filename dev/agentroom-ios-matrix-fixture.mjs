@@ -334,7 +334,12 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       },
       async redactReplyOriginal(originalId) {
         const redacted = Boolean((await peer.redactEvent(roomId, originalId)).event_id);
-        if (redacted) await assertOnBothHomeservers(originalId, EventType.RoomMessageEncrypted, content => !content.ciphertext);
+        if (redacted) {
+          await Promise.all([peer, phone.client].map(account => until(async () => {
+            const event = await account.fetchRoomEvent(roomId, originalId).catch(() => null);
+            return Boolean(event?.unsigned?.redacted_because);
+          }, 'The redaction did not reach the exact original on both homeservers.')));
+        }
         return redacted;
       },
       async sendTextMarker(text) {
