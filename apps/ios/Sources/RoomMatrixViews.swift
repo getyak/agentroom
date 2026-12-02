@@ -155,27 +155,27 @@ private struct RoomMatrixContactView: View {
         Form {
             switch inspection {
             case .checking:
-                ProgressView("Checking encrypted receipt")
+                ProgressView("Checking acceptance notice")
                     .accessibilityIdentifier("room-matrix-contact-checking")
             case .unavailable:
                 Section {
-                    Label("Contact verification unavailable", systemImage: "person.crop.circle.badge.questionmark")
+                    Label("Acceptance notice unavailable", systemImage: "person.crop.circle.badge.questionmark")
                         .accessibilityIdentifier("room-matrix-contact-unavailable")
                     if isAvailable {
-                        Button("Check receipt") { check = UUID() }
+                        Button("Check acceptance notice") { check = UUID() }
                             .accessibilityIdentifier("room-matrix-contact-retry")
                     }
                 } footer: {
-                    Text("An encrypted receipt from a verified Matrix device is required.")
+                    Text("The original encrypted notice and its referenced receipt are required.")
                 }
-            case .verified(let peer):
-                Section("Verified contact") {
+            case .checked(let peer):
+                Section("Acceptance notice checked") {
                     LabeledContent {
                         Text(verbatim: peer).textSelection(.enabled)
                     } label: {
                         Text("Matrix ID")
                     }
-                    .accessibilityIdentifier("room-matrix-contact-verified")
+                    .accessibilityIdentifier("room-matrix-contact-checked")
                 }
             }
         }

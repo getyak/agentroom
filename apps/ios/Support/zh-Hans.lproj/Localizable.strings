@@ -35,11 +35,11 @@
 "Your joined encrypted rooms appear here after syncing." = "同步后，这里会显示已加入的加密会话。";
 "Contact rooms" = "联系人房间";
 "Matrix contact" = "Matrix 联系人";
-"Checking encrypted receipt" = "正在核验加密凭证";
-"Contact verification unavailable" = "暂时无法核验联系人";
-"Check receipt" = "核验凭证";
-"An encrypted receipt from a verified Matrix device is required." = "需要由已核验的 Matrix 设备发送的加密凭证。";
-"Verified contact" = "已核验的联系人";
+"Checking acceptance notice" = "正在核验接受通知";
+"Acceptance notice unavailable" = "暂时无法核验接受通知";
+"Check acceptance notice" = "核验接受通知";
+"The original encrypted notice and its referenced receipt are required." = "核验需要原始加密通知及其引用的回执。";
+"Acceptance notice checked" = "已核验接受通知";
 "Encrypted history" = "加密历史";
 "Recovery key" = "恢复密钥";
 "Restore history" = "恢复历史";

@@ -24,7 +24,7 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
 }
 
 struct RoomMatrixContactInspection {
-    enum State { case checking, unavailable, verified(peer: String) }
+    enum State { case checking, unavailable, checked(peer: String) }
 
     let id = UUID()
     let roomID: String
@@ -257,7 +257,7 @@ final class RoomMatrixTransport {
                 return
             }
             contactInspection?.proof = proof
-            contactInspection?.state = .verified(peer: proof.peer(for: session.account.userId))
+            contactInspection?.state = .checked(peer: proof.peer(for: session.account.userId))
             try await Task.sleep(until: proof.expires, clock: .continuous)
             if currentEpoch == epoch, contactInspection?.id == inspection.id { invalidateContactInspection() }
         } catch {
