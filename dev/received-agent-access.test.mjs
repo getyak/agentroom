@@ -40,3 +40,9 @@ test('the Friends service can confirm publication expiry ahead of a client clock
   assert.deepEqual(receivedAgentAccess(earlierLink, 1000), { status: 'expired', action: 'access', shareExpired: true });
   assert.equal(nextReceivedAgentExpiry([earlierLink], 1000), undefined);
 });
+
+test('an accepted invitation requiring a first approval opens the conversation without a grant deadline', () => {
+  const secured = { ...invitation, requiresApproval: true, expiresAt: null, shareExpiresAt: 8000 };
+  assert.deepEqual(receivedAgentAccess(secured, 1000), { status: 'accepted', action: 'chat', waitsForFirstApproval: true });
+  assert.deepEqual(receivedAgentAccess({ ...secured, expiresAt: 6000 }, 1000), { status: 'accepted', action: 'chat', expiresAt: 6000 });
+});
