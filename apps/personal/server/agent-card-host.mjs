@@ -234,9 +234,11 @@ export class AgentCardHost {
       try {
         const selected = await binding();
         const beforeDispatch = async () => {
-          workSignal.throwIfAborted();
-          await binding();
           await revalidate();
+          const current = await binding();
+          workSignal.throwIfAborted();
+          if (!authorized()) throw sessionChanged();
+          if (!isDeepStrictEqual(current, selected)) throw unavailable();
           this.store.assertExecutorReady(selected.backend);
           receipt = this.store.put(receipts, { ...receipt, state: 'running', backend: selected.backend });
         };

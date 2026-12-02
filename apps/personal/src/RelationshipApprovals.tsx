@@ -1,34 +1,31 @@
 import { useState } from "react";
-import { Bot, UserPlus, Users } from "lucide-react";
 import { api } from "./api";
 import { OwnerPermissionReview } from "./ArtifactOwnerReview";
 import { ProposalCard } from "./CreationCard";
-import { MatrixApprovalCard, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
-import { MatrixInvitationCard, type MatrixAction } from "./MatrixConversations";
+import { MatrixApprovalCard, MatrixApprovalHistory, MatrixArtifactCard, MatrixWorkspaceEditCard } from "./MatrixAgents";
+import { MatrixInvitationCard, matrixRoomName, type MatrixAction } from "./MatrixConversations";
 import type { FriendsState } from "./Friends";
 import type { FederatedApproval } from "./federated-agent-contract";
 import { isMatrixInvitation, isMatrixOutgoingRequest, type MatrixCommand, type MatrixRoomSummary, type MatrixSnapshot } from "./matrix-contract";
-import type { CapabilityRequest, Contact, CreationProposal, Decision } from "./types";
-
-export const isWorkspaceApproval = (decision: Decision) =>
-  decision.kind !== "provider_approval" && decision.kind !== "acp_permission" &&
-  (!decision.authority || decision.authority === "agentroom") &&
-  (!decision.requestType || decision.requestType === "authorization");
+import type { CapabilityRequest, Contact, CreationProposal } from "./types";
 
 type Category = "people" | "groups" | "agents";
 type State = "incoming" | "outgoing" | "history";
 export type CollaborationApprovals = {
-  threadId: string; title: string; proposals: CreationProposal[]; permissionRequests: Pick<CapabilityRequest, "id" | "requestedBy">[];
+  threadId: string; title: string;
+  proposals: (CreationProposal & { createdAt?: string; decidedAt?: string; contentRestricted?: boolean })[];
+  permissionRequests: (Pick<CapabilityRequest, "id" | "requestedBy"> & { state?: string; createdAt?: string; decidedAt?: string; revokedAt?: string })[];
 };
 type Origin =
   | { source: "friends"; action?: Record<string, unknown> }
   | { source: "invitation"; room: MatrixRoomSummary }
   | { source: "federated"; request: FederatedApproval }
-  | { source: "proposal"; threadId: string; proposal: CreationProposal }
+  | { source: "proposal"; threadId: string; proposal: CollaborationApprovals["proposals"][number] }
   | { source: "permission"; threadId: string; requestId: string };
 export type RelationshipApproval = {
   id: string; account: string; category: Category; label?: string; state: State; title: string;
-  description: string; status: string; agentId?: string;
+  description: string; status: string; agentId?: string; actor?: string; requestText?: string; matrixId?: string;
+  occurredAt?: string | number; timeLabel?: string;
 } & Origin;
 
 const categories = { people: "好友申请", groups: "群聊邀请", agents: "Agent 授权" };
@@ -38,15 +35,20 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
   const result: RelationshipApproval[] = [];
   for (const group of collaboration) {
     for (const proposal of group.proposals) {
+      const history = proposal.state === "approved" || proposal.state === "rejected";
       result.push({ id: `proposal:${proposal.id}`, account: "local", source: "proposal", category: "groups", label: "共创方案",
-        state: "incoming", status: "待你处理", title: `审核共创方案「${proposal.title}」`,
-        description: group.title, threadId: group.threadId, proposal });
+        state: history ? "history" : "incoming", status: proposal.state === "approved" ? "已同意" : proposal.state === "rejected" ? "已拒绝" : "待你决定",
+        title: proposal.title, actor: "共创方案", requestText: proposal.goal, description: group.title, threadId: group.threadId, proposal,
+        occurredAt: proposal.decidedAt ?? proposal.createdAt, timeLabel: proposal.decidedAt ? "处理时间" : "申请时间" });
     }
     for (const request of group.permissionRequests) {
       const sender = contacts.find(contact => contact.id === request.requestedBy)?.name ?? "Agent";
-      result.push({ id: `permission:${request.id}`, account: "local", source: "permission", category: "agents", label: "共创权限",
-        state: "incoming", status: "待你处理", title: `${sender} 申请共创权限`,
-        description: group.title, threadId: group.threadId, requestId: request.id, agentId: request.requestedBy });
+      const status = request.state === "approved" ? "已同意" : request.state === "rejected" ? "已拒绝" : request.state === "revoked" ? "已撤销" : "待你决定";
+      result.push({ id: `permission:${request.id}`, account: "local", source: "permission", category: "groups", label: "共创权限",
+        state: status === "待你决定" ? "incoming" : "history", status, title: "申请共创权限", actor: sender,
+        description: group.title, threadId: group.threadId, requestId: request.id, agentId: request.requestedBy,
+        occurredAt: request.revokedAt ?? request.decidedAt ?? request.createdAt,
+        timeLabel: request.revokedAt ? "撤销时间" : request.decidedAt ? "处理时间" : "申请时间" });
     }
   }
   const profile = friends?.profile;
@@ -55,19 +57,20 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
       if (relationship.state === "removed") continue;
       const { person, direction, version } = relationship;
       const state = relationship.state === "pending" ? direction : "history";
-      const status = { pending: direction === "incoming" ? "待你处理" : "等待对方接受",
+      const status = { pending: direction === "incoming" ? "待你决定" : "等待对方接受",
         accepted: "已成为好友", declined: "已拒绝", withdrawn: "已撤回" }[relationship.state];
       result.push({ id: `friend:${profile.code}:${person.code}`, account: profile.code, source: "friends", category: "people", state, status,
-        title: direction === "incoming" ? `${person.name} 申请加你为好友` : `你向 ${person.name} 发送的好友申请`,
-        description: `${person.code}${relationship.source === "invite" ? " · 通过邀请链接" : ""}`,
+        title: direction === "incoming" ? "申请加你为好友" : "你发出的好友申请",
+        actor: person.name, description: `${person.code}${relationship.source === "invite" ? " · 通过邀请链接" : ""}`,
+        occurredAt: relationship.updatedAt, timeLabel: state === "history" ? "最近更新" : "申请时间",
         ...(state !== "history" && { action: { action: "respond", code: person.code, version } }) });
     }
     for (const room of friends.rooms ?? []) {
       if (room.membership !== "invited") continue;
       const inviter = friends.relationships.find(item => item.person.code === room.owner)?.person.name ?? room.owner;
       result.push({ id: `friend-group:${profile.code}:${room.id}`, account: profile.code, source: "friends", category: "groups",
-        state: "incoming", status: "待你处理", title: `加入「${room.title}」`,
-        description: `${inviter} 邀请你加入群聊`, action: { action: "group-answer", groupId: room.id } });
+        state: "incoming", status: "待你决定", title: `加入「${room.title}」`,
+        actor: inviter, description: "好友群聊", action: { action: "group-answer", groupId: room.id } });
     }
   }
   const account = matrix?.account?.mxid;
@@ -77,35 +80,33 @@ export function relationshipApprovals(friends?: FriendsState, matrix?: MatrixSna
     if (!incoming && !isMatrixOutgoingRequest(room)) continue;
     const category = room.kind === "contact" ? "people" : "groups";
     result.push({ id: `matrix-invitation:${account}:${room.id}`, account, source: "invitation", room, category,
-      state: incoming ? "incoming" : "outgoing", status: incoming ? "待你处理" : "等待对方接受",
+      state: incoming ? "incoming" : "outgoing", status: incoming ? "待你决定" : "等待对方接受",
       title: category === "people" ? incoming ? `${room.title} 申请加你为好友` : `你向 ${room.title} 发送的好友申请` : `加入「${room.title}」`,
-      description: `${room.inviterMxid || room.peerMxid || room.title} · Matrix` });
+      actor: category === "people" ? matrixRoomName(room) : room.inviterMxid,
+      description: category === "people" ? "Matrix 私聊" : "Matrix 群聊", requestText: room.invitationNote,
+      matrixId: room.inviterMxid || room.peerMxid });
   }
-  const roomTitles = new Map(matrix.rooms.map(room => [room.id, room.title]));
+  const rooms = new Map(matrix.rooms.map(room => [room.id, room]));
   for (const request of agentApprovals) {
     const id = request.kind === "call" ? request.request.id : request.kind === "outgoing-call" ? request.call.id : request.kind === "identity" ? request.proposal.id : request.draft.id;
-    const conversation = request.groupRoomId ? roomTitles.get(request.groupRoomId) ?? "Matrix 群聊" : "Matrix 私聊";
+    const conversation = request.groupRoomId ? rooms.get(request.groupRoomId)?.title ?? "Matrix 群聊" : "Matrix 私聊";
+    const channel = rooms.get(request.channelRoomId);
+    const actor = channel?.peerMxid === request.requesterMxid ? matrixRoomName(channel) : request.requesterMxid;
     const title = request.kind === "outgoing-call" ? `申请使用 ${request.call.agentName}` : request.kind === "call" ? `申请使用 ${request.agentName}` : request.kind === "identity" ? `修改 ${request.agentName} 的角色文件`
       : request.kind === "workspace" ? `修改 ${request.draft.agentName} 的工作区文件` : `保存「${request.draft.title}」`;
     const agentId = request.kind === "call" ? request.request.agentId : request.kind === "identity" ? request.proposal.agentId
       : request.kind === "workspace" ? request.draft.agentId : request.kind === "artifact" ? request.agentId : undefined;
     const outgoing = request.kind === "outgoing-call";
+    const decision = request.kind === "call" ? request.decision : undefined;
+    const state = decision ? "history" : outgoing ? "outgoing" : "incoming";
+    const status = decision ? (decision.action === "allow" ? "已同意" : "已拒绝") : outgoing ? "等待对方处理" : "待你决定";
+    const occurredAt = request.kind === "call" ? decision?.decidedAt ?? request.request.receivedAt : outgoing ? request.call.sentAt ?? undefined : undefined;
+    const requestText = request.kind === "call" ? request.request.purpose : outgoing ? request.call.purpose : undefined;
     result.push({ id: `matrix-agent:${account}:${request.kind}:${id}`, account, source: "federated", request,
-      category: "agents", state: outgoing ? "outgoing" : "incoming", status: outgoing ? "等待对方处理" : "待你处理", title, description: `${request.requesterMxid} · ${conversation}`, agentId });
+      category: "agents", state, status, title, actor, description: conversation, requestText, occurredAt, matrixId: request.requesterMxid,
+      timeLabel: decision ? "处理时间" : outgoing ? "发送时间" : "申请时间", agentId });
   }
   return result;
-}
-
-export function RelationshipApprovalRow({ entry, selected, select }: { entry: RelationshipApproval; selected: boolean; select(): void }) {
-  const Icon = entry.category === "people" ? UserPlus : entry.category === "groups" ? Users : Bot;
-  return <button type="button" className={`im-chat-row im-approval-row ${selected ? "selected" : ""}`}
-    data-testid={`im-approval-relationship-${entry.category}`} onClick={select}>
-    <span className="im-avatar im-avatar-group" aria-hidden="true"><Icon size={19} /></span>
-    <span className="im-row-copy">
-      <span className="im-approval-by"><span>{entry.label ?? categories[entry.category]}</span><small>{entry.status}</small></span>
-      <strong>{entry.title}</strong><small>{entry.description}</small>
-    </span>
-  </button>;
 }
 
 export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, openMatrixRoom, onResolved }: {
@@ -118,13 +119,15 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
   async function perform(work: () => Promise<string>) {
     setPending(true);
     setError("");
-    try { onResolved(await work()); }
+    try {
+      const message = await work();
+      onResolved(message);
+      await refresh();
+    }
     catch (failure) {
       setError(failure instanceof Error ? failure.message.replace(/^Error invoking remote method '[^']+': (Error: )?/, "") : "暂时无法处理，请重试");
-    } finally {
       await refresh();
-      setPending(false);
-    }
+    } finally { setPending(false); }
   }
   const post = (decision: string) => {
     if (entry.source === "friends" && entry.action) {
@@ -151,11 +154,18 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
     if (command.action === "agent-identity-review" && snapshot.agents?.identityRequests.some(proposal => proposal.id === command.proposalId && proposal.state === "conflict")) {
       return "角色文件已变化，修改需要重新提交";
     }
+    if (command.action === "agent-decide") return command.decision === "deny" ? "已拒绝申请" : "已同意申请";
     return command.action === "leave" ? "已撤回申请" : command.action === "reject" ? "已拒绝邀请" : "已记录决定";
   });
   return <div className="im-approval-content im-relationship-approval" data-testid="im-approval-relationship-detail">
     <div className="im-approval-source">
-      <div className="im-approval-sender"><div><span className="im-muted">{entry.label ?? categories[entry.category]} · {entry.status}</span><h2>{entry.title}</h2><p>{entry.description}</p></div></div>
+      <div className="im-approval-sender"><div><span className="im-muted">{entry.label ?? categories[entry.category]} · {entry.status}</span><h2>{entry.title}</h2>
+        <p>{[entry.actor, entry.description].filter(Boolean).join(" · ")}</p>
+        {entry.matrixId && entry.actor !== entry.matrixId &&
+          <details className="im-approval-technical" data-testid="im-approval-matrix-id">
+            <summary data-testid="im-approval-matrix-id-toggle">Matrix 账号</summary><code>{entry.matrixId}</code>
+          </details>}
+      </div></div>
     </div>
     <div className="friends-panel im-relationship-controls">
       {entry.source === "friends" && entry.action && <div className="friends-actions">
@@ -170,10 +180,12 @@ export function RelationshipApprovalDetail({ entry, contacts, matrix, refresh, o
         ? <MatrixInvitationCard showIdentity={false} room={entry.room} contacts={contacts} pending={pending} respond={respond} />
         : <button type="button" className="friends-button" disabled={pending} data-testid="im-approval-withdraw"
           onClick={() => respond({ action: "leave", roomId: entry.room.id, approvalMembership: "join" })}>撤回申请</button>)}
-      {entry.source === "proposal" && <ProposalCard key={entry.proposal.version} proposal={entry.proposal} contacts={contacts} refresh={refresh} onError={setError} />}
+      {entry.source === "proposal" && (entry.proposal.contentRestricted
+        ? <p className="friends-muted">{entry.proposal.goal}</p>
+        : <ProposalCard key={entry.proposal.version} proposal={entry.proposal} contacts={contacts} refresh={refresh} onError={setError} onResolved={onResolved} />)}
       {entry.source === "permission" && <>
-        <button type="button" className="friends-button primary" data-testid="artifact-permission-review" onClick={() => setPermissionOpen(true)}>查看并审核权限</button>
-        {permissionOpen && <OwnerPermissionReview requestId={entry.requestId} contacts={contacts} onClose={() => setPermissionOpen(false)} onChanged={refresh} />}
+        <button type="button" className="friends-button primary" data-testid="artifact-permission-review" onClick={() => setPermissionOpen(true)}>{entry.state === "history" ? "查看权限记录" : "查看并审核权限"}</button>
+        {permissionOpen && <OwnerPermissionReview requestId={entry.requestId} contacts={contacts} onClose={() => setPermissionOpen(false)} onChanged={refresh} onResolved={onResolved} />}
       </>}
       {entry.source === "federated" && <FederatedReview entry={entry.request} pending={pending} act={act} respond={respond} />}
       {error && <p className="friends-error" role="alert" data-testid="im-approval-error">{error}</p>}
@@ -188,9 +200,12 @@ function FederatedReview({ entry, pending, act, respond }: {
   if (entry.kind === "outgoing-call") return <article className="friends-card" data-testid="im-approval-agent-outgoing">
     <strong>{entry.call.agentName}</strong><p className="matrix-agent-text">{entry.call.purpose}</p>
   </article>;
-  if (entry.kind === "call") return <MatrixApprovalCard showIdentity={false} request={entry.request} agentName={entry.agentName} pending={pending}
-    decide={(decision, workspaceFiles) => respond({ action: "agent-decide", ...where, requestKey: entry.request.id, version: entry.request.version, decision,
-      ...(decision !== "deny" ? { workspaceFiles } : {}) })} />;
+  if (entry.kind === "call") {
+    if (entry.decision) return <MatrixApprovalHistory request={entry.request} decision={entry.decision} />;
+    return <MatrixApprovalCard showIdentity={false} request={entry.request} agentName={entry.agentName} pending={pending}
+      decide={(decision, workspaceFiles) => respond({ action: "agent-decide", ...where, requestKey: entry.request.id, version: entry.request.version, decision,
+        ...(decision !== "deny" ? { workspaceFiles } : {}) })} />;
+  }
   if (entry.kind === "artifact") return <MatrixArtifactCard draft={entry.draft} pending={pending}
     review={decision => respond({ action: "agent-artifact-review", ...where, draftId: entry.draft.id, version: entry.draft.version, decision })} />;
   if (entry.kind === "workspace") return <MatrixWorkspaceEditCard key={entry.draft.version} draft={entry.draft} pending={pending}

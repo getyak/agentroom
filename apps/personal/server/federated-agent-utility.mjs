@@ -109,7 +109,7 @@ function readSnapshot(input, time) {
 
 const requestView = record => ({ id: record.id, version: record.version, state: record.state, requestId: record.request.requestId,
   requesterMxid: record.scope.callerMxid, roomId: record.scope.roomId, publicationId: record.scope.publicationId, agentId: record.scope.agentId,
-  purpose: record.request.purpose, grantId: record.grantId, updatedAt: record.updatedAt, expiresAt: record.expiresAt,
+  purpose: record.request.purpose, grantId: record.grantId, receivedAt: record.receivedAt, updatedAt: record.updatedAt, expiresAt: record.expiresAt,
   ...(record.reason ? { reason: record.reason } : {}) });
 const grantView = grant => ({ id: grant.id, version: grant.version, status: grant.status, duration: grant.duration, expiresAt: grant.expiresAt,
   usesRemaining: grant.usesRemaining, costUnitsRemaining: grant.costUnitsRemaining, activeCount: grant.activeRunIds.length,
@@ -537,11 +537,25 @@ export class FederatedAgentUtility {
     const lease = this.#lease();
     const candidates = new Map(this.directory.candidates(owner.ownerMxid).map(agent => [agent.agentId, agent.name]));
     const groupsByChannel = new Map();
-    for (const { scope } of this.store.list('agent_call_request')) {
-      if (scope.ownerMxid !== owner.ownerMxid || !scope.group) continue;
-      const groups = groupsByChannel.get(scope.channelRoomId) ?? new Set();
-      groups.add(scope.roomId);
-      groupsByChannel.set(scope.channelRoomId, groups);
+    const history = [];
+    for (const record of this.store.list('agent_call_request')) {
+      const { scope, decision, grantId } = record;
+      if (scope.ownerMxid !== owner.ownerMxid) continue;
+      if (decision) {
+        const { action, decidedAt } = decision;
+        const grant = grantId ? this.store.get('agent_call_grant', grantId) : undefined;
+        const duration = grant?.duration;
+        const workspaceFiles = grant?.workspaceFiles?.map(({ path, revision }) => ({ path, revision }));
+        history.push({ kind: 'call', channelRoomId: scope.channelRoomId, requesterMxid: scope.callerMxid,
+          ...(scope.group && { groupRoomId: scope.roomId }),
+          agentName: this.store.get('contact', scope.agentId)?.name ?? 'Agent', request: requestView(record),
+          decision: { action, decidedAt, ...(duration && { duration }), ...(workspaceFiles?.length && { workspaceFiles }) } });
+      }
+      if (scope.group) {
+        const groups = groupsByChannel.get(scope.channelRoomId) ?? new Set();
+        groups.add(scope.roomId);
+        groupsByChannel.set(scope.channelRoomId, groups);
+      }
     }
     const outgoingByScope = new Map();
     for (const call of this.store.list(outgoingCalls)) {
@@ -587,7 +601,7 @@ export class FederatedAgentUtility {
         }
       }
     }
-    return result;
+    return [...result, ...history.sort((a, b) => b.decision.decidedAt.localeCompare(a.decision.decidedAt))];
   }
 
   #deviceIdentityRequests(channel, scopeKey, state) {

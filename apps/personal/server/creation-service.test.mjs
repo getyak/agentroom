@@ -64,11 +64,16 @@ test('approval is version-bound and replayed once; rejection has no creation sid
   const input = { choice: 'approve', version: proposal.version, clientId: 'one-approved-plan' };
   const a = f.service.decide(proposal.id, input), b = f.service.decide(proposal.id, input);
   assert.equal(a.collaboration.id, b.collaboration.id); assert.equal(f.store.list('collaboration').length, 1);
+  const [approvedRecord] = f.service.approvalInbox()[0].proposals;
+  assert.deepEqual([approvedRecord.id, approvedRecord.state, approvedRecord.decidedAt], [proposal.id, 'approved', a.proposal.decidedAt]);
   assert.equal(f.store.list('thread')[0].runs.filter(r => r.collaboration).length, 1);
   assert.ok(!existsSync(join(f.directory, 'artifacts')));
   const second = fixture(t), rejected = second.prepare();
   second.service.decide(rejected.id, { choice: 'reject', version: rejected.version, clientId: 'reject-current-plan' });
   assert.equal(second.store.list('collaboration').length, 0);
+  const [rejectedRecord] = second.service.approvalInbox()[0].proposals;
+  assert.equal(rejectedRecord.state, 'rejected');
+  assert.ok(rejectedRecord.decidedAt);
 });
 
 test('rejecting a plan with invalid dependencies clears its workspace-switch blocker without starting work', t => {
@@ -129,6 +134,14 @@ test('removing a participant revokes late tools and quarantines its pending cont
   f.service.reconcileMembership(f.group.id);
   assert.throws(() => f.call(ctx, 'artifact_submit', { summary: 'late' }), errorCode('grant_revoked'));
   assert.equal(f.store.list('artifact_contribution').find(c => c.contactId === 'agent_pi').state, 'quarantined');
+  const observer = f.messenger.saveContact({ kind: 'human', name: 'New observer', handle: 'new-observer' });
+  const reduced = f.store.require('thread', f.group.id);
+  f.messenger.updateChat(reduced.id, { version: reduced.version, memberIds: ['agent_codex', observer.id] });
+  const [record] = f.service.approvalInbox()[0].proposals;
+  assert.deepEqual([record.id, record.state, record.contentRestricted], [proposal.id, 'approved', true]);
+  assert.notEqual(record.title, proposal.title);
+  assert.deepEqual(record.contributors, []);
+  assert.deepEqual(record.sourceNames, []);
 });
 
 test('delegation queues immediately and a yielded parent resumes after its child without taking two slots', t => {
@@ -162,6 +175,11 @@ test('an extra file scope stays blocked until a version-bound owner permission d
   assert.throws(() => f.call(ctx, 'artifact_write', write), errorCode('permission_required'));
   f.service.decidePermission(requested.requestId, { version: 1, choice: 'approve', clientId: 'approve-extra-file' });
   assert.equal(f.call(ctx, 'artifact_write', write).path, 'extra.md');
+  const [record] = f.service.approvalInbox()[0].permissionRequests;
+  assert.deepEqual([record.id, record.state], [requested.requestId, 'approved']);
+  assert.ok(record.decidedAt);
+  assert.equal('reason' in record, false);
+  assert.equal('paths' in record, false);
 });
 
 test('cached file results are denied when a shared path is revoked', t => {
