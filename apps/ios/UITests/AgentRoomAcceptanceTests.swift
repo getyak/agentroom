@@ -230,11 +230,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         shareEmail.typeText("GUEST")
         XCTAssertFalse(createShare.isEnabled)
         shareEmail.typeText("@example.test")
+        tap(identified("room-agent-share-require-approval", in: app))
         tap(createShare)
         wait(identified("room-agent-share-link", in: app))
         let emailReceipt = identified("room-agent-share-receipt-email", in: app)
         wait(emailReceipt)
         XCTAssertTrue(emailReceipt.label.contains("guest@example.test"))
+        XCTAssertTrue(emailReceipt.label.contains("First message requires owner approval"))
+        let directedShare: Status = try await read("check-directed-share", at: endpoint)
+        XCTAssertTrue(directedShare.ok)
         tap(app.buttons["Done"].firstMatch)
 
         tap(app.buttons["room-share-agent"])
@@ -402,6 +406,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(ownerCode)
         XCTAssertTrue(ownerCode.label.contains(received.ownerCode))
         wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
         capture("Received Agents under their owner", in: app)
         tap(identified("room-edit-contact", in: app))
         paste("Source collaborator", into: identified("room-contact-alias", in: app), in: app)
@@ -425,7 +430,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         send(prompt, in: app)
         wait(message(prompt, in: app))
         if let inference {
+            wait(identified("room-shared-chat-approval-state", in: app))
+            XCTAssertFalse(identified("room-message-composer", in: app).exists)
+            capture("Shared Agent waiting for its owner", in: app)
+            let approval: Status = try await read("approve-shared-request", at: endpoint)
+            XCTAssertTrue(approval.ok)
             wait(message(inference.reply, in: app), timeout: 125)
+            wait(identified("room-message-composer", in: app))
         } else {
             let composer = identified("room-message-composer", in: app)
             tap(composer)

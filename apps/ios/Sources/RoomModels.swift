@@ -47,6 +47,7 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var canShare = false
     var explicitShareAudience = false
     var shareExpiration = false
+    var shareApproval = false
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -399,6 +400,7 @@ struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
     let audience: String?
     let expiresAt: Date?
     let expired: Bool?
+    let requiresApproval: Bool?
 
     var isExpired: Bool { expired == true }
 
@@ -581,6 +583,7 @@ struct FriendState: Decodable, Sendable {
     let contactLabelsSet: [String]?
     let invitation: Invitation?
     let cardShareExpiration: Bool?
+    let cardShareApproval: Bool?
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?
@@ -808,6 +811,7 @@ struct SourceState: Decodable, Sendable {
     let sourceName: String
     let explicitShareAudience: Bool?
     let shareExpiration: Bool?
+    let shareApproval: Bool?
     let liveActivityBinding: Bool?
     let indexedThreadIds: [String]?
     let textAttachments: Bool?
@@ -836,6 +840,7 @@ struct RoomSharedPreview: Hashable, Sendable {
     let canOpenNatively: Bool
     let isPublic: Bool
     let declined: Bool
+    let requiresApproval: Bool
 }
 
 struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
@@ -857,6 +862,8 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let status: Status
     let conversationId: String?
     let conversationUpdatedAt: Date?
+    let expiresAt: Date?
+    let requiresApproval: Bool?
     let url: URL?
     let expiresAt: Date?
     let shareExpiresAt: Date?

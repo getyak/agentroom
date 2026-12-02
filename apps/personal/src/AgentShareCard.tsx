@@ -361,6 +361,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
         <label className="friends-field">昵称（选填）<input maxLength={48} autoComplete="nickname" data-testid="agent-share-nickname"
           value={nickname} onChange={event => setNickname(event.target.value)} /></label>
       </>}
+      {card.requiresApproval && <p className="friends-muted">第一次发消息时，Agent 主人会先收到审批请求。</p>}
       <button type="submit" className="friends-button primary" disabled={busy} data-testid="agent-share-start"><MessageCircle size={17} aria-hidden="true" />在网页开始对话</button>
     </form> : preview.signedIn ? <div className="agent-share-start">
       <p className="friends-muted" role="status">当前账号不在邀请范围内。请使用收到邀请的账号。</p>

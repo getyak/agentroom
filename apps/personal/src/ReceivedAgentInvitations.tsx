@@ -205,7 +205,9 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
           <div className="received-agent-identity">
             <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>
             <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}
-              <small>{statusLabel[status]}</small></span>
+              <small>{statusLabel[status]}</small>
+              {invitation.requiresApproval && (status === "pending" || status === "accepted" && !invitation.expiresAt) &&
+                <small data-testid="received-agent-approval-policy">首问需要主人审批</small>}</span>
           </div>
           {status === "pending" ? <div className="friends-actions">
             <button type="button" className="friends-button primary" disabled={Boolean(busy)} data-testid="received-agent-accept" aria-label={`接受 ${agent.name} 的 Agent 邀请`}

@@ -165,14 +165,15 @@ struct RoomChatView: View {
             }
             .accessibilityIdentifier("room-chat-detail")
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                if store.isExpiredSharedChat(chat) {
-                    Label("This share expired. You can still read the conversation.", systemImage: "clock")
+                if let notice = store.sharedReadOnlyNotice(chat) {
+                    let expired = store.isExpiredSharedChat(chat)
+                    Label(notice, systemImage: expired ? "clock" : "lock")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(16)
                         .background(.bar)
-                        .accessibilityIdentifier("room-shared-chat-expired")
+                        .accessibilityIdentifier(expired ? "room-shared-chat-expired" : "room-shared-chat-approval-state")
                 } else {
                     composer(scroll: scroll)
                 }
@@ -1441,6 +1442,7 @@ private struct RoomShareAgentView: View {
     @State private var name: String
     @State private var description = ""
     @State private var shareDuration = ""
+    @State private var requireApproval = false
     @State private var share: RoomShare?
     @State private var generating = false
     @State private var problem: String?
@@ -1480,6 +1482,16 @@ private struct RoomShareAgentView: View {
                     audienceSection
                     recipientSection
                     detailsSection
+                    if audience != .publicLink && store.supportsShareApproval(agent) {
+                        Section {
+                            Toggle("Require approval for the first message", isOn: $requireApproval)
+                                .listRowBackground(RoomTheme.surface)
+                                .accessibilityIdentifier("room-agent-share-require-approval")
+                        } footer: {
+                            Text("Recipients can accept the invitation before you approve their first message.")
+                        }
+                        .disabled(generating)
+                    }
                     if store.supportsShareExpiration(agent) {
                         Section {
                             Picker("Link expires", selection: $shareDuration) {
@@ -1656,10 +1668,12 @@ private struct RoomShareAgentView: View {
         let displayName = trimmedName
         let displayDescription = trimmedDescription
         let duration = shareDuration.isEmpty ? nil : shareDuration
+        let approval = audience != .publicLink && requireApproval
         generating = true
         problem = nil
         Task {
-            share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription, shareDuration: duration) {
+            share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription,
+                shareDuration: duration, requireApproval: approval) {
                 problem = $0
             }
             generating = false
@@ -1748,6 +1762,11 @@ private struct RoomShareAccessRow: View {
                 } else if audience == nil {
                     Text("Check access on the source Mac.")
                         .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                if share.requiresApproval == true {
+                    Text("First message requires owner approval")
+                        .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
                 if let expiresAt = share.expiresAt {
