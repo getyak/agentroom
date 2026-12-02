@@ -178,3 +178,121 @@ test('the read position limit leaves send and a second session usable', async t 
   assert.deepEqual(await web.read({ code: peer.code, messageId: message.id }), { messageId: message.id });
   assert.deepEqual(statuses, Array(90).fill(200));
 });
+
+test('verified Friends devices page older direct messages in insertion order without changing read state', async t => {
+  const login = await fixture(t);
+  const phone = await login('history-reader'), web = await login('history-reader', true);
+  const peer = await login('history-peer'), other = await login('history-other');
+  const accepted = await befriend(phone, peer);
+  await befriend(web, other);
+  const request = { actorCode: web.code, code: peer.code };
+  assert.deepEqual(await web.act('messages', request), { messages: [] });
+  const { message: foreign } = await other.act('send', { code: web.code, text: 'Other conversation', clientId: randomUUID() });
+  const sent = [];
+  for (let index = 0; index < 107; index++) {
+    const sender = index % 2 ? web : peer, recipient = index % 2 ? peer : web;
+    const { message } = await sender.act('send', {
+      code: recipient.code, text: `Message ${index}`, clientId: randomUUID(),
+      ...(index === 1 && { actorCode: sender.code, replyTo: sent[0].id }),
+    });
+    sent.push(message);
+  }
+  assert.equal(sent[0].createdAt, sent.at(-1).createdAt);
+  const reaction = { from: web.code, emoji: '👍' };
+  await web.act('react', { ...request, messageId: sent[0].id, emoji: reaction.emoji, clientId: randomUUID() });
+  await phone.read({ code: peer.code, messageId: sent[0].id });
+  const initial = await phone.act('messages', request);
+  assert.deepEqual(initial, { messages: sent.slice(7), historyCursor: sent[7].id });
+  const page = { ...request, beforeMessageId: initial.historyCursor };
+  const { message: inserted } = await peer.act('send', { code: web.code, text: 'After first page', clientId: randomUUID() });
+  const revision = await web.revision();
+
+  const older = await web.act('message-history', page);
+  assert.deepEqual(older, { messages: [{ ...sent[0], reactions: [reaction] }, ...sent.slice(1, 7)] });
+  assert.deepEqual(await web.act('messages', request), { messages: [...sent.slice(8), inserted], historyCursor: sent[8].id });
+  assert.deepEqual(await web.act('message-history', { ...page, beforeMessageId: sent[0].id }), { messages: [] });
+  assert.deepEqual(await web.read({ code: peer.code }), { messageId: sent[0].id });
+  assert.equal(await web.revision(), revision);
+
+  assert.equal((await web.call('message-history', { ...page, beforeMessageId: foreign.id })).status, 403);
+  assert.equal((await web.call('message-history', { ...page, beforeMessageId: randomUUID() })).status, 403);
+  assert.equal((await web.call('message-history', { ...page, beforeMessageId: 'bad' })).status, 400);
+  assert.equal((await web.call('message-history', request)).status, 400);
+  assert.equal((await web.call('message-history', { code: peer.code, beforeMessageId: initial.historyCursor })).status, 409);
+  assert.equal((await web.call('message-history', { ...page, groupId: 'fg_' + randomUUID() })).status, 400);
+  assert.equal((await peer.call('message-history', page)).status, 409);
+  await phone.act('auth-logout', { actorCode: phone.code });
+  assert.equal((await phone.call('message-history', page)).status, 401);
+  assert.deepEqual(await web.act('message-history', page), older);
+  await web.act('respond', { code: peer.code, version: accepted.version, decision: 'remove' });
+  assert.equal((await web.call('message-history', page)).status, 403);
+});
+
+test('group history rechecks membership and excludes both pre-join rows and replies derived from them', async t => {
+  const login = await fixture(t);
+  const host = await login('history-host'), member = await login('history-member');
+  const secondDevice = await login('history-member', true), writer = await login('history-writer');
+  await befriend(host, member);
+  await befriend(host, writer);
+  const { room } = await host.act('group-create', { title: 'History group', people: [member.code, writer.code], clientId: randomUUID() });
+  const groupId = room.id, agentId = randomUUID(), claim = randomBytes(32).toString('base64url');
+  const request = { actorCode: member.code, groupId };
+  await writer.act('group-answer', { groupId, decision: 'join' });
+  await host.act('group-agent-add', { groupId, agentId, name: 'History Agent' });
+  const { message: hidden } = await host.act('group-send', { groupId, targetAgentId: agentId, text: 'Private pre-join trigger', clientId: randomUUID() });
+  const { jobs: [{ id: jobId }] } = await host.act('group-work');
+  await host.act('group-claim', { jobId, claim });
+  assert.equal((await member.call('message-history', { ...request, beforeMessageId: hidden.id })).status, 403);
+  await member.act('group-answer', { groupId, decision: 'join' });
+  const { message: first } = await host.act('group-send', { groupId, text: 'First visible message', clientId: randomUUID() });
+  const { replyId } = await host.act('group-finish', { jobId, claim, text: 'Private derived reply', failed: false });
+  const sent = [first];
+  const writers = [writer, member, host];
+  for (let index = 1; index < 207; index++) {
+    const sender = writers[index % writers.length];
+    const { message } = await sender.act('group-send', {
+      groupId, text: `Group message ${index}`, clientId: randomUUID(),
+      ...(index === 1 && { actorCode: sender.code, replyTo: first.id }),
+      ...(index === 2 && { actorCode: sender.code, replyTo: replyId }),
+    });
+    sent.push(message);
+  }
+  const reaction = { from: member.code, emoji: '🎉' };
+  await member.act('group-react', { ...request, messageId: first.id, emoji: reaction.emoji, clientId: randomUUID() });
+  const initial = await member.act('group-view', request);
+  assert.deepEqual(initial.messages, sent.slice(107));
+  assert.equal(initial.historyCursor, sent[107].id);
+  const page = { ...request, beforeMessageId: initial.historyCursor };
+  const revision = await secondDevice.revision();
+  const middle = await secondDevice.act('message-history', page);
+  assert.deepEqual(middle, { messages: sent.slice(7, 107), historyCursor: sent[7].id });
+  const { replyTo, ...visibleWithoutPrivateQuote } = sent[2];
+  assert.equal(replyTo, replyId);
+  assert.deepEqual(await secondDevice.act('message-history', { ...page, beforeMessageId: middle.historyCursor }), {
+    messages: [{ ...first, reactions: [reaction] }, sent[1], visibleWithoutPrivateQuote, ...sent.slice(3, 7)],
+  });
+  assert.deepEqual(await secondDevice.read({ groupId }), { messageId: null });
+  assert.equal(await secondDevice.revision(), revision);
+
+  assert.equal((await secondDevice.call('message-history', { ...page, beforeMessageId: hidden.id })).status, 403);
+  assert.equal((await secondDevice.call('message-history', { ...page, beforeMessageId: replyId })).status, 403);
+  assert.equal((await secondDevice.call('message-history', { ...page, groupId: 'fg_' + randomUUID() })).status, 403);
+  await member.act('group-answer', { groupId, decision: 'leave' });
+  assert.equal((await secondDevice.call('message-history', page)).status, 403);
+});
+
+test('legacy Friends conversations keep the existing recent-only response', async t => {
+  const login = await fixture(t, false);
+  const first = await login('legacy-history-one'), second = await login('legacy-history-two');
+  await befriend(first, second);
+  const sent = [];
+  for (let index = 0; index < 101; index++) {
+    const sender = index % 2 ? first : second, recipient = index % 2 ? second : first;
+    const { message } = await sender.act('send', { code: recipient.code, text: `Legacy message ${index}`, clientId: randomUUID() });
+    sent.push(message);
+  }
+  assert.deepEqual(await first.act('messages', { code: second.code }), { messages: sent.slice(1) });
+  assert.equal((await first.call('message-history', {
+    actorCode: first.code, code: second.code, beforeMessageId: sent[1].id,
+  })).status, 401);
+});

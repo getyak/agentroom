@@ -200,6 +200,22 @@ test('direct images share ordinary history, persist across restart and reuse one
   assert.equal(f.pushCount(), pushBefore + 1);
 });
 
+test('older direct messages expose only image metadata authorized by the current Friends relationship', async t => {
+  const f = await fixture(t, { writes: true });
+  const sender = await f.login('history-image-sender'), receiver = await f.login('history-image-reader', true);
+  const relationship = await befriend(sender, receiver);
+  const imageMessage = sent(await f.call(imagePath, sender.auth, sendImage(sender, receiver)));
+  const { message: anchor } = await sender.act('send', { code: receiver.code, text: 'Later text', clientId: randomUUID() });
+  const request = { actorCode: receiver.code, code: sender.code, beforeMessageId: anchor.id };
+  assert.deepEqual(await receiver.act('message-history', request), { messages: [imageMessage] });
+
+  await sender.act('follow', { actorCode: sender.code, code: receiver.code, following: true });
+  await receiver.act('follow', { actorCode: receiver.code, code: sender.code, following: true });
+  await sender.act('respond', { code: receiver.code, version: relationship.version, decision: 'remove' });
+  const { image, ...fallback } = imageMessage;
+  assert.deepEqual(await receiver.act('message-history', request), { messages: [fallback] });
+});
+
 test('direct image bytes follow the exact accepted pair and current account session', async t => {
   const f = await fixture(t, { writes: true });
   const alice = await f.login('alice', true);
@@ -372,4 +388,36 @@ test('the desktop proxy pins the exact local credential before sending and after
   release.resolve();
   await rejected;
   await assert.rejects(proxy.directImage(read), { status: 409 });
+});
+
+test('the desktop proxy binds message history to the exact current local credential', { timeout: 5000 }, async t => {
+  const f = await fixture(t);
+  const first = await f.login('desktop-history'), second = await f.login('desktop-history');
+  const peer = await f.login('desktop-history-peer');
+  await befriend(first, peer);
+  const { message } = await peer.act('send', { code: first.code, text: 'Earlier', clientId: randomUUID() });
+  const { message: anchor } = await peer.act('send', { code: first.code, text: 'Later', clientId: randomUUID() });
+  const workspace = await mkdtemp(join(tmpdir(), 'agentroom-desktop-history-'));
+  const store = new PersonalStore(workspace);
+  t.after(async () => { store.close(); await rm(workspace, { recursive: true, force: true }); });
+  const received = Promise.withResolvers(), release = Promise.withResolvers();
+  let calls = 0;
+  const proxy = new FriendsClient(store, { origin: f.origin, fetch: async (url, request) => {
+    assert.equal(new URL(url).pathname, friendsPath);
+    const response = await fetch(url, request);
+    if (++calls === 2) { received.resolve(); await release.promise; }
+    return response;
+  } });
+  proxy.setSession(first.auth.Authorization.slice(7), first.code);
+  const request = { action: 'message-history', actorCode: first.code, code: peer.code, beforeMessageId: anchor.id };
+  await assert.rejects(proxy.act({ ...request, actorCode: peer.code }), { status: 409, code: 'friend_login_changed' });
+  assert.equal(calls, 0);
+  assert.deepEqual(await proxy.act(request), { messages: [message] });
+
+  const rejected = assert.rejects(proxy.act(request), { status: 409, code: 'friend_login_changed' });
+  await received.promise;
+  proxy.setSession(second.auth.Authorization.slice(7), second.code);
+  release.resolve();
+  await rejected;
+  assert.deepEqual(await proxy.act(request), { messages: [message] });
 });

@@ -100,6 +100,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `follow` | `code, actorCode, following`，关注或取消关注。重复提交相同状态返回当前名片 |
 | `join` | `token, version`，提交待接受申请 |
 | `messages` | `code, actorCode?` |
+| `message-history` | `actorCode, beforeMessageId, code 或 groupId`，读取同一会话中更早的可见消息 |
 | `send` | `code, text, clientId, actorCode?, replyTo?`，相同标识、正文和回复目标重试返回原消息 |
 | `read-position` | `actorCode, code 或 groupId, messageId?`，查询或推进自己的已读位置 |
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
@@ -118,6 +119,12 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 `messageReplies: true` 表示私信和好友群支持结构化回复。Mac 和 Web 在消息下方提供回复按钮，在输入框上方显示引用并可取消。发送回复时同时提供当前账号的 `actorCode` 和同会话内可见的消息 ID `replyTo`。接收方有权读取被引用的消息时，时间线会收到该 ID。群聊按接收者加入位置和被引用消息的来源计算可见性。回复正文沿用原消息字段，旧客户端仍可以显示正文。
 
 Web 请求页从账号快照读取好友申请和群聊邀请。支持账号绑定的服务向已登录账号返回 `requestActors: true`。`respond` 和 `group-answer` 随请求提交的 `actorCode` 必须与当前验证会话一致。服务仍按实际关系版本或群成员状态处理接受和拒绝。已有客户端可沿用不带该字段的请求。
+
+### 较早消息分页
+
+已验证会话的 `messages` 和 `group-view` 仍按消息写入顺序返回最近最多 100 条可见消息。当前页之前还有可见消息时，响应附带 `historyCursor`，值为当前页最早一条可见消息的 ID。客户端把该值作为 `message-history` 的 `beforeMessageId`，并提交当前会话的 `actorCode` 和一个好友码 `code` 或群 ID `groupId`。响应为 `{messages, historyCursor?}`，按从旧到新顺序返回游标之前最多 100 条消息。加载期间新增消息不会改变这个边界。
+
+每次分页都会重新验证当前账号和会话权限。游标必须是该会话当前可见的消息。群聊沿用当前成员的加入位置和 Agent 回复来源限制。较早消息沿用当前时间线的回复引用、回应和图片描述权限；图片内容仍须单独读取。分页不会更新已读位置或订阅修订号。省略 `historyCursor` 时结束翻页，旧服务和未验证会话沿用只返回最近消息的接口。
 
 ### 好友私信图片
 
