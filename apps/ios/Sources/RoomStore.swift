@@ -159,6 +159,7 @@ final class RoomStore {
     @ObservationIgnored private var contactPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
+    @ObservationIgnored private var friendLoads: [String: UUID] = [:]
     @ObservationIgnored private var groupSummaries: [String: FriendGroupSummary] = [:]
     @ObservationIgnored private var groupRevision = 0
     @ObservationIgnored private var groupLoads: [String: UUID] = [:]
@@ -626,7 +627,7 @@ final class RoomStore {
     }
 
     func loadMessages(chat: RoomChat) async {
-        guard let current = account else { return }
+        guard !Task.isCancelled, let current = account else { return }
         if chat.kind == .group {
             await loadGroupMessages(chat.id, account: current)
             return
@@ -635,21 +636,15 @@ final class RoomStore {
             await loadSharedMessages(chat.id, account: current)
             return
         }
+        if chat.kind == .friend {
+            await loadFriendMessages(chat, account: current)
+            return
+        }
         do {
-            if chat.kind == .friend {
-                let result = try await FriendsTransport(http: self.http, origin: current.origin)
-                    .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
-                guard !Task.isCancelled, self.account?.token == current.token else { return }
-                self.messages[chat.id] = result.messages.map { self.friendMessage($0, chat: chat, account: current) }
-                if let last = result.messages.last, self.friendRead[chat.id] != last.id {
-                    self.friendRead[chat.id] = last.id
-                    try? RoomKeychain.save(self.friendRead, key: "friend-read")
-                }
-                self.rebuild()
-            } else if let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId) {
+            if let route = threadRoutes[chat.id], let transport = source(route.sourceId) {
                 let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
-                guard !Task.isCancelled, self.account?.token == current.token, let thread = result.thread else { return }
-                _ = self.retain(thread, sourceId: route.sourceId)
+                guard !Task.isCancelled, account?.token == current.token, let thread = result.thread else { return }
+                _ = retain(thread, sourceId: route.sourceId)
             }
         } catch {
             guard !Task.isCancelled, account?.token == current.token else { return }
@@ -657,6 +652,29 @@ final class RoomStore {
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
+        }
+    }
+
+    private func loadFriendMessages(_ chat: RoomChat, account current: AccountCredentials) async {
+        let request = UUID()
+        friendLoads[chat.id] = request
+        defer {
+            if friendLoads[chat.id] == request { friendLoads.removeValue(forKey: chat.id) }
+        }
+        do {
+            let result = try await FriendsTransport(http: http, origin: current.origin)
+                .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
+            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            messages[chat.id] = result.messages.map { friendMessage($0, chat: chat, account: current) }
+            if let last = result.messages.last, friendRead[chat.id] != last.id {
+                friendRead[chat.id] = last.id
+                try? RoomKeychain.save(friendRead, key: "friend-read")
+            }
+            rebuild()
+        } catch {
+            guard !Task.isCancelled, account?.token == current.token, friendLoads[chat.id] == request else { return }
+            let status = (error as? RoomServerError)?.status
+            if status == 401 || status == 403 { messages.removeValue(forKey: chat.id) }
         }
     }
 
@@ -746,6 +764,7 @@ final class RoomStore {
                     .action(SentMessage.self, "send", token: current.token,
                             fields: ["code": chat.id, "text": trimmed, "clientId": receipt])
                 guard self.account?.token == current.token else { return false }
+                self.friendLoads.removeValue(forKey: chat.id)
                 let message = self.friendMessage(result.message, chat: chat, account: current)
                 if self.messages[chat.id]?.contains(where: { $0.id == message.id }) != true {
                     self.messages[chat.id, default: []].append(message)
@@ -1299,6 +1318,7 @@ final class RoomStore {
         contactPreferencesRevision = 0
         friendPreviews = [:]
         friendRead = [:]
+        friendLoads = [:]
         groupSummaries = [:]
         groupDetails = [:]
         groupLoads = [:]

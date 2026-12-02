@@ -25,7 +25,7 @@ struct AgentRoomApp: App {
                         catch { return }
                     } while !Task.isCancelled
                 }
-                .task(id: FriendsSyncKey(phase: phase, account: store.session?.code)) {
+                .task(id: FriendsSyncKey(phase: phase, accountSession: store.accountSessionID)) {
                     guard phase == .active else { return }
                     await store.watchFriends()
                 }
@@ -45,7 +45,7 @@ struct AgentRoomApp: App {
 
 private struct FriendsSyncKey: Equatable {
     let phase: ScenePhase
-    let account: String?
+    let accountSession: UUID
 }
 
 struct RoomPushNotice: Equatable, Sendable {
