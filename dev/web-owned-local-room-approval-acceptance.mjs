@@ -57,7 +57,7 @@ try {
   async function mac(path, fields) {
     const response = await fetch(`http://127.0.0.1:${local.port}/api${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(fields) });
-    assert.equal(response.status, 200, path);
+    assert.ok(response.ok, `${path} returned ${response.status}`);
     return response.json();
   }
   const macChallenge = await mac('/friends', { action: 'auth-start', email: ownerEmail });
@@ -136,7 +136,7 @@ try {
     await check(opener).toHaveAccessibleName('查看详情');
     await opener.press('Enter');
     await check(opener).toHaveAttribute('aria-expanded', 'true');
-    const review = row(decision.decisionId).getByTestId('web-owned-approval-review');
+    const review = approvals.getByTestId('web-owned-approval-review');
     await check(review).toHaveAccessibleName('创建空的本机群聊');
     await check(review.getByTestId('web-owned-approval-room-title')).toHaveText(title);
     await check(review.getByTestId('web-owned-approval-room-member')).toHaveText(['Codex', 'Pi', '本人']);
@@ -160,6 +160,9 @@ try {
   await check(firstReview.getByTestId('web-owned-approval-review-status')).toContainText('来源尚未确认');
   assert.equal(droppedReceipt, true);
   assert.equal(submissions.length, 1);
+  await page.getByTestId('web-requests-refresh').press('Enter');
+  await check(row(accepted.decisionId)).toHaveCount(0);
+  await check(firstReview.getByTestId('web-owned-approval-answer-retry')).toBeVisible();
   await firstReview.getByTestId('web-owned-approval-answer-retry').press('Enter');
   await check(status).toHaveText('来源 Mac 已记录创建群聊的决定。');
   await check(status).toBeFocused();

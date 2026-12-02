@@ -721,6 +721,8 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 `web-owned-approval-preview` 显示工作区待处理摘要。`web-owned-approval-source` 通过 `data-source-id` 区分来源，`web-owned-approval-row` 通过 `data-approval-id` 区分事项。`web-owned-approval-open` 链接包含 `workspace` 和 `thread` 参数，只读取该条获授权会话。摘要刷新使用 `web-requests-refresh`。
 
+获准处理的创建空群申请通过 `web-owned-approval-review-open` 展开 `web-owned-approval-review`。用户核对 `web-owned-approval-room-title` 与全部 `web-owned-approval-room-member`，再选择 `web-owned-approval-approve` 或 `web-owned-approval-reject`。结果未确认时，`web-owned-approval-answer-retry` 沿用原选择和请求 ID。审批从待处理列表移出后，当前页面仍可核对同一回执。来源撤回或退出当前账号后收起详情。
+
 定向 Agent 邀请的待处理区域为 `web-agent-requests`，沿用 `received-agent-row`、`received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。明确处理后焦点返回该区标题，可从联系人查看后续状态。
 
 远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息。`web-agent-search-toggle` 和 `web-agent-search` 搜索完整聊天记录，匹配项在 `web-agent-search-results` 中以 `web-agent-search-turn` 展示，`web-agent-search-more` 加载更早的匹配项。

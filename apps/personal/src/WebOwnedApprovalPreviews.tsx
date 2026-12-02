@@ -18,7 +18,7 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
   const { getSnapshot } = useFriendsAccount();
   const [previews, setPreviews] = useState<Preview[]>();
   const [catalogError, setCatalogError] = useState("");
-  const [reviewing, setReviewing] = useState<{ actorCode: string; sourceId: string; approvalId: string }>();
+  const [reviewing, setReviewing] = useState<{ actorCode: string; sourceId: string; approval: OwnedApprovalPreview }>();
   const [notice, setNotice] = useState<{ actorCode: string; text: string }>();
   const [answerRefresh, setAnswerRefresh] = useState(0);
   const openButton = useRef<HTMLButtonElement>(null);
@@ -114,13 +114,16 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
     };
   }, [actorCode, answerRefresh, getSnapshot, onSessionChanged, reloadVersion]);
 
+  const reviewSource = previews?.find(item => item.source.id === reviewing?.sourceId);
+  const sourceStillShares = Boolean(reviewSource?.source.webApprovalDecisions && reviewSource.source.agents
+    .some(agent => agent.id === reviewing?.approval.agentId));
+  const approvalStillPending = reviewSource?.state === "ready" && reviewSource.approvals
+    .some(approval => approval.id === reviewing?.approval.id && approval.agentId === reviewing.approval.agentId &&
+      approval.threadId === reviewing.approval.threadId && approval.canReview === true && !approval.originalAppOnly);
+
   useEffect(() => {
-    if (!reviewing) return;
-    const available = reviewing.actorCode === actorCode && previews?.some(item => item.state === "ready" &&
-      item.source.id === reviewing.sourceId && item.source.webApprovalDecisions?.online === true &&
-      item.approvals.some(approval => approval.id === reviewing.approvalId && approval.canReview === true && !approval.originalAppOnly));
-    if (!available) setReviewing(undefined);
-  }, [actorCode, previews, reviewing]);
+    if (reviewing && (reviewing.actorCode !== actorCode || previews !== undefined && !sourceStillShares)) setReviewing(undefined);
+  }, [actorCode, previews, reviewing, sourceStillShares]);
 
   const closeReview = () => {
     setReviewing(undefined);
@@ -163,7 +166,7 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
             : <ul>{item.approvals.map(approval => {
               const canReview = item.source.webApprovalDecisions?.online === true && approval.canReview === true && !approval.originalAppOnly;
               const reviewOpen = canReview && reviewing?.actorCode === actorCode &&
-                reviewing.sourceId === item.source.id && reviewing.approvalId === approval.id;
+                reviewing.sourceId === item.source.id && reviewing.approval.id === approval.id;
               return <li key={approval.id} className="web-owned-approval-item"
                 data-testid="web-owned-approval-row" data-approval-id={approval.id}>
                 <div className="friends-row">
@@ -171,11 +174,12 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
                     {approval.createdAt && Number.isFinite(Date.parse(approval.createdAt)) &&
                       <> · <time dateTime={approval.createdAt}>{dates.format(new Date(approval.createdAt))}</time></>}</small></span>
                   {approval.originalAppOnly ? <small>在原应用处理</small> : <div className="friends-actions">
-                    {canReview && <button type="button" className="web-button" aria-expanded={reviewOpen} data-testid="web-owned-approval-review-open"
+                    {canReview && <button type="button" className="web-button" aria-expanded={reviewOpen}
+                      disabled={Boolean(reviewing && !reviewOpen)} data-testid="web-owned-approval-review-open"
                       onClick={event => {
                         openButton.current = event.currentTarget;
                         setNotice(undefined);
-                        setReviewing({ actorCode, sourceId: item.source.id, approvalId: approval.id });
+                        setReviewing({ actorCode, sourceId: item.source.id, approval });
                       }}>查看详情</button>}
                     <a className="web-button" data-testid="web-owned-approval-open"
                       href={`/app?workspace=${encodeURIComponent(`${item.source.id}.${approval.agentId}`)}&thread=${encodeURIComponent(approval.threadId)}`}>
@@ -183,11 +187,14 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
                     </a>
                   </div>}
                 </div>
-                {reviewOpen && <WebOwnedApprovalReview key={JSON.stringify([actorCode, item.source.id, approval.id])}
-                  actorCode={actorCode} sourceId={item.source.id} approval={approval} onClose={closeReview}
-                  onFinish={receipt => finishReview(item.source.id, approval.id, receipt)} onSessionChanged={onSessionChanged} />}
               </li>;
             })}</ul>)}
         </section>)}
+    {reviewing?.actorCode === actorCode && (previews === undefined || sourceStillShares) &&
+      <WebOwnedApprovalReview key={JSON.stringify([actorCode, reviewing.sourceId, reviewing.approval.id])}
+        actorCode={actorCode} sourceId={reviewing.sourceId} approval={reviewing.approval}
+        sourceAvailable={reviewSource?.source.webApprovalDecisions?.online === true} approvalStillPending={Boolean(approvalStillPending)}
+        onClose={closeReview} onFinish={receipt => finishReview(reviewing.sourceId, reviewing.approval.id, receipt)}
+        onSessionChanged={onSessionChanged} />}
   </section>;
 }

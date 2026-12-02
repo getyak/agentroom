@@ -7,8 +7,9 @@ import { answerOwnedApproval, readOwnedApprovalDetail, webSessionChanged,
 const detailLifetime = 45_000;
 type Review = Awaited<ReturnType<typeof readOwnedApprovalDetail>> & { expiresAt: number; wallExpiry: number };
 
-export function WebOwnedApprovalReview({ actorCode, sourceId, approval, onClose, onFinish, onSessionChanged }: {
+export function WebOwnedApprovalReview({ actorCode, sourceId, approval, sourceAvailable, approvalStillPending, onClose, onFinish, onSessionChanged }: {
   actorCode: string; sourceId: string; approval: OwnedApprovalPreview;
+  sourceAvailable: boolean; approvalStillPending: boolean;
   onClose: () => void; onFinish: (receipt: OwnedApprovalReceipt) => void; onSessionChanged: () => void;
 }) {
   const { getSnapshot } = useFriendsAccount();
@@ -52,7 +53,14 @@ export function WebOwnedApprovalReview({ actorCode, sourceId, approval, onClose,
   }, []);
 
   useEffect(() => {
-    if (!foreground || answer) return;
+    if (!sourceAvailable) answerRequest.current?.abort();
+  }, [sourceAvailable]);
+
+  useEffect(() => {
+    if (!foreground || answer || !sourceAvailable || !approvalStillPending) {
+      if (!answer) setReview(undefined);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     const expiresAt = performance.now() + detailLifetime;
@@ -86,15 +94,16 @@ export function WebOwnedApprovalReview({ actorCode, sourceId, approval, onClose,
       controller.abort();
       window.clearTimeout(expiry);
     };
-  }, [actorCode, approval.agentId, approval.id, approval.threadId, answer, detailAttempt, foreground, getSnapshot, onSessionChanged, sourceId]);
+  }, [actorCode, approval.agentId, approval.id, approval.threadId, answer, approvalStillPending, detailAttempt, foreground, getSnapshot, onSessionChanged,
+    sourceAvailable, sourceId]);
 
   async function confirm(choice?: OwnedApprovalChoice) {
     const isCurrent = () => {
       const { state } = getSnapshot();
       return !document.hidden && navigator.onLine && state?.auth?.signedIn === true && state.profile?.code === actorCode;
     };
-    if (answerRequest.current || !isCurrent()) return;
-    const command = answer ?? (review && choice && performance.now() < review.expiresAt && Date.now() < review.wallExpiry
+    if (answerRequest.current || !sourceAvailable || !isCurrent()) return;
+    const command = answer ?? (approvalStillPending && review && choice && performance.now() < review.expiresAt && Date.now() < review.wallExpiry
       ? { reviewRequestId: review.reviewRequestId, version: review.detail.version, choice, clientId: crypto.randomUUID() } : undefined);
     if (!command) return;
     const controller = new AbortController();
@@ -109,7 +118,7 @@ export function WebOwnedApprovalReview({ actorCode, sourceId, approval, onClose,
       if (controller.signal.aborted || !isCurrent()) return;
       if (webSessionChanged(error)) onSessionChanged();
       else if (error instanceof RequestError && [400, 403, 404, 409].includes(error.status)) onFinish({ state: "unavailable" });
-      else setStatus("来源尚未确认。再次核对会沿用原决定。");
+      else setStatus("来源尚未确认。重试会沿用原决定。");
     } finally {
       if (answerRequest.current === controller) {
         answerRequest.current = null;
@@ -123,12 +132,13 @@ export function WebOwnedApprovalReview({ actorCode, sourceId, approval, onClose,
       <h4 id="web-owned-approval-review-heading" tabIndex={-1} ref={heading}>创建空的本机群聊</h4>
       <button type="button" className="web-button" onClick={onClose} disabled={busy} data-testid="web-owned-approval-review-back">返回</button>
     </header>
-    {!foreground ? <p role="status">恢复网络并返回此页后可继续核对。</p> : <>
+    {!foreground ? <p role="status">恢复网络并返回此页后可继续。</p>
+      : !sourceAvailable ? <p role="status">来源暂不可用。</p> : <>
       {status && <p role="status" data-testid="web-owned-approval-review-status">{status}</p>}
       {answer ? <div className="friends-actions">
         {busy ? <p role="status">正在核对来源回执…</p> :
-          <button type="button" className="web-button" onClick={() => void confirm()} data-testid="web-owned-approval-answer-retry">核对原决定</button>}
-      </div> : review ? <>
+          <button type="button" className="web-button" onClick={() => void confirm()} data-testid="web-owned-approval-answer-retry">重试原决定</button>}
+      </div> : !approvalStillPending ? <p role="status">审批已移出待处理列表。</p> : review ? <>
         <dl>
           <div><dt>群名</dt><dd data-testid="web-owned-approval-room-title">{review.detail.title}</dd></div>
           <div><dt>群成员</dt><dd><ul aria-label="群成员">{review.detail.members.map(member =>
