@@ -98,6 +98,66 @@ test('the server wakes only relevant revision subscribers on an accepted message
   assert.deepEqual((await bob.call('messages', { code: alice.code })).value.messages, [sent.value.message]);
 });
 
+test('Friends direct replies retain their reference and bind it to the send receipt', async t => {
+  const client = await fixture(t);
+  const [alice, bob, other] = await Promise.all(['Alice', 'Bob', 'Other'].map(client));
+  await makeFriends(alice, bob);
+  await makeFriends(bob, other);
+  const source = async text => (await alice.call('send', { code: bob.code, text, clientId: randomUUID() })).value.message;
+  const first = await source('First message');
+  const second = await source('Second message');
+  const input = { code: alice.code, text: 'Reply body', clientId: randomUUID(), replyTo: first.id, actorCode: bob.code };
+  const sent = await bob.call('send', input);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.value.message.replyTo, first.id);
+  assert.deepEqual(await bob.call('send', input), sent);
+  assert.equal((await bob.call('send', { ...input, replyTo: second.id })).status, 409);
+  assert.equal((await bob.call('send', { ...input, clientId: randomUUID(), replyTo: null })).status, 400);
+  assert.equal((await alice.call('send', { ...input, code: bob.code, clientId: randomUUID() })).status, 409);
+  assert.equal((await bob.call('send', { ...input, code: other.code, clientId: randomUUID() })).status, 403);
+  const timeline = (await alice.call('messages', { code: bob.code })).value.messages;
+  assert.equal(timeline.at(-1).replyTo, first.id);
+  assert.equal(timeline[0].replyTo, undefined);
+  assert.equal((await bob.call()).value.messageReplies, true);
+});
+
+test('Friends group reply references follow each member’s history visibility', async t => {
+  const client = await fixture(t);
+  const [host, early, late] = await Promise.all(['Host', 'Early', 'Late'].map(client));
+  await makeFriends(host, early);
+  await makeFriends(host, late);
+  const { value: { room: { id: groupId } } } = await host.call('group-create', {
+    title: 'Reply visibility', people: [early.code, late.code], clientId: randomUUID(),
+  });
+  assert.equal((await early.call('group-answer', { groupId, decision: 'join' })).status, 200);
+  const targetAgentId = randomUUID(), claim = randomBytes(32).toString('base64url');
+  assert.equal((await host.call('group-agent-add', { groupId, agentId: targetAgentId, name: 'Host Agent' })).status, 200);
+  const first = await host.call('group-send', { groupId, text: 'Earlier message', clientId: randomUUID(), targetAgentId });
+  assert.equal(first.status, 200);
+  const { id: jobId } = (await host.call('group-work')).value.jobs[0];
+  assert.equal((await host.call('group-claim', { jobId, claim })).status, 200);
+  assert.equal((await late.call('group-answer', { groupId, decision: 'join' })).status, 200);
+  const completed = await host.call('group-finish', { jobId, claim, text: 'Hidden Agent result', failed: false });
+  assert.equal(completed.status, 200);
+  const input = { groupId, text: 'Visible reply', clientId: randomUUID(), replyTo: first.value.message.id, actorCode: host.code };
+  const sent = await host.call('group-send', input);
+  assert.equal(sent.status, 200);
+  assert.equal(sent.value.message.replyTo, first.value.message.id);
+  assert.deepEqual(await host.call('group-send', input), sent);
+  assert.equal((await early.call('group-send', { ...input, clientId: randomUUID() })).status, 409);
+  assert.equal((await early.call('group-view', { groupId })).value.messages.at(-1).replyTo, input.replyTo);
+  const followUp = { groupId, text: 'Public follow-up', clientId: randomUUID(), replyTo: completed.value.replyId, actorCode: host.code };
+  const second = await host.call('group-send', followUp);
+  assert.equal(second.status, 200);
+  assert.equal(second.value.message.replyTo, followUp.replyTo);
+  const lateTimeline = (await late.call('group-view', { groupId })).value.messages;
+  assert.deepEqual(lateTimeline.map(({ id, text, replyTo }) => ({ id, text, replyTo })),
+    [{ id: sent.value.message.id, text: input.text, replyTo: undefined },
+      { id: second.value.message.id, text: followUp.text, replyTo: undefined }]);
+  assert.equal((await late.call('group-send', { ...input, clientId: randomUUID(), actorCode: late.code })).status, 403);
+  assert.equal((await late.call('group-send', { ...followUp, clientId: randomUUID(), actorCode: late.code })).status, 403);
+});
+
 test('friends join a shared room and only the authorizing desktop can complete each Agent request', async t => {
   const client = await fixture(t);
   const [alice, bob, outside] = await Promise.all(['Mac mini', 'MacBook', 'Outside'].map(client));
