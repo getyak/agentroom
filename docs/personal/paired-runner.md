@@ -48,3 +48,5 @@
 - 撤销配对后，旧凭据立即失效，网页历史继续对账号拥有者可见。
 
 程序回归位于 `apps/personal/server/paired-runner.test.mjs`。浏览器选择器见[客户端合约](../clients.md#agent-名片与运行器)。
+
+下载页提供同源 `/downloads/agentroom-runner.sha256`。在保存两个文件后，用 Linux 或 WSL 的 `sha256sum -c agentroom-runner.sha256`，或 Mac 的 `shasum -a 256 -c agentroom-runner.sha256` 核对压缩包。解压目录中的 `VERSION` 记录协议和源码摘要。升级时先停止自己启动的旧进程，验证并解压新包到独立目录，用新包运行 `doctor`，再用原有状态目录启动。若助手身份和配置仍匹配，配对继续有效。

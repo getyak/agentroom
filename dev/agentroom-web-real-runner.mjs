@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createAgentNode } from '../apps/personal/server/agent-node.mjs';
@@ -24,6 +25,7 @@ const prompt = 'What is the English word for the number after three? Reply with 
 const piConfig = join(work, 'pi');
 const runnerPath = join(work, 'agentroom-runner', 'runner.mjs');
 const stateDir = join(work, 'runner-state');
+const friendsData = join(work, 'friends-db');
 const children = [];
 
 await mkdir(piConfig, { mode: 0o700 });
@@ -56,6 +58,68 @@ async function runCLI(args, input) {
   command.child.stdin.on('error', () => {});
   command.child.stdin.end(input);
   return (await command).stdout;
+}
+
+async function verifyRunner(page, origin) {
+  await page.getByTestId('web-nav-agents').click();
+  const panel = page.getByTestId('runner-panel');
+  const download = page.waitForEvent('download');
+  await panel.getByTestId('runner-download').click();
+  const archive = join(work, 'agentroom-runner.tar.gz');
+  await (await download).saveAs(archive);
+  await exec('tar', ['-xzf', archive, '-C', work]);
+  const doctor = JSON.parse(await runCLI(['doctor', '--harness', 'pi', '--json']));
+  assert.equal(doctor.platform, expectedPlatform);
+  assert.deepEqual(doctor.harnesses, [{ id: 'pi', requiredVersion: '0.85.1', status: 'ready' }]);
+  assert.equal(doctor.pairing.status, 'unpaired');
+
+  await panel.getByTestId('runner-pair-start').click();
+  await panel.getByTestId('runner-harness').selectOption('pi');
+  const pairCode = await panel.getByTestId('runner-pair-code').inputValue();
+  await runCLI(['pair', '--harness', 'pi', '--origin', origin, '--name', 'Real model runner'], pairCode + '\n');
+  const runnerProcess = start(process.execPath, [runnerPath, 'run', '--state-dir', stateDir], { env: runnerEnv, cwd: dirname(runnerPath) });
+  const runner = panel.getByTestId(/^runner-open-/);
+  await Promise.race([
+    expect(runner).toContainText('Pi · 在线 · 就绪', { timeout: 30_000 }),
+    runnerProcess.then(code => { throw new Error(`Pi runner exited before readiness (${code})`); }),
+  ]);
+  await runner.click();
+  const chat = page.getByTestId('runner-chat');
+  await chat.getByTestId('runner-message').fill(prompt);
+  await chat.getByTestId('runner-send').click();
+  const reply = chat.getByTestId(/^runner-reply-/);
+  await expect(reply).toContainText(/\b(four|4)\b/i, { timeout: 90_000 });
+  await expect(page).toHaveURL(/\?runner=/);
+  await page.reload();
+  await expect(chat.getByTestId('runner-messages')).toContainText(prompt);
+  await expect(reply).toContainText(/\b(four|4)\b/i);
+  console.log('PASS downloaded runner, pairing, real Pi model reply, and reload persistence');
+}
+
+async function verifyA2A(page) {
+  await page.getByTestId('web-nav-agents').click();
+  await page.getByTestId('web-agent-open').click();
+  const remoteChat = page.getByTestId('web-agent-chat');
+  await remoteChat.getByTestId('web-agent-input').fill(prompt);
+  await remoteChat.getByTestId('web-agent-send').click();
+  const remoteTurn = remoteChat.getByTestId('web-agent-turn');
+  await expect(remoteTurn.getByTestId('web-agent-message')).toHaveCount(2, { timeout: 90_000 });
+  await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\b(four|4)\b/i);
+  await expect(remoteTurn.getByTestId('web-agent-status')).toHaveCount(0);
+  console.log('PASS real A2A Agent Node reply');
+}
+
+function acceptanceDiagnostics() {
+  const db = new DatabaseSync(join(friendsData, 'friends.sqlite'), { readOnly: true });
+  try {
+    return {
+      runner: db.prepare('SELECT status, failure_reason FROM paired_runner_turns').all(),
+      remote: db.prepare('SELECT status, task_id IS NOT NULL AS has_task FROM web_agent_turns').all(),
+      node: agentNode.store.list('node_task').map(task => ({
+        state: task.state, errorCode: task.error?.match(/^Agent execution stopped \(([a-z_]{1,60})\)/)?.[1],
+      })),
+    };
+  } finally { db.close(); }
 }
 
 const runnerEnv = { PATH: process.env.PATH, HOME: work, TMPDIR: process.env.TMPDIR, PI_CODING_AGENT_DIR: piConfig };
@@ -97,7 +161,7 @@ try {
   });
   const { port: nodePort } = await agentNode.listen();
   service = await openFriendsService({
-    dataDir: join(work, 'friends-db'), staticDir: resolve('apps/personal/dist'),
+    dataDir: friendsData, staticDir: resolve('apps/personal/dist'),
     webAgents: [{ id: 'remote-pi', name: 'Remote Pi', url: `http://127.0.0.1:${nodePort}/agents/pi`,
       token: nodeToken, emails: [email] }],
     sendCode: async (recipient, code) => {
@@ -118,52 +182,18 @@ try {
   await codeField.fill(fixtureCode);
   await page.getByTestId('friends-account-verify').click();
   await expect(page.getByTestId('web-workspace')).toBeVisible();
-  await page.getByTestId('web-nav-agents').click();
+  console.log('PASS browser sign-in with a generated fixture OTP');
 
-  await page.getByTestId('web-agent-open').click();
-  const remoteChat = page.getByTestId('web-agent-chat');
-  await remoteChat.getByTestId('web-agent-input').fill(prompt);
-  await remoteChat.getByTestId('web-agent-send').click();
-  const remoteTurn = remoteChat.getByTestId('web-agent-turn');
-  await expect(remoteTurn.getByTestId('web-agent-message')).toHaveCount(2, { timeout: 90_000 });
-  await expect(remoteTurn.getByTestId('web-agent-message').last()).toContainText(/\b(four|4)\b/i);
-  await expect(remoteTurn.getByTestId('web-agent-status')).toHaveCount(0);
-  console.log('PASS browser sign-in with a generated fixture OTP and real A2A Agent Node reply');
-  await page.getByTestId('web-nav-agents').click();
-
-  const panel = page.getByTestId('runner-panel');
-  const download = page.waitForEvent('download');
-  await panel.getByTestId('runner-download').click();
-  const archive = join(work, 'agentroom-runner.tar.gz');
-  await (await download).saveAs(archive);
-  await exec('tar', ['-xzf', archive, '-C', work]);
-  const doctor = JSON.parse(await runCLI(['doctor', '--harness', 'pi', '--json']));
-  assert.equal(doctor.platform, expectedPlatform);
-  assert.deepEqual(doctor.harnesses, [{ id: 'pi', requiredVersion: '0.85.1', status: 'ready' }]);
-  assert.equal(doctor.pairing.status, 'unpaired');
-
-  await panel.getByTestId('runner-pair-start').click();
-  await panel.getByTestId('runner-harness').selectOption('pi');
-  const pairCode = await panel.getByTestId('runner-pair-code').inputValue();
-  await runCLI(['pair', '--harness', 'pi', '--origin', service.origin, '--name', 'Real model runner'], pairCode + '\n');
-  const runnerProcess = start(process.execPath, [runnerPath, 'run', '--state-dir', stateDir], { env: runnerEnv, cwd: dirname(runnerPath) });
-  const runner = panel.getByTestId(/^runner-open-/);
-  await Promise.race([
-    expect(runner).toContainText('Pi · 在线 · 就绪', { timeout: 30_000 }),
-    runnerProcess.then(code => { throw new Error(`Pi runner exited before readiness (${code})`); }),
-  ]);
-  await runner.click();
-  const chat = panel.getByTestId('runner-chat');
-  await chat.getByTestId('runner-message').fill(prompt);
-  await chat.getByTestId('runner-send').click();
-  const messages = chat.getByTestId('runner-messages');
-  await expect(messages).toContainText(/\b(four|4)\b/i, { timeout: 90_000 });
-  await expect(page).toHaveURL(/\?runner=/);
-  await page.reload();
-  await expect(messages).toContainText(prompt);
-  await expect(messages).toContainText(/\b(four|4)\b/i);
+  const failures = [];
+  for (const [name, verify] of [['paired runner', verifyRunner], ['remote A2A', verifyA2A]]) {
+    try { await verify(page, service.origin); }
+    catch (error) {
+      failures.push(error);
+      console.error(`FAIL ${name}`, JSON.stringify(acceptanceDiagnostics()));
+    }
+  }
+  if (failures.length) throw new AggregateError(failures, 'Real model acceptance did not complete');
   assert.deepEqual(pageErrors, []);
-  console.log('PASS downloaded runner, pairing, real Pi model reply, and reload persistence');
 } finally {
   await browser?.close();
   await service?.close();

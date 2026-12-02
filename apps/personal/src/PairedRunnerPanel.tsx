@@ -226,6 +226,7 @@ function RunnerPanel({ initiallyExpanded = false, accountScope, conversationId, 
   const management = !sessionInvalid && !conversationId && <>
       <div className="friends-row friends-actions">
         <a className="friends-button" href={archivePath} download data-testid="runner-download">下载运行器</a>
+        <a className="friends-text" href="/downloads/agentroom-runner.sha256" download>SHA-256</a>
         <button className="friends-button" type="button" disabled={busy}
           data-testid="runner-pair-start" onClick={() => void apply(async () => setPair(await pairedRunnerAction<Pair>(accountScope, "start-pair")))}>
           <Terminal size={15} aria-hidden="true" /> 连接本机 Agent

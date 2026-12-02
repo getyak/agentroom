@@ -42,7 +42,9 @@ async function buildArchive() {
     readFile(new URL('docs/personal/paired-runner.md', root)).then(contents => tarMember('README.md', contents, 0o644)),
   ]);
   const launcher = tarMember('runner.mjs', Buffer.from(`#!/usr/bin/env node\nimport './${entry}';\n`), 0o755);
-  const body = await compress(Buffer.concat([...launcher, ...sources.flat(), Buffer.alloc(2 * blockSize)]));
+  const codeRevision = createHash('sha256').update(Buffer.concat(sources.flat())).digest('hex');
+  const version = tarMember('VERSION', Buffer.from(`AgentRoom Runner protocol 1\nSource SHA-256: ${codeRevision}\n`), 0o644);
+  const body = await compress(Buffer.concat([...launcher, ...version, ...sources.flat(), Buffer.alloc(2 * blockSize)]));
   return { body, etag: `"${createHash('sha256').update(body).digest('hex')}"` };
 }
 

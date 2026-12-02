@@ -40,7 +40,7 @@ jobs:
       - name: Test inside the WSL 2 Linux filesystem
         shell: pwsh
         run: |
-          git archive --format=tar --output=agentroom-source.tar HEAD
+          git -c core.autocrlf=false archive --format=tar --output=agentroom-source.tar HEAD
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           wsl.exe --distribution Ubuntu-24.04 --user root --cd "$env:GITHUB_WORKSPACE" --exec bash -c 'set -o pipefail; tar -xOf agentroom-source.tar dev/agentroom-web-real-runner.sh | bash -s -- wsl2 --ci agentroom-source.tar'
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
