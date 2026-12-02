@@ -59,7 +59,8 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:],
-        listFields: [String: [String]] = [:], includeOrigin: Bool = false, method: String? = nil
+        listFields: [String: [String]] = [:], objectFields: [String: [String: String]] = [:],
+        includeOrigin: Bool = false, method: String? = nil
     ) async throws -> Value {
         var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
@@ -72,6 +73,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
             var data: [String: Any] = body
             for (key, value) in numberFields { data[key] = value }
             for (key, value) in listFields { data[key] = value }
+            for (key, value) in objectFields { data[key] = value }
             request.httpBody = try JSONSerialization.data(withJSONObject: data)
         }
         let (data, response) = try await session.data(for: request, delegate: self)

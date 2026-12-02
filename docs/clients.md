@@ -13,6 +13,8 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-choice-<id>`, `room-confirm-choice`, `room-approval-resolved-state` |
 | Friends groups | `room-group-create`, `room-group-title`, `room-group-member-<friendCode>`, `room-group-create-submit`, `room-approval-group-invite/<groupId>`, `room-choice-join`, `room-choice-decline`, `room-group-roster-button` |
 | Group Agent targeting | `room-group-agent-picker`, `room-group-agent-everyone`, `room-group-agent-<agentId>` |
+| Matrix account and recovery | `room-matrix-account`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
+| Encrypted Matrix rooms | `room-matrix-chats`, `room-matrix-room-list`, `room-matrix-chat-<id>`, `room-matrix-message-composer`, `room-matrix-message-send`, `room-matrix-load-earlier` |
 
 New chat can create a Friends group and invite accepted friends. The invite appears in Inbox. Joining opens the existing server conversation and shows messages within its membership history. The group roster identifies the owner and available Agents. The composer starts with Everyone selected. A user can select an authorized Agent for one send, and a confirmed send returns the composer to Everyone.
 

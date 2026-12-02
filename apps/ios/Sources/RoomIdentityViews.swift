@@ -116,6 +116,7 @@ struct RoomLoginView: View {
 
 struct RoomAccountView: View {
     let store: RoomStore
+    let matrix: RoomMatrixTransport
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
@@ -175,6 +176,17 @@ struct RoomAccountView: View {
                     .accessibilityIdentifier("room-pair-workspace")
                 }
                 .listRowBackground(RoomTheme.surface)
+                if let owner = store.matrixOwner {
+                    Section {
+                        NavigationLink {
+                            RoomMatrixAccountView(matrix: matrix, owner: owner)
+                        } label: {
+                            Label("Matrix", systemImage: "lock")
+                        }
+                        .accessibilityIdentifier("room-matrix-account")
+                    }
+                    .listRowBackground(RoomTheme.surface)
+                }
                 if !store.serviceAddress.isEmpty {
                     Section("Friends service") {
                         Text(store.serviceAddress)

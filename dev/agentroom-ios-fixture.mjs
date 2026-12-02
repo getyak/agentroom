@@ -22,7 +22,7 @@ const token = () => randomBytes(32).toString('base64url');
 const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test' };
 const codes = new Map();
 let timeOffset = 0;
-let workspace, friends, control;
+let workspace, friends, control, matrix;
 function now() { return Date.now() + timeOffset; }
 const responseJSON = (response, result, status = 200) => {
   response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -93,6 +93,13 @@ const thread = await desktop('/chats', { kind: 'direct', memberIds: ['agent_pi']
 timeOffset += 60_000;
 codes.delete(emails.phone);
 
+if (process.env.AGENTROOM_MATRIX_TEST_PYTHON) {
+  const { openMatrixFixture } = await import('./agentroom-ios-matrix-fixture.mjs');
+  matrix = await openMatrixFixture(directory, process.env.AGENTROOM_MATRIX_TEST_PYTHON, await freePort(), {
+    prepareBackup: process.env.AGENTROOM_MATRIX_TEST_BACKUP === '1',
+  });
+}
+
 const pathSecret = token();
 control = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
@@ -101,7 +108,8 @@ control = createServer(async (request, response) => {
   try {
     if (command === 'contract') {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
-        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id });
+        friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id,
+        ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
       const code = codes.get(emails.phone);
@@ -173,6 +181,8 @@ control = createServer(async (request, response) => {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });
       return responseJSON(response, { ok: requests.some(request => request.status === 'allowed' && request.text === 'May I talk with this Agent?') });
     }
+    if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
+    if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
     return responseJSON(response, {}, 404);
   } catch {
     return responseJSON(response, { error: 'Fixture state did not satisfy the requested operation' }, 409);
@@ -188,6 +198,11 @@ async function close() {
   try {
     await new Promise(resolve => control.close(resolve));
     await workspace.close();
-  } finally { await friends.close(); }
+  } finally {
+    try { await friends.close(); }
+    finally { await matrix?.close(); }
+  }
 }
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => { void close().catch(() => { process.exitCode = 1; }); });
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => { void close().then(() => process.exit(0), () => process.exit(1)); });
+}

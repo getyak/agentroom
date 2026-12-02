@@ -46,7 +46,7 @@ final class RoomMatrixTransport {
     private(set) var historyStartReached = false
     var errorMessage: String?
 
-    @ObservationIgnored private var owner: RoomMatrixOwner?
+    private(set) var owner: RoomMatrixOwner?
     @ObservationIgnored private var session: MatrixSavedSession?
     @ObservationIgnored private var client: Client?
     @ObservationIgnored private var syncTask: Task<Void, Never>?
@@ -54,8 +54,24 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var needsRoomRefresh = false
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
+    @ObservationIgnored private let http = RoomHTTP()
+
+    private struct LoginReply: Decodable, Sendable {
+        let userId: String
+        let deviceId: String
+        let accessToken: String
+
+        private enum CodingKeys: String, CodingKey {
+            case userId = "user_id"
+            case deviceId = "device_id"
+            case accessToken = "access_token"
+        }
+    }
+
+    private struct LogoutReply: Decodable, Sendable {}
 
     func restore(owner: RoomMatrixOwner?) async {
+        guard !Task.isCancelled else { return }
         if self.owner != owner { detach(owner: owner) }
         guard let owner, account == nil, !isBusy else { return }
         let currentEpoch = epoch
@@ -96,7 +112,7 @@ final class RoomMatrixTransport {
         defer { finish(currentEpoch) }
 
         var createdDevice: MatrixLocalDevice?
-        var signedInClient: Client?
+        var issuedToken: String?
         do {
             guard try MatrixSavedSession.read(owner: owner) == nil else {
                 hasSavedAccount = true
@@ -105,40 +121,51 @@ final class RoomMatrixTransport {
             }
             let device = try MatrixLocalDevice()
             createdDevice = device
-            let matrix = try await Self.makeClient(home: home, device: device)
             try Task.checkCancellation()
             guard epoch == currentEpoch else { throw CancellationError() }
-            // Never reuse a desktop device ID or its access token.
-            try await matrix.login(username: mxid, password: password, initialDeviceName: "AgentRoom on iPhone",
-                                   deviceId: device.localDeviceId)
-            let issued = try matrix.session()
-            if issued.deviceId == device.localDeviceId { signedInClient = matrix }
-            try Task.checkCancellation()
-            guard epoch == currentEpoch else { throw CancellationError() }
+            // Pin the credential submission to the explicitly entered homeserver.
+            let issued = try await http.call(LoginReply.self, origin: home, path: "_matrix/client/v3/login",
+                body: ["type": "m.login.password", "password": password, "device_id": device.localDeviceId,
+                       "initial_device_display_name": "AgentRoom on iPhone"],
+                objectFields: ["identifier": ["type": "m.id.user", "user": mxid]])
+            if issued.deviceId == device.localDeviceId, !issued.accessToken.isEmpty {
+                issuedToken = issued.accessToken
+            }
             guard issued.userId == mxid, issued.deviceId == device.localDeviceId,
-                  !issued.accessToken.isEmpty, issued.slidingSyncVersion == .none,
-                  RoomHTTP.origin(issued.homeserverUrl) == home else {
+                  !issued.accessToken.isEmpty else {
                 throw MatrixLocalError.invalidSession
             }
+            try Task.checkCancellation()
+            guard epoch == currentEpoch else { throw CancellationError() }
             let saved = MatrixSavedSession(owner: owner, account: .init(homeserver: home, userId: mxid,
                                                                        deviceId: issued.deviceId),
                                            device: device, accessToken: issued.accessToken,
-                                           refreshToken: issued.refreshToken)
+                                           refreshToken: nil)
+            let matrix = try await Self.makeClient(home: home, device: device)
+            try await matrix.restoreSession(session: saved.sdkSession)
+            try Task.checkCancellation()
+            guard epoch == currentEpoch else { throw CancellationError() }
             try saved.insert()
             activate(matrix, saved: saved, epoch: currentEpoch)
             return true
         } catch {
             report("Couldn’t connect that Matrix account. Check the homeserver, Matrix ID and password.",
                    epoch: currentEpoch)
-            if let signedInClient { try? await signedInClient.logout() }
+            if let issuedToken {
+                // Complete cleanup even if the earlier owner task was cancelled.
+                await Task {
+                    _ = try? await http.call(LogoutReply.self, origin: home, path: "_matrix/client/v3/logout",
+                                             token: issuedToken, body: [:])
+                }.value
+            }
             try? createdDevice?.removeFiles()
             return false
         }
     }
 
     @discardableResult
-    func loadMessages(roomId: String) async -> Bool {
-        guard let client, rooms.contains(where: { $0.id == roomId }) else { return false }
+    func loadMessages(roomId: String, owner: RoomMatrixOwner) async -> Bool {
+        guard self.owner == owner, let client, rooms.contains(where: { $0.id == roomId }) else { return false }
         let currentEpoch = epoch
         if let selectedTimeline, selectedTimeline.roomId == roomId, selectedTimeline.timeline != nil {
             return true
@@ -178,12 +205,13 @@ final class RoomMatrixTransport {
         }
     }
 
-    func closeMessages(roomId: String) {
-        if selectedTimeline?.roomId == roomId { clearTimeline() }
+    func closeMessages(roomId: String, owner: RoomMatrixOwner) {
+        if self.owner == owner, selectedTimeline?.roomId == roomId { clearTimeline() }
     }
 
     @discardableResult
-    func loadEarlier(roomId: String) async -> Bool {
+    func loadEarlier(roomId: String, owner: RoomMatrixOwner) async -> Bool {
+        guard self.owner == owner else { return false }
         guard let selection = selectedTimeline, selection.roomId == roomId, let timeline = selection.timeline,
               selection.room?.membership() == .joined, selection.room?.encryptionState() == .encrypted else {
             return false
@@ -214,8 +242,8 @@ final class RoomMatrixTransport {
     }
 
     @discardableResult
-    func send(roomId: String, text: String) async -> Bool {
-        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+    func send(roomId: String, text: String, owner: RoomMatrixOwner) async -> Bool {
+        guard self.owner == owner, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let client, let selection = selectedTimeline, selection.roomId == roomId,
               let timeline = selection.timeline else { return false }
         let currentEpoch = epoch
@@ -239,9 +267,9 @@ final class RoomMatrixTransport {
     }
 
     @discardableResult
-    func recover(key: String) async -> Bool {
+    func recover(key: String, owner: RoomMatrixOwner) async -> Bool {
         let recoveryKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, !isBusy, !recoveryKey.isEmpty else { return false }
+        guard self.owner == owner, let client, !isBusy, !recoveryKey.isEmpty else { return false }
         let currentEpoch = epoch
         isBusy = true
         errorMessage = nil
@@ -255,6 +283,11 @@ final class RoomMatrixTransport {
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return false }
             try await encryption.recover(recoveryKey: recoveryKey)
+            let backupState = encryption.backupState()
+            guard backupState == .enabled || backupState == .downloading else {
+                report("The account did not provide a key for its encrypted history backup.", epoch: currentEpoch)
+                return false
+            }
             return epoch == currentEpoch && !Task.isCancelled
         } catch {
             report("Couldn’t recover the existing backup. Check the recovery key and try again.",
@@ -263,8 +296,8 @@ final class RoomMatrixTransport {
         }
     }
 
-    func signOut() async {
-        guard let owner, !isBusy else { return }
+    func signOut(owner: RoomMatrixOwner) async {
+        guard self.owner == owner, !isBusy else { return }
         let matrix = client
 
         // Also allow forgetting a saved session that failed to restore.
@@ -422,6 +455,7 @@ final class RoomMatrixTransport {
                 .key(key: device.key))
             .slidingSyncVersionBuilder(versionBuilder: .none)
             .autoEnableBackups(autoEnableBackups: false)
+            .backupDownloadStrategy(backupDownloadStrategy: .oneShot)
             .autoEnableCrossSigning(autoEnableCrossSigning: false)
             .build()
     }

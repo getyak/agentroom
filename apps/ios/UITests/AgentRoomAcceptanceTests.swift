@@ -12,6 +12,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let matrix: MatrixContract?
+    }
+
+    private struct MatrixContract: Decodable {
+        let homeserver: String
+        let userId: String
+        let password: String
+        let roomId: String
+        let recoveryKey: String?
     }
 
     private struct Code: Decodable { let code: String? }
@@ -149,6 +158,48 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-approval-resolved-state", in: app))
         let decided: Status = try await read("check-approval", at: endpoint)
         XCTAssertTrue(decided.ok)
+        if let matrix = fixture.matrix {
+            try await runMatrixJourney(matrix, at: endpoint, in: app)
+        }
+    }
+
+    @MainActor
+    private func runMatrixJourney(_ matrix: MatrixContract, at endpoint: URL, in app: XCUIApplication) async throws {
+        back(in: app)
+        tap(identified("room-account", in: app))
+        tap(identified("room-matrix-account", in: app))
+        let home = app.textFields["room-matrix-homeserver"]
+        tap(home)
+        home.typeText(matrix.homeserver)
+        let user = app.textFields["room-matrix-user"]
+        tap(user)
+        user.typeText(matrix.userId)
+        paste(matrix.password, into: app.secureTextFields["room-matrix-password"], in: app)
+        tap(app.buttons["room-matrix-login"])
+        wait(app.buttons["room-matrix-recover"])
+        if let recoveryKey = matrix.recoveryKey {
+            paste(recoveryKey, into: app.secureTextFields["room-matrix-recovery-key"], in: app)
+            tap(app.buttons["room-matrix-recover"])
+            wait(app.staticTexts["History is syncing"])
+        }
+        back(in: app)
+        tap(app.buttons["Done"].firstMatch)
+        tap(tab("Chats", in: app))
+        tap(identified("room-matrix-chats", in: app))
+        tap(identified("room-matrix-chat-" + matrix.roomId, in: app))
+        if matrix.recoveryKey != nil {
+            wait(app.staticTexts["Encrypted message from before iPhone login."])
+        }
+
+        let peerSent: Status = try await read("matrix-peer-send", at: endpoint)
+        XCTAssertTrue(peerSent.ok)
+        wait(app.staticTexts["Encrypted message from desktop."])
+        let composer = app.textFields["room-matrix-message-composer"]
+        tap(composer)
+        composer.typeText("Encrypted message from iPhone.")
+        tap(app.buttons["room-matrix-message-send"])
+        let verified: Status = try await read("matrix-peer-verify", at: endpoint)
+        XCTAssertTrue(verified.ok)
     }
 
     private func qrInvite(_ invitation: String) throws -> String {

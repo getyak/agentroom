@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		15DFE8390E4EAB48F319B9AE /* RoomMatrixViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */; };
 		1D5D2F1A8040A6AE8E7F50C2 /* RoomModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56FEB0324E9CE84EB3338638 /* RoomModels.swift */; };
 		2F186AA6701BC3400DC53048 /* RoomQRDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */; };
 		3B033E60BA9B92F6F23D07CD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BD3B69E79E23BBA51350FC1 /* Assets.xcassets */; };
@@ -17,9 +18,11 @@
 		A00BCA3CFAEEF8B63B0F2F5C /* RoomQRDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */; };
 		A0D17D81D901C6B2614D1E4D /* AgentRoomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 789E068996A5D0E4DA79DAD9 /* AgentRoomApp.swift */; };
 		A4DC5E37075B798DEA46A356 /* RoomFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */; };
+		AD5EA25AB0348936302D3826 /* RoomMatrixTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */; };
 		C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 498D886FC38935F3128AE375 /* RoomGroupViews.swift */; };
 		E12500637D7FC17C8791FAB4 /* RoomSharedCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A9AD9210DA0E1024296D4E /* RoomSharedCardView.swift */; };
 		E5F164BD14EADE591447AD93 /* RoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F3B5D9A1918CA072906CC5 /* RoomStore.swift */; };
+		F32CFAB8E8123C31B15CFF6E /* MatrixRustSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 7B30AD305FD0238399AF7497 /* MatrixRustSDK */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -41,14 +44,27 @@
 		498D886FC38935F3128AE375 /* RoomGroupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomGroupViews.swift; sourceTree = "<group>"; };
 		56FEB0324E9CE84EB3338638 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
 		5BCB26F48885C412126B11F9 /* AgentRoom.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixViews.swift; sourceTree = "<group>"; };
 		68789BC77D37C28367E913E9 /* RoomViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomViews.swift; sourceTree = "<group>"; };
 		789E068996A5D0E4DA79DAD9 /* AgentRoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoomApp.swift; sourceTree = "<group>"; };
+		96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixTransport.swift; sourceTree = "<group>"; };
 		9BD3B69E79E23BBA51350FC1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A61832B71505EABA7BC5E32D /* AgentRoomUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AgentRoomUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomQRDecoder.swift; sourceTree = "<group>"; };
 		D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomIdentityViews.swift; sourceTree = "<group>"; };
 		E73A098BCF1550CBDE672523 /* AgentRoomAcceptanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoomAcceptanceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		F8D3C2FC1D69A01B6606D371 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				F32CFAB8E8123C31B15CFF6E /* MatrixRustSDK in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		1EFAA93A41A50F8B63AC3672 /* UITests */ = {
@@ -77,6 +93,8 @@
 				2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */,
 				498D886FC38935F3128AE375 /* RoomGroupViews.swift */,
 				D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */,
+				96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */,
+				5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */,
 				56FEB0324E9CE84EB3338638 /* RoomModels.swift */,
 				C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */,
 				15A9AD9210DA0E1024296D4E /* RoomSharedCardView.swift */,
@@ -131,6 +149,7 @@
 			buildPhases = (
 				A64EB069D304305CE3330341 /* Sources */,
 				7DD67C91ED4ECA1F16C2FE4D /* Resources */,
+				F8D3C2FC1D69A01B6606D371 /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -138,6 +157,7 @@
 			);
 			name = AgentRoom;
 			packageProductDependencies = (
+				7B30AD305FD0238399AF7497 /* MatrixRustSDK */,
 			);
 			productName = AgentRoom;
 			productReference = 5BCB26F48885C412126B11F9 /* AgentRoom.app */;
@@ -166,6 +186,9 @@
 			);
 			mainGroup = 3FE1E8C2EAC6721A3A088605;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				1AF3A6C5665C927C619886E8 /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = DBADAB4999BD3F24FA7E8D4B /* Products */;
 			projectDirPath = "";
@@ -206,6 +229,8 @@
 				A4DC5E37075B798DEA46A356 /* RoomFeatures.swift in Sources */,
 				C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */,
 				7612BCE5437D5EB312630AD2 /* RoomIdentityViews.swift in Sources */,
+				AD5EA25AB0348936302D3826 /* RoomMatrixTransport.swift in Sources */,
+				15DFE8390E4EAB48F319B9AE /* RoomMatrixViews.swift in Sources */,
 				1D5D2F1A8040A6AE8E7F50C2 /* RoomModels.swift in Sources */,
 				2F186AA6701BC3400DC53048 /* RoomQRDecoder.swift in Sources */,
 				E12500637D7FC17C8791FAB4 /* RoomSharedCardView.swift in Sources */,
@@ -452,6 +477,25 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		1AF3A6C5665C927C619886E8 /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/matrix-org/matrix-rust-components-swift";
+			requirement = {
+				kind = exactVersion;
+				version = 26.11.23;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		7B30AD305FD0238399AF7497 /* MatrixRustSDK */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 1AF3A6C5665C927C619886E8 /* XCRemoteSwiftPackageReference "matrix-rust-components-swift" */;
+			productName = MatrixRustSDK;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = F1C3DE9F09C4973CFDFB6A6C /* Project object */;
 }

@@ -39,4 +39,5 @@
 
 - [x] Connect the existing public Agent Card and approved friend-call workflow. Keep private history on the source.
 - [x] Connect mobile notification permissions, opaque notification IDs and source-backed deep links. Verify current decisions after opening.
-- [ ] Complete sign-in and conversation interaction through the simulator. In the isolated iOS 27.2 XCUITest the service accepted the submitted code and created a new phone session. The test stalled before confirming the signed-in chat screen, so the rest of the native journey remains open. The expanded 63-test service regression suite passed. Confirm signing, APNs and hosted Matrix before distribution.
+- [x] Complete the isolated iOS 27.2 native journey for sign-in, QR invitation decoding, reciprocal Friends messages, group and group Agent, workspace pairing, original Agent thread continuity, sharing and approval. The signed XCUITest and the expanded 63-test service suite passed.
+- [ ] Run the production-account acceptance and confirm APNs, native Matrix and TestFlight distribution.

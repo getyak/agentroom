@@ -10,6 +10,7 @@ struct RoomRootView: View {
     @State private var approvalPath: [RoomApproval] = []
     @State private var openedChats: [String: RoomChat] = [:]
     @State private var drafts: [String: String] = [:]
+    @State private var matrix = RoomMatrixTransport()
 
     var body: some View {
         Group {
@@ -23,6 +24,9 @@ struct RoomRootView: View {
         .task(id: store.session?.code) {
             guard store.session != nil else { return }
             await store.refresh()
+        }
+        .task(id: store.matrixOwner) {
+            await matrix.restore(owner: store.matrixOwner)
         }
         .onChange(of: store.session?.code) { _, _ in
             sheet = nil
@@ -58,7 +62,7 @@ struct RoomRootView: View {
         TabView(selection: $tab) {
             Tab("Chats", systemImage: "bubble.left.and.bubble.right", value: RoomTab.chats) {
                 NavigationStack(path: $chatPath) {
-                    RoomChatList(store: store) {
+                    RoomChatList(store: store, matrix: matrix) {
                         sheet = .compose
                     }
                     .toolbar {
@@ -116,7 +120,7 @@ struct RoomRootView: View {
             case .createGroup:
                 RoomCreateGroupView(store: store, openChat: showChat)
             case .account:
-                RoomAccountView(store: store)
+                RoomAccountView(store: store, matrix: matrix)
             case .addFriend:
                 RoomAddFriendView(store: store)
             case .scan:
@@ -245,6 +249,7 @@ private enum RoomChatFilter: String, CaseIterable, Identifiable {
 
 private struct RoomChatList: View {
     let store: RoomStore
+    let matrix: RoomMatrixTransport
     let compose: () -> Void
 
     @State private var search = ""
@@ -259,6 +264,15 @@ private struct RoomChatList: View {
 
     var body: some View {
         List {
+            if let owner = store.matrixOwner, matrix.owner == owner, matrix.account != nil {
+                NavigationLink {
+                    RoomMatrixRoomList(matrix: matrix, owner: owner)
+                } label: {
+                    Label("Encrypted chats", systemImage: "lock")
+                }
+                .listRowBackground(Color.clear)
+                .accessibilityIdentifier("room-matrix-chats")
+            }
             if !store.chats.isEmpty {
                 Picker("Chat type", selection: $filter) {
                     ForEach(RoomChatFilter.allCases) { option in

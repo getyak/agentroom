@@ -23,6 +23,11 @@ final class RoomStore {
     private(set) var incomingSharedCard: RoomSharedPreview?
     private(set) var noticeFocus: RoomPushNotice?
 
+    var matrixOwner: RoomMatrixOwner? {
+        guard let account, session?.code == account.profile.code else { return nil }
+        return RoomMatrixOwner(origin: account.origin, code: account.profile.code)
+    }
+
     private struct Challenge {
         let id: String
         let proof: String
