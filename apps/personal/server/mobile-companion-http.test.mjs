@@ -9,6 +9,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
 import { createPersonalServer } from './index.mjs';
+import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
 import { digest } from './store.mjs';
 
 const token = () => randomBytes(32).toString('base64url');
@@ -158,6 +159,34 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
 
   await ok(friendsAction('auth-logout', {}, phone.sessionToken));
   assert.equal((await mobile('/state')).status, 401);
+});
+
+test('a failed relay epoch write can be retried without stopping the companion', async t => {
+  const events = new EventEmitter();
+  const sourceId = randomUUID();
+  let epochAttempts = 0;
+  let claim;
+  const worker = createOwnedWorkspaceWorker({
+    captureSession: () => ({ id: 'mac-session', current: () => true }),
+    source: () => ({ sourceId }),
+    nextEpoch() {
+      if (++epochAttempts === 1) throw new Error('Temporary epoch persistence failure');
+      return 2;
+    },
+    async send(input) {
+      if (input.action === 'owned-workspace-claim') {
+        claim = input;
+        events.emit('claim');
+      }
+      return { request: null };
+    },
+  });
+  t.after(() => worker.stop());
+  assert.doesNotThrow(() => worker.start());
+  const recovered = await until(events, 'claim', () => claim);
+  assert.equal(epochAttempts, 2);
+  assert.equal(recovered.epoch, 2);
+  assert.equal(recovered.sourceId, sourceId);
 });
 
 test('an opted-in Mac reopens its original thread through the Web relay', async t => {

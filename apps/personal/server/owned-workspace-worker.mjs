@@ -29,15 +29,15 @@ export function createOwnedWorkspaceWorker({ captureSession, send, source, nextE
   let active;
   const tick = () => {
     if (stopped || task) return;
-    const session = captureSession();
-    if (!session) return;
-    if (active?.sessionId !== session.id) {
-      active = { sessionId: session.id, scope: { sourceId: source().sourceId, epoch: nextEpoch(), claim: randomBytes(32).toString('base64url') } };
-    }
-    const { scope } = active;
-    const current = session.current;
-    const claim = () => send({ action: 'owned-workspace-claim', ...scope });
     task = (async () => {
+      const session = captureSession();
+      if (!session) return;
+      if (active?.sessionId !== session.id) {
+        active = { sessionId: session.id, scope: { sourceId: source().sourceId, epoch: nextEpoch(), claim: randomBytes(32).toString('base64url') } };
+      }
+      const { scope } = active;
+      const current = session.current;
+      const claim = () => send({ action: 'owned-workspace-claim', ...scope });
       const initial = await claim();
       if (!initial.request || stopped || !current()) return;
       await refreshAgents();
