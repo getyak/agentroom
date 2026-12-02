@@ -275,7 +275,11 @@ retry.addEventListener('click', () => {
 disconnect.addEventListener('click', () => { void controller?.disconnect(); });
 imageClose.addEventListener('click', () => controller?.closeImage());
 imageDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeImage(); });
-element('back').addEventListener('click', () => { controller?.select(undefined); list.querySelector('button')?.focus(); });
+element('back').addEventListener('click', () => {
+  const opener = activeRoom && roomItems.get(activeRoom)?.button;
+  controller?.select(undefined);
+  (opener || list.querySelector('button'))?.focus();
+});
 message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });
 composer.addEventListener('submit', async event => {
   event.preventDefault();

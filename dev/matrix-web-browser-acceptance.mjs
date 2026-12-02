@@ -140,25 +140,43 @@ try {
   const loadOlder = page.getByTestId('matrix-web-load-older');
   const historyStatus = page.getByTestId('matrix-web-history-status');
   await expect(loadOlder).toBeVisible();
-  const delayedPage = Promise.withResolvers();
-  const heldResponse = Promise.withResolvers();
+  const delayedProof = Promise.withResolvers();
+  const releaseProof = Promise.withResolvers();
   const messageEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/messages\?/;
-  const holdPage = async route => {
-    delayedPage.resolve();
-    await heldResponse.promise;
+  const stateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
+  let sentResponse = false;
+  let heldFinal = false;
+  const holdFinalProof = async route => {
+    if (sentResponse && !heldFinal) {
+      heldFinal = true;
+      delayedProof.resolve();
+      await releaseProof.promise;
+    }
     await route.continue().catch(() => {});
   };
-  await page.route(messageEndpoint, holdPage, { times: 1 });
-  await loadOlder.press('Enter');
-  await Promise.race([delayedPage.promise, new Promise((_, reject) => {
-    const timer = setTimeout(() => reject(new Error('Matrix history request was not received')), 14_000);
-    timer.unref();
-  })]);
-  await expect(historyStatus).toContainText('正在加载');
-  await page.getByTestId('matrix-web-back').press('Enter');
-  heldResponse.resolve();
-  await roomButton.press('Enter');
-  await expect(timeline).not.toContainText(historical + '00');
+  await page.route(stateEndpoint, holdFinalProof);
+  await page.route(messageEndpoint, async route => {
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    sentResponse = true;
+    await route.fulfill({ response });
+  }, { times: 1 });
+  try {
+    await loadOlder.press('Enter');
+    await Promise.race([delayedProof.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Final Matrix room proof was not received')), 14_000);
+      timer.unref();
+    })]);
+    await expect(historyStatus).toContainText('正在加载');
+    await page.getByTestId('matrix-web-back').press('Enter');
+    await expect(roomButton).toBeFocused();
+    await roomButton.press('Enter');
+    await expect(timeline).toContainText(historical + '44');
+    await expect(timeline).not.toContainText(historical + '00');
+  } finally {
+    releaseProof.resolve();
+    await page.unroute(stateEndpoint, holdFinalProof);
+  }
   const anchored = timeline.getByTestId('matrix-web-message').filter({ hasText: historical + '44' });
   const offset = (await anchored.boundingBox()).y;
   await loadOlder.press('Enter');

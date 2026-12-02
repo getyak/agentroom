@@ -76,3 +76,18 @@ test('no initial events remain concealed during the first authorized backfill', 
   assert.deepEqual(ids(window), [0, 1, 2]);
   assert.equal(window.view().state, 'start');
 });
+
+test('returning to the same SDK timeline keeps the original recent frontier', () => {
+  const live = timeline(events(100, 20), 'back');
+  const frontier = { first: live.rows[0], paged: false };
+  const original = new MatrixHistoryWindow(live, frontier);
+  const pending = original.begin();
+  live.rows.unshift(...events(80, 20));
+  original.close();
+  const returned = new MatrixHistoryWindow(live, frontier);
+  assert.equal(ids(returned)[0], 100);
+  assert.equal(original.finish(pending.request, true), false);
+  const explicit = returned.begin();
+  assert.equal(returned.finish(explicit.request, true), true);
+  assert.equal(ids(returned)[0], 80);
+});
