@@ -1377,6 +1377,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        cardShareExpiration: true,
         messageReplies: true,
         ...(matrix && { managedMatrix: true }),
         ...(accounts.required && { auth: accounts.state(currentSession) }),

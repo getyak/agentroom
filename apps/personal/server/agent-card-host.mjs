@@ -96,7 +96,7 @@ export class AgentCardHost {
     const sessionRef = this.friends.session?.credentialRef;
     if (!owner) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号。');
     const { includeModel, ...card } = input;
-    if (Object.keys(card).some(key => !['action', 'clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient'].includes(key)) ||
+    if (Object.keys(card).some(key => !['action', 'clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration'].includes(key)) ||
         includeModel !== undefined && typeof includeModel !== 'boolean') throw new APIError(400, 'invalid_input', '请检查分享信息');
     if (typeof input.clientId !== 'string' || !/^[A-Za-z0-9_-]{16,100}$/.test(input.clientId)) throw unavailable();
     let binding;

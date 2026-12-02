@@ -39,6 +39,7 @@ type CardConversation = {
   messages: CardMessage[];
   access: "unrequested" | "pending" | "allowed" | "denied";
   expiresAt: number | null;
+  shareExpired?: boolean;
   busy: boolean;
 };
 
@@ -48,6 +49,7 @@ const accessErrors = ["card_conversation_required", "card_login_required", "card
 const cardAction = <T,>(action: string, fields: Record<string, unknown>, signal?: AbortSignal) =>
   api<T>("/friends", { action, ...fields }, "POST", signal);
 const statusText = (view: CardConversation) => {
+  if (view.shareExpired) return "分享已到期。你仍可查看已有对话。";
   if (view.access === "pending") return "Agent 主人正在审批你的对话请求。通过后，Agent 会回复你刚发的消息。";
   if (view.access === "denied") return "Agent 主人未允许这次对话。";
   if (view.messages.at(-1)?.status === "running") return "Agent 正在回复…";
@@ -95,6 +97,10 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
 
   const handleFailure = useCallback((error: unknown) => {
     const code = errorCode(error);
+    if (code === "card_share_expired") {
+      setView(current => current && { ...current, access: "denied", shareExpired: true, busy: false });
+      return;
+    }
     if (code === "card_unavailable" || code === "card_conversation_changed") { setUnavailable(true); setView(null); setPreview(null); }
     if (accessErrors.includes(code)) { setView(null); setPreview(null); setProfileOpen(false); }
     setProblem(friendError(error));
@@ -106,7 +112,11 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     const { signal } = controller;
     const open = async () => {
       try {
-        const next = await cardAction<CardPreview>("card-preview", { token }, signal);
+        const next = await cardAction<CardPreview>("card-preview", { token }, signal).catch(error => {
+          // A handoff can verify the original conversation even after the link stops accepting guests.
+          if (handoff && errorCode(error) === "card_unavailable") return null;
+          throw error;
+        });
         const current = readFriendShareHash(location.hash);
         if (signal.aborted || current?.kind !== "card" || current.token !== token || current.handoff && current.handoff !== handoff) return;
         if (handoff && current.handoff === handoff) {
@@ -131,7 +141,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
             setUnavailable(true);
             setProblem("连接码已失效。请从原网页重新打开 AgentRoom 以继续原对话。");
           }
-        } else if (next.canResume) {
+        } else if (next?.canResume) {
           const conversation = await cardAction<CardConversation>("card-open", { token }, signal);
           if (!signal.aborted) { setPreview(next); setView(conversation); }
         } else setPreview(next);
@@ -341,6 +351,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
 
   return <section className="friends-panel agent-share-card" data-testid="agent-share-card">
     <SharedAgentProfile card={card} landing />
+    {card.expiresAt && <p className="friends-muted">有效至 {new Date(card.expiresAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}</p>}
     {problem && <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>}
 
     {preview.declined ? <p className="friends-muted" role="status">你已拒绝这次邀请，可以请对方重新分享。</p> :

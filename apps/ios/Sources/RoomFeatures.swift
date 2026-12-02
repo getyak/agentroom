@@ -147,7 +147,19 @@ struct RoomChatView: View {
                 }
             }
             .accessibilityIdentifier("room-chat-detail")
-            .safeAreaInset(edge: .bottom, spacing: 0) { composer(scroll: scroll) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if store.isExpiredSharedChat(chat) {
+                    Label("This share expired. You can still read the conversation.", systemImage: "clock")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                        .background(.bar)
+                        .accessibilityIdentifier("room-shared-chat-expired")
+                } else {
+                    composer(scroll: scroll)
+                }
+            }
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
             .task(id: textAttachmentSendAttempt) { await sendTextAttachments(scroll: scroll) }
         }
@@ -1327,6 +1339,7 @@ private struct RoomShareAgentView: View {
     @State private var email = ""
     @State private var name: String
     @State private var description = ""
+    @State private var shareDuration = ""
     @State private var share: RoomShare?
     @State private var generating = false
     @State private var problem: String?
@@ -1366,6 +1379,21 @@ private struct RoomShareAgentView: View {
                     audienceSection
                     recipientSection
                     detailsSection
+                    if store.supportsShareExpiration(agent) {
+                        Section {
+                            Picker("Link expires", selection: $shareDuration) {
+                                Text("No deadline").tag("")
+                                Text("1 day").tag("1d")
+                                Text("7 days").tag("7d")
+                                Text("30 days").tag("30d")
+                            }
+                            .listRowBackground(RoomTheme.surface)
+                            .accessibilityIdentifier("room-agent-share-duration")
+                        } footer: {
+                            Text("After expiration, recipients can still read existing conversations.")
+                        }
+                        .disabled(generating)
+                    }
                     if let problem {
                         Text(problem)
                             .foregroundStyle(.red)
@@ -1506,11 +1534,13 @@ private struct RoomShareAgentView: View {
             RoomShareAccessRow(share: share, friends: store.friends)
                 .accessibilityIdentifier("room-agent-share-receipt-\(share.audience ?? "")")
                 .listRowBackground(RoomTheme.surface)
-            ShareLink(item: share.url, subject: Text(trimmedName)) {
-                Label("Share link", systemImage: "square.and.arrow.up")
+            if !share.isExpired {
+                ShareLink(item: share.url, subject: Text(trimmedName)) {
+                    Label("Share link", systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("room-agent-share-link")
+                .listRowBackground(RoomTheme.surface)
             }
-            .accessibilityIdentifier("room-agent-share-link")
-            .listRowBackground(RoomTheme.surface)
         } header: {
             Text("Link created")
         } footer: {
@@ -1524,10 +1554,11 @@ private struct RoomShareAgentView: View {
         guard canCreate, let target else { return }
         let displayName = trimmedName
         let displayDescription = trimmedDescription
+        let duration = shareDuration.isEmpty ? nil : shareDuration
         generating = true
         problem = nil
         Task {
-            share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription) {
+            share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription, shareDuration: duration) {
                 problem = $0
             }
             generating = false
@@ -1618,6 +1649,13 @@ private struct RoomShareAccessRow: View {
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                if let expiresAt = share.expiresAt {
+                    let date = expiresAt.formatted(date: .abbreviated, time: .shortened)
+                    Text(share.isExpired ? String(localized: "Link expired on \(date)") : String(localized: "Link expires on \(date)"))
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("room-agent-share-expiration")
+                }
             }
         } icon: {
             Image(systemName: audience?.symbol ?? "questionmark.circle")
@@ -1660,7 +1698,7 @@ private struct RoomManageSharesView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 RoomShareAccessRow(share: share, friends: store.friends)
                                     .accessibilityIdentifier("room-agent-share-active-\(share.resolvedAudience?.rawValue ?? "unknown")-\(share.id)")
-                                if share.resolvedAudience != nil {
+                                if share.resolvedAudience != nil && !share.isExpired {
                                     ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
                                 }
                                 Button("Revoke", role: .destructive) { toRevoke = share }

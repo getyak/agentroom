@@ -9,6 +9,7 @@ export type SharedAgentCard = {
   description: string;
   ownerName: string;
   audience: "public" | "friend" | "email";
+  expiresAt?: number;
   profile?: {
     harness: "codex" | "pi";
     color: string;
