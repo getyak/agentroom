@@ -153,28 +153,33 @@ try {
   });
   const composerInput = page.getByTestId('matrix-web-message-input');
   const send = page.getByTestId('matrix-web-send');
-  const dispatchProof = Promise.withResolvers();
-  const releaseDispatch = Promise.withResolvers();
   const roomStateEndpoint = /\/_matrix\/client\/v3\/rooms\/[^/]+\/state(?:\?|$)/;
-  const holdOutboundState = async route => {
-    dispatchProof.resolve();
-    await releaseDispatch.promise;
-    await route.continue().catch(() => {});
+  const cancelBeforeDispatch = async cancel => {
+    const dispatchProof = Promise.withResolvers();
+    const releaseDispatch = Promise.withResolvers();
+    const holdOutboundState = async route => {
+      dispatchProof.resolve();
+      await releaseDispatch.promise;
+      await route.continue().catch(() => {});
+    };
+    await page.route(roomStateEndpoint, holdOutboundState, { times: 1 });
+    try {
+      await composerInput.fill('Synthetic outbound draft that must not be dispatched.');
+      await send.press('Enter');
+      await Promise.race([dispatchProof.promise, new Promise((_, reject) => {
+        const timer = setTimeout(() => reject(new Error('Final outbound Matrix proof was not received')), 14_000);
+        timer.unref();
+      })]);
+      assert.equal(wireWrites.length, 0);
+      await cancel();
+    } finally {
+      releaseDispatch.resolve();
+      await page.unroute(roomStateEndpoint, holdOutboundState);
+    }
   };
-  await page.route(roomStateEndpoint, holdOutboundState, { times: 1 });
-  try {
-    await composerInput.fill('Synthetic outbound draft that must not be dispatched.');
-    await send.press('Enter');
-    await Promise.race([dispatchProof.promise, new Promise((_, reject) => {
-      const timer = setTimeout(() => reject(new Error('Final outbound Matrix proof was not received')), 14_000);
-      timer.unref();
-    })]);
-    assert.equal(wireWrites.length, 0);
-    await page.getByTestId('matrix-web-back').press('Enter');
-  } finally {
-    releaseDispatch.resolve();
-    await page.unroute(roomStateEndpoint, holdOutboundState);
-  }
+  await cancelBeforeDispatch(() => composerInput.fill(''));
+  await expect(send).toBeDisabled();
+  await cancelBeforeDispatch(() => page.getByTestId('matrix-web-back').press('Enter'));
   await page.getByTestId('matrix-web-room').press('Enter');
   await expect(timeline).not.toContainText('Synthetic outbound draft that must not be dispatched.');
   assert.equal(wireWrites.length, 0);
@@ -267,42 +272,55 @@ try {
   console.log('PASS a lost encrypted send receipt keeps one Matrix transaction and the peer receives one message');
 
   const freshText = 'Synthetic Matrix text deliberately composed twice.';
-  const loseAfterCommit = async route => {
+  const firstAccepted = Promise.withResolvers();
+  const releaseAfterMembership = Promise.withResolvers();
+  const holdAfterCommit = async route => {
     if (route.request().method() !== 'PUT') return route.continue();
     const response = await route.fetch();
     assert.ok(response.ok());
-    return route.fulfill({ status: 502, headers: { 'Access-Control-Allow-Origin': '*' },
-      json: { errcode: 'M_UNKNOWN', error: 'Synthetic lost upstream receipt' } });
+    firstAccepted.resolve();
+    await releaseAfterMembership.promise;
+    await route.fulfill({ response }).catch(() => {});
   };
-  await page.route(sendsToRoom, loseAfterCommit);
+  await page.route(sendsToRoom, holdAfterCommit);
   const firstFresh = wireWrites.length;
-  await composerInput.fill(freshText);
-  await send.press('Enter');
-  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('发送结果尚未确认');
-  await page.unroute(sendsToRoom, loseAfterCommit);
-  assert.equal(await fixture.verify(freshText), true);
-  const profileName = 'Synthetic changed Matrix profile';
-  const sawCurrentMember = page.waitForResponse(async response => {
-    if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
-    try {
-      const { rooms } = await response.json();
-      return Object.values(rooms?.join ?? {}).some(room =>
-        [...(room.timeline?.events ?? []), ...(room.state?.events ?? []), ...(room['org.matrix.msc4222.state_after']?.events ?? [])]
-          .some(event => event.type === 'm.room.member' && event.state_key === userId && event.content?.displayname === profileName));
-    } catch { return false; }
-  });
-  await fixture.changePhoneDisplayName(profileName);
-  await sawCurrentMember;
-  await send.press('Enter');
-  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
-  assert.equal(wireWrites.length, firstFresh + 1);
+  try {
+    await composerInput.fill(freshText);
+    await send.press('Enter');
+    await Promise.race([firstAccepted.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Synthetic Matrix event was not accepted')), 14_000);
+      timer.unref();
+    })]);
+    assert.equal(await fixture.verify(freshText), true);
+    const profileName = 'Synthetic changed Matrix profile';
+    const sawCurrentMember = page.waitForResponse(async response => {
+      if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
+      try {
+        const { rooms } = await response.json();
+        return Object.values(rooms?.join ?? {}).some(room =>
+          [...(room.timeline?.events ?? []), ...(room.state?.events ?? []), ...(room['org.matrix.msc4222.state_after']?.events ?? [])]
+            .some(event => event.type === 'm.room.member' && event.state_key === userId && event.content?.displayname === profileName));
+      } catch { return false; }
+    });
+    await fixture.changePhoneDisplayName(profileName);
+    await sawCurrentMember;
+    releaseAfterMembership.resolve();
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+    await expect(composerInput).toHaveValue(freshText);
+    await send.press('Enter');
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+    assert.equal(wireWrites.length, firstFresh + 1);
+  } finally {
+    releaseAfterMembership.resolve();
+    await page.unroute(sendsToRoom, holdAfterCommit);
+  }
   await composerInput.fill('');
   await composerInput.fill(freshText);
   await send.press('Enter');
   await expect(composerInput).toHaveValue('');
   assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
   await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(2);
-  console.log('PASS an unconfirmed draft stays in its original membership while an explicitly new identical draft sends separately');
+  console.log('PASS a successful receipt held across membership change cannot duplicate the retained draft and a separately composed draft can send');
 
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);

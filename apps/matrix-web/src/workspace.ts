@@ -61,7 +61,7 @@ export class MatrixWorkspace {
   private roomId?: string;
   private history?: RoomHistory;
   private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
-  private outbound?: OutboundPermit & { controller: AbortController };
+  private outbound?: OutboundPermit & { controller: AbortController; draftId: string };
   private readonly unconfirmedSends = new Map<string, UnconfirmedRoomSend>();
   private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
@@ -382,7 +382,7 @@ export class MatrixWorkspace {
       roomId, generation.creation, generation.encryption, generation.membership,
     ]);
     const fingerprint = await scopedRoomSendKey([draftId], text);
-    if (!current() || this.outbound) return false;
+    if (!current() || !draftStillActive() || this.outbound) return false;
     const previous = this.unconfirmedSends.get(draftId);
     if (previous && !matchesSendDraft(previous, scope, fingerprint)) throw new RoomSendUnconfirmed(false);
     const transaction = previous?.transaction ?? 'agentroom-web-' + crypto.randomUUID();
@@ -391,10 +391,10 @@ export class MatrixWorkspace {
     const signal = AbortSignal.any([controller.signal, wave, AbortSignal.timeout(25_000)]);
     const guard = () => {
       signal.throwIfAborted();
-      if (!current() || this.outbound !== attempt) throw expiredPermit();
+      if (!current() || !draftStillActive() || this.outbound !== attempt) throw expiredPermit();
     };
     const attempt = {
-      path: matrixEncryptedSendPath(roomId, transaction), device: session.device, controller, signal,
+      path: matrixEncryptedSendPath(roomId, transaction), device: session.device, controller, draftId, signal,
       startDispatch: () => {
         if (draftStillActive()) this.unconfirmedSends.set(draftId, expectedReceipt);
       },
@@ -424,6 +424,14 @@ export class MatrixWorkspace {
         }
       },
     };
+    const confirm = () => {
+      if (!current() || !draftStillActive()) {
+        if (draftStillActive() && this.unconfirmedSends.get(draftId) === expectedReceipt) throw new RoomSendUnconfirmed(false);
+        return false;
+      }
+      this.unconfirmedSends.delete(draftId);
+      return true;
+    };
     this.outbound = attempt;
     try {
       await this.checkSession(session, wave, signal);
@@ -437,18 +445,17 @@ export class MatrixWorkspace {
       if (cached) {
         if ((cached.status === null || cached.status === EventStatus.SENT) && cached.getWireType() === 'm.room.encrypted' &&
             confirmedRoomSend({ event_id: cached.getId() })) {
-          this.unconfirmedSends.delete(draftId);
-          return current();
+          return confirm();
         }
         if (cached.status !== EventStatus.NOT_SENT) throw new RoomSendUnconfirmed();
       }
       const work = cached ? client.resendEvent(cached, room) : client.sendTextMessage(roomId, text, transaction);
       const receipt = await withinSendScope(work, signal);
       if (!confirmedRoomSend(receipt)) throw new RoomSendUnconfirmed();
-      this.unconfirmedSends.delete(draftId);
-      return current();
+      return confirm();
     } catch (error) {
       if (!signal.aborted && current() && error instanceof AuthorityFailure) this.authorizationError(error);
+      if (error instanceof RoomSendUnconfirmed) throw error;
       if (this.unconfirmedSends.get(draftId) === expectedReceipt) throw new RoomSendUnconfirmed();
       throw error;
     } finally {
@@ -457,6 +464,7 @@ export class MatrixWorkspace {
   }
 
   discardSendDraft(draftId: string) {
+    if (this.outbound?.draftId === draftId) this.clearOutbound();
     this.unconfirmedSends.delete(draftId);
   }
 
