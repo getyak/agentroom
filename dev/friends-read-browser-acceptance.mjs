@@ -353,7 +353,11 @@ try {
   const currentWindow = [];
   for (let index = 0; index < 105; index++) {
     const text = `Durable history ${index + 1}\nA second line for viewport anchoring`;
-    currentWindow.push(index % 2 ? (await act(owner.context, 'send', { code: peer.code, clientId: randomUUID(), text })).message : await sendDM(text));
+    const input = { clientId: randomUUID(), text };
+    // Use the verified native peer's request quota for its side of the history seed.
+    const sent = index % 2 ? await act(owner.context, 'send', { ...input, code: peer.code })
+      : await nativePeer('send', { ...input, code: owner.code });
+    currentWindow.push(sent.message);
   }
   await page.goto(service.origin + '/app');
   await focus(page);
