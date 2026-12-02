@@ -717,6 +717,7 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 启用独立 Matrix Web 源站后，已验证的浏览器用户在「设置」使用 `web-matrix-open` 打开独立加密会话入口。
 
 独立入口的 `matrix-web-message` 仅在原始加密 JPEG 或 PNG 可查看时显示 `matrix-web-image-open`。用户点击后打开 `matrix-web-image-preview`，通过 `matrix-web-image-status` 查看核验进度，`matrix-web-image-content` 显示临时预览，`matrix-web-image-close` 关闭。切换会话、撤回消息或授权失效时预览自动关闭。
+- **Web Matrix device verification** · `matrix-web-device-details` opens Devices and Security and `matrix-web-device-trust` reports the browser device’s trust. `matrix-web-verification-status` identifies the other device when known. Verification actions use `matrix-web-verification-request`, `matrix-web-verification-accept`, `matrix-web-verification-start`, `matrix-web-verification-match`, `matrix-web-verification-mismatch` and `matrix-web-verification-cancel`. Each ephemeral comparison value has `matrix-web-verification-sas-code`.
 - **Web Matrix history** · `matrix-web-load-older` explicitly reveals an earlier encrypted page for the exact selected and still authorized membership. `matrix-web-history-status` announces load, retry or the visible limit. `matrix-web-back` leaves the active room on narrow screens and cancels pending history.
 - **Web Matrix replies** · `matrix-web-message-body` identifies the visible message text. `matrix-web-reply-jump` focuses the exact loaded original in the same room, and `matrix-web-reply-missing` labels an unavailable original without repeating fallback text.
 
