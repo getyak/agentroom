@@ -10,22 +10,36 @@
 		15DFE8390E4EAB48F319B9AE /* RoomMatrixViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */; };
 		1D5D2F1A8040A6AE8E7F50C2 /* RoomModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56FEB0324E9CE84EB3338638 /* RoomModels.swift */; };
 		2F186AA6701BC3400DC53048 /* RoomQRDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */; };
+		3208D70CFEA3933439E1E8DA /* AgentRoomLiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 5F5D11984282816E66839397 /* AgentRoomLiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		3B033E60BA9B92F6F23D07CD /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 9BD3B69E79E23BBA51350FC1 /* Assets.xcassets */; };
 		3F551012E3B8CBA06A4B24D9 /* AgentRoomAcceptanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E73A098BCF1550CBDE672523 /* AgentRoomAcceptanceTests.swift */; };
 		3FBD16325B24F13B7B540460 /* RoomViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68789BC77D37C28367E913E9 /* RoomViews.swift */; };
+		417AC83BBF57B5547C529934 /* AgentRunLiveActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA32E97B8FA8F2D745906684 /* AgentRunLiveActivity.swift */; };
 		53E2C324D663BF80DC308EE8 /* RoomTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A5A5F2A27D5D02C606B6975 /* RoomTransport.swift */; };
 		7612BCE5437D5EB312630AD2 /* RoomIdentityViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */; };
 		A00BCA3CFAEEF8B63B0F2F5C /* RoomQRDecoder.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */; };
 		A0D17D81D901C6B2614D1E4D /* AgentRoomApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 789E068996A5D0E4DA79DAD9 /* AgentRoomApp.swift */; };
 		A4DC5E37075B798DEA46A356 /* RoomFeatures.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */; };
 		AD5EA25AB0348936302D3826 /* RoomMatrixTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */; };
+		BA1AD87333FE4BFB22454AB9 /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = 11B48F651BC32CE39F3E1351 /* zh-Hans.lproj */; };
 		C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 498D886FC38935F3128AE375 /* RoomGroupViews.swift */; };
+		C20DF86CB85E77BE608BE9B9 /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = 11B48F651BC32CE39F3E1351 /* zh-Hans.lproj */; };
+		D1306FD7A132703AB0630F5C /* RoomAgentRunActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EEA8BA745F55A5DD115DE2D /* RoomAgentRunActivities.swift */; };
+		D232D3704B8D137ACFF77C99 /* AgentRunActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */; };
 		E12500637D7FC17C8791FAB4 /* RoomSharedCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A9AD9210DA0E1024296D4E /* RoomSharedCardView.swift */; };
 		E5F164BD14EADE591447AD93 /* RoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F3B5D9A1918CA072906CC5 /* RoomStore.swift */; };
+		E9628BA2BEEC8CD15ABCD792 /* AgentRunActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */; };
 		F32CFAB8E8123C31B15CFF6E /* MatrixRustSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 7B30AD305FD0238399AF7497 /* MatrixRustSDK */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		065F36A61BB13D99AB0452C2 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = F1C3DE9F09C4973CFDFB6A6C /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4090539BF3F42351C51306FF;
+			remoteInfo = AgentRoomLiveActivity;
+		};
 		1BDF83DDF84D4B5F46E3037F /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = F1C3DE9F09C4973CFDFB6A6C /* Project object */;
@@ -35,9 +49,23 @@
 		};
 /* End PBXContainerItemProxy section */
 
+/* Begin PBXCopyFilesBuildPhase section */
+		BD4C47C6818D78DB4D2E8163 /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				3208D70CFEA3933439E1E8DA /* AgentRoomLiveActivity.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXCopyFilesBuildPhase section */
+
 /* Begin PBXFileReference section */
 		04F3B5D9A1918CA072906CC5 /* RoomStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomStore.swift; sourceTree = "<group>"; };
-		11B48F651BC32CE39F3E1351 /* zh-Hans.lproj */ = {isa = PBXFileReference; path = "zh-Hans.lproj"; sourceTree = "<group>"; };
+		11B48F651BC32CE39F3E1351 /* zh-Hans.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zh-Hans.lproj"; path = "Support/zh-Hans.lproj"; sourceTree = SOURCE_ROOT; };
 		15A9AD9210DA0E1024296D4E /* RoomSharedCardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomSharedCardView.swift; sourceTree = "<group>"; };
 		1A5A5F2A27D5D02C606B6975 /* RoomTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomTransport.swift; sourceTree = "<group>"; };
 		2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFeatures.swift; sourceTree = "<group>"; };
@@ -45,13 +73,17 @@
 		56FEB0324E9CE84EB3338638 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
 		5BCB26F48885C412126B11F9 /* AgentRoom.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixViews.swift; sourceTree = "<group>"; };
+		5F5D11984282816E66839397 /* AgentRoomLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AgentRoomLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		68789BC77D37C28367E913E9 /* RoomViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomViews.swift; sourceTree = "<group>"; };
 		789E068996A5D0E4DA79DAD9 /* AgentRoomApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoomApp.swift; sourceTree = "<group>"; };
+		8EEA8BA745F55A5DD115DE2D /* RoomAgentRunActivities.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomAgentRunActivities.swift; sourceTree = "<group>"; };
 		96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixTransport.swift; sourceTree = "<group>"; };
 		9BD3B69E79E23BBA51350FC1 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		A61832B71505EABA7BC5E32D /* AgentRoomUITests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = AgentRoomUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRunActivityAttributes.swift; sourceTree = "<group>"; };
 		C4CEBAED6D1514599B289256 /* RoomQRDecoder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomQRDecoder.swift; sourceTree = "<group>"; };
 		D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomIdentityViews.swift; sourceTree = "<group>"; };
+		DA32E97B8FA8F2D745906684 /* AgentRunLiveActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRunLiveActivity.swift; sourceTree = "<group>"; };
 		E73A098BCF1550CBDE672523 /* AgentRoomAcceptanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AgentRoomAcceptanceTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -67,6 +99,14 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		13A42BF02D1FBDD1BB9A96CC /* LiveActivityShared */ = {
+			isa = PBXGroup;
+			children = (
+				B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */,
+			);
+			path = LiveActivityShared;
+			sourceTree = "<group>";
+		};
 		1EFAA93A41A50F8B63AC3672 /* UITests */ = {
 			isa = PBXGroup;
 			children = (
@@ -79,6 +119,8 @@
 			isa = PBXGroup;
 			children = (
 				9BD3B69E79E23BBA51350FC1 /* Assets.xcassets */,
+				3FF8829C81930E22FE1D47CE /* LiveActivity */,
+				13A42BF02D1FBDD1BB9A96CC /* LiveActivityShared */,
 				B79C3A255DEDBF9CEF3D18BE /* Sources */,
 				EC99C0B25F0ACD777B7FFBA5 /* Support */,
 				1EFAA93A41A50F8B63AC3672 /* UITests */,
@@ -86,10 +128,19 @@
 			);
 			sourceTree = "<group>";
 		};
+		3FF8829C81930E22FE1D47CE /* LiveActivity */ = {
+			isa = PBXGroup;
+			children = (
+				DA32E97B8FA8F2D745906684 /* AgentRunLiveActivity.swift */,
+			);
+			path = LiveActivity;
+			sourceTree = "<group>";
+		};
 		B79C3A255DEDBF9CEF3D18BE /* Sources */ = {
 			isa = PBXGroup;
 			children = (
 				789E068996A5D0E4DA79DAD9 /* AgentRoomApp.swift */,
+				8EEA8BA745F55A5DD115DE2D /* RoomAgentRunActivities.swift */,
 				2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */,
 				498D886FC38935F3128AE375 /* RoomGroupViews.swift */,
 				D9796B450085E04BC38CE22E /* RoomIdentityViews.swift */,
@@ -109,6 +160,7 @@
 			isa = PBXGroup;
 			children = (
 				5BCB26F48885C412126B11F9 /* AgentRoom.app */,
+				5F5D11984282816E66839397 /* AgentRoomLiveActivity.appex */,
 				A61832B71505EABA7BC5E32D /* AgentRoomUITests.xctest */,
 			);
 			name = Products;
@@ -150,10 +202,12 @@
 				A64EB069D304305CE3330341 /* Sources */,
 				7DD67C91ED4ECA1F16C2FE4D /* Resources */,
 				F8D3C2FC1D69A01B6606D371 /* Frameworks */,
+				BD4C47C6818D78DB4D2E8163 /* Embed Foundation Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				D9239FB918ABAB6FB4A9ED47 /* PBXTargetDependency */,
 			);
 			name = AgentRoom;
 			packageProductDependencies = (
@@ -162,6 +216,24 @@
 			productName = AgentRoom;
 			productReference = 5BCB26F48885C412126B11F9 /* AgentRoom.app */;
 			productType = "com.apple.product-type.application";
+		};
+		4090539BF3F42351C51306FF /* AgentRoomLiveActivity */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = B84A42DB09BEA4736D4D49FB /* Build configuration list for PBXNativeTarget "AgentRoomLiveActivity" */;
+			buildPhases = (
+				5E540BB05EC09D4854C9700A /* Sources */,
+				9FE7899BBF8329B4BF5CDC50 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = AgentRoomLiveActivity;
+			packageProductDependencies = (
+			);
+			productName = AgentRoomLiveActivity;
+			productReference = 5F5D11984282816E66839397 /* AgentRoomLiveActivity.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -195,6 +267,7 @@
 			projectRoot = "";
 			targets = (
 				33700DBF5B899137C7C089A8 /* AgentRoom */,
+				4090539BF3F42351C51306FF /* AgentRoomLiveActivity */,
 				1288D688CFA92ED69A3618B3 /* AgentRoomUITests */,
 			);
 		};
@@ -206,6 +279,15 @@
 			buildActionMask = 2147483647;
 			files = (
 				3B033E60BA9B92F6F23D07CD /* Assets.xcassets in Resources */,
+				C20DF86CB85E77BE608BE9B9 /* zh-Hans.lproj in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9FE7899BBF8329B4BF5CDC50 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				BA1AD87333FE4BFB22454AB9 /* zh-Hans.lproj in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -221,11 +303,22 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		5E540BB05EC09D4854C9700A /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				D232D3704B8D137ACFF77C99 /* AgentRunActivityAttributes.swift in Sources */,
+				417AC83BBF57B5547C529934 /* AgentRunLiveActivity.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		A64EB069D304305CE3330341 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				A0D17D81D901C6B2614D1E4D /* AgentRoomApp.swift in Sources */,
+				E9628BA2BEEC8CD15ABCD792 /* AgentRunActivityAttributes.swift in Sources */,
+				D1306FD7A132703AB0630F5C /* RoomAgentRunActivities.swift in Sources */,
 				A4DC5E37075B798DEA46A356 /* RoomFeatures.swift in Sources */,
 				C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */,
 				7612BCE5437D5EB312630AD2 /* RoomIdentityViews.swift in Sources */,
@@ -247,6 +340,11 @@
 			isa = PBXTargetDependency;
 			target = 33700DBF5B899137C7C089A8 /* AgentRoom */;
 			targetProxy = 1BDF83DDF84D4B5F46E3037F /* PBXContainerItemProxy */;
+		};
+		D9239FB918ABAB6FB4A9ED47 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4090539BF3F42351C51306FF /* AgentRoomLiveActivity */;
+			targetProxy = 065F36A61BB13D99AB0452C2 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -330,6 +428,23 @@
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = com.getyak.agentroom.ios;
 				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		876BA99D6E147F7FF61AD586 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.getyak.agentroom.ios.liveactivity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
@@ -446,6 +561,23 @@
 			};
 			name = Debug;
 		};
+		E95750C9F62979B01538468A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				INFOPLIST_FILE = LiveActivity/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.getyak.agentroom.ios.liveactivity;
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -472,6 +604,15 @@
 			buildConfigurations = (
 				6B492CB0CD9584EA5A7708A2 /* Debug */,
 				BB7D97C47DBEEE8D30787DDD /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		B84A42DB09BEA4736D4D49FB /* Build configuration list for PBXNativeTarget "AgentRoomLiveActivity" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				876BA99D6E147F7FF61AD586 /* Debug */,
+				E95750C9F62979B01538468A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Debug;

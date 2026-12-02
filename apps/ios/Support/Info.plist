@@ -21,6 +21,7 @@
     <key>AgentRoomPushEnvironment</key><string>$(AGENTROOM_PUSH_ENV)</string>
     <key>NSCameraUsageDescription</key><string>Scan an AgentRoom friend invitation.</string>
     <key>NSLocalNetworkUsageDescription</key><string>Connect to the AgentRoom workspace you paired.</string>
+    <key>NSSupportsLiveActivities</key><true/>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
     <key>UILaunchScreen</key><dict/>

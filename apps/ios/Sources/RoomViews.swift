@@ -45,7 +45,13 @@ struct RoomRootView: View {
             if let preview { sheet = .sharedCard(preview) }
         }
         .onOpenURL { url in
-            Task { await store.handleIncomingURL(url) }
+            Task {
+                if let routeID = AgentRunActivityAttributes.routeID(for: url) {
+                    if let chat = await store.openAgentRunActivity(routeID) { showChat(chat) }
+                } else {
+                    await store.handleIncomingURL(url)
+                }
+            }
         }
         .onChange(of: store.noticeFocus, initial: true) { _, notice in
             if let notice { showNotice(notice) }

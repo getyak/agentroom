@@ -18,10 +18,15 @@ targets:
     platform: iOS
     dependencies:
       - package: MatrixRustSDK
+      - target: AgentRoomLiveActivity
+        embed: true
     sources:
       - path: Sources
+      - path: LiveActivityShared
       - path: Assets.xcassets
       - path: Support/zh-Hans.lproj
+        type: folder
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.getyak.agentroom.ios
@@ -34,6 +39,23 @@ targets:
       gatherCoverageData: false
       testTargets:
         - AgentRoomUITests
+  AgentRoomLiveActivity:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: LiveActivity
+        excludes: [Info.plist]
+      - path: LiveActivityShared
+      - path: Support/zh-Hans.lproj
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        APPLICATION_EXTENSION_API_ONLY: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.getyak.agentroom.ios.liveactivity
+        TARGETED_DEVICE_FAMILY: "1,2"
+        INFOPLIST_FILE: LiveActivity/Info.plist
+        SKIP_INSTALL: YES
   AgentRoomUITests:
     type: bundle.ui-testing
     platform: iOS
