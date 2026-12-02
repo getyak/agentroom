@@ -1,0 +1,230 @@
+import CommonCrypto
+import CryptoKit
+import Foundation
+import ImageIO
+import UniformTypeIdentifiers
+
+enum RoomMatrixPreviewError: Error { case unavailable }
+
+struct RoomMatrixEncryptedImage: Equatable, Sendable {
+    static let byteLimit = 8 * 1024 * 1024
+    private static let pixelLimit = 16_000_000
+    private static let dimensionLimit = 8_192
+    private static let supportedTypes = ["image/jpeg": UTType.jpeg.identifier, "image/png": UTType.png.identifier]
+
+    private struct Source: Decodable {
+        struct File: Decodable {
+            struct Key: Decodable {
+                let kty: String
+                let alg: String
+                let k: String
+                let keyOps: [String]
+                enum CodingKeys: String, CodingKey {
+                    case kty, alg, k
+                    case keyOps = "key_ops"
+                }
+            }
+            let url: String
+            let v: String
+            let key: Key
+            let iv: String
+            let hashes: [String: String]
+        }
+        let file: File
+    }
+
+    let path: [String]
+    private let key: Data
+    private let iv: Data
+    private let digest: Data
+    private let size: UInt64?
+    private let width: UInt64?
+    private let height: UInt64?
+    private let type: String?
+
+    var maximumBytes: Int { size.map(Int.init) ?? Self.byteLimit }
+
+    init?(sourceJSON: String, size: UInt64?, width: UInt64?, height: UInt64?, mimeType: String?) {
+        let mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/
+        guard sourceJSON.utf8.count <= 4096,
+              let file = try? JSONDecoder().decode(Source.self, from: Data(sourceJSON.utf8)).file,
+              file.v == "v2", file.key.kty == "oct", file.key.alg == "A256CTR", file.key.keyOps.contains("decrypt"),
+              let match = file.url.wholeMatch(of: mxc), match.1.utf8.count <= 255,
+              let mxcURL = URLComponents(string: file.url), mxcURL.url != nil,
+              let host = mxcURL.host, Self.validHost(host),
+              mxcURL.port.map({ (1...65535).contains($0) }) != false,
+              let key = Self.base64(file.key.k, count: 32, urlSafe: true),
+              let iv = Self.base64(file.iv, count: 16), iv.suffix(8).allSatisfy({ $0 == 0 }),
+              let sha256 = file.hashes["sha256"], let digest = Self.base64(sha256, count: 32),
+              size.map({ (1...UInt64(Self.byteLimit)).contains($0) }) != false,
+              width.map({ (1...UInt64(Self.dimensionLimit)).contains($0) }) != false,
+              height.map({ (1...UInt64(Self.dimensionLimit)).contains($0) }) != false else { return nil }
+        let type = mimeType.flatMap { Self.supportedTypes[$0.lowercased()] }
+        if mimeType != nil, type == nil { return nil }
+        if let width, let height, width * height > UInt64(Self.pixelLimit) { return nil }
+        path = ["_matrix", "client", "v1", "media", "download", String(match.1), String(match.2)]
+        self.key = key
+        self.iv = iv
+        self.digest = digest
+        self.size = size
+        self.width = width
+        self.height = height
+        self.type = type
+    }
+
+    @concurrent func preview(_ ciphertext: Data) async throws -> CGImage {
+        guard !ciphertext.isEmpty, ciphertext.count <= maximumBytes,
+              size.map({ $0 == UInt64(ciphertext.count) }) != false,
+              Data(SHA256.hash(data: ciphertext)) == digest else { throw RoomMatrixPreviewError.unavailable }
+        try Task.checkCancellation()
+        let clear = try decrypt(ciphertext)
+        let noCache = [kCGImageSourceShouldCache: false] as CFDictionary
+        guard let image = CGImageSourceCreateWithData(clear as CFData, noCache),
+              CGImageSourceGetStatus(image) == .statusComplete,
+              CGImageSourceGetCount(image) == 1,
+              let actualType = CGImageSourceGetType(image) as String?,
+              Self.supportedTypes.values.contains(actualType), type.map({ $0 == actualType }) != false,
+              let metadata = CGImageSourceCopyPropertiesAtIndex(image, 0, nil) as? [CFString: Any],
+              let actualWidth = metadata[kCGImagePropertyPixelWidth] as? Int,
+              let actualHeight = metadata[kCGImagePropertyPixelHeight] as? Int,
+              (1...Self.dimensionLimit).contains(actualWidth), (1...Self.dimensionLimit).contains(actualHeight),
+              actualWidth <= Self.pixelLimit / actualHeight,
+              width.map({ $0 == UInt64(actualWidth) }) != false,
+              height.map({ $0 == UInt64(actualHeight) }) != false else { throw RoomMatrixPreviewError.unavailable }
+        try Task.checkCancellation()
+        let options = [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                       kCGImageSourceCreateThumbnailWithTransform: true,
+                       kCGImageSourceThumbnailMaxPixelSize: 2048,
+                       kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let preview = CGImageSourceCreateThumbnailAtIndex(image, 0, options),
+              CGImageSourceGetStatusAtIndex(image, 0) == .statusComplete else { throw RoomMatrixPreviewError.unavailable }
+        return preview
+    }
+
+    private func decrypt(_ ciphertext: Data) throws -> Data {
+        var handle: CCCryptorRef?
+        let created = key.withUnsafeBytes { keyBytes in
+            iv.withUnsafeBytes { ivBytes in
+                CCCryptorCreateWithMode(CCOperation(kCCDecrypt), CCMode(kCCModeCTR), CCAlgorithm(kCCAlgorithmAES),
+                    CCPadding(ccNoPadding), ivBytes.baseAddress, keyBytes.baseAddress, keyBytes.count, nil, 0, 0,
+                    CCModeOptions(kCCModeOptionCTR_BE), &handle)
+            }
+        }
+        guard created == kCCSuccess, let handle else { throw RoomMatrixPreviewError.unavailable }
+        defer { CCCryptorRelease(handle) }
+
+        // Matrix v2 starts the low 64-bit counter at zero. The transfer limit cannot wrap it.
+        var output = Data(count: ciphertext.count)
+        var written = 0
+        let status = output.withUnsafeMutableBytes { outputBytes in
+            ciphertext.withUnsafeBytes { inputBytes in
+                CCCryptorUpdate(handle, inputBytes.baseAddress, inputBytes.count,
+                               outputBytes.baseAddress, outputBytes.count, &written)
+            }
+        }
+        guard status == kCCSuccess, written == ciphertext.count else { throw RoomMatrixPreviewError.unavailable }
+        return output
+    }
+
+    private static func validHost(_ host: String) -> Bool {
+        if host.hasPrefix("[") { return host.hasSuffix("]") }
+        return host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+            $0.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?/) != nil
+        }
+    }
+
+    private static func base64(_ value: String, count: Int, urlSafe: Bool = false) -> Data? {
+        guard value.utf8.count == (count * 8 + 5) / 6, !(urlSafe && (value.contains("+") || value.contains("/"))) else { return nil }
+        let normalized = urlSafe ? value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") : value
+        let padded = normalized + String(repeating: "=", count: (4 - normalized.utf8.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded), data.count == count, data.base64EncodedString() == padded else { return nil }
+        return data
+    }
+}
+
+struct RoomMatrixPreviewStateEvent: Decodable, Sendable {
+    struct Generation: Equatable, Sendable {
+        let creationID: String
+        let encryptionID: String
+        let membershipID: String
+    }
+    let id: String?
+    let type: String
+    let key: String
+    let sender: String
+    let content: Content
+
+    struct Content: Decodable, Sendable {
+        let hasRoomType: Bool
+        let version: String?
+        let algorithm: String?
+        let membership: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case type, algorithm, membership
+            case version = "room_version"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let value = try decoder.container(keyedBy: CodingKeys.self)
+            hasRoomType = value.contains(.type)
+            version = try? value.decode(String.self, forKey: .version)
+            algorithm = try? value.decode(String.self, forKey: .algorithm)
+            membership = try? value.decode(String.self, forKey: .membership)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, sender, content
+        case id = "event_id", key = "state_key"
+    }
+
+    static func generation(in events: [Self], userID: String) -> Generation? {
+        func unique(_ type: String, key: String = "") -> Self? {
+            let matches = events.filter { $0.type == type && $0.key == key }
+            return matches.count == 1 ? matches[0] : nil
+        }
+        guard let create = unique("m.room.create"), !create.content.hasRoomType,
+              let version = create.content.version, !version.isEmpty,
+              let encryption = unique("m.room.encryption"), encryption.content.algorithm == "m.megolm.v1.aes-sha2",
+              let member = unique("m.room.member", key: userID), member.sender == userID, member.content.membership == "join",
+              let createID = create.id, let encryptionID = encryption.id, let memberID = member.id,
+              [createID, encryptionID, memberID].allSatisfy({ $0.hasPrefix("$") }) else { return nil }
+        return Generation(creationID: createID, encryptionID: encryptionID, membershipID: memberID)
+    }
+}
+
+struct RoomMatrixPreviewWireEvent: Decodable, Equatable, Sendable {
+    let id: String
+    let type: String
+    let sender: String
+    let roomID: String?
+    let stateKey: String?
+    let unsigned: Unsigned?
+    let content: Content
+
+    struct Content: Decodable, Equatable, Sendable {
+        let algorithm: String?
+        let ciphertext: String?
+    }
+
+    struct Unsigned: Decodable, Equatable, Sendable {
+        let redacted: Bool
+        private enum CodingKeys: String, CodingKey { case redacted = "redacted_because" }
+
+        init(from decoder: any Decoder) throws {
+            redacted = try decoder.container(keyedBy: CodingKeys.self).contains(.redacted)
+        }
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case type, sender, unsigned, content
+        case id = "event_id", roomID = "room_id", stateKey = "state_key"
+    }
+
+    func matches(room: String, event: String, sender expectedSender: String) -> Bool {
+        id == event && (roomID == nil || roomID == room) && sender == expectedSender && stateKey == nil
+            && type == "m.room.encrypted" && content.algorithm == "m.megolm.v1.aes-sha2"
+            && unsigned?.redacted != true && content.ciphertext?.isEmpty == false
+    }
+}

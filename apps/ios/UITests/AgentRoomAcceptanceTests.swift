@@ -583,8 +583,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertFalse(identified("room-matrix-message-" + images.clearAttachmentId, in: app).exists)
         XCTAssertFalse(identified("room-matrix-message-" + images.plaintextImageId, in: app).exists)
         XCTAssertFalse(app.staticTexts["plaintext-outer.png"].exists)
+        let preview = identified("room-matrix-preview-image", in: app)
+        XCTAssertFalse(preview.exists)
+        tap(app.buttons["room-matrix-preview-" + images.encryptedImageId])
+        wait(preview)
         let redaction: Status = try await read("matrix-peer-redact-image", at: endpoint)
         XCTAssertTrue(redaction.ok)
+        XCTAssertTrue(preview.waitForNonExistence(timeout: 25))
         XCTAssertTrue(receivedImage.waitForNonExistence(timeout: 25))
 
         let composer = app.textFields["room-matrix-message-composer"]

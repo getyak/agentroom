@@ -257,7 +257,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         return true;
       },
       async sendImages() {
-        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRuoAAAAASUVORK5CYII=', 'base64');
+        const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMQmLABiBhQKABPBQfhkHwF3wAAAABJRU5ErkJggg==', 'base64');
         const key = randomBytes(32);
         const iv = Buffer.concat([randomBytes(8), Buffer.alloc(8)]);
         const cipher = createCipheriv('aes-256-ctr', key, iv);
@@ -268,7 +268,7 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         });
         const image = {
           msgtype: MsgType.Image, body: 'A caption from the Matrix peer.', filename: 'federated-image.png',
-          info: { mimetype: 'image/png', size: png.length, w: 1, h: 1 },
+          info: { mimetype: 'image/png', size: png.length, w: 2, h: 3 },
           file: { url, v: 'v2', iv: iv.toString('base64').replace(/=+$/, ''),
             key: { kty: 'oct', alg: 'A256CTR', ext: true, key_ops: ['encrypt', 'decrypt'], k: key.toString('base64url') },
             hashes: { sha256: createHash('sha256').update(bytes).digest('base64').replace(/=+$/, '') } },
