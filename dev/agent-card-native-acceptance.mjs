@@ -220,14 +220,13 @@ try {
   ]);
   const reopenedMessage = reopenedRequest.getByTestId('agent-share-message-visitor').filter({ hasText: question });
   await expect(reopenedMessage.getByTestId('agent-share-message-withdrawn')).toBeVisible();
-  await reopenedRequest.close();
   console.log('PASS Electron outgoing list withdraws the request and opens the exact original conversation');
 
   await page.getByTestId('im-profile').click();
   await page.getByTestId('im-me-account-settings').click();
   await page.getByTestId('friends-account-logout').click();
   await Promise.all([
-    reopened.waitForEvent('close'),
+    reopenedRequest.waitForEvent('close'),
     page.getByTestId('im-me-confirm-sign-out').click(),
   ]);
   await expect(page.getByTestId('im-me-account')).toHaveAttribute('data-status', 'signed-out');
