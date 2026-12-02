@@ -118,6 +118,11 @@ test('run status projects the selected run and its own pending decision', async 
   assert.deepEqual(b, { status: 200, value: { runId: second.id, phase: 'running', createdAt: second.createdAt, startedAt } });
   assert.deepEqual(c, { status: 200, value: { runId: queued.id, phase: 'queued', createdAt: queued.createdAt } });
   assert.equal((await f.api(runPath(f.visible, second))).status, 404);
+  const detail = await f.api('/threads/' + f.visible.id);
+  assert.deepEqual(detail.value.thread.trackedRuns, [
+    { ...c.value, messageId: queued.messageId },
+    { ...a.value, messageId: first.messageId },
+  ]);
 
   for (const [fields, phase, terminal] of [
     [{ status: 'needs_input' }, 'waiting_for_input', false],
@@ -154,7 +159,11 @@ test('run status requires a paired owner and an eligible Agent and owner message
   const path = runPath(f.visible, visible);
   assert.equal((await f.api(path)).status, 401);
   await f.pair();
-  assert.equal((await f.api(path)).status, 200);
+  const valid = await f.api(path);
+  assert.equal(valid.status, 200);
+  assert.deepEqual((await f.api('/threads/' + f.visible.id)).value.thread.trackedRuns, [
+    { ...valid.value, messageId: visible.messageId },
+  ]);
   assert.equal((await f.api(path, null, { ownerToken: key() })).status, 401);
   assert.equal((await f.api(path, null, { headers: { Origin: publicOrigin } })).status, 403);
   assert.equal((await f.api(runPath(f.hidden, hidden))).status, 404);
@@ -166,6 +175,23 @@ test('run status requires a paired owner and an eligible Agent and owner message
   f.store.put('contact', { ...f.store.get('contact', 'agent_a'), added: true });
   assert.equal((await f.api('/device', null, { method: 'DELETE' })).status, 200);
   assert.equal((await f.api(path)).status, 401);
+});
+
+test('run discovery is newest first and capped to the returned message history', async t => {
+  const f = await fixture(t);
+  const old = ownerRun(f.store, f.visible.id, 'agent_a');
+  f.store.updateThread(f.visible.id, thread => {
+    for (let index = 0; index < 100; index++) {
+      thread.messages.push({ id: randomUUID(), role: 'assistant', text: 'Fixture reply', createdAt: old.createdAt });
+    }
+  });
+  await f.pair();
+  const threadPath = '/threads/' + f.visible.id;
+  assert.deepEqual((await f.api(threadPath)).value.thread.trackedRuns, []);
+  assert.equal((await f.api(runPath(f.visible, old))).status, 200);
+  const recent = Array.from({ length: 24 }, () => ownerRun(f.store, f.visible.id, 'agent_a'));
+  assert.deepEqual((await f.api(threadPath)).value.thread.trackedRuns.map(run => [run.messageId, run.runId]),
+    recent.slice(-20).reverse().map(run => [run.messageId, run.id]));
 });
 
 test('enrollment pins an owner and a one-time code and each device request requires the current login', async t => {
@@ -204,6 +230,7 @@ test('thread reads and writes stay inside the selected Agent and append once to 
   assert.equal((await f.api('/agents/agent_b/open', { clientId: randomUUID() })).status, 404);
   const opened = await f.api('/agents/agent_a/open', { clientId: randomUUID() });
   assert.equal(opened.value.thread.id, f.visible.id);
+  assert.equal('trackedRuns' in opened.value.thread, false);
   const path = '/threads/' + f.visible.id + '/messages';
   const message = { text: 'continue on iPhone', clientId: randomUUID() };
   assert.equal((await f.api(path, { ...message, action: 'extra privilege' })).status, 400);

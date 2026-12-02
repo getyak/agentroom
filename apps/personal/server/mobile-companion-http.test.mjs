@@ -109,6 +109,10 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const runPath = '/threads/' + initial.id + '/runs/' + run.id;
   assert.deepEqual(await ok(mobile(runPath)), { runId: run.id, phase: 'completed',
     createdAt: run.createdAt, startedAt: run.startedAt, finishedAt: run.finishedAt });
+  const detail = await ok(mobile('/threads/' + initial.id));
+  assert.deepEqual(detail.thread.trackedRuns, [{ runId: run.id, messageId: run.messageId, phase: 'completed',
+    createdAt: run.createdAt, startedAt: run.startedAt, finishedAt: run.finishedAt }]);
+  assert.ok(detail.thread.messages.some(item => item.id === run.messageId && item.role === 'user'));
   assert.equal((await request(mobileBase + runPath, null, { token: wrongProof, headers: { 'X-AgentRoom-Device': deviceToken } })).status, 401);
 
   const share = await ok(mobile('/agents/agent_pi/share', { clientId: randomUUID() }));
@@ -271,6 +275,7 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
     reply.body.messages?.filter(message => message.role === 'assistant' && message.text === 'Reply in the original workspace').length === 2);
   assert.equal(current.body.messages.filter(message => message.text === 'Continue from Web').length, 1);
   const history = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
+  assert.equal('trackedRuns' in history.thread, false);
   assert.deepEqual(history.thread.messages.map(message => message.text), current.body.messages
     .filter(message => ['user', 'assistant'].includes(message.role)).map(message => message.text));
   missWithdrawal = true;

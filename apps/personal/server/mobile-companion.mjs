@@ -141,7 +141,7 @@ function runTime(value) {
 }
 
 function projectRunStatus(run, decisions = []) {
-  if (!runStatuses.has(run.status)) throw missing();
+  if (!runStatuses.has(run.status)) return null;
   let phase = run.status;
   if (run.stopUnconfirmed || run.requiresReconciliation) phase = 'unknown';
   else if (run.cancelPending) phase = 'stopping';
@@ -209,13 +209,30 @@ export function createMobileCompanion({
       .then(() => { withdrawnEpoch = epoch; }).catch(() => {}).finally(() => { withdrawalTask = null; });
   }
 
+  const ownedRunStatus = (thread, run, agentId, message) => {
+    if (!run || thread.sharedAgent || run.contactId !== agentId || message?.role !== 'user' ||
+        message.contactId !== 'self' || store.get('mcp_request', run.id)) return null;
+    return projectRunStatus(run, thread.decisions);
+  };
+  const trackedThreadDetail = thread => {
+    const { thread: detail } = threadDetail(thread);
+    const visibleIds = new Set(detail.messages.map(message => message.id));
+    const byId = new Map((thread.messages || []).filter(message => visibleIds.has(message.id)).map(message => [message.id, message]));
+    const runs = thread.runs || [], trackedRuns = [];
+    for (let index = runs.length - 1; index >= 0 && trackedRuns.length < 20; index--) {
+      const run = runs[index];
+      const status = ownedRunStatus(thread, run, detail.agentId, byId.get(run.messageId));
+      if (status) trackedRuns.push({ ...status, messageId: run.messageId });
+    }
+    return { thread: { ...detail, trackedRuns } };
+  };
   const runStatus = (threadId, runId) => {
     const thread = requireThread(threadId);
     const run = thread.runs?.find(item => item.id === runId);
-    if (!run || thread.sharedAgent || run.contactId !== threadAgent(thread) || store.get('mcp_request', run.id)) throw missing();
-    const message = thread.messages?.find(item => item.id === run.messageId);
-    if (message?.role !== 'user' || message.contactId !== 'self') throw missing();
-    return projectRunStatus(run, thread.decisions);
+    const message = run && thread.messages?.find(item => item.id === run.messageId);
+    const status = ownedRunStatus(thread, run, threadAgent(thread), message);
+    if (!status) throw missing();
+    return status;
   };
 
   function authorize(stillCurrent) {
@@ -451,7 +468,7 @@ export function createMobileCompanion({
     const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
     if (!match) throw missing();
     const [, type, id, suffix] = match;
-    if (type === 'threads' && !suffix && method === 'GET') return threadDetail(requireThread(id));
+    if (type === 'threads' && !suffix && method === 'GET') return trackedThreadDetail(requireThread(id));
     const runPath = type === 'threads' && method === 'GET' && suffix?.match(/^runs\/([A-Za-z0-9_-]+)$/);
     if (runPath) return runStatus(id, runPath[1]);
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, current);

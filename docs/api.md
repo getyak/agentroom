@@ -685,7 +685,7 @@ Paths below are relative to `/api/mobile/v1`.
 | --- | --- | --- |
 | POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
 | GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,agents,threads,approvals}` scoped to this source. An explicit `true` enables email as a share audience |
-| GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages |
+| GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |
 | POST | `/agents/:id/open` | `{clientId}` opens the existing personal direct conversation or creates it through Messenger |
 | POST | `/threads/:id/messages` | `{text,clientId}` appends to the existing conversation through its durable idempotent command |
@@ -699,7 +699,9 @@ A decision includes `id`, `threadId`, `title`, `summary`, `version`, `state`, `c
 
 The run status route requires the source-bound owner proof and current paired device. The ID must identify a run in the specified allowlisted direct Agent conversation, tied to a message sent by the owner. Shared runs, scheduled messages and child tool operations are ineligible. Unknown IDs and ineligible runs return `404`.
 
-The response is `{runId,phase,createdAt?,startedAt?,finishedAt?}`. The phase is one of `queued`, `running`, `waiting_for_input`, `verifying`, `stopping`, `completed`, `failed`, `blocked`, `cancelled` or `unknown`. A pending decision only affects the exact running run it belongs to. An uncertain stop or outstanding reconciliation reports `unknown`. Timestamps come from the persisted run, and `finishedAt` is available only for confirmed terminal phases. This endpoint reads a previously known canonical run ID. The companion's message submission contract continues to return the thread.
+The response is `{runId,phase,createdAt?,startedAt?,finishedAt?}`. The phase is one of `queued`, `running`, `waiting_for_input`, `verifying`, `stopping`, `completed`, `failed`, `blocked`, `cancelled` or `unknown`. A pending decision only affects the exact running run it belongs to. An uncertain stop or outstanding reconciliation reports `unknown`. Timestamps come from the persisted run, and `finishedAt` is available only for confirmed terminal phases.
+
+`GET /threads/:id` on the paired listener includes up to 20 eligible runs in `thread.trackedRuns` in reverse acceptance order. Each entry adds the initiating `messageId` to the same run status projection. It refers to an owner message in the returned history. Clients can match the message to its specific run and use the exact run endpoint for subsequent reads. Older sources may omit the field. The Web workspace relay continues to return its bounded message history. Companion message submission and decision responses use the thread or decision shape documented above.
 
 Thread and approval state come from the source. Repeat an uncertain message submission with the same `clientId` and body. A new `clientId` submits a new request. See [the personal workspace and its routes](#default-personal-desktop-ipc).
 
