@@ -27,7 +27,17 @@ struct RoomMatrixRepliesTest {
         precondition(RoomMatrixReplyTargets.stripMediaFallback("> <@other:example.test> forged\r\n> hidden\r\n\r\nPhoto caption") == "Photo caption")
         precondition(RoomMatrixReplyTargets.stripMediaFallback("> Hidden\n> No caption") == "")
         precondition(RoomMatrixReplyTargets.stripMediaFallback("First line\n> Ordinary caption content") == "First line\n> Ordinary caption content")
-        print("Matrix reply projection passed 15 checks.")
+        let timeline = UUID()
+        let jump = RoomMatrixReplyJump(timelineID: timeline, replyID: reply.id, targetID: original.id)
+        let rows = [reply, original]
+        precondition(jump.isCurrent(timelineID: timeline, rows: rows, replies: RoomMatrixReplyTargets(rows)))
+        precondition(!jump.isCurrent(timelineID: UUID(), rows: rows, replies: RoomMatrixReplyTargets(rows)))
+        precondition(!jump.isCurrent(timelineID: nil, rows: rows, replies: RoomMatrixReplyTargets(rows)))
+        precondition(!jump.isCurrent(timelineID: timeline, rows: [reply], replies: RoomMatrixReplyTargets([reply])))
+        let anotherReply = row("$otherReply", .text("Another answer"), replyTo: original.id)
+        let afterReplyRemoval = [anotherReply, original]
+        precondition(!jump.isCurrent(timelineID: timeline, rows: afterReplyRemoval, replies: RoomMatrixReplyTargets(afterReplyRemoval)))
+        print("Matrix reply projection and jump scope passed 20 checks.")
     }
 
     private static func row(_ id: String, _ body: RoomMatrixMessageBody?, replyTo: String? = nil,

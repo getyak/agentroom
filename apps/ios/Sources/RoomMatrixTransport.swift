@@ -221,10 +221,11 @@ final class RoomMatrixTransport {
         if self.owner == owner, selectedTimeline?.roomId == roomId { clearTimeline() }
     }
 
-    func canShowReplyTargets(roomID: String, owner: RoomMatrixOwner) -> Bool {
-        guard self.owner == owner, selectedTimeline?.roomId == roomID, let selectedRoom = selectedTimeline?.room,
-              rooms.contains(where: { $0.id == roomID && $0.kind == .standard }) else { return false }
-        return selectedRoom.membership() == .joined && selectedRoom.encryptionState() == .encrypted
+    func replyTimelineID(roomID: String, owner: RoomMatrixOwner) -> UUID? {
+        guard self.owner == owner, session?.owner == owner, let selection = selectedTimeline, selection.roomId == roomID,
+              let selectedRoom = selection.room, selectedRoom.membership() == .joined, selectedRoom.encryptionState() == .encrypted,
+              rooms.contains(where: { $0.id == roomID && $0.kind == .standard }) else { return nil }
+        return selection.id
     }
 
     func inspectContact(roomID: String, owner: RoomMatrixOwner) async {

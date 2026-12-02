@@ -84,3 +84,15 @@ struct RoomMatrixReplyTargets {
         return String(remaining)
     }
 }
+
+struct RoomMatrixReplyJump: Equatable {
+    let id = UUID()
+    let timelineID: UUID
+    let replyID: String
+    let targetID: String
+
+    func isCurrent(timelineID: UUID?, rows: [RoomMatrixMessage], replies: RoomMatrixReplyTargets) -> Bool {
+        guard self.timelineID == timelineID, let reply = rows.first(where: { $0.id == replyID }) else { return false }
+        return replies.quote(for: reply)?.eventID == targetID
+    }
+}
