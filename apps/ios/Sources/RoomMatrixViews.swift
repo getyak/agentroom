@@ -146,7 +146,7 @@ private struct RoomMatrixChatView: View {
                         if !message.isMine {
                             Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
                         }
-                        Text(message.text ?? String(localized: "Waiting for a room key"))
+                        bubbleContent(message.body)
                             .textSelection(.enabled)
                             .padding(12)
                             .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
@@ -188,6 +188,30 @@ private struct RoomMatrixChatView: View {
             .background(.bar)
         }
         .modifier(RoomMatrixErrorAlert(matrix: matrix))
+    }
+
+    @ViewBuilder
+    private func bubbleContent(_ body: RoomMatrixMessageBody?) -> some View {
+        switch body {
+        case .text(let text):
+            Text(verbatim: text)
+        case .image(let filename, let caption):
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "photo").accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Image attachment").font(.subheadline.weight(.semibold))
+                    if let filename {
+                        Text(verbatim: filename).font(.subheadline)
+                    }
+                    if let caption {
+                        Text(verbatim: caption)
+                    }
+                    Text("Preview unavailable").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        case nil:
+            Text("Waiting for a room key")
+        }
     }
 
     private func send() {

@@ -25,9 +25,14 @@ enum RoomMatrixMessageState: Equatable, Sendable {
     case sent, sending, failed, unavailable
 }
 
+enum RoomMatrixMessageBody: Equatable, Sendable {
+    case text(String)
+    case image(filename: String?, caption: String?)
+}
+
 struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
     let id: String
-    let text: String?
+    let body: RoomMatrixMessageBody?
     let sender: String
     let isMine: Bool
     let time: Date?
@@ -554,31 +559,48 @@ private final class MatrixTimelineListener: TimelineListener {
         case .transactionId(let transactionId): id = transactionId
         }
 
-        let text: String?
+        let body: RoomMatrixMessageBody?
         let state: RoomMatrixMessageState
         switch content.kind {
         case .message(let message):
-            guard case .text = message.msgType else { return nil }
             // SDK marks successfully parsed remote plaintext posted to an encrypted room.
             if event.isRemote {
                 // The SDK shield describes the original event, not its aggregated edit.
                 guard !message.isEdited else { return nil }
                 if case .red(code: .sentInClear) = event.lazyProvider.getShields(strict: true) { return nil }
             }
-            text = message.body
+            switch message.msgType {
+            case .text:
+                body = .text(message.body)
+            case .image(let image):
+                // The SDK serializes a MediaSource as "file" for encrypted media or "url" for clear media.
+                // Keep the attachment keys and MXC locator out of the timeline projection.
+                guard let source = try? JSONSerialization.jsonObject(with: Data(image.source.toJson().utf8)) as? [String: Any],
+                      let file = source["file"] as? [String: Any], file["v"] as? String == "v2" else { return nil }
+                let filename = displayText(image.filename, limit: 160)
+                let caption = displayText(image.caption, limit: 500)
+                body = .image(filename: filename, caption: caption == filename ? nil : caption)
+            default:
+                return nil
+            }
             switch event.localSendState {
             case .some(.notSentYet): state = .sending
             case .some(.sendingFailed): state = .failed
             case .some(.sent), .none: state = .sent
             }
         case .unableToDecrypt(.megolmV1AesSha2):
-            text = nil
+            body = nil
             state = .unavailable
         default:
             return nil
         }
-        return RoomMatrixMessage(id: id, text: text, sender: event.sender, isMine: event.isOwn,
+        return RoomMatrixMessage(id: id, body: body, sender: event.sender, isMine: event.isOwn,
                                  time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state)
+    }
+
+    private static func displayText(_ value: String?, limit: Int) -> String? {
+        guard let text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+        return String(text.prefix(limit))
     }
 }
 
