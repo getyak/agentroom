@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronRight, Clock3, Link2, Loader2, Pause, Play, Settings2 } from "lucide-react";
+import { Check, ChevronRight, Clock3, FolderOpen, Link2, Loader2, Pause, Play, Settings2 } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { Modal } from "./ConversationPanels";
 import { Avatar } from "./ContactAvatar";
@@ -12,7 +12,8 @@ import { ContactLabels, contactLabelTarget } from "./ContactLabels";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { contactDescription } from "./contact-presence";
 import { AgentToolAccess } from "./AgentToolAccess";
-import { AgentWorkspaceEditor } from "./AgentWorkspaceEditor";
+import { AgentWorkspaceEditor, type WorkspaceFile } from "./AgentWorkspaceEditor";
+import { AgentSoul } from "./AgentSoul";
 
 type Settings = { goal: AgentGoal; scheduler: AgentSchedule };
 const stateLabels: Record<AgentControl["state"], string> = {
@@ -31,6 +32,12 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
   contact: Contact; onClose: () => void; onEdit: () => void; onChanged: () => Promise<void>; onOpenThread: (id: string) => void; pendingApprovals: number; onApprovals: () => void; onShare?: () => void; onGroupShare?: () => void;
 }) {
   const description = contactDescription(contact);
+  const workspace = contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false;
+  const soulWorkspace = workspace || contact.systemRole === "guide";
+  const [soulEditing, setSoulEditing] = useState(false);
+  const [workspaceRevision, setWorkspaceRevision] = useState(0);
+  const [updatedSoul, setUpdatedSoul] = useState<WorkspaceFile>();
+  const [runsOpen, setRunsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [workspaceOpen, setWorkspaceOpen] = useState(false);
   const [changingVisibility, setChangingVisibility] = useState(false);
@@ -129,7 +136,7 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
 
   return <Modal title={contact.kind === "agent" ? "Agent 设置" : "联系人信息"} onClose={onClose} className="im-dialog im-agent-dialog">
     <article className="im-agent-profile profile-card-surface" data-testid="im-agent-profile" data-contact-id={contact.id}>
-      <header className="im-agent-profile-identity profile-card-header">
+      <header className="im-agent-profile-identity profile-card-header" hidden={soulEditing}>
         <Avatar contact={contact} size="large" />
         <div className="im-agent-profile-copy">
           <h3>{contact.name}</h3>
@@ -140,31 +147,16 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
         </div>
         {onShare && <button className="im-secondary im-agent-share-button" type="button" data-testid="im-agent-share" onClick={onShare}><Link2 size={14} aria-hidden="true" />分享</button>}
       </header>
-      {contact.kind === "agent" && <AgentCard contact={contact} />}
-      <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>身份与基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
-      {contact.kind === "agent" && contact.binding?.type === "local" && !contact.systemRole && contact.added !== false && <>
-        <button type="button" className="im-agent-basic" data-testid="im-agent-workspace-open" aria-expanded={workspaceOpen}
-          aria-controls="im-agent-workspace" onClick={() => setWorkspaceOpen(open => !open)}><Settings2 size={17} /><span>Agent 工作区<small>身份、记忆与私有资料</small></span><ChevronRight size={16} /></button>
-        {workspaceOpen && <AgentWorkspaceEditor contactId={contact.id} />}
-      </>}
-      {contact.kind === "agent" && contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) &&
-        !contact.systemRole && !contact.externalGuest && !contact.groupLegacy && contact.added !== false && <section className="im-agent-section">
-        <label className="im-agent-switch"><input type="checkbox" checked={contact.federatedVisibility !== "private"} disabled={changingVisibility}
-          data-testid="im-agent-federated-visibility" onChange={() => void changeVisibility()} /><span>允许向 Matrix 好友分享</span></label>
-        <p className="im-field-hint">展示范围可在每位好友的会话中选择。</p>
-      </section>}
-      {contact.kind === "agent" && <section className="im-agent-section">
-        <div className="im-agent-actions">
-          {onGroupShare && <button className="im-secondary" type="button" data-testid="im-agent-group-share" onClick={onGroupShare}>分享到好友群</button>}
-          <button className="im-secondary" type="button" data-testid="im-agent-tools-open" aria-expanded={toolsOpen}
-            aria-controls="im-agent-tools" onClick={() => setToolsOpen(open => !open)}>工具权限</button>
-          <button className="im-text-button" type="button" data-testid="im-agent-approvals" onClick={onApprovals}>
-            审批记录{pendingApprovals > 0 ? ` · ${pendingApprovals} 项待处理` : ""}
-          </button>
-        </div>
-        {toolsOpen && <div id="im-agent-tools"><AgentToolAccess contact={contact} /></div>}
-      </section>}
-      {contact.kind === "human" ? <p className="im-field-hint">这位联系人保存在本机，尚未接入消息网络。</p> : <>
+      {contact.kind === "agent" && (soulWorkspace || contact.binding) && <AgentSoul key={String(soulWorkspace)} contact={contact}
+        workspace={soulWorkspace} editing={soulEditing} onEditing={setSoulEditing} onChanged={onChanged} workspaceRevision={workspaceRevision} onWorkspaceSaved={setUpdatedSoul} />}
+      <div className="im-agent-profile-details" hidden={soulEditing}>
+      {contact.kind === "agent" && <button type="button" className="im-agent-basic im-agent-run-link" data-testid="im-agent-runs-open"
+        aria-expanded={runsOpen} aria-controls="im-agent-runs" onClick={() => setRunsOpen(open => !open)}>
+        <Clock3 size={17} aria-hidden="true" />
+        <span>运行与计划<small>{control?.goal.text ? `${stateLabels[control.state]} · ${control.goal.text}` : "单次运行、自动运行与记录"}</small></span>
+        <ChevronRight size={16} aria-hidden="true" />
+      </button>}
+      {contact.kind === "agent" && <section className="im-agent-runs" id="im-agent-runs" hidden={!runsOpen}>
         {loading && !control && <p className="im-agent-loading" role="status"><Loader2 size={16} className="working" />正在读取目标与调度…</p>}
         {control && settings && <form className="im-form im-agent-control" data-testid="im-agent-control" onSubmit={event => { event.preventDefault(); void save(); }}>
           <section className="im-agent-section"><div className="im-agent-section-heading"><h3>当前目标</h3><span className={`im-agent-state ${control.state}`} data-testid="im-agent-state" role="status">{stateLabels[control.state]}</span></div>
@@ -186,10 +178,38 @@ export function AgentProfile({ contact, onClose, onEdit, onChanged, onOpenThread
           <div className="im-agent-actions"><button className="im-primary" type="submit" disabled={Boolean(busy) || !dirty || conflict} data-testid="im-agent-save">{busy === "save" ? <Loader2 size={16} className="working" /> : <Check size={16} />}{busy === "save" ? "正在保存…" : "保存设置"}</button><button className="im-secondary" type="button" disabled={Boolean(busy) || !control.supported || contact.availability !== "ready" || dirty || !control.goal.text.trim() || control.goal.status !== "active" || ["running", "queued"].includes(control.state) || conflict} data-testid="im-agent-run-now" onClick={() => void run()}>{busy === "run" ? <Loader2 size={15} className="working" /> : <Play size={15} />}立即运行</button>{control.goal.status === "active" && (control.scheduler.enabled || ["running", "queued", "scheduled"].includes(control.state)) && <button className="im-text-button" type="button" disabled={Boolean(busy) || dirty || conflict} data-testid="im-agent-pause" onClick={() => void save({ ...settings, goal: { ...settings.goal, status: "paused" }, scheduler: { ...settings.scheduler, enabled: false } }, "pause")}><Pause size={15} />暂停后续运行</button>}</div>
           {dirty && <p className="im-field-hint" data-testid="im-agent-unsaved">有未保存的更改。保存后才会应用到后续运行。</p>}
         </form>}
+        {control && <section className="im-agent-section im-agent-history" data-testid="im-agent-history"><h3>最近运行</h3>{control.recentRuns.length ? control.recentRuns.map(run => <div className="im-agent-history-item" key={run.runId} data-testid={`im-agent-run-${run.runId}`}><div><span>{runLabels[run.status] || run.status}</span><time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>{run.error && <p>{run.error}</p>}</div><button type="button" className="im-text-button" data-testid={`im-agent-run-open-${run.runId}`} onClick={() => onOpenThread(run.threadId)}>查看对话<ChevronRight size={14} /></button></div>) : <p className="im-field-hint">还没有运行记录。</p>}</section>}
+      </section>}
+      <button type="button" className="im-agent-basic" data-testid="im-agent-basic" onClick={onEdit}><Settings2 size={17} /><span>基本设置<small>{contact.kind === "agent" ? `${contact.providerName || "助手"} · ${contact.execution?.model || "默认模型"}${contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}` : "名称、简介与头像"}</small></span><ChevronRight size={16} /></button>
+      {workspace && <>
+        <button type="button" className="im-agent-basic" data-testid="im-agent-workspace-open" aria-expanded={workspaceOpen}
+          aria-controls="im-agent-workspace" onClick={() => setWorkspaceOpen(open => !open)}><FolderOpen size={17} aria-hidden="true" /><span>Agent 工作区<small>记忆、私有资料与自动化</small></span><ChevronRight size={16} /></button>
+        {workspaceOpen && <AgentWorkspaceEditor contactId={contact.id} updatedSoul={updatedSoul} onFileChanged={path => {
+          if (path === "SOUL.md") setWorkspaceRevision(revision => revision + 1);
+        }} />}
+      </>}
+      {contact.kind === "agent" && contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId) &&
+        !contact.systemRole && !contact.externalGuest && !contact.groupLegacy && contact.added !== false && <section className="im-agent-section">
+        <label className="im-agent-switch"><input type="checkbox" checked={contact.federatedVisibility !== "private"} disabled={changingVisibility}
+          data-testid="im-agent-federated-visibility" onChange={() => void changeVisibility()} /><span>允许向 Matrix 好友分享</span></label>
+        <p className="im-field-hint">展示范围可在每位好友的会话中选择。</p>
+      </section>}
+      {contact.kind === "agent" && <section className="im-agent-section">
+        <div className="im-agent-actions">
+          {onGroupShare && <button className="im-secondary" type="button" data-testid="im-agent-group-share" onClick={onGroupShare}>分享到好友群</button>}
+          <button className="im-secondary" type="button" data-testid="im-agent-tools-open" aria-expanded={toolsOpen}
+            aria-controls="im-agent-tools" onClick={() => setToolsOpen(open => !open)}>工具权限</button>
+          <button className="im-text-button" type="button" data-testid="im-agent-approvals" onClick={onApprovals}>
+            审批记录{pendingApprovals > 0 ? ` · ${pendingApprovals} 项待处理` : ""}
+          </button>
+        </div>
+        {toolsOpen && <div id="im-agent-tools"><AgentToolAccess contact={contact} /></div>}
+      </section>}
         {error && <div className="im-agent-error" role="alert" data-testid="im-agent-error"><p>{error}</p><button type="button" className="im-text-button" disabled={Boolean(busy) || loading} data-testid="im-agent-reload" onClick={() => void reload()}>{conflict ? "载入最新设置（替换当前编辑）" : control ? "重新读取已保存设置" : "重试读取"}</button></div>}
         {notice && <p className="im-agent-notice" role="status" data-testid="im-agent-notice"><Check size={15} />{notice}</p>}
-        {control && <section className="im-agent-section im-agent-history" data-testid="im-agent-history"><h3>最近运行</h3>{control.recentRuns.length ? control.recentRuns.map(run => <div className="im-agent-history-item" key={run.runId} data-testid={`im-agent-run-${run.runId}`}><div><span>{runLabels[run.status] || run.status}</span><time dateTime={run.createdAt}>{formatDate(run.createdAt)}</time>{run.error && <p>{run.error}</p>}</div><button type="button" className="im-text-button" data-testid={`im-agent-run-open-${run.runId}`} onClick={() => onOpenThread(run.threadId)}>查看对话<ChevronRight size={14} /></button></div>) : <p className="im-field-hint">还没有运行记录。</p>}</section>}
-      </>}
+      {contact.kind === "agent" && <AgentCard contact={contact} />}
+      {contact.kind === "human" && <p className="im-field-hint">这位联系人保存在本机，尚未接入消息网络。</p>}
+      </div>
     </article>
   </Modal>;
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentCardHost } from './agent-card-host.mjs';
 
-function fixture({ revoke = false, loseReceipt = false, changed = false, lostCard = false, unconfirmed = false, sessionChanges = false } = {}) {
+function fixture({ revoke = false, loseReceipt = false, changed = false, lostCard = false, unconfirmed = false, sessionChanges = false, bindingChangesOnFinalClaim = false } = {}) {
   const data = new Map();
   const job = { id: 'acj_00518802-63a7-4197-8d84-00d98aa9d547', localAgentId: 'agent_codex', cardId: 'test-card' };
   const context = { cardId: job.cardId, localAgentId: job.localAgentId, agentName: 'Codex', description: 'Public introduction',
@@ -36,6 +36,7 @@ function fixture({ revoke = false, loseReceipt = false, changed = false, lostCar
       if (input.action === 'card-work') return { jobs: [job] };
       if (input.action === 'card-claim') {
         claims++;
+        if (bindingChangesOnFinalClaim && claims === 2) fingerprint = 'replacement';
         if (sessionChanges && claims === 2) this.session = { ...this.session, credentialRef: 'replacement-session' };
         if (revoke && claims > 2) throw Object.assign(new Error('revoked'), { status: 403 });
         return { context };
@@ -119,4 +120,12 @@ test('a session change while the last claim is in flight prevents local executio
   await scenario.create();
   await assert.rejects(scenario.host().tick(), { code: 'agent_card_session_changed' });
   assert.equal(scenario.executions(), 0);
+});
+
+test('a binding change during the final claim prevents local execution', async () => {
+  const scenario = fixture({ bindingChangesOnFinalClaim: true });
+  await scenario.create();
+  await scenario.host().tick();
+  assert.equal(scenario.executions(), 0);
+  assert.equal(scenario.calls.find(call => call.action === 'card-finish').failed, true);
 });

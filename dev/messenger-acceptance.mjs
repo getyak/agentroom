@@ -24,7 +24,7 @@ if(process.argv[2]==='features'){console.log('apps browser_use browser_use_exter
 if(process.argv[2]==='mcp'){console.log('[]');process.exit(0)}
 let prompt='';for await(const c of process.stdin)prompt+=c;
 const context=JSON.parse(prompt.split('<untrusted_thread_context>\\n')[1].split('\\n</untrusted_thread_context>')[0]);
-const who=context.agentIdentity.name;const text='这是合成验收回复，没有调用真实模型。\\n\\n我会以「'+who+'」的身份继续这段讨论，先把问题拆清楚，再一起推进。\\n\\n'+(context.agentIdentity.instructions||'你可以继续补充想法，我会沿着这段对话接着回答。');
+const who=context.agentIdentity.name;const identity=context.agentWorkspace?.files.find(file=>file.path==='SOUL.md')?.text||context.agentIdentity.instructions;const text='这是合成验收回复，没有调用真实模型。\\n\\n我会以「'+who+'」的身份继续这段讨论，先把问题拆清楚，再一起推进。\\n\\n'+(identity||'你可以继续补充想法，我会沿着这段对话接着回答。');
 const reply=context.schedule?.mode==='autonomous'?JSON.stringify({reply:'合成目标已完成。',goalStatus:'completed',nextRunMinutes:null,reason:'合成验收已保存结果'}):text;
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}));console.log(JSON.stringify({type:'turn.completed'}));
 `, { mode: 0o700 });
@@ -77,7 +77,7 @@ try {
     page = await application.firstWindow(); context = page.context();
     await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ width: 1200, height: 780 }));
   } else {
-    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: cli, localAgentDeps: { env: { ...process.env, CODEX_HOME: codexHome }, commands: { pi: '/agentstudio-synthetic-missing-pi', claude: '/agentstudio-synthetic-missing-claude' } }, staticDir: resolve('apps/personal/dist') });
+    server = await createPersonalServer({ dataDir: join(output, 'data'), port: 0, codexCommand: cli, localAgentDeps: { env: { ...process.env, CODEX_HOME: codexHome }, commands: { pi: '/agentstudio-synthetic-missing-pi', claude: '/agentstudio-synthetic-missing-claude' } }, staticDir: resolve(process.env.AGENTSTUDIO_AGENT_PROFILE_DIST_DIR || 'apps/personal/dist') });
     await server.listen();
     browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
     context = await browser.newContext({ viewport: { width: 1320, height: 860 } }); page = await context.newPage();
@@ -87,7 +87,9 @@ try {
   await expect(page.getByTestId('im-app')).toBeVisible();
   await expect(page.getByTestId('workspace-guide')).toBeVisible({ timeout: 20000 });
   expect((await request('/bootstrap')).workspace.guide.agentId).toBe('codex');
-  check('default homepage opens Roo with the discovered Codex backend');
+  const guideContact = (await request('/contacts')).contacts.find(contact => contact.systemRole === 'guide');
+  expect((await request(`/contacts/${guideContact.id}/workspace/soul`)).file).toBeNull();
+  check('default homepage opens Roo with the discovered Codex backend and no custom Soul');
   await capture('home');
   const con = await request('/connections', { name: '合成远端', type: 'a2a', url: `http://127.0.0.1:${remote.address().port}/rpc` });
   await request('/contacts'); await refresh();
@@ -107,17 +109,37 @@ try {
   await page.getByTestId('im-start-chat').click();
   await expect(page.getByTestId('im-message-input')).toBeVisible();
   const directId = new URL(page.url()).searchParams.get('thread');
+  await expect(page.getByTestId('im-record')).toBeVisible();
+  const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwKr0EAAJuAYKJK+J8AAAAAElFTkSuQmCC', 'base64');
+  await page.getByTestId('im-attach').setInputFiles({ name: '合成预览.png', mimeType: 'image/png', buffer: photo });
+  await expect(page.getByTestId('im-draft-files')).toContainText('合成预览.png');
   await page.getByTestId('im-message-input').fill('我们来讨论一个想法：怎样让人和 Agent 自然地一起协作？');
   await page.getByTestId('im-send').click();
   await waitThread(directId, t => t.runs[0]?.status === 'completed');
   await expect(page.getByTestId('im-message')).toHaveCount(2);
   check('direct message invokes the bound agent and attributes its real returned reply');
+  await page.getByTestId('im-message-attachment').click();
+  await expect.poll(async () => page.getByTestId('im-attachment-image').evaluate(image => image.naturalWidth)).toBe(1);
+  await expect(page.getByTestId('im-attachment-save')).toBeVisible();
+  await page.keyboard.press('Escape');
+  check('a regular Agent chat sends and previews a binary attachment');
   await page.getByTestId('im-message-input').fill('这份草稿刷新之后还在。');
   await page.reload(); await expect(page.getByTestId('im-message-input')).toHaveValue('这份草稿刷新之后还在。');
   await page.getByTestId('im-message-input').fill('');
   check('reload restores the same chat and its draft');
   await capture('direct-chat');
   await page.getByTestId('im-chat-info').click();
+  await expect(page.getByTestId('im-agent-soul-open')).toContainText('沿用已有身份');
+  await page.getByTestId('im-agent-soul-open').click();
+  await expect(page.getByTestId('im-agent-soul-text')).toHaveValue('先核对来源，再给出清晰的结论。');
+  await page.getByTestId('im-agent-soul-text').fill('# 研究风格\n核对事实，简洁回答。');
+  await page.getByTestId('im-agent-soul-save').click();
+  await expect(page.getByTestId('im-agent-soul-preview')).toContainText('核对事实，简洁回答。');
+  const savedSoul = (await request(`/contacts/${researcher.id}/workspace/soul`)).file;
+  expect(savedSoul.text).toBe('# 研究风格\n核对事实，简洁回答。');
+  await capture('agent-soul');
+  check('profile saves the Agent’s versioned SOUL.md through the production API');
+  await page.getByTestId('im-agent-runs-open').click();
   await expect(page.getByTestId('im-agent-schedule-enabled')).not.toBeChecked();
   await page.getByTestId('im-agent-goal').fill('只完成这一个合成验收目标。');
   await page.getByTestId('im-agent-schedule-enabled').check();
@@ -130,10 +152,18 @@ try {
   const control = await request(`/contacts/${researcher.id}/control`);
   expect(control.goal.status).toBe('completed'); expect(control.scheduler.enabled).toBe(false);
   expect(goalDone.messages.at(-1).text).toBe('合成目标已完成。');
+  expect(goalDone.runs.at(-1).contactSnapshot.instructions).toBe(savedSoul.text);
   expect(goalDone.messages.some(m => m.role === 'system' && m.trigger === 'agent_schedule')).toBe(true);
   await page.getByTestId('personal-modal-close').click();
   await expect(page.getByTestId('im-schedule-event')).toContainText('手动运行目标');
   check('native IPC goal controls run once through the shared worker and autonomous completion disables future ticks');
+  await page.getByTestId('im-message-input').fill('请用你的研究风格回答。');
+  await page.getByTestId('im-send').click();
+  const replyWithSoul = await waitThread(directId, thread => thread.runs.length === 3 && thread.runs.at(-1).status === 'completed');
+  expect(replyWithSoul.runs.at(-1).contactSnapshot.goal).toBeUndefined();
+  expect(replyWithSoul.messages.at(-1).text).toContain('核对事实，简洁回答。');
+  check('the real chat execution path receives the saved Soul in the next ordinary prompt');
+
   await page.getByTestId('im-nav-contacts').click(); await page.getByTestId('im-discovery-entry').click();
   await expect(page.getByTestId('im-host-discovery')).toBeVisible();
   await page.getByTestId(`im-discovery-open-${researcher.id}`).click();
@@ -189,6 +219,7 @@ try {
   await page.getByTestId('im-chat-info').click();
   await page.getByTestId(`im-member-profile-${researcher.id}`).click();
   await expect(page.getByTestId('im-agent-profile')).toHaveAttribute('data-contact-id', researcher.id);
+  await page.getByTestId('im-agent-runs-open').click();
   await expect(page.getByTestId('im-agent-goal')).toHaveValue('只完成这一个合成验收目标。');
   await page.getByTestId('personal-modal-close').last().click();
   await expect(page.getByTestId('im-group-editor')).toBeVisible();

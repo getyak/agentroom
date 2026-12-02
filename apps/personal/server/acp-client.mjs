@@ -1,3 +1,4 @@
+import { acpAttachmentBlocks, localAttachmentContext } from './chat-attachments.mjs';
 import { spawn as nodeSpawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { StringDecoder } from 'node:string_decoder';
@@ -192,12 +193,12 @@ export async function executeACP(input) {
     else if (update?.sessionUpdate === 'permission_denied') { permissionsDenied++; emit({ phase: 'preparing', permissionDenied: true }); }
   } });
   try {
-    emit({ phase: 'preparing' }); await process.initialize();
+    emit({ phase: 'preparing' }); const info = await process.initialize();
     const session = await process.request('session/new', { cwd: input.workspace, mcpServers: [] });
     if (typeof session?.sessionId !== 'string' || !session.sessionId || session.sessionId.length > 2000) throw failure('acp_protocol_error');
     process.sessionId = session.sessionId;
     input.assertDeviceAccess?.();
-    const pending = process.request('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: input.prompt }] });
+    const pending = process.request('session/prompt', { sessionId: session.sessionId, prompt: [{ type: 'text', text: input.prompt + localAttachmentContext(input.mediaFiles || []) }, ...acpAttachmentBlocks(input.mediaFiles || [], info.agentCapabilities?.promptCapabilities)] });
     emit({ phase: 'waiting' }); const result = await pending;
     if (input.signal?.aborted || result?.stopReason === 'cancelled') throw failure('cancelled');
     if (result?.stopReason !== 'end_turn') throw failure(result?.stopReason === 'max_tokens' ? 'acp_output_limit' : 'acp_failed');

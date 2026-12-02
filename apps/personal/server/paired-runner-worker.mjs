@@ -1,5 +1,13 @@
 import { randomBytes } from 'node:crypto';
+import { release } from 'node:os';
 import { setTimeout as wait } from 'node:timers/promises';
+
+export function pairedRunnerPlatform(platform = process.platform, kernel = release()) {
+  if (platform === 'darwin') return 'darwin';
+  if (platform !== 'linux') return null;
+  if (/wsl2|microsoft-standard/i.test(kernel)) return 'wsl2';
+  return /microsoft/i.test(kernel) ? null : 'linux';
+}
 
 export function pairedRunnerOrigin(value) {
   const url = new URL(value);
@@ -35,24 +43,28 @@ export function createPairedRunnerClient(origin, token, fetchRequest = fetch) {
 
 const definitive = error => error?.status >= 400 && error.status < 500 && error.status !== 429;
 
-async function retry(client, action, fields, signal, retryMs) {
+async function retry(client, action, fields, signal, retryMs, attempts = 3) {
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     try { return await client.act(action, fields, signal); }
     catch (error) {
-      if (attempt >= 2 || definitive(error) || signal.aborted) throw error;
+      if (attempt + 1 >= attempts || definitive(error) || signal.aborted) throw error;
       await wait(retryMs, undefined, { signal });
     }
   }
 }
 
-async function watchLease(client, lease, controller, signal, pollMs) {
+async function watchLease(client, lease, controller, cancellation, signal, pollMs) {
   let failedAt;
   try {
     while (!signal.aborted) {
       await wait(pollMs, undefined, { signal });
       try {
-        await client.act('heartbeat', lease, signal);
+        const { cancel } = await client.act('heartbeat', lease, signal);
+        if (cancel === true) {
+          cancellation.abort();
+          return;
+        }
         failedAt = undefined;
       } catch (error) {
         if (signal.aborted) return;
@@ -67,13 +79,17 @@ async function watchLease(client, lease, controller, signal, pollMs) {
 
 async function runTurn(client, jobId, execute, signal, pollMs, retryMs) {
   const lease = { jobId, claim: randomBytes(32).toString('base64url') };
+  const receiptDeadline = AbortSignal.timeout(120_000);
   const job = await retry(client, 'claim', lease, signal, retryMs);
   if (job.id !== jobId || !Array.isArray(job.messages)) throw new Error('运行器收到无效任务');
   const controller = new AbortController();
+  const cancellation = new AbortController();
   const stopHeartbeat = new AbortController();
-  const executionSignal = AbortSignal.any([signal, controller.signal, AbortSignal.timeout(90_000)]);
+  const timeout = AbortSignal.timeout(90_000);
+  const executionSignal = AbortSignal.any([signal, controller.signal, cancellation.signal, timeout]);
   const heartbeatSignal = AbortSignal.any([signal, controller.signal, stopHeartbeat.signal]);
-  const heartbeat = watchLease(client, lease, controller, heartbeatSignal, pollMs);
+  if (job.cancel === true) cancellation.abort();
+  const heartbeat = watchLease(client, lease, controller, cancellation, heartbeatSignal, pollMs);
   let result;
   let unconfirmed;
   try {
@@ -82,30 +98,33 @@ async function runTurn(client, jobId, execute, signal, pollMs, retryMs) {
     executionSignal.throwIfAborted();
     result = typeof reply === 'string' && reply.trim() ? { text: reply.trim().slice(0, 12_000) } : { failed: true };
   } catch (error) {
-    result = { failed: true };
+    const reason = error?.code === 'stop_unconfirmed' ? 'stop_unconfirmed' : signal.aborted ? 'runner_stopped'
+      : timeout.aborted || error?.code === 'timeout' ? 'execution_timeout' : 'execution_failed';
+    result = { failed: true, reason };
     if (error?.code === 'stop_unconfirmed') unconfirmed = error;
   } finally {
     stopHeartbeat.abort();
     await heartbeat;
   }
   const outcome = { ...lease, ...result };
-  if (unconfirmed) {
-    if (!controller.signal.aborted) {
-      try {
-        if (signal.aborted) await client.act('finish', outcome, AbortSignal.timeout(2500));
-        else await retry(client, 'finish', outcome, signal, retryMs);
-      } catch { /* The service lease expires if a failure receipt cannot be delivered. */ }
+  if (!controller.signal.aborted) {
+    if (signal.aborted || unconfirmed) {
+      try { await client.act('finish', outcome, AbortSignal.timeout(2500)); }
+      catch { /* The service lease expires if the final receipt cannot be delivered. */ }
+    } else {
+      await retry(client, 'finish', outcome, AbortSignal.any([signal, receiptDeadline]), retryMs, Infinity);
     }
-    throw unconfirmed;
   }
-  if (!signal.aborted && !controller.signal.aborted) await retry(client, 'finish', outcome, signal, retryMs);
+  if (unconfirmed) throw unconfirmed;
 }
 
-export async function runPairedRunner({ client, execute, signal, pollMs = 5000, retryMs = 800, onConnectionState }) {
+export async function runPairedRunner({ client, execute, signal, pollMs = 5000, retryMs = 800, beforePoll, onConnectionState }) {
   let connected;
   try {
     while (!signal.aborted) {
       try {
+        await beforePoll?.();
+        signal.throwIfAborted();
         const { job } = await client.act('poll', {}, signal);
         if (connected !== true) {
           connected = true;
@@ -118,7 +137,7 @@ export async function runPairedRunner({ client, execute, signal, pollMs = 5000, 
       } catch (error) {
         if (error?.code === 'stop_unconfirmed' || error?.status === 401 || error?.status === 403) throw error;
         if (signal.aborted) return;
-        if (connected !== false) {
+        if (error?.status !== 409 && connected !== false) {
           connected = false;
           onConnectionState?.(false);
         }

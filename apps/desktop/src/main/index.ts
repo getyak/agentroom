@@ -25,6 +25,8 @@ import {
   powerMonitor,
   session,
   shell,
+  systemPreferences,
+  type WebContents,
   utilityProcess,
   type IpcMainEvent,
   type IpcMainInvokeEvent,
@@ -505,7 +507,7 @@ function registerPersonalIpc() {
     const action = (input as { action?: unknown } | null)?.action;
     nativeOperations++;
     try {
-      const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export"
+      const parent = action === "connect-managed" || action === "keys-import" || action === "keys-export" || action === "media-save"
         ? BrowserWindow.fromWebContents(event.sender) : null;
       const isTrustedParent = action === "connect-managed" ? () => Boolean(parent && !parent.isDestroyed() && !switchingWorkspace && !quitting && fromPersonal(event)) : undefined;
       return await matrixHost.request(input, parent ?? undefined, isTrustedParent);
@@ -968,8 +970,25 @@ if (!gotLock) {
       });
     }
     if (personalHost) artifactPreviewChecker = new ArtifactPreviewChecker(input => personalHost!.request(input), (target, checks) => personalHost!.reportArtifactPreview(target.workId, target.revisionId, checks));
-    // Deny every permission request (camera, mic, geolocation, ...) except notifications.
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(!personalMode && permission === "notifications"));
+    const fromChatDocument = (contents: WebContents | null, isMainFrame: boolean, url: string | undefined) =>
+      !quitting && !switchingWorkspace && Boolean(mainWindow && contents === mainWindow.webContents &&
+        isMainFrame && url && isOwnUrl(url));
+    if (personalMode) session.defaultSession.setPermissionCheckHandler((contents, permission, _origin, details) =>
+      permission === "media" && details.mediaType === "audio" && fromChatDocument(contents, details.isMainFrame, details.requestingUrl) &&
+      (process.platform !== "darwin" || systemPreferences.getMediaAccessStatus("microphone") === "granted"));
+    session.defaultSession.setPermissionRequestHandler((contents, permission, respond, details) => {
+      if (!personalMode) { respond(permission === "notifications"); return; }
+      if (permission !== "media" || !("mediaTypes" in details) || details.mediaTypes?.length !== 1 ||
+          details.mediaTypes[0] !== "audio" || !fromChatDocument(contents, details.isMainFrame, details.requestingUrl)) {
+        respond(false);
+        return;
+      }
+      if (process.platform !== "darwin") { respond(true); return; }
+      void systemPreferences.askForMediaAccess("microphone").then(
+        allowed => respond(allowed && fromChatDocument(contents, details.isMainFrame, details.requestingUrl)),
+        () => respond(false),
+      );
+    });
     installCsp();
     registerIpc();
     if (personalMode) configureUpdates();

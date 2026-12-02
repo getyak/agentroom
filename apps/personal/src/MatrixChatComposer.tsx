@@ -3,15 +3,16 @@ import { AtSign, Check, Reply, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { ChatSendButton } from "./ChatMessage";
+import { MatrixMediaComposer, type MatrixMediaDrafts } from "./MatrixMedia";
 import { Modal } from "./ConversationPanels";
 import type { MatrixAction } from "./MatrixConversations";
 import type { MatrixMessage, MatrixSnapshot } from "./matrix-contract";
 import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
 import type { Contact } from "./types";
 
-export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, agents, act, draftKey, draft, original, onSent }: {
+export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, agents, act, draftKey, draft, mediaDrafts, original, onSent }: {
   inputRef: RefObject<HTMLTextAreaElement | null>; roomId: string; mxid: string; deviceId: string; agents?: readonly Contact[]; act: MatrixAction;
-  draftKey: string; draft: MatrixDraft; original?: MatrixMessage; onSent(snapshot: MatrixSnapshot): void;
+  draftKey: string; draft: MatrixDraft; mediaDrafts: MatrixMediaDrafts; original?: MatrixMessage; onSent(snapshot: MatrixSnapshot): void;
 }) {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -160,6 +161,8 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     {pickerOpen && <AgentMentionPicker id="matrix-mention-list" className="matrix-chat-mentions" label="选择我的 Agent"
       candidates={candidates} activeIndex={active} onHighlight={setActiveIndex} onChoose={choose} optionTestId={() => "matrix-mention-option"}
       empty={query ? "没有匹配的 Agent" : "本机没有可用的 Agent"} />}
+    <MatrixMediaComposer scope={{ roomId, expectedAccount: mxid, expectedDeviceId: deviceId }} act={act} drafts={mediaDrafts}
+      disabled={sending || Boolean(agentId)} onSent={onSent} />
     <form className="im-composer matrix-chat-composer" onSubmit={submit}>
       {agents && !agentId && <button className="im-icon matrix-chat-mention-trigger" type="button" aria-label="选择我的 Agent" title="选择我的 Agent"
         data-testid="matrix-mention-open" aria-expanded={pickerOpen} aria-controls={pickerOpen ? "matrix-mention-list" : undefined}

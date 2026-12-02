@@ -179,4 +179,4 @@ Local Codex and Pi coauthor through per-run native tool sessions, separately fro
 
 ## Personal workspace server nodes (separate from v0)
 
-The default personal desktop also supports [Tailscale server nodes](personal/remote-nodes.md). These use authenticated `agentroom-node/1` discovery plus per-agent A2A `message/send` and `tasks/get`, not the Matrix bridge/callback/session protocol above. Task IDs equal message IDs and are persisted before a receipt; same-ID changed input conflicts. Unknown interrupted execution never auto-restarts.
+The default personal desktop also supports [Tailscale server nodes](personal/remote-nodes.md). They use authenticated `agentroom-node/1` discovery and per-agent A2A `message/send`, `tasks/get`, and `tasks/cancel`. Task IDs equal message IDs and are persisted before a receipt. Reusing an ID with different input fails. A running task may expose answer text in its status message, and cancellation returns the observed terminal state. Unknown interrupted execution never auto-restarts.

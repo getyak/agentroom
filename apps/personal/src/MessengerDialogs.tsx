@@ -94,8 +94,8 @@ export function ContactEditor({ contact, contacts, initialKind = "agent", onClos
       <label>显示名称<input autoFocus required maxLength={80} value={name} onChange={e => setName(e.target.value)} data-testid="im-contact-name" /></label>
       {contact?.sourceName && <details className="im-contact-source" data-testid="im-contact-name-source"><summary>原服务名称</summary><p>{contact.sourceName}</p>{suggestedName !== name && <button type="button" className="im-text-button" data-testid="im-contact-name-suggestion" onClick={() => setName(suggestedName)}>使用建议短名：{suggestedName}</button>}</details>}
       {kind === "agent" && <>
-        <label>身份与回复方式<textarea rows={4} maxLength={3000} disabled={refreshing} placeholder="例如：你是我的研究伙伴，先核对来源，再给出简洁结论。" value={instructions} onChange={e => setInstructions(e.target.value)} data-testid="im-contact-instructions" /></label>
-        <p className="im-field-hint">身份和聊天记录保存在这台 Mac。更改身份从下一条消息起生效。</p>
+        <label>{contact?.binding?.type === "local" ? "基本身份指令" : "身份与回复方式"}<textarea rows={4} maxLength={3000} disabled={refreshing} placeholder="例如：你是我的研究伙伴，先核对来源，再给出简洁结论。" value={instructions} onChange={e => setInstructions(e.target.value)} data-testid="im-contact-instructions" /></label>
+        <p className="im-field-hint">{contact?.binding?.type === "local" ? "用于群聊和默认身份。私聊和目标运行优先使用这位 Agent 的 SOUL.md 设置。" : "更改身份从下一条消息起生效。"}</p>
       </>}
       <details className="im-contact-disclosure"><summary data-testid="im-contact-appearance">头像与外观</summary><div className="im-contact-disclosure-body">
       {kind === "agent" && <>

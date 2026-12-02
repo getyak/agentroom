@@ -7,7 +7,7 @@ import { Avatar } from "./ContactAvatar";
 import { SharedAgentProfile, sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import { api, key, RequestError } from "./api";
 import { desktopFriendShareUrl, friendShareUrl, readFriendShareHash, type AgentCardShareTarget } from "./friend-share-links";
-import { friendError } from "./FriendsGroups";
+import { friendError } from "./friend-api";
 import { RichText } from "./Markdown";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";

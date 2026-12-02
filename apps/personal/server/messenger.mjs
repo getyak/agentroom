@@ -330,11 +330,23 @@ export class Messenger {
         return [];
       }
       const binding = contact.binding;
+      if (binding.type !== 'local' && basic.attachments.some(attachment => attachment.media)) {
+        const connection = this.store.require('connection', binding.connectionId);
+        if (connection.type !== 'a2a' || connection.node || nativeSource(this.store, connection)) {
+          fail(`${contact.name} 的连接仅接收文本资料，请移除二进制附件后重试`, 409, 'attachment_provider_unsupported');
+        }
+      }
       const input = validateInput({ ...body, mode: binding.type === 'local' ? 'codex' : 'connection',
         localAgentId: binding.localAgentId || contact.chatBackend?.localAgentId || 'codex', connectionId: binding.connectionId, action: undefined });
       const deviceRequest = thread.purpose === 'device_request';
-      const goal = !deviceRequest && this.store.get('agent_control', contact.id)?.goal;
-      const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot: { ...identity(contact), ...(goal?.text ? { goal: structuredClone(goal) } : {}) },
+      const contactSnapshot = identity(contact);
+      if (thread.kind === 'direct' && !thread.purpose && !thread.sharedAgent && !publication && actorId === SELF &&
+          binding.type === 'local' && !contact.systemRole) {
+        const soul = this.workspaces.soulForRun(contact.id);
+        // Owner chat receives the document as workspace context. Goal runs get only the persona.
+        if (soul) contactSnapshot.instructions = goalSchedule ? soul : '';
+      }
+      const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot,
         ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
         ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total }, preservePending: true } : {}),
@@ -364,7 +376,7 @@ export class Messenger {
     }
     if (!inputs.length) {
       messageId = id('msg');
-      thread.messages.push({ id: messageId, role: 'user', text: basic.text, attachments: basic.attachments.map(a => ({ ...a, id: id('att'), size: Buffer.byteLength(a.text) })), createdAt: now() });
+      thread.messages.push({ id: messageId, role: 'user', text: basic.text, attachments: basic.attachments.map(a => ({ ...a, id: id('att'), size: a.media?.size ?? Buffer.byteLength(a.text) })), createdAt: now() });
     }
     const message = thread.messages.find(m => m.id === messageId);
     Object.assign(message, { contactId: actorId, recipientIds: [...thread.memberIds], replyTo: reply?.id || null, ...(publication ? { groupShareId: publication.id } : {}), ...(skippedContacts.length ? { skippedContacts } : {}), deliveryState: publication ? 'saved' : thread.memberIds.some(x => x !== SELF && this.store.require('contact', x).kind === 'human') ? 'local_only' : 'saved' });

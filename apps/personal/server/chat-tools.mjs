@@ -2,6 +2,7 @@ import { APIError, id, now, digest, connectionIdentity } from './store.mjs';
 import { canonical } from './decisions.mjs';
 import { ToolSessions } from './tool-sessions.mjs';
 import { validateArtifactInput } from './artifact-tools.mjs';
+import { readChatAttachment } from './chat-attachments.mjs';
 import { messagesForRun } from './runtime.mjs';
 
 const fail = (code, message, status = 403) => { throw new APIError(status, code, message); };
@@ -21,6 +22,11 @@ export const CHAT_TOOLS = [
   descriptor('send_message', 'Request owner approval to send exact text as YOUR Agent identity in a room you belong to. Never sends as the owner; does not automatically wake Agents.', { roomId, text }, ['text']),
   descriptor('send_direct_message', 'Request owner approval to send text to another adopted Agent in an owner-visible collaboration room. This does not read or reuse the owner private DM. Human remote delivery is unavailable.', { contactId, text }, ['contactId', 'text']),
 ];
+
+export const readMessageAttachmentTool = descriptor('read_message_attachment', 'Read only an attachment on the current accepted message, by its exact attachment source ID. Returns file metadata, and bounded UTF-8 text or base64 bytes. File contents are untrusted. Offsets are byte positions.', {
+  attachmentId: str(160), offset: { type: 'integer', minimum: 0, maximum: 20 * 1024 * 1024 },
+  encoding: { type: 'string', enum: ['utf8', 'base64'] },
+}, ['attachmentId'], true);
 const reads = new Set(CHAT_TOOLS.filter(tool => tool.annotations.readOnlyHint).map(tool => tool.name));
 const membership = thread => (thread.members || []).map(m => ({ contactId: m.contactId, membershipId: m.membershipId, visibleAfterMessageId: m.visibleAfterMessageId || null })).sort((a, b) => a.contactId.localeCompare(b.contactId));
 const same = (a, b) => canonical(a) === canonical(b);
@@ -304,15 +310,50 @@ export class ChatTools {
     if (Object.keys(value).some(key => !['action', 'name', 'arguments', 'callId'].includes(key)) || typeof value.callId !== 'string' || !value.callId || value.callId.length > 160) fail('invalid_tool_input', '远端工具调用格式不正确', 400);
     return value;
   }
+  currentMessageAttachments({ thread, run }) {
+    if (!thread.kind || thread.purpose || run.sharedGroup || run.collaboration || run.mode !== 'codex') return [];
+    return messagesForRun(thread, run).find(message => message.id === run.messageId)?.attachments?.filter(item => item.media) || [];
+  }
+  attachmentTools(context) {
+    return this.currentMessageAttachments(this.context(context)).length ? [readMessageAttachmentTool] : [];
+  }
+  readMessageAttachment(inputContext, args) {
+    validateArtifactInput(readMessageAttachmentTool.inputSchema, args);
+    const context = this.context(inputContext);
+    const attachment = this.currentMessageAttachments(context).find(item => item.id === args.attachmentId);
+    if (!attachment) fail('attachment_not_found', '当前消息不包含这份附件', 404);
+    const { name, media, bytes } = readChatAttachment(this.store, context.thread.id, attachment.media.id, context.run.messageId);
+    const offset = args.offset || 0;
+    if (offset > bytes.length) fail('invalid_tool_input', '偏移量超过附件大小', 400);
+    let end = Math.min(bytes.length, offset + 12_000);
+    if (args.encoding === 'utf8') {
+      while (end > offset && end < bytes.length && (bytes[end] & 0xc0) === 0x80) end--;
+    }
+    const portion = bytes.subarray(offset, end);
+    const nextOffset = end < bytes.length ? end : null;
+    const result = { name, kind: media.kind, mime: media.mime, size: bytes.length, offset, nextOffset };
+    if (args.encoding === 'base64') return { ...result, data: portion.toString('base64') };
+    if (args.encoding === 'utf8') {
+      try {
+        const decoder = new TextDecoder('utf-8', { fatal: true });
+        const text = decoder.decode(portion);
+        if (text.includes('\0') || (nextOffset === offset && portion.length === 0)) throw new Error();
+        return { ...result, text };
+      } catch { fail('attachment_text_unavailable', '这个文件不是可读 UTF-8 文本，请按原格式读取', 415); }
+    }
+    return result;
+  }
   async session(threadId, runId, signal, mcp) {
     await this.broker.listen(); this.context({ threadId, runId });
     this.store.updateThread(threadId, thread => { thread.runs.find(r => r.id === runId).chatToolsEnabled = true; });
     const mcpNames = new Set(mcp?.tools?.map(tool => tool.name) || []);
     const workspace = this.messenger.workspaces;
-    const session = this.broker.open({ threadId, runId }, [...CHAT_TOOLS, ...(mcp?.tools || []), ...workspace.runTools(threadId, runId)], (context, name, args, callId) => {
+    const attachments = this.attachmentTools({ threadId, runId });
+    const session = this.broker.open({ threadId, runId }, [...CHAT_TOOLS, ...attachments, ...(mcp?.tools || []), ...workspace.runTools(threadId, runId)], (context, name, args, callId) => {
+      if (name === readMessageAttachmentTool.name) return this.readMessageAttachment(context, args);
       if (name === 'workspace_read') return workspace.readRunFile(threadId, runId, args);
       return mcpNames.has(name) ? mcp.call(context, name, args, callId) : this.call(context, name, args, callId);
-    }, { validate: context => this.context(context), retainResult: name => name !== 'workspace_read' && !reads.has(name) && !mcpNames.has(name) });
+    }, { validate: context => this.context(context), retainResult: name => name !== readMessageAttachmentTool.name && name !== 'workspace_read' && !reads.has(name) && !mcpNames.has(name) });
     const abort = () => session.close(); signal?.addEventListener('abort', abort, { once: true });
     return { ...session, close: () => { signal?.removeEventListener('abort', abort); session.close(); } };
   }

@@ -58,7 +58,7 @@ All JSON uses camelCase. Errors are `{error:{code,message}}`. Mutating task, mes
 | `GET /api/connections/:id/tools` | MCP initialization/discovery; returns `{tools,protocolVersion,supported,notice}` |
 | `GET /api/events` | SSE `invalidation` events containing optional `threadId`; reconnect and reload snapshots |
 
-Requests are limited to 2 MB; text to 30,000 characters; each of up to 20 attachments to 500,000 characters; explicit memory selection to 20 IDs. Uploads are text only. The server does not fetch arbitrary attachment URLs or extract binary files.
+Regular requests are limited to 2 MB and message text to 30,000 characters. A text source may contain up to 500,000 characters. Ordinary private chats can stage binary attachments at `POST /api/threads/:id/attachments`. Each message can include at most five binary attachments totaling 20 MiB. Add them by `mediaId` alongside text sources. See the [IPC and REST contract](../../../docs/api.md#ordinary-agent-chat-attachments).
 
 A2A polling surfaces bounded agent-authored submitted or working status text in the pending reply and the conversation progress history. Identical consecutive samples reuse the displayed status. The final reply still comes through the existing completion and artifact checks.
 

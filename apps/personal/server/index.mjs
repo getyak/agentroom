@@ -6,6 +6,7 @@ import { readFile, stat, realpath } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { APIError, PersonalStore, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
+import { bindChatAttachments, chatAttachmentLimit, draftChatAttachment, readChatAttachment, removeDraftChatAttachment, stageChatAttachment } from './chat-attachments.mjs';
 import { PersonalWorker, codexAvailable, validatedPlannedAction } from './runtime.mjs';
 import { discoverMCP, initializeMCP, readMCPCatalog } from './mcp-sdk.mjs';
 import { ChatTools } from './chat-tools.mjs';
@@ -57,20 +58,30 @@ function textValue(value, name, maximum, optional = false) {
   return value.trim();
 }
 
-function validateInput(store, body) {
+function validateInput(store, body, threadId) {
   const text = textValue(body.text, 'text', 30_000, true);
   const mode = body.mode || 'codex';
   if (!['codex', 'local', 'connection'].includes(mode)) invalid('mode 必须是 codex、local 或 connection');
   const localAgentId = body.localAgentId || store.get('setting', 'local-agent')?.agentId || 'codex';
   if (!['codex', 'claude', 'pi'].includes(localAgentId) && store.get('contact', `agent_${localAgentId}`)?.profile?.runtime?.protocol !== 'acp') invalid('请选择已经支持执行的本机助手');
   if (mode === 'codex') store.assertExecutorReady(localAgentId);
-  if (!Array.isArray(body.attachments ?? []) || (body.attachments?.length || 0) > 20) invalid('每次最多上传 20 份文本资料');
+  if (!Array.isArray(body.attachments ?? []) || (body.attachments?.length || 0) > 20) invalid('每次最多上传 20 份资料');
+  const mediaIds = new Set();
+  let mediaBytes = 0;
   const attachments = (body.attachments || []).map((item) => {
+    if (item && Object.hasOwn(item, 'mediaId')) {
+      if (!threadId || Object.keys(item).length !== 1 || mediaIds.has(item.mediaId)) invalid('附件必须来自当前聊天，且每份只能发送一次');
+      const attachment = draftChatAttachment(store, threadId, item.mediaId);
+      mediaIds.add(item.mediaId);
+      mediaBytes += attachment.size;
+      if (mediaIds.size > 5 || mediaBytes > chatAttachmentLimit) invalid('每条消息最多附 5 份文件，合计 20 MiB');
+      return attachment;
+    }
     const name = textValue(item?.name, '附件名称', 200);
     if (typeof item.text !== 'string' || item.text.length > 500_000 || !item.text.trim()) invalid('附件正文必须是长度不超过 500000 的非空文本');
     return { name, text: item.text };
   });
-  if (!text && !attachments.length) invalid('请输入任务或上传文本资料');
+  if (!text && !attachments.length) invalid('请输入消息或添加附件');
   if (!Array.isArray(body.memoryIds ?? []) || (body.memoryIds?.length || 0) > 20) invalid('memoryIds 必须是最多 20 个显式记忆 ID');
   for (const memoryId of body.memoryIds || []) store.require('memory', memoryId);
   if (mode === 'connection') {
@@ -106,12 +117,12 @@ function endpointURL(value) {
   return parsed.href;
 }
 
-async function readJSON(request) {
+async function readJSON(request, maximum = 2_000_000) {
   if (!request.headers['content-type']?.split(';')[0].trim().startsWith('application/json')) throw new APIError(415, 'unsupported_media_type', '请求必须使用 application/json');
   let size = 0, chunks = [];
   for await (const chunk of request) {
     size += chunk.length;
-    if (size > 2_000_000) throw new APIError(413, 'request_too_large', '请求内容最多 2 MB');
+    if (size > maximum) throw new APIError(413, 'request_too_large', '请求内容超过大小限制');
     chunks.push(chunk);
   }
   try {
@@ -390,7 +401,16 @@ export async function createPersonalServer(options = {}) {
     switchPrepared = false; scheduler.closed = false; scheduler.start(options.schedulerTickMs ?? 30_000);
     if (federatedAgentHost) { federatedAgentHost.suspended = false; federatedAgentHost.authorityChanged(); }
   };
-  const appendChatMessage = (thread, body) => messenger.appendMessage(thread, body, input => validateInput(store, input));
+  const appendChatMessage = (thread, body) => {
+    const threadId = thread.id;
+    const binary = Array.isArray(body.attachments) && body.attachments.some(item => item && Object.hasOwn(item, 'mediaId'));
+    if (binary && (thread.purpose || playrooms.current(threadId)?.state === 'published')) {
+      throw new APIError(409, 'attachment_chat_scope', '这段会话仅接受文本资料');
+    }
+    const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId));
+    if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
+    return result;
+  };
   try {
     mobileCompanion = mobileConfig && createMobileCompanion({
       config: mobileConfig, store, messenger, decisions,
@@ -431,7 +451,7 @@ export async function createPersonalServer(options = {}) {
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('Cache-Control', 'no-store');
-    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+    response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src blob:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
     try {
       if (switchPrepared && mutating) throw new APIError(409, 'workspace_switching', '工作区正在切换，没有接受新的操作');
       const boundPort = server.address()?.port || port;
@@ -604,6 +624,9 @@ export async function createPersonalServer(options = {}) {
         }
       }
       if (method === 'GET' && path === '/api/contacts') return json(response, 200, { contacts: messenger.sync(await localAgents()) });
+      if (method === 'GET' && (match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace\/soul$/))) {
+        return json(response, 200, { file: messenger.workspaces.readSoul(match[1]) });
+      }
       if ((match = path.match(/^\/api\/contacts\/([A-Za-z0-9_-]+)\/workspace$/))) {
         const contactId = match[1];
         if (method === 'GET') return json(response, 200, messenger.workspaces.get(contactId));
@@ -910,6 +933,27 @@ export async function createPersonalServer(options = {}) {
         const { changed, ...state } = unread.markRead(match[1], body.messageId);
         if (changed) notify({ threadId: match[1] });
         return json(response, 200, state);
+      }
+      if ((match = path.match(/^\/api\/threads\/([^/]+)\/attachments(?:\/([a-zA-Z0-9_-]{16,100}))?$/))) {
+        const [, threadId, attachmentId] = match;
+        const thread = store.require('thread', threadId);
+        if (!thread.kind || thread.purpose || thread.federatedAgentScope || !thread.memberIds?.includes('self')) {
+          throw new APIError(409, 'attachment_chat_scope', '附件可用于普通工作区聊天');
+        }
+        if (method === 'POST' && !attachmentId) {
+          const body = await readJSON(request, Math.ceil(chatAttachmentLimit / 3) * 4 + 4096);
+          if (Object.keys(body).some(key => !['name', 'mime', 'data', 'uploadId'].includes(key))) invalid('附件包含不支持的字段');
+          if (playrooms.current(threadId)?.state === 'published') throw new APIError(409, 'attachment_chat_scope', '公开群聊请使用文本资料');
+          return json(response, 201, stageChatAttachment(store, threadId, body));
+        }
+        if (method === 'GET' && attachmentId) {
+          const { bytes, ...attachment } = readChatAttachment(store, threadId, attachmentId);
+          return json(response, 200, { ...attachment, data: bytes.toString('base64') });
+        }
+        if (method === 'DELETE' && attachmentId) {
+          removeDraftChatAttachment(store, threadId, attachmentId);
+          return json(response, 200, { ok: true });
+        }
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/messages$/))) {
         const threadId = match[1], body = await readJSON(request);

@@ -128,7 +128,7 @@ function taskView(task, viewPart) {
 
 function validateWireIdentity(payload, protocolBinding, method, vault) {
   const result = protocolBinding === 'JSONRPC' ? payload?.result : payload;
-  const task = method === 'tasks/get' ? result : result?.task ?? (result?.kind === 'task' ? result : null);
+  const task = method === 'tasks/get' || method === 'tasks/cancel' ? result : result?.task ?? (result?.kind === 'task' ? result : null);
   const message = result?.message ?? result?.msg ?? (result?.kind === 'message' ? result : null);
   const value = task ?? message;
   if (!value) return; // The SDK handles protocol errors and missing payloads.
@@ -176,13 +176,17 @@ export async function callStandardA2A(connection, method, params, signal, vault,
   try {
     const client = await factory.createFromAgentCard({ name: connection.name,
       supportedInterfaces: [{ url: endpoint.href, protocolBinding, protocolVersion, tenant }] });
-    if (method === 'tasks/get') {
-      if (protocolBinding === 'HTTP+JSON' && dotSegment(params.id)) throw new APIError(502, 'invalid_a2a_identity', '远端返回的任务标识不能用于查询');
-      return vault.redact(taskView(await client.getTask({ id: params.id }, { signal }), viewPart));
+    if (method === 'tasks/get' || method === 'tasks/cancel') {
+      if (protocolBinding === 'HTTP+JSON' && dotSegment(params.id)) throw new APIError(502, 'invalid_a2a_identity', '远端返回的任务标识不能用于操作');
+      const args = { id: params.id };
+      const task = method === 'tasks/get' ? await client.getTask(args, { signal }) : await client.cancelTask(args, { signal });
+      return vault.redact(taskView(task, viewPart));
     }
     const message = vault.redact(params.message);
     const result = await client.sendMessage({ message: { messageId: message.messageId, role: Role.ROLE_USER,
-      parts: message.parts.map(part => ({ content: { $case: 'text', value: part.text } })) } }, { signal });
+      parts: message.parts.map(part => part.kind === 'file'
+        ? { content: { $case: 'raw', value: Buffer.from(part.file.bytes, 'base64') }, filename: part.file.name, mediaType: part.file.mimeType }
+        : { content: { $case: 'text', value: part.text } }) } }, { signal });
     return vault.redact('messageId' in result ? messageView(result, viewPart) : taskView(result, viewPart));
   } catch (error) {
     if (error instanceof APIError) throw error;

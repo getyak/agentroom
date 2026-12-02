@@ -57,6 +57,7 @@ export type Attachment = {
   name: string;
   text: string;
   size?: number;
+  media?: { id: string; threadId: string; kind: "image" | "audio" | "file"; mime: string; size: number };
 };
 export type Reaction = { emoji: string; contactId: string; contactSnapshot?: Contact; runId?: string; createdAt: string };
 export type IMSettings = { version: number; allowSilence: boolean };

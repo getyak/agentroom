@@ -1,3 +1,4 @@
+import { matrixMediaLimit } from "../../../personal/src/matrix-contract";
 import type { PersonalDesktopBridge, DesktopCommand } from "@agentstudio/personal/desktop-contract";
 import type { NativeIntegrationRequest } from "@agentstudio/personal/desktop-contract";
 export type { PersonalDesktopBridge as AgentStudioPersonal, DesktopMethod } from "@agentstudio/personal/desktop-contract";
@@ -33,8 +34,11 @@ export const PERSONAL_IPC = {
 } as const;
 
 const opaqueId = "[A-Za-z0-9_-]{1,160}";
+const chatAttachmentUpload = new RegExp(`^/api/threads/${opaqueId}/attachments$`);
+const chatAttachmentItem = new RegExp(`^/api/threads/${opaqueId}/attachments/[A-Za-z0-9_-]{16,100}$`);
 const routes: Record<PersonalRequest["method"], RegExp[]> = {
   GET: [
+    chatAttachmentItem,
     /^\/api\/friends$/,
     /^\/api\/assistants$/,
     /^\/api\/mcp\/access$/,
@@ -61,12 +65,13 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     new RegExp(`^/api/contacts/${opaqueId}$`),
     new RegExp(`^/api/contacts/${opaqueId}/(control|usage|workspace)$`),
     new RegExp(`^/api/contacts/${opaqueId}/workspace/proposals$`),
-    new RegExp(`^/api/contacts/${opaqueId}/workspace/(index|lifecycle)$`),
+    new RegExp(`^/api/contacts/${opaqueId}/workspace/(index|lifecycle|soul)$`),
     /^\/api\/host\/discovery$/,
     new RegExp(`^/api/(threads|artifacts)/${opaqueId}$`),
     new RegExp(`^/api/connections/${opaqueId}/tools$`),
   ],
   POST: [
+    chatAttachmentUpload,
     /^\/api\/friends$/,
     /^\/api\/friends\/(watch|group-codex)$/,
     /^\/api\/assistants\/(refresh|install)$/,
@@ -107,7 +112,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     new RegExp(`^/api/threads/${opaqueId}/(messages|read|retry|reconcile|cancel)$`),
     new RegExp(`^/api/decisions/${opaqueId}$`),
   ],
-  DELETE: [new RegExp(`^/api/(connections|memories)/${opaqueId}$`)],
+  DELETE: [chatAttachmentItem, new RegExp(`^/api/(connections|memories)/${opaqueId}$`)],
 };
 
 export function readNativeIntegration(value: unknown): NativeIntegrationRequest {
@@ -140,7 +145,7 @@ export function readPersonalRequest(value: unknown): PersonalRequest {
   if (!routes[method].some((route) => route.test(input.path as string))) throw new Error("Personal route is not allowed");
   if (method === "POST") {
     if (!input.body || typeof input.body !== "object" || Array.isArray(input.body)) throw new Error("A JSON object is required");
-    if (new TextEncoder().encode(JSON.stringify(input.body)).byteLength > 2_000_000) throw new Error("Personal request is too large");
+    if (new TextEncoder().encode(JSON.stringify(input.body)).byteLength > (chatAttachmentUpload.test(input.path) ? Math.ceil(matrixMediaLimit / 3) * 4 + 4096 : 2_000_000)) throw new Error("Personal request is too large");
   } else if (input.body !== undefined) throw new Error("This personal method does not accept a body");
   return { path: input.path, method, ...(input.body === undefined ? {} : { body: input.body }) };
 }
@@ -164,5 +169,5 @@ export function personalCsp(developmentUrl?: string): string {
     script.push("'unsafe-inline'");
     connect.splice(0, 1, dev.origin, `${dev.protocol === "https:" ? "wss:" : "ws:"}//${dev.host}`);
   }
-  return ["default-src 'none'", `script-src ${script.join(" ")}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "font-src 'self' data:", `connect-src ${connect.join(" ")}`, "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "object-src 'none'", "frame-src agentroom-artifact:"].join("; ");
+  return ["default-src 'none'", `script-src ${script.join(" ")}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:", "media-src blob:", "font-src 'self' data:", `connect-src ${connect.join(" ")}`, "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'", "object-src 'none'", "frame-src agentroom-artifact:"].join("; ");
 }

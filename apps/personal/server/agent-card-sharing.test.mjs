@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { DatabaseSync } from 'node:sqlite';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
+import { AgentCardHost } from './agent-card-host.mjs';
+import { APIError, PersonalStore } from './store.mjs';
 
 async function fixture(t) {
   const temp = await mkdtemp(join(tmpdir(), 'agentroom-agent-cards-'));
@@ -49,12 +52,38 @@ async function fixture(t) {
   const create = (auth, fields = {}) => ok('card-create', {
     clientId: randomUUID(), localAgentId: 'local_codex', name: 'Codex', description: '聊聊书', audience: 'public', ...fields,
   }, auth);
-  return { raw, ok, open, create, login, advance: ms => { now += ms; }, get now() { return now; }, async restart() {
+  return { raw, ok, open, create, login, databasePath: join(temp, 'friends.sqlite'), advance: ms => { now += ms; }, get now() { return now; }, async restart() {
     const previous = service;
     service = await openFriendsService({ ...options, origin: previous.origin });
     await previous.close();
   } };
 }
+
+test('expired approvals cannot hide an active visitor authorization from the owner inbox', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('retention-owner@example.test');
+  const { card } = await f.create(owner.auth);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    const conversation = db.prepare(`INSERT INTO agent_card_conversations
+      (id,card_id,nickname,access,request_id,decision,expires_at,created_at,updated_at) VALUES (?,?,?,'allowed',?,?,?,?,?)`);
+    const message = db.prepare(`INSERT INTO agent_card_messages
+      (id,conversation_id,client_id,role,text,status,created_at) VALUES (?,?,?,'visitor','Synthetic request','pending',?)`);
+    const add = (id, decision, updatedAt, expiresAt) => {
+      const request = randomUUID();
+      conversation.run(id, card.id, 'Visitor', request, decision, expiresAt, updatedAt, updatedAt);
+      message.run(request, id, request, updatedAt);
+    };
+    db.exec('BEGIN');
+    add('active-older-grant', '30d', f.now - 86_400_000, f.now + 10_000);
+    for (let i = 0; i < 80; i++) add(`expired-grant-${i}`, 'once', f.now - 7_200_000 + i, f.now - 3_600_000 + i);
+    db.exec('COMMIT');
+  } finally { db.close(); }
+  const { requests } = await f.ok('card-inbox', {}, owner.auth);
+  assert.equal(requests.length, 80);
+  assert.deepEqual([requests[0].id, requests[0].status], ['active-older-grant', 'allowed']);
+  assert(requests.slice(1).every(item => item.status === 'expired'));
+});
 
 test('a person can feature only an active public Agent conversation link they own', async t => {
   const f = await fixture(t);
@@ -155,6 +184,7 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   assert.equal(request.id, visitor.conversation.id);
   assert.equal(request.status, 'pending');
   assert.equal(request.text, send.text);
+  assert.equal(request.requestedAt, f.now);
   const decision = { conversationId: request.id, requestId: request.requestId, decision: 'once' };
   assert.equal((await f.raw('card-decide', decision, visitor.auth)).status, 403);
   assert.equal((await f.ok('card-decide', decision, owner.auth)).requests[0].expiresAt, f.now + 3600_000);
@@ -192,6 +222,10 @@ test('public visitor approval is scoped to conversation, survives restart, suppo
   const expired = await f.ok('card-view', { token }, app.auth);
   assert.equal(expired.access, 'unrequested');
   assert.equal(expired.messages.at(-1).status, 'failed');
+  const [historic] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  assert.deepEqual([historic.requestId, historic.status, historic.decision, historic.requestedAt],
+    [request.requestId, 'expired', 'once', request.requestedAt]);
+  assert.equal((await f.raw('card-decide', { ...decision, decision: 'deny' }, owner.auth)).status, 409);
   assert.equal((await f.raw('card-finish', { ...followClaim, text: '延误结果' }, owner.auth)).status, 403);
   assert.equal((await f.ok('card-send', { ...next, clientId: randomUUID() }, app.auth)).access, 'pending');
   assert.equal((await f.raw('card-decide', decision, owner.auth)).status, 409);
@@ -338,4 +372,74 @@ test('approval and withdrawal bind to source device, support day grants and stop
     }
     assert.equal((await f.raw('card-finish', { ...claim, text: '迟到结果' }, owner.auth)).status, 403);
   }
+});
+
+test('pending question resumes on its source host and a tool read rechecks withdrawal', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner@example.test');
+  const dataDir = await mkdtemp(join(tmpdir(), 'agentroom-card-revocation-'));
+  await mkdir(join(dataDir, '.codex'));
+  await writeFile(join(dataDir, '.codex/auth.json'), JSON.stringify({ OPENAI_API_KEY: 'synthetic-card-test' }), { mode: 0o600 });
+  const store = new PersonalStore(dataDir);
+  const calls = [];
+  const friends = {
+    origin: 'https://friends.example.test',
+    session: { profileCode: owner.profile.code, credentialRef: 'source-test-session' },
+    async act({ action, ...fields }) {
+      calls.push(action);
+      const { status, body } = await f.raw(action, fields, owner.auth);
+      if (status !== 200) throw new APIError(status, body.error.code, body.error.message);
+      return body;
+    },
+  };
+  const opening = '京都で一人旅に向く街を教えてください。';
+  let decision;
+  let executions = 0;
+  const reads = [];
+  let stopped = false;
+  const host = new AgentCardHost(store, friends, null, {
+    deps: { home: dataDir, env: { PATH: process.env.PATH } },
+    resolveBinding: async () => ({ backend: 'codex', execution: { agentId: 'codex', model: 'synthetic' }, fingerprint: 'test' }),
+    async runAgent({ beforeDispatch, signal, toolSession }) {
+      executions++;
+      await beforeDispatch();
+      const read = () => fetch(toolSession.endpoint, { method: 'POST',
+        headers: { authorization: `Bearer ${toolSession.token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'room_read', arguments: {}, callId: 'same-read' }) });
+      const initial = await read();
+      reads.push({ status: initial.status, body: await initial.json() });
+      await f.ok('card-decide', { ...decision, decision: 'deny' }, owner.auth);
+      const after = await read();
+      reads.push({ status: after.status, body: await after.json() });
+      stopped = signal.aborted;
+      return { markdown: 'WITHDRAWN_REPLY' };
+    },
+  });
+  t.after(async () => { await host.close(); store.close(); await rm(dataDir, { recursive: true, force: true }); });
+
+  const { card } = await host.create({ action: 'card-create', clientId: randomUUID(), localAgentId: 'local_codex',
+    name: '旅行 Agent', description: '讨论旅行计划', audience: 'public' });
+  const visitor = await f.open(card, { nickname: '旅行者' });
+  const send = { token: card.token, clientId: randomUUID(), text: opening };
+  assert.equal((await f.ok('card-send', send, visitor.auth)).access, 'pending');
+  await host.tick();
+  assert.equal(executions, 0);
+
+  const [request] = (await f.ok('card-inbox', {}, owner.auth)).requests;
+  decision = { conversationId: request.id, requestId: request.requestId, decision: 'once' };
+  await f.ok('card-decide', decision, owner.auth);
+  await host.tick();
+
+  assert.equal(executions, 1);
+  assert.equal(reads[0].status, 200);
+  assert.equal(reads[0].body.result.task, opening);
+  assert.equal(reads[1].status, 403);
+  assert.equal(reads[1].body.error.code, 'card_access_denied');
+  assert.equal(reads[1].body.result, undefined);
+  assert.equal(stopped, true);
+  assert.equal(calls.includes('card-finish'), false);
+  const view = await f.ok('card-view', { token: card.token }, visitor.auth);
+  assert.equal(view.access, 'denied');
+  assert.deepEqual(view.messages.map(({ role, text, status }) => ({ role, text, status })),
+    [{ role: 'visitor', text: opening, status: 'denied' }]);
 });

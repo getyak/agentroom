@@ -38,13 +38,18 @@ import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { Friends } from "./Friends";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
+import { createMatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
 import { MyProfile } from "./MyProfile";
-import { ApprovalRow, ApprovalSource } from "./ApprovalSource";
-import { isWorkspaceApproval, relationshipApprovals, RelationshipApprovalDetail, RelationshipApprovalRow, type CollaborationApprovals } from "./RelationshipApprovals";
+import { ApprovalSource } from "./ApprovalSource";
+import { ApprovalInboxRow, approvalEmptyText, ApprovalModes } from "./ApprovalInbox";
+import { approvalInboxItems, approvalOperationKey, filterApprovalInbox, isWorkspaceApproval, unresolvedApproval, type ApprovalMode } from "./approval-inbox";
+import { relationshipApprovals, RelationshipApprovalDetail, type CollaborationApprovals } from "./RelationshipApprovals";
+import { VoiceRecording } from "./VoiceRecording";
+import { attachmentData, attachmentPath, ChatAttachmentContent } from "./ChatAttachmentContent";
+import { matrixMediaLimit } from "./matrix-contract";
 import { DraftAttachments } from "./DraftAttachments";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
-import { approvalContact, approvalSender } from "./approval-identity";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
 import { emptyDraft, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
@@ -92,7 +97,6 @@ export function App() {
   return <FriendsAccountProvider keepFresh><ContactLabelsProvider><Messenger /></ContactLabelsProvider></FriendsAccountProvider>;
 }
 
-const unresolvedApproval = (decision: { state: string }) => ["pending", "sending", "unknown"].includes(decision.state);
 
 function Messenger() {
   const desktop = desktopBridge();
@@ -100,6 +104,7 @@ function Messenger() {
   const hasLabelFilter = Boolean(labels?.active.length);
   const matrix = useMatrix(desktop);
   const matrixAccount = matrix.snapshot?.account;
+  const matrixMediaDrafts = useMemo(createMatrixMediaDrafts, [matrixAccount?.mxid, matrixAccount?.deviceId]);
   const [matrixViewOwner, setMatrixViewOwner] = useState<string>();
   const [chosenMatrixRoom, setMatrixRoomId] = useState<string | null>(null);
   const [chosenMatrixAgent, setMatrixAgent] = useState<MatrixAgentTarget>();
@@ -155,7 +160,8 @@ function Messenger() {
   const [mentionIndex, setMentionIndex] = useState(0), [dismissedMention, setDismissedMention] = useState("");
   const [mentionCaretAtEnd, setMentionCaretAtEnd] = useState(true);
   const [contactSelection, setContactSelection] = useState<{ kind: "local" | "matrix"; id: string } | null>(null);
-  const [approvalId, setApprovalId] = useState<string | null>(null);
+  const [approvalKey, setApprovalKey] = useState<string | null>(null);
+  const [approvalMode, setApprovalMode] = useState<ApprovalMode>("pending");
   const [mobileDetail, setMobileDetail] = useState(() => Boolean(selectedId() || new URL(location.href).searchParams.get("artifact")));
   const [listHidden, setListHidden] = useState(() => read<unknown>("listHidden", false) === true);
   const [preferences, setPreferences] = useState<boolean | "account">(false), [newChat, setNewChat] = useState(false);
@@ -183,7 +189,6 @@ function Messenger() {
   const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
   const [shareAgentId, setShareAgentId] = useState<string>();
   const [shareCardId, setShareCardId] = useState<string>();
-  const [visitorRequestId, setVisitorRequestId] = useState<string>();
   const viewingApprovals = screen === "approvals";
   // Older standalone services do not advertise account readiness. Probe the inbox when opened.
   const visitorApprovals = useVisitorApprovals(data?.friendsAccountReady === true ||
@@ -197,7 +202,13 @@ function Messenger() {
     setFriendsOpen(true);
   }), [desktop]);
   const [meOpen, setMeOpen] = useState<boolean | "login">(false);
-  const [approvalNotice, setApprovalNotice] = useState("");
+  const [approvalNotice, setApprovalNotice] = useState<{ message: string; key: string }>();
+  const approvalEpoch = useRef(0);
+  const clearApprovalSelection = useCallback(() => {
+    approvalEpoch.current++;
+    setApprovalKey(null);
+    setApprovalNotice(undefined);
+  }, []);
   const [approvalAgentId, setApprovalAgentId] = useState<string | null>(null);
   const [profileId, setProfileId] = useState<string | null>(null);
   const [groupEditor, setGroupEditor] = useState<Thread | "new" | null>(null);
@@ -238,16 +249,14 @@ function Messenger() {
   const workspaceContact = thread?.kind === "direct" && !thread.purpose && !thread.sharedAgent && directContact?.kind === "agent" && !directContact.systemRole && directContact.added !== false &&
     directContact.binding?.type === "local" && ["codex", "claude", "pi"].includes(directContact.binding.localAgentId) ? directContact : undefined;
   const approvalAgent = contacts.find(c => c.id === approvalAgentId);
-  const visitorPending = visitorApprovals.requests.filter(request => request.status === "pending").length;
   const shareCard = contacts.find(item => item.id === shareCardId);
   const openAgentSharing = (id: string) => { setProfileId(null); setShareCardId(id); };
-  const workspaceApprovals = approvals.filter(isWorkspaceApproval);
-  const scopedApprovals = approvalAgentId ? workspaceApprovals.filter(a => a.contact?.id === approvalAgentId) : workspaceApprovals;
-  const pending = workspaceApprovals.filter(a => unresolvedApproval(a));
-  const relationships = relationshipApprovals(friendsState, matrix.snapshot, matrix.agentApprovals, collaborationApprovals, contacts);
-  const scopedRelationships = approvalAgentId ? relationships.filter(item => item.agentId === approvalAgentId) : relationships;
-  const relationshipPending = scopedRelationships.filter(item => item.state === "incoming");
-  const pendingCount = pending.length + relationships.filter(item => item.state === "incoming").length + visitorPending;
+  const inbox = useMemo(() => approvalInboxItems(approvals,
+    relationshipApprovals(friendsState, matrix.snapshot, matrix.agentApprovals, collaborationApprovals, contacts),
+    visitorApprovals.requests, contacts),
+  [approvals, friendsState, matrix.snapshot, matrix.agentApprovals, collaborationApprovals, contacts, visitorApprovals.requests]);
+  const actionableApprovals = inbox.filter(item => item.needsDecision);
+  const pendingCount = actionableApprovals.length;
   const toggleList = useCallback(() => {
     if (!window.matchMedia("(min-width: 761px)").matches) return;
     const focusWasInList = document.getElementById("im-list")?.contains(document.activeElement);
@@ -348,7 +357,7 @@ function Messenger() {
         const approval = snapshot?.approvals.find(item => item.threadId === target.threadId && item.id === target.id && item.state === "pending");
         if (approval) {
           setApprovals(previous => [...previous.filter(item => item.id !== approval.id), approval]);
-          setVisitorRequestId(undefined); setApprovalAgentId(null); setApprovalNotice(""); setApprovalId(approval.id);
+          clearApprovalSelection(); setApprovalAgentId(null); setApprovalMode("pending"); setApprovalKey(approvalOperationKey(approval.id));
           setSearch(""); setFilter("all"); setScreen("approvals"); setNotificationRouting(false);
           return;
         }
@@ -525,9 +534,12 @@ function Messenger() {
       setNewChat(false); openThread(chat.id); await refresh(); requestAnimationFrame(() => input.current?.focus());
     } catch (e) { if (propagateError) throw e; setError(errorText(e)); } finally { setBusy(""); }
   };
+  const attachmentUploads = useRef(new Set<string>());
+  const [uploadingAttachments, setUploadingAttachments] = useState<string[]>([]);
+  const mediaEnabled = Boolean(thread?.kind && !thread.purpose);
   const send = async () => {
     const id = currentId.current;
-    if (!id || sendingRef.current || !connected || (id !== "new" && !thread)) return;
+    if (!id || attachmentUploads.current.has(id) || sendingRef.current || !connected || (id !== "new" && !thread)) return;
     const snapshot = draftRef.current;
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
@@ -535,14 +547,15 @@ function Messenger() {
     const task = id === "new" || !thread?.kind;
     const request = snapshot.pending || { body: task
       ? { text: snapshot.text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
-      : { text: snapshot.text, attachments: snapshot.attachments, replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
+      : { text: snapshot.text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
         ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision, ...(id === "new" ? { create: true } : {}) };
     persistDraft(id, { ...snapshot, pending: request });
     sendingRef.current = true; setSending(true); setError("");
     try {
       const result = await api<Thread>(request.create ? "/threads" : `/threads/${id}/messages`, request.body);
       const current = currentId.current === id ? draftRef.current : savedDraft(id);
-      const remaining = current.revision === request.revision ? { ...emptyDraft(), mode: current.mode || (task ? request.body.mode as Draft["mode"] : undefined), connectionId: current.connectionId || (task ? request.body.connectionId as string : undefined) } : { ...current, pending: undefined };
+      const sentMedia = new Set((request.body.attachments as { mediaId?: string }[] | undefined)?.map(item => item.mediaId).filter(Boolean) || []);
+      const remaining = current.revision === request.revision ? { ...emptyDraft(), mode: current.mode || (task ? request.body.mode as Draft["mode"] : undefined), connectionId: current.connectionId || (task ? request.body.connectionId as string : undefined) } : { ...current, attachments: current.attachments.filter(attachment => !attachment.media || !sentMedia.has(attachment.media.id)), pending: undefined };
       if (request.create) {
         const ownsView = currentId.current === id && viewEpoch.current === sendingView;
         const settled = settleCreatedDraft(current, request.revision, savedDraft(result.id), ownsView);
@@ -583,13 +596,19 @@ function Messenger() {
     }
     catch (e) { setError(errorText(e)); } finally { setBusy(""); }
   };
-  const decide = async (decision: Approval | Thread["decisions"][number], choice: string) => {
+  const decide = async (decision: Approval | Thread["decisions"][number], choice: string, onResolved?: (message: string) => void) => {
     const signature = `${decision.id}:${decision.version}:${choice}`, clientId = actionRequests.current.get(signature) || key();
     actionRequests.current.set(signature, clientId); setBusy(decision.id); setError("");
     const command = decision.kind !== "provider_approval" && choice === "revoke" ? { action: "revoke" }
       : decision.kind !== "provider_approval" && choice === "approve_conversation" ? { choice: "approve", grantDuration: "conversation_exact" } : { choice };
-    try { await api(`/decisions/${decision.id}`, { ...command, version: decision.version, clientId }); await refresh(); }
-    catch (e) { setError(errorText(e)); refreshSafely(); } finally { setBusy(""); }
+    try {
+      await api(`/decisions/${decision.id}`, { ...command, version: decision.version, clientId });
+    }
+    catch (e) { setError(errorText(e)); refreshSafely(); setBusy(""); return; }
+    onResolved?.(choice === "revoke" ? "已撤销复用授权" : choice === "reject" ? "已拒绝操作" : "已记录决定");
+    try { await refresh(); }
+    catch (e) { setError(`决定已保存，刷新失败。 ${errorText(e)}`); refreshSafely(); }
+    finally { setBusy(""); }
   };
   const originalAction = (decision: Thread["decisions"][number]) => {
     const instanceId = decision.providerConnectionId ? serviceOpeners[decision.providerConnectionId] : undefined;
@@ -597,22 +616,65 @@ function Messenger() {
       void desktop.nativeIntegration!({ kind: "open", instanceId }).catch(e => setError(errorText(e)));
     } : undefined;
   };
-  const addFiles = async (files: FileList | null) => {
-    if (!files || !currentId.current) return;
+  const addFiles = async (files: FileList | File[] | null) => {
     const id = currentId.current;
+    if (!files?.length || !id || attachmentUploads.current.has(id)) return;
+    const selectedFiles = Array.from(files);
+    attachmentUploads.current.add(id);
+    setUploadingAttachments([...attachmentUploads.current]);
+    const added: Attachment[] = [];
+    const uploads: string[] = [];
     try {
-      const existing = draftRef.current.attachments;
-      if (existing.length + files.length > 5) throw new Error("每条消息最多附 5 份文本资料");
-      const added = await Promise.all([...files].map(async file => {
-        if (file.size > 500000 || !/\.(txt|md|markdown|csv|json|log|ya?ml|js|ts|tsx|jsx|py|html|css|xml)$/i.test(file.name)) throw new Error("请选择 500 KB 以内的文本、Markdown、CSV 或 JSON 文件");
-        return { name: file.name, text: await file.text(), size: file.size };
-      }));
+      setError("");
+      if (draftRef.current.attachments.length + selectedFiles.length > 5) throw new Error("每条消息最多附 5 份文件");
+      const textFile = /\.(txt|md|markdown|csv|json|log|ya?ml|js|ts|tsx|jsx|py|html|css|xml)$/i;
+      if (selectedFiles.some(file => file.size > matrixMediaLimit || (!mediaEnabled && (file.size > 500000 || !textFile.test(file.name))))) {
+        throw new Error(mediaEnabled ? "每个附件最多 20 MiB" : "请选择 500 KB 以内的文本资料");
+      }
+      for (const file of selectedFiles) {
+        if (textFile.test(file.name) && file.size <= 500000) {
+          const text = mediaEnabled
+            ? await file.arrayBuffer().then(bytes => new TextDecoder("utf-8", { fatal: true }).decode(bytes)).catch(() => "")
+            : await file.text();
+          if ((text.trim() && !text.includes("\0")) || !mediaEnabled) {
+            added.push({ name: file.name, text, size: file.size });
+            continue;
+          }
+        }
+        const uploadId = crypto.randomUUID();
+        const path = `/threads/${id}/attachments`;
+        const request = { uploadId, name: file.name, mime: file.type, data: await attachmentData(file) };
+        uploads.push(`${path}/${uploadId}`);
+        const attachment = await api<Attachment>(path, request).catch(error => {
+          if (error instanceof RequestError && error.status < 500 && error.status !== 408) throw error;
+          return api<Attachment>(path, request);
+        });
+        added.push(attachment);
+      }
       const current = currentId.current === id ? draftRef.current : savedDraft(id);
-      if ([...current.attachments, ...added].reduce((size, a) => size + (a.size || new TextEncoder().encode(a.text).length), 0) > 1000000) throw new Error("所附资料合计最多 1 MB");
-      persistDraft(id, { ...current, attachments: [...current.attachments, ...added], revision: current.revision + 1 });
-    } catch (e) { setError(errorText(e)); }
+      const attachments = [...current.attachments, ...added];
+      const total = (binary: boolean) => attachments.filter(item => Boolean(item.media) === binary)
+        .reduce((bytes, item) => bytes + (item.size ?? new TextEncoder().encode(item.text).length), 0);
+      if (total(false) > 1000000) throw new Error("文本资料合计最多 1 MB");
+      if (total(true) > matrixMediaLimit) throw new Error("二进制附件合计最多 20 MiB");
+      persistDraft(id, { ...current, attachments, revision: current.revision + 1 });
+    } catch (error) {
+      await Promise.allSettled(uploads.map(path => api(path, undefined, "DELETE")));
+      if (currentId.current === id) setError(errorText(error));
+    } finally {
+      attachmentUploads.current.delete(id);
+      setUploadingAttachments([...attachmentUploads.current]);
+    }
   };
-  const switchScreen = useCallback((value: Screen) => { cancelNotificationRouting(); setVisitorRequestId(undefined); setApprovalId(null); setApprovalNotice(""); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfileTrigger(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, [cancelNotificationRouting]);
+  const removeAttachment = (index: number) => {
+    const attachment = draftRef.current.attachments[index];
+    if (!attachment) return;
+    const pending = draftRef.current.pending;
+    editDraft({ attachments: draftRef.current.attachments.filter((_, item) => item !== index) });
+    input.current?.focus();
+    if (attachment.media && !pending) void api(attachmentPath(attachment.media), undefined, "DELETE").catch(() => {});
+  };
+  const switchScreen = useCallback((value: Screen) => { cancelNotificationRouting(); clearApprovalSelection(); setApprovalMode("pending"); setScreen(value); setMatrixRoomId(null); setMatrixAgent(undefined); setMatrixProfileTrigger(null); setApprovalAgentId(null); setSearch(""); setFilter("all"); setMobileDetail(false); setListHidden(false); setError(""); }, [cancelNotificationRouting, clearApprovalSelection]);
   const labelFocusRequest = labels?.focusRequest;
   useEffect(() => {
     if (!labelFocusRequest) return;
@@ -794,26 +856,50 @@ function Messenger() {
     matrixContacts.find(room => room.peerMxid === matrixProfileTrigger.peer) : undefined;
   const friendInvitationCount = (matrix.snapshot?.rooms.filter(isMatrixInvitation).length ?? 0) +
     (friendsState?.relationships.filter(item => item.state === "pending" && item.direction === "incoming").length ?? 0);
-  const shownRelationships = scopedRelationships.filter(item => matches(`${item.title} ${item.description}`) &&
-    (filter === "history" ? item.state === "history" : filter === "outgoing" ? item.state === "outgoing"
-      : item.state === "incoming" && (filter === "all" || item.category === filter)));
-  const shownVisitorApprovals = visitorApprovals.requests.filter(request =>
-    ["all", "agents", "history"].includes(filter) && (!approvalAgentId || request.localAgentId === approvalAgentId) && matches(`${request.nickname} ${request.agentName} ${request.text}`) &&
-    (filter === "history" ? request.status !== "pending" : request.status === "pending"));
-  const scopedVisitorPending = approvalAgentId
-    ? visitorApprovals.requests.filter(request => request.localAgentId === approvalAgentId && request.status === "pending").length
-    : visitorPending;
-  const selectedVisitor = shownVisitorApprovals.find(request => request.id === visitorRequestId);
-  const shownApprovals = scopedApprovals.filter(a => {
-    if (!["all", "operations", "history"].includes(filter)) return false;
-    const contact = approvalContact(a, contacts);
-    return matches(`${a.title} ${a.threadTitle} ${a.contact?.name || ""} ${contact?.name || ""} ${a.contact?.handle || ""} ${contact?.handle || ""} ${a.source?.label || ""} ${a.source?.name || ""} ${a.source?.requestText || ""}`) &&
-      (filter === "history" ? !unresolvedApproval(a) : unresolvedApproval(a));
-  });
-  const selectedRelationship = shownRelationships.find(item => item.id === approvalId) ??
-    (scopedApprovals.some(item => item.id === approvalId) ? undefined : shownRelationships[0]);
-  const selectedApproval = selectedRelationship ? undefined : scopedApprovals.find(item => item.id === approvalId) ?? shownApprovals[0];
-  const selectedApprovalContact = selectedApproval ? approvalContact(selectedApproval, contacts) : undefined;
+  const scopedInbox = approvalAgentId ? inbox.filter(item => item.agentId === approvalAgentId) : inbox;
+  const approvalView = JSON.stringify([screen, friendsState?.profile?.code, matrix.snapshot?.account?.mxid]);
+  const currentApprovalView = useRef(approvalView);
+  currentApprovalView.current = approvalView;
+  const scopedPending = approvalAgentId ? actionableApprovals.filter(item => item.agentId === approvalAgentId).length : pendingCount;
+  const shownApprovals = filterApprovalInbox(scopedInbox, approvalMode, filter, search);
+  const receiptItem = approvalNotice && scopedInbox.find(item => item.key === approvalNotice.key);
+  const selectedInboxItem = shownApprovals.find(item => item.key === approvalKey) ??
+    (receiptItem && receiptItem.key === approvalKey ? receiptItem : shownApprovals[0]);
+  const selectedVisitor = selectedInboxItem?.kind === "visitor" ? selectedInboxItem.item : undefined;
+  const selectedRelationship = selectedInboxItem?.kind === "relationship" ? selectedInboxItem.item : undefined;
+  const selectedApproval = selectedInboxItem?.kind === "operation" ? selectedInboxItem.item : undefined;
+  const selectedApprovalContact = selectedInboxItem?.kind === "operation" ? selectedInboxItem.contact : undefined;
+  const shownApprovalEpoch = approvalEpoch.current;
+  const approvalViewStillCurrent = () => mounted.current && shownApprovalEpoch === approvalEpoch.current && currentApprovalView.current === approvalView;
+  const onApprovalResolved = (message: string) => {
+    if (!selectedInboxItem || !approvalViewStillCurrent()) return;
+    setApprovalKey(selectedInboxItem.key);
+    setApprovalNotice({ message, key: selectedInboxItem.key });
+  };
+  const changeApprovalMode = (mode: ApprovalMode) => {
+    if (mode === approvalMode) return;
+    clearApprovalSelection();
+    setApprovalMode(mode);
+    setMobileDetail(false);
+  };
+  const backToApprovalList = () => {
+    clearApprovalSelection();
+    setMobileDetail(false);
+  };
+  const openApprovalHistory = () => {
+    if (receiptItem?.mode !== "history") return;
+    clearApprovalSelection();
+    setApprovalMode("history");
+    setApprovalKey(receiptItem.key);
+    setFilter("all");
+    setSearch("");
+    setMobileDetail(true);
+    requestAnimationFrame(() => document.getElementById("im-main")?.focus({ preventScroll: true }));
+  };
+  const selectedRelationshipRoomId = selectedRelationship?.source === "federated"
+    ? selectedRelationship.request.groupRoomId ?? selectedRelationship.request.channelRoomId : undefined;
+  const canOpenRelationshipRoom = selectedRelationshipRoomId && (selectedRelationship?.state !== "history" ||
+    matrix.snapshot?.rooms.some(room => room.id === selectedRelationshipRoomId && room.membership === "join"));
   const replyMessage = thread?.messages.find(m => m.id === draft.replyTo);
   const mentionMatch = draft.text.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
   const mentionKey = `${selected}:${draft.text}`;
@@ -845,12 +931,14 @@ function Messenger() {
       return false;
     }} />} />
     <aside className={`im-list-panel${screen === "contacts" ? " im-contact-list" : ""}`} id="im-list" data-testid="im-list-panel" aria-label={screen === "chats" ? "会话列表" : screen === "contacts" ? "联系人列表" : screen === "library" ? "作品列表" : "审批列表"}>
-      <ListToolbar screen={screen} search={search} filter={filter} pending={screen === "approvals" ? scopedApprovals.filter(unresolvedApproval).length + relationshipPending.length + scopedVisitorPending : pendingCount} attention={(data?.threads || []).filter(item => item.attentionKind).length} inputRef={searchInput} onSearch={value => { if (screen === "approvals") { setApprovalId(null); setVisitorRequestId(undefined); setApprovalNotice(""); } setSearch(value); }}
-        onFilter={value => { if (screen === "approvals") { setApprovalId(null); setVisitorRequestId(undefined); setApprovalNotice(""); } setFilter(value); }} onNew={() => screen === "contacts" ? setLocalPicker("local") : setNewChat(true)} />
+      {screen === "approvals" && <ApprovalModes mode={approvalMode} pending={scopedPending} onChange={changeApprovalMode} />}
+      <ListToolbar screen={screen} search={search} filter={filter} attention={(data?.threads || []).filter(item => item.attentionKind).length} inputRef={searchInput}
+        onSearch={value => { if (screen === "approvals") clearApprovalSelection(); setSearch(value); }}
+        onFilter={value => { if (screen === "approvals") clearApprovalSelection(); setFilter(value); }} onNew={() => screen === "contacts" ? setLocalPicker("local") : setNewChat(true)} />
       {screen === "contacts" && <ContactLabelFilters />}
       {screen === "approvals" && approvalAgentId && <div className="im-approval-scope" data-testid="im-approval-agent-scope">
         <span>{approvalAgent?.name || "当前 Agent"}</span>
-        <button className="im-text-button" type="button" data-testid="im-approval-clear-agent" onClick={() => { setApprovalAgentId(null); setApprovalId(null); setMobileDetail(false); }}>全部审批</button>
+        <button className="im-text-button" type="button" data-testid="im-approval-clear-agent" onClick={() => { setApprovalAgentId(null); clearApprovalSelection(); setMobileDetail(false); }}>全部审批</button>
       </div>}
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
@@ -893,17 +981,13 @@ function Messenger() {
         {screen === "contacts" && humanContacts.map(contactRow)}
         {screen === "contacts" && agentGroup("offline", "暂不可用", inactive)}
         {screen === "contacts" && agentGroup("setup", "待配置", setup)}
-        {screen === "approvals" && shownVisitorApprovals.map(request => <button key={request.id} type="button"
-          className={`im-chat-row ${selectedVisitor?.id === request.id ? "selected" : ""}`} data-testid={`im-agent-visitor-request-${request.id}`}
-          onClick={() => { setApprovalId(null); setApprovalNotice(""); setVisitorRequestId(request.id); setMobileDetail(true); }}>
-          <span className="im-avatar im-avatar-group" aria-hidden="true"><ShieldCheck size={19} /></span>
-          <span className="im-row-copy"><strong>{request.nickname} · {request.agentName}</strong><small>Agent 名片访客</small></span>
-          <ChevronRight size={16} className="im-muted" />
-        </button>)}
-        {screen === "approvals" && shownRelationships.map(item => <RelationshipApprovalRow key={item.id} entry={item}
-          selected={selectedRelationship?.id === item.id} select={() => { setVisitorRequestId(undefined); setApprovalNotice(""); setApprovalId(item.id); setMobileDetail(true); }} />)}
-        {screen === "approvals" && shownApprovals.map(item => <ApprovalRow key={item.id} approval={item} contact={approvalContact(item, contacts)} selected={selectedApproval?.id === item.id} onSelect={() => { setVisitorRequestId(undefined); setApprovalNotice(""); setApprovalId(item.id); setMobileDetail(true); }} />)}
-        {!loading && screen !== "chats" && screen !== "library" && (screen === "contacts" ? people.length + shownMatrixContacts.length + matchedFriends.length + taggedMatrixAgents.size === 0 : shownApprovals.length + shownRelationships.length + shownVisitorApprovals.length === 0) && <div className="im-list-empty"><span>{search || screen === "contacts" && hasLabelFilter ? "没有找到匹配的内容" : screen === "contacts" ? "还没有这类联系人" : filter === "history" ? "还没有审批记录" : filter === "outgoing" ? "暂无等待对方处理的申请" : "暂无待处理审批"}</span>{screen === "contacts" && !search && !hasLabelFilter && <button onClick={() => setLocalPicker("local")}>添加联系人</button>}</div>}
+        {screen === "approvals" && shownApprovals.map(item => <ApprovalInboxRow key={item.key} entry={item}
+          selected={selectedInboxItem?.key === item.key} select={() => { clearApprovalSelection(); setApprovalKey(item.key); setMobileDetail(true); }} />)}
+        {!loading && screen === "approvals" && shownApprovals.length === 0 &&
+          <div className="im-list-empty" data-testid="im-approval-empty">{approvalEmptyText(approvalMode, filter !== "all" || Boolean(search.trim()))}</div>}
+        {!loading && screen === "contacts" && people.length + shownMatrixContacts.length + matchedFriends.length + taggedMatrixAgents.size === 0 &&
+          <div className="im-list-empty"><span>{search || hasLabelFilter ? "没有找到匹配的内容" : "还没有这类联系人"}</span>
+            {!search && !hasLabelFilter && <button onClick={() => setLocalPicker("local")}>添加联系人</button>}</div>}
       </div>
       {screen === "contacts" && <button className="im-onboarding-entry" data-testid="im-local-add-entry" onClick={() => setLocalPicker("local")}><Plus size={18} /><span>快速添加本机助手<small>选择常用 Agent，添加后开始聊天</small></span><ChevronRight size={16} /></button>}
       {screen === "contacts" && <div className="im-contact-tools">
@@ -912,11 +996,13 @@ function Messenger() {
       </div>}
       {(screen === "chats" || screen === "contacts") && <button className="im-onboarding-entry" data-testid="roomie-open" onClick={() => void openRoo()}><img className="roomie-entry-icon" src={agentroomIcon} alt=""/><span>阿屋 Roo<small>配置助手、整理项目与组织群聊</small></span><ChevronRight size={16}/></button>}
     </aside>
-    <main className="im-main" id="im-main" data-testid="im-main">
+    <main className="im-main" id="im-main" data-testid="im-main" tabIndex={screen === "approvals" ? -1 : undefined}>
       {(!connected && !loading) && <div className="im-connection-warning" role="status"><WifiOff size={16} />连接中断，草稿和已加载的消息仍保留。<button disabled={busy === "reconnect"} onClick={() => void reconnect()}>{busy === "reconnect" ? "正在恢复…" : "重新连接"}</button></div>}
       {error && <div className="im-error-banner" role="alert" data-testid="im-error">{error}<IconButton label="关闭提示" onClick={() => setError("")}><X size={16} /></IconButton></div>}
-      {screen === "approvals" && approvalNotice && <div className="im-approval-receipt" role="status" data-testid="im-approval-receipt">{approvalNotice}
-        <IconButton label="关闭结果" onClick={() => setApprovalNotice("")}><X size={16} /></IconButton>
+      {screen === "approvals" && approvalNotice && <div className="im-approval-receipt">
+        <span role="status" data-testid="im-approval-receipt">{approvalNotice.message}</span>
+        {approvalMode !== "history" && receiptItem?.mode === "history" && <button type="button" className="im-text-button" data-testid="im-approval-receipt-history" onClick={openApprovalHistory}>查看历史<ChevronRight size={15} /></button>}
+        <IconButton label="关闭结果" onClick={() => setApprovalNotice(undefined)}><X size={16} /></IconButton>
       </div>}
       {screen === "library" && artifactId ? <ArtifactWorkspace key={`${artifactId}:${artifactRevision || "head"}`} artifactId={artifactId} initialRevisionId={artifactRevision || undefined} contacts={contacts} threads={data?.threads || []} toolbar={focusControl} onBack={() => setMobileDetail(false)} onOpenThread={openThread} onChanged={refresh} /> : screen === "contacts" && selectedMatrixContact ? <>
         <header className="im-header im-contact-header"><IconButton label="返回联系人" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={19} /></IconButton>{focusControl}<strong>联系人</strong></header>
@@ -948,7 +1034,7 @@ function Messenger() {
               <div className="im-profile-actions">
                 <button className="im-primary" onClick={() => void startChat(contact)} disabled={busy === contact.id || !canStartContactChat(contact)} data-testid="im-start-chat"><MessageCircle size={16} aria-hidden="true" />{contact.kind === "human" ? "打开本地对话" : "发送消息"}</button>
                 <button className="im-secondary" onClick={() => setContactEditor(contact)} data-testid="im-edit-contact">编辑身份</button>
-                {contact.kind === "agent" && <button className="im-text-button" onClick={() => setProfileId(contact.id)} data-testid="im-agent-profile-open">目标与运行安排<ChevronRight size={14} aria-hidden="true" /></button>}
+                {contact.kind === "agent" && <button className="im-text-button" onClick={() => setProfileId(contact.id)} data-testid="im-agent-profile-open">Agent 设置<ChevronRight size={14} aria-hidden="true" /></button>}
               </div>
             </header>
             {(contact.kind === "agent" || contact.sourceName && contact.sourceName !== contact.name) && <div className="im-contact-card-body">
@@ -956,25 +1042,25 @@ function Messenger() {
               {contact.sourceName && contact.sourceName !== contact.name && <details className="im-contact-source" data-testid="im-contact-source-name"><summary>原服务名称</summary><p>{contact.sourceName}</p></details>}
             </div>}
           </article>
-          {contact.kind === "agent" && <details className="im-profile-info"><summary>身份与回复方式</summary><p>{contact.instructions || "尚未自定义，使用这位助手的默认身份。"}</p><dl><div><dt>使用助手</dt><dd>{contact.providerName}</dd></div><div><dt>接下来使用</dt><dd>{contact.execution?.model || "助手默认模型"}{contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}</dd></div><div><dt>私聊</dt><dd>每条消息都回应</dd></div><div><dt>群聊</dt><dd>根据自己的身份和上下文决定是否回复</dd></div></dl><button className="im-text-button" onClick={() => setPreferences(true)}>管理连接<ChevronRight size={15} /></button></details>}
+          {contact.kind === "agent" && <details className="im-profile-info"><summary>连接与会话</summary><dl><div><dt>使用助手</dt><dd>{contact.providerName}</dd></div><div><dt>接下来使用</dt><dd>{contact.execution?.model || "助手默认模型"}{contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}</dd></div><div><dt>私聊</dt><dd>每条消息都回应</dd></div><div><dt>群聊</dt><dd>根据自己的身份和上下文决定是否回复</dd></div></dl><button className="im-text-button" onClick={() => setPreferences(true)}>管理连接<ChevronRight size={15} /></button></details>}
           {contact.kind === "human" && <p className="im-callout">还未接入跨设备消息网络。这里的对话仅保存在这台 Mac，对方收不到消息。</p>}
         </div>
       </> : screen === "approvals" && selectedVisitor ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>访客对话审批</strong></header>
-        <div className="im-approval-content"><VisitorApproval key={selectedVisitor.requestId} request={selectedVisitor} refresh={visitorApprovals.refresh} /></div>
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>访客对话审批</strong></header>
+        <div className="im-approval-content"><VisitorApproval key={selectedVisitor.requestId} request={selectedVisitor} refresh={visitorApprovals.refresh} onResolved={onApprovalResolved} /></div>
       </> : screen === "approvals" && selectedRelationship ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}
           <div className="im-header-copy"><strong>{selectedRelationship.title}</strong></div>
           {(selectedRelationship.source === "proposal" || selectedRelationship.source === "permission") && <button className="im-text-button" data-testid="im-approval-open-chat"
             onClick={() => openThread(selectedRelationship.threadId)}>回到原聊天<ChevronRight size={16} /></button>}
-          {selectedRelationship.source === "federated" && <button className="im-text-button" data-testid="im-approval-open-chat"
-            onClick={() => openMatrixRoom(selectedRelationship.request.groupRoomId ?? selectedRelationship.request.channelRoomId)}>回到原聊天<ChevronRight size={16} /></button>}
+          {canOpenRelationshipRoom && <button className="im-text-button" data-testid="im-approval-open-chat"
+            onClick={() => openMatrixRoom(selectedRelationshipRoomId)}>回到原聊天<ChevronRight size={16} /></button>}
         </header>
         <RelationshipApprovalDetail key={selectedRelationship.id} entry={selectedRelationship} contacts={contacts} matrix={matrix.act}
-          refresh={refreshRelationshipApprovals} openMatrixRoom={openMatrixRoom} onResolved={setApprovalNotice} />
+          refresh={refreshRelationshipApprovals} openMatrixRoom={id => { if (approvalViewStillCurrent()) openMatrixRoom(id); }} onResolved={onApprovalResolved} />
       </> : screen === "approvals" && selectedApproval ? <>
-        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={() => setMobileDetail(false)}><ArrowLeft size={21} /></IconButton>{focusControl}<div className="im-header-copy"><strong>{approvalSender(selectedApproval, selectedApprovalContact).name}</strong><small>{selectedApproval.source?.label || "来源待核对"} · {selectedApproval.threadTitle}</small></div><button className="im-text-button" data-testid="im-approval-open-chat" onClick={() => openApprovalChat(selectedApproval)}>回到原聊天<ChevronRight size={16} /></button></header>
-        <div className="im-approval-content"><ApprovalSource approval={selectedApproval} contact={selectedApprovalContact} canOpenContact={contacts.some(contact => contact.id === selectedApprovalContact?.id)} onContact={() => { setContactId(selectedApprovalContact!.id); setScreen("contacts"); setSearch(""); setFilter("all"); setMobileDetail(true); }} onChat={() => openApprovalChat(selectedApproval)} /><DecisionView onOpenChat={openThread} decision={selectedApproval} onOpenOriginal={originalAction(selectedApproval)} busy={busy === selectedApproval.id} onDecide={choice => void decide(selectedApproval, choice)} /><p className="im-approval-note">{selectedApproval.source?.matrix ? "操作状态和结果仅在本机审批中可见。" : "决定和回传状态会同步到原聊天，操作结果另行记录。"}</p></div>
+        <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}<div className="im-header-copy"><strong>{selectedInboxItem?.actor}</strong><small>{selectedApproval.source?.label || "来源待核对"} · {selectedApproval.threadTitle}</small></div><button className="im-text-button" data-testid="im-approval-open-chat" onClick={() => openApprovalChat(selectedApproval)}>回到原聊天<ChevronRight size={16} /></button></header>
+        <div className="im-approval-content"><ApprovalSource approval={selectedApproval} contact={selectedApprovalContact} canOpenContact={contacts.some(contact => contact.id === selectedApprovalContact?.id)} onContact={() => { setContactId(selectedApprovalContact!.id); setScreen("contacts"); setSearch(""); setFilter("all"); setMobileDetail(true); }} onChat={() => openApprovalChat(selectedApproval)} /><DecisionView onOpenChat={openThread} decision={selectedApproval} onOpenOriginal={originalAction(selectedApproval)} busy={busy === selectedApproval.id} onDecide={choice => void decide(selectedApproval, choice, onApprovalResolved)} /><p className="im-approval-note">{selectedApproval.source?.matrix ? "操作状态和结果仅在本机审批中可见。" : "决定和回传状态会同步到原聊天，操作结果另行记录。"}</p></div>
       </> : screen === "chats" && matrixAgent ? <MatrixAgentChat key={JSON.stringify([matrixAgent.roomId, matrixAgent.targetKey, matrixAgent.groupRoomId])} target={matrixAgent}
         labelTarget={matrix.agentConversations.some(agent => agent.roomId === matrixAgent.roomId && agent.targetKey === matrixAgent.targetKey)
           ? matrixAgentLabelTarget(matrixAccount?.mxid, matrixAgent.roomId, matrixAgent.targetKey) : undefined}
@@ -983,7 +1069,7 @@ function Messenger() {
         act={matrix.act} bridge={desktop} onImported={openImportedAgent} onBack={() => openMatrixRoom(matrixAgent.groupRoomId ?? matrixAgent.roomId)} />
       : screen === "chats" && matrixRoomId ? <MatrixChat key={JSON.stringify([matrix.snapshot?.account?.mxid, matrixRoomId])} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} deviceId={matrix.snapshot?.account?.deviceId} identityReady={matrix.snapshot?.account?.identityReady}
-        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer}
+        contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer} mediaDrafts={matrixMediaDrafts}
         ownName={ownerContact?.name} ownAgents={ownMatrixAgents}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
@@ -1002,8 +1088,8 @@ function Messenger() {
           </div>
         </header>
         {thread?.decisions.some(d => isWorkspaceApproval(d) && unresolvedApproval(d)) && <button className="im-pending-bar" data-testid="im-pending-bar"
-          onClick={() => { cancelNotificationRouting(); setApprovalAgentId(null); setApprovalId(thread.decisions.find(d => isWorkspaceApproval(d) && unresolvedApproval(d))!.id); setFilter("all"); setSearch(""); setScreen("approvals"); }}>
-          <ShieldCheck size={17} /><span>{thread.decisions.filter(d => isWorkspaceApproval(d) && unresolvedApproval(d)).length} 项审批需要你处理</span><ChevronRight size={17} />
+          onClick={() => { cancelNotificationRouting(); setApprovalAgentId(null); clearApprovalSelection(); setApprovalMode("pending"); setApprovalKey(approvalOperationKey(thread.decisions.find(d => isWorkspaceApproval(d) && unresolvedApproval(d))!.id)); setMobileDetail(true); setFilter("all"); setSearch(""); setScreen("approvals"); }}>
+          <ShieldCheck size={17} /><span>{thread.decisions.filter(d => isWorkspaceApproval(d) && unresolvedApproval(d)).length} 项审批待处理</span><ChevronRight size={17} />
         </button>}
         {notificationNotice && <p className="im-notification-notice" data-testid="im-notification-notice" role="status">{notificationNotice}</p>}
         <div className="im-timeline" ref={timeline} data-testid="im-timeline" onScroll={e => { const node = e.currentTarget; nearBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100; if (nearBottom.current) setNewMessages(false); }}>
@@ -1024,16 +1110,18 @@ function Messenger() {
         <div className="im-composer-area">
           <>
           {replyMessage && <div className="im-composer-reply"><Reply size={17} /><span><strong>回复 {replyMessage.role === "user" ? "你" : replyMessage.contactSnapshot?.name || "助手"}</strong><small>{replyMessage.text.slice(0, 90)}</small></span><IconButton label="取消回复" onClick={() => editDraft({ replyTo: undefined })}><X size={16} /></IconButton></div>}
-          {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onPreview={setSource} onRemove={index => { input.current?.focus(); editDraft({ attachments: draft.attachments.filter((_, item) => item !== index) }); }} />}
+          {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onPreview={setSource} onRemove={removeAttachment} />}
           {workspaceContact && <WorkspaceFilePicker key={thread?.id} contactId={workspaceContact.id} selected={draft.workspaceFiles || []}
             disabled={!connected || sending || Boolean(draft.pending)} onChange={workspaceFiles => editDraft({ workspaceFiles })} />}
           {draft.pending && !sending && <div className="im-send-recovery" data-testid="im-send-recovery" role="status">上次发送尚未确认，点发送会重试原消息；新写的内容会保留。</div>}
           {mentionCandidates.length > 0 && <AgentMentionPicker id="im-mention-list" label="选择要提及的 Agent" candidates={mentionCandidates}
             activeIndex={activeMention} onHighlight={setMentionIndex} onChoose={selectMention} optionTestId={contact => `im-mention-${contact.id}`}
             hint="↑↓ 选择 · Enter 采用 · Esc 收起" />}
-          <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title="添加文本资料"><Paperclip size={22} /><input type="file" multiple accept=".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml" aria-label="添加文本资料" data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label><textarea ref={input} rows={1} maxLength={30000} value={draft.text} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
-            onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !draft.text.trim() && !draft.attachments.length)} /></form>
+          <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title={mediaEnabled ? "添加图片或文件" : "添加文本资料"}><Paperclip size={22} /><input type="file" multiple accept={mediaEnabled ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"} aria-label={mediaEnabled ? "添加图片或文件" : "添加文本资料"} data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label>{mediaEnabled && <VoiceRecording key={selected} testId="im-record"
+            disabled={!connected || sending || uploadingAttachments.includes(selected || "")} onFile={file => { if (currentId.current === selected) void addFiles([file]); }} onError={setError} />}<textarea ref={input} rows={1} maxLength={30000} value={draft.text} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
+            onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !draft.text.trim() && !draft.attachments.length)} /></form>
           {(selected === "new" || (thread && !thread.kind)) && <details className="im-send-options"><summary data-testid="im-send-options-toggle">{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local") === "local" ? "本地整理" : (draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" ? data?.connections.find(c => c.id === (draft.connectionId ?? thread?.runs.at(-1)?.connectionId))?.name || "原连接已移除" : "本机助手"}<ChevronRight size={13} /></summary><div><label>发送方式<select data-testid="im-task-mode" value={draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local"} onChange={e => editDraft({ mode: e.target.value as Draft["mode"], connectionId: e.target.value === "connection" ? draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? "" : "" })}><option value="local">本地整理资料</option><option value="codex">本机助手</option><option value="connection">已连接服务</option></select></label>{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" && <label>选择连接<select data-testid="im-task-connection" value={draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? ""} onChange={e => editDraft({ connectionId: e.target.value })}><option value="">请选择原连接</option>{data?.connections.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}{Boolean(draft.connectionId) && !data?.connections.some(c => c.id === draft.connectionId) && <option value={draft.connectionId}>原连接已移除</option>}</select></label>}</div></details>}
+          {uploadingAttachments.includes(selected || "") && <p className="im-composer-hint" role="status">正在添加附件…</p>}
           {draft.recoveryError && <p className="im-error" role="alert">{draft.recoveryError}</p>}
           {draftWarning && <p className="im-error" role="alert">本机草稿存储已满，当前内容仅保留在此窗口，请先复制保存。</p>}
           {directContact?.kind === "human" && <p className="im-composer-hint">仅本机保存 · 尚无网络投递</p>}
@@ -1108,10 +1196,8 @@ function Messenger() {
     {profileContact && <AgentProfile key={profileContact.id} contact={profileContact} onClose={() => setProfileId(null)} onEdit={() => setContactEditor(profileContact)} onChanged={refresh}
       onShare={canOpenAgentSharing(profileContact) ? () => openAgentSharing(profileContact.id) : undefined}
       onGroupShare={shareableFriendAgents.some(agent => agent.id === profileContact.id) ? () => shareAgent(profileContact.id) : undefined}
-      pendingApprovals={pending.filter(approval => approval.contact?.id === profileContact.id).length +
-        relationships.filter(item => item.state === "incoming" && item.agentId === profileContact.id).length +
-        visitorApprovals.requests.filter(request => request.localAgentId === profileContact.id && request.status === "pending").length}
-      onApprovals={() => { setProfileId(null); setGroupEditor(null); setMeOpen(false); setApprovalId(null); switchScreen("approvals"); setApprovalAgentId(profileContact.id); }}
+      pendingApprovals={actionableApprovals.filter(item => item.agentId === profileContact.id).length}
+      onApprovals={() => { setProfileId(null); setGroupEditor(null); setMeOpen(false); switchScreen("approvals"); setApprovalAgentId(profileContact.id); }}
       onOpenThread={id => { setProfileId(null); setGroupEditor(null); setMeOpen(false); openThread(id); }} />}
     {contactEditor && <ContactEditor contact={contactEditor === "new" ? undefined : contactEditor} initialKind={contactEditorKind} contacts={contacts} onRefresh={refresh} onClose={() => setContactEditor(null)} onSaved={async saved => { setContactEditor(null); await refresh(); if (profileId === saved.id) return; setContactId(saved.id); setScreen("contacts"); setMobileDetail(true); }} />}
     {details && thread && <ConversationDetails thread={thread} connections={data?.connections || []} busy={busy} onClose={() => setDetails(false)} onRead={setReading} onRun={(run, action) => void mutateRun(run, action)} onDecide={(decision, choice) => void decide(decision, choice)} />}
@@ -1127,6 +1213,6 @@ function Messenger() {
         managedAvailable={Boolean(managedMatrixProfile)} connectManaged={managedMatrix.connect} />}
       onWelcome={() => { setPreferences(false); currentId.current = null; setSelected(null); setThread(null); setScreen("chats"); setMobileDetail(true); const url = new URL(location.href); url.searchParams.delete("thread"); url.searchParams.delete("artifact"); url.searchParams.delete("revision"); url.hash = ""; history.replaceState(null, "", url); }} onClose={() => { setPreferences(false); refreshSafely(); }} />}
     {reading && <Reader artifact={reading} sources={thread?.messages.flatMap(m => m.attachments || []) || []} onClose={() => setReading(null)} />}
-    {source && <Modal title={source.name} className="reader-modal" onClose={() => setSource(null)}><div className="reader-scroll"><RichText text={source.text} reading /></div></Modal>}
+    {source && <Modal title={source.name} className="reader-modal" onClose={() => setSource(null)}><div className="reader-scroll">{source.media ? <ChatAttachmentContent key={source.media.id} attachment={{ ...source, media: source.media }} /> : <RichText text={source.text} reading />}</div></Modal>}
   </div>;
 }

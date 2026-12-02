@@ -41,12 +41,15 @@ export class FriendsAccounts {
       CREATE INDEX IF NOT EXISTS friend_login_by_time ON friend_login_challenges(created_at);
       CREATE TABLE IF NOT EXISTS friend_login_sessions (
         token_hash TEXT PRIMARY KEY, code TEXT NOT NULL REFERENCES people(code),
-        browser INTEGER NOT NULL, device_key TEXT NOT NULL, expires_at INTEGER NOT NULL
+        browser INTEGER NOT NULL, device_key TEXT NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER
       );
       CREATE INDEX IF NOT EXISTS friend_login_sessions_expires ON friend_login_sessions(expires_at);
     `);
     if (!this.db.prepare('PRAGMA table_info(friend_accounts)').all().some(column => column.name === 'legacy_device_hash')) {
       this.db.exec('ALTER TABLE friend_accounts ADD COLUMN legacy_device_hash TEXT');
+    }
+    if (!this.db.prepare('PRAGMA table_info(friend_login_sessions)').all().some(column => column.name === 'created_at')) {
+      this.db.exec('ALTER TABLE friend_login_sessions ADD COLUMN created_at INTEGER');
     }
     if (sendCode || providers.length) this.db.prepare("INSERT OR IGNORE INTO settings VALUES ('account_login', 'required')").run();
     this.required = Boolean(this.db.prepare("SELECT 1 FROM settings WHERE key='account_login'").get());
@@ -107,7 +110,7 @@ export class FriendsAccounts {
     try { await this.sendCode(email, code, challengeId); }
     catch { throw mailUnavailable(); }
     this.db.prepare('UPDATE friend_login_challenges SET sent=1 WHERE id=?').run(challengeId);
-    return { challengeId };
+    return { challengeId, retryAt: new Date(now + minute).toISOString(), expiresAt: new Date(now + codeLifetime).toISOString() };
   }
 
   verify(input, identity, confirmProvider) {
@@ -149,8 +152,8 @@ export class FriendsAccounts {
       }
       claim.afterClaim?.();
       const token = randomToken();
-      this.db.prepare('INSERT INTO friend_login_sessions VALUES (?,?,?,?,?)')
-        .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000);
+      this.db.prepare('INSERT INTO friend_login_sessions(token_hash,code,browser,device_key,expires_at,created_at) VALUES (?,?,?,?,?,?)')
+        .run(digest(token), profile.code, Number(identity.browser), device || digest(token), now + sessionSeconds * 1000, now);
       return { profile, token, legacyLinked };
     });
     if (!result) throw invalidProof();
@@ -163,6 +166,27 @@ export class FriendsAccounts {
       SELECT p.code,p.name,s.device_key AS device FROM friend_login_sessions s JOIN people p ON p.code=s.code
       WHERE s.token_hash=? AND s.browser=? AND s.expires_at>?
     `).get(digest(identity.token), Number(identity.browser), this.directory.clock());
+  }
+
+  sessions(code, identity) {
+    const current = digest(identity.token);
+    return { sessions: this.db.prepare(`SELECT token_hash,browser,created_at,expires_at
+      FROM friend_login_sessions WHERE code=? AND expires_at>? ORDER BY token_hash=? DESC, expires_at DESC LIMIT 100`)
+      .all(code, this.directory.clock(), current).map(row => ({
+        id: this.mac('session-view', row.token_hash), platform: row.browser ? 'browser' : 'desktop',
+        current: row.token_hash === current, expiresAt: new Date(row.expires_at).toISOString(),
+        ...(row.created_at !== null && { createdAt: new Date(row.created_at).toISOString() }),
+      })) };
+  }
+
+  revokeSession(code, identity, id) {
+    if (typeof id !== 'string' || !/^[0-9a-f]{64}$/.test(id)) throw new APIError(400, 'invalid_input', '请检查会话标识');
+    const current = digest(identity.token);
+    const row = this.db.prepare('SELECT token_hash FROM friend_login_sessions WHERE code=? AND expires_at>? AND token_hash<>?')
+      .all(code, this.directory.clock(), current).find(item => this.mac('session-view', item.token_hash) === id);
+    if (!row) throw new APIError(404, 'friend_session_unavailable', '找不到此账号的其他会话');
+    this.db.prepare('DELETE FROM friend_login_sessions WHERE code=? AND token_hash=?').run(code, row.token_hash);
+    return this.sessions(code, identity);
   }
 
   logout(identity) {

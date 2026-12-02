@@ -26,10 +26,14 @@ export async function loadMacSigning(env = process.env, defaultPath = join(homed
   return { identity: config.identity.toUpperCase(), teamId: config.teamId };
 }
 
+const jitEntitlement = 'com.apple.security.cs.allow-jit';
+const microphoneEntitlement = 'com.apple.security.device.audio-input';
+
 export function macSigningOptions(signing, distribution = false) {
   return {
     identity: signing.identity, identityValidation: signing.identity !== '-', continueOnError: false,
-    optionsForFile: () => ({ hardenedRuntime: distribution, entitlements: ['com.apple.security.cs.allow-jit'],
+    optionsForFile: path => ({ hardenedRuntime: distribution,
+      entitlements: [jitEntitlement, ...(distribution && path.endsWith('/AgentRoom.app') ? [microphoneEntitlement] : [])],
       ...(distribution ? {} : { timestamp: 'none', additionalArguments: ['--options', '0'] }) }),
     preAutoEntitlements: false, preEmbedProvisioningProfile: false, gatekeeperAssess: false,
   };
@@ -40,7 +44,9 @@ export function verifyMacSigning(signing, signature, entitlements, leafSha1 = nu
   const hardenedRuntime = /flags=[^\n]*runtime/.test(signature);
   if (hardenedRuntime !== distribution) throw new Error('Unexpected Hardened Runtime for this signing profile.');
   if (distribution && !/^Authority=Developer ID Application: /m.test(signature)) throw new Error('Distribution requires a Developer ID Application certificate.');
-  if (!entitlements.includes('<key>com.apple.security.cs.allow-jit</key>') || (entitlements.match(/<key>/g) || []).length !== 1) throw new Error('Unexpected entitlements in the local signing profile.');
+  const expected = [jitEntitlement, ...(distribution ? [microphoneEntitlement] : [])];
+  if ((entitlements.match(/<key>/g) || []).length !== expected.length ||
+      expected.some(name => !entitlements.includes(`<key>${name}</key>`))) throw new Error('Unexpected entitlements in the macOS signing profile.');
   const requirement = signature.match(/^\s*(?:#\s*)?designated => (.+)$/m)?.[1];
   if (!requirement) throw new Error('The app has no readable designated requirement.');
   const adHoc = /^Signature=adhoc$/m.test(signature);

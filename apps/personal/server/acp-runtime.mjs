@@ -1,3 +1,4 @@
+import { localAttachmentContext } from './chat-attachments.mjs';
 import { isAbsolute, join } from 'node:path';
 import { readFile, unlink } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -22,7 +23,7 @@ const failed = () => error('acp_execution_failed', 'ACP 助手未返回可确认
 const cancelled = () => error('cancelled', '已停止原 ACP 会话。');
 const stoppedUnknown = () => error('stop_unconfirmed', 'ACP 助手的停止尚未确认。');
 
-export async function executeManagedACP({ launch, workspace, directory, sessionKey, previous, prompt, signal,
+export async function executeManagedACP({ launch, workspace, directory, sessionKey, previous, prompt, mediaFiles = [], signal,
   onEvent, onProcess, beforeDispatch, assertActive, requestPermission, redact = value => value, redactRecord = value => value, env = {}, maxBytes = 2_000_000, timeoutMs = 300_000 }) {
   if (typeof prompt !== 'string' || !prompt.trim() || Buffer.byteLength(prompt) > 2_000_000) {
     throw error('acp_input_limit', '本轮 ACP 输入为空或超过上限。');
@@ -40,6 +41,7 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
     },
   };
   let resumable = false;
+  let promptCapabilities;
   const owned = new Set();
   const sessionStore = createFileSessionStore({ stateDir: join(directory, 'acpx') });
   const runtime = createAcpRuntime({
@@ -70,7 +72,10 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
     },
     onAcpMessage(direction, message) {
       const capabilities = direction === 'inbound' && message.result?.protocolVersion && message.result.agentCapabilities;
-      if (capabilities) resumable = capabilities.loadSession === true || Boolean(capabilities.sessionCapabilities?.resume);
+      if (capabilities) {
+        resumable = capabilities.loadSession === true || Boolean(capabilities.sessionCapabilities?.resume);
+        promptCapabilities = capabilities.promptCapabilities;
+      }
     },
   });
   const emit = (phase, text) => onEvent?.({ type: 'progress', phase, ...(text ? { text } : {}) });
@@ -98,7 +103,10 @@ export async function executeManagedACP({ launch, workspace, directory, sessionK
 
     const turnSignal = new AbortController();
     const turn = runtime.startTurn({
-      handle, text: prompt, requestId: sessionKey + ':' + crypto.randomUUID(), mode: 'prompt', signal: turnSignal.signal, assertActive, timeoutMs,
+      handle, text: prompt + localAttachmentContext(mediaFiles),
+      attachments: mediaFiles.filter(file => ['image', 'audio'].includes(file.media.kind) && promptCapabilities?.[file.media.kind] === true)
+        .map(file => ({ mediaType: file.media.mime, data: file.bytes.toString('base64') })),
+      requestId: sessionKey + ':' + crypto.randomUUID(), mode: 'prompt', signal: turnSignal.signal, assertActive, timeoutMs,
       async onPermissionRequest(request, context) {
         const requested = request.raw;
         if (requested.sessionId !== agentSessionId || !Array.isArray(requested.options) || requested.options.length > 20

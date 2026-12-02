@@ -261,7 +261,7 @@ export class CreationService {
       if (body.version !== proposal.version) fail(409, 'version_conflict', '共同方案已更新，请重新审核');
       const allowedStates = body.choice === 'reject' ? ['ready', 'needs_input'] : ['ready'];
       if (!allowedStates.includes(proposal.state) || !['approve', 'reject'].includes(body.choice)) fail(409, 'inactive_proposal', '这个方案当前不能执行该决定');
-      if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
+      if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; proposal.decidedAt = now(); this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
       const thread = this.store.require('thread', proposal.threadId);
       if (thread.sharedAgent) for (const contributor of proposal.contributors) {
         this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === this.contributorRun(proposal, contributor)));
@@ -406,7 +406,7 @@ export class CreationService {
     const request = this.store.idempotent(`permission-revoke:${requestId}`, body.clientId, body, () => {
       const request = this.store.require('capability_request', requestId);
       if (request.version !== body.version || request.state !== 'approved' || !request.workId) fail(409, 'version_conflict', '授权已经改变，请重新查看');
-      this.runtime.revokeWork(request.workId, '所有者撤回这次额外权限'); request.state = 'revoked'; request.version++; this.store.put('capability_request', request); return request;
+      this.runtime.revokeWork(request.workId, '所有者撤回这次额外权限'); request.state = 'revoked'; request.version++; request.revokedAt = now(); this.store.put('capability_request', request); return request;
     }); this.notify({ threadId: request.threadId }); return request;
   }
   reconcileMembership(threadId) {
@@ -449,14 +449,19 @@ export class CreationService {
       return { thread, row: groups.get(threadId) };
     };
     for (const proposal of this.store.list('creation_proposal')) {
-      if (!['ready', 'needs_input'].includes(proposal.state)) continue;
+      const resolved = ['approved', 'rejected'].includes(proposal.state);
+      if (!resolved && !['ready', 'needs_input'].includes(proposal.state)) continue;
       const listing = group(proposal.threadId);
       if (!listing) continue;
       const card = this.#proposalCard(listing.thread, proposal);
-      if (card.state !== 'restricted') listing.row.proposals.push(card);
+      if (card.state !== 'restricted' || resolved) listing.row.proposals.push({ ...card,
+        state: proposal.state, createdAt: proposal.createdAt, decidedAt: proposal.decidedAt,
+        ...(card.state === 'restricted' && { contentRestricted: true }) });
     }
-    for (const { id, threadId, state, requestedBy } of this.store.list('capability_request')) {
-      if (state === 'pending') group(threadId)?.row.permissionRequests.push({ id, requestedBy });
+    for (const { id, threadId, state, requestedBy, createdAt, decidedAt, revokedAt } of this.store.list('capability_request')) {
+      if (['pending', 'approved', 'rejected', 'revoked'].includes(state)) {
+        group(threadId)?.row.permissionRequests.push({ id, requestedBy, state, createdAt, decidedAt, revokedAt });
+      }
     }
     return [...groups.values()].filter(row => row.proposals.length || row.permissionRequests.length);
   }

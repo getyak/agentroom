@@ -1,10 +1,10 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { constants, existsSync } from "node:fs";
-import { open, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { open, rename, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { BrowserWindow, dialog, ipcMain, net, safeStorage, session, type IpcMainEvent } from "electron";
-import type { MatrixAgentCommand, MatrixCommand, MatrixSnapshot } from "../../../personal/src/matrix-contract";
+import { matrixMediaLimit, type MatrixAgentCommand, type MatrixCommand, type MatrixSnapshot } from "../../../personal/src/matrix-contract";
 import type { FederatedAgentDirectorySnapshot, FederatedRoomAgents } from "../../../personal/src/federated-agent-contract";
 import type { FederatedAgentCommand, FederatedReply } from "./personal-host";
 import type { FederatedAuthoritySnapshot, FederatedRoomAuthority, FederatedSourceOwner, MatrixAgentAuthority } from "../shared/matrix-agent-authority";
@@ -20,6 +20,7 @@ const scheme = "agentroom-matrix";
 const sessionFile = "matrix-session.bin";
 const waitingAgents = (): FederatedRoomAgents => ({ ready: false, cards: [], candidates: [], shared: null, outgoing: [], requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] });
 type VerifiedRoom = Extract<FederatedRoomAuthority, { state: "verified" }>;
+type MediaCommand = Extract<MatrixCommand, { action: "media-send" | "media-preview" | "media-save" }>;
 type KeyFileCommand = Extract<MatrixCommand, { action: "keys-import" | "keys-export" }>;
 type SavedMatrixSession = MatrixSessionRecord & { managedAccountKey?: string };
 type ManagedMatrixBridge = { account(): Promise<ManagedMatrixAccount>; open(deviceId: string): Promise<ManagedMatrixSession> };
@@ -81,6 +82,7 @@ export class MatrixHost {
   private initializing?: Promise<void>;
   private readonly pending = new Map<string, PendingRequest>();
   private operations = Promise.resolve();
+  private mediaTransfers = new Set<AbortController>();
   private activeOrigin?: string;
   private persistedSession?: SavedMatrixSession;
   private activeManagedKey?: string;
@@ -346,6 +348,7 @@ export class MatrixHost {
     if (!this.activeManagedKey) return false;
     this.activeManagedKey = undefined;
     this.activeOrigin = undefined;
+    for (const transfer of this.mediaTransfers) transfer.abort();
     this.managedEpoch++;
     this.stopOwnAgentReplies();
     for (const controller of this.directorySends) controller.abort();
@@ -516,7 +519,7 @@ export class MatrixHost {
         timeout = setTimeout(() => {
           if (!win.isDestroyed()) win.webContents.send(MATRIX_IPC.cancel, id);
           reject(new Error("Matrix 操作超时，等待同步后再试"));
-        }, 45_000);
+        }, command.action.startsWith("media-") ? 90_000 : 45_000);
         this.pending.set(id, { resolve, reject });
         signal?.addEventListener("abort", cancel, { once: true });
         win.webContents.send(MATRIX_IPC.command, id, command);
@@ -879,6 +882,10 @@ export class MatrixHost {
       input = command;
     }
     const command = readMatrixCommand(input);
+    if (command.action === "media-send" || command.action === "media-preview" || command.action === "media-save") {
+      if (!expectedAccount || !expectedDeviceId) throw new Error("请重新打开 Matrix 会话");
+      return this.requestMedia(command, expectedAccount, expectedDeviceId, parent);
+    }
     return this.serialize(async () => {
       if (!this.online) throw new Error("Matrix 后台正在关闭");
       if (command.action === "logout") return this.logout();
@@ -905,9 +912,51 @@ export class MatrixHost {
     });
   }
 
+  private async requestMedia(command: MediaCommand, expectedAccount: string, expectedDeviceId: string, parent?: BrowserWindow) {
+    if (this.mediaTransfers.size >= 2) throw new Error("正在处理其他附件，请稍后重试");
+    const controller = new AbortController();
+    this.mediaTransfers.add(controller);
+    try {
+      const win = await this.serialize(async () => {
+        if (!this.online || this.signingOut || controller.signal.aborted) throw new Error("Matrix 账号已关闭");
+        const saved = await this.verifiedSession(this.savedSession());
+        if (!saved || saved.userId !== expectedAccount || saved.deviceId !== expectedDeviceId) throw new Error("请重新打开 Matrix 会话");
+        if (saved.managedAccountKey) await this.managedAgentFence;
+        if (controller.signal.aborted) throw new Error("Matrix 账号已关闭");
+        await this.ensure(saved);
+        return this.window;
+      });
+      const assertCurrent = () => {
+        if (!this.online || this.signingOut || controller.signal.aborted || !win || win !== this.window || win.isDestroyed() ||
+            this.agentAccount?.userId !== expectedAccount || this.agentAccount.deviceId !== expectedDeviceId) throw new Error("Matrix 账号已变化");
+      };
+      assertCurrent();
+      const { snapshot, mediaData } = await this.send(command, controller.signal);
+      assertCurrent();
+      if (command.action === "media-send") return { ...snapshot, account: snapshot.account && { ...snapshot.account, ...(this.activeManagedKey && { managed: true }) } };
+      if (!mediaData || !(mediaData.bytes instanceof ArrayBuffer) || mediaData.bytes.byteLength > matrixMediaLimit) throw new Error("无法读取附件");
+      if (command.action === "media-preview") return { ...snapshot, mediaData };
+      const options = { title: "保存聊天附件", defaultPath: mediaData.info.name };
+      const selection = await (parent ? dialog.showSaveDialog(parent, options) : dialog.showSaveDialog(options));
+      if (selection.canceled || !selection.filePath) return snapshot;
+      await this.validateActiveManagedAccount();
+      assertCurrent();
+      const temporary = join(dirname(selection.filePath), `.agentroom-attachment-${randomUUID()}.tmp`);
+      const output = await open(temporary, "wx", 0o600);
+      try {
+        try { await output.writeFile(new Uint8Array(mediaData.bytes)); }
+        finally { await output.close(); }
+        assertCurrent();
+        await rename(temporary, selection.filePath);
+      } finally { await rm(temporary, { force: true }); }
+      return snapshot;
+    } finally { this.mediaTransfers.delete(controller); }
+  }
+
   private async logout(): Promise<MatrixSnapshot> {
     const notice = "已退出本机，服务器注销尚未确认";
     this.signingOut = true;
+    for (const transfer of this.mediaTransfers) transfer.abort();
     this.stopOwnAgentReplies();
     try {
       let outcome: MatrixSnapshot;
@@ -1022,6 +1071,7 @@ export class MatrixHost {
 
   stop() {
     this.online = false;
+    for (const transfer of this.mediaTransfers) transfer.abort();
     this.persistedSession = undefined;
     this.stopOwnAgentReplies();
     clearTimeout(this.proofTimer);
