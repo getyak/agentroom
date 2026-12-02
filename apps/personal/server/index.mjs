@@ -201,7 +201,7 @@ export async function createPersonalServer(options = {}) {
     probe: async (connection, signal) => probeA2APresence(connection, { signal,
       token: store.vault.authorization(connection).Authorization?.slice(7), fetch: options.integrationFetch }),
   });
-  const messenger = new Messenger(store, { onGroupChanged: threadId => { creation?.reconcileMembership(threadId); playrooms?.reconcile(threadId); },
+  const messenger = new Messenger(store, { validateInput: (input, threadId) => validateInput(store, input, threadId), onGroupChanged: threadId => { creation?.reconcileMembership(threadId); playrooms?.reconcile(threadId); },
     onSync: detected => guide?.sync(detected), guideContext: () => guideContext(store), a2aPresence: connection => a2aPresence.state(connection) });
   guide = new WorkspaceGuide(store, messenger);
   const remoteNodes = new RemoteNodes(store, publicConnection);
@@ -791,6 +791,20 @@ export async function createPersonalServer(options = {}) {
         notify({ onboardingId: jobId }); worker.kick(); return json(response, 200, result);
       }
       if (method === 'GET' && path === '/api/approvals') return json(response, 200, { approvals: decisions.read(), collaboration: creation.approvalInbox() });
+      if (method === 'POST' && (match = path.match(/^\/api\/chats\/([A-Za-z0-9_-]+)\/(task-team|finish-task-team|acknowledge-task-team-stop)$/))) {
+        const [, threadId, action] = match, body = await readJSON(request);
+        const start = action === 'task-team', acknowledge = action === 'acknowledge-task-team-stop';
+        const fields = start ? ['clientId', 'title', 'text', 'steps', 'sourceMessageId', 'attachmentIds'] : acknowledge ? ['clientId', 'runId'] : ['clientId'];
+        if (Object.keys(body).some(field => !fields.includes(field)) || (acknowledge && typeof body.runId !== 'string')) invalid('临时组队包含不支持的选项');
+        if (start) messenger.sync(await localAgents());
+        const result = store.idempotent(`chats:${threadId}:${action}`, body.clientId, body, () => {
+          if (start) return messenger.createTaskTeam(store.require('thread', threadId), body);
+          if (acknowledge) return messenger.acknowledgeTaskTeamStop(threadId, body.runId);
+          return messenger.finishTaskTeam(threadId);
+        });
+        notify({ threadId }); notify({ threadId: result.id }); worker.kick();
+        return json(response, start ? 201 : 200, result);
+      }
       if (method === 'POST' && (path === '/api/chats' || (match = path.match(/^\/api\/chats\/([A-Za-z0-9_-]+)$/)))) {
         const threadId = match?.[1], body = await readJSON(request);
         const result = store.idempotent(`chats:${threadId || 'create'}`, body.clientId, body, () => threadId ? messenger.updateChat(threadId, body) : messenger.createChat(body));
@@ -893,7 +907,7 @@ export async function createPersonalServer(options = {}) {
           friendsAccountReady: Boolean(friends.session),
           workspace: { onboardingCompleted: Boolean(store.get('setting', 'workspace-onboarding')?.completed), displayName: store.get('contact', 'self')?.name || '你', guide: guide.state() },
           threads: store.list('thread').filter(visibleThread).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map(thread => { const { id: threadId, title, status, summary, updatedAt, kind, memberIds, version, groupAvatar, messages, decisions } = thread; return { id: threadId, title, status, summary, updatedAt,
-            ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
+            ...(kind ? { kind, memberIds, version } : {}), ...(kind === 'group' ? { groupAvatar: groupAvatar ?? null } : {}), ...(thread.taskTeam ? { taskTeam: thread.taskTeam } : {}), lastMessage: messages.at(-1) ? { text: messages.at(-1).text.slice(0, 160), contactId: messages.at(-1).contactId } : null,
             pendingApprovals: decisions.filter(d => d.state === 'pending').length, attentionKind: attentionFor(thread).attention[0]?.kind ?? null, ...unread.state(thread) }; }),
           connections: store.list('connection').map(publicConnection), memories: store.list('memory'),
           settings: { im: messenger.settings(), defaultMode: 'codex', codexAvailable: codex.available, codexVersion: codex.version,
@@ -980,6 +994,10 @@ export async function createPersonalServer(options = {}) {
             ? thread.runs.find((item) => ['running', 'verifying'].includes(item.status)) || thread.runs.find((item) => item.status === 'needs_input') || thread.runs.find((item) => item.status === 'queued') || thread.runs.find((item) => store.unresolved(item)) || thread.runs.at(-1)
             : thread.runs.find((item) => store.unresolved(item)) || thread.runs.at(-1);
           if (!run) invalid('没有可以处理的运行记录');
+          if (thread.taskTeam?.finishedAt) throw new APIError(409, 'task_team_finished', '这次任务已经结束');
+          if (thread.taskTeam && action === 'reconcile' && !store.unresolved(run) && !run.requiresReconciliation) {
+            throw new APIError(409, 'task_team_run_resolved', '此步骤没有需要核查的远端结果');
+          }
           if (action === 'retry' && (run.sharedGroup || playrooms.current(threadId)?.state === 'published')) throw new APIError(409, 'shared_retry_message', '公开群聊请重新发一条消息，按当前公开范围和次数执行');
           if (action === 'retry' && run.groupTask) throw new APIError(409, 'group_task_retry_message', '请核对已完成的步骤，再在原群聊发送新的分工。');
           if (run.collaboration) throw new APIError(409, 'collaboration_control_required', '共创步骤请从作品卡片处理，不能作为普通聊天重复派工');
@@ -1038,7 +1056,7 @@ export async function createPersonalServer(options = {}) {
       if (method === 'POST' && (match = path.match(/^\/api\/decisions\/([^/]+)$/))) {
         const decisionId = match[1], body = await readJSON(request);
         const result = decisions.respond(decisionId, body, { type: 'owner' });
-        void providerApprovals.tick(); return json(response, 200, result);
+        void providerApprovals.tick(); worker.kick(); return json(response, 200, result);
       }
       if (method === 'GET' && (match = path.match(/^\/api\/artifacts\/([^/]+)(\/download)?$/))) {
         const artifact = store.require('artifact', match[1]);
@@ -1082,7 +1100,7 @@ export async function createPersonalServer(options = {}) {
         const connectionId = match[1];
         if (store.list('thread').some(thread => thread.decisions.some(decision => decision.kind === 'provider_approval' && decision.providerConnectionId === connectionId && ['pending','sending','unknown'].includes(decision.state))) || store.list('provider_answer').some(answer => answer.connectionId === connectionId && ['queued','sending','unknown'].includes(answer.state))) throw new APIError(409, 'connection_in_use', '此连接仍有审批或待核查的选择，请先在原服务处理');
         if (store.list('thread').some((thread) => thread.runs.some((run) => run.connectionId === connectionId &&
-          (!['completed', 'failed', 'cancelled'].includes(run.status) || (run.status === 'cancelled' && ['sending', 'delivered', 'unknown'].includes(run.deliveryState) && !['canceled', 'cancelled'].includes(run.remoteStatus)))))) {
+          (!['completed', 'failed', 'cancelled'].includes(run.status) || (run.status === 'cancelled' && !run.ownerConfirmedRemoteStopAt && ['sending', 'delivered', 'unknown'].includes(run.deliveryState) && !['canceled', 'cancelled'].includes(run.remoteStatus)))))) {
           throw new APIError(409, 'connection_in_use', '此连接仍有进行中或待核查任务，请先处理任务');
         }
         remoteNodes.suppress(store.get('connection', connectionId));

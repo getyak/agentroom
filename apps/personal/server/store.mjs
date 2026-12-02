@@ -174,7 +174,7 @@ export class PersonalStore {
   }
 
   groupTaskState(thread, run) {
-    if (!run.groupTask || run.phase === 'conversation_reconcile') return 'ready';
+    if (!run.groupTask || run.phase === 'conversation_reconcile' || (thread.taskTeam && run.phase === 'reconcile' && run.externalTaskId)) return 'ready';
     const member = thread.members.find(item => item.contactId === run.contactId);
     const accepted = run.participantMemberships.find(item => item.contactId === run.contactId);
     if (!member || member.membershipId !== accepted?.membershipId || thread.responsePolicies[run.contactId] === 'manual') return 'membership_changed';
@@ -245,6 +245,7 @@ export class PersonalStore {
   }
 
   appendRun(thread, input) {
+    if (thread.taskTeam?.finishedAt) throw new APIError(409, 'task_team_finished', '这次任务已经结束');
     if (thread.runs.some((run) => (thread.kind !== 'group' || run.contactId === input.contactId) && (this.unresolved(run) || run.requiresReconciliation))) {
       throw new APIError(409, 'unknown_execution', '原任务执行结果尚未确认，请先核查，补充内容不会重新提交该操作');
     }
@@ -350,6 +351,17 @@ export class PersonalStore {
           run.status = 'queued'; run.phase = 'prepare'; delete run.finishedAt; delete run.error;
           this.event(thread, 'recovery', '原操作尚未派发，恢复排队并重新核对授权', { runId: run.id }); changed = true; continue;
         }
+        if (thread.taskTeam && run.mode === 'connection' && run.phase === 'prepare' && run.deliveryState === 'not_sent'
+          && !run.externalTaskId && !run.cancelPending && !run.stopUnconfirmed && !run.requiresReconciliation && !this.get('decision_attempt', run.id)) {
+          run.status = 'queued'; delete run.finishedAt; delete run.error;
+          this.event(thread, 'recovery', '恢复尚未发送的原任务步骤', { runId: run.id }); changed = true; continue;
+        }
+        if (thread.taskTeam && run.mode === 'connection' && run.externalTaskId && !run.cancelPending && !run.stopUnconfirmed) {
+          run.status = 'queued'; run.phase = 'reconcile'; run.requiresReconciliation = true;
+          delete run.finishedAt; delete run.error;
+          this.event(thread, 'recovery', '恢复核查原远端任务', { runId: run.id }); changed = true; continue;
+        }
+        if (thread.taskTeam && run.mode === 'connection') run.requiresReconciliation = true;
         if (run.cancelPending || run.sharedGroup && run.mode === 'codex') { run.stopUnconfirmed = true; run.requiresReconciliation = true; run.cancelPending = false; }
         run.status = run.mode === 'local' ? 'blocked' : 'unknown';
         run.error = run.mode === 'local' ? '服务重启中断了本地整理，可重试' : '服务重启时任务尚未确认结果；先核查，避免重复执行';

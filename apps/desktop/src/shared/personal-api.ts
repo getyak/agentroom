@@ -85,7 +85,7 @@ const routes: Record<PersonalRequest["method"], RegExp[]> = {
     /^\/api\/roomie\/(messages|actions|links)$/,
     /^\/api\/group-rules$/,
     /^\/api\/play-network$/,
-    new RegExp(`^/api/chats/${opaqueId}/(sharing|artifacts)$`),
+    new RegExp(`^/api/chats/${opaqueId}/(sharing|artifacts|task-team|finish-task-team|acknowledge-task-team-stop)$`),
     /^\/api\/playrooms$/,
     new RegExp(`^/api/playrooms/${opaqueId}/(invite|actions)$`),
     /^\/api\/sharing(?:\/invite)?$/,

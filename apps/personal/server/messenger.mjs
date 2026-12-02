@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
-import { APIError, digest, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
 import { imSettings, addReaction, REACTIONS } from './im-participation.mjs';
 import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
@@ -124,7 +124,10 @@ export class Messenger {
     const localCodexAccount = agentOrigin === 'local' && chatBinding?.localAgentId === 'codex' && agentInfo.provider === 'openai'
       && localQuota?.source === 'Codex 账户用量' ? { plan: localQuota.plan || null, historyAvailable: Boolean(localQuota.binding) } : null;
     const a2aCard = connection?.type === 'a2a' && connection.a2aCard;
-    return { ...publicContact, ...appearance, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
+    const taskTeamIdentity = contact.kind === 'agent' && binding ? digest(JSON.stringify([
+      contact.id, contact.version, binding, execution, connection ? connectionIdentity(connection) : null,
+    ])) : undefined;
+    return { ...publicContact, ...appearance, taskTeamIdentity, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
       ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }
@@ -250,9 +253,113 @@ export class Messenger {
     return this.store.put('thread', thread);
   }
 
+  taskTeamPlan(source, body, { requireIdentity = true } = {}) {
+    if (source.kind !== 'direct' || source.purpose || source.sharedAgent || !source.memberIds.includes(SELF)) {
+      fail('请从自己的私聊发起临时组队', 409, 'task_team_source');
+    }
+    const title = text(body.title, 80), summary = text(body.text, 8000);
+    if (!title || !summary || !Array.isArray(body.steps) || body.steps.length < 2 || body.steps.length > 4) {
+      fail('请填写群名、任务摘要和 2–4 个步骤', 400, 'invalid_task_team');
+    }
+    const steps = body.steps.map((step, index) => {
+      if (!step || typeof step.contactId !== 'string' || Object.keys(step).some(key => !['contactId', 'instruction', 'sharePrevious', 'shareAttachments', 'expectedIdentity'].includes(key))
+        || [step.sharePrevious, step.shareAttachments].some(value => value !== undefined && typeof value !== 'boolean')) {
+        fail('请为每个步骤指定负责人、指令和资料范围', 400, 'invalid_task_team');
+      }
+      const contact = this.publicContact(this.store.require('contact', step.contactId));
+      const connection = contact.binding?.type === 'connection' && this.store.get('connection', contact.binding.connectionId);
+      if (contact.kind !== 'agent' || contact.added === false || contact.externalGuest || contact.availability !== 'ready'
+        || (contact.binding?.type !== 'local' && (connection?.type !== 'a2a' || nativeSource(this.store, connection)))) {
+        fail(`${contact.name} 当前无法参加临时组队`, 409, 'task_team_agent_unavailable');
+      }
+      if (requireIdentity && (!contact.taskTeamIdentity || step.expectedIdentity !== contact.taskTeamIdentity)) {
+        fail(`${contact.name} 的连接或配置已变化，请重新选择后确认`, 409, 'task_team_agent_changed');
+      }
+      const instruction = text(step.instruction, 2000);
+      if (!instruction) fail('请填写每一步的任务', 400, 'invalid_task_team');
+      return { contactIds: [contact.id], instruction, expectedIdentity: contact.taskTeamIdentity, sharePrevious: Boolean(connection && index && step.sharePrevious),
+        shareAttachments: Boolean(connection && step.shareAttachments) };
+    });
+    const memberIds = [...new Set(steps.flatMap(step => step.contactIds))];
+    if (memberIds.length < 2 || memberIds.length > 3) fail('请选择 2–3 位 Agent', 400, 'invalid_task_team');
+    const sourceMessage = body.sourceMessageId ? source.messages.find(message => message.id === body.sourceMessageId) : null;
+    if (body.sourceMessageId && !sourceMessage) fail('原私聊消息已不可用', 409, 'task_team_source');
+    const ids = body.attachmentIds ?? [];
+    if (!Array.isArray(ids) || ids.length > 5 || new Set(ids).size !== ids.length || ids.some(id => typeof id !== 'string')) {
+      fail('请选择最多五份文本附件', 400, 'invalid_task_team');
+    }
+    const attachments = ids.map(id => {
+      const attachment = sourceMessage?.role === 'user' && sourceMessage.attachments?.find(item => item.id === id);
+      if (!attachment?.text || attachment.media) fail('请选择原私聊消息中的文本附件', 400, 'invalid_task_team');
+      return { name: attachment.name, text: attachment.text };
+    });
+    if (attachments.reduce((size, item) => size + Buffer.byteLength(item.text), 0) > 64 * 1024) {
+      fail('临时组队资料合计最多 64 KiB', 400, 'invalid_task_team');
+    }
+    return { title, summary, memberIds, attachments, steps, sourceMessageId: sourceMessage?.id ?? null };
+  }
+
+  createTaskTeam(source, body, origin) {
+    const plan = this.taskTeamPlan(source, body);
+    const thread = this.createChat({ kind: 'group', title: plan.title, memberIds: plan.memberIds });
+    thread.responsePolicies = Object.fromEntries(plan.memberIds.map(id => [id, 'mention']));
+    thread.taskTeam = { sourceThreadId: source.id, sourceMessageId: plan.sourceMessageId, runIds: [] };
+    const queued = this.appendAcceptedMessage(thread, { text: plan.summary, attachments: plan.attachments },
+      input => this.options.validateInput(input, thread.id), SELF, { taskPlan: { stages: plan.steps, total: plan.steps.length } });
+    queued.taskTeam.runIds = queued.runs.map(run => run.id);
+    if (origin) {
+      const message = queued.messages[0];
+      Object.assign(message, { ...(plan.memberIds.includes(origin.actorId) ? { role: 'assistant', contactId: origin.actorId } : {}), chatActionId: origin.id,
+        originRunId: origin.sourceRunId, artifactReads: origin.artifactReads,
+        chatToolReads: origin.reads.map(dep => ({ ...dep, shareActionId: origin.id })) });
+    }
+    return this.store.put('thread', queued);
+  }
+
+  acknowledgeTaskTeamStop(threadId, runId) {
+    const thread = this.store.require('thread', threadId);
+    const run = thread.runs.find(item => item.id === runId);
+    if (!thread.taskTeam || thread.taskTeam.finishedAt || run?.mode !== 'connection' || (run.externalTaskId && run.phase !== 'reconcile') || !this.store.unresolved(run)) {
+      fail('此步骤没有可人工确认的远端停止状态', 409, 'task_team_run_resolved');
+    }
+    Object.assign(run, { status: 'cancelled', stopUnconfirmed: false, requiresReconciliation: false, cancelPending: false, finishedAt: now(), ownerConfirmedRemoteStopAt: now(),
+      error: '你确认原服务的任务已停止或不存在。' });
+    this.store.event(thread, 'cancelled', run.error, { runId });
+    this.store.refreshThread(thread);
+    thread.updatedAt = now();
+    return this.store.put('thread', thread);
+  }
+
+  finishTaskTeam(threadId) {
+    const thread = this.store.require('thread', threadId);
+    if (!thread.taskTeam) fail('这是普通群聊', 409, 'task_team_required');
+    if (thread.taskTeam.finishedAt) return thread;
+    if (thread.runs.some(run => ['queued', 'running', 'verifying', 'needs_input'].includes(run.status)
+      || this.store.unresolved(run) || run.requiresReconciliation) || thread.decisions.some(decision => decision.state === 'pending')) {
+      fail('请先处理正在执行、待审批或待核查的步骤', 409, 'task_team_pending');
+    }
+    const source = this.store.require('thread', thread.taskTeam.sourceThreadId);
+    const completed = thread.taskTeam.runIds.every(id => thread.runs.some(run => run.id === id && run.status === 'completed')
+      && thread.messages.some(message => message.runId === id && message.artifactId && message.text.trim()));
+    const result = thread.messages.findLast(message => message.artifactId && thread.taskTeam.runIds.includes(message.runId) && thread.runs.some(run => run.id === message.runId && run.status === 'completed'));
+    const finishedAt = now();
+    Object.assign(thread.taskTeam, { finishedAt, outcome: completed ? 'completed' : 'partial' });
+    thread.updatedAt = finishedAt;
+    thread.version++;
+    source.messages.push({ id: id('msg'), role: 'assistant', text: completed ? `「${thread.title}」已完成` : `「${thread.title}」已结束，部分步骤未完成`,
+      createdAt: finishedAt, attachments: [], recipientIds: [SELF], taskTeamReceipt: { threadId: thread.id, title: thread.title,
+        messageId: result?.id ?? null, ...(result?.artifactId ? { artifactId: result.artifactId } : {}) } });
+    source.updatedAt = finishedAt;
+    this.store.put('thread', source);
+    return this.store.put('thread', thread);
+  }
+
   updateChat(threadId, body) {
     const thread = this.store.require('thread', threadId);
     if (thread.kind !== 'group') fail('只有群聊可以修改成员和群响应策略');
+    if (thread.taskTeam?.finishedAt || (thread.taskTeam && body.memberIds && !isDeepStrictEqual(this.members(body.memberIds, threadId).sort(), [...thread.memberIds].sort()))) {
+      fail('临时组队的成员范围已固定', 409, 'task_team_scope');
+    }
     if (body.version !== thread.version) fail('群信息已更新，请重新打开后编辑', 409, 'version_conflict');
     const memberIds = body.memberIds === undefined ? thread.memberIds : this.members(body.memberIds, threadId);
     // Ordinary accepted replies retain snapshots; artifact grants are rechecked below.
@@ -292,7 +399,8 @@ export class Messenger {
     return { threadId: accepted.id, runId: accepted.runs.at(-1).id };
   }
 
-  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule }) {
+  appendAcceptedMessage(thread, body, validateInput, actorId, { workspaceTrigger, goalSchedule, taskPlan }) {
+    if (thread.taskTeam?.finishedAt) fail('这次任务已经结束', 409, 'task_team_finished');
     if (thread.purpose === 'roomie') fail('请使用小伴的配置对话入口', 409, 'roomie_route');
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
@@ -304,7 +412,7 @@ export class Messenger {
       .map(memberId => this.publicContact(this.store.require('contact', memberId)))
       .filter(contact => contact.kind === 'agent' && (!this.options.groupSharing || this.options.groupSharing.agentAllowed(thread, contact.id)));
     const personalGroup = thread.kind === 'group' && !thread.purpose && !publication && actorId === SELF;
-    const plan = personalGroup && !explicitReply ? explicitGroupPlan(basic.text, agents) : null;
+    const plan = taskPlan || (personalGroup && !explicitReply ? explicitGroupPlan(basic.text, agents) : null);
     if (plan?.error) fail(plan.error, 400, 'invalid_group_task');
     const reply = explicitReply || (personalGroup && !mentions.size && !plan ? followupGroupReply(basic.text, thread, agents) : null);
     const focus = personalGroup && !plan ? (directGroupRecipient(basic.text, mentions, agents) ||
@@ -315,11 +423,11 @@ export class Messenger {
       if (focus) return policy !== 'manual' && contact.id === focus.id;
       return policy !== 'manual' && (policy === 'auto' || policy === 'always' || mentions.has('all') || mentions.has(contact.handle) || reply?.contactId === contact.id);
     });
-    const assignments = plan ? plan.stages.flatMap(({ contactIds, instruction }, stage) =>
-      contactIds.map(contactId => ({ contact: agents.find(agent => agent.id === contactId), instruction, stage }))) : targets.map(contact => ({ contact }));
+    const assignments = plan ? plan.stages.flatMap(({ contactIds, instruction, sharePrevious, shareAttachments }, stage) =>
+      contactIds.map(contactId => ({ contact: agents.find(agent => agent.id === contactId), instruction, stage, sharePrevious, shareAttachments }))) : targets.map(contact => ({ contact }));
     const skippedContacts = [];
-    const inputs = assignments.flatMap(({ contact, instruction, stage }, index) => {
-      if (plan && (contact.binding.type !== 'local' || thread.responsePolicies[contact.id] === 'manual')) {
+    const inputs = assignments.flatMap(({ contact, instruction, stage, sharePrevious, shareAttachments }, index) => {
+      if (plan && ((!taskPlan && contact.binding.type !== 'local') || thread.responsePolicies[contact.id] === 'manual')) {
         fail(`${contact.name} 需要是当前群内允许回应的本机伙伴，才能接收协作步骤`, 409, 'group_task_unavailable');
       }
       const uncertain = thread.runs.some(run => run.contactId === contact.id && (this.store.unresolved(run) || run.requiresReconciliation));
@@ -349,7 +457,8 @@ export class Messenger {
       const prepared = { ...input, resourceLinksSnapshot: deviceRequest ? [] : (thread.resourceLinkIds || (thread.kind === 'direct' ? contact.resourceLinkIds : []) || []).slice(0,20).map(id => this.store.get('workspace_link', id)).filter(Boolean).map(({ id, label, url }) => ({ id, label, url })), ...(contact.execution ? { executionSnapshot: structuredClone(contact.execution) } : {}), contactId: contact.id, contactSnapshot,
         ...((['codex', 'pi'].includes(input.localAgentId) && binding.type === 'local' && !deviceRequest && !publication && !workspaceTrigger && (thread.projectGrant || (thread.kind === 'direct' && contact.projectGrant))) ? { projectSnapshot: structuredClone(thread.projectGrant || contact.projectGrant) } : {}),
         imPolicy: { allowSilence: !plan && (thread.responsePolicies[contact.id] !== 'always') && (thread.allowSilence ?? imSettings(this.store).allowSilence), allowReactions: !plan },
-        ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total }, preservePending: true } : {}),
+        ...(plan ? { groupStage: stage, groupTask: { instruction, step: index + 1, total: plan.total,
+          ...(taskPlan ? { sharePrevious, shareAttachments } : {}) }, preservePending: true } : {}),
         participantMemberships: structuredClone(thread.members),
         participantSnapshot: thread.memberIds.map(x => { const { instructions: _instructions, ...peer } = identity(this.store.require('contact', x)); return peer; }),
         conversationSnapshot: { kind: thread.kind, title: thread.title, version: thread.version,

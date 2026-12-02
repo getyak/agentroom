@@ -1991,3 +1991,25 @@ summary {
 .im-contact-status { flex-wrap: wrap; }
 .im-contact-status small { flex-basis: 100%; font-size: 12px; overflow-wrap: anywhere; }
 @media (max-width: 560px) { .device-sharing-fields { grid-template-columns: 1fr; } }
+
+.im-task-team-step {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, currentColor);
+  border-radius: 10px;
+}
+.im-task-team-step legend { padding-inline: 4px; font-weight: 600; }
+.im-task-team-step p { margin: 0; }
+.im-task-team-attachment { display: block; padding-block: 4px; overflow-wrap: anywhere; }
+.im-task-team-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line, currentColor);
+}
+.im-task-team-progress p { flex-basis: 100%; margin: 0; }
