@@ -1103,7 +1103,10 @@ final class RoomStore {
         }
     }
 
-    private func loadFriendMessages(_ chat: RoomChat, account current: AccountCredentials) async {
+    @discardableResult
+    private func loadFriendMessages(
+        _ chat: RoomChat, account current: AccountCredentials, notification: RoomDirectNoticeRequest? = nil
+    ) async -> Bool {
         let request = UUID()
         let sessionID = accountSessionID
         let generation = friendsTimelineGeneration
@@ -1112,23 +1115,43 @@ final class RoomStore {
         defer {
             if friendLoads[chat.id] == request { friendLoads.removeValue(forKey: chat.id) }
         }
-        do {
-            let result = try await FriendsTransport(http: http, origin: current.origin)
-                .action(FriendMessages.self, "messages", token: current.token, fields: ["code": chat.id])
+        func isCurrent() -> Bool {
             guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
-                  friendLoads[chat.id] == request, friendsTimelineGeneration == generation else { return }
+                  friendLoads[chat.id] == request, friendsTimelineGeneration == generation else { return false }
+            guard let notification else { return true }
+            return openingNotice == notification.presentationID && session?.code == notification.actorCode
+                && current.profile.code == notification.actorCode && chat.id == notification.peerCode
+                && contactState?.directMessageAccess(for: chat.id) == notification.access
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        func read(_ fields: [String: String]) async throws -> FriendMessages {
+            try await service.action(FriendMessages.self, "messages", token: current.token, fields: fields)
+        }
+        do {
+            let result: FriendMessages
+            if let notification {
+                let fresh = try await notification.read(whileCurrent: isCurrent, using: read, confirm: {
+                    await refreshFriendsState(current)?.directMessageAccess(for: chat.id) == notification.access
+                })
+                guard let fresh else { return false }
+                result = fresh
+            } else {
+                result = try await read(["code": chat.id])
+            }
+            guard isCurrent() else { return false }
             let canSendImage = supportsFriendImageWrites && result.directImageEligible == true && friendImageScope(in: chat) == imageScope
             friendImageEligibility[chat.id] = canSendImage ? imageScope : nil
             retainFriendsLatest(result.messages.map { friendMessage($0, chat: chat, account: current) },
                                 chatID: chat.id, cursor: result.historyCursor, generation: generation)
             rebuild()
+            return true
         } catch {
-            guard !Task.isCancelled, accountSessionID == sessionID, account?.token == current.token,
-                  friendLoads[chat.id] == request, friendsTimelineGeneration == generation else { return }
+            guard isCurrent() else { return false }
             let status = (error as? RoomServerError)?.status
             if status == 401 || status == 403 {
                 discardFriendTimeline(chat.id)
             }
+            return false
         }
     }
 
@@ -1946,10 +1969,19 @@ final class RoomStore {
     }
 
     func openNotice(_ notice: RoomPushNotice) async {
-        guard let current = account, ["friend", "group", "approval"].contains(notice.kind),
-              notice.kind != "group" || notice.recipientCode == current.profile.code else { return }
+        guard let current = noticeAccount(notice) else { return }
+        let sessionID = accountSessionID
         openingNotice = notice.presentationId
-        if notice.kind == "group" {
+        if notice.kind == "friend" {
+            guard let state = await refreshFriendsState(current), !Task.isCancelled, accountSessionID == sessionID,
+                  account?.token == current.token, openingNotice == notice.presentationId,
+                  let access = state.directMessageAccess(for: notice.id),
+                  let chat = chats.first(where: { $0.kind == .friend && $0.id == notice.id }) else { return }
+            let request = RoomDirectNoticeRequest(presentationID: notice.presentationId,
+                actorCode: current.profile.code, peerCode: notice.id, access: access)
+            guard await loadFriendMessages(chat, account: current, notification: request),
+                  contactState?.directMessageAccess(for: notice.id) == request.access else { return }
+        } else if notice.kind == "group" {
             if session == nil { await refreshFriendsState(current) }
             guard account?.token == current.token, session?.code == current.profile.code,
                   await loadGroupMessages(notice.id, account: current, notification: notice.presentationId) else { return }
@@ -1957,18 +1989,40 @@ final class RoomStore {
             await refresh()
         }
         guard !Task.isCancelled, openingNotice == notice.presentationId,
-              account?.token == current.token, session?.code == current.profile.code else { return }
+              accountSessionID == sessionID, account?.token == current.token, session?.code == current.profile.code else { return }
         noticeFocus = notice
     }
 
+    func claimNoticeFocus(_ notice: RoomPushNotice) -> Bool {
+        guard noticeFocus?.presentationId == notice.presentationId else { return false }
+        noticeFocus = nil
+        return openingNotice == notice.presentationId
+    }
+
     func approval(for notice: RoomPushNotice) -> RoomApproval? {
-        guard notice.kind == "approval", let sourceId = notice.sourceId else { return nil }
+        guard noticeAccount(notice) != nil, notice.kind == "approval", let sourceId = notice.sourceId else { return nil }
         return approvals.first { $0.id == "\(sourceId)/\(notice.id)" }
     }
 
     func chat(for notice: RoomPushNotice) -> RoomChat? {
+        guard noticeAccount(notice) != nil, notice.kind == "group" || notice.kind == "friend" else { return nil }
         let kind: RoomChatKind = notice.kind == "group" ? .group : .friend
         return chats.first { $0.kind == kind && $0.id == notice.id }
+    }
+
+    private func noticeAccount(_ notice: RoomPushNotice) -> AccountCredentials? {
+        guard let current = account, ["friend", "group", "approval"].contains(notice.kind),
+              notice.recipientCode.map({ $0 == current.profile.code }) ?? (notice.kind != "group") else { return nil }
+        if let fingerprint = notice.recipientService {
+            guard notice.recipientCode == current.profile.code,
+                  var origin = URLComponents(url: current.origin, resolvingAgainstBaseURL: false) else { return nil }
+            if origin.port == (origin.scheme == "https" ? 443 : 80) { origin.port = nil }
+            origin.path = ""
+            guard let normalized = origin.url?.absoluteString else { return nil }
+            let active = SHA256.hash(data: Data(normalized.utf8)).map { String(format: "%02x", $0) }.joined()
+            guard active == fingerprint else { return nil }
+        }
+        return current
     }
 
     private static var pushConfigured: Bool {

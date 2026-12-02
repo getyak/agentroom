@@ -74,6 +74,7 @@ struct RoomPushNotice: Equatable, Sendable {
     let id: String
     let sourceId: String?
     let recipientCode: String?
+    let recipientService: String?
 }
 
 private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
@@ -103,8 +104,12 @@ private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNoti
     ) async {
         let info = response.notification.request.content.userInfo
         guard let kind = info["kind"] as? String, let id = info["noticeId"] as? String else { return }
+        let recipientCode = info["recipientCode"] as? String
+        let recipientService = info["recipientService"] as? String
+        guard (info["recipientCode"] == nil || recipientCode != nil),
+              (info["recipientService"] == nil || recipientService != nil) else { return }
         let notice = RoomPushNotice(kind: kind, id: id, sourceId: info["sourceId"] as? String,
-                                    recipientCode: info["recipientCode"] as? String)
+                                    recipientCode: recipientCode, recipientService: recipientService)
         await MainActor.run {
             pendingNotice = notice
         }
