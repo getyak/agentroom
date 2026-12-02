@@ -696,6 +696,8 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 
 在窄屏使用 `web-chat-back` 从 Agent 会话返回列表。好友私信和好友群继续使用 `friends-chat-back` 和 `friends-group-back`。
 
+`web-nav-requests` 打开 `/app?view=requests`。待处理页使用 `web-requests`，手动刷新使用 `web-requests-refresh`，空状态使用 `web-requests-empty`。好友申请行 `web-friend-request-<code>` 使用 `web-friend-request-accept` 和 `web-friend-request-decline`。群邀请行 `web-group-invitation-<groupId>` 使用 `web-group-invitation-join` 和 `web-group-invitation-decline`。处理后从服务端重新读取列表，键盘焦点回到请求页标题。
+
 远程会话使用 `web-agent-chat`、`web-agent-input`、`web-agent-send` 和 `web-agent-message`，消息的 `data-author` 区分 `user` 和 `agent`。草稿和未确认发送按账号及 Agent 保留在当前浏览器标签页，重试复用原请求标识。`web-agent-status` 的 `data-status` 表示排队、运行、失败、停止或结果未知。`web-agent-stop` 请求停止当前任务。结果未知时，`web-agent-recheck` 核查已知的远程任务，`web-agent-acknowledge` 记录用户已在远程服务核对并恢复发送。`web-agent-older` 加载更早消息。`web-agent-search-toggle` 和 `web-agent-search` 搜索完整聊天记录，匹配项在 `web-agent-search-results` 中以 `web-agent-search-turn` 展示，`web-agent-search-more` 加载更早的匹配项。
 
 `web-agent-unread` 统计远程 Agent 的未读终态结果。浏览器获得焦点并在会话时间线中实际显示对应回复或终态提示后，才会提交逐条已读回执。查看搜索结果保留原来的未读状态。

@@ -35,7 +35,7 @@ const cookieName = 'agentroom_friends';
 const accountCookieName = 'agentroom_account';
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
-  respond: ['code', 'version', 'decision'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
+  respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
@@ -1003,6 +1003,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(currentSession && person && {
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
+          requestActors: true,
           readPositions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
@@ -1021,7 +1022,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
-        (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
+        (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
         if (session) throw conflict();

@@ -91,7 +91,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `profile-agents` | `code`，仅验证账号本人或已互加好友可读取，只返回展示名称 |
 | `profile-agent-visibility` | `agentId, visible, name?`，验证账号修改自己的名片。Mac 通过本机联系人取展示名并生成独立标识 |
 | `request` | `code, version, actorCode?` |
-| `respond` | `code, version, decision`，决定可为 `accept`、`decline`、`withdraw`、`remove` |
+| `respond` | `code, version, decision, actorCode?`，决定可为 `accept`、`decline`、`withdraw`、`remove` |
 | `invite` | `clientId`，原操作重试返回同一链接，新的标识更换链接 |
 | `revoke` | `inviteId`，只撤销该版本 |
 | `preview` | `token`，返回邀请人的身份、计数和选出的名片内容 |
@@ -117,6 +117,8 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 `messageReplies: true` 表示私信和好友群支持结构化回复。Mac 和 Web 在消息下方提供回复按钮，在输入框上方显示引用并可取消。发送回复时同时提供当前账号的 `actorCode` 和同会话内可见的消息 ID `replyTo`。接收方有权读取被引用的消息时，时间线会收到该 ID。群聊按接收者加入位置和被引用消息的来源计算可见性。回复正文沿用原消息字段，旧客户端仍可以显示正文。
 
+Web 请求页从账号快照读取好友申请和群聊邀请。支持账号绑定的服务向已登录账号返回 `requestActors: true`。`respond` 和 `group-answer` 随请求提交的 `actorCode` 必须与当前验证会话一致。服务仍按实际关系版本或群成员状态处理接受和拒绝。已有客户端可沿用不带该字段的请求。
+
 ### 私有已读位置
 
 好友服务用已登录状态中的 `readPositions: true` 声明此接口。验证账号提供本人的 `actorCode`，并指定一个私聊对方的名片码 `code` 或一个 `groupId`。省略 `messageId` 时查询当前已读位置，提供可见消息的 ID 时推进位置。返回 `{messageId}`，此前没有有效位置时为 `null`。服务按数据库中的消息顺序比较，重复或较早的请求返回当前值。位置推进与本人的订阅修订号一起提交。
@@ -137,7 +139,7 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
 
-`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
+`GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision,actorCode?}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
 
 ## Agent 名片和访客对话
 
