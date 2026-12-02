@@ -2,7 +2,8 @@ import { mkdirSync, openSync, writeFileSync, fsyncSync, closeSync, renameSync, r
 import { basename, dirname, join, isAbsolute } from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import type { UtilityProcess } from "electron";
-import { isArtifactId, readPersonalRequest, type readReceivedAgentCard, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
+import { isArtifactId, readPersonalRequest, type PersonalChange, type PersonalRequest, type PersonalResponse, type PersonalSaveResult } from "../shared/personal-api";
+import type { readReceivedAgentCard } from "./received-agent-card";
 
 import type { NativeIntegrationReply } from "@agentstudio/personal/desktop-contract";
 import type { WorkspaceReference } from "../../../personal/src/conversation-state";
