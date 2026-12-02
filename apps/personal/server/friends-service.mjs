@@ -6,6 +6,7 @@ import { dirname, extname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { APIError, digest } from './store.mjs';
+import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
@@ -46,6 +47,7 @@ const actionFields = {
   'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'auth-sessions': ['actorCode'], 'auth-revoke-session': ['actorCode', 'sessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
+  'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'favorite', 'hidden'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-list': [], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
@@ -90,6 +92,15 @@ function validString(value, limit) {
 function profileText(value, limit) {
   if (typeof value !== 'string' || value.length > limit) throw invalid();
   return value.trim();
+}
+function preferenceText(value, limit) {
+  const text = profileText(value, limit);
+  if (!text.isWellFormed() || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(text)) throw invalid();
+  return text.normalize('NFC');
+}
+function projectContactPreference(row) {
+  return { code: row.peer, alias: row.alias, note: row.note, labels: JSON.parse(row.labels),
+    favorite: Boolean(row.favorite), hidden: Boolean(row.hidden), version: row.version };
 }
 function peerCode(value) {
   const code = validString(value, 40).toUpperCase().replaceAll('-', '');
@@ -157,6 +168,12 @@ class FriendDirectory {
         version INTEGER NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY(low, high)
       );
       CREATE INDEX IF NOT EXISTS relationship_high ON relationships(high, low);
+      CREATE TABLE IF NOT EXISTS friend_contact_preferences (
+        owner TEXT NOT NULL REFERENCES people(code), peer TEXT NOT NULL REFERENCES people(code),
+        alias TEXT NOT NULL, note TEXT NOT NULL, labels TEXT NOT NULL,
+        favorite INTEGER NOT NULL, hidden INTEGER NOT NULL, version INTEGER NOT NULL,
+        PRIMARY KEY(owner,peer), CHECK(owner<>peer)
+      );
       CREATE TABLE IF NOT EXISTS friend_follows (
         follower TEXT NOT NULL REFERENCES people(code), followed TEXT NOT NULL REFERENCES people(code),
         PRIMARY KEY(follower, followed), CHECK(follower<>followed)
@@ -291,6 +308,49 @@ class FriendDirectory {
   relationship(row, code, person = this.person(row.low === code ? row.high : row.low)) {
     return { person, direction: row.sender === code ? 'outgoing' : 'incoming',
       state: row.state, source: row.source, version: row.version, updatedAt: new Date(row.updated_at).toISOString() };
+  }
+
+  contactPreferences(owner) {
+    return this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? ORDER BY peer').all(owner).map(projectContactPreference);
+  }
+
+  setContactPreferences(owner, input) {
+    const peer = peerCode(input.code);
+    if (peer === owner || !Number.isSafeInteger(input.version) || input.version < 0 ||
+        typeof input.favorite !== 'boolean' || typeof input.hidden !== 'boolean' ||
+        !Array.isArray(input.labels) || input.labels.length > 12) throw invalid();
+    const alias = preferenceText(input.alias, 64);
+    const note = preferenceText(input.note, 500);
+    const labels = input.labels.map(readContactLabelName);
+    if (new Set(labels.map(label => label.toLowerCase())).size !== labels.length) throw invalid();
+    const encodedLabels = JSON.stringify(labels);
+    return this.transaction(() => {
+      const existing = this.db.prepare('SELECT * FROM friend_contact_preferences WHERE owner=? AND peer=?').get(owner, peer);
+      if (!existing) {
+        const follows = this.followState(owner, peer);
+        if (this.row(owner, peer)?.state !== 'accepted' && !follows.following && !follows.followsYou &&
+            !this.agentCards?.hasEmailInvitationFrom(owner, peer)) throw missing();
+      }
+      const version = existing?.version ?? 0;
+      const unchanged = existing ? existing.alias === alias && existing.note === note && existing.labels === encodedLabels &&
+        Boolean(existing.favorite) === input.favorite && Boolean(existing.hidden) === input.hidden
+        : !alias && !note && !labels.length && !input.favorite && !input.hidden;
+      if (input.version !== version && !(unchanged && version === input.version + 1)) throw conflict();
+      if (unchanged) return {
+        contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version },
+        revision: this.revision(owner),
+      };
+      const next = version + 1;
+      this.db.prepare(`
+        INSERT INTO friend_contact_preferences(owner,peer,alias,note,labels,favorite,hidden,version)
+          VALUES (?,?,?,?,?,?,?,?)
+        ON CONFLICT(owner,peer) DO UPDATE SET alias=excluded.alias,note=excluded.note,labels=excluded.labels,
+          favorite=excluded.favorite,hidden=excluded.hidden,version=excluded.version
+      `).run(owner, peer, alias, note, encodedLabels, Number(input.favorite), Number(input.hidden), next);
+      this.bump(owner);
+      return { contactPreference: { code: peer, alias, note, labels, favorite: input.favorite, hidden: input.hidden, version: next },
+        revision: this.revision(owner) };
+    });
   }
 
   state(profile, sharedAccount = false) {
@@ -911,6 +971,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           readPositions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
+          contactPreferences: directory.contactPreferences(person.code),
         }),
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
@@ -920,7 +981,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      const accountAction = emailDiscoveryAction || sessionAction || input.action === 'read-position';
+      const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
@@ -1022,6 +1083,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
       let result;
       switch (input.action) {
+        case 'contact-preferences-set': result = directory.setContactPreferences(code, input); break;
         case 'watch': {
           if (session) directory.touchProfile(code);
           const closed = new AbortController();

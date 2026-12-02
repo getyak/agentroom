@@ -6,13 +6,32 @@ struct RoomContactAgentsView: View {
     let ownerCode: String
     let openChat: (RoomChat) -> Void
 
+    private struct Editor: Identifiable {
+        let id: UUID
+        let preference: RoomContactPreference
+    }
+
+    @State private var editor: Editor?
+
     var body: some View {
         let invitations = store.receivedAgentInvitations.filter { $0.owner.code == ownerCode }
+        let friend = store.friends.first { $0.id == ownerCode }
+        let owner = invitations.first?.owner ?? friend.map { RoomAccount(name: $0.name, code: $0.id) }
+        let preference = store.contactPreferences?[ownerCode]
+        let accountSessionID = store.accountSessionID
         List {
-            if let owner = invitations.first?.owner {
+            if let owner {
                 Section {
-                    RoomIdentityRow(name: owner.name, detail: owner.code, kind: .person)
-                    if let friend = store.friends.first(where: { $0.id == ownerCode }) {
+                    RoomIdentityRow(name: preference?.alias.isEmpty == false ? preference?.alias ?? owner.name : owner.name,
+                                    detail: owner.code, kind: .person)
+                    if let preference, !preference.labels.isEmpty {
+                        Label(preference.labels.joined(separator: " · "), systemImage: "tag")
+                            .font(.subheadline)
+                    }
+                    if let preference, !preference.note.isEmpty {
+                        Text(preference.note).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    if let friend {
                         Button("Message", systemImage: "bubble.left") {
                             Task {
                                 if let chat = await store.openFriend(friend) { openChat(chat) }
@@ -20,14 +39,23 @@ struct RoomContactAgentsView: View {
                         }
                         .accessibilityIdentifier("room-agent-owner-message")
                     }
+                    if store.contactPreferences != nil {
+                        Button("Edit contact", systemImage: "person.crop.circle.badge.checkmark") {
+                            guard store.accountSessionID == accountSessionID else { return }
+                            editor = Editor(id: accountSessionID, preference: preference ?? .init(code: ownerCode))
+                        }
+                        .accessibilityIdentifier("room-edit-contact")
+                    }
                 }
                 .listRowBackground(RoomTheme.surface)
-                Section("Shared Agents") {
-                    let pending = invitations.filter { $0.status == .pending }
-                    let resolved = invitations.filter { $0.status != .pending }
-                    ForEach(pending + resolved) { invitation in
-                        RoomReceivedAgentRow(store: store, invitation: invitation, openChat: openChat)
-                            .listRowBackground(Color.clear)
+                if !invitations.isEmpty {
+                    Section("Shared Agents") {
+                        let pending = invitations.filter { $0.status == .pending }
+                        let resolved = invitations.filter { $0.status != .pending }
+                        ForEach(pending + resolved) { invitation in
+                            RoomReceivedAgentRow(store: store, invitation: invitation, openChat: openChat)
+                                .listRowBackground(Color.clear)
+                        }
                     }
                 }
             } else {
@@ -40,7 +68,127 @@ struct RoomContactAgentsView: View {
         .navigationTitle("Contact")
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await store.refreshReceivedAgents() }
+        .sheet(item: $editor) { draft in
+            RoomContactPreferencesEditor(store: store, preference: draft.preference, accountSessionID: draft.id)
+        }
         .accessibilityIdentifier("room-agent-owner-detail")
+    }
+}
+
+private struct RoomContactPreferencesEditor: View {
+    let store: RoomStore
+    let accountSessionID: UUID
+
+    @State private var preference: RoomContactPreference
+    @State private var newLabel = ""
+    @State private var saving = false
+    @State private var error: String?
+    @Environment(\.dismiss) private var dismiss
+
+    init(store: RoomStore, preference: RoomContactPreference, accountSessionID: UUID) {
+        self.store = store
+        self.accountSessionID = accountSessionID
+        _preference = State(initialValue: preference)
+    }
+
+    private var label: String {
+        newLabel.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canAddLabel: Bool {
+        !label.isEmpty && label.unicodeScalars.count <= 24 && preference.labels.count < 12 &&
+            !preference.labels.contains { RoomContactPreference.labelKey($0) == RoomContactPreference.labelKey(label) }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Contact name", text: $preference.alias)
+                        .accessibilityIdentifier("room-contact-alias")
+                    TextField("Private note", text: $preference.note, axis: .vertical)
+                        .lineLimit(2...5)
+                        .accessibilityIdentifier("room-contact-note")
+                }
+                .listRowBackground(RoomTheme.surface)
+                Section("Contact tags") {
+                    ForEach(preference.labels, id: \.self) { item in
+                        HStack {
+                            Text(item)
+                            Spacer(minLength: 12)
+                            Button(role: .destructive) { preference.labels.removeAll { $0 == item } } label: {
+                                Image(systemName: "minus.circle")
+                            }
+                            .accessibilityLabel("Remove tag \(item)")
+                        }
+                    }
+                    TextField("New tag", text: $newLabel)
+                        .submitLabel(.done)
+                        .onSubmit(addLabel)
+                        .accessibilityIdentifier("room-contact-new-tag")
+                    Button("Add tag", systemImage: "plus", action: addLabel)
+                        .disabled(!canAddLabel)
+                        .accessibilityIdentifier("room-contact-add-tag")
+                }
+                .listRowBackground(RoomTheme.surface)
+                Section {
+                    Toggle("Favorite contact", isOn: $preference.favorite)
+                        .accessibilityIdentifier("room-contact-favorite")
+                    Toggle("Hide from Contacts", isOn: $preference.hidden)
+                        .accessibilityIdentifier("room-contact-hide")
+                }
+                .listRowBackground(RoomTheme.surface)
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                        .listRowBackground(RoomTheme.surface)
+                }
+            }
+            .disabled(saving)
+            .scrollContentBackground(.hidden)
+            .background(RoomTheme.page.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("Edit contact")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel", role: .cancel) { dismiss() }
+                        .disabled(saving)
+                        .accessibilityIdentifier("room-contact-cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save", action: save)
+                        .disabled(saving || !label.isEmpty || preference.alias.utf16.count > 64 || preference.note.utf16.count > 500)
+                        .accessibilityIdentifier("room-contact-save")
+                }
+            }
+        }
+        .interactiveDismissDisabled(saving)
+        .onChange(of: store.accountSessionID, initial: true) {
+            if store.accountSessionID != accountSessionID { dismiss() }
+        }
+    }
+
+    private func addLabel() {
+        guard canAddLabel else { return }
+        preference.labels.append(label)
+        newLabel = ""
+    }
+
+    private func save() {
+        saving = true
+        error = nil
+        let draft = preference
+        Task {
+            defer { saving = false }
+            do {
+                try await store.saveContactPreference(draft, expectedSessionID: accountSessionID)
+                dismiss()
+            } catch is CancellationError {
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
     }
 }
 

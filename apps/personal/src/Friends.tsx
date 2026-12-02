@@ -9,6 +9,7 @@ import { ContactLabels, friendLabelTarget } from "./ContactLabels";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn, focusFriendsInput } from "./FriendsSignIn";
 import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare";
+import { SyncedFriendContactPreferences, type FriendContactPreference } from "./FriendContactPreferences";
 import { friendAction as act, friendError as errorText } from "./friend-api";
 import { friendDraftRecipients, friendDraftScope } from "./friend-draft-handoff";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
@@ -52,6 +53,7 @@ export type FriendsState = {
   messageReactions?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
+  contactPreferences?: FriendContactPreference[];
 };
 type Invite = { id: string; url: string; expiresAt: string };
 type FriendMessage = { id: string; from: string; text: string; createdAt: string; reactions?: FriendReaction[] };
@@ -62,9 +64,9 @@ const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { m
 const fullEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const accountKey = (state: FriendsState | null) => state?.profile ? JSON.stringify([state.origin || location.origin, state.profile.code]) : undefined;
 
-function FriendProfile({ person, viewer, social, origin, revision, busy, labelTarget, receivedInvitations, back, onFollow, onMessage }: {
+function FriendProfile({ person, viewer, social, origin, revision, busy, labelTarget, receivedInvitations, editable, back, onFollow, onMessage }: {
   person: Person; viewer: Person; social: boolean; origin: string; revision?: number; busy: boolean; back: () => void;
-  labelTarget?: string; receivedInvitations?: ReactNode;
+  labelTarget?: string; receivedInvitations?: ReactNode; editable: boolean;
   onFollow: (following: boolean) => void; onMessage: () => void;
 }) {
   const [agents, setAgents] = useState<{ name: string }[] | null>(null);
@@ -104,6 +106,7 @@ function FriendProfile({ person, viewer, social, origin, revision, busy, labelTa
       <li key={index} data-testid="friends-peer-profile-agent">{name}</li>)}</ul></>}
     {error ? <p role="alert" className="friends-error">{error}</p> : !card && !agents &&
       <p className="friends-muted" role="status">正在读取名片…</p>}
+    {editable && <SyncedFriendContactPreferences actorCode={viewer.code} code={person.code} />}
     {receivedInvitations}
   </section>;
 }
@@ -281,6 +284,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const inviteToken = shareTarget?.kind === "friend" ? shareTarget.token : undefined;
   const showShareEntry = browser && Boolean(shareTarget) && !continueInBrowser;
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
+  const [showHiddenContacts, setShowHiddenContacts] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -305,6 +309,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       setQuery("");
     }
     setConfirmRemove(null);
+    setShowHiddenContacts(false);
     setCandidate(current => current?.token ? { person: current.person, token: current.token, socialProfile: current.socialProfile } : null);
     setCardLink("");
     setEmailUnavailable(false);
@@ -317,7 +322,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     setState(current => current && actor && accountKey(current) === actor ? {
       ...current, profile: null, relationships: [], invitation: null, rooms: [], revision: undefined,
       profileAgents: undefined, localProfileAgents: undefined, otherProfileAgents: undefined,
-      socialProfile: undefined, socialContacts: undefined, messageReactions: undefined, emailDiscovery: undefined,
+      socialProfile: undefined, socialContacts: undefined, contactPreferences: undefined, messageReactions: undefined, emailDiscovery: undefined,
       auth: { ...current.auth, required: true, available: current.auth?.available ?? false, signedIn: false },
       sessionExpired: true,
     } : current);
@@ -586,6 +591,14 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const canOpenCandidateProfile = !candidate?.foundByEmail || candidateState?.state === "accepted";
   const activeLink = link && state?.invitation?.id === link.id ? link : null;
   const socialContacts = state?.socialContacts ?? [];
+  const preferences = new Map(state?.contactPreferences?.map(item => [item.code, item]));
+  const contactVisible = (item: { person: Person }) => showHiddenContacts || !preferences.get(item.person.code)?.hidden;
+  const favoriteFirst = (a: { person: Person }, b: { person: Person }) =>
+    Number(Boolean(preferences.get(b.person.code)?.favorite)) - Number(Boolean(preferences.get(a.person.code)?.favorite));
+  const listedFriends = accepted.filter(contactVisible).sort(favoriteFirst);
+  const listedSocialContacts = socialContacts.filter(contactVisible).sort(favoriteFirst);
+  const hasHiddenContacts = [...accepted, ...socialContacts].some(item => preferences.get(item.person.code)?.hidden);
+  const contactName = (person: Person) => preferences.get(person.code)?.alias || person.name;
   const socialEnabled = Boolean(state?.socialProfile);
   const selectedFriend = selected && (accepted.some(item => item.person.code === selected.code) ||
     socialContacts.some(item => item.person.code === selected.code && item.canMessage)) ? selected : null;
@@ -736,7 +749,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
       : profileFriend ? <FriendProfile key={`${state.profile.code}:${profileFriend.code}`} person={profileFriend} viewer={state.profile}
         revision={state.revision} busy={busy} social={socialEnabled} origin={origin} back={() => setViewedProfile(null)}
-        labelTarget={state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
+        editable={accepted.some(item => item.person.code === profileFriend.code) || socialContacts.some(item => item.person.code === profileFriend.code)}
+        labelTarget={state.contactPreferences === undefined && state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
           socialContacts.some(item => item.person.code === profileFriend.code && item.canMessage))
           ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
         receivedInvitations={receivedInvitations(profileFriend)}
@@ -790,17 +804,19 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
       {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={openGroup} refresh={refresh} legacy={Boolean(matrix)} />}
-      {!!socialContacts.length && <section className="friends-list" aria-label="关注与关注者"><h3>关注与关注者</h3>
-        {socialContacts.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-social-${item.person.code}`}>
+      {hasHiddenContacts && <button type="button" className="friends-text" onClick={() => setShowHiddenContacts(value => !value)}
+        aria-pressed={showHiddenContacts} data-testid="friend-contact-show-hidden">{showHiddenContacts ? "收起隐藏联系人" : "显示隐藏联系人"}</button>}
+      {!!listedSocialContacts.length && <section className="friends-list" aria-label="关注与关注者"><h3>关注与关注者</h3>
+        {listedSocialContacts.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-social-${item.person.code}`}>
           <button type="button" className="friends-person" onClick={() => setViewedProfile(item.person)}>
-            <strong>{item.person.name}</strong><small>{item.following && item.followsYou ? "互相关注" : item.following ? "已关注" : "关注了你"}</small>
+            <strong>{contactName(item.person)}</strong><small>{item.following && item.followsYou ? "互相关注" : item.following ? "已关注" : "关注了你"}</small>
           </button>
           <ProfileActions profile={item} busy={busy} onFollow={following => followPerson(item.person, following)} onMessage={() => openMessage(item.person)} />
         </div>)}
       </section>}
       <section className="friends-list" aria-label="好友列表"><h3>{matrix ? "旧版好友" : "好友"}</h3>
-        {accepted.length ? accepted.map(item => <div key={item.person.code} className="friends-row">
-          <button type="button" className="friends-person" onClick={() => openMessage(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{item.person.name}</strong><small>{item.person.code}</small></button>
+        {listedFriends.length ? listedFriends.map(item => <div key={item.person.code} className="friends-row">
+          <button type="button" className="friends-person" onClick={() => openMessage(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{contactName(item.person)}</strong><small>{item.person.code}</small></button>
           {confirmRemove === item.person.code ? <div className="friends-actions"><button type="button" className="friends-text" onClick={() => setConfirmRemove(null)}>取消</button><button type="button" className="friends-button" disabled={busy} onClick={() => void respond(item, "remove")}>确认移除</button></div> :
             <div className="friends-actions">
               {(socialEnabled || supportsAgentProfiles) && <button type="button" className="friends-text" data-testid={`friends-profile-open-${item.person.code}`} onClick={() => setViewedProfile(item.person)}>名片</button>}

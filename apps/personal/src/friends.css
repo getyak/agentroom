@@ -124,3 +124,7 @@
 .friends-sign-in :is(button, input):focus-visible { outline: 2px solid var(--friends-accent); outline-offset: 2px; }
 .friends-panel .friends-sign-in .friends-sign-in-email-option { display: flex; justify-self: center; gap: 7px; align-items: center; min-height: 32px; text-underline-offset: 3px; }
 .friends-panel .friends-sign-in .friends-sign-in-submit { justify-self: stretch; min-height: 40px; }
+.friends-panel [data-testid="friend-contact-preferences"] fieldset { display: grid; gap: 10px; min-width: 0; border: 0; margin: 0; padding: 0; }
+.friends-panel .friends-contact-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; }
+.friends-panel .friends-contact-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.friends-panel .friends-contact-label { display: inline-block; margin-inline-end: 8px; }
