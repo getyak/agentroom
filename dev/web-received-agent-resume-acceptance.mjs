@@ -40,6 +40,9 @@ try {
   const owner = await login('agent-owner', true);
   const viewer = await login('agent-recipient');
   const outsider = await login('other-account');
+  const accountCookies = async context => (await context.cookies()).filter(cookie => /^(?:__Host-)?agentroom_account$/.test(cookie.name));
+  const viewerCookie = await accountCookies(viewer.context);
+  assert.equal(viewerCookie.length, 1);
   async function share(shareDuration, requireApproval) {
     const { card } = await call(owner.context, 'card-create', {
       clientId: randomUUID(), localAgentId: randomUUID(), name: 'Same Agent name',
@@ -129,7 +132,7 @@ try {
   void waiting.promise.then(() => { reached = true; });
   await expect.poll(() => reached, { timeout: 8_000 }).toBe(true);
   try {
-    const cookies = (await outsider.context.cookies()).filter(cookie => /^(?:__Host-)?agentroom_account$/.test(cookie.name));
+    const cookies = await accountCookies(outsider.context);
     assert.equal(cookies.length, 1);
     await viewer.context.addCookies(cookies);
   } finally {
@@ -140,6 +143,65 @@ try {
   await expect(racing.getByTestId('received-agent-open')).toHaveCount(0);
   await expect(racing).toHaveURL(exactUrl);
   console.log('PASS exact read-only history at narrow width, active composer unchanged, old-cookie response hidden, no fallback');
+  await racing.close();
+  await viewer.context.addCookies(viewerCookie);
+
+  // Both readers remain logically foreground. Hold the real app logout before it reaches Friends.
+  const switcher = await viewer.context.newPage();
+  await switcher.goto(service.origin + '/app?view=settings');
+  const logout = switcher.getByTestId('friends-account-logout');
+  await expect(logout).toBeVisible();
+  const openReader = async () => {
+    const reader = await viewer.context.newPage();
+    await reader.addInitScript(() => Object.defineProperty(document, 'hidden', { get: () => false }));
+    return reader;
+  };
+  const visible = await openReader();
+  await visible.goto(exactUrl);
+  await expect(visible.getByTestId('received-agent-resume-history')).toContainText(historyText);
+
+  const pending = await openReader();
+  const proofReady = Promise.withResolvers(), releaseProof = Promise.withResolvers();
+  const logoutReady = Promise.withResolvers(), releaseLogout = Promise.withResolvers();
+  await pending.route('**/api/friends', async route => {
+    const request = route.request();
+    const input = request.method() === 'POST' ? request.postDataJSON() : null;
+    if (input?.action !== 'card-received-resume' || !input.sessionBinding) return route.continue();
+    const response = await route.fetch();
+    if (!response.ok()) return route.fulfill({ response });
+    proofReady.resolve(true);
+    await releaseProof.promise;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await switcher.route('**/api/friends', async route => {
+    const request = route.request();
+    if (request.method() !== 'POST' || request.postDataJSON()?.action !== 'auth-logout') return route.continue();
+    logoutReady.resolve(true);
+    await releaseLogout.promise;
+    await route.continue();
+  });
+  try {
+    await pending.goto(exactUrl);
+    let proofHeld = false, logoutHeld = false;
+    void proofReady.promise.then(() => { proofHeld = true; });
+    void logoutReady.promise.then(() => { logoutHeld = true; });
+    await expect.poll(() => proofHeld).toBe(true);
+    await logout.click();
+    await expect.poll(() => logoutHeld).toBe(true);
+    for (const reader of [visible, pending]) {
+      await expect(reader.getByTestId('received-agent-resume')).toContainText('当前无法查看这段原对话。');
+      await expect(reader.getByTestId('received-agent-resume-history')).toHaveCount(0);
+    }
+    releaseProof.resolve();
+    const stillSignedIn = await viewer.context.request.get(service.origin + '/api/friends');
+    assert.equal((await stillSignedIn.json()).auth.signedIn, true, 'The views must hide before the Friends logout is processed');
+    await expect(pending.getByTestId('received-agent-resume-history')).toHaveCount(0);
+  } finally {
+    releaseProof.resolve();
+    releaseLogout.resolve();
+  }
+  await expect(logout).toHaveCount(0);
+  console.log('PASS normal cross-tab logout masks visible history and cancels an already-authorized proof before the server updates the cookie');
 } finally {
   await browser?.close();
   await service?.close();

@@ -744,7 +744,7 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 定向 Agent 邀请的待处理区域为 `web-agent-requests`，沿用 `received-agent-row`、`received-agent-accept`、`received-agent-decline` 和 `received-agent-more`。明确处理后焦点返回该区标题，可从联系人查看后续状态。
 
-有权查看的待批准、拒绝或到期会话可打开 `/friends#received=<conversationId>`。页面两次核对当前登录与原对话后显示记录，并移除失去授权的内容。已授权的普通「打开对话」仍然进入原发送界面。
+有权查看的待批准、拒绝或到期会话可打开 `/friends#received=<conversationId>`。页面两次核对当前登录与原对话后显示记录，并移除失去授权的内容。同站标签页从 AgentRoom 发起登录或退出时，原对话页收起内容和正在接收的回执。外部 Cookie 变化由下一轮授权检查发现。已获授权的普通「打开对话」仍然进入原发送界面。
 
 - `received-agent-access` — 待批准、拒绝或到期名片的只读入口。
 - `received-agent-resume` — 精确原对话状态，获得授权后才带 `data-conversation-id`。
