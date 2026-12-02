@@ -66,6 +66,7 @@ export type NoteStatistics = {
   citation: { label: string; url: string };
 };
 export type Message = {
+  taskTeamReceipt?: { threadId: string; title: string; messageId: string | null; artifactId?: string };
   noteStatistics?: NoteStatistics;
   roomieObservation?: { jobId: string; sampledAt: string; sources: { roomId?: string; roomName?: string; messageId?: string; environment?: boolean; sampledAt: string }[] };
   groupCard?: { threadId: string; title: string; state: string; originRunId: string };
@@ -84,6 +85,7 @@ export type Message = {
   skippedContacts?: { id: string; name: string; reason: string }[];
 };
 export type Run = {
+  phase?: string;
   deliveryState?: "not_sent" | "sending" | "delivered" | "unknown";
   collaboration?: { workId: string; stepId: string };
   groupTask?: { instruction: string; prerequisiteRunIds: string[]; step: number; total: number };
@@ -129,7 +131,9 @@ export type Artifact = {
   verifiedAt?: string;
   body?: string;
 };
+export type TaskTeamStep = { contactId: string; instruction: string; expectedIdentity?: string; sharePrevious?: boolean; shareAttachments?: boolean };
 export type Decision = {
+  taskTeamDraft?: { title: string; text: string; steps: TaskTeamStep[]; sourceMessageId?: string; attachmentIds?: string[] };
   kind?: "provider_approval" | "chat_action" | "acp_permission";
   result?: { threadId: string; title: string; messageId: string | null; status: string };
   runId?: string;
@@ -162,6 +166,7 @@ export type Decision = {
 };
 export type GroupAvatar = { kind: "preset"; icon: "room" | "spark" | "code" | "compass" | "leaf" | "coffee"; color: "teal" | "blue" | "violet" | "orange" | "rose" } | { kind: "image"; dataUrl: string };
 export type ThreadSummary = {
+  taskTeam?: { sourceThreadId: string; sourceMessageId: string | null; runIds: string[]; finishedAt?: string; outcome?: "completed" | "partial" };
   id: string;
   title: string;
   status: Status;
@@ -218,6 +223,7 @@ export type AgentInfo = {
 export type AgentOrigin = "local" | "remote-device" | "friend" | "service";
 export type AgentUsage = { checkedAt: string; days: { date: string; tokens: number }[] };
 export type Contact = {
+  taskTeamIdentity?: string;
   agentInfo?: AgentInfo;
   a2aCard?: { name: string; description: string; skills: { name: string; description: string; examples: string[] }[] };
   agentOrigin?: AgentOrigin | null;

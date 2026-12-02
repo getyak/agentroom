@@ -622,6 +622,15 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
 
+### 临时组队
+
+在个人工作区从自己的普通私聊发起。MCP、原生个人服务会话和访客身份不参与自动派工。本机助手及已经连接的 A2A 联系人使用现有执行队列。
+
+- `POST /api/chats/:sourceThreadId/task-team` 接受 `{clientId,title,text,sourceMessageId?,attachmentIds?,steps}`。按顺序确认 2–4 个步骤，涉及 2–3 位 Agent。每个步骤为 `{contactId,instruction,expectedIdentity,sharePrevious?,shareAttachments?}`，其中 `expectedIdentity` 来自用户预览时联系人的 `taskTeamIdentity`。附件限所选原消息里的文本，最多五份、合计 64 KiB。确认在一个事务里创建私有群、保存任务摘要并加入队列。相同请求标识与内容复用同一结果。
+- 聊天工具 `create_room` 可以附上 `taskSteps`，审批后启动已列分工。主人可通过原审批接口的 `taskTeam` 字段确认调整后的群名、摘要、附件和步骤。原私聊和源消息通过保存的审批绑定。
+- A2A 步骤发送任务摘要与本步骤指令。只有该步骤明确授权时才发送前序交付及选定的附件。临时群中补发给 A2A 的消息使用本次正文及附件。任务组队的资料及目录限已参与的聊天范围。已发送且有任务标识的运行在重启后读取原 `taskId`。无法取得任务标识或原任务无法读回时等待人工核对。主人确认原服务的任务已停止或不存在后，可向 `POST /api/chats/:id/acknowledge-task-team-stop` 提交 `{clientId,runId}`，依赖步骤随即标记为阻塞。
+- `POST /api/chats/:id/finish-task-team` 接受 `{clientId}`。运行、审批和未知结果处理完毕方可结束。群与成果保留，可经原私聊里的回执或搜索打开。任务队列不接受已结束群的新运行。临时组队沿用聊天及 MCP 工具，成员范围固定。
+
 ## iPhone companion
 
 The Mac workspace can serve the iPhone through a separate loopback listener. Put a regular file named `mobile-companion.json` in the selected personal workspace directory with mode `0600` and the same OS owner as AgentRoom. AgentRoom loads the file when the workspace starts. The settings are:
