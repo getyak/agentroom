@@ -534,9 +534,9 @@ final class RoomStore {
 
     private func refreshSourceState(_ current: AccountCredentials) async {
         let service = FriendsTransport(http: http, origin: current.origin)
-        let fields: [String: Any] = supportsSourceRetirement && !sourceCredentials.isEmpty
+        let lists: [String: [String]] = supportsSourceRetirement && !sourceCredentials.isEmpty
             ? ["knownSourceIds": sourceCredentials.prefix(100).map(\.sourceId)] : [:]
-        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token, fields: fields),
+        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token, lists: lists),
            account?.token == current.token {
             let removed = forgetRetiredSources(directory.retiredSourceIds ?? [])
             accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }

@@ -3,15 +3,15 @@ import { APIError, digest } from './store.mjs';
 import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
 
 export const agentCardActions = {
-  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile'],
-  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId'],
+  'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'profile', 'mobileSource'],
+  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
   'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
   'card-handoff': ['token', 'conversationId'],
-  'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus'],
+  'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus', 'mobileSource'],
   'card-work': [], 'card-claim': ['jobId', 'claim'],
   'card-finish': ['jobId', 'claim', 'text', 'failed'],
 };
@@ -193,11 +193,11 @@ export class AgentCardSharing {
     if (!ctx.session || ctx.browser) throw denied();
     const { session } = ctx;
     switch (action) {
-      case 'card-create': return this.create(input, session, ctx.origin);
+      case 'card-create': return this.create(input, session, ctx.origin, ctx.authorizeSource);
       case 'card-list': return { cards: this.cards(session, ctx.origin) };
       case 'card-inbox': return { requests: this.inbox(session) };
-      case 'card-revoke': return this.revoke(input, session);
-      case 'card-decide': return this.decide(input, session);
+      case 'card-revoke': return this.revoke(input, session, ctx.authorizeSource);
+      case 'card-decide': return this.decide(input, session, ctx.authorizeSource);
       case 'card-work': return this.work(session);
       case 'card-claim': return this.claim(input, session);
       case 'card-finish': return this.finish(input, session);
@@ -369,7 +369,7 @@ export class AgentCardSharing {
     `).get(owner, recipient));
   }
 
-  create(input, session, origin) {
+  create(input, session, origin, authorizeSource) {
     const clientId = validate(receiptPattern, input.clientId);
     const localAgentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
     const name = field(input.name, 64);
@@ -391,6 +391,7 @@ export class AgentCardSharing {
       default: throw invalid();
     }
     const card = this.directory.transaction(() => {
+      authorizeSource?.();
       const old = this.db.prepare('SELECT * FROM agent_cards WHERE owner=? AND device=? AND client_id=?')
         .get(session.code, session.device, clientId);
       if (old) {
@@ -415,10 +416,11 @@ export class AgentCardSharing {
     return { card: result, url: result.url };
   }
 
-  revoke(input, session) {
+  revoke(input, session, authorizeSource) {
     const id = validate(uuidPattern, input.cardId);
     const agentId = input.localAgentId === undefined ? null : validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
     this.directory.transaction(() => {
+      authorizeSource?.();
       const card = this.db.prepare('SELECT * FROM agent_cards WHERE id=? AND owner=? AND device=?')
         .get(id, session.code, session.device);
       if (!card || agentId && card.local_agent_id !== agentId) throw unavailable();
@@ -673,12 +675,13 @@ export class AgentCardSharing {
       .all(now, session.code, session.device, now - pendingLifetime, now);
   }
 
-  decide(input, session) {
+  decide(input, session, authorizeSource) {
     const id = validate(uuidPattern, input.conversationId);
     const requestId = validate(uuidPattern, input.requestId);
     const { decision, expectedStatus } = input;
     if (decision !== 'deny' && !Object.hasOwn(scopes, decision) || expectedStatus !== undefined && expectedStatus !== 'pending') throw invalid();
     this.directory.transaction(() => {
+      authorizeSource?.();
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
       if (!card) throw unavailable();

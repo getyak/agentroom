@@ -445,13 +445,13 @@ export async function createPersonalServer(options = {}) {
         create: (input, authorizeSource) => agentCardHost.create(input, authorizeSource),
         list: () => friends.act({ action: 'card-list' }),
         inbox: () => friends.act({ action: 'card-inbox' }),
-        async revoke(cardId, localAgentId) {
-          await friends.act({ action: 'card-revoke', cardId, localAgentId });
+        async revoke(cardId, localAgentId, mobileSource) {
+          await friends.act({ action: 'card-revoke', cardId, localAgentId, ...(mobileSource && { mobileSource }) });
           agentCardHost.kick();
           notify({ agentCardInbox: true });
         },
-        async decide(input) {
-          await friends.act({ action: 'card-decide', ...input });
+        async decide(input, mobileSource) {
+          await friends.act({ action: 'card-decide', ...input, ...(mobileSource && { mobileSource }) });
           agentCardHost.kick();
           notify({ agentCardInbox: true });
         },

@@ -57,7 +57,7 @@ async function fixture(t, configChanges = {}, { refreshAgents } = {}) {
     async verifyOwner(token, expected) {
       if (token !== checkedToken || expected !== ownerCode || !ownerActive) throw new APIError(401, 'mobile_owner_required', 'Test account unavailable');
       if (sourceRetired) throw new APIError(403, 'mobile_source_retired', 'Test source retired');
-      return () => ownerActive;
+      return { stillCurrent: () => ownerActive };
     },
     appendMessage(thread, body) {
       const message = { id: randomUUID(), role: 'user', text: body.text, createdAt: new Date().toISOString(), attachments: [{ text: 'private attachment' }] };
@@ -364,9 +364,10 @@ test('owner verification compares two authenticated Friends sessions against the
     },
   };
   const owner = await verifyCompanionOwner(friends, phoneToken, ownerCode, publicOrigin);
-  assert.equal(owner(), true);
+  assert.equal(owner.stillCurrent(), true);
+  assert.equal(owner.cardScope, undefined);
   reference = 'source-v2';
-  assert.equal(owner(), false);
+  assert.equal(owner.stillCurrent(), false);
   friends.fetch = async () => Response.json({ auth: { signedIn: true }, profile: { code: friendCode } });
   await assert.rejects(verifyCompanionOwner(friends, phoneToken, ownerCode, publicOrigin), { code: 'mobile_owner_required' });
 });

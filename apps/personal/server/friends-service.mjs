@@ -1212,6 +1212,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
+          mobileCardWriteScope: true,
           ...(imageCodec && { directImageWrites: true }),
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
@@ -1289,8 +1290,20 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           'card-received-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
         const actor = !accountIdentity.browser && session ? session.device : ip;
         if (!publicAgentCardActions.has(input.action)) checkRate(buckets, `${input.action}:${actor}`, limit);
+        let authorizeSource;
+        if (Object.hasOwn(input, 'mobileSource')) {
+          const scope = input.mobileSource;
+          if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
+              Object.keys(scope).some(key => !['sourceId', 'sourceOrigin', 'proof'].includes(key)) ||
+              typeof scope.proof !== 'string' || !tokenPattern.test(scope.proof) ||
+              typeof scope.sourceOrigin !== 'string' || scope.sourceOrigin.length > 300) throw invalid();
+          let sourceOrigin;
+          try { sourceOrigin = friendsOrigin(scope.sourceOrigin); } catch { throw invalid(); }
+          authorizeSource = () => mobileSources.authorizeCardWrite(session, { ...scope, sourceOrigin });
+        }
         const { headers, ...result } = agentCards.act(input, {
           request, session, browser: accountIdentity.browser, origin, cookie, cookieKey, macDownloadUrl: download?.href,
+          authorizeSource,
           accountSessionHash: session && !accountIdentity.browser ? digest(accountIdentity.token) : null,
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });

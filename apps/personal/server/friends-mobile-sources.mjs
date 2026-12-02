@@ -67,6 +67,15 @@ export class FriendsMobileSources {
     return this.db.prepare('SELECT 1 FROM mobile_source_retirements WHERE owner=? AND source_id=?').get(owner, sourceId);
   }
 
+  authorizeCardWrite(session, { sourceOrigin, sourceId, proof }) {
+    if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId)) throw invalid();
+    const { profile } = this.verify(proof, sourceOrigin, sourceId);
+    if (profile.code !== session.code) throw absentProof();
+    const source = this.db.prepare('SELECT publisher_device FROM mobile_sources WHERE owner=? AND source_id=?')
+      .get(session.code, sourceId);
+    if (source?.publisher_device && source.publisher_device !== session.device) throw absentProof();
+  }
+
   publish(owner, sourceOrigin, { sourceId, sourceName, agents }, publisherDevice) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId) ||
         typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 80 ||

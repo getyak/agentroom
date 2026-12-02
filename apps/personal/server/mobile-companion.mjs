@@ -103,7 +103,8 @@ export async function verifyCompanionOwner(friends, proof, expectedCode, publicO
   if (!stillCurrent() || sourceState.auth?.signedIn !== true || sourceState.profile?.code !== expectedCode) throw invalidOwner();
   if (retired) throw retiredSource();
   if (phoneState?.profile?.code !== expectedCode) throw invalidOwner();
-  return stillCurrent;
+  return { stillCurrent, cardScope: sourceState.mobileCardWriteScope && sourceId
+    ? { sourceId, sourceOrigin: publicOrigin, proof } : undefined };
 }
 
 function json(response, status, value) {
@@ -252,8 +253,8 @@ export function createMobileCompanion({
     const attempt = input.clientId === undefined ? null : clientId(input.clientId);
     if (typeof pairingCode !== 'string' || !tokenPattern.test(pairingCode)
       || !timingSafeEqual(Buffer.from(config.pairingCodeHash, 'hex'), Buffer.from(digest(pairingCode), 'hex'))) throw forbidden();
-    const current = await verifyOwner(token, config.ownerCode, source().sourceId);
-    authorize(current);
+    const { stillCurrent } = await verifyOwner(token, config.ownerCode, source().sourceId);
+    authorize(stillCurrent);
     return store.transaction(() => {
       const key = config.pairingCodeHash;
       const existing = store.get(enrollmentKind, key);
@@ -388,8 +389,8 @@ export function createMobileCompanion({
     if (!record) throw missing();
     if (command.version !== 1) throw new APIError(409, 'version_conflict', '确认卡已更新，请刷新后操作');
     if (!defaultChoices.some(choice => choice.key === command.choice)) throw invalid();
-    await revalidate();
-    await sharing.decide({ conversationId: record.id, requestId, decision: command.choice, expectedStatus: 'pending' });
+    const cardScope = await revalidate();
+    await sharing.decide({ conversationId: record.id, requestId, decision: command.choice, expectedStatus: 'pending' }, cardScope);
     requireWriteReceipt(current);
     return { thread: null };
   }
@@ -454,9 +455,9 @@ export function createMobileCompanion({
 
   async function revokeShare(request, id, cardId, { current, revalidate }) {
     if (request.headers['content-type']) await body(request, []);
-    await revalidate();
+    const cardScope = await revalidate();
     requireSharing(id);
-    await sharing.revoke(cardId, id);
+    await sharing.revoke(cardId, id, cardScope);
     authorize(current);
     return { ok: true };
   }
@@ -505,10 +506,10 @@ export function createMobileCompanion({
         deviceId = digest(credential);
         if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
         const verify = () => verifyOwner(token, config.ownerCode, source().sourceId);
-        const verified = await verify();
+        const { stillCurrent } = await verify();
         const current = () => {
           if (!sessionScope(store.get(accessKind, deviceId))) throw invalidDevice();
-          return verified();
+          return stillCurrent();
         };
         authorize(current);
         access = {
@@ -517,7 +518,8 @@ export function createMobileCompanion({
             authorize(current);
             const latest = await verify();
             authorize(current);
-            if (!latest()) throw invalidOwner();
+            if (!latest.stillCurrent()) throw invalidOwner();
+            return latest.cardScope;
           },
         };
       }

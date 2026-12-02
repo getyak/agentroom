@@ -35,6 +35,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   let clock = Date.now();
   const sentPush = new EventEmitter(), workspaceEvents = new EventEmitter();
   const pushed = [];
+  let delayedCardWrite;
   let friends, app;
   t.after(async () => {
     try { await app?.close(); } finally {
@@ -63,6 +64,15 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const execute = async () => ({ markdown: 'Isolated Agent reply' });
   app = await createPersonalServer({
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
+    async friendsFetch(url, options) {
+      const action = JSON.parse(options?.body ?? 'null')?.action;
+      if (delayedCardWrite?.actions.has(action)) {
+        delayedCardWrite.arrived.add(action);
+        workspaceEvents.emit('held-card-write');
+        await delayedCardWrite.resume.promise;
+      }
+      return fetch(url, options);
+    },
     discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
       execution: { supported: true } }] }),
     executeLocalAgent: execute, onChange: () => workspaceEvents.emit('update'),
@@ -165,6 +175,42 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal(conflict.body.error.code, 'card_request_changed');
   const replacement = await ok(mobile('/agents/agent_pi/share', { ...input, clientId: randomUUID() }));
   assert.notEqual(replacement.cardId, restricted.cardId);
+
+  const pendingCard = (await ok(desktop('/friends', { action: 'card-create', clientId: randomUUID(),
+    localAgentId: 'agent_pi', name: 'Pending approval', audience: 'public' }))).card;
+  const pendingVisitor = await request(endpoint, { action: 'card-open', token: pendingCard.token, nickname: 'Second visitor' },
+    { headers: { Origin: friends.origin } });
+  const pendingConversation = (await ok(pendingVisitor)).conversation;
+  const pendingGuest = { Origin: friends.origin, Cookie: pendingVisitor.cookie.split(';')[0] };
+  await ok(request(endpoint, { action: 'card-send', token: pendingCard.token, conversationId: pendingConversation.id,
+    clientId: randomUUID(), text: 'Approval caught at the network boundary' }, { headers: pendingGuest }));
+  const { requests: [pendingApproval] } = await ok(desktop('/friends', { action: 'card-inbox' }));
+  assert.equal(pendingApproval.id, pendingConversation.id);
+  const held = { actions: new Set(['card-create', 'card-decide', 'card-revoke']), arrived: new Set(), resume: Promise.withResolvers() };
+  delayedCardWrite = held;
+  const inFlightWrites = Promise.all([
+    mobile('/agents/agent_pi/share', { clientId: randomUUID(), name: 'Delayed share' }),
+    mobile('/decisions/card_' + pendingApproval.requestId, { choice: 'once', version: 1, clientId: randomUUID() }),
+    mobile('/agents/agent_pi/shares/' + replacement.cardId + '/revoke', {}),
+  ]);
+  try {
+    await until(workspaceEvents, 'held-card-write', () => held.arrived.size === held.actions.size);
+    await ok(friendsAction('owned-agent-source-remove', { sourceId, actorCode: phone.profile.code }, phone.sessionToken));
+  } finally {
+    held.resume.resolve();
+    delayedCardWrite = undefined;
+  }
+  for (const rejected of await inFlightWrites) {
+    assert.equal(rejected.status, 403);
+    assert.equal(rejected.body.error.code, 'mobile_source_retired');
+  }
+  const afterRetirement = await ok(desktop('/friends', { action: 'card-list' }));
+  assert.deepEqual(new Set(afterRetirement.cards.map(item => item.id)), new Set([replacement.cardId, pendingCard.id]));
+  assert.equal((await ok(request(endpoint, { action: 'card-view', token: pendingCard.token },
+    { headers: pendingGuest }))).access, 'pending');
+  const desktopShare = await ok(desktop('/friends', { action: 'card-create', clientId: randomUUID(),
+    localAgentId: 'agent_pi', name: 'Desktop share', audience: 'public' }));
+  assert.ok(desktopShare.card.id);
 
   await ok(friendsAction('auth-logout', {}, phone.sessionToken));
   assert.equal((await mobile('/state')).status, 401);
