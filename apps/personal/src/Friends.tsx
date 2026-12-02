@@ -23,6 +23,7 @@ import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
 import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
 import type { Contact } from "./types";
+import { useFriendReadPosition } from "./use-friend-read-position";
 import "./friends.css";
 
 type Relationship = {
@@ -54,6 +55,7 @@ export type FriendsState = {
   profileNameEditing?: boolean;
   messageReactions?: boolean;
   messageReplies?: boolean;
+  readPositions?: boolean;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
@@ -132,9 +134,9 @@ function registrationKey(browser: boolean) {
 
 type FriendChatDraft = { text: string; canSend: () => boolean };
 
-function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, onBack, handoff }: {
+function FriendChat({ profile, friend, social, revision, refreshCount, accountRefreshes, messageReactions, messageReplies, readPositions, onBack, handoff }: {
   profile: Person; friend: Person; social: boolean; revision?: number; refreshCount: number;
-  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; onBack: () => void; handoff?: FriendChatDraft;
+  accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
 }) {
   const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState(handoff?.text ?? "");
@@ -148,6 +150,9 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const list = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
+  const follow = useRef(true);
+  const last = messages.at(-1);
+  useFriendReadPosition(readPositions ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
   const refresh = useCallback(async () => {
     const version = ++generation.current;
@@ -172,7 +177,9 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     return () => { window.clearInterval(timer); generation.current++; };
   }, [accountRefreshes, refresh, revision, refreshCount]);
 
-  useEffect(() => { if (list.current) list.current.scrollTop = list.current.scrollHeight; }, [messages.at(-1)?.id]);
+  useEffect(() => {
+    if (list.current && follow.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [last?.id]);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -194,6 +201,8 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
         ...(handoff && { expectedProfileCode: profile.code }),
       });
       generation.current++;
+      follow.current = true;
+      if (list.current) list.current.scrollTop = list.current.scrollHeight;
       setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
       setDraft(current => current.trim() === text ? "" : current);
       setReplyTarget(current => current?.id === replyTo ? null : current);
@@ -206,12 +215,15 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   return <section className="friends-chat" data-testid="friends-chat">
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
       <div><strong>{friend.name}</strong><small>{friend.code}</small></div></header>
-    <div className="friends-messages" role="log" aria-label="好友消息" ref={list}>
+    <div className="friends-messages" role="log" aria-label="好友消息" ref={list} onScroll={event => {
+      const node = event.currentTarget;
+      follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
+    }}>
       {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`}
         key={message.id} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
         {message.replyTo && <FriendReplyQuote target={messages.find(item => item.id === message.replyTo)}
           onJump={id => jumpToFriendMessage(list.current, id)} />}
-        <span><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
+        <span data-friend-message-body><GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} /></span><time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
         <div className="friends-message-tools">
           {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
             setReplyTarget(message);
@@ -260,7 +272,7 @@ export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; te
 
   if (invalid || !profile) return null;
   if (recipient) return <FriendChat key={recipient.code} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
-    revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies}
+    revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
     handoff={{ text, canSend: () => canUseRecipient(recipient.code) }} />;
   return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
     {recipients.length ? recipients.map(person => <div className="friends-row" key={person.code}>
@@ -778,7 +790,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     </> : room ?
       <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />
@@ -792,7 +804,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} accountRefreshes={watchInWorkspace}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
         onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
       {!matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
