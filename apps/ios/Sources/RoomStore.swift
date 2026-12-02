@@ -84,9 +84,13 @@ final class RoomStore {
     }
 
     private struct CachedSharedCard {
+        enum Verification { case unverified, verified, revalidating }
+
         let card: RoomSharedCard
         let version = UUID()
-        var verified: Bool
+        var verification: Verification
+
+        var canRead: Bool { verification != .unverified }
     }
 
     private struct SavedSharedCards: Codable {
@@ -370,7 +374,7 @@ final class RoomStore {
             }
             if !observeSharedCardRevision(state.revision),
                let verifiedAt = sharedCardsFallbackCheckedAt, Date().timeIntervalSince(verifiedAt) >= 60 {
-                invalidateSharedCards()
+                markSharedCardsForVerification()
             }
             rebuild()
             await verifySharedCards(current, using: service)
@@ -468,7 +472,7 @@ final class RoomStore {
 
     func openAgent(_ agent: RoomAgent) async -> RoomChat? {
         if agent.isShared {
-            guard let cached = sharedCards[agent.id], cached.verified else { return nil }
+            guard let cached = sharedCards[agent.id], cached.canRead else { return nil }
             return sharedChat(cached.card)
         }
         guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else {
@@ -578,7 +582,7 @@ final class RoomStore {
     func sendMessage(chat: RoomChat, text: String, targetGroupAgentId: String? = nil) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let current = account, targetGroupAgentId == nil || chat.kind == .group else { return false }
-        let shared = sharedCards[chat.id].flatMap { $0.verified ? $0 : nil }
+        let shared = sharedCards[chat.id].flatMap { $0.canRead ? $0 : nil }
         guard !chat.id.hasPrefix("shared/") || shared != nil else { return false }
         let sharedRevision = sharedCardRevision
         let key = "message/" + chat.id
@@ -881,7 +885,7 @@ final class RoomStore {
             receivedAgentRevision = page.revision
             receivedAgentPageCount = pageCount
             receivedAgentInvitationError = nil
-            if observeSharedCardRevision(page.revision) { rebuild() }
+            _ = observeSharedCardRevision(page.revision)
             await verifySharedCards(current, using: service)
         } catch {
             guard account?.token == current.token, receivedAgentMutation == mutation, !Task.isCancelled else { return }
@@ -1027,7 +1031,7 @@ final class RoomStore {
         sharedCards = savedCards.filter { id, card in
             id == "shared/" + card.conversationId
                 && UUID(uuidString: card.conversationId)?.uuidString.lowercased() == card.conversationId
-        }.mapValues { CachedSharedCard(card: $0, verified: false) }
+        }.mapValues { CachedSharedCard(card: $0, verification: .unverified) }
         if savedCards.count != sharedCards.count || needsMigration {
             try? saveSharedCards(sharedCards, account: current)
         }
@@ -1160,7 +1164,7 @@ final class RoomStore {
               latestRevision == sharedCardRevision, latestVersion == sharedCards[id]?.version,
               opened.conversation.id == card.conversationId else { return nil }
         var next = sharedCards
-        next[id] = CachedSharedCard(card: card, verified: true)
+        next[id] = CachedSharedCard(card: card, verification: .verified)
         try saveSharedCards(next, account: current)
         if sharedCards.isEmpty { sharedCardsFallbackCheckedAt = Date() }
         sharedCards = next
@@ -1184,11 +1188,11 @@ final class RoomStore {
     }
 
     private func isCurrentSharedCard(_ id: String, version: UUID, revision: Int?) -> Bool {
-        sharedCardRevision == revision && sharedCards[id]?.version == version && sharedCards[id]?.verified == true
+        sharedCardRevision == revision && sharedCards[id]?.version == version && sharedCards[id]?.canRead == true
     }
 
     private func loadSharedMessages(_ id: String, account current: AccountCredentials) async {
-        guard let cached = sharedCards[id], cached.verified else { return }
+        guard let cached = sharedCards[id], cached.canRead else { return }
         let revision = sharedCardRevision
         let card = cached.card
         do {
@@ -1214,17 +1218,19 @@ final class RoomStore {
     private func observeSharedCardRevision(_ revision: Int?) -> Bool {
         guard let revision, sharedCardRevision.map({ $0 < revision }) ?? true else { return false }
         sharedCardRevision = revision
-        invalidateSharedCards()
+        markSharedCardsForVerification()
         return true
     }
 
-    private func invalidateSharedCards() {
-        for id in sharedCards.keys { sharedCards[id]?.verified = false }
+    private func markSharedCardsForVerification() {
+        for id in sharedCards.keys where sharedCards[id]?.verification == .verified {
+            sharedCards[id]?.verification = .revalidating
+        }
     }
 
     private func verifySharedCards(_ current: AccountCredentials, using service: FriendsTransport) async {
         guard account?.token == current.token, sharedCardVerification == nil,
-              sharedCards.values.contains(where: { !$0.verified }) else { return }
+              sharedCards.values.contains(where: { $0.verification != .verified }) else { return }
         let cards = sharedCards.sorted { $0.key < $1.key }
         let observedRevision = sharedCardRevision
         let request = UUID()
@@ -1248,7 +1254,7 @@ final class RoomStore {
                     }
                     if let page, let confirmed = page.validConversationIds {
                         guard account?.token == current.token, !Task.isCancelled else { return }
-                        if observeSharedCardRevision(page.revision) { rebuild() }
+                        _ = observeSharedCardRevision(page.revision)
                         guard (snapshotRevision == nil || snapshotRevision == page.revision),
                               sharedCardRevision == page.revision, Set(confirmed).isSubset(of: Set(ids)) else { return }
                         snapshotRevision = page.revision
@@ -1279,8 +1285,8 @@ final class RoomStore {
         // A direct open may have authorized a newer version while this request was in flight.
         for (id, cached) in cards where sharedCards[id]?.version == cached.version {
             if valid.contains(cached.card.conversationId) {
-                if sharedCards[id]?.verified == false {
-                    sharedCards[id] = CachedSharedCard(card: cached.card, verified: true)
+                if sharedCards[id]?.verification != .verified {
+                    sharedCards[id] = CachedSharedCard(card: cached.card, verification: .verified)
                 }
             } else {
                 unauthorized.append(id)
@@ -1419,7 +1425,7 @@ final class RoomStore {
                       source: published.name, status: "pairing required")
             }
         }
-        for (id, cached) in sharedCards where cached.verified {
+        for (id, cached) in sharedCards where cached.canRead {
             let card = cached.card
             agents.append(.init(id: id, name: card.name, summary: card.description,
                                 source: card.ownerName ?? "Shared with you", status: sharedAccess[id] ?? "shared", isShared: true))

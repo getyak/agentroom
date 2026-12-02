@@ -433,7 +433,7 @@ test('received-card windows remain bound to the verified native login', async t 
   const first = await f.ok('card-received-handoff', open, desktop.auth);
   const window = await f.open(card, first);
   assert.equal(window.conversation.id, invitation.conversationId);
-  const awaitingOpen = await f.ok('card-received-handoff', open, desktop.auth);
+  const awaitingOpen = await f.ok('card-handoff', { token: open.token, conversationId: open.conversationId }, desktop.auth);
   const { sessions } = await f.ok('auth-sessions', { actorCode }, settings.auth);
   const other = sessions.find(session => !session.current);
   assert.equal(other.platform, 'desktop');

@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { createServer, request as forwardHTTP } from 'node:http';
 import { createServer as reservePort } from 'node:net';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -50,10 +50,46 @@ async function freePort() {
   return port;
 }
 
+const gatewayPort = await freePort();
 friends = await openFriendsService({
-  dataDir: join(directory, 'friends'), clock: now,
+  dataDir: join(directory, 'friends'), clock: now, origin: 'http://127.0.0.1:' + gatewayPort,
   sendCode: async (email, code) => { codes.set(email, code); },
 });
+let sharedValidationGate;
+function releaseSharedValidation() {
+  const gate = sharedValidationGate;
+  sharedValidationGate = undefined;
+  if (!gate) return;
+  clearTimeout(gate.timeout);
+  gate.arrived.resolve(false);
+  gate.release.resolve();
+}
+const gateway = createServer(async (request, response) => {
+  try {
+    const body = Buffer.concat(await Array.fromAsync(request));
+    const gate = sharedValidationGate;
+    if (gate && request.method === 'POST' && request.url === '/api/friends') {
+      const input = JSON.parse(body);
+      if (input.action === 'card-received' && Array.isArray(input.verifyConversationIds)) {
+        gate.arrived.resolve(true);
+        await gate.release.promise;
+      }
+    }
+    if (response.destroyed) return;
+    const upstream = forwardHTTP({ hostname: '127.0.0.1', port: friends.port, path: request.url,
+      method: request.method, headers: request.headers }, reply => {
+      response.writeHead(reply.statusCode, reply.headers);
+      reply.on('error', error => response.destroy(error));
+      reply.pipe(response);
+    });
+    response.once('close', () => upstream.destroy());
+    upstream.on('error', error => response.destroy(error));
+    upstream.end(body);
+  } catch (error) {
+    response.destroy(error);
+  }
+});
+await new Promise((resolve, reject) => { gateway.once('error', reject); gateway.listen(gatewayPort, '127.0.0.1', resolve); });
 const friend = (input, auth) => call(friends.origin, '/api/friends', input, auth);
 async function enroll(email, name) {
   const auth = { bearer: token() };
@@ -145,6 +181,27 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { conversationId: conversation.id, revocableConversationId: revocable?.conversationId,
         hasMessage: messages.some(message => message.text === 'Continue this shared conversation.') });
     }
+    if (command === 'reply-while-verifying' && receivedCards && !sharedValidationGate) {
+      const auth = { bearer: cardOwner.sessionToken };
+      const { jobs } = await friend({ action: 'card-work' }, auth);
+      const job = jobs.find(item => item.cardId === receivedCards.accepted.id);
+      if (!job) return responseJSON(response, {}, 409);
+      const claim = { jobId: job.id, claim: token() };
+      await friend({ action: 'card-claim', ...claim }, auth);
+      const arrived = Promise.withResolvers();
+      sharedValidationGate = { arrived, release: Promise.withResolvers(), timeout: setTimeout(releaseSharedValidation, 20_000) };
+      try {
+        await friend({ action: 'card-finish', ...claim, text: 'Reply from the shared Agent.' }, auth);
+        return responseJSON(response, { ok: await arrived.promise });
+      } catch (error) {
+        releaseSharedValidation();
+        throw error;
+      }
+    }
+    if (command === 'release-shared-validation') {
+      releaseSharedValidation();
+      return responseJSON(response, { ok: true });
+    }
     if (command === 'revoke-received' && receivedCards) {
       const { revoked } = await friend({ action: 'card-revoke', cardId: receivedCards.revocable.id }, { bearer: cardOwner.sessionToken });
       return responseJSON(response, { ok: revoked });
@@ -229,12 +286,15 @@ let closing = false;
 async function close() {
   if (closing) return;
   closing = true;
+  releaseSharedValidation();
   try {
     await new Promise(resolve => control.close(resolve));
     await workspace.close();
   } finally {
-    try { await friends.close(); }
-    finally { await matrix?.close(); }
+    try {
+      await new Promise(resolve => gateway.close(resolve));
+      await friends.close();
+    } finally { await matrix?.close(); }
   }
 }
 for (const signal of ['SIGINT', 'SIGTERM']) {

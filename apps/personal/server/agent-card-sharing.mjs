@@ -174,7 +174,8 @@ export class AgentCardSharing {
       }
       if (action === 'card-view') return this.view(conversation);
       if (action === 'card-send') return this.send(card, conversation, input);
-      return this.handoff(conversation, conversation.account_session_hash);
+      const accountSessionHash = conversation.account_session_hash ?? (card.audience === 'public' ? null : ctx.accountSessionHash);
+      return this.handoff(conversation, accountSessionHash);
     }
     if (receivedAgentCardActions.has(action)) {
       if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');

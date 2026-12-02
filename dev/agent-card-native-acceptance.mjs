@@ -74,10 +74,15 @@ try {
   await cardWindow.reload();
   await expect(cardWindow.getByTestId('agent-share-message-agent')).toContainText('Reply for the same conversation');
   console.log('PASS Electron open-url handler, isolated window, same conversation and reload');
-  const welcome = page.getByTestId('workspace-welcome');
-  await expect(welcome).toBeVisible();
-  await welcome.getByTestId('im-welcome-start').click();
-  await expect(page.getByTestId('im-nav-contacts')).toBeVisible();
+  await expect(page.getByTestId('im-app')).toBeVisible({ timeout: 20_000 });
+  const request = input => page.evaluate(command => window.agentStudioPersonal.request(command), input);
+  await expect.poll(async () => (await request({ path: '/api/bootstrap', method: 'GET' })).status,
+    { timeout: 20_000 }).toBe(200);
+  const prepared = await request({ path: '/api/workspace/onboarding', method: 'POST',
+    body: { action: 'complete', name: 'Native share acceptance', clientId: randomUUID() } });
+  assert.equal(prepared.status, 200);
+  await page.reload();
+  await expect(page.getByTestId('im-nav-contacts')).toBeVisible({ timeout: 20_000 });
 
   const recipient = 'native-card-recipient@example.test';
   const outsider = 'native-card-outsider@example.test';
