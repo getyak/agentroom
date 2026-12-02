@@ -129,6 +129,33 @@ struct RoomApproval: Identifiable, Hashable, Sendable {
     var sourceConsent: RoomSourceApprovalConsentEvidence? = nil
 }
 
+struct RoomApprovalNoticeTarget: Equatable, Sendable {
+    let sourceID: String
+    let requestID: String
+
+    init?(sourceID: String?, requestID: String) {
+        guard let sourceID, sourceID.wholeMatch(of: /[A-Za-z0-9_-]{1,150}/) != nil,
+              requestID.wholeMatch(of: #/[A-Za-z0-9_/-]{1,150}/#) != nil else { return nil }
+        self.sourceID = sourceID
+        self.requestID = requestID
+    }
+
+    var approvalID: String { "\(sourceID)/\(requestID)" }
+
+    func approval(in approvals: [RoomApproval], observedTarget: Self?, expected: RoomApprovalNoticeAuthority,
+                  active: RoomApprovalNoticeAuthority?) -> RoomApproval? {
+        guard self == observedTarget, active == expected else { return nil }
+        return approvals.first { $0.id == approvalID }
+    }
+}
+
+struct RoomApprovalNoticeAuthority: Equatable, Sendable {
+    let accountSessionID: UUID
+    let accountFingerprint: String
+    let sourceOrigin: URL
+    let deviceFingerprint: String
+}
+
 struct RoomSource: Identifiable, Hashable, Sendable {
     let id: String
     let name: String

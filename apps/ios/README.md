@@ -89,6 +89,8 @@ On the Mac, compile `apps/ios/Sources/RoomModels.swift`, `apps/ios/Sources/RoomO
 
 Compile `apps/ios/Tests/RoomDirectNoticeTest.swift` with the same models and phase declaration to check notification navigation with a cached timeline, delayed authority responses, and a newer notification.
 
+Compile `apps/ios/Tests/RoomApprovalNoticeTest.swift` with the same sources and flags to verify that an approval notification opens the current request only when its original paired source is available for the active account. Unavailable requests leave the current screen in place.
+
 In a Friends direct chat or joined group, use the reaction menu below a message to choose one of seven emoji, change your choice, or remove it. The menu shows the confirmed counts and marks your choice. If the outcome is uncertain, **Retry reaction** repeats the original request. The menu appears when the signed-in Friends service advertises `messageReactions`.
 
 Compile `dev/agentroom-ios-friends-reaction-test.swift` with the same model sources and Swift flags to verify legacy capability handling, direct and group reaction counts, request fields, and retry classification. On a signed iPhone build with a supporting service, send a message between two test accounts, choose a reaction in the direct chat and group, and check the other client for the same counts. Replace and remove the reaction. The controls expose the selection and counts to VoiceOver.

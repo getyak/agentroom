@@ -75,6 +75,11 @@ struct RoomPushNotice: Equatable, Sendable {
     let sourceId: String?
     let recipientCode: String?
     let recipientService: String?
+
+    var approvalTarget: RoomApprovalNoticeTarget? {
+        guard kind == "approval" else { return nil }
+        return .init(sourceID: sourceId, requestID: id)
+    }
 }
 
 private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {

@@ -265,6 +265,7 @@ final class RoomStore {
     @ObservationIgnored private var receivedAgentLastAttempt: Date?
     @ObservationIgnored private var registeredPushToken: String?
     @ObservationIgnored private var openingNotice: UUID?
+    @ObservationIgnored private var noticeApprovalAuthority: RoomApprovalNoticeAuthority?
     private var receipts: [String: Receipt] = [:]
     @ObservationIgnored private var friendReactionWrites: Set<String> = []
 
@@ -2623,6 +2624,8 @@ final class RoomStore {
         guard let current = noticeAccount(notice) else { return }
         let sessionID = accountSessionID
         openingNotice = notice.presentationId
+        noticeApprovalAuthority = nil
+        var approvalAuthority: RoomApprovalNoticeAuthority?
         if notice.kind == "friend" {
             guard let state = await refreshFriendsState(current), !Task.isCancelled, accountSessionID == sessionID,
                   account?.token == current.token, openingNotice == notice.presentationId,
@@ -2637,22 +2640,56 @@ final class RoomStore {
             guard account?.token == current.token, session?.code == current.profile.code,
                   await loadGroupMessages(notice.id, account: current, notification: notice.presentationId) else { return }
         } else {
-            await refresh()
+            guard let target = notice.approvalTarget else { return }
+            let expected = approvalNoticeAuthority(for: target)
+            guard expected != nil || !didRestoreAccountCaches else { return }
+            // A cold start restores pairing credentials only after Friends confirms the account.
+            guard await refreshFriendsState(current) != nil, isOpeningNotice(notice, sessionID: sessionID, account: current),
+                  let active = approvalNoticeAuthority(for: target), expected == nil || expected == active else { return }
+            await refreshCompanions()
+            guard approval(for: target, expected: active) != nil else { return }
+            approvalAuthority = active
         }
-        guard !Task.isCancelled, openingNotice == notice.presentationId,
-              accountSessionID == sessionID, account?.token == current.token, session?.code == current.profile.code else { return }
+        guard isOpeningNotice(notice, sessionID: sessionID, account: current) else { return }
+        noticeApprovalAuthority = approvalAuthority
         noticeFocus = notice
+    }
+
+    private func isOpeningNotice(_ notice: RoomPushNotice, sessionID: UUID, account current: AccountCredentials) -> Bool {
+        !Task.isCancelled && openingNotice == notice.presentationId && accountSessionID == sessionID
+            && account?.token == current.token && session?.code == current.profile.code
     }
 
     func claimNoticeFocus(_ notice: RoomPushNotice) -> Bool {
         guard noticeFocus?.presentationId == notice.presentationId else { return false }
-        noticeFocus = nil
-        return openingNotice == notice.presentationId
+        defer {
+            noticeFocus = nil
+            noticeApprovalAuthority = nil
+        }
+        guard openingNotice == notice.presentationId else { return false }
+        if notice.kind == "approval" {
+            guard noticeAccount(notice) != nil, let target = notice.approvalTarget, let authority = noticeApprovalAuthority,
+                  approval(for: target, expected: authority) != nil else { return false }
+        }
+        return true
     }
 
     func approval(for notice: RoomPushNotice) -> RoomApproval? {
-        guard noticeAccount(notice) != nil, notice.kind == "approval", let sourceId = notice.sourceId else { return nil }
-        return approvals.first { $0.id == "\(sourceId)/\(notice.id)" }
+        guard noticeAccount(notice) != nil, let target = notice.approvalTarget else { return nil }
+        return approval(for: target)
+    }
+
+    private func approvalNoticeAuthority(for target: RoomApprovalNoticeTarget) -> RoomApprovalNoticeAuthority? {
+        guard let transport = source(target.sourceID) else { return nil }
+        return .init(accountSessionID: accountSessionID, accountFingerprint: Self.fingerprint(transport.account.token),
+                     sourceOrigin: transport.source.url, deviceFingerprint: Self.fingerprint(transport.source.deviceToken))
+    }
+
+    private func approval(for target: RoomApprovalNoticeTarget, expected: RoomApprovalNoticeAuthority? = nil) -> RoomApproval? {
+        guard onlineSources.contains(target.sourceID), let active = approvalNoticeAuthority(for: target),
+              let route = decisionRoutes[target.approvalID] else { return nil }
+        let observed = RoomApprovalNoticeTarget(sourceID: route.source.sourceId, requestID: route.source.value)
+        return target.approval(in: approvals, observedTarget: observed, expected: expected ?? active, active: active)
     }
 
     func chat(for notice: RoomPushNotice) -> RoomChat? {
@@ -2785,6 +2822,7 @@ final class RoomStore {
         sourceStates = [:]
         registeredPushToken = nil
         noticeFocus = nil
+        noticeApprovalAuthority = nil
         accountSources = []
         retiredSourceIds = []
         messages = [:]
