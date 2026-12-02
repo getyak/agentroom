@@ -14,22 +14,27 @@ export function useFriendHistory<T extends Message>(actorCode: string, target: T
   const [error, setError] = useState("");
   const pending = useRef<{ cursor: string; controller: AbortController } | null>(null);
   const scroll = useRef<{ before: string; row: HTMLElement; top: number; focus: boolean } | null>(null);
-  const clear = useCallback(() => {
+  const cancelOlder = useCallback(() => {
     pending.current?.controller.abort();
     pending.current = null;
     scroll.current = null;
-    setHistory({ messages: [] });
     setLoading(false);
     setError("");
   }, []);
+  const clear = useCallback(() => {
+    cancelOlder();
+    setHistory({ messages: [] });
+  }, [cancelOlder]);
   useEffect(() => () => pending.current?.controller.abort(), []);
 
   const latest = useCallback((page: FriendHistoryPage<T>) => {
     const loadingBefore = pending.current?.cursor;
+    const next = { messages: page.messages, historyCursor: page.historyCursor };
     setHistory(previous => {
-      if (!page.historyCursor || !(previous.hasOlder || (loadingBefore && loadingBefore === previous.historyCursor))) return page;
+      if (!page.historyCursor || !(previous.hasOlder || (loadingBefore && loadingBefore === previous.historyCursor))) return next;
       const overlap = previous.messages.findIndex(message => message.id === page.messages[0]?.id);
-      if (overlap < 0) return page;
+      if (overlap < 0 || previous.messages.length - overlap > page.messages.length ||
+          previous.messages.slice(overlap).some((message, index) => message.id !== page.messages[index]?.id)) return next;
       return { ...previous, messages: [...previous.messages.slice(0, overlap), ...page.messages] };
     });
   }, []);
@@ -95,7 +100,7 @@ export function useFriendHistory<T extends Message>(actorCode: string, target: T
     }
   }
 
-  return { messages: history.messages, hasMore: Boolean(history.historyCursor), loading, error, older, latest, clear, append, react };
+  return { messages: history.messages, hasMore: Boolean(history.historyCursor), loading, error, older, latest, clear, cancelOlder, append, react };
 }
 
 export function FriendHistoryControl({ hasMore, loading, error, older }: {

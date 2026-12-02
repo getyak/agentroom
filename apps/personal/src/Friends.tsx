@@ -891,7 +891,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     </> : room ?
       <FriendRoom key={JSON.stringify([accountKey(state), room.groupId, room.agentId])} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
+        listed={state.rooms?.some(candidate => candidate.id === room.groupId && candidate.membership === "joined")}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} requestActors={state.requestActors}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -106,8 +106,9 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
   </section>;
 }
 
-export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, onSwitchAccount, back, refreshState }: {
+export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, listed, profile, browser, sourceAgents, origin, shareAgentId, messageReactions, messageReplies, readPositions, requestActors, onSwitchAccount, back, refreshState }: {
   groupId: string; requestedAgent?: string; revision?: number; refreshCount: number; profile: FriendPerson; browser: boolean; sourceAgents: SourceAgent[]; origin?: string; shareAgentId?: string; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onSwitchAccount?: () => void; back: () => void; refreshState: () => Promise<unknown>;
+  requestActors?: boolean; listed?: boolean;
 }) {
   const [view, setView] = useState<RoomDetail | null>(null);
   const [local, setLocal] = useState(shareAgentId || "");
@@ -135,7 +136,19 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
     clearAccess();
     setError(friendError(problem));
   });
-  const { messages, latest, clear } = history;
+  const { messages, latest, clear, cancelOlder } = history;
+  const wasListed = useRef(listed);
+  useLayoutEffect(() => {
+    if (listed === false) {
+      // The account summary is bounded. Exact group-view still decides access for an omitted room.
+      if (wasListed.current === true) {
+        epoch.current++;
+        clear();
+        clearAccess();
+      } else cancelOlder();
+    }
+    wasListed.current = listed;
+  }, [cancelOlder, clear, clearAccess, listed, refreshCount, revision]);
   const byMessageId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const available = sourceAgents.filter(contact => !bindings.some(binding => binding.contactId === contact.id));
   const selectedAgent = available.find(contact => contact.id === local);
@@ -167,7 +180,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
   const refreshBindings = useCallback(async () => {
     if (!browser) setBindings((await api<{ bindings: typeof bindings }>("/friends/group-codex", { groupId, action: "list" })).bindings);
   }, [browser, groupId]);
-  useEffect(() => { void refresh(); return () => { epoch.current++; }; }, [refresh, revision, refreshCount]);
+  useEffect(() => { void refresh(); return () => { epoch.current++; }; }, [listed, refresh, revision, refreshCount]);
   useEffect(() => { void refreshBindings().catch(error => setError(friendError(error))); }, [refreshBindings, revision]);
   useEffect(() => { if (timeline.current && follow.current) timeline.current.scrollTop = timeline.current.scrollHeight; }, [messages.at(-1)?.id]);
 
@@ -211,8 +224,12 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
     await Promise.all([refresh(), refreshBindings()]);
   });
   const leave = () => void run(async () => {
-    await friendAction("group-answer", { groupId, decision: "leave" });
-    await refreshState(); back();
+    await friendAction("group-answer", { groupId, decision: "leave", ...(requestActors && { actorCode: profile.code }) });
+    epoch.current++;
+    clear();
+    clearAccess();
+    back();
+    await refreshState();
   });
   const agentOwners = new Map(view?.people.map(person => [person.code, person.name]));
   const linkPreview = origin && view?.agents.find(agent => agent.id === shareLinkAgent && agent.owner === profile.code && agent.access === "source" && agent.canCall);
@@ -261,8 +278,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, pr
             <button type="button" className="friends-button primary" data-testid="friends-group-codex-share" disabled={busy} onClick={add}>确认共享 Agent</button>
           </div>}</>}
         <div className="friends-actions">{leaving ? <><button className="friends-text" type="button" onClick={() => setLeaving(false)}>取消</button>
-          <button type="button" className="friends-button" disabled={busy} onClick={leave}>确认退出</button></> :
-          <button type="button" className="friends-text" onClick={() => setLeaving(true)}>退出该群</button>}</div>
+          <button type="button" className="friends-button" disabled={busy} onClick={leave} data-testid="friends-group-leave-confirm">确认退出</button></> :
+          <button type="button" className="friends-text" onClick={() => setLeaving(true)} data-testid="friends-group-leave">退出该群</button>}</div>
       </details>
       <div role="log" aria-label="好友群消息" className={`friends-messages${linkedAgent && !messages.length ? " friends-share-empty-chat" : ""}`} ref={timeline} onScroll={e => {
         const list = e.currentTarget; follow.current = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
