@@ -246,11 +246,11 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
         ...(federated && { federatedPeerUserId: desktop.userId }) },
-      async send() {
+      async send(expectedDeviceId) {
         await until(async () => {
           const { device_keys: keys } = await peer.downloadKeysForUsers([phone.userId]);
-          return Object.keys(keys?.[phone.userId] || {}).some(id => id.startsWith('AGENTROOMIOS'));
-        }, 'The phone did not upload its Matrix encryption keys.');
+          return Object.keys(keys?.[phone.userId] || {}).some(id => expectedDeviceId ? id === expectedDeviceId : id.startsWith('AGENTROOMIOS'));
+        }, 'The fixture device did not upload its Matrix encryption keys.');
         await peer.getCrypto().forceDiscardSession(roomId);
         const { event_id: eventId } = await peer.sendTextMessage(roomId, 'Encrypted message from desktop.');
         await assertOnBothHomeservers(eventId);
@@ -298,11 +298,11 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         const redaction = await peer.redactEvent(roomId, imageId);
         return Boolean(redaction.event_id);
       },
-      async revokePreviewDevice() {
+      async revokePreviewDevice(expectedDeviceId) {
         const { devices } = await phone.client.getDevices();
-        const previews = devices.filter(device => /^AGENTROOMIOS[A-F0-9]{32}$/.test(device.device_id)
+        const previews = devices.filter(device => (expectedDeviceId ? device.device_id === expectedDeviceId : /^AGENTROOMIOS[A-F0-9]{32}$/.test(device.device_id))
           && device.device_id !== phone.client.getDeviceId());
-        if (previews.length !== 1) throw new Error('Expected one isolated AgentRoom iPhone device.');
+        if (previews.length !== 1) throw new Error('Expected one isolated AgentRoom preview device.');
         const { device_id: deviceId } = previews[0];
         try {
           await phone.client.deleteDevice(deviceId);
@@ -315,13 +315,13 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         }
         return !(await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
       },
-      async verify() {
+      async verify(expectedText = 'Encrypted message from iPhone.') {
         const eventId = await until(async () => {
           const events = peer.getRoom(roomId)?.getLiveTimeline().getEvents() || [];
           for (const event of events) {
             if (event.getSender() !== phone.userId || event.getWireType() !== EventType.RoomMessageEncrypted) continue;
             await peer.decryptEventIfNeeded(event);
-            if (event.getContent().body === 'Encrypted message from iPhone.') return event.getId();
+            if (event.getContent().body === expectedText) return event.getId();
           }
           return false;
         }, 'The peer did not decrypt the phone message.');

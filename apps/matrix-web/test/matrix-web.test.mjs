@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { matrixWebCsp, matrixWebPolicy } from '../policy.mjs';
+import { authorizeFriends, matrixFetch, matchesBinding, parseSavedSession, storageNamespace } from '../src/transport.ts';
+import { eligibleRoom, messageRow } from '../src/rooms.ts';
+
+const env = { AGENTROOM_MATRIX_WEB_ORIGIN: 'https://matrix-web.example.org', AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: 'https://friends.example.org',
+  AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://matrix.example.org,https://matrix.example.net' };
+const policy = matrixWebPolicy(env);
+const identity = { actorCode: 'AR-ABCD-0123-ABCD', sessionBinding: '0123456789abCDEF_456' };
+const session = { ...identity, friendsOrigin: policy.friendsOrigin, home: policy.homes[0], mxid: '@test:example.org',
+  device: 'ARWEB_' + 'a'.repeat(32), token: 'synthetic-token', key: Array(32).fill(1) };
+const megolm = 'm.megolm.v1.aes-sha2';
+
+test('the production build only permits distinct exact HTTPS origins', () => {
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_ORIGIN: 'http://127.0.0.1:5210' }));
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://matrix.example.org/path' }));
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://*.example.org' }));
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://matrix.example.org;unsafe' }));
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: policy.friendsOrigin }));
+  assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://a.example,https://b.example,https://c.example' }));
+  assert.match(matrixWebCsp(policy), /connect-src 'self' https:\/\/friends\.example\.org https:\/\/matrix\.example\.org https:\/\/matrix\.example\.net;/);
+  assert.doesNotMatch(matrixWebCsp(policy), /'unsafe-eval'|connect-src[^;]*\*/);
+});
+
+test('only credentialed Friends authorization uses the exact configured endpoint', async () => {
+  const signal = new AbortController().signal;
+  assert.deepEqual(await authorizeFriends(policy, signal, async (url, options) => {
+    assert.equal(url, `${policy.friendsOrigin}/api/friends/matrix-web/authorize`);
+    assert.equal(options.credentials, 'include');
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(JSON.parse(options.body), {});
+    return Response.json(identity);
+  }), identity);
+  await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 403 })), { definitive: true });
+  await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 503 })), { definitive: false });
+  await assert.rejects(authorizeFriends(policy, signal, async () => new Response(new ReadableStream({
+    start(controller) { controller.error(new Error('synthetic connection loss')); },
+  }))), { definitive: false });
+  await assert.rejects(authorizeFriends(policy, signal, async () => Response.json({ ...identity, sessionBinding: 'bad' })), { definitive: true });
+});
+
+test('Matrix fetch rejects a different host, credentials in a query, and non-Matrix paths', async () => {
+  const signal = new AbortController();
+  const fetch = matrixFetch(session.home, signal.signal, async (url, options) => {
+    assert.equal(new URL(url).origin, session.home);
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.redirect, 'error');
+    return Response.json({});
+  });
+  await fetch(`${session.home}/_matrix/client/v3/sync`, { credentials: 'include', redirect: 'follow' });
+  for (const url of [`${policy.homes[1]}/_matrix/client/v3/sync`, `${session.home}/api/friends`, `${session.home}/_matrix/client/v3/sync?access_token=never`]) {
+    await assert.rejects(fetch(url), { definitive: true });
+  }
+});
+
+test('same-tab state binds credentials to known account, source and device scope', async () => {
+  assert.deepEqual(parseSavedSession(JSON.stringify(session), policy), session);
+  assert.equal(parseSavedSession(JSON.stringify({ ...session, key: [0] }), policy), null);
+  assert.equal(parseSavedSession(JSON.stringify({ ...session, home: 'https://another.example' }), policy), null);
+  assert.equal(matchesBinding(session, { ...identity, sessionBinding: 'different_binding' }), false);
+  const prefix = await storageNamespace(session);
+  assert.match(prefix, /^agentroom-web-v1-[a-f0-9]{64}$/);
+  for (const update of [{ friendsOrigin: 'https://other.example' }, { actorCode: 'AR-AAAA-0000-AAAA' },
+    { home: policy.homes[1] }, { mxid: '@other:example.org' }, { device: 'ARWEB_' + 'b'.repeat(32) }]) {
+    assert.notEqual(await storageNamespace({ ...session, ...update }), prefix);
+  }
+});
+
+test('only joined standard Megolm rooms and encrypted original text are projected', () => {
+  const state = content => ({ getId: () => '$state', isRedacted: () => false, getOriginalContent: () => content });
+  const room = (membership, creation, algorithm) => ({ getMyMembership: () => membership, currentState: {
+    getStateEvents: type => type === 'm.room.create' ? state(creation) : state({ algorithm }),
+  } });
+  assert.equal(eligibleRoom(room('join', { room_version: '11' }, megolm)), true);
+  assert.equal(eligibleRoom(room('invite', { room_version: '11' }, megolm)), false);
+  assert.equal(eligibleRoom(room('join', { room_version: '11', type: 'org.agentroom.contact' }, megolm)), false);
+  assert.equal(eligibleRoom(room('join', { room_version: '11' }, 'other')), false);
+  const event = (wire, content, overrides = {}) => ({ getId: () => '$message', getSender: () => session.mxid,
+    getTs: () => 123, isRedacted: () => false, getWireType: () => wire, getWireContent: () => ({ algorithm: megolm }),
+    isDecryptionFailure: () => false, getClearContent: () => content, getOriginalContent: () => content,
+    getType: () => 'm.room.message', ...overrides });
+  const text = { msgtype: 'm.text', body: 'literal <b>text</b>' };
+  assert.deepEqual(messageRow(event('m.room.encrypted', text)), { id: '$message', from: session.mxid, time: 123, text: text.body });
+  assert.equal(messageRow(event('m.room.message', text)), null);
+  assert.equal(messageRow(event('m.room.encrypted', { ...text, msgtype: 'm.image' })), null);
+  assert.equal(messageRow(event('m.room.encrypted', { ...text, 'm.relates_to': { rel_type: 'm.replace' } })), null);
+  assert.equal(messageRow(event('m.room.encrypted', text, { isRedacted: () => true })), null);
+  assert.deepEqual(messageRow(event('m.room.encrypted', null)), { id: '$message', from: session.mxid, time: 123 });
+});

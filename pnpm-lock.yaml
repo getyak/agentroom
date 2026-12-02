@@ -75,6 +75,19 @@ importers:
         specifier: 5.0.5
         version: 5.0.5(@types/node@26.6.6)(vite@8.3.5(@types/node@26.6.6)(terser@5.51.2))
 
+  apps/matrix-web:
+    dependencies:
+      matrix-js-sdk:
+        specifier: 45.0.0
+        version: 45.0.0
+    devDependencies:
+      typescript:
+        specifier: 7.0.2
+        version: 7.0.2
+      vite:
+        specifier: 8.3.5
+        version: 8.3.5(@types/node@26.6.6)(terser@5.51.2)
+
   apps/mobile:
     dependencies:
       '@agentstudio/brand':

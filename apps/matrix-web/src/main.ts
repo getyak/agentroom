@@ -1,0 +1,227 @@
+import './style.css';
+import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
+import type { MessageRow, RoomRow } from './rooms.ts';
+import type { Policy } from './transport.ts';
+
+declare const __MATRIX_WEB_POLICY__: Policy;
+const policy = __MATRIX_WEB_POLICY__;
+function element<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
+function setText(node: HTMLElement, value: string) { if (node.textContent !== value) node.textContent = value; }
+
+const access = element('access'), workspace = element('workspace'), accessStatus = element('access-status');
+const login = element<HTMLFormElement>('login'), home = element<HTMLSelectElement>('home');
+const mxid = element<HTMLInputElement>('mxid'), password = element<HTMLInputElement>('password');
+const retry = element<HTMLButtonElement>('retry'), disconnect = element<HTMLButtonElement>('disconnect');
+const timeline = element('timeline'), list = element('rooms'), heading = element('room-heading');
+const trust = element('trust'), friends = element<HTMLAnchorElement>('friends-link');
+const composer = element<HTMLFormElement>('composer'), message = element<HTMLTextAreaElement>('message');
+const send = element<HTMLButtonElement>('send'), note = element('chat-note');
+const verification = element('verification');
+const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
+const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement }>();
+const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
+const accessText: Record<WorkspaceView['state'], string> = {
+  checking: '正在核对会话…', login: '用 Matrix 账号登录。这个浏览器会登记为单独的设备。',
+  connecting: '正在连接并同步加密设备…', live: '', paused: '正在等待重新连接。', locked: '', ended: '',
+};
+const trustText = { unknown: '尚未核对', unverified: '设备未核验', verified: '设备已交叉签名核验' };
+let controller: MatrixWorkspace | undefined;
+let running: Promise<void> | undefined;
+let activeRoom: string | undefined;
+let pendingSend: { room: string } | undefined;
+let verificationSignature = '';
+let hadPrivateView = false;
+
+for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
+friends.href = `${policy.friendsOrigin}/app`;
+
+function roomList(rooms: RoomRow[], selected?: string) {
+  const ids = new Set(rooms.map(room => room.id));
+  for (const [id, item] of roomItems) if (!ids.has(id)) { item.node.remove(); roomItems.delete(id); }
+  let position: Element | null = list.firstElementChild;
+  for (const room of rooms) {
+    let item = roomItems.get(room.id);
+    if (!item) {
+      const node = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.testid = 'matrix-web-room';
+      button.addEventListener('click', () => {
+        controller?.select(room.id);
+        if (window.matchMedia('(max-width: 680px)').matches) heading.focus();
+      });
+      node.append(button);
+      item = { node, button };
+      roomItems.set(room.id, item);
+    }
+    setText(item.button, room.name);
+    if (room.id === selected) item.button.setAttribute('aria-current', 'true');
+    else item.button.removeAttribute('aria-current');
+    if (item.node !== position) list.insertBefore(item.node, position);
+    position = item.node.nextElementSibling;
+  }
+  element('rooms-empty').hidden = rooms.length > 0;
+}
+
+function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean) {
+  const follow = changedRoom || timeline.scrollHeight - timeline.scrollTop - timeline.clientHeight < 56;
+  const ids = new Set(rows.map(row => row.id));
+  for (const [id, item] of messageItems) if (changedRoom || !ids.has(id)) { item.node.remove(); messageItems.delete(id); }
+  let position: Element | null = timeline.firstElementChild;
+  for (const row of rows) {
+    let item = messageItems.get(row.id);
+    if (!item) {
+      const node = document.createElement('article'), author = document.createElement('strong'),
+        body = document.createElement('p'), time = document.createElement('time');
+      const meta = document.createElement('div');
+      meta.className = 'message-meta';
+      meta.append(author, time);
+      node.dataset.testid = 'matrix-web-message';
+      node.append(meta, body);
+      item = { node, author, body, time };
+      messageItems.set(row.id, item);
+    }
+    item.node.className = `message${row.from === owner ? ' mine' : ''}`;
+    setText(item.author, row.from);
+    setText(item.body, row.text ?? '等待解密');
+    item.body.classList.toggle('muted', row.text === undefined);
+    item.time.hidden = row.time === undefined;
+    if (row.time !== undefined) {
+      const date = new Date(row.time);
+      item.time.dateTime = date.toISOString();
+      setText(item.time, timeFormat.format(date));
+    }
+    if (item.node !== position) timeline.insertBefore(item.node, position);
+    position = item.node.nextElementSibling;
+  }
+  if (follow && timeline.scrollTop !== timeline.scrollHeight) timeline.scrollTop = timeline.scrollHeight;
+}
+
+function showVerification(view: WorkspaceView) {
+  const request = view.verification;
+  const signature = JSON.stringify(request ?? view.device?.trust ?? '');
+  if (signature === verificationSignature) return;
+  verificationSignature = signature;
+  verification.replaceChildren();
+  const action = (value: Parameters<MatrixWorkspace['verify']>[0], label: string) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.addEventListener('click', () => { void controller?.verify(value); });
+    verification.append(button);
+  };
+  if (!request) { action('request', '用自己的 Matrix 设备核验'); return; }
+  const help = document.createElement('p');
+  help.setAttribute('role', 'status');
+  help.textContent = (request.device ? `设备 ${request.device} · ` : '') + ({ incoming: '收到核验请求', ready: '可以开始比较短码',
+    comparing: '与另一台设备逐项比较短码', waiting: '正在等待另一台设备' })[request.phase];
+  verification.append(help);
+  if (request.phase === 'incoming') action('accept', '接受核验');
+  if (request.phase === 'ready') action('start', '比较短码');
+  if (request.phase === 'comparing') {
+    const values = document.createElement('ul');
+    values.className = 'sas';
+    for (const code of request.emoji?.map(([symbol, name]) => `${symbol} ${name}`) ?? request.decimal?.map(String) ?? []) {
+      const item = document.createElement('li'); item.textContent = code; values.append(item);
+    }
+    verification.append(values);
+    if (values.children.length) { action('match', '全部一致'); action('mismatch', '不一致'); }
+  }
+  action('cancel', '取消核验');
+}
+
+function render(view: WorkspaceView) {
+  const live = view.state === 'live' && view.device;
+  workspace.hidden = !live;
+  access.hidden = Boolean(live);
+  login.hidden = view.state !== 'login';
+  retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
+  setText(accessStatus, view.note ?? accessText[view.state]);
+  if (!live) {
+    if (view.state === 'ended' || view.state === 'locked') { mxid.value = ''; password.value = ''; }
+    if (hadPrivateView) {
+      hadPrivateView = false;
+      activeRoom = undefined;
+      pendingSend = undefined;
+      list.replaceChildren(); timeline.replaceChildren(); roomItems.clear(); messageItems.clear();
+      setText(element('device-user'), ''); setText(element('device-id'), ''); setText(element('device-home'), '');
+      setText(heading, '选择一个会话'); setText(note, ''); setText(trust, '');
+      verification.replaceChildren(); verificationSignature = '';
+      message.value = '';
+      if (view.state === 'ended') element('access-title').focus();
+    }
+    return;
+  }
+  hadPrivateView = true;
+  const rooms = view.rooms ?? [];
+  const changedRoom = activeRoom !== view.roomId;
+  activeRoom = view.roomId;
+  if (changedRoom) {
+    pendingSend = undefined;
+    message.value = '';
+  }
+  workspace.classList.toggle('has-room', Boolean(activeRoom));
+  roomList(rooms, activeRoom);
+  setText(heading, rooms.find(item => item.id === activeRoom)?.name ?? '选择一个会话');
+  setText(element('device-user'), live.mxid); setText(element('device-id'), live.id); setText(element('device-home'), live.home);
+  setText(trust, trustText[live.trust]);
+  showVerification(view);
+  showMessages(view.messages ?? [], live.mxid, changedRoom);
+  composer.hidden = !activeRoom;
+  send.disabled = Boolean(pendingSend) || !message.value.trim();
+  if (view.note || changedRoom) setText(note, view.note ?? '');
+}
+
+function open() {
+  if (running) return;
+  if (location.origin !== policy.appOrigin || window.top !== window.self || !window.isSecureContext || !navigator.locks || !window.indexedDB) {
+    setText(accessStatus, '此页面只能在配置的安全浏览器地址中独立运行。');
+    return;
+  }
+  try {
+    sessionStorage.setItem('agentroom-matrix-web-storage-check', '1');
+    sessionStorage.removeItem('agentroom-matrix-web-storage-check');
+  } catch {
+    setText(accessStatus, '此浏览器无法使用独立的标签页存储。');
+    return;
+  }
+  friends.hidden = false;
+  const next = new MatrixWorkspace(policy, render);
+  controller = next;
+  running = next.run().catch(() => render({ state: 'ended', note: '浏览器无法使用独立的加密存储。' })).finally(() => {
+    if (controller === next) { controller = undefined; running = undefined; }
+  });
+}
+
+login.addEventListener('submit', event => {
+  event.preventDefault();
+  const input = { home: home.value, mxid: mxid.value.trim(), password: password.value };
+  password.value = '';
+  controller?.login(input);
+});
+retry.addEventListener('click', () => { if (running) controller?.recheck(); else open(); });
+disconnect.addEventListener('click', () => { void controller?.disconnect(); });
+element('back').addEventListener('click', () => { controller?.select(undefined); list.querySelector('button')?.focus(); });
+message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });
+composer.addEventListener('submit', async event => {
+  event.preventDefault();
+  const room = activeRoom, client = controller, draft = message.value;
+  if (!room || pendingSend || !client || !draft.trim()) return;
+  const attempt = { room };
+  pendingSend = attempt;
+  send.disabled = true;
+  setText(note, '正在加密发送…');
+  try {
+    const sent = await client.send(room, draft);
+    if (pendingSend !== attempt || controller !== client || activeRoom !== room) return;
+    if (sent && draft === message.value) message.value = '';
+    setText(note, sent ? '' : '暂时无法发送。');
+  } catch {
+    if (pendingSend === attempt && controller === client && activeRoom === room) setText(note, '发送失败，草稿已保留。');
+  } finally {
+    if (pendingSend === attempt) { pendingSend = undefined; send.disabled = !message.value.trim(); }
+  }
+});
+window.addEventListener('pagehide', () => controller?.stop());
+window.addEventListener('pageshow', event => { if (event.persisted) void (running ?? Promise.resolve()).then(open); });
+open();
