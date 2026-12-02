@@ -1322,7 +1322,7 @@ struct RoomApprovalView: View {
 
     var body: some View {
         ScrollView {
-            if reviewChanged {
+            if reviewChanged, currentApproval?.isRoomPending != false {
                 Label("This request changed. Review the latest details before deciding.", systemImage: "arrow.clockwise")
                     .font(.subheadline)
                     .frame(maxWidth: 560, alignment: .leading)
@@ -1405,6 +1405,9 @@ struct RoomApprovalView: View {
             }
             if approval.originalAppOnly {
                 Label("Continue in the original app", systemImage: "arrow.up.right.square")
+                    .font(.subheadline)
+            } else if approval.sourceConsent == .unavailable {
+                Label("Request unavailable", systemImage: "tray")
                     .font(.subheadline)
             } else if approval.isRoomPending && !approval.choices.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {

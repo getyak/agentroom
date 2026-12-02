@@ -14,7 +14,8 @@ struct RoomApprovalConsent: Identifiable {
     let scope: Scope
 
     init?(sessionID: UUID, approval: RoomApproval, choice: RoomApprovalChoice, scope: Scope) {
-        guard approval.isRoomPending, !approval.originalAppOnly, approval.choices.contains(choice) else { return nil }
+        guard approval.isRoomPending, !approval.originalAppOnly, approval.choices.contains(choice),
+              approval.sourceConsent != .unavailable else { return nil }
         self.sessionID = sessionID
         self.approval = approval
         self.choice = choice
@@ -30,10 +31,125 @@ struct RoomApprovalConsent: Identifiable {
               let current = source.approvals.first(where: { $0.id == requestID }) else { return false }
         return approval == source.roomApproval(current)
     }
+
+    func sourceSubmission(accountOrigin: URL, accountCode: String) -> RoomSourceApprovalSubmission? {
+        guard case .source(let id, let origin, let deviceDigest, let requestID) = scope,
+              let version = approval.version, version > 0 else { return nil }
+        let digest: String?
+        switch approval.sourceConsent {
+        case .digest(let value): digest = value
+        case .legacy: digest = nil
+        case .unavailable, nil: return nil
+        }
+        return .init(binding: .init(accountOrigin: accountOrigin, accountCode: accountCode, sourceID: id,
+                                    sourceOrigin: origin, deviceDigest: deviceDigest, requestID: requestID),
+                     version: version, choice: choice.id, consentDigest: digest)
+    }
+
+    func matchesSourceReceipt(_ receipt: RoomSourceDecisionReply) -> Bool {
+        guard case .source(let id, _, _, let requestID) = scope else { return false }
+        if SourceState.Approval.isGuestCardRequest(requestID) {
+            return approval.threadId == nil && receipt.thread == nil
+        }
+        guard let threadID = receipt.thread?.id, !threadID.isEmpty else { return false }
+        return approval.threadId == "workspace/\(id)/\(threadID)"
+    }
 }
 
 enum RoomApprovalSubmissionResult {
     case recorded, changed, failed
+}
+
+struct RoomSourceDecisionReply: Decodable, Sendable {
+    let thread: SourceState.Thread?
+
+    private enum CodingKeys: CodingKey { case thread }
+
+    init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        thread = try values.decode(SourceState.Thread?.self, forKey: .thread)
+    }
+}
+
+struct RoomSourceApprovalSubmission: Codable, Equatable {
+    struct Binding: Codable, Equatable {
+        let accountOrigin: URL
+        let accountCode: String
+        let sourceID: String
+        let sourceOrigin: URL
+        let deviceDigest: String
+        let requestID: String
+    }
+
+    struct LegacyIdentity: Codable, Equatable {
+        let requestID: String
+        let choice: String
+    }
+
+    let binding: Binding
+    let version: Int
+    let choice: String
+    let consentDigest: String?
+    let legacyReplacement: LegacyIdentity?
+
+    init(binding: Binding, version: Int, choice: String, consentDigest: String?, legacyReplacement: LegacyIdentity? = nil) {
+        self.binding = binding
+        self.version = version
+        self.choice = choice
+        self.consentDigest = consentDigest
+        self.legacyReplacement = legacyReplacement
+    }
+
+    func legacySubmission(choice: String) -> Self {
+        .init(binding: binding, version: version, choice: choice, consentDigest: nil)
+    }
+
+    var replacedLegacySubmission: (requestID: String, submission: Self)? {
+        guard let legacyReplacement else { return nil }
+        return (legacyReplacement.requestID, legacySubmission(choice: legacyReplacement.choice))
+    }
+
+    var receiptMaterial: String {
+        if let consentDigest, let legacyReplacement {
+            return "source-approval-legacy-replacement/v1/" + [String(version), choice, consentDigest,
+                legacyReplacement.requestID, legacyReplacement.choice].map { "\($0.utf8.count):\($0)" }.joined()
+        }
+        if let consentDigest { return "source-approval/v1/\(version)/\(choice)/\(consentDigest)" }
+        return "\(version)/\(choice)"
+    }
+
+    func reconciled(with reviewed: Self, savedID: String,
+                    supportsLegacyReplacement: Bool = false) -> (submission: Self, requestID: String, hadReceipt: Bool)? {
+        guard binding == reviewed.binding, version == reviewed.version,
+              legacyReplacement == nil || supportsLegacyReplacement else { return nil }
+        if let reviewedDigest = reviewed.consentDigest {
+            guard SourceState.Approval.ConsentDigest.isValid(reviewedDigest) else { return nil }
+            if let consentDigest {
+                guard SourceState.Approval.ConsentDigest.isValid(consentDigest) else { return nil }
+                if consentDigest != reviewedDigest {
+                    let replacement = reviewed.withLegacyReplacement(legacyReplacement)
+                    return (replacement, UUID().uuidString, false)
+                }
+            } else if supportsLegacyReplacement {
+                let replacement = reviewed.withLegacyReplacement(.init(requestID: savedID, choice: choice))
+                return (replacement, UUID().uuidString, false)
+            }
+        }
+        guard choice == reviewed.choice, consentDigest == reviewed.consentDigest else { return nil }
+        return (self, savedID, true)
+    }
+
+    private func withLegacyReplacement(_ legacy: LegacyIdentity?) -> Self {
+        .init(binding: binding, version: version, choice: choice, consentDigest: consentDigest, legacyReplacement: legacy)
+    }
+
+    func fields(clientID: String) -> [String: String] {
+        var fields = ["choice": choice, "clientId": clientID]
+        fields["consentDigest"] = consentDigest
+        fields["replacesLegacyClientId"] = legacyReplacement?.requestID
+        fields["replacesLegacyChoice"] = legacyReplacement?.choice
+        return fields
+    }
 }
 
 extension SourceState {
@@ -43,7 +159,15 @@ extension SourceState {
                      state: approval.state, threadId: approval.threadId.isEmpty ? nil : "workspace/" + sourceId + "/" + approval.threadId,
                      version: approval.version, preview: approval.preview, originalAppOnly: approval.originalAppOnly ?? false,
                      responseState: approval.facts?.response, executionState: approval.facts?.execution,
-                     verificationState: approval.facts?.verification)
+                     verificationState: approval.facts?.verification, sourceConsent: consentEvidence(approval))
+    }
+
+    private func consentEvidence(_ approval: Approval) -> RoomSourceApprovalConsentEvidence? {
+        guard approval.state == "pending", approval.originalAppOnly != true, !approval.choices.isEmpty else { return nil }
+        if Approval.isGuestCardRequest(approval.id) || approvalConsentDigests != true {
+            return approval.consentDigest == nil ? .legacy : .unavailable
+        }
+        return approval.consentDigest?.value.map(RoomSourceApprovalConsentEvidence.digest) ?? .unavailable
     }
 }
 
