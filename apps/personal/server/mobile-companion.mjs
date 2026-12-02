@@ -8,6 +8,7 @@ import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './worksp
 import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
+import { mobileThreadIndexBatchSize } from './friends-mobile-sources.mjs';
 
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -184,10 +185,13 @@ export function createMobileCompanion({
   config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
   guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
+  publishThreadIndex, onThreadIndexChanged = () => {},
 }) {
   const config = checkConfig(input, true);
   let closing = false;
   let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
+  let indexTimer, lastThreadIndex;
+  let indexedThreads = new Set();
   let noticeTask, noticeTimer, noticeDirty = false, refreshCardNotices = false;
   const sentNotices = new Set();
   const source = () => {
@@ -282,6 +286,40 @@ export function createMobileCompanion({
         canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId) };
   });
 
+  function threadIndex() {
+    return store.list('thread').flatMap(thread => {
+      const agentId = threadAgent(thread);
+      if (!agentId || !identifierPattern.test(thread.id)) return [];
+      return [{ id: thread.id, agentId, title: (thread.title?.trim() || requireAgent(agentId).name).slice(0, 80),
+        updatedAt: Date.parse(thread.updatedAt) || Date.parse(thread.createdAt) || 0 }];
+    }).sort((first, second) => first.id.localeCompare(second.id));
+  }
+
+  async function uploadThreadIndex(sourceId, previous, threads, fingerprint) {
+    if (!publishThreadIndex || previous === undefined ||
+        lastThreadIndex?.generation === previous && lastThreadIndex.fingerprint === fingerprint) return;
+    const generation = randomUUID();
+    for (let offset = 0; offset < Math.max(1, threads.length); offset += mobileThreadIndexBatchSize) {
+      if (closing) return;
+      guardRequest();
+      const next = offset + mobileThreadIndexBatchSize;
+      await publishThreadIndex({ sourceId, generation, previous, batch: offset / mobileThreadIndexBatchSize,
+        threads: threads.slice(offset, next), complete: next >= threads.length }, config.ownerCode);
+    }
+    lastThreadIndex = { generation, fingerprint };
+    indexedThreads = new Set(threads.map(thread => thread.id));
+    onThreadIndexChanged();
+  }
+
+  function scheduleThreadIndex() {
+    if (closing || !publishThreadIndex || !canPublishCatalog() || indexTimer) return;
+    indexTimer = setTimeout(() => {
+      indexTimer = null;
+      publish(catalog());
+    }, 150);
+    indexTimer.unref();
+  }
+
   function publish(agents) {
     withdrawDisabledWebAccess();
     if (!publishCatalog || closing || !canPublishCatalog()) return;
@@ -295,9 +333,12 @@ export function createMobileCompanion({
       guardRequest();
       const input = { ...source(), sourceOrigin: config.publicOrigin,
         agents: (agents || catalog()).map(({ id, name, description, status }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400), status: status.slice(0, 40) })) };
-      const fingerprint = digest(JSON.stringify(input));
+      const threads = publishThreadIndex ? threadIndex() : [];
+      const indexFingerprint = digest(JSON.stringify(threads));
+      const fingerprint = digest(JSON.stringify([input, indexFingerprint]));
       if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
-      await publishCatalog(input, config.ownerCode);
+      const receipt = await publishCatalog(input, config.ownerCode);
+      await uploadThreadIndex(input.sourceId, receipt?.threadIndexGeneration, threads, indexFingerprint);
       lastPublished = fingerprint;
       publishedAt = Date.now();
       changed(true);
@@ -370,7 +411,8 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...source(), explicitShareAudience: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals };
+    return { ...source(), explicitShareAudience: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals,
+      ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
   }
 
   async function openAgent(request, id, { revalidate }) {
@@ -561,9 +603,9 @@ export function createMobileCompanion({
 
   return {
     address: () => server.address(),
-    conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread)
+    conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread) && indexedThreads.has(thread.id)
       ? `workspace/${source().sourceId}/${thread.id}` : undefined,
-    publish, changed,
+    publish, changed, scheduleThreadIndex,
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(config.port, '127.0.0.1', () => {
@@ -581,6 +623,7 @@ export function createMobileCompanion({
     async close() {
       closing = true;
       clearInterval(catalogTimer);
+      clearTimeout(indexTimer);
       await webChats?.stop();
       await activity?.close();
       clearTimeout(noticeTimer);

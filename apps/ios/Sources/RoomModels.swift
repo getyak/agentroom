@@ -506,6 +506,7 @@ struct SourceState: Decodable, Sendable {
     let sourceName: String
     let explicitShareAudience: Bool?
     let liveActivityBinding: Bool?
+    let indexedThreadIds: [String]?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]

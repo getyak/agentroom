@@ -72,8 +72,10 @@ const actionFields = {
   'contact-preferences-set': ['actorCode', 'code', 'version', 'alias', 'note', 'labels', 'labelsSet', 'favorite', 'hidden'],
   'mobile-proof': ['sourceOrigin'], 'mobile-proof-check': ['sourceOrigin', 'sourceId'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
+  'mobile-source-thread-index': ['actorCode', 'sourceId', 'generation', 'previous', 'batch', 'threads', 'complete'],
   'mobile-source-list': ['knownSourceIds'], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
   'owned-agent-sources': ['actorCode'],
+  'owned-agent-thread-index': ['actorCode', 'before'],
   'owned-agent-source-remove': ['actorCode', 'sourceId'],
   'mobile-push-register': ['token', 'groupMessages'], 'mobile-push-unregister': [],
   'mobile-push-event': ['sourceId', 'noticeId', 'kind'],
@@ -844,7 +846,7 @@ class FriendDirectory {
 
   requireConversationPreferenceAccess(owner, key) {
     if (typeof key !== 'string' || !/^(?:(?:direct|group|shared)\/[A-Za-z0-9_-]{1,128}|workspace\/[A-Za-z0-9_-]{1,128}\/[A-Za-z0-9_-]{1,128})$/.test(key)) throw invalid();
-    const [scope, id] = key.split('/');
+    const [scope, id, threadId] = key.split('/');
     switch (scope) {
       case 'direct':
         if (peerCode(id) !== id) throw invalid();
@@ -855,7 +857,7 @@ class FriendDirectory {
         if (this.agentCards.validReceivedConversations({ code: owner }, [id]).length) return;
         break;
       case 'workspace':
-        if (this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, id)) return;
+        if (this.mobileSources.hasThread(owner, id, threadId)) return;
         break;
     }
     throw forbidden();
@@ -875,7 +877,7 @@ class FriendDirectory {
   }
 
   conversationPreferenceSources(owner) {
-    return this.db.prepare('SELECT source_id FROM mobile_sources WHERE owner=? ORDER BY source_id')
+    return this.db.prepare('SELECT source_id FROM mobile_source_thread_indexes WHERE owner=? AND active IS NOT NULL ORDER BY source_id')
       .all(owner).map(row => row.source_id);
   }
 
@@ -1034,6 +1036,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
   const accounts = new FriendsAccounts(directory, sendCode, [...providerConfigs.keys()]);
   const providerLogin = providerConfigs.size ? new FriendsProviderLogin(accounts, providerConfigs) : null;
   const mobileSources = new FriendsMobileSources(directory.db, clock, owner => directory.bump(owner));
+  directory.mobileSources = mobileSources;
   const ownedWorkspaceRelay = new OwnedWorkspaceRelay(directory);
   const mobilePush = new FriendsMobilePush(directory.db, clock, sendPush);
   directory.mobilePush = mobilePush;
@@ -1265,6 +1268,19 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (input.actorCode !== session.code) throw loginChanged();
         return json(response, 200, { sources: ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources) });
       }
+      if (input?.action === 'owned-agent-thread-index') {
+        if (!session) throw mustLogin();
+        if (input.actorCode !== session.code) throw loginChanged();
+        checkRate(buckets, `owned-agent-thread-index:${session.device}`, 120);
+        const sources = ownedWorkspaceRelay.browserSources(session.code, mobileSources.list(session.code).sources);
+        return json(response, 200, mobileSources.readThreadIndex(session.code, sources, input.before));
+      }
+      if (input?.action === 'mobile-source-thread-index') {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        if (input.actorCode !== session.code) throw loginChanged();
+        checkRate(buckets, `mobile-source-thread-index:${session.device}`, 180);
+        return json(response, 200, directory.transaction(() => mobileSources.publishThreads(session, input)));
+      }
       if (input?.action === 'owned-agent-source-remove') {
         if (!session) throw mustLogin();
         checkRate(buckets, `owned-agent-source-remove:${session.device}`, 30);
@@ -1328,6 +1344,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code),
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
+          ...(accountIdentity.browser && { ownedAgentThreads: mobileSources.readThreadIndex(person.code,
+            ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,

@@ -208,8 +208,12 @@ test('conversation preferences disappear when group, received Agent or owned wor
   assert.equal((await update(phone, sharedKey)).status, 200);
 
   const sourceId = randomUUID(), sourceOrigin = 'https://preference-source.example.test';
-  await phone.act('mobile-source-publish', { sourceId, sourceOrigin, sourceName: 'Private workspace', agents: [] });
-  const workspaceKey = `workspace/${sourceId}/${randomUUID()}`;
+  const workspaceAgent = { id: 'workspace_agent', name: 'Workspace Agent', status: 'ready', description: '' };
+  const workspaceThread = randomUUID();
+  await phone.act('mobile-source-publish', { sourceId, sourceOrigin, sourceName: 'Private workspace', agents: [workspaceAgent] });
+  await phone.act('mobile-source-thread-index', { actorCode: phone.code, sourceId, generation: randomUUID(), previous: null,
+    batch: 0, complete: true, threads: [{ id: workspaceThread, agentId: workspaceAgent.id, title: 'Original private chat', updatedAt: Date.now() }] });
+  const workspaceKey = `workspace/${sourceId}/${workspaceThread}`;
   assert.equal((await update(mac, workspaceKey)).status, 403);
   assert.equal((await update(web, workspaceKey)).status, 200);
   const keys = async () => (await web.act()).conversationPreferences.map(preference => preference.key).sort();

@@ -150,6 +150,94 @@ test('only the pinned verified account can read the owned Agent catalog', async 
   assert.equal((await call('owned-agent-sources', null, actor, browser)).status, 401);
 });
 
+test('the private thread index commits complete snapshots from the publishing Mac and authorizes the original thread only', async t => {
+  const { call, login, now, addTime, restart } = await fixture(t);
+  const mac = await login('index-owner');
+  addTime(61_000);
+  const phone = await login('index-owner');
+  addTime(61_000);
+  const browser = await login('index-owner', true);
+  const outsider = await login('other-owner', true);
+  const actorCode = mac.code;
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  const publish = agents => call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Owner Mac', agents });
+  const index = (device = browser, fields = {}) => call('owned-agent-thread-index', null, { actorCode: device.code, ...fields }, device);
+  const write = (generation, batch, threads, complete, owner = mac, previous = null) =>
+    call('mobile-source-thread-index', owner.token, { actorCode, sourceId, generation, previous, batch, threads, complete });
+  const preference = (thread, version = 0) => call('conversation-preferences-set', phone.token, {
+    actorCode, key: `workspace/${sourceId}/${thread}`, version, field: 'archived', value: true,
+  });
+  const first = await publish([agent]);
+  assert.equal(first.status, 200);
+  assert.equal(first.threadIndexGeneration, null);
+  const initial = randomUUID();
+  const live = { id: 'thread_live', agentId: agent.id, title: 'Original thread', updatedAt: now() };
+  const older = { ...live, id: 'thread_older', title: 'Another original thread', updatedAt: now() - 1000 };
+  assert.equal((await write(initial, 0, [live], false, phone)).status, 404);
+  assert.equal((await write(initial, 0, [{ ...live, agentId: 'unpublished' }], false)).status, 400);
+  assert.equal((await write(initial, 0, [live], false)).status, 200);
+  assert.equal((await write(initial, 0, [older], false)).status, 409);
+  assert.equal((await preference(live.id)).status, 403);
+  assert.equal((await write(initial, 2, [older], true)).status, 409);
+  assert.equal((await write(initial, 1, [older], true)).status, 200);
+  assert.equal((await write(initial, 1, [older], true)).status, 409);
+  assert.equal((await preference(live.id)).status, 200);
+  assert.equal((await preference('forged')).status, 403);
+  assert.deepEqual((await index()).threads, []);
+
+  const hello = { actorCode, sourceId, epoch: 1, claim: randomToken() };
+  assert.equal((await call('owned-workspace-claim', mac.token, hello)).status, 200);
+  const ready = await index();
+  assert.deepEqual(ready.threads.map(thread => [thread.sourceId, thread.id, thread.online]), [[sourceId, live.id, true], [sourceId, older.id, true]]);
+  assert.deepEqual((await index(browser, { before: { updatedAt: live.updatedAt, sourceId, threadId: live.id } })).threads.map(thread => thread.id), [older.id]);
+  assert.deepEqual((await index(outsider)).threads, []);
+  assert.equal((await index(outsider, { actorCode })).status, 409);
+  addTime(61_000);
+  assert.deepEqual((await index()).threads.map(thread => thread.online), [false, false]);
+
+  const pending = randomUUID();
+  assert.equal((await write(pending, 0, [live], false, mac, initial)).status, 200);
+  assert.equal((await index()).threads.length, 2);
+  assert.equal((await write(randomUUID(), 0, [], true)).status, 409);
+  await restart();
+  assert.equal((await index()).threads.length, 2);
+  assert.equal((await write(pending, 1, [], true, mac, initial)).status, 200);
+  assert.equal((await preference(older.id)).status, 403);
+  assert.equal((await publish([])).status, 200);
+  assert.deepEqual((await index()).threads, []);
+  assert.equal((await publish([agent])).status, 200);
+  assert.equal((await preference(live.id, 1)).status, 403);
+  assert.equal((await call('owned-agent-source-remove', null, { actorCode, sourceId }, browser)).status, 200);
+  assert.equal((await write(randomUUID(), 0, [], true, mac, pending)).status, 403);
+});
+
+test('owned thread cursors keep every older chat even when timestamps are equal', async t => {
+  const { call, login, now, addTime } = await fixture(t);
+  const mac = await login('many-threads');
+  addTime(61_000);
+  const browser = await login('many-threads', true);
+  const agentId = 'agent_pi', actorCode = mac.code, generation = randomUUID();
+  const threads = Array.from({ length: 53 }, (_, i) => ({
+    id: 'thread-' + String(i + 1).padStart(3, '0'), agentId, title: 'Original history', updatedAt: now(),
+  }));
+  assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: 'Mac',
+    agents: [{ id: agentId, name: 'Pi', description: '', status: 'ready' }] })).status, 200);
+  assert.equal((await call('mobile-source-thread-index', mac.token, { actorCode, sourceId, generation, previous: null,
+    batch: 0, threads: threads.slice(0, 50), complete: false })).status, 200);
+  assert.equal((await call('mobile-source-thread-index', mac.token, { actorCode, sourceId, generation, previous: null,
+    batch: 1, threads: threads.slice(50), complete: true })).status, 200);
+  assert.equal((await call('owned-workspace-claim', mac.token, { actorCode, sourceId, epoch: 1, claim: randomToken() })).status, 200);
+  const first = await call('owned-agent-thread-index', null, { actorCode }, browser);
+  assert.equal(first.threads.length, 50);
+  const second = await call('owned-agent-thread-index', null, { actorCode, before: first.nextCursor }, browser);
+  assert.equal(second.threads.length, 3);
+  assert.equal(second.nextCursor, undefined);
+  assert.equal(second.snapshot, first.snapshot);
+  assert.deepEqual([...first.threads, ...second.threads].map(thread => thread.id), threads.map(thread => thread.id).reverse());
+  await call('owned-workspace-withdraw', mac.token, { actorCode, sourceId, epoch: 1 });
+  assert.deepEqual((await call('owned-agent-thread-index', null, { actorCode }, browser)).threads, []);
+});
+
 test('the owned catalog reflects renames and removal by source ID and keeps duplicate names', async t => {
   const { call, login, now, addTime } = await fixture(t);
   const owner = await login('owner');

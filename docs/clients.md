@@ -707,6 +707,8 @@ Web 会话列表行使用 `web-conversation-row`。整理入口使用 `web-chat-
 
 已接收的 Agent 对话在会话列表使用 `web-shared-conversation`、`im-received-chat-<conversationId>` 或 `room-chat-shared/<conversationId>`。各端通过 `web-shared-conversations-more`、`im-shared-conversations-more` 或 `room-shared-chats-more` 续页。归档中的链接继续打开原授权会话。
 
+自有工作区的 Web 会话行使用 `web-workspace-conversation` 和 `data-thread-id`，以 `web-owned-conversations-more` 续页。归档行链接包含来源、Agent 和原线程。恢复后回到会话列表并保留原置顶状态。
+
 Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-older-messages`。加载会保留当前可见消息的位置，加载到历史开头时，按钮的键盘焦点移到原先可见的消息。翻看历史时收到新消息会保留阅读位置。通过 `friends-group-leave` 和 `friends-group-leave-confirm` 退出成功后立即关闭群聊并清除当前历史。
 
 `web-nav-requests` 打开 `/app?view=requests`。待处理页使用 `web-requests`，手动刷新使用 `web-requests-refresh`，空状态使用 `web-requests-empty`。好友申请行 `web-friend-request-<code>` 使用 `web-friend-request-accept` 和 `web-friend-request-decline`。群邀请行 `web-group-invitation-<groupId>` 使用 `web-group-invitation-join` 和 `web-group-invitation-decline`。处理后从服务端重新读取列表，键盘焦点回到请求页标题。

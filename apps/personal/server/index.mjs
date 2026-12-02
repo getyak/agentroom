@@ -215,6 +215,7 @@ export async function createPersonalServer(options = {}) {
     queueMicrotask(() => playrooms?.kick());
     scheduleRoomie();
     if (!event.progressOnly) mobileCompanion?.changed(event.agentCardPending === true);
+    if (event.threadId && !event.progressOnly) mobileCompanion?.scheduleThreadIndex();
     options.onChange?.(event);
     for (const response of clients) response.write(`event: invalidation\ndata: ${JSON.stringify(event)}\n\n`);
   };
@@ -434,6 +435,8 @@ export async function createPersonalServer(options = {}) {
       beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
       canPublishCatalog: () => friends.session?.profileCode === mobileConfig.ownerCode,
       publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
+      publishThreadIndex: (index, ownerCode) => friends.actForProfile({ action: 'mobile-source-thread-index', actorCode: ownerCode, ...index }, ownerCode),
+      onThreadIndexChanged: () => notify({ workspaceIndexChanged: true }),
       ownedWorkspaceRelay: {
         captureSession: captureCompanionSession,
         send: input => friends.actForProfile({ ...input, actorCode: mobileConfig.ownerCode }, mobileConfig.ownerCode),

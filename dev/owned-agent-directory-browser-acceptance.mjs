@@ -108,14 +108,14 @@ try {
   const pageErrors = [];
   page.on('request', request => { if (new URL(request.url()).origin === sourceOrigin) sourceRequests.push(request.url()); });
   page.on('pageerror', error => pageErrors.push(error.message));
-  async function signIn(email) {
-    await page.getByTestId('friends-account-email').fill(email);
-    await page.getByTestId('friends-account-start').click();
-    await expect(page.getByTestId('friends-account-code')).toBeVisible();
-    await page.getByTestId('friends-account-code').fill(codes.get(email));
-    await page.getByTestId('friends-account-verify').click();
-    await expect(page.getByTestId('web-workspace')).toBeVisible();
-    await page.getByTestId('web-nav-agents').click();
+  async function signIn(email, tab = page) {
+    await tab.getByTestId('friends-account-email').fill(email);
+    await tab.getByTestId('friends-account-start').click();
+    await expect(tab.getByTestId('friends-account-code')).toBeVisible();
+    await tab.getByTestId('friends-account-code').fill(codes.get(email));
+    await tab.getByTestId('friends-account-verify').click();
+    await expect(tab.getByTestId('web-workspace')).toBeVisible();
+    await tab.getByTestId('web-nav-agents').click();
   }
 
   await page.goto(friends.origin + '/app');
@@ -135,7 +135,6 @@ try {
   await desktop('/threads/' + original.id + '/messages', { clientId: randomUUID(), text: question(macMarker) });
   await sourceRow.getByTestId('web-owned-agent-open').click();
   await expect(page).toHaveURL(/workspace=/);
-  const conversationUrl = page.url();
   const chat = page.getByTestId('web-owned-workspace-chat');
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   const replies = chat.getByTestId('web-owned-chat-message').and(page.locator('[data-author="assistant"]'));
@@ -151,6 +150,61 @@ try {
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await expect(replies).toHaveCount(2);
   await page.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-chat-390.png') });
+  await expect.poll(async () => (await (await mobile('/state', phone.deviceToken)).json()).indexedThreadIds)
+    .toContain(original.id);
+  const threadLink = tab => tab.getByTestId('web-workspace-conversation').and(tab.locator(`[data-thread-id="${original.id}"]`));
+  const rowFor = tab => tab.getByTestId('web-conversation-row').filter({ has: threadLink(tab) });
+  async function organize(tab, field) {
+    const row = rowFor(tab);
+    await row.getByTestId('web-chat-organization-menu').click();
+    await row.getByTestId(`web-chat-organization-${field}`).click();
+  }
+  await page.getByTestId('web-nav-chats').click();
+  await expect(threadLink(page)).toBeVisible();
+  const exactConversationUrl = new URL(await threadLink(page).getAttribute('href'), friends.origin).href;
+  assert.equal(new URL(exactConversationUrl).searchParams.get('thread'), original.id);
+  await organize(page, 'pinned');
+  await expect(page.getByTestId('web-chat-pinned-section').getByTestId('web-workspace-conversation')).toHaveCount(1);
+  await organize(page, 'archived');
+  await expect(threadLink(page)).toHaveCount(0);
+
+  clock += 61_000;
+  const independentContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const independent = await independentContext.newPage();
+  independent.on('pageerror', error => pageErrors.push(error.message));
+  await independent.goto(friends.origin + '/app');
+  await signIn(ownerEmail, independent);
+  await independent.getByTestId('web-nav-chats').click();
+  await expect(threadLink(independent)).toHaveCount(0);
+  await independent.getByTestId('web-chat-archive').click();
+  await expect(threadLink(independent)).toBeVisible();
+  await independent.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-archive-390.png') });
+  const openedRequest = (tab, threadId) => tab.waitForRequest(request => {
+    if (request.url() !== endpoint || request.method() !== 'POST') return false;
+    const command = request.postDataJSON();
+    return command.action === 'owned-workspace-submit' && command.operation === 'read' && command.threadId === threadId;
+  });
+  await Promise.all([openedRequest(independent, original.id), threadLink(independent).click()]);
+  const independentChat = independent.getByTestId('web-owned-workspace-chat');
+  await expect(independentChat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+  await expect(independentChat.getByTestId('web-owned-chat-message').filter({ hasText: question(webMarker) })).toHaveCount(1);
+  await independent.getByTestId('web-owned-chat-back').click();
+  await expect(threadLink(independent)).toBeVisible();
+  await organize(independent, 'archived');
+  await expect(threadLink(independent)).toHaveCount(0);
+  await independent.getByTestId('web-chat-archive').click();
+  await expect(independent.getByTestId('web-chat-pinned-section').getByTestId('web-workspace-conversation')).toHaveCount(1);
+
+  const nonexistent = randomUUID();
+  const forgedLink = new URL(exactConversationUrl);
+  forgedLink.searchParams.set('thread', nonexistent);
+  await Promise.all([openedRequest(independent, nonexistent), independent.goto(forgedLink.href)]);
+  await expect(independentChat).toContainText('来源 Mac 未执行此操作。');
+  await expect(independentChat.getByTestId('web-owned-chat-message')).toHaveCount(0);
+  await independentContext.close();
+  await page.bringToFront();
+  console.log('PASS a second independent browser session reopens and restores the exact archived Mac thread; a forged thread stays unavailable');
+
   await page.getByTestId('web-nav-agents').click();
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
   console.log(model ? 'PASS real Codex replies on Mac and Web in the original thread after reload' :
@@ -163,7 +217,9 @@ try {
   await signIn(strangerEmail);
   await expect(catalog).toContainText('当前账号没有已发布的工作区');
   await expect(sourceRow).toHaveCount(0);
-  await page.goto(conversationUrl);
+  await page.getByTestId('web-nav-chats').click();
+  await expect(page.getByTestId('web-workspace-conversation')).toHaveCount(0);
+  await page.goto(exactConversationUrl);
   await expect(chat.getByTestId('web-owned-chat-message')).toHaveCount(0);
   await expect(chat).toContainText('这个工作区或 Agent 当前不可用');
 
@@ -179,7 +235,7 @@ try {
   ]);
   await expect(sourceRow).toHaveAttribute('data-source-id', source.id);
   const openTab = await context.newPage();
-  await openTab.goto(conversationUrl);
+  await openTab.goto(exactConversationUrl);
   const openChat = openTab.getByTestId('web-owned-workspace-chat');
   await expect(openChat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await page.bringToFront();
@@ -203,7 +259,7 @@ try {
   await desktop('/contacts/' + agent.id, { version: contact.version, name: '重新发布测试', clientId: randomUUID() });
   await expect.poll(() => rejectedPublications.has(source.id), { timeout: 12_000 }).toBe(true);
   assert.deepEqual((await readCatalog()).sources, []);
-  await page.goto(conversationUrl);
+  await page.goto(exactConversationUrl);
   await expect(chat).toContainText('这个工作区或 Agent 当前不可用');
   await expect(replies).toHaveCount(0);
   assert.equal((await (await fetch(desktopUrl('/threads/' + original.id))).json()).id, original.id);

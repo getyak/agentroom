@@ -666,7 +666,11 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 签入后的 Friends 状态包含 `conversationPreferences` 和当前账号可用的 `conversationPreferenceSources`。`conversation-preferences-set` 接收 `{actorCode,key,version,field,value}`，其中 `field` 为 `pinned` 或 `archived`，`value` 为布尔值。新会话的版本为 0。返回 `{preference,revision}`，`preference` 含会话键、版本、置顶及归档状态。同一个值的重复请求可读回当前回执。旧版本提交不同的值时返回 409。
 
-会话键形式为 `direct/<好友码>`、`group/<群 ID>`、`shared/<接收对话 ID>` 或 `workspace/<来源 ID>/<原会话 ID>`。操作复用当前私聊关系、已加入群成员、定向 Agent 接收者和已发布来源的权限。整理状态由当前账号持有，变更仅推进该账号的修订号。归档和恢复保留原会话、置顶和未读状态。来源退役后快照收起相应设置。
+会话键形式为 `direct/<好友码>`、`group/<群 ID>`、`shared/<接收对话 ID>` 或 `workspace/<来源 ID>/<原会话 ID>`。操作复用当前私聊关系、已加入群成员、定向 Agent 接收者和由发布 Mac 登记的原线程权限。整理状态由当前账号持有，变更仅推进该账号的修订号。归档和恢复保留原会话、置顶和未读状态。来源退役后快照收起相应设置。
+
+`mobile-source-publish` 返回 `threadIndexGeneration`。识别该字段的 Mac 可提交 `mobile-source-thread-index`，请求包含 `{actorCode,sourceId,generation,previous,batch,threads,complete}`。发布设备与账号须和原来源一致。`previous` 绑定上次发布的目录，首次为 `null`。从第 0 批开始，每批最多 50 行。每行只含选中 Agent 的原线程 ID、Agent ID、标题和活动时间戳。确认最后一批后原子替换索引，上传中断时仍返回上一次完整目录。移除 Agent 或撤回来源时同步清理可见条目。
+
+浏览器 Friends 快照中的 `ownedAgentThreads` 提供已允许 Web 连接的自有工作区会话首页。用 `owned-agent-thread-index` 的 `{actorCode,before}` 续页，`before` 为上页的 `nextCursor`。返回的 `snapshot` 标识当前索引。跨设备整理和归档按 `sourceId` 与原线程 ID 保存。打开归档时经来源 Mac 读取原线程，并再次核对它属于链接中的 Agent。
 
 Friends 快照的 `receivedConversations` 带当前账号仍可查看的已接收 Agent 对话首页，含原始会话 ID、所有者和可续聊的链接。`card-received` 的 `scope: "conversations"` 可按 `nextCursor` 续页。尚未接受、已拒绝及撤销的邀请不会成为会话行。
 

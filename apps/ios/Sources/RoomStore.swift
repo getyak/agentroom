@@ -1709,7 +1709,8 @@ final class RoomStore {
         guard let preferences = conversationPreferences else { return nil }
         let key = chat.preferenceKey
         if chat.kind == .agent, let route = threadRoutes[chat.id] {
-            guard accountSources.contains(where: { $0.id == route.sourceId }) else { return nil }
+            guard accountSources.contains(where: { $0.id == route.sourceId }),
+                  sourceStates[route.sourceId]?.indexedThreadIds?.contains(route.value) == true else { return nil }
         }
         return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false)
     }

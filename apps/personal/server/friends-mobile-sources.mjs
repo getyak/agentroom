@@ -3,9 +3,13 @@ import { APIError, digest } from './store.mjs';
 
 const proofLifetime = 60_000;
 const sourceIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
+export const mobileThreadIndexBatchSize = 50;
 const invalid = () => new APIError(400, 'mobile_invalid_source', '工作区信息无效');
 const absentProof = () => new APIError(401, 'mobile_proof_invalid', '验证已失效，请重新连接工作区');
 const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
+const missingSource = () => new APIError(404, 'mobile_source_unavailable', '此工作区当前不可用');
+const changedIndex = () => new APIError(409, 'mobile_thread_index_changed', '工作区会话目录已变化，请重新同步');
+const indexedId = value => typeof value === 'string' && sourceIdPattern.test(value);
 
 export class FriendsMobileSources {
   constructor(db, clock, onChange) {
@@ -29,6 +33,17 @@ export class FriendsMobileSources {
         PRIMARY KEY(owner, source_id)
       );
       CREATE INDEX IF NOT EXISTS mobile_source_retired_origin ON mobile_source_retirements(owner,origin_hash);
+      CREATE TABLE IF NOT EXISTS mobile_source_thread_indexes (
+        owner TEXT NOT NULL, source_id TEXT NOT NULL, active TEXT, pending TEXT, next_batch INTEGER, pending_agents TEXT,
+        PRIMARY KEY(owner,source_id), FOREIGN KEY(owner,source_id) REFERENCES mobile_sources(owner,source_id) ON DELETE CASCADE
+      );
+      CREATE TABLE IF NOT EXISTS mobile_source_threads (
+        owner TEXT NOT NULL, source_id TEXT NOT NULL, generation TEXT NOT NULL,
+        thread_id TEXT NOT NULL, agent_id TEXT NOT NULL, title TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        PRIMARY KEY(owner,source_id,generation,thread_id),
+        FOREIGN KEY(owner,source_id) REFERENCES mobile_sources(owner,source_id) ON DELETE CASCADE
+      );
+      CREATE INDEX IF NOT EXISTS mobile_source_thread_order ON mobile_source_threads(owner,updated_at DESC,source_id DESC,thread_id DESC);
     `);
     const columns = db.prepare('PRAGMA table_info(mobile_sources)').all();
     if (!columns.some(column => column.name === 'publisher_device')) {
@@ -92,7 +107,7 @@ export class FriendsMobileSources {
       identifiers.add(agent.id);
       return { id: agent.id, name: agent.name.trim(), description: agent.description, status: agent.status };
     });
-    const present = this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    const present = this.db.prepare('SELECT agents FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
     if (!present && this.db.prepare('SELECT count(*) AS count FROM mobile_sources WHERE owner=?').get(owner).count >= 20) throw invalid();
     const result = this.db.prepare(`
       INSERT INTO mobile_sources (owner,source_id,source_origin,source_name,agents,updated_at,publisher_device) VALUES (?,?,?,?,?,?,?)
@@ -102,8 +117,102 @@ export class FriendsMobileSources {
         (mobile_sources.publisher_device IS NULL OR mobile_sources.publisher_device=excluded.publisher_device)
     `).run(owner, sourceId, sourceOrigin, sourceName.trim(), JSON.stringify(projection), this.clock(), publisherDevice);
     if (!result.changes) throw new APIError(409, 'mobile_source_changed', '请先移除旧的工作区地址');
-    if (!present) this.onChange?.(owner);
+    const previousAgents = present && JSON.parse(present.agents);
+    const agentsChanged = previousAgents && (previousAgents.length !== identifiers.size || previousAgents.some(agent => !identifiers.has(agent.id)));
+    if (agentsChanged) {
+      const index = this.db.prepare('SELECT pending FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
+      if (index?.pending) {
+        this.db.prepare('DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND generation=?').run(owner, sourceId, index.pending);
+        this.db.prepare('UPDATE mobile_source_thread_indexes SET pending=NULL,next_batch=NULL,pending_agents=NULL WHERE owner=? AND source_id=?')
+          .run(owner, sourceId);
+      }
+    }
+    const removed = this.db.prepare(`
+      DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND agent_id NOT IN (SELECT value FROM json_each(?))
+    `).run(owner, sourceId, JSON.stringify([...identifiers]));
+    if (!present || agentsChanged || removed.changes) this.onChange?.(owner);
+    const entry = this.db.prepare('SELECT active FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
+    return { ok: true, threadIndexGeneration: entry?.active ?? null };
+  }
+
+  publishThreads(session, { sourceId, generation, previous, batch, threads, complete }) {
+    if (!indexedId(sourceId) || !indexedId(generation) || (previous !== null && !indexedId(previous)) ||
+        generation === previous || !Number.isSafeInteger(batch) || batch < 0 || typeof complete !== 'boolean' ||
+        !Array.isArray(threads) || threads.length > mobileThreadIndexBatchSize || !complete && !threads.length) throw invalid();
+    const owner = session.code;
+    if (this.retired(owner, sourceId)) throw retiredSource();
+    const source = this.db.prepare('SELECT agents,publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if (!source || source.publisher_device !== session.device) throw missingSource();
+    const agents = new Set(JSON.parse(source.agents).map(agent => agent.id));
+    const agentList = JSON.stringify([...agents].sort());
+    const current = this.db.prepare('SELECT * FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if ((current?.active ?? null) !== previous) throw changedIndex();
+    if (batch === 0) {
+      if (current?.pending === generation) throw changedIndex();
+      this.db.prepare('DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND generation IS NOT ?')
+        .run(owner, sourceId, previous);
+      this.db.prepare(`
+        INSERT INTO mobile_source_thread_indexes(owner,source_id,active,pending,next_batch,pending_agents) VALUES (?,?,?,?,1,?)
+        ON CONFLICT(owner,source_id) DO UPDATE SET pending=excluded.pending,next_batch=1,pending_agents=excluded.pending_agents
+      `).run(owner, sourceId, previous, generation, agentList);
+    } else if (current?.pending !== generation || current.next_batch !== batch || current.pending_agents !== agentList) {
+      throw changedIndex();
+    }
+    const insert = this.db.prepare(`
+      INSERT OR IGNORE INTO mobile_source_threads(owner,source_id,generation,thread_id,agent_id,title,updated_at) VALUES (?,?,?,?,?,?,?)
+    `);
+    for (const thread of threads) {
+      if (!thread || typeof thread !== 'object' || Array.isArray(thread) ||
+          Object.keys(thread).some(key => !['id', 'agentId', 'title', 'updatedAt'].includes(key)) ||
+          !indexedId(thread.id) || !agents.has(thread.agentId) ||
+          typeof thread.title !== 'string' || !thread.title.trim() || thread.title.length > 80 ||
+          !Number.isSafeInteger(thread.updatedAt) || thread.updatedAt < 0 || thread.updatedAt > 8.64e15) throw invalid();
+      if (!insert.run(owner, sourceId, generation, thread.id, thread.agentId, thread.title.trim(), thread.updatedAt).changes) throw invalid();
+    }
+    if (!complete) {
+      this.db.prepare('UPDATE mobile_source_thread_indexes SET next_batch=? WHERE owner=? AND source_id=?').run(batch + 1, owner, sourceId);
+    } else {
+      this.db.prepare('UPDATE mobile_source_thread_indexes SET active=?,pending=NULL,next_batch=NULL,pending_agents=NULL WHERE owner=? AND source_id=?')
+        .run(generation, owner, sourceId);
+      this.db.prepare('DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND generation<>?').run(owner, sourceId, generation);
+      this.onChange?.(owner);
+    }
     return { ok: true };
+  }
+
+  hasThread(owner, sourceId, threadId) {
+    return Boolean(this.db.prepare(`
+      SELECT 1 FROM mobile_source_thread_indexes index_state JOIN mobile_source_threads thread
+        ON thread.owner=index_state.owner AND thread.source_id=index_state.source_id AND thread.generation=index_state.active
+      WHERE thread.owner=? AND thread.source_id=? AND thread.thread_id=?
+    `).get(owner, sourceId, threadId));
+  }
+
+  readThreadIndex(owner, sources, before) {
+    if (before !== undefined && (!before || typeof before !== 'object' || Array.isArray(before) ||
+        Object.keys(before).length !== 3 || !Number.isSafeInteger(before.updatedAt) || before.updatedAt < 0 ||
+        !indexedId(before.sourceId) || !indexedId(before.threadId))) throw invalid();
+    const sourcesById = new Map(sources.filter(source => source.webChat).map(source => [source.id, source]));
+    const active = new Map(this.db.prepare('SELECT source_id,active FROM mobile_source_thread_indexes WHERE owner=?').all(owner)
+      .map(row => [row.source_id, row.active]));
+    const snapshot = digest(JSON.stringify([...sourcesById.values()].map(source =>
+      [source.id, source.name, source.webChat.online, active.get(source.id), source.agents.map(agent => agent.id)])));
+    if (!sourcesById.size) return { threads: [], snapshot };
+    const position = before ? 'AND (thread.updated_at,thread.source_id,thread.thread_id)<(?,?,?)' : '';
+    const rows = this.db.prepare(`
+      SELECT thread.source_id,thread.thread_id,thread.agent_id,thread.title,thread.updated_at
+      FROM mobile_source_thread_indexes index_state JOIN mobile_source_threads thread
+        ON thread.owner=index_state.owner AND thread.source_id=index_state.source_id AND thread.generation=index_state.active
+      WHERE thread.owner=? AND thread.source_id IN (${[...sourcesById.keys()].map(() => '?').join(',')}) ${position}
+      ORDER BY thread.updated_at DESC,thread.source_id DESC,thread.thread_id DESC LIMIT 51
+    `).all(owner, ...sourcesById.keys(), ...(before ? [before.updatedAt, before.sourceId, before.threadId] : []));
+    const threads = rows.slice(0, 50).map(row => {
+      const source = sourcesById.get(row.source_id);
+      return { sourceId: source.id, sourceName: source.name, online: source.webChat.online,
+        id: row.thread_id, agentId: row.agent_id, title: row.title, updatedAt: row.updated_at };
+    });
+    const last = threads.at(-1);
+    return { threads, snapshot, ...(rows.length > threads.length && { nextCursor: { updatedAt: last.updatedAt, sourceId: last.sourceId, threadId: last.id } }) };
   }
 
   list(owner, { includeOrigin = false, knownSourceIds } = {}) {

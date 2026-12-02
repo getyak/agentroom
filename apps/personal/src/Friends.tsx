@@ -26,6 +26,7 @@ import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
 import type { ConversationPreference } from "./conversation-preferences";
 import type { ReceivedAgentPage } from "./received-agent-api";
+import type { OwnedThreadPage } from "./web-agent-api";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 import type { FriendImageDescriptor } from "./friend-image-contract";
@@ -67,6 +68,7 @@ export type FriendsState = {
   conversationPreferences?: ConversationPreference[];
   conversationPreferenceSources?: string[];
   receivedConversations?: ReceivedAgentPage;
+  ownedAgentThreads?: OwnedThreadPage;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];

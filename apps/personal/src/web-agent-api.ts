@@ -21,6 +21,22 @@ export type OwnedWorkspaceThread = {
   messages: { id: string; role: "user" | "assistant"; text: string; createdAt: string }[];
 };
 
+export type OwnedThreadIndexEntry = {
+  id: string;
+  agentId: string;
+  sourceId: string;
+  sourceName: string;
+  title: string;
+  updatedAt: number;
+  online: boolean;
+};
+export type OwnedThreadCursor = { updatedAt: number; sourceId: string; threadId: string };
+export type OwnedThreadPage = { snapshot: string; threads: OwnedThreadIndexEntry[]; nextCursor?: OwnedThreadCursor };
+
+export function readOwnedThreadPage(actorCode: string, before: OwnedThreadCursor, signal: AbortSignal) {
+  return api<OwnedThreadPage>("/friends", { action: "owned-agent-thread-index", actorCode, before }, "POST", signal);
+}
+
 export async function readOwnedAgentSources(actorCode: string, signal: AbortSignal) {
   const { sources } = await api<{ sources: OwnedAgentSource[] }>("/friends", { action: "owned-agent-sources", actorCode }, "POST", signal);
   return sources;
