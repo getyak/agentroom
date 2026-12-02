@@ -210,10 +210,16 @@ try {
   const enteredImageRead = Promise.withResolvers();
   const finishImageRead = Promise.withResolvers();
   const { page: delayedPage } = await openChat(recipient, sender, async page => {
-    await page.route('**/api/friends', async route => {
+    await page.addInitScript(() => {
+      const timeout = AbortSignal.timeout.bind(AbortSignal);
+      // Keep parked background requests alive until the assertions finish.
+      AbortSignal.timeout = delay => timeout(delay === 15000 ? 60_000 : delay);
+    });
+    await page.route('**/api/{friends,agent-runner,web-agents}', async route => {
       const request = route.request();
-      if (request.method() !== 'POST' || request.postDataJSON()?.action !== 'watch') return route.continue();
-      // Keep the displayed account fixed so only the preview check can detect the switch.
+      if (new URL(request.url()).pathname === '/api/friends' &&
+          (request.method() !== 'POST' || request.postDataJSON()?.action !== 'watch')) return route.continue();
+      // Isolate the preview check from the workspace's independent account observers.
       await resumeWatch.promise;
       await route.abort().catch(() => {});
     });
@@ -256,9 +262,12 @@ try {
     assert.equal((await upstream.json()).image.bytes, canonical.image.bytes);
     await recipient.context.addCookies(replacementCookies);
     assert.equal(await focused(), true);
+    const unauthorizedPreview = delayedPage.waitForFunction(() => document.documentElement.dataset.sawImagePreview).then(() => {
+      throw new Error('Old image was rendered before fresh account validation');
+    });
     const [lateImage, validation] = await Promise.all([
       delayedPage.waitForResponse(response => imageAction(response.request(), 'read-direct-image')),
-      delayedPage.waitForResponse(response => isSnapshot(response.request())),
+      Promise.race([delayedPage.waitForResponse(response => isSnapshot(response.request())), unauthorizedPreview]),
       finishImageRead.resolve(),
     ]);
     assert.equal(lateImage.status(), 200);
