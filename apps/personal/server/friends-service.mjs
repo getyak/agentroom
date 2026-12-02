@@ -1390,6 +1390,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(currentSession && person && {
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
+          ...(!accountIdentity.browser && { agentExcerptDrafts: true }),
           requestActors: true,
           readPositions: true,
           friendInbox: directory.friendInbox(person.code),

@@ -8,6 +8,10 @@ struct RoomChatView: View {
     let chat: RoomChat
     let isActiveChat: Bool
     let allowReadObservation: Bool
+    let excerpt: RoomAgentExcerptRoute?
+    let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
+    let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
+    let clearExcerpt: (RoomAgentExcerptRoute) -> Void
     @Binding var draft: String
 
     @Environment(\.scenePhase) private var scenePhase
@@ -39,6 +43,9 @@ struct RoomChatView: View {
     @State private var textAttachmentError: String?
     @State private var confirmsDiscardingAttachmentRetry = false
     @State private var reactionAttempt: ReactionAttempt?
+    @State private var excerptReview: RoomAgentExcerptReview?
+    @State private var excerptSubmission: RoomAgentExcerptSubmission?
+    @State private var excerptAttempt: ExcerptAttempt?
     @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
@@ -72,6 +79,11 @@ struct RoomChatView: View {
         let context: RoomFriendReactionContext
         let messageID: String
         let choice: RoomFriendReactionChoice
+    }
+
+    private struct ExcerptAttempt: Equatable {
+        let id = UUID()
+        let submission: RoomAgentExcerptSubmission
     }
 
     private var reactionAccess: RoomFriendReactionContext? {
@@ -115,6 +127,11 @@ struct RoomChatView: View {
 
     private var messages: [RoomMessage] {
         store.messages[chat.id] ?? []
+    }
+
+    private var canReviewExcerpt: Bool {
+        guard let excerptReview else { return false }
+        return allowReadObservation && scenePhase == .active && store.isCurrentAgentExcerptOrigin(excerptReview.origin)
     }
 
     private var replyTargetIsVisible: Bool {
@@ -162,6 +179,24 @@ struct RoomChatView: View {
             }
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
             .task(id: textAttachmentSendAttempt) { await sendTextAttachments(scroll: scroll) }
+            .task(id: excerptAttempt) {
+                guard let attempt = excerptAttempt else { return }
+                let submission = attempt.submission
+                defer {
+                    if excerptAttempt == attempt {
+                        excerptAttempt = nil
+                        sending = false
+                    }
+                }
+                let outcome = await store.sendAgentExcerpt(submission) {
+                    excerptAttempt == attempt && isExcerptActive(submission.route)
+                }
+                guard !Task.isCancelled, excerptAttempt == attempt else { return }
+                excerptSubmission = outcome.pending(after: submission, previous: excerptSubmission)
+                if case .sent = outcome {
+                    clearExcerpt(submission.route)
+                }
+            }
         }
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(chat.title)
@@ -190,13 +225,32 @@ struct RoomChatView: View {
                 photoViewer.attempt = UUID()
             }
         }
+        .sheet(item: $excerptReview) { review in
+            if canReviewExcerpt {
+                RoomAgentExcerptView(review: review, store: store) { route, text in
+                    guard canReviewExcerpt, excerptReview?.id == review.id else { return false }
+                    return stageExcerpt(route, text)
+                }
+            }
+        }
+        .onChange(of: canReviewExcerpt) { _, available in
+            if !available { excerptReview = nil }
+        }
+        .onChange(of: excerpt) { previous, next in
+            guard let previous, previous != next else { return }
+            discardExcerptSubmission(previous)
+        }
         .onChange(of: photoScope) { _, _ in clearPhotoAccess() }
         .onChange(of: textAttachmentScope) { _, scope in
             if textAttachmentDraftScope != nil && textAttachmentDraftScope != scope {
                 clearTextAttachmentDraft()
             }
         }
-        .onDisappear { clearTextAttachmentDraft() }
+        .onDisappear {
+            clearTextAttachmentDraft()
+            excerptReview = nil
+            if let excerpt { discardExcerptSubmission(excerpt) }
+        }
         .fileImporter(isPresented: $showsTextFileImporter, allowedContentTypes: [.text], allowsMultipleSelection: true) {
             receiveTextFiles($0, pickerID: pickerID)
         } onCancellation: {
@@ -385,6 +439,20 @@ struct RoomChatView: View {
                 photoViewer = RoomChatPhotoViewer(scope: photoScope, messageID: message.id)
             } : nil)
             .accessibilityIdentifier("room-message-\(message.id)")
+        if allowReadObservation, scenePhase == .active,
+           let origin = store.agentExcerptOrigin(chat: chat, message: message) {
+            Button {
+                guard store.isCurrentAgentExcerptOrigin(origin) else { return }
+                excerptReview = RoomAgentExcerptReview(origin: origin, text: message.text)
+            } label: {
+                Label("Choose excerpt for Agent", systemImage: "text.quote")
+                    .font(.subheadline)
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("room-agent-excerpt-open-\(message.id)")
+        }
         if let context = store.friendReactionContext(in: chat), store.canReact(to: message.id) {
             RoomFriendReactionMenu(message: message,
                                    summary: RoomFriendReactionSummary(message.friendReactions, actorCode: context.actorCode),
@@ -414,6 +482,19 @@ struct RoomChatView: View {
 
     private func composer(scroll: ScrollViewProxy) -> some View {
         VStack(spacing: 2) {
+            if let excerpt, isExcerptActive(excerpt) {
+                HStack {
+                    Text(excerptSubmission == nil ? "Agent excerpt draft" : "Agent excerpt send unconfirmed")
+                        .font(.caption.weight(.medium))
+                    Spacer()
+                    Button("Discard", role: .destructive) { discardExcerptSubmission(excerpt) }
+                        .frame(minHeight: 44)
+                        .disabled(sending)
+                        .accessibilityIdentifier("room-agent-excerpt-discard")
+                }
+                .padding(.horizontal, 19)
+                .accessibilityIdentifier("room-agent-excerpt-draft")
+            }
             if let groupDetail {
                 RoomGroupAgentPicker(detail: groupDetail, target: $groupTarget)
                     .disabled(sending)
@@ -562,7 +643,7 @@ struct RoomChatView: View {
             }
             TextField(photoDraft == nil ? "Message" : "Caption (optional)", text: photoDraft == nil ? $draft : $photoCaption, axis: .vertical)
                 .focused($composerFocused)
-                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil)
+                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil || excerptSubmission != nil || excerptAttempt != nil)
                 .font(.body)
                 .lineLimit(1...6)
                 .padding(.leading, 14)
@@ -577,7 +658,8 @@ struct RoomChatView: View {
                         ProgressView()
                             .tint(RoomTheme.onAccent)
                     } else {
-                        Image(systemName: photoSend.request == nil && textAttachmentDraft.pending == nil ? "arrow.up" : "arrow.clockwise")
+                        Image(systemName: photoSend.request == nil && textAttachmentDraft.pending == nil && excerptSubmission == nil
+                            ? "arrow.up" : "arrow.clockwise")
                             .font(.body.weight(.semibold))
                     }
                 }
@@ -599,6 +681,7 @@ struct RoomChatView: View {
 
     private var sendAccessibilityLabel: String {
         if !sending {
+            if excerptSubmission != nil { return String(localized: "Retry sending Agent excerpt") }
             if textAttachmentDraft.pending != nil { return String(localized: "Retry message with attachments") }
             if photoSend.request != nil { return String(localized: "Retry photo") }
         }
@@ -610,6 +693,10 @@ struct RoomChatView: View {
         guard !sending, photoSelection == nil, textFilePickerID == nil, textFileImport == nil,
               targetAvailable, store.messages[chat.id] != nil,
               replyTarget == nil || store.supportsFriendReplies else { return false }
+        if let excerpt {
+            return isExcerptActive(excerpt) &&
+                (1...RoomAgentExcerptDraft.maximumDraftLength).contains(draft.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count)
+        }
         if photoDraft != nil {
             return photoWriteEligible && photoScope == photoDraftScope &&
                 photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count <= 3990
@@ -624,6 +711,11 @@ struct RoomChatView: View {
     private func send(scroll: ScrollViewProxy) {
         guard canSend else { return }
         sending = true
+        if let excerpt {
+            let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
+            excerptAttempt = ExcerptAttempt(submission: submission)
+            return
+        }
         if let photoDraft {
             photoError = nil
             if photoSend.request == nil {
@@ -654,6 +746,15 @@ struct RoomChatView: View {
             }
             sending = false
         }
+    }
+
+    private func discardExcerptSubmission(_ route: RoomAgentExcerptRoute) {
+        if excerptAttempt?.submission.route == route || excerptSubmission?.route == route {
+            excerptAttempt = nil
+            excerptSubmission = nil
+            sending = false
+        }
+        clearExcerpt(route)
     }
 
     private func chooseTextFiles() {

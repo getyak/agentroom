@@ -9,7 +9,7 @@ export const agentCardActions = {
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
-  'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text'],
+  'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
   'card-handoff': ['token', 'conversationId'],
   'card-decide': ['conversationId', 'requestId', 'decision', 'expectedStatus', 'mobileSource'],
   'card-work': [], 'card-claim': ['jobId', 'claim'],
@@ -182,7 +182,16 @@ export class AgentCardSharing {
         throw error(409, 'card_conversation_changed', '当前对话已切换，请重新打开名片');
       }
       if (action === 'card-view') return this.view(card, conversation);
-      if (action === 'card-send') return this.send(card, conversation, input);
+      if (action === 'card-send') {
+        const scope = input.excerptScope;
+        if (scope === undefined) return this.send(card, conversation, input);
+        if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
+            Object.keys(scope).length !== 3 || !Number.isSafeInteger(scope.relationshipVersion) || scope.relationshipVersion < 1 ||
+            !Number.isSafeInteger(scope.expiresAt) || scope.expiresAt < 1 ||
+            input.conversationId !== conversation.id) throw invalid();
+        if (ctx.browser || !ctx.session || !ctx.accountSessionHash || scope.actorCode !== ctx.session.code) throw denied();
+        return this.send(card, conversation, input, { actor: ctx.session, sessionHash: ctx.accountSessionHash, scope });
+      }
       const accountSessionHash = conversation.account_session_hash ?? (card.audience === 'public' ? null : ctx.accountSessionHash);
       return this.handoff(conversation, accountSessionHash);
     }
@@ -645,11 +654,24 @@ export class AgentCardSharing {
     this.setMessage(messageId, 'queued');
   }
 
-  send(card, conversation, input) {
+  send(card, conversation, input, excerpt) {
     const clientId = validate(receiptPattern, input.clientId);
     const message = field(input.text, 4000);
     this.directory.transaction(() => {
       const now = this.clock();
+      if (excerpt) {
+        const { actor, sessionHash, scope } = excerpt;
+        const signedIn = this.db.prepare(`SELECT 1 FROM friend_login_sessions
+          WHERE token_hash=? AND code=? AND device_key=? AND browser=0 AND expires_at>?`)
+          .get(sessionHash, actor.code, actor.device, now);
+        const liveCard = this.card(input.token);
+        const live = this.conversation(conversation.id);
+        if (!signedIn || this.shareExpired(liveCard, now) || liveCard.audience === 'public' || liveCard.owner === actor.code ||
+            live?.account !== actor.code || live.card_id !== liveCard.id || !this.eligible(liveCard, actor) ||
+            live.expires_at !== scope.expiresAt || this.access(live, now) !== 'allowed') throw denied();
+        const relationship = this.directory.row(actor.code, liveCard.owner);
+        if (relationship?.state !== 'accepted' || relationship.version !== scope.relationshipVersion) throw denied();
+      }
       const old = this.db.prepare('SELECT text FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
         .get(conversation.id, clientId);
       if (old) {
@@ -661,7 +683,7 @@ export class AgentCardSharing {
       this.expireJobs(conversation.id);
       const current = this.conversation(conversation.id);
       const access = this.access(current, now);
-      if (access === 'denied') throw denied();
+      if (access === 'denied' || excerpt && access !== 'allowed') throw denied();
       if (access === 'pending' || this.busy(conversation.id)) throw error(409, 'card_busy', '请等上一条消息处理完再发送');
       const conversationUsage = this.db.prepare("SELECT count(*) AS n FROM agent_card_messages WHERE conversation_id=? AND role='visitor'")
         .get(conversation.id);
