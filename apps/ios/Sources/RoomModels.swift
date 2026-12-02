@@ -99,11 +99,25 @@ struct SourceCredentials: Codable, Sendable {
     let accountOrigin: URL
 }
 
+enum RoomSignInProvider: String, CaseIterable {
+    case apple, google
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .apple: "Continue with Apple"
+        case .google: "Continue with Google"
+        }
+    }
+
+    var image: String { "sign-in-" + rawValue }
+}
+
 struct FriendState: Decodable, Sendable {
     struct Auth: Decodable, Sendable {
         let required: Bool
         let available: Bool
         let signedIn: Bool
+        let providers: [String]?
     }
 
     struct Relationship: Decodable, Sendable {

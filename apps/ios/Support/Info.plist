@@ -10,6 +10,13 @@
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleURLName</key><string>com.getyak.agentroom.ios.sign-in</string>
+            <key>CFBundleURLSchemes</key><array><string>agentstudio</string></array>
+        </dict>
+    </array>
     <key>AgentRoomFriendsURL</key><string>$(AGENTROOM_FRIENDS_URL)</string>
     <key>AgentRoomPushEnvironment</key><string>$(AGENTROOM_PUSH_ENV)</string>
     <key>NSCameraUsageDescription</key><string>Scan an AgentRoom friend invitation.</string>

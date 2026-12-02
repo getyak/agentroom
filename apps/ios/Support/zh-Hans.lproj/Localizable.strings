@@ -103,3 +103,12 @@
 "Message" = "消息";
 "Send" = "发送";
 "Refresh" = "刷新";
+
+"Continue with Apple" = "通过 Apple 继续";
+"Continue with Google" = "通过 Google 继续";
+"Use the same email on your iPhone and Mac to find your friends." = "用同一邮箱登录 iPhone 和 Mac，即可找回好友。";
+"Use an email code" = "使用邮箱验证码";
+"Confirm the email used with your provider." = "请验证这次登录使用的邮箱。";
+"Continue with email only" = "继续用邮箱登录";
+"We couldn’t finish browser sign-in. Try again." = "登录验证未完成，请重试。";
+"Email verification isn’t available on this service." = "当前服务暂未开放邮箱验证。";

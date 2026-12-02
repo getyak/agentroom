@@ -6,6 +6,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 
 | Flow | Stable identifiers |
 |---|---|
+| Apple and Google login | `room-login-apple`, `room-login-google`, `room-login-email-option` |
 | Email verification | `room-login-email`, `room-login-code`, `room-login-submit` |
 | Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-message-composer`, `room-message-send` |
 | Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-open-agent-chat` |
@@ -20,14 +21,14 @@ New chat can create a Friends group and invite accepted friends. The invite appe
 
 ## AgentRoom account on macOS and iOS
 
-The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. iOS opens the account screen first on a fresh install and lets a retained Matrix session open the Friends directory through Settings. Both clients read the same Friends account using the same verified email. iOS shows accepted relationships and refreshes them on foreground or pull-to-refresh.
+The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace also uses the system authentication session. Both clients read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
 
 | Surface | `data-testid` / `testID` |
 | --- | --- |
 | Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
-| iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
-| iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
-| iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
+| Expo iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
+| Expo iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
+| Expo iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
 
 ## Agent chat actions (GET-542)
 

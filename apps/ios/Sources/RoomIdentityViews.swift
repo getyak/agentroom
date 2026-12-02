@@ -1,3 +1,4 @@
+import AuthenticationServices
 import PhotosUI
 import AVFoundation
 import CoreImage.CIFilterBuiltins
@@ -9,9 +10,13 @@ import VisionKit
 struct RoomLoginView: View {
     let store: RoomStore
 
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
+    @Environment(\.scenePhase) private var scenePhase
     @State private var email = ""
     @State private var code = ""
     @State private var codeRequested = false
+    @State private var showEmail = false
+    @State private var providerNeedsEmail = false
     @State private var submitting = false
     @State private var showServiceSettings = false
 
@@ -30,38 +35,42 @@ struct RoomLoginView: View {
                             .multilineTextAlignment(.center)
                     }
                     VStack(alignment: .leading, spacing: 15) {
-                        if codeRequested {
-                            Text("Enter the code sent to \(email).")
-                                .font(.subheadline)
+                        if !codeRequested && !providers.isEmpty {
+                            ForEach(providers, id: \.rawValue) { provider in
+                                providerButton(provider)
+                            }
+                            Text("Use the same email on your iPhone and Mac to find your friends.")
+                                .font(.footnote)
                                 .foregroundStyle(.secondary)
-                            TextField("Verification code", text: $code)
-                                .textContentType(.oneTimeCode)
-                                .keyboardType(.numberPad)
-                                .roomField()
-                                .accessibilityIdentifier("room-login-code")
-                        } else {
-                            TextField("Email address", text: $email)
-                                .textContentType(.emailAddress)
-                                .keyboardType(.emailAddress)
-                                .textInputAutocapitalization(.never)
-                                .autocorrectionDisabled()
-                                .submitLabel(.continue)
-                                .onSubmit(submit)
-                                .roomField()
-                                .accessibilityIdentifier("room-login-email")
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        RoomPrimaryButton(title: codeRequested ? "Sign in" : "Send code", action: submit)
-                            .disabled(submitting || (codeRequested ? code.isEmpty : email.isEmpty))
-                            .accessibilityIdentifier("room-login-submit")
-                        if submitting { ProgressView() }
-                        if codeRequested {
-                            Button("Use a different email") {
-                                code = ""
-                                codeRequested = false
+
+                        if codeRequested || showEmail || providers.isEmpty {
+                            emailFields
+                        } else if store.signInMethods?.available == true {
+                            Button {
+                                showEmail = true
+                            } label: {
+                                Label("Use an email code", systemImage: "envelope")
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(submitting)
+                            .accessibilityIdentifier("room-login-email-option")
+                        }
+
+                        if providerNeedsEmail {
+                            Text("Confirm the email used with your provider.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                            Button("Continue with email only") {
+                                store.useEmailWithoutLinking()
+                                providerNeedsEmail = false
                             }
                             .frame(minHeight: 44)
                             .disabled(submitting)
                         }
+                        if submitting { ProgressView().frame(maxWidth: .infinity) }
                     }
                     .padding(20)
                     .frame(maxWidth: 430)
@@ -83,13 +92,108 @@ struct RoomLoginView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Connection settings", systemImage: "gearshape") { showServiceSettings = true }
                         .accessibilityIdentifier("room-login-settings")
+                        .disabled(submitting)
                 }
             }
         }
         .sheet(isPresented: $showServiceSettings) {
             RoomServiceView(store: store)
         }
+        .task(id: store.serviceAddress) { await store.loadSignInMethods() }
+        .onChange(of: scenePhase) { if scenePhase == .active { Task { await store.loadSignInMethods() } } }
         .accessibilityIdentifier("room-login")
+    }
+
+    private var providers: [RoomSignInProvider] {
+        let available = store.signInMethods?.providers ?? []
+        guard available.contains(RoomSignInProvider.apple.rawValue) else { return [] }
+        return RoomSignInProvider.allCases.filter { available.contains($0.rawValue) }
+    }
+
+    @ViewBuilder
+    private var emailFields: some View {
+        if codeRequested {
+            Text("Enter the code sent to \(email).")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField("Verification code", text: $code)
+                .textContentType(.oneTimeCode)
+                .keyboardType(.numberPad)
+                .roomField()
+                .accessibilityIdentifier("room-login-code")
+        } else {
+            TextField("Email address", text: $email)
+                .textContentType(.emailAddress)
+                .keyboardType(.emailAddress)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.continue)
+                .onSubmit(submit)
+                .roomField()
+                .accessibilityIdentifier("room-login-email")
+        }
+        RoomPrimaryButton(title: codeRequested ? "Sign in" : "Send code", action: submit)
+            .disabled(submitting || (codeRequested ? code.isEmpty : email.isEmpty) || store.signInMethods?.available == false && !codeRequested)
+            .accessibilityIdentifier("room-login-submit")
+        if codeRequested {
+            Button("Use a different email") {
+                code = ""
+                codeRequested = false
+            }
+            .frame(minHeight: 44)
+            .disabled(submitting)
+        }
+    }
+
+    private func providerButton(_ provider: RoomSignInProvider) -> some View {
+        Button {
+            signIn(with: provider)
+        } label: {
+            Text(provider.title)
+                .font(provider == .apple ? .system(size: 19, weight: .medium) : .subheadline.weight(.medium))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 44)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .foregroundStyle(.black)
+                .background(.white, in: .rect(cornerRadius: 10))
+                .overlay(alignment: .leading) {
+                    Image(provider.image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: provider == .apple ? 44 : 18, height: provider == .apple ? 44 : 18)
+                        .padding(.leading, provider == .apple ? 1 : 15)
+                        .accessibilityHidden(true)
+                }
+                .clipShape(.rect(cornerRadius: 10))
+                .overlay { RoundedRectangle(cornerRadius: 10).strokeBorder(.black.opacity(0.4)) }
+                .contentShape(.rect(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .disabled(submitting)
+        .accessibilityIdentifier("room-login-" + provider.rawValue)
+    }
+
+    private func signIn(with provider: RoomSignInProvider) {
+        guard !submitting else { return }
+        submitting = true
+        providerNeedsEmail = false
+        Task {
+            defer { submitting = false }
+            let result = await store.signIn(with: provider) { url in
+                try await webAuthenticationSession.authenticate(using: url, callbackURLScheme: RoomStore.signInCallbackScheme)
+            }
+            if result == .needsEmail {
+                guard store.signInMethods?.available == true else {
+                    store.errorMessage = String(localized: "Email verification isn’t available on this service.")
+                    return
+                }
+                showEmail = true
+                providerNeedsEmail = true
+                codeRequested = false
+                code = ""
+            }
+        }
     }
 
     private func submit() {

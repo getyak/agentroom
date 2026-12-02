@@ -6,10 +6,12 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 
 ## Connect it
 
-1. Deploy the repository's Friends service with email sign-in enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.
+1. Deploy the repository's Friends service with at least one sign-in method enabled. Enter its HTTPS origin in the app or set the Xcode build setting `AGENTROOM_FRIENDS_URL` for your distribution.
 2. Sign in with the existing AgentRoom account. Scan a friend's invitation with the camera or from Photos, or enter a friend code. Accepted Friends conversations can send and receive messages independently of the Mac. Use New Group to invite friends. Group invitations appear in Inbox. In a group with eligible Agents, select one from the composer to ask it directly.
 3. Enable the companion on a running Mac workspace using the [mobile companion contract](../../docs/api.md#iphone-companion). Sign the Mac into the same Friends account. The app shows the agents that workspace publishes. Add a device by entering the configured private HTTPS origin and its one-time pairing code.
 4. Open an eligible Agent from the iPhone. The Mac remains the authority for the direct conversation, execution, shares, and approvals. Invitees can open their verified Agent Card links in the app. Public guest links use the existing web conversation, with the owner approving the visitor’s first question.
+
+On iPhone, Apple and Google open the system authentication session. Using the same verified email on Mac or iPhone opens the same Friends profile and relationships. Email codes remain available on servers that send them. See the [Friends OAuth setup](../../docs/personal/friends.md#启用-apple-和-google-登录).
 
 Private workspaces are intended for an authorized Tailnet or equivalent private HTTPS network. Debug builds can use loopback HTTP for isolated simulator tests. AgentRoom credentials and the mobile device token are saved in Keychain. The source receives an origin-specific short-lived proof alongside its own paired-device token.
 

@@ -156,7 +156,7 @@ struct FriendsTransport: Sendable {
     let http: RoomHTTP
     let origin: URL
 
-    func state(_ token: String) async throws -> FriendState {
+    func state(_ token: String? = nil) async throws -> FriendState {
         try await http.call(FriendState.self, origin: origin, path: "api/friends", token: token)
     }
 

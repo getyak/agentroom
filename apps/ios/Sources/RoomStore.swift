@@ -1,3 +1,4 @@
+import AuthenticationServices
 import CryptoKit
 import Foundation
 import Observation
@@ -11,6 +12,12 @@ final class RoomStore {
     private(set) var busy = false
     var errorMessage: String?
     private(set) var serviceAddress: String
+    private(set) var signInMethods: FriendState.Auth?
+
+    enum ProviderSignInResult: Equatable { case finished, needsEmail, cancelled }
+
+    static let signInCallbackScheme = "agentstudio"
+    private static let signInToken = /^[A-Za-z0-9_-]{43}$/
     private(set) var chats: [RoomChat] = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
@@ -32,6 +39,18 @@ final class RoomStore {
         let id: String
         let proof: String
         let origin: URL
+    }
+
+    private struct ProviderLink {
+        let origin: URL
+        let proof: String
+        let receipt: String
+        let verifier: String
+    }
+
+    private struct ProviderStart: Decodable {
+        let state: String
+        let url: URL
     }
 
     private struct PendingInvite {
@@ -113,6 +132,7 @@ final class RoomStore {
     @ObservationIgnored private var decisionRoutes: [String: DecisionRoute] = [:]
     @ObservationIgnored private var friendRequests: [String: FriendState.Relationship] = [:]
     @ObservationIgnored private var challenge: Challenge?
+    @ObservationIgnored private var providerLink: ProviderLink?
     @ObservationIgnored private var pendingInvite: PendingInvite?
     @ObservationIgnored private var deferredInviteURL: URL?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -131,24 +151,38 @@ final class RoomStore {
 
     @discardableResult
     func configureService(_ address: String) -> Bool {
-        guard account == nil, let origin = RoomHTTP.origin(address) else {
+        guard account == nil, !busy, let origin = RoomHTTP.origin(address) else {
             errorMessage = account == nil ? "Enter a valid HTTPS service address." : "Sign out before switching services."
             return false
         }
         serviceAddress = origin.absoluteString
         UserDefaults.standard.set(serviceAddress, forKey: "friends-origin")
         challenge = nil
+        providerLink = nil
+        signInMethods = nil
         return true
     }
 
+    func loadSignInMethods() async {
+        guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else { return }
+        let service = FriendsTransport(http: http, origin: origin)
+        guard let state = try? await service.state(), !Task.isCancelled,
+              account == nil, RoomHTTP.origin(serviceAddress) == origin else { return }
+        signInMethods = state.auth
+    }
+
+    func useEmailWithoutLinking() {
+        providerLink = nil
+    }
+
     func startLogin(email: String) async -> Bool {
-        guard let origin = RoomHTTP.origin(serviceAddress) else {
+        guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else {
             errorMessage = "Enter the AgentRoom service address to continue."
             return false
         }
         return await perform(default: false) {
             let login = FriendsTransport(http: self.http, origin: origin)
-            let proof = try RoomHTTP.randomToken()
+            let proof = try self.providerLink?.proof ?? RoomHTTP.randomToken()
             let result = try await login.action(ChallengeReply.self, "auth-start", token: proof, fields: ["email": email])
             self.challenge = Challenge(id: result.challengeId, proof: proof, origin: origin)
             return true
@@ -156,30 +190,103 @@ final class RoomStore {
     }
 
     func verifyLogin(code: String) async -> Bool {
-        guard let challenge else { return false }
+        guard account == nil, let challenge else { return false }
         let success = await perform(default: false) {
             let service = FriendsTransport(http: self.http, origin: challenge.origin)
-            let result = try await service.action(FriendState.self, "auth-verify", token: challenge.proof,
-                                                  fields: ["challengeId": challenge.id, "code": code])
-            guard result.auth?.signedIn == true, let profile = result.profile, let token = result.sessionToken else {
-                throw RoomServerError(status: 401, message: "The service did not return a verified account.")
+            var fields = ["challengeId": challenge.id, "code": code]
+            if let link = self.providerLink, link.origin == challenge.origin, link.proof == challenge.proof {
+                fields["providerReceipt"] = link.receipt
+                fields["providerVerifier"] = link.verifier
             }
-            let credentials = AccountCredentials(origin: challenge.origin, token: token, profile: profile)
-            try RoomKeychain.save(credentials, key: "account")
-            self.account = credentials
-            self.session = profile
-            self.challenge = nil
-            self.contactState = result
-            self.restoreAccountSources(credentials)
-            self.rebuild()
+            let result = try await service.action(FriendState.self, "auth-verify", token: challenge.proof, fields: fields)
+            try self.installLogin(result, origin: challenge.origin)
             return true
         }
-        if success {
-            await refresh()
-            await restoreNotificationRegistration()
-            if let link = deferredInviteURL { await handleIncomingURL(link) }
-        }
+        if success { await finishLogin() }
         return success
+    }
+
+    func signIn(
+        with provider: RoomSignInProvider, authorize: (URL) async throws -> URL
+    ) async -> ProviderSignInResult {
+        guard account == nil, let origin = RoomHTTP.origin(serviceAddress), origin.scheme == "https" else { return .cancelled }
+        let outcome = await perform(default: ProviderSignInResult.cancelled) {
+            self.providerLink = nil
+            self.challenge = nil
+            let proof = try RoomHTTP.randomToken()
+            let verifier = try RoomHTTP.randomToken()
+            let hash = Data(SHA256.hash(data: Data(verifier.utf8))).base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+            let service = FriendsTransport(http: self.http, origin: origin)
+            let started = try await service.action(ProviderStart.self, "auth-provider-start", token: proof,
+                fields: ["client": "ios", "provider": provider.rawValue, "verifierHash": hash])
+            var canonicalOrigin = URLComponents(url: origin, resolvingAgainstBaseURL: false)
+            if canonicalOrigin?.port == 443 { canonicalOrigin?.port = nil }
+            guard started.state.wholeMatch(of: Self.signInToken) != nil,
+                  started.url == canonicalOrigin?.url?.appending(path: "auth/friends/start/" + started.state) else {
+                throw Self.invalidProviderResponse
+            }
+
+            let callback: URL
+            do { callback = try await authorize(started.url) }
+            catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin { return .cancelled }
+            guard let url = URLComponents(url: callback, resolvingAgainstBaseURL: false),
+                  url.scheme == Self.signInCallbackScheme, url.host == "friends-auth", url.path.isEmpty,
+                  url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
+                  let items = url.queryItems, Set(items.map(\.name)).count == items.count,
+                  items.allSatisfy({ ["state", "status", "receipt"].contains($0.name) }),
+                  items.first(where: { $0.name == "state" })?.value == started.state else {
+                throw Self.invalidProviderResponse
+            }
+            let status = items.first(where: { $0.name == "status" })?.value
+            let receipt = items.first(where: { $0.name == "receipt" })?.value
+            if status == "cancelled", receipt == nil { return .cancelled }
+            if status == "email-required" {
+                if let receipt {
+                    guard receipt.wholeMatch(of: Self.signInToken) != nil else { throw Self.invalidProviderResponse }
+                    self.providerLink = ProviderLink(origin: origin, proof: proof, receipt: receipt, verifier: verifier)
+                }
+                return .needsEmail
+            }
+            guard status == nil, let receipt, receipt.wholeMatch(of: Self.signInToken) != nil else {
+                throw Self.invalidProviderResponse
+            }
+            let result = try await service.action(FriendState.self, "auth-provider-finish", token: proof,
+                fields: ["receipt": receipt, "verifier": verifier])
+            try self.installLogin(result, origin: origin)
+            return .finished
+        }
+        if outcome == .finished { await finishLogin() }
+        return outcome
+    }
+
+    private static var invalidProviderResponse: RoomServerError {
+        RoomServerError(status: 422, message: String(localized: "We couldn’t finish browser sign-in. Try again."))
+    }
+
+    private func installLogin(_ result: FriendState, origin: URL) throws {
+        guard account == nil, RoomHTTP.origin(serviceAddress) == origin,
+              result.auth?.signedIn == true, let profile = result.profile, let token = result.sessionToken,
+              token.wholeMatch(of: Self.signInToken) != nil else {
+            throw RoomServerError(status: 401, message: "The service did not return a verified account.")
+        }
+        let credentials = AccountCredentials(origin: origin, token: token, profile: profile)
+        try RoomKeychain.save(credentials, key: "account")
+        account = credentials
+        session = profile
+        challenge = nil
+        providerLink = nil
+        contactState = result
+        restoreAccountSources(credentials)
+        rebuild()
+    }
+
+    private func finishLogin() async {
+        await refresh()
+        await restoreNotificationRegistration()
+        if let link = deferredInviteURL { await handleIncomingURL(link) }
     }
 
     func signOut() async {
@@ -743,6 +850,7 @@ final class RoomStore {
         account = nil
         session = nil
         challenge = nil
+        providerLink = nil
         pendingInvite = nil
         incomingInvite = nil
         incomingSharedCard = nil
