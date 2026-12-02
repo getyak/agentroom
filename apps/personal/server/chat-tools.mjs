@@ -205,6 +205,14 @@ export class ChatTools {
     if (!this.adopted(contact) || (agentOnly && contact.kind !== 'agent')) fail('contact_not_available', '请选择已经添加的 Agent 联系人');
     return contact;
   }
+  taskBreakdown(task) {
+    return task.steps.map((step, index) => {
+      const contact = this.store.require('contact', step.contactId);
+      const scope = contact.binding.type === 'connection'
+        ? `（远端接收任务摘要与本步指令${index && step.sharePrevious ? '，以及已完成的前序交付' : ''}${step.shareAttachments ? '，以及选中的附件' : ''}）` : '';
+      return `${index + 1}. ${contact.name}${scope} · ${step.instruction}`;
+    }).join('\n');
+  }
   prepare(context, name, args) {
     if (context.thread.sharedAgent && [args.contactId, ...(args.memberIds || [])].some(id => id && !context.audienceIds.includes(id))) fail('room_not_visible', '请选择此共享会话中的联系人');
     const artifactReads = structuredClone(this.store.require('thread', context.thread.id).runs.find(r => r.id === context.run.id).artifactReads || []);
@@ -214,7 +222,8 @@ export class ChatTools {
     if (target?.taskTeam?.finishedAt) fail('task_team_finished', '这次任务已经结束', 409);
     const task = args.taskSteps ? { title: args.name, text: args.text, steps: args.taskSteps, sourceMessageId: context.run.messageId } : null;
     if (task) {
-      const plan = this.messenger.taskTeamPlan(context.thread, task);
+      const plan = this.messenger.taskTeamPlan(context.thread, task, { requireIdentity: false });
+      task.steps = task.steps.map((step, index) => ({ ...step, expectedIdentity: plan.steps[index].expectedIdentity }));
       if (!same([...plan.memberIds, 'self'].sort(), [...memberIds].sort())) fail('invalid_task_team', '请让分工与组队成员对应', 400);
     }
     if (name === 'create_room' && memberIds.length < 3) fail('group_min_members', '群聊至少三位成员；两人请开始私聊', 400);
@@ -240,11 +249,7 @@ export class ChatTools {
       preview: { params: { arguments: { 操作: { create_room: task ? '临时组队并开始' : '创建群聊', add_room_member: '添加群成员', send_message: '发送群消息', send_direct_message: '发送给伙伴（本人可见）' }[name],
         发起人: actor.name, ...(target ? { 聊天: target.title } : {}), ...(args.name ? { 群名: args.name } : {}),
         ...(name === 'create_room' ? { 成员: memberIds.map(id => this.store.require('contact', id).name).join('、') } : {}),
-        ...(task ? { 分工: task.steps.map((step, index) => {
-          const contact = this.store.require('contact', step.contactId);
-          const scope = contact.binding.type === 'connection' ? `（远端接收任务摘要与本步指令${index && step.sharePrevious ? '，以及已完成的前序交付' : ''}）` : '';
-          return `${index + 1}. ${contact.name}${scope} · ${step.instruction}`;
-        }).join('\n') } : {}),
+        ...(task ? { 分工: this.taskBreakdown(task) } : {}),
         ...(args.contactId ? { 接收人: this.store.require('contact', args.contactId).name } : {}), ...(args.text ? { 内容: args.text } : {}) } } } };
   }
   call(inputContext, name, args, callId) {
@@ -282,7 +287,7 @@ export class ChatTools {
       }
       task = { ...edited, sourceMessageId: task.sourceMessageId };
     }
-    let receipt;
+    let receipt, preview;
     if (command.choice === 'approve') {
       this.assertSnapshot(action.source); this.assertReads(action.reads);
       if (action.artifactReads.length && !this.options.creation?.readDependenciesAllowed(action.source.roomId, action.artifactReads, action.source.members.map(m => m.contactId))) fail('artifact_scope_changed', '已读取作品的共享范围发生改变，未执行聊天操作');
@@ -298,6 +303,9 @@ export class ChatTools {
           fail('artifact_not_shared', '请先将引用的作品向全部参与者共享', 403);
         }
         target = this.messenger.createTaskTeam(thread, task, action);
+        preview = { params: { arguments: { ...action.preview.params.arguments, 群名: plan.title, 内容: plan.summary,
+          成员: ['self', ...plan.memberIds].map(id => this.store.require('contact', id).name).join('、'),
+          分工: this.taskBreakdown(task), ...(plan.attachments.length ? { 附件: plan.attachments.map(file => file.name).join('、') } : {}) } } };
       }
       else if (action.name === 'create_room') target = this.messenger.createChat({ kind: 'group', title: action.input.name, memberIds: Object.keys(action.identities) });
       else if (action.name === 'send_direct_message') {
@@ -323,7 +331,7 @@ export class ChatTools {
     Object.assign(selected, { state: 'decided', version: selected.version + 1, decision: { choice: command.choice, basis: 'owner', decidedAt: now() },
       actionState: receipt ? 'completed' : 'not_started', deliveryState: receipt ? 'delivered' : 'not_sent', verificationState: receipt ? 'verified' : 'not_provided',
       ...(receipt ? { result: receipt, verificationScope: 'local_workspace_transaction' } : {}),
-      ...(receipt && task ? { taskTeamDraft: task } : {}) });
+      ...(receipt && task ? { taskTeamDraft: task, preview: JSON.stringify(preview) } : {}) });
     if (receipt) fresh.messages.push({ id: id('msg'), role: 'assistant', text: `${action.actorName}已完成：${receipt.title}${receipt.messageId ? '，消息已保存在该聊天' : ''}。`,
       attachments: [], contactId: action.actorId, contactSnapshot: { id: action.actorId, name: action.actorName }, recipientIds: [...fresh.memberIds], createdAt: now(), chatActionReceipt: receipt });
     return this.store.put('thread', fresh);

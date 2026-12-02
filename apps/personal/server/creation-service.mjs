@@ -21,6 +21,7 @@ export class CreationService {
   }
   context(threadId, runId, { allowYielded = false } = {}) {
     const thread = this.store.require('thread', threadId), run = thread.runs.find(item => item.id === runId);
+    if (thread.taskTeam) fail(403, 'task_team_scope', '临时组队使用已确认的分工。');
     if (!run?.contactId || !['running', 'verifying'].includes(run.status) || !thread.memberIds?.includes(run.contactId)) fail(403, 'grant_revoked', '本次 Agent 执行已经停止或不再属于这个群聊');
     if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, run);
     if (this.options.groupSharing && !this.options.groupSharing.canUseTools(thread, run)) fail(403, 'group_changed', '公开范围或群成员已变化');
@@ -263,7 +264,7 @@ export class CreationService {
       if (!allowedStates.includes(proposal.state) || !['approve', 'reject'].includes(body.choice)) fail(409, 'inactive_proposal', '这个方案当前不能执行该决定');
       if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; proposal.decidedAt = now(); this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
       const thread = this.store.require('thread', proposal.threadId);
-      if (thread.taskTeam?.finishedAt) fail(409, 'task_team_finished', '这次任务已经结束');
+      if (thread.taskTeam) fail(409, 'task_team_scope', '临时组队使用已确认的分工。');
       if (thread.sharedAgent) for (const contributor of proposal.contributors) {
         this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === this.contributorRun(proposal, contributor)));
       }
@@ -330,6 +331,7 @@ export class CreationService {
       if (request.version !== body.version || request.state !== 'pending' || !['approve', 'reject'].includes(body.choice)) fail(409, 'version_conflict', '权限申请已更新或已经处理');
       if (body.choice === 'approve') {
         const thread = this.store.require('thread', request.threadId);
+        if (thread.taskTeam) fail(409, 'task_team_scope', '临时组队使用已确认的分工。');
         if (thread.sharedAgent) this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === request.runId));
         const work = request.workId ? this.store.require('collaboration', request.workId) : null;
         const grant = work ? this.store.require('capability_grant', work.grantId) : null;
@@ -370,7 +372,7 @@ export class CreationService {
       }
       request.state = body.choice === 'approve' ? 'approved' : 'rejected'; request.version++; request.decidedAt = now(); this.store.put('capability_request', request); return request;
     });
-    if (['approved', 'rejected'].includes(result.state) && result.workId) {
+    if (['approved', 'rejected'].includes(result.state) && result.workId && !this.store.require('thread', result.threadId).taskTeam) {
       const work = this.store.require('collaboration', result.workId), step = work.steps.find(item => item.id === result.stepId);
       if (step?.status === 'waiting_permission') { work.messages.push({ id: id('handoff'), fromContactId: 'self', toContactId: step.contactId, text: result.state === 'approved' ? '用户已批准这次额外范围，请读取当前授权后继续。' : '用户拒绝了这次额外范围；请在原授权范围内完成替代方案，不要重复申请相同范围。', createdAt: now() }); step.status = 'queued'; step.resumeStageId = step.stageId; work.status = 'queued'; this.store.put('collaboration', work); this.runtime.enqueueNext(work.id); }
     }

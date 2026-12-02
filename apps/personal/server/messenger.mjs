@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
-import { APIError, digest, id, now } from './store.mjs';
+import { APIError, connectionIdentity, digest, id, now } from './store.mjs';
 import { imSettings, addReaction, REACTIONS } from './im-participation.mjs';
 import { validateGroupAvatar } from './group-avatar.mjs';
 import { nativeSource } from './native-services.mjs';
@@ -124,7 +124,10 @@ export class Messenger {
     const localCodexAccount = agentOrigin === 'local' && chatBinding?.localAgentId === 'codex' && agentInfo.provider === 'openai'
       && localQuota?.source === 'Codex 账户用量' ? { plan: localQuota.plan || null, historyAvailable: Boolean(localQuota.binding) } : null;
     const a2aCard = connection?.type === 'a2a' && connection.a2aCard;
-    return { ...publicContact, ...appearance, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
+    const taskTeamIdentity = contact.kind === 'agent' && binding ? digest(JSON.stringify([
+      contact.id, contact.version, binding, execution, connection ? connectionIdentity(connection) : null,
+    ])) : undefined;
+    return { ...publicContact, ...appearance, taskTeamIdentity, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
       ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }
@@ -250,7 +253,7 @@ export class Messenger {
     return this.store.put('thread', thread);
   }
 
-  taskTeamPlan(source, body) {
+  taskTeamPlan(source, body, { requireIdentity = true } = {}) {
     if (source.kind !== 'direct' || source.purpose || source.sharedAgent || !source.memberIds.includes(SELF)) {
       fail('请从自己的私聊发起临时组队', 409, 'task_team_source');
     }
@@ -259,7 +262,7 @@ export class Messenger {
       fail('请填写群名、任务摘要和 2–4 个步骤', 400, 'invalid_task_team');
     }
     const steps = body.steps.map((step, index) => {
-      if (!step || typeof step.contactId !== 'string' || Object.keys(step).some(key => !['contactId', 'instruction', 'sharePrevious', 'shareAttachments'].includes(key))
+      if (!step || typeof step.contactId !== 'string' || Object.keys(step).some(key => !['contactId', 'instruction', 'sharePrevious', 'shareAttachments', 'expectedIdentity'].includes(key))
         || [step.sharePrevious, step.shareAttachments].some(value => value !== undefined && typeof value !== 'boolean')) {
         fail('请为每个步骤指定负责人、指令和资料范围', 400, 'invalid_task_team');
       }
@@ -269,9 +272,12 @@ export class Messenger {
         || (contact.binding?.type !== 'local' && (connection?.type !== 'a2a' || nativeSource(this.store, connection)))) {
         fail(`${contact.name} 当前无法参加临时组队`, 409, 'task_team_agent_unavailable');
       }
+      if (requireIdentity && (!contact.taskTeamIdentity || step.expectedIdentity !== contact.taskTeamIdentity)) {
+        fail(`${contact.name} 的连接或配置已变化，请重新选择后确认`, 409, 'task_team_agent_changed');
+      }
       const instruction = text(step.instruction, 2000);
       if (!instruction) fail('请填写每一步的任务', 400, 'invalid_task_team');
-      return { contactIds: [contact.id], instruction, sharePrevious: Boolean(connection && index && step.sharePrevious),
+      return { contactIds: [contact.id], instruction, expectedIdentity: contact.taskTeamIdentity, sharePrevious: Boolean(connection && index && step.sharePrevious),
         shareAttachments: Boolean(connection && step.shareAttachments) };
     });
     const memberIds = [...new Set(steps.flatMap(step => step.contactIds))];
@@ -313,11 +319,11 @@ export class Messenger {
   acknowledgeTaskTeamStop(threadId, runId) {
     const thread = this.store.require('thread', threadId);
     const run = thread.runs.find(item => item.id === runId);
-    if (!thread.taskTeam || thread.taskTeam.finishedAt || run?.mode !== 'connection' || run.externalTaskId || !this.store.unresolved(run)) {
+    if (!thread.taskTeam || thread.taskTeam.finishedAt || run?.mode !== 'connection' || (run.externalTaskId && run.phase !== 'reconcile') || !this.store.unresolved(run)) {
       fail('此步骤没有可人工确认的远端停止状态', 409, 'task_team_run_resolved');
     }
-    Object.assign(run, { status: 'cancelled', stopUnconfirmed: false, requiresReconciliation: false, cancelPending: false, finishedAt: now(),
-      error: '你确认了原服务的任务已停止。' });
+    Object.assign(run, { status: 'cancelled', stopUnconfirmed: false, requiresReconciliation: false, cancelPending: false, finishedAt: now(), ownerConfirmedRemoteStopAt: now(),
+      error: '你确认原服务的任务已停止或不存在。' });
     this.store.event(thread, 'cancelled', run.error, { runId });
     this.store.refreshThread(thread);
     thread.updatedAt = now();

@@ -694,4 +694,4 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 | 可发给 A2A 的资料 | `im-task-team-attachment`、`im-task-team-share-previous-<index>`、`im-task-team-share-attachments-<index>` |
 | 调整提议、确认和反馈 | `im-task-team-edit`、`im-task-team-start`、`im-task-team-error` |
 | 群内进度、结束和原私聊回执 | `im-task-team-progress`、`im-task-team-finish`、`im-task-team-receipt` |
-| 无远端任务标识的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |
+| 无法读回原远端任务时的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |

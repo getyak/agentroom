@@ -3,7 +3,7 @@ import { api, key } from "./api";
 import { Modal } from "./ConversationPanels";
 import type { Connection, Contact, Decision, TaskTeamStep, Thread } from "./types";
 
-const emptyStep = (contactId = ""): TaskTeamStep => ({ contactId, instruction: "" });
+const emptyStep = (contact?: Contact): TaskTeamStep => ({ contactId: contact?.id ?? "", instruction: "", expectedIdentity: contact?.taskTeamIdentity });
 const errorMessage = (error: unknown) => error instanceof Error ? error.message : "暂时无法保存这次组队。";
 
 export function TaskTeamDialog({ source, proposal, contacts, connections, onClose, onStarted }: {
@@ -19,7 +19,7 @@ export function TaskTeamDialog({ source, proposal, contacts, connections, onClos
   const firstContact = available.find(contact => source.memberIds?.includes(contact.id));
   const [title, setTitle] = useState(proposed?.title ?? "临时组队");
   const [text, setText] = useState(proposed?.text ?? (lastRequest?.text || "").slice(0, 8000));
-  const [steps, setSteps] = useState(proposed?.steps ?? [emptyStep(firstContact?.id), emptyStep()]);
+  const [steps, setSteps] = useState(proposed?.steps ?? [emptyStep(firstContact), emptyStep()]);
   const [attachmentIds, setAttachmentIds] = useState<string[]>(proposed?.attachmentIds ?? []);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -28,7 +28,7 @@ export function TaskTeamDialog({ source, proposal, contacts, connections, onClos
   const attachments = lastRequest?.attachments?.filter(attachment => attachment.id && !attachment.media && attachment.text.trim()) ?? [];
   const distinct = new Set(steps.map(step => step.contactId)).size;
   const ready = title.trim() && text.trim() && distinct >= 2 && distinct <= 3 &&
-    steps.every(step => step.instruction.trim() && available.some(contact => contact.id === step.contactId));
+    steps.every(step => step.instruction.trim() && step.expectedIdentity && available.some(contact => contact.id === step.contactId && contact.taskTeamIdentity === step.expectedIdentity));
   const changeStep = (index: number, change: Partial<TaskTeamStep>) =>
     setSteps(previous => previous.map((step, position) => position === index ? { ...step, ...change } : step));
 
@@ -65,16 +65,19 @@ export function TaskTeamDialog({ source, proposal, contacts, connections, onClos
       <label className="im-field">任务摘要<textarea data-testid="im-task-team-summary" maxLength={8000} rows={3} required disabled={busy} value={text} onChange={event => setText(event.target.value)} /></label>
       <p className="im-field-hint">选择 2–3 位 Agent。开场只带这份任务摘要及选中的资料。</p>
       {steps.map((step, index) => {
-        const remote = available.find(contact => contact.id === step.contactId)?.binding?.type === "connection";
+        const selected = available.find(contact => contact.id === step.contactId);
+        const remote = selected?.binding?.type === "connection";
+        const changed = Boolean(step.contactId && selected?.taskTeamIdentity !== step.expectedIdentity);
         return <fieldset key={index} className="im-task-team-step" disabled={busy}>
           <legend>第 {index + 1} 步{index > 0 ? " · 前一步完成后开始" : ""}</legend>
           <label className="im-field">负责人<select data-testid={`im-task-team-agent-${index}`} value={step.contactId} required
-            onChange={event => changeStep(index, { contactId: event.target.value, sharePrevious: false, shareAttachments: false })}>
+            onChange={event => changeStep(index, { contactId: event.target.value, expectedIdentity: available.find(contact => contact.id === event.target.value)?.taskTeamIdentity, sharePrevious: false, shareAttachments: false })}>
             <option value="">选择 Agent</option>
             {available.map(contact => <option key={contact.id} value={contact.id}>{contact.name}{contact.binding?.type === "connection" ? " · 远程 A2A" : ""}</option>)}
           </select></label>
           <label className="im-field">分工<textarea data-testid={`im-task-team-instruction-${index}`} maxLength={2000} rows={2} required
             value={step.instruction} onChange={event => changeStep(index, { instruction: event.target.value })} /></label>
+          {changed && <p className="im-error">这个连接或配置已变化，请重新选择负责人。</p>}
           {remote && <p className="im-field-hint">任务摘要和本步指令将发送给此 A2A Agent。</p>}
           {remote && index > 0 && <label><input type="checkbox" data-testid={`im-task-team-share-previous-${index}`} checked={Boolean(step.sharePrevious)}
             onChange={event => changeStep(index, { sharePrevious: event.target.checked })} /> 同时发送已完成的前序交付</label>}
@@ -109,13 +112,14 @@ export function TaskTeamProgress({ thread, onUpdated }: { thread: Thread; onUpda
   const completed = runs.filter(run => run.status === "completed").length;
   const waiting = thread.runs.some(run => ["queued", "running", "verifying", "needs_input", "unknown"].includes(run.status)
     || run.requiresReconciliation || run.cancelPending) || thread.decisions.some(decision => decision.state === "pending");
-  const unconfirmedStop = thread.runs.find(run => run.mode === "connection" && !run.externalTaskId &&
+  const unconfirmedStop = thread.runs.find(run => run.mode === "connection" && (!run.externalTaskId || run.phase === "reconcile") &&
     (run.status === "unknown" || run.requiresReconciliation));
   const update = async (runId?: string) => {
     if (locked.current) return;
     locked.current = true;
     const action = runId ? "acknowledge-task-team-stop" : "finish-task-team";
-    if (request.current?.action !== action) request.current = { action, clientId: key() };
+    const requestKey = runId ? `${action}:${runId}` : action;
+    if (request.current?.action !== requestKey) request.current = { action: requestKey, clientId: key() };
     setBusy(true);
     setError("");
     try {
@@ -138,9 +142,9 @@ export function TaskTeamProgress({ thread, onUpdated }: { thread: Thread; onUpda
     {unconfirmedStop && !team.finishedAt && <button type="button" className="im-text-button" disabled={busy}
       data-testid="im-task-team-check-stop" onClick={() => setConfirmStop(unconfirmedStop.id)}>原任务停止确认</button>}
     {confirmStop && <Modal title="确认原任务已停止" className="im-dialog" onClose={() => { if (!busy) setConfirmStop(""); }}>
-      <p>先在原服务核对这一步。确认已停止后，AgentRoom 将结束该步骤并阻塞依赖它的后续步骤。</p>
+      <p>先尝试核查原任务。若仍无法读回，请在原服务检查。确认它已停止或不存在后，AgentRoom 将结束该步骤并阻塞依赖它的后续步骤。</p>
       <button type="button" className="im-primary" data-testid="im-task-team-confirm-stop" disabled={busy}
-        onClick={() => void update(confirmStop)}>已核对，原任务已停止</button>
+        onClick={() => void update(confirmStop)}>已核对，任务已停止或不存在</button>
     </Modal>}
     {error && <p role="alert" className="im-error">{error}</p>}
   </div>;

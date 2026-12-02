@@ -85,6 +85,7 @@ export type Message = {
   skippedContacts?: { id: string; name: string; reason: string }[];
 };
 export type Run = {
+  phase?: string;
   deliveryState?: "not_sent" | "sending" | "delivered" | "unknown";
   collaboration?: { workId: string; stepId: string };
   groupTask?: { instruction: string; prerequisiteRunIds: string[]; step: number; total: number };
@@ -130,7 +131,7 @@ export type Artifact = {
   verifiedAt?: string;
   body?: string;
 };
-export type TaskTeamStep = { contactId: string; instruction: string; sharePrevious?: boolean; shareAttachments?: boolean };
+export type TaskTeamStep = { contactId: string; instruction: string; expectedIdentity?: string; sharePrevious?: boolean; shareAttachments?: boolean };
 export type Decision = {
   taskTeamDraft?: { title: string; text: string; steps: TaskTeamStep[]; sourceMessageId?: string; attachmentIds?: string[] };
   kind?: "provider_approval" | "chat_action" | "acp_permission";
@@ -222,6 +223,7 @@ export type AgentInfo = {
 export type AgentOrigin = "local" | "remote-device" | "friend" | "service";
 export type AgentUsage = { checkedAt: string; days: { date: string; tokens: number }[] };
 export type Contact = {
+  taskTeamIdentity?: string;
   agentInfo?: AgentInfo;
   a2aCard?: { name: string; description: string; skills: { name: string; description: string; examples: string[] }[] };
   agentOrigin?: AgentOrigin | null;

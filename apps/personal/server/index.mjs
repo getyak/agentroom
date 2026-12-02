@@ -1099,7 +1099,7 @@ export async function createPersonalServer(options = {}) {
         const connectionId = match[1];
         if (store.list('thread').some(thread => thread.decisions.some(decision => decision.kind === 'provider_approval' && decision.providerConnectionId === connectionId && ['pending','sending','unknown'].includes(decision.state))) || store.list('provider_answer').some(answer => answer.connectionId === connectionId && ['queued','sending','unknown'].includes(answer.state))) throw new APIError(409, 'connection_in_use', '此连接仍有审批或待核查的选择，请先在原服务处理');
         if (store.list('thread').some((thread) => thread.runs.some((run) => run.connectionId === connectionId &&
-          (!['completed', 'failed', 'cancelled'].includes(run.status) || (run.status === 'cancelled' && ['sending', 'delivered', 'unknown'].includes(run.deliveryState) && !['canceled', 'cancelled'].includes(run.remoteStatus)))))) {
+          (!['completed', 'failed', 'cancelled'].includes(run.status) || (run.status === 'cancelled' && !run.ownerConfirmedRemoteStopAt && ['sending', 'delivered', 'unknown'].includes(run.deliveryState) && !['canceled', 'cancelled'].includes(run.remoteStatus)))))) {
           throw new APIError(409, 'connection_in_use', '此连接仍有进行中或待核查任务，请先处理任务');
         }
         remoteNodes.suppress(store.get('connection', connectionId));
