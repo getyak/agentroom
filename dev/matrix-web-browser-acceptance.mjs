@@ -240,6 +240,44 @@ try {
   }
   console.log('PASS a lost encrypted send receipt keeps one Matrix transaction and the peer receives one message');
 
+  const freshText = 'Synthetic Matrix text deliberately composed twice.';
+  const loseAfterCommit = async route => {
+    if (route.request().method() !== 'PUT') return route.continue();
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    return route.fulfill({ status: 502, headers: { 'Access-Control-Allow-Origin': '*' },
+      json: { errcode: 'M_UNKNOWN', error: 'Synthetic lost upstream receipt' } });
+  };
+  await page.route(sendsToRoom, loseAfterCommit);
+  const firstFresh = wireWrites.length;
+  await composerInput.fill(freshText);
+  await send.press('Enter');
+  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('发送结果尚未确认');
+  await page.unroute(sendsToRoom, loseAfterCommit);
+  assert.equal(await fixture.verify(freshText), true);
+  const profileName = 'Synthetic changed Matrix profile';
+  const sawCurrentMember = page.waitForResponse(async response => {
+    if (!new URL(response.url()).pathname.endsWith('/sync') || !response.ok()) return false;
+    try {
+      const { rooms } = await response.json();
+      return Object.values(rooms?.join ?? {}).some(room =>
+        [...(room.timeline?.events ?? []), ...(room.state?.events ?? []), ...(room['org.matrix.msc4222.state_after']?.events ?? [])]
+          .some(event => event.type === 'm.room.member' && event.state_key === userId && event.content?.displayname === profileName));
+    } catch { return false; }
+  });
+  await fixture.changePhoneDisplayName(profileName);
+  await sawCurrentMember;
+  await send.press('Enter');
+  await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
+  assert.equal(wireWrites.length, firstFresh + 1);
+  await composerInput.fill('');
+  await composerInput.fill(freshText);
+  await send.press('Enter');
+  await expect(composerInput).toHaveValue('');
+  assert.equal(new Set(wireWrites.slice(firstFresh).map(write => write.transaction)).size, 2);
+  await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: freshText })).toHaveCount(2);
+  console.log('PASS an unconfirmed draft stays in its original membership while an explicitly new identical draft sends separately');
+
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);
   await expect(timeline).toContainText(historical + '44', { timeout: 18_000 });

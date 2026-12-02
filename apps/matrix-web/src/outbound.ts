@@ -63,8 +63,18 @@ export function confirmedRoomSend(receipt: unknown): boolean {
 }
 
 
+export type UnconfirmedRoomSend = { scope: string; fingerprint: string; transaction: string };
+
+export function matchesSendDraft(receipt: UnconfirmedRoomSend, scope: string, fingerprint: string) {
+  return receipt.scope === scope && receipt.fingerprint === fingerprint;
+}
+
 export class RoomSendUnconfirmed extends Error {
-  constructor() { super('Matrix room send has no confirmed receipt.'); }
+  readonly canRetry: boolean;
+  constructor(canRetry = true) {
+    super('Matrix room send has no confirmed receipt.');
+    this.canRetry = canRetry;
+  }
 }
 
 export function rejectedRoomSend(status: number) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, scopedRoomSendKey, withinSendScope } from '../src/outbound.ts';
+import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, scopedRoomSendKey, withinSendScope } from '../src/outbound.ts';
 
 const home = 'https://matrix.fixture.test';
 const room = '!fixture:matrix.fixture.test';
@@ -102,4 +102,14 @@ test('records network dispatch only after the exact proof and preserves unknown 
   assert.equal(await scopedRoomSendKey(scope, 'exact text'), await scopedRoomSendKey(scope, 'exact text'));
   assert.notEqual(await scopedRoomSendKey(scope, 'edited text'), await scopedRoomSendKey(scope, 'exact text'));
   assert.notEqual(await scopedRoomSendKey(['different-account', ...scope], 'exact text'), await scopedRoomSendKey(scope, 'exact text'));
+});
+
+
+test('an unknown send belongs to the unchanged draft and the exact originating authority', async () => {
+  const fingerprint = await scopedRoomSendKey(['draft-a'], 'same text');
+  const receipt = { scope: 'home-account-room-join-event', fingerprint, transaction: tx };
+  assert.equal(matchesSendDraft(receipt, receipt.scope, fingerprint), true);
+  assert.equal(matchesSendDraft(receipt, 'home-account-room-rejoined', fingerprint), false);
+  assert.equal(matchesSendDraft(receipt, receipt.scope, await scopedRoomSendKey(['draft-b'], 'same text')), false);
+  assert.equal(matchesSendDraft(receipt, receipt.scope, await scopedRoomSendKey(['draft-a'], 'edited text')), false);
 });
