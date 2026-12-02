@@ -548,6 +548,73 @@ test('paired consent rejects same-version drift and replays its exact accepted r
   assert.equal(otherDeviceReplay.value.error.code, 'idempotency_conflict');
 });
 
+test('a paired reviewed decision replaces its uncommitted legacy attempt in the same transaction', async t => {
+  const f = await fixture(t);
+  const id = 'dec_replaced_legacy';
+  const thread = f.store.get('thread', f.visible.id);
+  thread.runs.push({ id: 'run_replaced_legacy', status: 'needs_input', messageId: 'none', mode: 'connection' });
+  thread.decisions.push({
+    id, runId: 'run_replaced_legacy', version: 1, state: 'pending', title: 'Review current request',
+    summary: 'Current reviewed scope', choices: [{ key: 'reject', label: 'Decline' }],
+  });
+  f.store.put('thread', thread);
+  await f.pair();
+  const state = await f.api('/state');
+  assert.equal(state.value.approvalConsentLegacyReplacement, true);
+  const { consentDigest } = state.value.approvals.find(item => item.id === id);
+  const route = '/decisions/' + id, receiptRoute = 'decisions:' + id;
+  const legacy = { choice: 'reject', version: 1, clientId: randomUUID() };
+  const replacement = { ...legacy, clientId: randomUUID(), consentDigest,
+    replacesLegacyClientId: legacy.clientId, replacesLegacyChoice: legacy.choice };
+  for (const invalid of [
+    { ...replacement, consentDigest: undefined },
+    { ...replacement, replacesLegacyClientId: replacement.clientId },
+    { ...replacement, replacesLegacyChoice: undefined },
+  ]) assert.equal((await f.api(route, invalid)).status, 400);
+  const changed = await f.api(route, { ...replacement, consentDigest: '0'.repeat(64) });
+  assert.equal(changed.value.error.code, 'mobile_approval_consent_changed');
+  assert.deepEqual(f.store.replay(receiptRoute, legacy.clientId, legacy), { found: false });
+
+  f.store.updateThread(thread.id, current => { current.runs[0].status = 'failed'; });
+  const closed = await f.api(route, replacement);
+  assert.equal(closed.value.error.code, 'inactive_decision');
+  assert.deepEqual(f.store.replay(receiptRoute, legacy.clientId, legacy), { found: false });
+  f.store.updateThread(thread.id, current => { current.runs[0].status = 'needs_input'; });
+
+  const accepted = await f.api(route, replacement);
+  assert.equal(accepted.status, 200);
+  assert.equal(f.store.get('thread', thread.id).decisions[0].version, 2);
+  const delayed = await f.api(route, legacy);
+  assert.equal(delayed.status, 409);
+  assert.equal(delayed.value.error.code, 'idempotency_conflict');
+  await f.restart();
+  const proof = { ownerToken: f.invalidatePhone() };
+  assert.deepEqual(await f.api(route, replacement, proof), accepted);
+  assert.equal((await f.api(route, legacy, proof)).value.error.code, 'idempotency_conflict');
+});
+
+test('an already accepted legacy decision is not replaced by a subsequent guarded draft', async t => {
+  const f = await fixture(t);
+  const id = 'dec_original_receipt';
+  const thread = f.store.get('thread', f.visible.id);
+  thread.runs.push({ id: 'run_original_receipt', status: 'needs_input', messageId: 'none', mode: 'connection' });
+  thread.decisions.push({ id, runId: 'run_original_receipt', version: 1, state: 'pending', title: 'Confirm',
+    summary: 'Reviewed scope', choices: [{ key: 'reject', label: 'Decline' }] });
+  f.store.put('thread', thread);
+  await f.pair();
+  const state = await f.api('/state');
+  const { consentDigest } = state.value.approvals.find(item => item.id === id);
+  const route = '/decisions/' + id;
+  const legacy = { choice: 'reject', version: 1, clientId: randomUUID() };
+  const first = await f.api(route, legacy);
+  assert.equal(first.status, 200);
+  const replacement = await f.api(route, { ...legacy, clientId: randomUUID(), consentDigest,
+    replacesLegacyClientId: legacy.clientId, replacesLegacyChoice: legacy.choice });
+  assert.equal(replacement.status, 409);
+  assert.equal(replacement.value.error.code, 'version_conflict');
+  assert.deepEqual(await f.api(route, legacy), first);
+});
+
 test('paired consent with an unavailable vault omits tags and refuses new guarded writes', async t => {
   const f = await fixture(t);
   f.store.vault.blocked = true;
