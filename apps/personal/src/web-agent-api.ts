@@ -64,13 +64,16 @@ async function ownedWorkspaceRequest(actorCode: string, sourceId: string,
     action: "owned-workspace-submit", ...scope, ...command,
   }, "POST", signal);
   const deadline = Date.now() + 18_000;
+  let pollDelay = 500;
   do {
     signal.throwIfAborted();
     const result = await api<{ state: "waiting" | "complete"; thread?: OwnedWorkspaceThread; approvals?: OwnedApprovalPreview[] }>("/friends", {
       action: "owned-workspace-result", ...scope, requestId,
     }, "POST", signal);
     if (result.state === "complete") return result;
-    await new Promise<void>(resolve => window.setTimeout(resolve, 500));
+    const delay = Math.min(pollDelay, Math.max(0, deadline - Date.now()));
+    await new Promise<void>(resolve => window.setTimeout(resolve, delay));
+    if (command.operation === "approval-preview") pollDelay = Math.min(3_000, pollDelay * 2);
   } while (Date.now() < deadline);
   throw new RequestError("来源 Mac 尚未确认操作，请重试。", "owned_workspace_timeout", 503);
 }

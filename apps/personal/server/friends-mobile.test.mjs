@@ -347,9 +347,19 @@ test('owned Web approval previews require exact publisher, session, epoch and fr
   assert.equal((await worker('finish', { ...finish, result: { approvals: [{ ...summary, category: 'freeform' }] } })).status, 400);
   assert.equal((await worker('finish', { ...finish, result: { approvals: [{ ...summary, preview: 'private-body', choices: ['repair'], title: '/private/path' }] } })).status, 200);
   assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', approvals: [summary] });
+  const pending = await browser('submit', command());
+  assert.equal((await worker('claim', optedIn)).request.id, pending.requestId);
+  assert.equal((await publish([{ ...agent, name: 'Renamed Pi' }])).status, 200);
+  assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', approvals: [summary] });
   assert.equal((await publish([])).status, 200);
-  assert.deepEqual(await browser('result', { requestId }), { status: 200, state: 'complete', approvals: [] });
+  assert.equal((await browser('result', { requestId })).status, 404);
   assert.equal((await publish([agent])).status, 200);
+  assert.equal((await browser('result', { requestId })).status, 404);
+  assert.equal((await worker('finish', { ...finish, requestId: pending.requestId, result: { approvals: [summary] } })).status, 404);
+  const restored = await browser('submit', command());
+  assert.equal((await worker('claim', optedIn)).request.id, restored.requestId);
+  assert.equal((await worker('finish', { ...finish, requestId: restored.requestId, result: { approvals: [summary] } })).status, 200);
+  assert.deepEqual(await browser('result', { requestId: restored.requestId }), { status: 200, state: 'complete', approvals: [summary] });
   addTime(30_001);
   assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: false });
   // A rolled-back Friends broker can refresh the ordinary heartbeat only.
@@ -358,10 +368,10 @@ test('owned Web approval previews require exact publisher, session, epoch and fr
   finally { olderBroker.close(); }
   assert.deepEqual((await catalog()).sources[0].webChat, { online: true });
   assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: false });
-  assert.equal((await browser('result', { requestId })).status, 503);
+  assert.equal((await browser('result', { requestId: restored.requestId })).status, 503);
   assert.equal((await browser('submit', command())).status, 503);
   assert.deepEqual(await worker('claim', optedIn), { status: 200, request: null });
-  assert.equal((await browser('result', { requestId })).status, 404);
+  assert.equal((await browser('result', { requestId: restored.requestId })).status, 404);
   const disabled = { ...hello, epoch: 3 };
   assert.deepEqual(await worker('claim', disabled), { status: 200, request: null });
   assert.equal((await worker('claim', optedIn)).status, 409);
@@ -380,6 +390,46 @@ test('owned Web approval previews require exact publisher, session, epoch and fr
   assert.equal((await browser('result', { requestId: revoked.requestId })).status, 404);
   assert.deepEqual((await catalog()).sources, []);
   assert.equal((await publish([agent])).status, 403);
+});
+
+test('stalled approval previews across 20 sources preserve interactive workspace capacity', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('workspace-budget');
+  addTime(61_000);
+  const web = await login('workspace-budget', true);
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  const sources = Array.from({ length: 20 }, (_, index) => `budget-${index}`);
+  const claim = { epoch: 1, claim: randomToken(), approvalPreview: true };
+  const browser = (action, sourceId, fields) =>
+    call('owned-workspace-' + action, null, { actorCode: mac.code, sourceId, ...fields }, web);
+  const worker = (action, sourceId, fields) =>
+    call('owned-workspace-' + action, mac.token, { actorCode: mac.code, sourceId, ...fields });
+  for (const sourceId of sources) {
+    assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceOrigin, sourceName: sourceId, agents: [agent] })).status, 200);
+    assert.deepEqual(await worker('claim', sourceId, claim), { status: 200, request: null });
+  }
+  const requests = await Promise.all(sources.map(sourceId => browser('submit', sourceId,
+    { operation: 'approval-preview', clientId: randomUUID() })));
+  assert.ok(requests.every(result => result.status === 200));
+  assert.equal((await browser('submit', sources[0], { operation: 'approval-preview', clientId: randomUUID() })).status, 429);
+  let limited = false;
+  for (let index = 0; index < 200 && !limited; index++) {
+    const source = index % sources.length;
+    const result = await browser('result', sources[source], { requestId: requests[source].requestId });
+    if (result.status === 429) limited = true;
+    else assert.deepEqual(result, { status: 200, state: 'waiting' });
+  }
+  assert.equal(limited, true);
+
+  const interactive = { operation: 'open', agentId: agent.id, clientId: randomUUID() };
+  const submitted = await browser('submit', sources[0], interactive);
+  assert.equal(submitted.status, 200);
+  assert.deepEqual(await worker('claim', sources[0], claim), { status: 200, request: { id: submitted.requestId, ...interactive } });
+  assert.deepEqual(await browser('result', sources[0], { requestId: submitted.requestId }), { status: 200, state: 'waiting' });
+  const { approvalPreview, ...lease } = claim;
+  const thread = { id: 'thread_budget', agentId: agent.id, title: 'Conversation', messages: [] };
+  assert.equal((await worker('finish', sources[0], { ...lease, requestId: submitted.requestId, result: { thread } })).status, 200);
+  assert.deepEqual(await browser('result', sources[0], { requestId: submitted.requestId }), { status: 200, state: 'complete', thread });
 });
 
 test('mobile pushes contain no message content and deduplicate source and friend receipts', async t => {

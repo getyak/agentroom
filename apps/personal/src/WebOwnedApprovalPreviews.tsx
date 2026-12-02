@@ -8,7 +8,7 @@ const labels: Record<OwnedApprovalPreview["category"], string> = {
   tool: "工具调用授权", agent: "Agent 操作授权", provider: "应用确认", permission: "本机权限申请", action: "会话操作确认",
 };
 const dates = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
-type Preview = { source: OwnedAgentSource } & ({ state: "loading" | "unsupported" | "offline" | "failed" }
+type Preview = { source: OwnedAgentSource } & ({ state: "loading" | "unsupported" | "offline" | "failed" | "deferred" }
   | { state: "ready"; approvals: OwnedApprovalPreview[] });
 
 export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionChanged }: {
@@ -23,6 +23,8 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
     const { signal } = controller;
     let timer: number | undefined;
     let inFlight = false;
+    let retryAfter = 0;
+    let refreshDelay = 20_000;
     const current = () => {
       const { state } = getSnapshot();
       return !signal.aborted && state?.auth?.signedIn === true && state.profile?.code === actorCode;
@@ -40,12 +42,17 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
       } catch (error) {
         if (!current()) return;
         if (webSessionChanged(error)) { sessionChanged(); return; }
+        if (error instanceof RequestError && error.status === 429) {
+          retryAfter = Date.now() + 60_000;
+          update({ source, state: "deferred" });
+          return;
+        }
         const offline = error instanceof RequestError && error.code === "owned_workspace_offline";
         update({ source, state: offline ? "offline" : "failed" });
       }
     };
     const refresh = async () => {
-      if (!current() || document.hidden || inFlight) return;
+      if (!current() || document.hidden || inFlight || Date.now() < retryAfter) return;
       clearTimeout(timer);
       inFlight = true;
       try {
@@ -61,18 +68,30 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
           return { ...earlier, source, approvals: earlier.approvals.filter(approval => available.has(approval.agentId)) };
         }));
         const online = sources.filter(source => source.webApprovalPreview?.online === true);
-        for (let index = 0; index < online.length && current(); index += 3) {
+        refreshDelay = Math.max(20_000, online.length * 3_000);
+        let index = 0;
+        for (; index < online.length && current() && Date.now() >= retryAfter; index += 3) {
           await Promise.all(online.slice(index, index + 3).map(readPreview));
+        }
+        if (current() && index < online.length && Date.now() < retryAfter) {
+          const deferred = new Set(online.slice(index).map(source => source.id));
+          setPreviews(previous => previous?.map(item => deferred.has(item.source.id)
+            ? { source: item.source, state: "deferred" } : item));
         }
       } catch (error) {
         if (!current()) return;
         if (webSessionChanged(error)) { sessionChanged(); return; }
         setPreviews(undefined);
-        setCatalogError(error instanceof RequestError && [400, 404].includes(error.status)
-          ? "此好友服务尚不支持工作区审批预览。" : "暂时无法读取工作区，请刷新重试。");
+        if (error instanceof RequestError && error.status === 429) {
+          retryAfter = Date.now() + 60_000;
+          setCatalogError("预览请求较多，稍后自动重试。");
+        } else {
+          setCatalogError(error instanceof RequestError && [400, 404].includes(error.status)
+            ? "此好友服务尚不支持工作区审批预览。" : "暂时无法读取工作区，请刷新重试。");
+        }
       } finally {
         inFlight = false;
-        if (current()) timer = window.setTimeout(wake, 20_000);
+        if (current()) timer = window.setTimeout(wake, Math.max(refreshDelay, retryAfter - Date.now()));
       }
     };
     const wake = () => { void refresh(); };
@@ -101,6 +120,7 @@ export function WebOwnedApprovalPreviews({ actorCode, reloadVersion, onSessionCh
           {item.state === "offline" && <p className="friends-muted">来源离线。可在来源 Mac 处理。</p>}
           {item.state === "loading" && <p role="status" className="friends-muted">正在读取来源…</p>}
           {item.state === "failed" && <p role="status" className="friends-muted">暂时无法读取审批。请刷新重试。</p>}
+          {item.state === "deferred" && <p role="status" className="friends-muted">预览请求较多，稍后自动重试。</p>}
           {item.state === "ready" && (item.approvals.length === 0
             ? <p className="friends-muted">没有待处理的工作区审批。</p>
             : <ul>{item.approvals.map(approval => <li key={approval.id} className="friends-row"

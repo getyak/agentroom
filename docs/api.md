@@ -646,6 +646,8 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 
 在同一份 Mac 伴侣配置中还可设置 `allowWebApprovalPreview: true`，默认关闭。它要求 `allowWebChats: true`，与 iPhone 的 `allowApprovals` 独立。重启来源后，支持该功能的 Friends 目录附带 `webApprovalPreview:{online}`。同源浏览器可以通过 `owned-workspace-submit` 提交 `{actorCode,sourceId,operation:"approval-preview",clientId}`，再用 `owned-workspace-result` 和原浏览器会话读取 `{state:"complete",approvals:[{id,threadId,agentId,category,originalAppOnly,createdAt?}]}`。来源每次读取当前选中 Agent 的自有私聊，最多返回 24 条待处理摘要。文案按固定类别生成，详情、路径、参数和决定选项留在来源。中继严格核对当前发布设备、会话、工作区和代次。心跳过期时无法读取，来源恢复心跳后旧摘要回执作废。旧版 Friends 服务会继续处理普通 Web 会话，不发布新能力。
 
+审批预览使用独立的请求预算和队列。每个浏览器设备每分钟最多 120 次，每个 IP 每分钟最多 480 次，每个账号最多 20 条待处理预览。来源优先领取未开始的会话操作。取消发布任一 Agent 会使该来源既有的预览及回执失效，重新发布后需要重新读取。
+
 | Action | Fields and response |
 | --- | --- |
 | `owned-workspace-submit` | Browser only. `{actorCode,sourceId,agentId,operation,clientId,threadId?,text?}` returns `{requestId}`. Operations are `open`, `read`, and `send`. Request retries use the same `clientId` and content. |

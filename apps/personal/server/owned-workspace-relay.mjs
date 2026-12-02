@@ -9,6 +9,8 @@ const requestLifetime = 120_000;
 const claimLifetime = 20_000;
 // An empty agent ID marks a source-scoped request and cannot collide with an Agent ID.
 const previewAgent = '';
+const maximumQueuedPreviews = 20;
+const maximumQueuedChatCommands = 24;
 export const maximumOwnedApprovalPreviews = 24;
 const approvalCategories = new Set(['tool', 'agent', 'provider', 'permission', 'action']);
 export const maximumWorkspaceResultBytes = 60_000;
@@ -101,6 +103,16 @@ export class OwnedWorkspaceRelay {
       );
       CREATE INDEX IF NOT EXISTS owned_workspace_request_expiry ON owned_workspace_requests(expires_at);
       CREATE INDEX IF NOT EXISTS owned_workspace_request_queue ON owned_workspace_requests(owner,source_id,epoch);
+      CREATE TRIGGER IF NOT EXISTS owned_workspace_approval_agent_removed
+      AFTER UPDATE OF agents ON mobile_sources
+      WHEN OLD.agents != NEW.agents AND EXISTS (
+        SELECT 1 FROM json_each(OLD.agents) a WHERE json_extract(a.value,'$.id') NOT IN (
+          SELECT json_extract(b.value,'$.id') FROM json_each(NEW.agents) b
+        )
+      )
+      BEGIN
+        DELETE FROM owned_workspace_requests WHERE owner=NEW.owner AND source_id=NEW.source_id AND agent_id='';
+      END;
     `);
     const columns = this.db.prepare('PRAGMA table_info(owned_workspace_presence)').all();
     if (!columns.some(column => column.name === 'enabled')) {
@@ -113,6 +125,19 @@ export class OwnedWorkspaceRelay {
     if (!columns.some(column => column.name === 'approval_preview_seen_at')) {
       this.db.exec('ALTER TABLE owned_workspace_presence ADD COLUMN approval_preview_seen_at INTEGER NOT NULL DEFAULT 0');
     }
+  }
+
+  usesPreviewBudget(input, session, browser, token) {
+    if (!browser) return false;
+    if (input.action === 'owned-workspace-submit') return input.operation === 'approval-preview';
+    if (input.action !== 'owned-workspace-result') return false;
+    if (typeof input.requestId !== 'string' || !identifier.test(input.requestId) ||
+        typeof input.sourceId !== 'string' || !identifier.test(input.sourceId)) return true;
+    const request = this.db.prepare(`SELECT agent_id FROM owned_workspace_requests
+      WHERE id=? AND owner=? AND source_id=? AND browser_session=?`)
+      .get(input.requestId, session.code, input.sourceId, digest(token));
+    // Removed or expired preview receipts can race the next result poll.
+    return !request || request.agent_id === previewAgent;
   }
 
   act(input, session, browser, token) {
@@ -184,8 +209,11 @@ export class OwnedWorkspaceRelay {
       return { requestId: existing.id };
     }
     if (!presence || now - presence.seen_at >= heartbeatLifetime) throw offline();
-    const count = this.db.prepare('SELECT count(*) AS n FROM owned_workspace_requests WHERE owner=? AND command IS NOT NULL').get(source.owner);
-    if (count.n >= 24) throw new APIError(429, 'owned_workspace_busy', '目前有较多未完成的工作区操作');
+    const count = this.db.prepare(`SELECT count(*) AS n FROM owned_workspace_requests
+      WHERE owner=? AND command IS NOT NULL AND (agent_id=?)=?`).get(source.owner, previewAgent, Number(preview));
+    if (count.n >= (preview ? maximumQueuedPreviews : maximumQueuedChatCommands)) {
+      throw new APIError(429, 'owned_workspace_busy', '目前有较多未完成的工作区操作');
+    }
     const id = randomUUID();
     this.db.prepare(`INSERT INTO owned_workspace_requests
       (id,owner,source_id,epoch,browser_session,client_id,agent_id,thread_id,request_hash,command,expires_at)
@@ -242,7 +270,7 @@ export class OwnedWorkspaceRelay {
       .run(source.owner, source.source_id, epoch, now, sessionHash, preview ? now : 0);
     const row = this.activeRequest(source, now, `r.epoch=? AND r.command IS NOT NULL AND
       (r.claim_hash=? OR r.claim_expires_at IS NULL OR r.claim_expires_at<=?)
-      ORDER BY (r.claim_hash IS NOT ?) ASC,r.rowid LIMIT 1`, [epoch, proof, now, proof]);
+      ORDER BY (r.claim_hash IS NOT ?) ASC,(r.agent_id=?) ASC,r.rowid LIMIT 1`, [epoch, proof, now, proof, previewAgent]);
     if (!row) return { request: null };
     if (row.agent_id === previewAgent ? !preview : !agents.has(row.agent_id)) {
       this.db.prepare('DELETE FROM owned_workspace_requests WHERE id=?').run(row.id);
