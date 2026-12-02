@@ -1,6 +1,7 @@
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct RoomChatView: View {
     let store: RoomStore
@@ -29,6 +30,14 @@ struct RoomChatView: View {
     @State private var photoSend = RoomChatPhotoSend()
     @State private var photoViewer = RoomChatPhotoViewer()
     @State private var photoError: String?
+    @State private var textAttachmentDraft = RoomOwnedTextAttachmentDraft()
+    @State private var textAttachmentDraftScope: RoomOwnedTextAttachmentScope?
+    @State private var showsTextFileImporter = false
+    @State private var textFilePickerID: UUID?
+    @State private var textFileImport: RoomTextFileImport?
+    @State private var textAttachmentSendAttempt: UUID?
+    @State private var textAttachmentError: String?
+    @State private var confirmsDiscardingAttachmentRetry = false
     @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
@@ -67,6 +76,15 @@ struct RoomChatView: View {
         return store.canSendFriendImage(in: chat, scope: photoScope)
     }
 
+    private var textAttachmentScope: RoomOwnedTextAttachmentScope? {
+        isActiveChat ? store.ownedTextAttachmentScope(in: chat) : nil
+    }
+
+    private var textAttachmentsAvailable: Bool {
+        guard let scope = textAttachmentScope else { return false }
+        return store.canSendOwnedTextAttachments(in: chat, scope: scope)
+    }
+
     private var viewingPhoto: RoomMessage? {
         guard let photoScope, photoViewer.scope == photoScope,
               scenePhase != .background, let id = photoViewer.messageID else { return nil }
@@ -100,6 +118,7 @@ struct RoomChatView: View {
         let tailID = messages.last?.id
         let read = visibleRead
         let olderRequest = activeHistoryRequest
+        let pickerID = textFilePickerID
         ScrollViewReader { scroll in
             ScrollView {
                 timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil)
@@ -117,6 +136,7 @@ struct RoomChatView: View {
             .accessibilityIdentifier("room-chat-detail")
             .safeAreaInset(edge: .bottom, spacing: 0) { composer(scroll: scroll) }
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
+            .task(id: textAttachmentSendAttempt) { await sendTextAttachments(scroll: scroll) }
         }
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(chat.title)
@@ -146,6 +166,23 @@ struct RoomChatView: View {
             }
         }
         .onChange(of: photoScope) { _, _ in clearPhotoAccess() }
+        .onChange(of: textAttachmentScope) { _, scope in
+            if textAttachmentDraftScope != nil && textAttachmentDraftScope != scope {
+                clearTextAttachmentDraft()
+            }
+        }
+        .onDisappear { clearTextAttachmentDraft() }
+        .fileImporter(isPresented: $showsTextFileImporter, allowedContentTypes: [.text], allowsMultipleSelection: true) {
+            receiveTextFiles($0, pickerID: pickerID)
+        } onCancellation: {
+            if textFilePickerID == pickerID { textFilePickerID = nil }
+        }
+        .task(id: textFileImport?.id) { await importTextFiles() }
+        .confirmationDialog("Discard attachment retry?", isPresented: $confirmsDiscardingAttachmentRetry) {
+            Button("Discard files", role: .destructive) { clearTextAttachmentDraft() }
+        } message: {
+            Text("The previous send may already have reached the Agent.")
+        }
         .onChange(of: viewingPhoto?.friendImage) { previous, image in
             if image == nil || (previous != nil && previous != image) { photoViewer = RoomChatPhotoViewer() }
         }
@@ -366,6 +403,15 @@ struct RoomChatView: View {
                 .accessibilityIdentifier("room-reply-preview")
             }
             if photoDraft != nil { photoDraftRow }
+            if textAttachmentDraftScope == textAttachmentScope, !textAttachmentDraft.files.isEmpty {
+                textAttachmentDraftRows
+            }
+            if let textAttachmentStatus {
+                Text(textAttachmentStatus).font(.caption).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 19)
+                    .accessibilityIdentifier("room-owned-text-attachment-status")
+            }
             if let photoStatus {
                 Text(photoStatus).font(.caption).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,6 +430,41 @@ struct RoomChatView: View {
             return String(localized: "Shorten the caption to send this photo.")
         }
         return photoError
+    }
+
+    private var textAttachmentStatus: String? {
+        if !textAttachmentDraft.files.isEmpty, textAttachmentDraftScope == textAttachmentScope, !textAttachmentsAvailable {
+            return String(localized: "The workspace can’t send attachments right now.")
+        }
+        if textFileImport != nil { return String(localized: "Reading text files…") }
+        return textAttachmentError
+    }
+
+    private var textAttachmentDraftRows: some View {
+        VStack(spacing: 2) {
+            ForEach(Array(textAttachmentDraft.files.enumerated()), id: \.offset) { index, file in
+                HStack(spacing: 8) {
+                    RoomTextAttachmentLabel(file: file.summary)
+                    Spacer(minLength: 4)
+                    Button {
+                        textAttachmentDraft.remove(at: index)
+                        textAttachmentError = nil
+                    } label: {
+                        Image(systemName: "xmark").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending || textFileImport != nil || textAttachmentDraft.pending != nil)
+                    .accessibilityLabel("Remove \(file.name)")
+                    .accessibilityIdentifier("room-owned-text-attachment-remove-\(index)")
+                }
+            }
+            if textAttachmentDraft.pending != nil && !sending {
+                Button("Discard attachment retry") { confirmsDiscardingAttachmentRetry = true }
+                    .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 19)
+        .accessibilityIdentifier("room-owned-text-attachment-draft")
     }
 
     private var photoDraftRow: some View {
@@ -427,9 +508,19 @@ struct RoomChatView: View {
                 .accessibilityLabel("Choose photo")
                 .accessibilityIdentifier("room-friend-photo-picker")
             }
+            if textAttachmentsAvailable {
+                Button(action: chooseTextFiles) {
+                    Image(systemName: "paperclip").frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .disabled(sending || textFileImport != nil || textAttachmentDraft.pending != nil
+                    || textAttachmentDraft.files.count >= RoomOwnedTextAttachment.fileLimit || store.messages[chat.id] == nil)
+                .accessibilityLabel("Attach text files")
+                .accessibilityIdentifier("room-owned-text-attachment-picker")
+            }
             TextField(photoDraft == nil ? "Message" : "Caption (optional)", text: photoDraft == nil ? $draft : $photoCaption, axis: .vertical)
                 .focused($composerFocused)
-                .disabled(photoSend.request != nil)
+                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil)
                 .font(.body)
                 .lineLimit(1...6)
                 .padding(.leading, 14)
@@ -444,7 +535,7 @@ struct RoomChatView: View {
                         ProgressView()
                             .tint(RoomTheme.onAccent)
                     } else {
-                        Image(systemName: photoSend.request == nil ? "arrow.up" : "arrow.clockwise")
+                        Image(systemName: photoSend.request == nil && textAttachmentDraft.pending == nil ? "arrow.up" : "arrow.clockwise")
                             .font(.body.weight(.semibold))
                     }
                 }
@@ -455,7 +546,7 @@ struct RoomChatView: View {
             }
             .buttonStyle(.plain)
             .disabled(!canSend)
-            .accessibilityLabel(photoSend.request != nil && !sending ? "Retry photo" : "Send")
+            .accessibilityLabel(sendAccessibilityLabel)
             .accessibilityIdentifier("room-message-send")
         }
         .padding(5)
@@ -464,13 +555,26 @@ struct RoomChatView: View {
         .padding(.vertical, 8)
     }
 
+    private var sendAccessibilityLabel: String {
+        if !sending {
+            if textAttachmentDraft.pending != nil { return String(localized: "Retry message with attachments") }
+            if photoSend.request != nil { return String(localized: "Retry photo") }
+        }
+        return String(localized: "Send")
+    }
+
     private var canSend: Bool {
         let targetAvailable = groupTarget.map { store.canTargetGroupAgent($0, in: chat.id) } ?? true
-        guard !sending, photoSelection == nil, targetAvailable, store.messages[chat.id] != nil,
+        guard !sending, photoSelection == nil, textFilePickerID == nil, textFileImport == nil,
+              targetAvailable, store.messages[chat.id] != nil,
               replyTarget == nil || store.supportsFriendReplies else { return false }
         if photoDraft != nil {
             return photoWriteEligible && photoScope == photoDraftScope &&
                 photoCaption.trimmingCharacters(in: .whitespacesAndNewlines).utf16.count <= 3990
+        }
+        if !textAttachmentDraft.files.isEmpty {
+            guard textAttachmentsAvailable, textAttachmentDraftScope == textAttachmentScope else { return false }
+            if textAttachmentDraft.pending != nil { return true }
         }
         return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
@@ -485,6 +589,12 @@ struct RoomChatView: View {
                     caption: photoCaption.trimmingCharacters(in: .whitespacesAndNewlines), replyTo: replyTarget?.id)
             }
             photoSend.attempt = UUID()
+            return
+        }
+        if !textAttachmentDraft.files.isEmpty {
+            guard textAttachmentDraft.request(text: draft) != nil else { sending = false; return }
+            textAttachmentError = nil
+            textAttachmentSendAttempt = UUID()
             return
         }
         let outgoing = draft
@@ -502,6 +612,79 @@ struct RoomChatView: View {
             }
             sending = false
         }
+    }
+
+    private func chooseTextFiles() {
+        guard let scope = textAttachmentScope, textAttachmentsAvailable else { return }
+        textAttachmentError = nil
+        textAttachmentDraftScope = scope
+        textFilePickerID = UUID()
+        showsTextFileImporter = true
+    }
+
+    private func receiveTextFiles(_ result: Result<[URL], any Error>, pickerID: UUID?) {
+        guard let pickerID, pickerID == textFilePickerID, let scope = textAttachmentDraftScope,
+              textAttachmentScope == scope else { return }
+        textFilePickerID = nil
+        switch result {
+        case .success(let files):
+            textFileImport = RoomTextFileImport(id: pickerID, scope: scope, urls: files)
+        case .failure:
+            textAttachmentError = String(localized: "Couldn’t read these text files.")
+        }
+    }
+
+    private func importTextFiles() async {
+        guard let request = textFileImport, textAttachmentScope == request.scope else { return }
+        defer { if textFileImport?.id == request.id { textFileImport = nil } }
+        do {
+            let files = try await RoomOwnedTextAttachment.importFiles(request.urls, after: textAttachmentDraft.files)
+            guard !Task.isCancelled, textAttachmentScope == request.scope, textFileImport?.id == request.id else { return }
+            try textAttachmentDraft.add(files)
+        } catch {
+            guard !Task.isCancelled, textAttachmentScope == request.scope, textFileImport?.id == request.id else { return }
+            switch error as? RoomOwnedTextAttachmentError {
+            case .limit: textAttachmentError = String(localized: "Choose up to 3 text files, 8 KB per file and 16 KB total.")
+            case .invalid: textAttachmentError = String(localized: "Choose nonempty UTF-8 files with valid names.")
+            default: textAttachmentError = String(localized: "Couldn’t read these text files.")
+            }
+        }
+    }
+
+    private func sendTextAttachments(scroll: ScrollViewProxy) async {
+        guard let attempt = textAttachmentSendAttempt, let request = textAttachmentDraft.pending,
+              let scope = textAttachmentDraftScope, textAttachmentScope == scope else { return }
+        let submittedDraft = draft
+        defer {
+            if textAttachmentSendAttempt == attempt {
+                textAttachmentSendAttempt = nil
+                sending = false
+            }
+        }
+        do {
+            try await store.sendOwnedTextAttachments(request, chat: chat, scope: scope)
+            guard !Task.isCancelled, textAttachmentScope == scope, textAttachmentSendAttempt == attempt else { return }
+            if draft == submittedDraft, request.matchesDraft(submittedDraft) {
+                draft = ""
+            }
+            clearTextAttachmentDraft()
+            withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+        } catch {
+            guard !Task.isCancelled, textAttachmentScope == scope, textAttachmentSendAttempt == attempt else { return }
+            textAttachmentError = String(localized: "The attachment send couldn’t be confirmed. Retry the same message.")
+        }
+    }
+
+    private func clearTextAttachmentDraft() {
+        if textAttachmentSendAttempt != nil { sending = false }
+        showsTextFileImporter = false
+        textFilePickerID = nil
+        textFileImport = nil
+        textAttachmentSendAttempt = nil
+        confirmsDiscardingAttachmentRetry = false
+        textAttachmentDraft = RoomOwnedTextAttachmentDraft()
+        textAttachmentDraftScope = nil
+        textAttachmentError = nil
     }
 
     private func preparePhoto(_ selected: PhotosPickerItem?) async {
@@ -577,6 +760,29 @@ struct RoomChatView: View {
         photoCaption = ""
         photoSend = RoomChatPhotoSend()
         photoError = nil
+    }
+}
+
+private struct RoomTextFileImport {
+    let id: UUID
+    let scope: RoomOwnedTextAttachmentScope
+    let urls: [URL]
+}
+
+private struct RoomTextAttachmentLabel: View {
+    let file: RoomOwnedTextAttachmentSummary
+
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(file.name).font(.subheadline)
+                Text(ByteCountFormatter.string(fromByteCount: Int64(file.byteSize), countStyle: .binary))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } icon: {
+            Image(systemName: "doc.text").accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -709,6 +915,10 @@ private struct RoomMessageBubble: View {
                 }
             } else {
                 rendered(message.text)
+            }
+            ForEach(Array(message.textAttachments.enumerated()), id: \.offset) { index, file in
+                RoomTextAttachmentLabel(file: file)
+                    .accessibilityIdentifier("room-owned-text-attachment-\(message.id)-\(index)")
             }
         }
     }
