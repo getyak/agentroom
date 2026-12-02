@@ -133,9 +133,11 @@ try {
     if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/_matrix/client/v1/media/download/')) mediaRequests.push(request);
   });
   const { encryptedImageId } = await fixture.sendImages();
-  const imageOpen = timeline.getByTestId('matrix-web-image-open');
+  const imageOpen = timeline.getByTestId('matrix-web-image-open').filter({ visible: true });
   await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
   assert.equal(mediaRequests.length, 0);
+  await expect(timeline).not.toContainText('Plaintext outer image fixture');
+  await expect(timeline).not.toContainText('Image without encrypted file metadata');
   await imageOpen.press('Enter');
   const preview = page.getByTestId('matrix-web-image-preview');
   const previewImage = preview.getByTestId('matrix-web-image-content');
@@ -147,6 +149,7 @@ try {
   assert.ok(mediaHeaders.authorization?.startsWith('Bearer '));
   assert.equal(mediaHeaders.cookie, undefined);
   assert.equal(mediaHeaders.referer, undefined);
+  await page.screenshot({ path: join(directory, 'image-preview-430.png') });
   await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
   assert.equal(await fixture.redactImage(), true);
   await expect(preview).not.toBeVisible({ timeout: 18_000 });
