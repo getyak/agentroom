@@ -279,6 +279,23 @@ export class FriendGroups {
     `).all(after, after, groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row));
   }
 
+  messagePage(group, verified, through) {
+    const messages = this.history(group.id, group.joined_after, verified ? 101 : 100, through);
+    const hasMore = messages.length > 100;
+    if (hasMore) messages.shift();
+    if (verified) this.directory.attachReactions('group', messages);
+    return { messages, ...(hasMore && { historyCursor: messages[0].id }) };
+  }
+
+  olderMessages(code, groupId, beforeMessageId) {
+    return this.directory.transaction(() => {
+      const group = this.joined(code, groupId);
+      const before = this.visibleMessage(group, beforeMessageId);
+      if (!before) throw forbidden();
+      return this.messagePage(group, true, before.seq - 1);
+    }, false);
+  }
+
   view(code, groupId, verified) {
     return this.directory.transaction(() => {
       const group = this.joined(code, groupId);
@@ -292,9 +309,8 @@ export class FriendGroups {
           if (code !== owner && !recipients.includes(code)) return [];
           return [{ id, name, owner, access: 'source', canCall: Boolean(this.sourceAudience(group.id, owner, recipients, code)) }];
         });
-      const messages = this.history(group.id, group.joined_after, 100);
-      if (verified) this.directory.attachReactions('group', messages);
-      return { room: this.summary(group, 'joined'), people, agents, shareRecipients: verified ? this.shareRecipients(group.id, code) : null, messages };
+      return { room: this.summary(group, 'joined'), people, agents,
+        shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified) };
     }, false);
   }
 

@@ -57,6 +57,7 @@ const actionFields = {
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode', 'replyTo'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
+  'message-history': ['actorCode', 'code', 'groupId', 'beforeMessageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
@@ -758,11 +759,20 @@ class FriendDirectory {
     return { direct, groupUnread: this.groups.unreadIds(code) };
   }
 
-  messages(code, peer, verified, imageWrites) {
+  visibleDirectMessage(pair, messageId) {
+    return this.db.prepare('SELECT id,seq FROM messages WHERE id=? AND low=? AND high=?').get(messageId, ...pair);
+  }
+
+  messages(code, peer, verified, imageWrites, beforeMessageId) {
     return this.transaction(() => {
       const pair = this.messagePair(code, peer);
-      const messages = this.db.prepare('SELECT * FROM messages WHERE low=? AND high=? ORDER BY seq DESC LIMIT 100')
-        .all(...pair).reverse().map(message => this.message(message));
+      const before = beforeMessageId === undefined ? null : this.visibleDirectMessage(pair, beforeMessageId);
+      if (beforeMessageId !== undefined && !before) throw forbidden();
+      const rows = this.db.prepare(`
+        SELECT * FROM messages WHERE low=? AND high=? AND seq<=? ORDER BY seq DESC LIMIT ?
+      `).all(...pair, before ? before.seq - 1 : Number.MAX_SAFE_INTEGER, verified ? 101 : 100);
+      const hasMore = rows.length > 100;
+      const messages = rows.slice(0, 100).reverse().map(message => this.message(message));
       const imageEligible = verified && this.directImageEligible(code, peer);
       if (verified) {
         this.attachReactions('direct', messages);
@@ -775,8 +785,18 @@ class FriendDirectory {
           for (const row of rows) byId.get(row.message_id).image = directImageDescriptor(row);
         }
       }
-      return { messages, ...(imageEligible && imageWrites && { directImageEligible: true }) };
+      return { messages, ...(hasMore && { historyCursor: messages[0].id }),
+        ...(imageEligible && imageWrites && { directImageEligible: true }) };
     }, false);
+  }
+
+  messageHistory(code, input) {
+    const direct = Object.hasOwn(input, 'code');
+    const { beforeMessageId } = input;
+    if (direct === Object.hasOwn(input, 'groupId') ||
+        typeof beforeMessageId !== 'string' || !messagePattern.test(beforeMessageId)) throw invalid();
+    return direct ? this.messages(code, peerCode(input.code), true, false, beforeMessageId)
+      : this.groups.olderMessages(code, input.groupId, beforeMessageId);
   }
 
   readPosition(code, input) {
@@ -789,9 +809,8 @@ class FriendDirectory {
       const scope = direct ? 'direct' : 'group';
       let findVisible;
       if (direct) {
-        const [low, high] = this.messagePair(code, conversation);
-        const lookup = this.db.prepare('SELECT id,seq FROM messages WHERE id=? AND low=? AND high=?');
-        findVisible = id => lookup.get(id, low, high);
+        const pair = this.messagePair(code, conversation);
+        findVisible = id => this.visibleDirectMessage(pair, id);
       } else {
         const group = this.groups.joined(code, conversation);
         findVisible = id => this.groups.visibleMessage(group, id);
@@ -1252,7 +1271,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position'].includes(input.action);
+      const accountAction = emailDiscoveryAction || sessionAction || ['contact-preferences-set', 'read-position', 'message-history'].includes(input.action);
       if (accountAction && !session) throw mustLogin();
       const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'respond', 'group-answer', 'invite', 'auth-logout'].includes(input.action));
@@ -1363,8 +1382,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const device = session?.device || digest(identity.token);
       if (input.action === 'group-work') checkRate(buckets, `group-worker:${code}:${device}`, 40);
       else if (input.action === 'watch') checkRate(buckets, `watch:${digest(identity.token)}`, 36);
-      else if (input.action === 'read-position') checkRate(buckets, `read-position:${digest(identity.token)}`, 90);
-      else checkRate(buckets, `account:${code}`, 90);
+      else if (input.action === 'read-position' || input.action === 'message-history') {
+        checkRate(buckets, `${input.action}:${digest(identity.token)}`, 90);
+      } else checkRate(buckets, `account:${code}`, 90);
       if (['request', 'join', 'lookup', 'invite'].includes(input.action)) checkRate(buckets, `contacts:${code}`, 20);
       let result;
       switch (input.action) {
@@ -1414,6 +1434,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session), Boolean(imageCodec)); break;
+        case 'message-history': result = directory.messageHistory(code, input); break;
         case 'read-position': result = directory.readPosition(code, input); break;
         case 'send':
           result = directory.send(code, input);
