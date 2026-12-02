@@ -55,7 +55,7 @@ export type ConversationEntry = {
   id: string; testId: string; title: string; searchTerms?: string;
   kind?: "group" | "agent" | "human"; participantKinds?: Contact["kind"][]; updatedAt: number;
   contact?: AvatarContact; members?: AvatarContact[]; preview?: string; fallback?: string;
-  status?: ThreadSummary["status"]; attentionKind?: ThreadSummary["attentionKind"]; unreadCount?: number; pendingApprovals?: number; encrypted?: boolean;
+  status?: ThreadSummary["status"]; attentionKind?: ThreadSummary["attentionKind"]; unreadCount?: number; unread?: boolean; pendingApprovals?: number; encrypted?: boolean;
   selected: boolean; onOpen(): void;
 };
 
@@ -159,7 +159,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     }}>
       <button type="button" ref={node => { if (node) rows.current.set(chat.id, node); else rows.current.delete(chat.id); }}
         className={`im-chat-row ${chat.selected ? "selected" : ""}`} data-testid={chat.testId}
-        aria-label={`${chat.title}${chat.encrypted ? "，端到端加密" : ""}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : ""}${attention ? `，${attention}` : ""}`}
+        aria-label={`${chat.title}${chat.encrypted ? "，端到端加密" : ""}${chat.unreadCount ? `，${chat.unreadCount} 条未读消息` : chat.unread ? "，未读消息" : ""}${attention ? `，${attention}` : ""}`}
         aria-current={chat.selected || undefined} onClick={chat.onOpen} onKeyDown={e => {
           if (pinnedRow && e.altKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
             e.preventDefault();
@@ -176,6 +176,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
           <UnreadBadge count={chat.unreadCount} testId={`im-unread-${chat.id}`} /></span>
         <span className="im-row-copy">
           <span className="im-row-title"><strong>{chat.title}</strong>
+            {chat.unread && <span className="friends-unread-dot" data-testid="im-friends-unread" aria-hidden="true" />}
             {chat.encrypted && <span title="端到端加密" className="im-muted"><LockKeyhole size={12} aria-hidden="true" /></span>}
             {timestamp && <time dateTime={timestamp} title={date.toLocaleString("zh-CN")}>{conversationTime(timestamp)}</time>}
           </span>

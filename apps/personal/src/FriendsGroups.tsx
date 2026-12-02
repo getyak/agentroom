@@ -49,9 +49,9 @@ export function FriendMessageReactions({ message, profile, name, submit }: {
   </>;
 }
 
-export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inviteOnly = false, onDecline }: {
+export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inviteOnly = false, onDecline, unreadGroups }: {
   rooms: FriendRoomSummary[]; friends: FriendPerson[]; open: (id: string) => void; refresh: () => Promise<unknown>;
-  legacy?: boolean; inviteOnly?: boolean; onDecline?: () => void;
+  legacy?: boolean; inviteOnly?: boolean; onDecline?: () => void; unreadGroups?: string[];
 }) {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
@@ -90,8 +90,9 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
     </form>}
     {error && <p className="friends-error" role="alert">{error}</p>}
     {rooms.map(room => <div key={room.id} className="friends-row" data-testid={`friends-group-${room.id}`}>
-      {room.membership === "joined" ? <button type="button" className="friends-person" onClick={() => open(room.id)} data-testid={`friends-group-open-${room.id}`}>
-        <strong>{room.title}</strong></button> : <>
+      {room.membership === "joined" ? <button type="button" className="friends-person" onClick={() => open(room.id)} data-testid={`friends-group-open-${room.id}`}
+        aria-label={unreadGroups?.includes(room.id) ? `${room.title}，未读消息` : undefined}>
+        <strong>{room.title}</strong>{unreadGroups?.includes(room.id) && <span className="friends-unread-dot" data-testid="friends-group-unread" aria-hidden="true" />}</button> : <>
         <span><strong>{room.title}</strong><small>好友邀请你加入</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} data-testid={`friends-group-join-${room.id}`}
           onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "join" }); open(room.id); })}>加入</button>

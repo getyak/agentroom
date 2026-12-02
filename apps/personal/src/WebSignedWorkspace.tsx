@@ -167,7 +167,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
         onClick={event => intercept(event, { view: "settings" }, go)}><span aria-hidden="true">{Array.from(profile.name).slice(0, 1).join("") || "我"}</span><strong>{profile.name}</strong></a>
     </header>
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
-      agents={agents} people={people} rooms={state.rooms ?? []} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
+      agents={agents} people={people} rooms={state.rooms ?? []} friendInbox={state.friendInbox} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
     {route.view === "requests" && <WebFriendRequests actorCode={code} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
@@ -205,10 +205,11 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   </div>;
 }
 
-type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; symbol: ReactNode };
+type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode };
 
-function ConversationWorkspace({ route, profile, agents, people, rooms, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
+function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
   route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
+  friendInbox?: FriendsState["friendInbox"];
   loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
   onReload: () => void; onRead: () => void; onSessionChanged: () => void;
 }) {
@@ -220,13 +221,17 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, runners,
   const hasSelection = destinationKinds.some(kind => route[kind]);
   const back = () => go(newChats);
   const openGroup = (group: string) => go({ view: "chats", group });
+  const unreadPeople = new Set(friendInbox?.direct.filter(item => item.unread).map(item => item.code));
+  const unreadGroups = new Set(friendInbox?.groupUnread);
   const sections: { kind: Destination; title: string; rows: InboxRow[] }[] = [
     { kind: "agent", title: "远程 Agent", rows: agents.map(agent => ({ ...agent, symbol: <Bot size={19} aria-hidden="true" /> })) },
     { kind: "runner", title: "本机 Agent", rows: runners.map(runner => ({ id: runner.id, name: runner.name, description: pairedRunnerSummary(runner),
       status: runner.status, symbol: <Laptop size={19} aria-hidden="true" /> })) },
     { kind: "group", title: "好友群", rows: rooms.map(room => ({ id: room.id, name: room.title,
-      description: room.membership === "invited" ? "待接受邀请" : undefined, status: room.membership, symbol: <Users size={19} aria-hidden="true" /> })) },
-    { kind: "person", title: "联系人", rows: people.map(person => ({ id: person.code, name: person.name, symbol: Array.from(person.name)[0] })) },
+      description: room.membership === "invited" ? "待接受邀请" : undefined, status: room.membership,
+      unread: room.membership === "joined" && unreadGroups.has(room.id), symbol: <Users size={19} aria-hidden="true" /> })) },
+    { kind: "person", title: "联系人", rows: people.map(person => ({ id: person.code, name: person.name,
+      unread: unreadPeople.has(person.code), symbol: Array.from(person.name)[0] })) },
   ];
   const matches = sections.map(section => ({ ...section, rows: section.rows.filter(row =>
     `${row.name} ${row.description ?? ""}`.toLocaleLowerCase().includes(term)) })).filter(section => section.rows.length > 0);
@@ -250,9 +255,11 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, runners,
           return <li key={row.id}><a href={routeHref(next)} data-testid={`web-${kind === "person" ? "friend" : kind}-conversation`}
             data-agent-id={kind === "agent" ? row.id : undefined} data-group-id={kind === "group" ? row.id : undefined}
             data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
+            aria-label={row.unread ? `${row.name}，未读消息` : undefined}
             aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
             <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
-            <span><span className="web-inbox-title"><strong>{row.name}</strong>{Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
+            <span><span className="web-inbox-title"><strong>{row.name}</strong>{row.unread && <span className="web-friends-unread-dot" data-testid="web-friends-unread" aria-hidden="true" />}
+              {Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
               aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
           </a></li>;
         })}</ul></section>)}

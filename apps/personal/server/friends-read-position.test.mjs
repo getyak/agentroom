@@ -108,7 +108,10 @@ test('group read positions require membership and reject messages outside the jo
   assert.equal((await member.call('read-position', scoped)).status, 403);
   await member.act('group-answer', { groupId, decision: 'join' });
   const { replyId } = await host.act('group-finish', { jobId, claim, text: 'Derived from hidden history', failed: false });
+  assert.deepEqual((await member.act()).friendInbox.groupUnread, []);
   const { message: visible } = await host.act('group-send', { groupId, text: 'After join', clientId: randomUUID() });
+  assert.deepEqual((await secondDevice.act()).friendInbox.groupUnread, [groupId]);
+  assert.deepEqual((await outsider.act()).friendInbox.groupUnread, []);
   const before = await member.revision(), hostBefore = await host.revision();
   assert.equal((await member.call('read-position', { ...scoped, messageId: hidden.id })).status, 403);
   assert.equal((await member.call('read-position', { ...scoped, messageId: replyId })).status, 403);
@@ -116,6 +119,7 @@ test('group read positions require membership and reject messages outside the jo
   assert.equal(await member.revision(), before);
   assert.deepEqual(await member.read({ groupId, messageId: visible.id }), { messageId: visible.id });
   assert.deepEqual(await secondDevice.read({ groupId }), { messageId: visible.id });
+  assert.deepEqual((await secondDevice.act()).friendInbox.groupUnread, []);
   assert.equal(await member.revision(), before + 1);
   assert.equal(await host.revision(), hostBefore);
   assert.deepEqual(await host.read({ groupId }), { messageId: null });
@@ -123,6 +127,26 @@ test('group read positions require membership and reject messages outside the jo
   await member.act('group-answer', { groupId, decision: 'leave' });
   assert.equal((await secondDevice.call('read-position', scoped)).status, 403);
   assert.equal((await secondDevice.call('read-position', { ...scoped, messageId: visible.id })).status, 403);
+});
+
+test('the private inbox includes accepted contacts without follows and only incoming new messages are unread', async t => {
+  const login = await fixture(t);
+  const phone = await login('inbox'), web = await login('inbox', true), peer = await login('peer'), outsider = await login('outsider');
+  const relationship = await befriend(phone, peer);
+  assert.deepEqual((await web.act()).friendInbox.direct, []);
+  const { message: first } = await phone.act('send', { code: peer.code, text: 'Own first message', clientId: randomUUID() });
+  const when = Date.parse(first.createdAt);
+  assert.deepEqual((await web.act()).friendInbox.direct, [{ code: peer.code, lastMessageAt: when, unread: false }]);
+  assert.deepEqual((await peer.act()).friendInbox.direct, [{ code: phone.code, lastMessageAt: when, unread: true }]);
+  const { message: incoming } = await peer.act('send', { code: phone.code, text: 'An unread message', clientId: randomUUID() });
+  const { message: ownLast } = await phone.act('send', { code: peer.code, text: 'Own last message from another device', clientId: randomUUID() });
+  assert.deepEqual((await web.act()).friendInbox.direct, [{ code: peer.code, lastMessageAt: when, unread: true }]);
+  assert.deepEqual((await outsider.act()).friendInbox.direct, []);
+  await phone.read({ code: peer.code, messageId: incoming.id });
+  assert.deepEqual((await web.act()).friendInbox.direct, [{ code: peer.code, lastMessageAt: when, unread: false }]);
+  assert.deepEqual(await phone.read({ code: peer.code, messageId: ownLast.id }), { messageId: ownLast.id });
+  await phone.act('respond', { code: peer.code, version: relationship.version, decision: 'remove' });
+  assert.deepEqual((await web.act()).friendInbox.direct, []);
 });
 
 test('read positions require verified sessions and an exact request scope', async t => {
@@ -136,6 +160,7 @@ test('read positions require verified sessions and an exact request scope', asyn
   const features = await legacy.act();
   assert.equal(features.readPositions, undefined);
   assert.equal(features.mobileInboxReadPositions, undefined);
+  assert.equal(features.friendInbox, undefined);
   assert.equal((await legacy.call('read-position', { actorCode: legacy.code, code: legacy.code })).status, 401);
 });
 
