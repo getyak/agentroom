@@ -233,6 +233,36 @@ test('identifiable prior approvals survive a replacement and older pages retain 
   assert.equal(earlier.requests[0].decidedAt, undefined);
 });
 
+test('sent receipts recover expired prior requests and jobs completed during a downgrade', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('expired-sent-owner@example.test');
+  const peer = await f.login('expired-sent-peer@example.test');
+  const { card } = await f.create(owner.auth, {
+    audience: 'email', recipient: 'expired-sent-peer@example.test', requireApproval: true,
+  });
+  const chat = await f.open(card, {}, peer.auth);
+  const fields = { token: card.token, conversationId: chat.conversation.id };
+  const send = text => f.ok('card-send', { ...fields, clientId: randomUUID(), text }, peer.auth);
+  const list = filter => f.ok('card-sent-requests', { actorCode: peer.profile.code, ...filter }, peer.auth);
+  const first = await send('Expired under the previous runtime');
+  const clearMarker = (id, marker) => {
+    const old = new DatabaseSync(f.databasePath);
+    try {
+      old.prepare('UPDATE agent_card_messages SET approval_status=?,approval_at=NULL,approval_expires_at=NULL WHERE id=?')
+        .run(marker, id);
+    } finally { old.close(); }
+  };
+  clearMarker(first.pendingRequestId, null);
+  f.advance(86400001);
+  const second = await send('Approved during rollback');
+  await f.ok('card-decide', { conversationId: fields.conversationId, requestId: second.pendingRequestId, decision: 'once' }, owner.auth);
+  clearMarker(second.pendingRequestId, 'pending');
+  f.advance(3600001);
+  await send('Current request');
+  assert.deepEqual((await list({ status: 'expired' })).requests.map(item => item.requestId), [first.pendingRequestId]);
+  assert.deepEqual((await list({ status: 'approved' })).requests.map(item => item.requestId), [second.pendingRequestId]);
+});
+
 test('a visitor can withdraw the exact pending approval and retry in the same shared conversation', async t => {
   const f = await fixture(t);
   const owner = await f.login('withdraw-owner@example.test');

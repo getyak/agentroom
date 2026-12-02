@@ -34,19 +34,28 @@ export function SentAgentRequests({ actorCode, revision, reloadVersion, onSessio
     active.current = controller;
     mutation.current = false;
     setBusy(false);
-    return () => controller.abort();
+    const unlisten = desktopBridge()?.onChanged(event => {
+      if (!event?.friendsAccountChanged) return;
+      controller.abort();
+      setPage(undefined);
+      setBusy(false);
+    });
+    return () => { controller.abort(); unlisten?.(); };
   }, [actorCode]);
 
   useEffect(() => {
+    const scope = active.current;
+    if (!scope || scope.signal.aborted) return;
     const controller = new AbortController();
+    const signal = AbortSignal.any([scope.signal, controller.signal]);
     const fields = { actorCode, ...(status && { status }), ...(query.trim() && { query: query.trim() }), ...(before && { before }) };
-    const timer = window.setTimeout(() => void request<Page>("card-sent-requests", fields, controller.signal).then(next => {
-      if (!controller.signal.aborted) {
+    const timer = window.setTimeout(() => void request<Page>("card-sent-requests", fields, signal).then(next => {
+      if (!signal.aborted) {
         setPage(next);
         setProblem("");
       }
     }).catch(error => {
-      if (controller.signal.aborted) return;
+      if (signal.aborted) return;
       if (error instanceof RequestError && (error.status === 401 || error.code === "friend_login_changed")) {
         setPage(undefined);
         onSessionChanged?.();

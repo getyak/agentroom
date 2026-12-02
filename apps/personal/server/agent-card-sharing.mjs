@@ -404,11 +404,13 @@ export class AgentCardSharing {
     const now = this.clock();
     return this.db.prepare(`WITH receipts AS (
       SELECT card.*, person.name AS owner_name, c.id AS conversation_id, m.id AS request_id,
-        m.created_at AS requested_at, m.text, m.approval_at,
+        m.created_at AS requested_at, m.approval_at,
         COALESCE(m.approval_expires_at, CASE WHEN m.id=c.request_id THEN c.expires_at END) AS approval_deadline,
         CASE
           WHEN m.approval_status IN ('approved','denied','withdrawn') THEN m.approval_status
           WHEN m.status='withdrawn' THEN 'withdrawn'
+          WHEN m.approval_status='pending' AND job.id IS NOT NULL THEN 'approved'
+          WHEN m.status='failed' AND job.id IS NULL THEN 'expired'
           WHEN m.id=c.request_id AND c.decision='deny' THEN 'denied'
           WHEN m.id=c.request_id AND c.decision IS NOT NULL THEN 'approved'
           WHEN card.revoked OR card.share_open_until<=:now OR m.created_at<=:pendingCutoff OR m.id IS NOT c.request_id THEN 'expired'
@@ -418,8 +420,9 @@ export class AgentCardSharing {
       JOIN agent_cards card ON card.id=c.card_id
       JOIN people person ON person.code=card.owner
       JOIN agent_card_messages m ON m.conversation_id=c.id
+      LEFT JOIN agent_card_jobs job ON job.id=m.id
       WHERE c.account=:account AND m.role='visitor' AND card.audience IN ('email','friend')
-        AND (m.approval_status IS NOT NULL OR m.status='withdrawn'
+        AND (m.approval_status IS NOT NULL OR m.status='withdrawn' OR m.status='failed' AND job.id IS NULL
           OR m.id=c.request_id AND (c.access='pending' OR c.decision IS NOT NULL))
         AND (:requestId IS NULL OR m.id=:requestId)
         AND (m.created_at,m.id)<(:createdAt,:beforeId)

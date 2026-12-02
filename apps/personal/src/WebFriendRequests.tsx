@@ -118,7 +118,7 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
           })}
         </section>}
         <ReceivedAgentInvitations actorCode={actorCode} revision={state.revision} scope="pending" reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
-        {state.cardSentRequests && <SentAgentRequests key={actorCode} actorCode={actorCode} revision={state.revision}
+        {state.cardSentRequests && <SentAgentRequests key={`sent:${actorCode}`} actorCode={actorCode} revision={state.revision}
           reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />}
         <WebOwnedApprovalPreviews key={actorCode} actorCode={actorCode} reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
       </div>
