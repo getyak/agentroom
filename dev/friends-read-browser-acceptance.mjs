@@ -32,6 +32,14 @@ const startService = directory => openFriendsService({
   sendCode: async (email, code) => { codes.set(email, code); },
 });
 const startBrowser = () => chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
+const restartFixture = async name => {
+  await browser.close();
+  await service.close();
+  const directory = join(dataDir, name);
+  service = await startService(directory);
+  browser = await startBrowser();
+  return directory;
+};
 
 function scrollState(row, toTop = false) {
   return row.evaluate((element, toTop) => {
@@ -397,6 +405,8 @@ try {
   assert.equal(await read({ code: peer.code }), newest.id);
   console.log('PASS explicit older history preserves keyboard focus, scroll anchor, live updates and the exact private read boundary');
 
+  // Each independent journey gets the same deployment rate limits and a fresh budget.
+  const groupHistoryDirectory = await restartFixture('group-history');
   const groupOwner = await signIn('group-history-owner@example.test', 'History Owner');
   const groupReader = await signIn('group-history-reader@example.test', 'History Reader');
   const friendship = await act(groupOwner.context, 'request', { code: groupReader.code, version: 0 });
@@ -407,7 +417,7 @@ try {
   const say = async (actor, text) => (await act(actor.context, 'group-send', { groupId: longGroup.id, text, clientId: randomUUID() })).message;
   const priorEntry = await say(groupOwner, 'This message predates the reader');
   await act(groupReader.context, 'group-answer', { groupId: longGroup.id, decision: 'join' });
-  const seed = new DatabaseSync(join(dataDir, 'friends.sqlite'));
+  const seed = new DatabaseSync(join(groupHistoryDirectory, 'friends.sqlite'));
   const joinedMessages = Array.from({ length: 104 }, () => randomUUID());
   try {
     const add = seed.prepare('INSERT INTO friend_group_messages(id,group_id,sender,text,created_at) VALUES (?,?,?,?,?)');
@@ -427,11 +437,11 @@ try {
   await expect(groupRows).toHaveCount(100);
   const fetchGroup = mobileWeb.waitForResponse(response => {
     const input = actionBody(response.request());
-    return response.ok() && input?.action === 'message-history' && input.actorCode === groupReader.code &&
+    return input?.action === 'message-history' && input.actorCode === groupReader.code &&
       input.groupId === longGroup.id && input.beforeMessageId === joinedMessages[4];
   });
   await mobileWeb.getByTestId('friends-older-messages').click();
-  await fetchGroup;
+  assert.ok((await fetchGroup).ok(), 'The authorized older group page must load successfully');
   await expect(groupRows).toHaveCount(104);
   await expect(groupRow(joinedMessages[0])).toBeAttached();
   await expect(groupRow(priorEntry.id)).toHaveCount(0);
@@ -479,11 +489,7 @@ try {
   assert.deepEqual(errors, []);
   console.log('PASS confirmed group leave immediately clears in-flight older history while account refresh waits');
 
-  // Use a fresh service so the earlier conversation and pagination paths do not consume this case's IP quota.
-  await browser.close();
-  await service.close();
-  service = await startService(join(dataDir, 'contact-scope'));
-  browser = await startBrowser();
+  await restartFixture('contact-scope');
   const cardViewer = await signIn('card-viewer@example.test', 'Card Viewer');
   const cardOwner = await signIn('card-owner@example.test', 'Card Owner');
   const contactRequest = await act(cardOwner.context, 'request', { code: cardViewer.code, version: 0 });
