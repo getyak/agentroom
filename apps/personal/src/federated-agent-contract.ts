@@ -56,9 +56,12 @@ export type FederatedOwnerGrant = {
   expiresAt: string | null; usesRemaining: number; costUnitsRemaining: number; activeCount: number;
   workspaceFiles?: WorkspaceReference[];
 };
+export type CallerProjectSave = {
+  projectId: string; projectName: string; filename: string; sha256: string; savedAt: string;
+};
 export type FederatedOutgoingCall = {
   id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
-  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean; projectSave?: CallerProjectSave;
 };
 export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;

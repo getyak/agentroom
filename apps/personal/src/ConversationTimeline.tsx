@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
-import { Clock3, FileText, Reply } from "lucide-react";
+import { Clock3, FileText, Reply, Send } from "lucide-react";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { Avatar } from "./ContactAvatar";
 import { runLabel, runRecovery } from "./ConversationDetails";
 import { conversationRows } from "./conversation-rows";
+import { canDraftToFriend } from "./friend-draft-handoff";
 import { RichText } from "./Markdown";
 import { DecisionView } from "./ConversationPanels";
 import { approvalContact, approvalSender } from "./approval-identity";
@@ -48,7 +49,7 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
   </section>;
 }
 
-export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup }: {
+export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
   thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
   onContact: (id: string) => void; onSource: (source: Attachment) => void;
@@ -56,6 +57,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
   onDecide?: (decision: Decision, choice: string) => void;
   onOpenChat?: (threadId: string) => void;
   onEditTaskTeam?: (decision: Decision) => void;
+  onDraftToFriend?: (text: string) => void;
   originalAction?: (decision: Decision) => (() => void) | undefined;
 }) {
   const allRows = conversationRows(thread).filter(row => !(thread.kind === "group" && row.type === "reply" && !row.run.groupTask && !row.messages.length && !row.run.progress?.text && !row.run.remoteReconnecting && pendingStatuses.includes(row.run.status))), rows = allRows.slice(-limit * 2);
@@ -146,6 +148,9 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
       actions={!preview && <div className="im-message-actions" data-testid="im-message-actions">
         <button type="button" className="im-icon" aria-label="回复这条消息" data-testid="im-reply-message" onClick={() => onReply(message)}><Reply size={15} /></button>
         <CopyMessageButton text={message.text} onError={onError} />
+        {onDraftToFriend && ownerControls && viewerId === "self" && canDraftToFriend(thread, message, run) &&
+          <button type="button" className="im-icon" aria-label="作为草稿发给好友" title="作为草稿发给好友"
+            data-testid="im-draft-to-friend" onClick={() => onDraftToFriend(message.text)}><Send size={15} /></button>}
         <MessageReactionPicker scope="im" messageId={message.id} disabled={busy === message.id}
           selected={selected} onSelect={emoji => chooseReaction(emoji, !selected(emoji))} />
       </div>}

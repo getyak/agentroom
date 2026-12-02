@@ -12,6 +12,7 @@ import { defaultFederatedAgentSelections, type AgentCallDecision, type AgentCall
   type FederatedAgentSelection, type FederatedArtifactDraft, type FederatedGroupAgents, type FederatedOwnerGrant, type FederatedOwnerRequest,
   type FederatedRemoteAgentCard, type FederatedRoomAgents, type FederatedWorkspaceEdit, type SharedAgentIdentityFile } from "./federated-agent-contract";
 import type { MatrixAgentCommand, MatrixCommand } from "./matrix-contract";
+import { matrixAgentRequestLimit, matrixAgentRequestText, readMatrixAgentChecklist, type MatrixAgentChecklist } from "./matrix-agent-checklist";
 import type { MatrixAction } from "./MatrixConversations";
 import type { PersonalDesktopBridge } from "./desktop-contract";
 import type { WorkspaceReference } from "./conversation-state";
@@ -52,7 +53,7 @@ function useRoomAgents({ roomId, act, bridge }: AgentRoom, open: boolean, target
     return () => { active = false; window.clearInterval(timer); unsubscribe?.(); };
   }, [act, bridge, open, roomId, targetKey, groupRoomId]);
 
-  async function perform(command: MatrixAgentCommand) {
+  async function perform(command: MatrixAgentCommand & Pick<MatrixCommand, "expectedAccount" | "expectedDeviceId">) {
     if (commandInFlight.current) return false;
     commandInFlight.current = true;
     commandVersion.current++;
@@ -344,12 +345,16 @@ export function MatrixGroupAgentPanel({ roomId, act, bridge, onClose, onOpenAgen
   </Modal>;
 }
 
-export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
-  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
+export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, callerDeviceId, labelTarget, act, bridge, onBack, onImported }: Omit<AgentRoom, "roomId"> & {
+  target: MatrixAgentTarget; groupTitle?: string; owner?: { name: string; mxid: string }; callerAccount?: string; callerDeviceId?: string; labelTarget?: string; onBack(): void; onImported(contactId: string): void;
 }) {
   const { roomId, publicationId, targetKey, groupRoomId } = target;
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true, targetKey, groupRoomId);
   const [purpose, setPurpose] = useState("");
+  const [checklist, setChecklist] = useState<MatrixAgentChecklist>();
+  const [readingChecklist, setReadingChecklist] = useState(false);
+  const [checklistError, setChecklistError] = useState("");
+  const checklistPicker = useRef<HTMLInputElement>(null);
   const [profileAnchor, setProfileAnchor] = useState<HTMLButtonElement | null>(null);
   const [identityOpen, setIdentityOpen] = useState(false);
   const [copyError, setCopyError] = useState("");
@@ -367,19 +372,38 @@ export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, b
   const last = calls.at(-1);
   const waiting = !groupRoomId && last && (last.state === "pending" || (last.state === null && !!last.sentAt));
   const application = !groupRoomId && (!last || last.state === "denied" || last.state === "revoked" || last.state === "expired");
-  const canSend = card?.availability === "ready" && !waiting && !pending && Boolean(purpose.trim());
+  const binding = callerAccount ? { expectedAccount: callerAccount, expectedDeviceId: callerDeviceId } : {};
+  const canPickChecklist = Boolean(bridge && callerAccount && callerDeviceId && !groupRoomId);
+  const requestText = matrixAgentRequestText(purpose, canPickChecklist ? checklist : undefined);
+  const requestTooLong = requestText.length > matrixAgentRequestLimit;
+  const canSend = card?.availability === "ready" && !waiting && !pending && !readingChecklist && !requestTooLong && Boolean(requestText);
   useEffect(() => {
     if (timeline.current && nearBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
   }, [last?.id, last?.state, last?.result]);
 
+  async function selectChecklist(file?: File) {
+    if (!file || !canPickChecklist || waiting || pending || readingChecklist) return;
+    setReadingChecklist(true);
+    setChecklist(undefined);
+    setChecklistError("");
+    try { setChecklist(await readMatrixAgentChecklist(file)); }
+    catch (failure) { setChecklistError(failure instanceof Error ? failure.message : "暂时无法读取清单"); }
+    finally { setReadingChecklist(false); }
+  }
+
   async function send() {
     if (!canSend) return;
-    const text = purpose.trim();
     const prior = attempt.current;
-    const command: Draft = prior?.purpose === text ? prior : { action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(), purpose: text };
+    const command: Draft = prior?.purpose === requestText ? prior : {
+      action: "agent-call", roomId, groupRoomId, publicationId, targetKey, requestId: crypto.randomUUID(), purpose: requestText,
+    };
     attempt.current = command;
     nearBottom.current = true;
-    if (await perform(command)) { setPurpose(current => current.trim() === text ? "" : current); attempt.current = undefined; }
+    if (await perform({ ...command, ...binding })) {
+      setPurpose(current => current.trim() === purpose.trim() ? "" : current);
+      setChecklist(current => current === checklist ? undefined : current);
+      attempt.current = undefined;
+    }
     void act({ action: "status" }).catch(() => {});
   }
 
@@ -438,20 +462,41 @@ export function MatrixAgentChat({ target, groupTitle, owner, labelTarget, act, b
           actions={<div className="im-message-actions"><CopyMessageButton text={call.result} onError={setCopyError} onCopied={() => setCopyError("")} /></div>}>
           <strong className="matrix-agent-result-author" data-testid="matrix-agent-result-author">{call.agentName}</strong>
           <div data-testid="matrix-agent-result-text"><RichText text={call.result} /></div>
+          {call.projectSave ? <small className="im-field-hint" data-testid="matrix-agent-project-receipt">
+            已保存到 {call.projectSave.projectName} · {call.projectSave.filename}
+          </small> : bridge && callerAccount && !groupRoomId && view?.ready && call.state === "succeeded" &&
+            <button type="button" className="im-text-button" data-testid="matrix-agent-project-save" disabled={pending}
+              onClick={() => void perform({ action: "agent-project-save", roomId, requestId: call.id, targetKey, ...binding })}>
+              保存到我的项目
+            </button>}
         </ChatBubble>}
         {view?.ready && call.canRetry !== false && (!call.state || retryableCallStates.includes(call.state)) && Date.now() - call.createdAt <= 86_400_000 &&
           (!call.sentAt || Date.now() - call.sentAt >= 30_000) &&
           <button type="button" className="im-text-button matrix-agent-retry" data-testid="matrix-agent-retry" disabled={pending}
-            onClick={() => void perform({ action: "agent-call", roomId, groupRoomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
+            onClick={() => void perform({ action: "agent-call", roomId, groupRoomId, requestId: call.id, publicationId, targetKey, purpose: call.purpose, ...binding })}>{call.state ? "重新获取状态" : "重试发送"}</button>}
       </div>)}
     </div>
     <div className="im-composer-area">
-      {(error || copyError) && <p className="im-error" role="alert">{error || copyError}</p>}
+      {(error || copyError || checklistError || requestTooLong) && <p className="im-error" role="alert">
+        {error || copyError || checklistError || "清单正文和消息合计最多 2000 字符"}
+      </p>}
       {card?.availability === "ready" ? <>
+        {canPickChecklist && checklist && <section className="matrix-agent-checklist" data-testid="matrix-agent-checklist-preview">
+          <div><strong>{checklist.name}</strong><button type="button" className="im-text-button" data-testid="matrix-agent-checklist-remove"
+            disabled={pending || readingChecklist} onClick={() => { setChecklist(undefined); setChecklistError(""); }}>移除</button></div>
+          <pre>{checklist.text}</pre>
+          <small>正文会随消息发给对方。需要审批时，对方可以在审批中看到正文。</small>
+        </section>}
         <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
           <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? calls.length ? "写下要再次申请的问题…" : "写下第一个问题…" : "发送消息…"}
-            data-testid="matrix-agent-call-purpose" value={purpose} maxLength={2000} rows={1} disabled={Boolean(waiting)}
+            data-testid="matrix-agent-call-purpose" value={purpose} maxLength={matrixAgentRequestLimit} rows={1} disabled={Boolean(waiting)}
             onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          {canPickChecklist && <>
+            <input hidden type="file" accept=".txt,.md" ref={checklistPicker} data-testid="matrix-agent-checklist-file"
+              onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void selectChecklist(file); }} />
+            <button type="button" className="im-text-button" data-testid="matrix-agent-checklist-open"
+              disabled={Boolean(waiting) || pending || readingChecklist} onClick={() => checklistPicker.current?.click()}>加入清单</button>
+          </>}
           <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />
           <ChatSendButton testId="matrix-agent-call-submit" label={application ? "发送对话申请" : "发送消息"} disabled={!canSend} sending={pending} />
         </form>

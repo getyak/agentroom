@@ -102,7 +102,8 @@ try {
   await page.getByTestId(`personal-nango-renew-${connection.id}`).click();
   await expect.poll(() => sessions).toBe(2);
   await expect.poll(async () => (await api('/connections')).connections.find(item => item.id === connection.id).url).toContain('/session/session-2/mcp');
-  assert.ok(revocations.includes('/sessions/session-1'));
+  // The local connection commits before the remote revocation request arrives.
+  await expect.poll(() => revocations).toContain('/sessions/session-1');
   check('explicit renewal keeps the local connection and revokes the old Nango session');
   refuseRevocation = true;
   await page.getByTestId(`personal-nango-renew-${connection.id}`).click();
