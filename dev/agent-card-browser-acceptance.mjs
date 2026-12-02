@@ -456,6 +456,21 @@ try {
     return response.json();
   };
   const original = await readRecipientChat();
+  await verifiedRecipient.setViewportSize({ width: 390, height: 844 });
+  await send(verifiedRecipient, 'A question to withdraw before it reaches the Agent.');
+  await expect(receivedChat).toHaveAttribute('data-access', 'pending');
+  const withdrawal = verifiedRecipient.getByTestId('agent-share-withdraw-request');
+  await expect(withdrawal).toBeInViewport();
+  assert.ok(await receivedChat.evaluate(node => node.scrollWidth <= node.clientWidth), 'pending receipt fits at 390px');
+  if (evidence) await receivedChat.screenshot({ path: join(evidence, 'shared-agent-withdrawal-action.png') });
+  await withdrawal.click();
+  await expect(receivedChat).toHaveAttribute('data-access', 'unrequested');
+  await expect(receivedChat.getByTestId('agent-share-message-withdrawn')).toBeVisible();
+  await verifiedRecipient.reload();
+  await expect(receivedChat.getByTestId('agent-share-message-withdrawn')).toBeVisible();
+  assert.equal((await readRecipientChat()).conversation.id, original.conversation.id);
+  const { requests: afterWithdrawal } = await workspaceRequest('/friends', { action: 'card-inbox' });
+  assert.equal(afterWithdrawal.some(item => item.id === original.conversation.id), false);
   const marker = `RECEIVED-${randomBytes(6).toString('hex')}`;
   const question = realCodex ? `Reply with this exact verification code and nothing else: ${marker}` : approvalQuestion;
   const expectedReply = realCodex ? marker : '已通过本机工作区回复。';
@@ -473,15 +488,21 @@ try {
   assert.ok(originalRequest, 'the inbox contains the exact original recipient conversation');
   if (evidence) await receivedChat.screenshot({ path: join(evidence, 'received-agent-first-message-pending.png') });
   await creator.bringToFront();
-  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`).click();
+  const exactRequest = `visitor:${originalRequest.id}:${originalRequest.requestId}`;
+  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`)
+    .and(creator.locator(`[data-approval-key="${exactRequest}"]`)).click();
+  await expect(creator.getByTestId('im-agent-visitor-approval')).toContainText(question);
   await creator.getByTestId('im-agent-visitor-7d').click();
+  await expect.poll(async () => (await workspaceRequest('/friends', { action: 'card-inbox' })).requests
+    .find(item => item.requestId === originalRequest.requestId)?.status).toBe('allowed');
   await verifiedRecipient.bringToFront();
   await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply, { timeout: realCodex ? 120_000 : 15_000 });
   await verifiedRecipient.goto(contactsURL);
   await row.getByTestId('received-agent-open').click();
   await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply);
   assert.equal((await readRecipientChat()).conversation.id, original.conversation.id);
-  console.log('PASS invited recipient accepts, waits for owner approval and resumes the same conversation with the approved reply' + (realCodex ? ' from actual Codex' : ''));
+  await expect(receivedChat.getByTestId('agent-share-message-withdrawn')).toBeVisible();
+  console.log('PASS recipient withdraws the pending turn, reloads the receipt and gets an approved reply in the same conversation' + (realCodex ? ' from actual Codex' : ''));
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
 

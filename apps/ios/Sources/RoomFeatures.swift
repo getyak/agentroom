@@ -167,13 +167,24 @@ struct RoomChatView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 if let notice = store.sharedReadOnlyNotice(chat) {
                     let expired = store.isExpiredSharedChat(chat)
-                    Label(notice, systemImage: expired ? "clock" : "lock")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
-                        .background(.bar)
-                        .accessibilityIdentifier(expired ? "room-shared-chat-expired" : "room-shared-chat-approval-state")
+                    VStack(alignment: .leading, spacing: 0) {
+                        Label(notice, systemImage: expired ? "clock" : "lock")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier(expired ? "room-shared-chat-expired" : "room-shared-chat-approval-state")
+                        if let requestId = store.pendingSharedRequest(in: chat) {
+                            Button {
+                                Task { await store.withdrawSharedRequest(requestId, in: chat) }
+                            } label: {
+                                Text("Withdraw request").font(.subheadline.weight(.medium)).frame(minHeight: 44)
+                            }
+                            .disabled(store.busy)
+                            .accessibilityIdentifier("room-shared-chat-withdraw-request")
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+                    .background(.bar)
                 } else {
                     composer(scroll: scroll)
                 }
@@ -1117,6 +1128,11 @@ private struct RoomMessageBubble: View {
                     }
                 if let job = message.agentJobState {
                     groupJobLabel(job)
+                }
+                if message.sharedRequestWithdrawn {
+                    Label("Request withdrawn", systemImage: "arrow.uturn.backward")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             .accessibilityElement(children: message.replyTo == nil && onOpenPhoto == nil ? .combine : .contain)

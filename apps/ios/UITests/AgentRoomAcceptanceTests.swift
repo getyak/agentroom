@@ -423,12 +423,31 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
         tap(identified("room-received-agent-accept-" + received.accepted, in: app))
         let accessExpiry = identified("room-received-agent-expiry-" + received.accepted, in: app)
-        wait(accessExpiry)
-        XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
         let open = identified("room-received-agent-open-" + received.accepted, in: app)
+        wait(open)
+        if inference != nil {
+            let accepted = identified("room-received-agent-status-" + received.accepted, in: app)
+            XCTAssertTrue(accepted.wait(for: \.label, toEqual: "Invitation accepted", timeout: 25))
+            wait(identified("room-received-agent-approval-policy", in: app))
+            XCTAssertFalse(accessExpiry.exists)
+        } else {
+            wait(accessExpiry)
+            XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
+        }
         tap(open)
         wait(identified("room-chat-detail", in: app))
         let first: SharedChat = try await read("check-received", at: endpoint)
+        if inference != nil {
+            send("Please withdraw this approval request.", in: app)
+            let withdraw = identified("room-shared-chat-withdraw-request", in: app)
+            wait(withdraw)
+            capture("Shared Agent withdrawal action", in: app)
+            tap(withdraw)
+            XCTAssertTrue(withdraw.waitForNonExistence(timeout: 25))
+            wait(message("Request withdrawn", in: app))
+            let unchanged: SharedChat = try await read("check-received", at: endpoint)
+            XCTAssertEqual(unchanged.conversationId, first.conversationId)
+        }
         let prompt = inference?.prompt ?? "Continue this shared conversation."
         send(prompt, in: app)
         wait(message(prompt, in: app))
@@ -456,6 +475,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         }
         back(in: app)
         wait(identified("room-agent-owner-detail", in: app))
+        if inference != nil {
+            wait(accessExpiry)
+            XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
+        }
         tap(tab("Chats", in: app))
         wait(identified("room-chat-shared/" + first.conversationId, in: app))
 

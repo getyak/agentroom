@@ -243,6 +243,7 @@ final class RoomStore {
     @ObservationIgnored private var sharedCardVerification: UUID?
     @ObservationIgnored private var sharedCardsFallbackCheckedAt: Date?
     private var sharedAccess: [String: String] = [:]
+    private var pendingSharedRequests: [String: String] = [:]
     @ObservationIgnored private var agentRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var threadRoutes: [String: SourceRoute] = [:]
     @ObservationIgnored private var decisionRoutes: [String: DecisionRoute] = [:]
@@ -2015,6 +2016,46 @@ final class RoomStore {
         }
     }
 
+    func pendingSharedRequest(in chat: RoomChat) -> String? {
+        sharedAccess[chat.id] == "pending" ? pendingSharedRequests[chat.id] : nil
+    }
+
+    func withdrawSharedRequest(_ requestId: String, in chat: RoomChat) async {
+        guard pendingSharedRequest(in: chat) == requestId, let current = account,
+              let cached = sharedCards[chat.id], cached.canRead else { return }
+        let revision = sharedCardRevision
+        let card = cached.card
+        let _: Bool = await perform(default: false) {
+            do {
+                let result = try await FriendsTransport(http: self.http, origin: current.origin)
+                    .action(RoomSharedConversation.self, "card-withdraw", token: current.token,
+                            fields: ["token": card.token, "conversationId": card.conversationId, "requestId": requestId])
+                guard self.account?.token == current.token, result.conversation.id == card.conversationId else { return false }
+                if let live = self.invalidateSharedMessageReads(chat.id, matching: card) {
+                    if live.version == cached.version && self.sharedCardRevision == revision {
+                        self.retainSharedMessages(result, card: live.card)
+                    } else {
+                        await self.loadSharedMessages(chat.id, account: current)
+                    }
+                }
+                return true
+            } catch let error as RoomServerError where error.status == 409 || Self.sharedCardUnavailable(error) {
+                guard self.account?.token == current.token else { return false }
+                if self.invalidateSharedMessageReads(chat.id, matching: card) != nil {
+                    await self.loadSharedMessages(chat.id, account: current)
+                }
+                throw error
+            }
+        }
+    }
+
+    private func invalidateSharedMessageReads(_ id: String, matching card: RoomSharedCard) -> CachedSharedCard? {
+        guard let current = sharedCards[id], current.canRead,
+              current.card.token == card.token, current.card.conversationId == card.conversationId else { return nil }
+        sharedCards[id] = CachedSharedCard(card: current.card, verification: current.verification)
+        return current
+    }
+
     func canManageShares(_ agent: RoomAgent) -> Bool {
         // A binding change can prevent new links while existing links remain revocable.
         agents.contains { $0.id == agent.id } && agentRoutes[agent.id] != nil
@@ -2581,6 +2622,7 @@ final class RoomStore {
         sharedCardVerification = nil
         sharedCardsFallbackCheckedAt = nil
         sharedAccess = [:]
+        pendingSharedRequests = [:]
         receivedAgentInvitations = []
         receivedAgentInvitationCursor = nil
         receivedChatCursor = nil
@@ -2829,6 +2871,7 @@ final class RoomStore {
             sharedCardDenials[id] = (max(sharedCardDenials[id]?.revision ?? 0, revision), sharedCardDenialGeneration)
             sharedCards.removeValue(forKey: id)
             sharedAccess.removeValue(forKey: id)
+            pendingSharedRequests.removeValue(forKey: id)
             messages.removeValue(forKey: id)
         }
         try? saveSharedCards(sharedCards, account: account)
@@ -2953,9 +2996,10 @@ final class RoomStore {
         if result.shareExpired == true || sharedAccess[key] != "expired" {
             sharedAccess[key] = result.shareExpired == true ? "expired" : result.access
         }
+        pendingSharedRequests[key] = result.pendingRequestId
         messages[key] = result.messages.map { message in
             RoomMessage(id: message.id, text: message.text, sender: message.role == "visitor" ? session?.name ?? "You" : card.name,
-                        isMine: message.role == "visitor", time: message.createdAt)
+                        isMine: message.role == "visitor", time: message.createdAt, sharedRequestWithdrawn: message.status == "withdrawn")
         }
         rebuild()
     }
