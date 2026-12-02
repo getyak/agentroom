@@ -20,6 +20,16 @@ struct RoomMatrixAccount: Codable, Equatable, Sendable {
 struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
     let id: String
     let title: String
+    let kind: RoomMatrixRoomKind
+}
+
+struct RoomMatrixContactInspection {
+    enum State { case checking, unavailable, verified(peer: String) }
+
+    let id = UUID()
+    let roomID: String
+    var state: State = .checking
+    fileprivate var proof: RoomMatrixContactProof?
 }
 
 enum RoomMatrixMessageState: Equatable, Sendable {
@@ -63,6 +73,7 @@ final class RoomMatrixTransport {
     private(set) var isLoadingEarlier = false
     private(set) var historyStartReached = false
     private(set) var imagePreview: RoomMatrixImagePreview?
+    private(set) var contactInspection: RoomMatrixContactInspection?
     var errorMessage: String?
 
     private(set) var owner: RoomMatrixOwner?
@@ -227,6 +238,42 @@ final class RoomMatrixTransport {
 
     func closeMessages(roomId: String, owner: RoomMatrixOwner) {
         if self.owner == owner, selectedTimeline?.roomId == roomId { clearTimeline() }
+    }
+
+    func inspectContact(roomID: String, owner: RoomMatrixOwner) async {
+        guard !Task.isCancelled, self.owner == owner, let session, session.owner == owner, let client,
+              rooms.contains(where: { $0.id == roomID && $0.kind == .contact }),
+              let room = try? client.getRoom(roomId: roomID) else { return }
+        let inspection = RoomMatrixContactInspection(roomID: roomID)
+        let currentEpoch = epoch
+        contactInspection = inspection
+        let verifier = RoomMatrixContactVerifier(http: http, homeserver: session.account.homeserver,
+                                                owner: session.account.userId, token: session.accessToken)
+        do {
+            let proof = try await verifier.proof(for: room)
+            guard !Task.isCancelled, currentEpoch == epoch, contactInspection?.id == inspection.id else { return }
+            guard let proof else {
+                invalidateContactInspection()
+                return
+            }
+            contactInspection?.proof = proof
+            contactInspection?.state = .verified(peer: proof.peer(for: session.account.userId))
+            try await Task.sleep(until: proof.expires, clock: .continuous)
+            if currentEpoch == epoch, contactInspection?.id == inspection.id { invalidateContactInspection() }
+        } catch {
+            guard !Task.isCancelled, currentEpoch == epoch, contactInspection?.id == inspection.id else { return }
+            invalidateContactInspection()
+        }
+    }
+
+    func closeContact(roomID: String, owner: RoomMatrixOwner) {
+        if self.owner == owner, contactInspection?.roomID == roomID { contactInspection = nil }
+    }
+
+    private func invalidateContactInspection() {
+        if let current = contactInspection {
+            contactInspection = .init(roomID: current.roomID, state: .unavailable)
+        }
     }
 
     func openImagePreview(_ message: RoomMatrixMessage, roomID: String, owner: RoomMatrixOwner) {
@@ -482,6 +529,7 @@ final class RoomMatrixTransport {
         roomRefresh = nil
         needsRoomRefresh = false
         clearTimeline()
+        contactInspection = nil
         client = nil
         session = nil
         self.owner = owner
@@ -513,6 +561,7 @@ final class RoomMatrixTransport {
                     try await Task.sleep(for: .milliseconds(250))
                 } catch {
                     guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
+                    self?.invalidateContactInspection()
                     await self?.recheckImagePreviewSession(after: error, session: saved, epoch: currentEpoch)
                     guard !Task.isCancelled, self?.epoch == currentEpoch else { return }
                     try? await Task.sleep(for: .seconds(backoffSeconds))
@@ -537,8 +586,8 @@ final class RoomMatrixTransport {
             var available: [RoomMatrixRoom] = []
             for room in client.rooms() {
                 guard epoch == currentEpoch, !Task.isCancelled else { return }
-                if await Self.isEligible(room) {
-                    available.append(.init(id: room.id(), title: room.displayName() ?? "Encrypted room"))
+                if let kind = await Self.roomKind(room) {
+                    available.append(.init(id: room.id(), title: room.displayName() ?? "Encrypted room", kind: kind))
                 }
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return }
@@ -546,13 +595,25 @@ final class RoomMatrixTransport {
                 let titleOrder = $0.title.localizedStandardCompare($1.title)
                 return titleOrder == .orderedSame ? $0.id < $1.id : titleOrder == .orderedAscending
             }
-            if let selectedTimeline, !rooms.contains(where: { $0.id == selectedTimeline.roomId }) {
+            if let selectedTimeline, !rooms.contains(where: { $0.id == selectedTimeline.roomId && $0.kind == .standard }) {
                 clearTimeline()
             } else if let preview = imagePreview, let generation = preview.generation,
                       let account, let room = selectedTimeline?.room,
                       (await Self.matchesMembership(generation, room: room, account: account)) == false,
                       epoch == currentEpoch, imagePreview?.id == preview.id {
                 closeImagePreview()
+            }
+            if let current = contactInspection {
+                let available = rooms.contains { $0.id == current.roomID && $0.kind == .contact }
+                var matches = available
+                if let proof = current.proof, available {
+                    if let room = try? client.getRoom(roomId: current.roomID) {
+                        matches = (try? await RoomMatrixContactVerifier.localScope(room, matches: proof.state)) == true
+                    } else {
+                        matches = false
+                    }
+                }
+                if !matches, epoch == currentEpoch, contactInspection?.id == current.id { invalidateContactInspection() }
             }
         }
         if epoch == currentEpoch { roomRefresh = nil }
@@ -621,17 +682,18 @@ final class RoomMatrixTransport {
     }
 
     private static func isEligible(_ room: Room) async -> Bool {
+        await roomKind(room) == .standard
+    }
+
+    private static func roomKind(_ room: Room) async -> RoomMatrixRoomKind? {
         guard room.membership() == .joined, !room.isSpace(), room.encryptionState() == .encrypted,
               let creation = try? await room.stateEvents(eventType: .roomCreate),
-              let creationContent = Self.stateContent(creation), creationContent["type"] == nil,
-              let roomVersion = creationContent["room_version"] as? String, !roomVersion.isEmpty,
+              let creationContent = Self.stateContent(creation), let kind = RoomMatrixRoomKind.fromCreation(creationContent),
               let encryption = try? await room.stateEvents(eventType: .roomEncryption),
               let encryptionContent = Self.stateContent(encryption),
-              encryptionContent["algorithm"] as? String == "m.megolm.v1.aes-sha2" else { return false }
-
-        // AgentRoom contact rooms carry a custom creation type. Require a version
-        // too, since older Matrix redactions could strip both the type and version.
-        return room.membership() == .joined && room.encryptionState() == .encrypted
+              encryptionContent["algorithm"] as? String == "m.megolm.v1.aes-sha2",
+              room.membership() == .joined, room.encryptionState() == .encrypted else { return nil }
+        return kind
     }
 
     private static func stateContent(_ events: [RoomStateEvent]) -> [String: Any]? {

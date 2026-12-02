@@ -73,9 +73,10 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         objectListFields: [String: [[String: String]]] = [:],
         nullFields: [String] = [],
         includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil,
-        pathComponents: [String] = []
+        pathComponents: [String] = [], queryItems: [URLQueryItem] = []
     ) async throws -> Value {
-        let url = pathComponents.reduce(origin.appending(path: path)) { $0.appending(component: $1) }
+        let endpoint = pathComponents.reduce(origin.appending(path: path)) { $0.appending(component: $1) }
+        let url = queryItems.isEmpty ? endpoint : endpoint.appending(queryItems: queryItems)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
