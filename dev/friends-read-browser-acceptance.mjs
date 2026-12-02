@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { join, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
 
 const evidence = process.env.AGENTROOM_EVIDENCE_DIR;
@@ -286,8 +287,131 @@ try {
   await assertBareInbox(readerPage);
   await groupUnread(readerPage, false);
   await directUnread(readerPage, false);
-  assert.deepEqual(errors, []);
   console.log('PASS joined group clears its own unread dot in both sessions without changing the DM cursor');
+
+  // Pause the two browser mounts while seeding through the real actor rate limits.
+  await Promise.all([page.goto('about:blank'), readerPage.goto('about:blank')]);
+  const currentWindow = [];
+  for (let index = 0; index < 105; index++) {
+    const text = `Durable history ${index + 1}\nA second line for viewport anchoring`;
+    currentWindow.push(index % 2 ? (await act(owner.context, 'send', { code: peer.code, clientId: randomUUID(), text })).message : await sendDM(text));
+  }
+  await page.goto(service.origin + '/app');
+  await focus(page);
+  await direct(page).click();
+  const directRows = page.getByTestId('friends-message');
+  const newest = currentWindow.at(-1);
+  const firstInWindow = currentWindow.at(-100);
+  await expect(directRows).toHaveCount(100);
+  await expect(dmRow(newest.id)).toBeInViewport();
+  await expect.poll(() => read({ code: peer.code })).toBe(newest.id);
+  await expect(dmRow(history[0].id)).toHaveCount(0);
+  const older = page.getByTestId('friends-older-messages');
+  await older.scrollIntoViewIfNeeded();
+  await older.focus();
+  await expect(dmRow(firstInWindow.id)).toBeInViewport();
+  const anchorBefore = await dmRow(firstInWindow.id).boundingBox();
+  const pageLoad = page.waitForResponse(response => {
+    const input = actionBody(response.request());
+    return response.ok() && input?.action === 'message-history' && input.actorCode === owner.code &&
+      input.code === peer.code && input.beforeMessageId === firstInWindow.id;
+  });
+  await older.press('Enter');
+  await pageLoad;
+  await expect(dmRow(history[0].id)).toBeAttached();
+  await expect(older).toHaveCount(0);
+  await expect(dmRow(firstInWindow.id)).toBeFocused();
+  await paint(page);
+  const anchorAfter = await dmRow(firstInWindow.id).boundingBox();
+  assert.ok(Math.abs(anchorAfter.y - anchorBefore.y) < 2, 'Loading older messages preserves the previous on-screen row position');
+  const next = await sendDM('A live message while earlier history is open');
+  await expect(dmRow(next.id)).toBeAttached();
+  await expect(dmRow(next.id)).not.toBeInViewport();
+  await expect(dmRow(history[0].id)).toBeAttached();
+  assert.equal(await read({ code: peer.code }), newest.id);
+  console.log('PASS explicit older history preserves keyboard focus, scroll anchor, live updates and the exact private read boundary');
+
+  const groupOwner = await signIn('group-history-owner@example.test', 'History Owner');
+  const groupReader = await signIn('group-history-reader@example.test', 'History Reader');
+  const friendship = await act(groupOwner.context, 'request', { code: groupReader.code, version: 0 });
+  await act(groupReader.context, 'respond', { code: groupOwner.code, version: friendship.relationship.version, decision: 'accept' });
+  const { room: longGroup } = await act(groupOwner.context, 'group-create', {
+    title: 'History scope group', people: [groupReader.code], clientId: randomUUID(),
+  });
+  const say = async (actor, text) => (await act(actor.context, 'group-send', { groupId: longGroup.id, text, clientId: randomUUID() })).message;
+  const priorEntry = await say(groupOwner, 'This message predates the reader');
+  await act(groupReader.context, 'group-answer', { groupId: longGroup.id, decision: 'join' });
+  const seed = new DatabaseSync(join(dataDir, 'friends.sqlite'));
+  const joinedMessages = Array.from({ length: 104 }, () => randomUUID());
+  try {
+    const add = seed.prepare('INSERT INTO friend_group_messages(id,group_id,sender,text,created_at) VALUES (?,?,?,?,?)');
+    seed.exec('BEGIN');
+    for (const [index, id] of joinedMessages.entries()) {
+      add.run(id, longGroup.id, index % 2 ? groupReader.code : groupOwner.code, `Joined group message ${index + 1}`, clock);
+    }
+    seed.exec('COMMIT');
+  } finally {
+    seed.close();
+  }
+  const mobileWeb = await inboxPage(groupReader);
+  await mobileWeb.setViewportSize({ width: 430, height: 780 });
+  await mobileWeb.goto(`${service.origin}/app?group=${longGroup.id}`);
+  const groupRows = mobileWeb.getByTestId('friends-group-message');
+  const groupRow = id => groupRows.and(mobileWeb.locator(`[data-friend-message-id="${id}"]`));
+  await expect(groupRows).toHaveCount(100);
+  const fetchGroup = mobileWeb.waitForResponse(response => {
+    const input = actionBody(response.request());
+    return response.ok() && input?.action === 'message-history' && input.actorCode === groupReader.code &&
+      input.groupId === longGroup.id && input.beforeMessageId === joinedMessages[4];
+  });
+  await mobileWeb.getByTestId('friends-older-messages').click();
+  await fetchGroup;
+  await expect(groupRows).toHaveCount(104);
+  await expect(groupRow(joinedMessages[0])).toBeAttached();
+  await expect(groupRow(priorEntry.id)).toHaveCount(0);
+  await expect(mobileWeb.getByTestId('friends-group-input')).toBeVisible();
+  await mobileWeb.screenshot({ path: join(evidence, 'friends-group-history-430.png') });
+  console.log('PASS narrow group history uses the exact joined scope and keeps the composer accessible');
+
+  await mobileWeb.reload();
+  const olderHeld = Promise.withResolvers(), releaseOlder = Promise.withResolvers();
+  const releaseRefresh = Promise.withResolvers();
+  let committedLeave = false, refreshHeld = false;
+  await mobileWeb.route('**/api/friends', async route => {
+    const input = actionBody(route.request());
+    if (input?.action === 'message-history' && input.groupId === longGroup.id) {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      olderHeld.resolve();
+      await releaseOlder.promise;
+      await route.fulfill({ response }).catch(() => {});
+    } else if (input?.action === 'group-answer' && input.groupId === longGroup.id && input.decision === 'leave') {
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      committedLeave = true;
+      await route.fulfill({ response });
+    } else if (committedLeave && route.request().method() === 'GET') {
+      refreshHeld = true;
+      await releaseRefresh.promise;
+      await route.continue().catch(() => {});
+    } else await route.continue();
+  });
+  try {
+    await mobileWeb.getByTestId('friends-older-messages').click();
+    await olderHeld.promise;
+    await mobileWeb.getByTestId('friends-group-roster-toggle').click();
+    await mobileWeb.getByTestId('friends-group-leave').click();
+    await mobileWeb.getByTestId('friends-group-leave-confirm').click();
+    await expect.poll(() => refreshHeld).toBe(true);
+    releaseOlder.resolve();
+    await expect(mobileWeb.getByTestId('friends-group-chat')).toHaveCount(0);
+    await expect(groupRows).toHaveCount(0);
+  } finally {
+    releaseOlder.resolve();
+    releaseRefresh.resolve();
+  }
+  assert.deepEqual(errors, []);
+  console.log('PASS confirmed group leave immediately clears in-flight older history while account refresh waits');
 } finally {
   await browser?.close();
   await service?.close();

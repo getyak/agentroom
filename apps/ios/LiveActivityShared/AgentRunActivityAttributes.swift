@@ -1,5 +1,7 @@
-import ActivityKit
 import Foundation
+#if os(iOS)
+import ActivityKit
+#endif
 
 enum AgentRunPhase: String, Codable, Hashable, Sendable {
     case queued, running, verifying, stopping, completed, failed, blocked, cancelled, unknown
@@ -42,6 +44,7 @@ enum AgentRunPhase: String, Codable, Hashable, Sendable {
     }
 }
 
+#if os(iOS)
 struct AgentRunActivityAttributes: ActivityAttributes, Sendable {
     struct ContentState: Codable, Hashable, Sendable {
         let phase: AgentRunPhase
@@ -61,3 +64,4 @@ struct AgentRunActivityAttributes: ActivityAttributes, Sendable {
         return UUID(uuidString: String(parts.path.dropFirst()))
     }
 }
+#endif

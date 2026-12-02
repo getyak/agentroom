@@ -3,6 +3,7 @@ import { APIError, digest } from './store.mjs';
 
 export const liveActivityPath = '/api/friends/live-activity';
 const bindLifetime = 60_000;
+const initialTokenGrace = 60_000;
 const leaseLifetime = 75_000;
 const activityLifetime = 8 * 60 * 60 * 1000;
 const endLifetime = 60_000;
@@ -202,12 +203,13 @@ export class FriendsLiveActivities {
     this.pruneTokenReceipts(now);
     this.db.prepare(`DELETE FROM friend_live_activities AS a WHERE expires_at<=?
       OR (state='reserved' AND bind_expires<=?) OR lease_until<=?
+      OR (token_version=0 AND bind_expires+?<=?)
       OR NOT EXISTS (SELECT 1 FROM friend_login_sessions s WHERE s.token_hash=a.phone_session AND s.expires_at>? AND s.browser=0 AND s.code=a.owner)
       OR (source_session IS NOT NULL AND NOT EXISTS (SELECT 1 FROM friend_login_sessions s
         WHERE s.token_hash=a.source_session AND s.expires_at>? AND s.browser=0 AND s.device_key=a.publisher_device AND s.code=a.owner))
       OR NOT EXISTS (SELECT 1 FROM mobile_sources s WHERE s.owner=a.owner AND s.source_id=a.source_id
         AND s.publisher_device=a.publisher_device AND s.source_origin=a.source_origin)
-      OR (environment IS NOT NULL AND environment<>?)`).run(now, now, now, now, now, this.push.environment);
+      OR (environment IS NOT NULL AND environment<>?)`).run(now, now, now, initialTokenGrace, now, now, now, this.push.environment);
   }
 
   pruneTokenReceipts(now) {
@@ -221,10 +223,11 @@ export class FriendsLiveActivities {
       this.draining = null;
       if (this.closed) return;
       const next = this.db.prepare(`SELECT min(time) AS time FROM (
-        SELECT min(min(expires_at, coalesce(lease_until, bind_expires), coalesce(due_at, expires_at))) AS time
+        SELECT min(min(expires_at, coalesce(lease_until, bind_expires), coalesce(due_at, expires_at),
+          CASE WHEN token_version=0 THEN bind_expires+? ELSE expires_at END)) AS time
           FROM friend_live_activities
         UNION ALL SELECT min(expires_at) FROM friend_live_activity_token_receipts
-      )`).get().time;
+      )`).get(initialTokenGrace).time;
       if (next === null) return;
       this.timer = setTimeout(() => this.kick(), Math.max(10, Math.min(60_000, next - this.clock())));
       this.timer.unref();

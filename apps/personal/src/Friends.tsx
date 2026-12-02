@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
@@ -26,6 +26,7 @@ import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
 import type { ConversationPreference } from "./conversation-preferences";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
+import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 import type { FriendImageDescriptor } from "./friend-image-contract";
 import "./friends.css";
 
@@ -151,7 +152,6 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   accountRefreshes?: boolean; messageReactions?: boolean; messageReplies?: boolean; readPositions?: boolean; onBack: () => void; handoff?: FriendChatDraft;
   media?: FriendChatMedia;
 }) {
-  const [messages, setMessages] = useState<FriendMessage[]>([]);
   const [draft, setDraft] = useState(handoff?.text ?? "");
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [image, setImage] = useState<string>();
@@ -172,6 +172,18 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const generation = useRef(0);
   const follow = useRef(true);
+  const clearAccess = useCallback(() => {
+    setImageEligible(false);
+    setReplyTarget(null);
+    pending.current = null;
+  }, []);
+  const history = useFriendHistory<FriendMessage>(profile.code, { code: friend.code }, list, problem => {
+    generation.current++;
+    clearAccess();
+    setError(errorText(problem));
+  });
+  const { messages, latest, clear } = history;
+  const byMessageId = useMemo(() => new Map(messages.map(message => [message.id, message])), [messages]);
   const last = messages.at(-1);
   useFriendReadPosition(readPositions ? profile.code : undefined, { code: friend.code }, last?.id, list, refreshCount);
 
@@ -190,20 +202,18 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const refresh = useCallback(async () => {
     const version = ++generation.current;
     try {
-      const result = await act<{ messages: FriendMessage[]; directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
-      if (version === generation.current) { setMessages(result.messages); setImageEligible(result.directImageEligible === true); setError(""); }
+      const result = await act<FriendHistoryPage<FriendMessage> & { directImageEligible?: boolean }>("messages", { code: friend.code, ...(actorCode && { actorCode }) });
+      if (version === generation.current) { latest(result); setImageEligible(result.directImageEligible === true); setError(""); }
     } catch (error) {
       if (version === generation.current) {
         if (error instanceof RequestError && [401, 403, 409].includes(error.status)) {
-          setMessages([]);
-          setImageEligible(false);
-          setReplyTarget(null);
-          pending.current = null;
+          clear();
+          clearAccess();
         }
         setError(errorText(error));
       }
     }
-  }, [actorCode, friend.code]);
+  }, [actorCode, clear, clearAccess, friend.code, latest]);
 
   useEffect(() => {
     void refresh();
@@ -264,7 +274,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       generation.current++;
       follow.current = true;
       if (list.current) list.current.scrollTop = list.current.scrollHeight;
-      setMessages(current => current.some(item => item.id === message.id) ? current : [...current.slice(-99), message]);
+      history.append(message);
       setDraft(current => current.trim() === text ? "" : current);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       if (image) setImage(undefined);
@@ -287,9 +297,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
     }}>
+      <FriendHistoryControl {...history} />
       {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code ? "mine" : ""}`}
         key={message.id} data-testid="friends-message" data-friend-message-id={message.id} tabIndex={-1}>
-        {message.replyTo && <FriendReplyQuote target={messages.find(item => item.id === message.replyTo)}
+        {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
           onJump={id => jumpToFriendMessage(list.current, id)} />}
         <span data-friend-message-body>{message.image ? message.text : <GroupInvitationMessage text={message.text} ownMessage={message.from === profile.code} />}</span>
         {message.image && media && <FriendMessageImage key={media.relationshipVersion} image={message.image} messageId={message.id} actorCode={profile.code}
@@ -303,6 +314,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
           {messageReactions && <FriendMessageReactions message={message} profile={profile} name={() => friend.name}
             submit={async (emoji, clientId) => {
               await act("react", { code: friend.code, actorCode: profile.code, messageId: message.id, emoji, clientId });
+              history.react(message.id, emoji);
               await refresh();
             }} />}
         </div>
@@ -359,7 +371,7 @@ export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; te
   }, [invalid, onClose]);
 
   if (invalid || !profile) return null;
-  if (recipient) return <FriendChat key={recipient.code} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
+  if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
     revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
     handoff={{ text, canSend: () => canUseRecipient(recipient.code) }} />;
   return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
@@ -880,9 +892,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       <button type="button" className="friends-button" onClick={webWorkspace?.onCloseChat} data-testid="friends-group-back"><ArrowLeft size={16} />会话</button>
       <FriendRooms rooms={[groupInvite]} friends={[]} open={openGroup} refresh={refresh} inviteOnly onDecline={webWorkspace?.onCloseChat} />
     </> : room ?
-      <FriendRoom key={`${state.profile.code}:${room.groupId}:${room.agentId || ""}`} groupId={room.groupId} requestedAgent={room.agentId}
+      <FriendRoom key={JSON.stringify([accountKey(state), room.groupId, room.agentId])} groupId={room.groupId} requestedAgent={room.agentId}
         revision={state.revision} refreshCount={refreshCount} profile={state.profile} browser={browser} sourceAgents={sourceAgents}
-        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions}
+        listed={state.rooms?.some(candidate => candidate.id === room.groupId && candidate.membership === "joined")}
+        messageReactions={state.messageReactions} messageReplies={state.messageReplies} readPositions={state.readPositions} requestActors={state.requestActors}
         origin={state.origin || (browser ? location.origin : undefined)} shareAgentId={shareAgentId}
         onSwitchAccount={state.auth?.signedIn && room.agentId ? () => void signOut() : undefined}
         back={webWorkspace?.groupId && webWorkspace.onCloseChat ? webWorkspace.onCloseChat : () => setOpenedRoom(null)} refreshState={refresh} />

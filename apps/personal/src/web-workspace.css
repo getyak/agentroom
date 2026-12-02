@@ -209,7 +209,7 @@
 .web-owned-source-list > li > p { margin-inline: 0; }
 .web-conversation-pane { height: 100%; }
 .web-friend-chat .friends-chat { min-height: min(620px, calc(100dvh - 150px)); grid-template-rows: auto minmax(150px, 1fr) auto; }
-.web-friend-chat .friends-messages { height: auto; }
+.web-friend-chat .friends-messages { height: auto; max-height: clamp(150px, calc(100dvh - 228px), 600px); overscroll-behavior: contain; }
 .web-group-chat .friends-panel > .friends-button { justify-self: start; }
 .web-runner-chat > .web-button { margin-bottom: 10px; }
 .web-session-list { margin-block: 16px 0; }

@@ -18,6 +18,7 @@ struct AgentRoomApp: App {
             RoomRootView(store: store)
                 .task(id: phase) {
                     guard phase == .active else { return }
+                    store.restoreAgentRunActivityContext()
                     await store.restoreNotificationRegistration()
                     repeat {
                         await store.refreshCompanions()
@@ -32,6 +33,10 @@ struct AgentRoomApp: App {
                 .task(id: AgentRunActivitySyncKey(phase: phase, routeID: store.agentRunActivityRouteID)) {
                     guard phase == .active else { return }
                     await store.watchAgentRunActivity()
+                }
+                .task(id: AgentRunActivityLifetimeKey(routeID: store.agentRunActivityRouteID,
+                    accountSession: store.accountSessionID, signedInCode: store.session?.code)) {
+                    await store.observeAgentRunActivity()
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .agentRoomDeviceToken)) { notice in
                     guard let token = notice.object as? String else { return }
@@ -55,6 +60,12 @@ private struct FriendsSyncKey: Equatable {
 private struct AgentRunActivitySyncKey: Equatable {
     let phase: ScenePhase
     let routeID: UUID?
+}
+
+private struct AgentRunActivityLifetimeKey: Equatable {
+    let routeID: UUID?
+    let accountSession: UUID
+    let signedInCode: String?
 }
 
 struct RoomPushNotice: Equatable, Sendable {
