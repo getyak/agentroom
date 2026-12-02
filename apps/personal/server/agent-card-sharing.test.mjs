@@ -322,6 +322,31 @@ test('the exact browser route loses Friends-only history immediately when the re
   }
 });
 
+test('received Agent history renewals have a separate limit per verified browser session', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('resume-budget-owner@example.test');
+  const email = 'resume-budget-recipient@example.test';
+  const first = await f.login(email, true);
+  f.advance(60_000);
+  const second = await f.login(email, true);
+  f.advance(60_000);
+  const third = await f.login(email, true);
+  const { card } = await f.create(owner.auth, { audience: 'email', recipient: email });
+  const opened = await f.open(card, {}, first.auth);
+  const fields = { actorCode: first.profile.code, conversationId: opened.conversation.id };
+  async function renew(browser) {
+    const { sessionBinding } = await f.ok('card-received-resume', fields, browser.auth);
+    assert.deepEqual(await f.ok('card-received-resume', { ...fields, sessionBinding }, browser.auth), { confirmed: true });
+  }
+  for (const browser of [first, second, third]) {
+    for (let i = 0; i < 12; i++) await renew(browser);
+  }
+  for (let i = 0; i < 18; i++) await renew(first);
+  assert.equal((await f.raw('card-received-resume', fields, first.auth)).status, 429);
+  await renew(second);
+  await renew(third);
+});
+
 test('shared profile is scoped to the intended recipient and pinned at creation', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner@example.test');
