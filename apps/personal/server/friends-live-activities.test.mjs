@@ -109,12 +109,12 @@ async function phoneProof(phone, origin = sourceOrigin) {
 }
 
 const tokenRequest = (registrationId, token = tokens[0], version = 1) => ({ registrationId, token, version, environment: 'sandbox' });
-const sampleRequest = (registrationId, version, phase) => ({ sourceId, registrationId, version, phase });
+const sampleRequest = (registrationId, version, phase, id = sourceId) => ({ sourceId: id, registrationId, version, phase });
 
-async function bind(phone, mac) {
-  const prepared = await ok(phone.live('prepare', { sourceId }));
+async function bind(phone, mac, id = sourceId) {
+  const prepared = await ok(phone.live('prepare', { sourceId: id }));
   const { registrationId, bindSecret } = prepared;
-  await ok(mac.live('bind', { sourceId, registrationId, bindSecret, phoneProof: await phoneProof(phone) }));
+  await ok(mac.live('bind', { sourceId: id, registrationId, bindSecret, phoneProof: await phoneProof(phone) }));
   return registrationId;
 }
 
@@ -327,13 +327,17 @@ test('expired leases, revoked login sessions and removed sources stop delivery',
   await ok(phone.directory('mobile-source-remove', { sourceId }));
   assert.equal(f.row(id), undefined);
   assert.equal((await mac.live('sample', sampleRequest(id, 1, 'running'))).status, 404);
-  await registerSource(mac);
-  id = await bind(phone, mac);
+  const replay = await mac.directory('mobile-source-publish', { sourceId, sourceOrigin, sourceName: 'Old Mac', agents: [] });
+  assert.equal(replay.status, 403);
+  assert.equal(replay.value.error.code, 'mobile_source_retired');
+  const replacement = 'reconnected-workspace';
+  await registerSource(mac, replacement);
+  id = await bind(phone, mac, replacement);
   assert.equal((await phone.live('token', tokenRequest(id, tokens[1]))).status, 409);
   await ok(phone.live('token', tokenRequest(id, tokens[2])));
   await ok(mac.directory('auth-logout', { actorCode: mac.code }));
   assert.equal(f.row(id), undefined);
-  assert.equal((await mac.live('sample', sampleRequest(id, 1, 'running'))).status, 401);
+  assert.equal((await mac.live('sample', sampleRequest(id, 1, 'running', replacement))).status, 401);
   assert.equal(f.tokenReceipt(tokens[2])?.registration_id, id);
   assert.equal(f.deliveries.length, 1);
 });
