@@ -22,7 +22,7 @@ function boundedResult(value) {
   return { thread };
 }
 
-export function createOwnedWorkspaceWorker({ captureSession, send, source, nextEpoch, authorize, refreshAgents, beginMutation, chats }) {
+export function createOwnedWorkspaceWorker({ captureSession, send, source, nextEpoch, authorize, refreshAgents, beginMutation, chats, approvalPreview }) {
   let stopped = false;
   let timer;
   let task;
@@ -33,25 +33,36 @@ export function createOwnedWorkspaceWorker({ captureSession, send, source, nextE
       const session = captureSession();
       if (!session) return;
       if (active?.sessionId !== session.id) {
-        active = { sessionId: session.id, scope: { sourceId: source().sourceId, epoch: nextEpoch(), claim: randomBytes(32).toString('base64url') } };
+        active = { sessionId: session.id, preview: Boolean(approvalPreview),
+          scope: { sourceId: source().sourceId, epoch: nextEpoch(), claim: randomBytes(32).toString('base64url') } };
       }
       const { scope } = active;
       const current = session.current;
-      const claim = () => send({ action: 'owned-workspace-claim', ...scope });
+      const claim = async () => {
+        const input = { action: 'owned-workspace-claim', ...scope };
+        if (!active.preview) return send(input);
+        try { return await send({ ...input, approvalPreview: true }); }
+        catch (error) {
+          if (error?.status !== 400 || error.code !== 'invalid_input' || !current() || stopped) throw error;
+          active.preview = false;
+          return send(input);
+        }
+      };
       const initial = await claim();
       if (!initial.request || stopped || !current()) return;
       await refreshAgents();
       const { request } = await claim();
       if (request?.id !== initial.request.id || stopped) return;
       authorize(current);
-      const done = beginMutation();
+      const preview = request.operation === 'approval-preview';
+      const done = preview ? null : beginMutation();
       let result;
       try {
-        result = boundedResult(chats.run(request));
+        result = preview ? (active.preview ? approvalPreview() : { unavailable: true }) : boundedResult(chats.run(request));
       } catch {
         result = { unavailable: true };
       } finally {
-        done();
+        done?.();
       }
       if (!stopped && current()) await send({ action: 'owned-workspace-finish', ...scope, requestId: request.id, result });
     })().catch(() => {}).finally(() => { task = null; });

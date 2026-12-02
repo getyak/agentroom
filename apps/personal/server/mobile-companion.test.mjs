@@ -502,3 +502,16 @@ test('opt-in configuration requires a private regular file and a pre-hashed code
   await writeFile(file, JSON.stringify(body), { mode: 0o644 });
   await assert.rejects(readMobileCompanionConfig(path), { code: 'mobile_config_invalid' });
 });
+
+test('Web approval preview requires the separate owned Web chat opt-in', async t => {
+  const path = await mkdtemp(join(tmpdir(), 'agentroom-companion-config-'));
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const file = join(path, 'mobile-companion.json');
+  const config = { port: 18754, publicOrigin, ownerCode, pairingCodeHash: digest(key()), sourceName: 'Test Mac', agentIds: ['agent_a'] };
+  await writeFile(file, JSON.stringify({ ...config, allowWebApprovalPreview: true }), { mode: 0o600 });
+  await assert.rejects(readMobileCompanionConfig(path), { code: 'mobile_config_invalid' });
+  await writeFile(file, JSON.stringify({ ...config, allowWebChats: true, allowWebApprovalPreview: true }));
+  const settings = await readMobileCompanionConfig(path);
+  assert.equal(settings.allowWebApprovalPreview, true);
+  assert.notEqual(settings.allowApprovals, true);
+});

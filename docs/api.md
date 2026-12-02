@@ -636,13 +636,15 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
 
-`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt,webChat?}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。iPhone 仍通过原生 `mobile-source-list` 和独立配对访问来源。
+`POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt,webChat?,webApprovalPreview?}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。iPhone 仍通过原生 `mobile-source-list` 和独立配对访问来源。
 
 Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此来源下一次发布时记录设备身份。`owned-agent-source-remove` 接收 `{actorCode,sourceId}`，原生客户端也可用 `mobile-source-remove` 接收 `{sourceId}`。撤回会持久保留已撤回的标识，移除目录和 Web 中继队列，并拒绝旧标识重新发布。有效的手机证明同样会被拒绝，重连时需要新的来源标识与配对码。支持 `mobileSourceRetirement` 的服务允许 `mobile-source-list` 接收最多 100 个 `knownSourceIds`，在 `retiredSourceIds` 中返回当前账号已撤回的交集。迁移地址或重新开放时，在 Mac 上配置新的 `sourceId`，原本机对话仍保留在其工作区。
 
 Mac 在提交手机发起的消息、审批或分享前重新验证来源权限。支持 `mobileCardWriteScope` 的 Friends 服务在同一事务内检查手机发起的分享创建、撤销和访问审批。已提交的操作保留。启用撤回功能后，Friends 服务回滚也需要保留对撤回记录的检查。旧版本会跳过这项检查。
 
 在 Mac 伴侣配置中显式设置 `allowWebChats: true`，可让同账号 Web 会话打开已选 Agent 的原有私聊。启用后目录附带 `webChat:{online}`。来源 Mac 向 Friends 发起连接，浏览器通过同源服务提交操作与读取回执。Web 无需访问来源的私有域名。命令与结果在 Friends 中最多可读取两分钟，过期记录在后续中继操作时清理。退出该浏览器会话或移除目录会结束未完成的传输。来源检查当前选中的 Agent 并保留原始会话及历史。
+
+在同一份 Mac 伴侣配置中还可设置 `allowWebApprovalPreview: true`，默认关闭。它要求 `allowWebChats: true`，与 iPhone 的 `allowApprovals` 独立。重启来源后，支持该功能的 Friends 目录附带 `webApprovalPreview:{online}`。同源浏览器可以通过 `owned-workspace-submit` 提交 `{actorCode,sourceId,operation:"approval-preview",clientId}`，再用 `owned-workspace-result` 和原浏览器会话读取 `{state:"complete",approvals:[{id,threadId,agentId,category,originalAppOnly,createdAt?}]}`。来源每次读取当前选中 Agent 的自有私聊，最多返回 24 条待处理摘要。文案按固定类别生成，详情、路径、参数和决定选项留在来源。中继严格核对当前发布设备、会话、工作区和代次。心跳过期时无法读取，来源恢复心跳后旧摘要回执作废。旧版 Friends 服务会继续处理普通 Web 会话，不发布新能力。
 
 | Action | Fields and response |
 | --- | --- |
