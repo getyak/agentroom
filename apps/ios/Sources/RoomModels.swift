@@ -41,6 +41,7 @@ struct RoomContactPreference: Codable, Sendable {
     var alias = ""
     var note = ""
     var labels: [String] = []
+    var labelsSet: Bool?
     var favorite = false
     var hidden = false
 
@@ -86,6 +87,7 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var senderId: String? = nil
     var targetAgentName: String? = nil
     var agentJobState: String? = nil
+    var replyTo: String? = nil
 }
 
 struct RoomInvitePreview: Hashable, Sendable {
@@ -203,8 +205,10 @@ struct FriendState: Decodable, Sendable {
     let relationships: [Relationship]?
     let socialContacts: [SocialContact]?
     let contactPreferences: [RoomContactPreference]?
+    let contactLabelOverrides: Bool?
     let invitation: Invitation?
     let managedMatrix: Bool?
+    let messageReplies: Bool?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 }
@@ -239,6 +243,7 @@ struct FriendGroupMessage: Decodable, Sendable {
     let agentId: String?
     let targetAgentId: String?
     let jobState: String?
+    let replyTo: String?
 }
 
 struct FriendInbox: Decodable, Sendable {
@@ -257,6 +262,7 @@ struct FriendMessage: Decodable, Sendable {
     let from: String
     let text: String
     let createdAt: Date?
+    let replyTo: String?
 }
 
 struct SourceState: Decodable, Sendable {
