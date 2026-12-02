@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { matrixWebCsp, matrixWebPolicy } from '../policy.mjs';
-import { authorizeFriends, matrixFetch, matchesBinding, parseSavedSession, storageNamespace } from '../src/transport.ts';
+import { authorizeFriends, logoutMatrix, matrixFetch, matchesBinding, parseSavedSession, storageNamespace } from '../src/transport.ts';
 import { eligibleRoom, messageRow } from '../src/rooms.ts';
+import { expiredPermit, maximumPermitMs, permitDeadline } from '../src/permit.ts';
 
 const env = { AGENTROOM_MATRIX_WEB_ORIGIN: 'https://matrix-web.example.org', AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: 'https://friends.example.org',
   AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://matrix.example.org,https://matrix.example.net' };
@@ -52,6 +53,55 @@ test('Matrix fetch rejects a different host, credentials in a query, and non-Mat
   for (const url of [`${policy.homes[1]}/_matrix/client/v3/sync`, `${session.home}/api/friends`, `${session.home}/_matrix/client/v3/sync?access_token=never`]) {
     await assert.rejects(fetch(url), { definitive: true });
   }
+});
+
+test('an expired permit blocks authenticated traffic if the browser has not run its timer', async () => {
+  let tick = 5_000;
+  let wall = 9_000;
+  const remaining = permitDeadline({ tick: () => tick, wall: () => wall });
+  const controller = new AbortController();
+  let requests = 0;
+  const gated = matrixFetch(session.home, controller.signal, async () => { requests++; return Response.json({}); }, () => {
+    if (!remaining()) throw expiredPermit();
+  });
+  await gated(session.home + '/_matrix/client/v3/sync');
+  assert.equal(remaining(), maximumPermitMs);
+  // Simulates a sleep on a platform that does not advance its monotonic clock while suspended.
+  wall += maximumPermitMs;
+  assert.equal(remaining(), 0);
+  await assert.rejects(gated(session.home + '/_matrix/client/v3/sync'), { definitive: false });
+  wall -= maximumPermitMs * 2;
+  assert.equal(remaining(), 0);
+  const afterClockAdjustment = permitDeadline({ tick: () => tick, wall: () => wall });
+  wall -= maximumPermitMs * 2;
+  tick += maximumPermitMs;
+  assert.equal(afterClockAdjustment(), 0);
+  await assert.rejects(gated(session.home + '/_matrix/client/v3/sync'), { definitive: false });
+  assert.equal(requests, 1);
+});
+
+test('a revoked device can be retired only through its exact pinned logout with an independent signal', async () => {
+  const stopped = new AbortController();
+  stopped.abort();
+  let count = 0;
+  const transport = async (url, options) => {
+    count++;
+    assert.equal(url, session.home + '/_matrix/client/v3/logout');
+    assert.equal(options.method, 'POST');
+    assert.equal(options.headers.Authorization, 'Bearer ' + session.token);
+    assert.equal(options.redirect, 'error');
+    assert.equal(options.credentials, 'omit');
+    assert.equal(options.keepalive, true);
+    assert.equal(options.signal.aborted, false);
+    return new Response(null, { status: 200 });
+  };
+  await assert.rejects(matrixFetch(session.home, stopped.signal, transport)(session.home + '/_matrix/client/v3/sync'));
+  assert.equal(count, 0);
+  assert.equal(await logoutMatrix(session, transport), true);
+  assert.equal(count, 1);
+  const signal = new AbortController().signal;
+  await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 403 })), { definitive: true, revokeDevice: true });
+  await assert.rejects(authorizeFriends(policy, signal, async () => new Response(null, { status: 503 })), { definitive: false, revokeDevice: false });
 });
 
 test('same-tab state binds credentials to known account, source and device scope', async () => {

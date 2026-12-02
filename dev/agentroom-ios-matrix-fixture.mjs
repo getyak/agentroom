@@ -315,6 +315,9 @@ export async function openMatrixFixture(directory, python, allocatePort, { prepa
         }
         return !(await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
       },
+      async hasPreviewDevice(deviceId) {
+        return (await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
+      },
       async verify(expectedText = 'Encrypted message from iPhone.') {
         const eventId = await until(async () => {
           const events = peer.getRoom(roomId)?.getLiveTimeline().getEvents() || [];

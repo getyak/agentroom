@@ -27,6 +27,7 @@ const accessText: Record<WorkspaceView['state'], string> = {
 const trustText = { unknown: '尚未核对', unverified: '设备未核验', verified: '设备已交叉签名核验' };
 let controller: MatrixWorkspace | undefined;
 let running: Promise<void> | undefined;
+let accessState: WorkspaceView['state'] = 'checking';
 let activeRoom: string | undefined;
 let pendingSend: { room: string } | undefined;
 let verificationSignature = '';
@@ -131,6 +132,7 @@ function showVerification(view: WorkspaceView) {
 }
 
 function render(view: WorkspaceView) {
+  accessState = view.state;
   const live = view.state === 'live' && view.device;
   workspace.hidden = !live;
   access.hidden = Boolean(live);
@@ -199,7 +201,11 @@ login.addEventListener('submit', event => {
   password.value = '';
   controller?.login(input);
 });
-retry.addEventListener('click', () => { if (running) controller?.recheck(); else open(); });
+retry.addEventListener('click', () => {
+  if (!running) open();
+  else if (accessState === 'ended' || accessState === 'locked') void running.then(open);
+  else controller?.recheck();
+});
 disconnect.addEventListener('click', () => { void controller?.disconnect(); });
 element('back').addEventListener('click', () => { controller?.select(undefined); list.querySelector('button')?.focus(); });
 message.addEventListener('input', () => { send.disabled = Boolean(pendingSend) || !message.value.trim(); });

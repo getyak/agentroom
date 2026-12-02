@@ -9,7 +9,12 @@ const devicePattern = /^ARWEB_[a-f0-9]{32}$/;
 
 export class AuthorityFailure extends Error {
   readonly definitive: boolean;
-  constructor(message: string, definitive: boolean) { super(message); this.definitive = definitive; }
+  readonly revokeDevice: boolean;
+  constructor(message: string, definitive: boolean, revokeDevice = false) {
+    super(message);
+    this.definitive = definitive;
+    this.revokeDevice = revokeDevice;
+  }
 }
 
 export function isMXID(value: unknown): value is string {
@@ -38,12 +43,14 @@ export function parseSavedSession(raw: string | null, policy: Policy): Session |
   return null;
 }
 
-export function matchesBinding(session: Session, binding: FriendsBinding) {
+export function matchesBinding(session: FriendsBinding, binding: FriendsBinding) {
   return session.actorCode === binding.actorCode && session.sessionBinding === binding.sessionBinding;
 }
 
-export function matrixFetch(home: string, lifetime: AbortSignal, transport: typeof fetch = fetch): typeof fetch {
+export function matrixFetch(home: string, lifetime: AbortSignal, transport: typeof fetch = fetch, authorize?: () => void): typeof fetch {
   return (input, init) => {
+    if (lifetime.aborted) return Promise.reject(lifetime.reason);
+    try { authorize?.(); } catch (error) { return Promise.reject(error); }
     const url = new URL(input instanceof Request ? input.url : input.toString());
     if (url.origin !== home || url.username || url.password || !url.pathname.startsWith(matrixPath) ||
         url.searchParams.has('access_token')) {
@@ -85,7 +92,10 @@ export async function authorizeFriends(policy: Policy, signal: AbortSignal, tran
     method: 'POST', credentials: 'include', redirect: 'error', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
     body: '{}', signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
   });
-  if (!response.ok) throw new AuthorityFailure('无法确认 Friends 浏览器会话。', [400, 401, 403, 404, 409, 410].includes(response.status));
+  if (!response.ok) {
+    const revoked = [401, 403, 409, 410].includes(response.status);
+    throw new AuthorityFailure('无法确认 Friends 浏览器会话。', revoked || [400, 404].includes(response.status), revoked);
+  }
   const { actorCode, sessionBinding } = await readObject(response);
   if (typeof actorCode !== 'string' || !actorPattern.test(actorCode) || typeof sessionBinding !== 'string' || !bindingPattern.test(sessionBinding)) {
     throw new AuthorityFailure('Friends 会话未通过身份核对。', true);
@@ -121,4 +131,15 @@ export async function loginMatrix(policy: Policy, binding: FriendsBinding, input
   }
   return { ...binding, friendsOrigin: policy.friendsOrigin, home, mxid, device, token: data.access_token,
     key: Array.from(crypto.getRandomValues(new Uint8Array(32))) };
+}
+
+export async function logoutMatrix(session: Session, transport: typeof fetch = fetch) {
+  try {
+    // Cleanup must survive cancellation of the expired Friends lease and SDK.
+    const response = await matrixFetch(session.home, AbortSignal.timeout(4500), transport)(`${session.home}/_matrix/client/v3/logout`, {
+      method: 'POST', headers: { Authorization: `Bearer ${session.token}`, 'Content-Type': 'application/json' },
+      body: '{}', keepalive: true, cache: 'no-store',
+    });
+    return response.ok || response.status === 401;
+  } catch { return false; }
 }

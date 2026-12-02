@@ -32,6 +32,7 @@ const allocatePort = async () => {
 
 let appOrigin;
 let sessionBinding = 'fixture-browser-session-a';
+let admissionFailure = 0;
 const friends = createServer(async (request, response) => {
   if (request.url !== '/api/friends/matrix-web/authorize' || request.headers.origin !== appOrigin) return response.writeHead(403).end();
   const cors = { 'Access-Control-Allow-Origin': appOrigin, 'Access-Control-Allow-Credentials': 'true',
@@ -42,6 +43,7 @@ const friends = createServer(async (request, response) => {
   if (request.method !== 'POST' || body !== '{}' || !request.headers.cookie?.includes('synthetic=accepted')) {
     return response.writeHead(401, cors).end('{}');
   }
+  if (admissionFailure) return response.writeHead(admissionFailure, cors).end('{}');
   return response.writeHead(200, cors).end(JSON.stringify({ actorCode: 'AR-ABCD-0123-ABCD', sessionBinding }));
 });
 
@@ -125,6 +127,48 @@ try {
   assert.equal(repeatedLogin, false);
   console.log('PASS same-tab reload restores the original device and decrypts previously received history');
 
+  const longPoll = request => request.url().includes('/_matrix/client/') && new URL(request.url()).pathname.endsWith('/sync') &&
+    Number(new URL(request.url()).searchParams.get('timeout')) > 0;
+  const pendingSync = page.waitForRequest(longPoll);
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const oldSync = await pendingSync;
+  const canceledSync = page.waitForEvent('requestfailed', request => request === oldSync);
+  await page.evaluate(() => document.dispatchEvent(new Event('freeze')));
+  await canceledSync;
+  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  assert.equal(await fixture.hasPreviewDevice(device), true);
+  assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
+  const resumedSync = page.waitForRequest(longPoll);
+  await page.evaluate(() => document.dispatchEvent(new Event('resume')));
+  await resumedSync;
+  await expect(timeline).toContainText('Encrypted message from desktop.');
+  console.log('PASS freeze cancels authenticated sync, retains the trusted device, and resume reauthorizes before restarting');
+
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await expect(timeline).not.toContainText('Encrypted message from desktop.');
+  const restoredAdmission = page.waitForRequest(request => request.method() === 'POST' &&
+    request.url() === `${friendsOrigin}/api/friends/matrix-web/authorize`);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, 'hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await restoredAdmission;
+  await expect(timeline).toContainText('Encrypted message from desktop.');
+  console.log('PASS hiding clears the timeline and showing it requires another Friends admission');
+
+  admissionFailure = 503;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(page.getByText('无法确认 Friends 浏览器会话。')).toBeVisible();
+  assert.equal(await fixture.hasPreviewDevice(device), true);
+  assert.equal(await page.evaluate(() => Boolean(sessionStorage.getItem('agentroom-matrix-web-session-v1'))), true);
+  admissionFailure = 0;
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(timeline).toContainText('Encrypted message from desktop.');
+  console.log('PASS a transient Friends failure stops display and sync while preserving the trusted Matrix device');
+
   const policyDenied = await page.evaluate(() => new Promise(resolve => {
     const timeout = setTimeout(() => resolve('missing'), 2500);
     addEventListener('securitypolicyviolation', event => { clearTimeout(timeout); resolve(event.effectiveDirective); }, { once: true });
@@ -136,8 +180,28 @@ try {
   await expect(page.getByText('Friends 登录已变化，请重新连接 Matrix。')).toBeVisible();
   await expect(timeline).not.toContainText('Encrypted message from desktop.');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
+  await expect.poll(() => fixture.hasPreviewDevice(device)).toBe(false);
   const next = await context.newPage();
   await next.goto(appOrigin);
+  await expect(next.getByTestId('matrix-web-login')).toBeVisible();
+  let staleDevice;
+  await next.route(url => url.pathname.endsWith('/login'), async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    const { device_id: id } = await response.json();
+    staleDevice = id;
+    sessionBinding = 'fixture-browser-session-c';
+    await route.fulfill({ response });
+  }, { times: 1 });
+  await next.getByLabel('完整 Matrix ID').fill(userId);
+  await next.getByLabel('Matrix 密码').fill(password);
+  await next.getByTestId('matrix-web-login').press('Enter');
+  await expect(next.getByText('Friends 登录已变化，请重新连接 Matrix。')).toBeVisible();
+  assert.match(staleDevice, /^ARWEB_[a-f0-9]{32}$/);
+  await expect.poll(() => fixture.hasPreviewDevice(staleDevice)).toBe(false);
+  assert.equal(await next.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
+  await expect(next.getByTestId('matrix-web-room')).toHaveCount(0);
+  await next.getByRole('button', { name: '重新核对' }).click();
   await expect(next.getByTestId('matrix-web-login')).toBeVisible();
   await next.getByLabel('完整 Matrix ID').fill(userId);
   await next.getByLabel('Matrix 密码').fill(password);
@@ -151,7 +215,30 @@ try {
   await expect(next.getByText(/Matrix 设备已失效|无法确认 Matrix 设备/)).toBeVisible();
   assert.equal(await next.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
   assert.deepEqual(errors, []);
-  console.log('PASS off-policy connections are blocked and Friends rebinding or Matrix device revocation removes credentials and releases the lock');
+  console.log('PASS off-policy connections are blocked and Friends rebinding retires established and newly issued Matrix devices');
+
+  await next.getByRole('button', { name: '重新核对' }).click();
+  await expect(next.getByTestId('matrix-web-login')).toBeVisible();
+  await next.getByLabel('完整 Matrix ID').fill(userId);
+  await next.getByLabel('Matrix 密码').fill(password);
+  await next.getByTestId('matrix-web-login').press('Enter');
+  await next.getByText('设备与安全').click();
+  const coldDevice = await next.getByTestId('matrix-web-device').textContent();
+  assert.match(coldDevice, /^ARWEB_[a-f0-9]{32}$/);
+  assert.equal(await fixture.hasPreviewDevice(coldDevice), true);
+  const coldMatrixPaths = [];
+  next.on('request', request => {
+    const url = new URL(request.url());
+    if (request.method() !== 'OPTIONS' && url.origin === homeserver && url.pathname.startsWith('/_matrix/')) coldMatrixPaths.push(url.pathname);
+  });
+  admissionFailure = 403;
+  await next.reload();
+  await expect(next.getByText('无法确认 Friends 浏览器会话。')).toBeVisible();
+  await expect.poll(() => fixture.hasPreviewDevice(coldDevice)).toBe(false);
+  assert.equal(await next.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
+  await expect(next.getByTestId('matrix-web-room')).toHaveCount(0);
+  assert.deepEqual(coldMatrixPaths, ['/_matrix/client/v3/logout']);
+  console.log('PASS a cold definitive denial retires the saved Matrix device without starting SDK traffic');
 } finally {
   await browser?.close();
   await fixture?.close();
