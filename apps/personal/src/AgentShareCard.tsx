@@ -21,6 +21,7 @@ type CardPreview = {
   eligible: boolean;
   authRequired: boolean;
   canResume: boolean;
+  declined?: boolean;
   signedIn: boolean;
   authAvailable: boolean;
   authProviders?: FriendsProvider[];
@@ -342,7 +343,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     <SharedAgentProfile card={card} landing />
     {problem && <p role="alert" className="friends-error" data-testid="agent-share-error">{problem}</p>}
 
-    {publicCard || preview.eligible ? <form className="agent-share-start" onSubmit={event => { event.preventDefault(); void open(); }}>
+    {preview.declined ? <p className="friends-muted" role="status">你已拒绝这次邀请，可以请对方重新分享。</p> :
+      publicCard || preview.eligible ? <form className="agent-share-start" onSubmit={event => { event.preventDefault(); void open(); }}>
       {publicCard && <>
         <p className="friends-muted">无需登录。发出第一条消息后，Agent 主人会先收到审批。</p>
         <label className="friends-field">昵称（选填）<input maxLength={48} autoComplete="nickname" data-testid="agent-share-nickname"

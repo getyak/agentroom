@@ -14,6 +14,8 @@ import { friendDraftRecipients, friendDraftScope } from "./friend-draft-handoff"
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { desktopBridge } from "./native";
 import { ProfileHomeAccount } from "./ProfileHomeAccount";
+import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
+import type { ReceivedAgentInvitation } from "./received-agent-api";
 import { PairedRunnerPanel } from "./PairedRunnerPanel";
 import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
 import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
@@ -60,9 +62,9 @@ const timestamp = (value: string) => new Date(value).toLocaleString("zh-CN", { m
 const fullEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/u;
 const accountKey = (state: FriendsState | null) => state?.profile ? JSON.stringify([state.origin || location.origin, state.profile.code]) : undefined;
 
-function FriendProfile({ person, viewer, social, origin, revision, busy, labelTarget, back, onFollow, onMessage }: {
+function FriendProfile({ person, viewer, social, origin, revision, busy, labelTarget, receivedInvitations, back, onFollow, onMessage }: {
   person: Person; viewer: Person; social: boolean; origin: string; revision?: number; busy: boolean; back: () => void;
-  labelTarget?: string;
+  labelTarget?: string; receivedInvitations?: ReactNode;
   onFollow: (following: boolean) => void; onMessage: () => void;
 }) {
   const [agents, setAgents] = useState<{ name: string }[] | null>(null);
@@ -102,6 +104,7 @@ function FriendProfile({ person, viewer, social, origin, revision, busy, labelTa
       <li key={index} data-testid="friends-peer-profile-agent">{name}</li>)}</ul></>}
     {error ? <p role="alert" className="friends-error">{error}</p> : !card && !agents &&
       <p className="friends-muted" role="status">正在读取名片…</p>}
+    {receivedInvitations}
   </section>;
 }
 
@@ -589,6 +592,16 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   useEffect(() => { if (selected && !selectedFriend) setSelected(null); }, [selected, selectedFriend]);
   const profileFriend = viewedProfile && (socialEnabled || accepted.some(item => item.person.code === viewedProfile.code)) ? viewedProfile : null;
   const origin = state?.origin || location.origin;
+  const receivedInvitations = (owner?: Person) => {
+    if (!profileCode || offline || !state?.auth?.signedIn) return null;
+    const open = desktopBridge()?.openReceivedAgentCard;
+    if (!browser && !open) return null;
+    const openConversation = open && ((url: string, invitation: ReceivedAgentInvitation) => {
+      if (!invitation.conversationId) return Promise.reject(new Error("这次邀请尚未建立对话"));
+      return open({ actorCode: profileCode, conversationId: invitation.conversationId, url });
+    });
+    return <ReceivedAgentInvitations actorCode={profileCode} revision={state.revision} owner={owner} onOpen={openConversation} />;
+  };
   const openMessage = (person: Person) => {
     setViewedProfile(null);
     if (webWorkspace?.onOpenChat) webWorkspace.onOpenChat(person);
@@ -726,6 +739,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         labelTarget={state.auth?.signedIn && (accepted.some(item => item.person.code === profileFriend.code) ||
           socialContacts.some(item => item.person.code === profileFriend.code && item.canMessage))
           ? friendLabelTarget(state.origin, state.profile.code, profileFriend.code) : undefined}
+        receivedInvitations={receivedInvitations(profileFriend)}
         onFollow={following => followPerson(profileFriend, following)} onMessage={() => openMessage(profileFriend)} />
       : selectedFriend ? <FriendChat key={`${state.profile.code}:${selectedFriend.code}`} profile={state.profile} friend={selectedFriend} social={socialEnabled}
         revision={state.revision} refreshCount={refreshCount} messageReactions={state.messageReactions} onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} /> : <>
@@ -734,6 +748,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
       </SharedAgentIdentity> : !candidate?.token && profileCard}
       {!matrix && !focusAddFriend && addFriend}
+      {!browser && !agentToShare && !shareTarget && receivedInvitations()}
       {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
       {emailUnavailable && <section className="friends-card" data-testid="friends-email-unavailable">
         <p role="status">未找到可添加的联系人</p>

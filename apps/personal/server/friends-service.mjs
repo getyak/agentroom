@@ -922,11 +922,13 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         return json(response, 200, { person: directory.person(invitation.owner), socialProfile: directory.socialProfile(invitation.owner) });
       }
       if (Object.hasOwn(agentCardActions, input.action)) {
-        const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
+        const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-handoff': 12,
+          'card-received-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
         const actor = !accountIdentity.browser && session ? session.device : ip;
         if (!publicAgentCardActions.has(input.action)) checkRate(buckets, `${input.action}:${actor}`, limit);
         const { headers, ...result } = agentCards.act(input, {
           request, session, browser: accountIdentity.browser, origin, cookie, cookieKey, macDownloadUrl: download?.href,
+          accountSessionHash: session && !accountIdentity.browser ? digest(accountIdentity.token) : null,
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });
         return json(response, 200, result, headers);

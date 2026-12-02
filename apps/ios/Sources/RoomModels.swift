@@ -147,6 +147,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let managedMatrix: Bool?
     let rooms: [FriendGroupSummary]?
+    let revision: Int?
 }
 
 struct FriendGroupSummary: Decodable, Sendable {
@@ -273,6 +274,42 @@ struct RoomSharedPreview: Hashable, Sendable {
     let ownerName: String?
     let canOpenNatively: Bool
     let isPublic: Bool
+    let declined: Bool
+}
+
+struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
+    enum Status: String, Decodable, Sendable {
+        case pending, accepted, declined, denied, expired
+        case awaitingApproval = "awaiting_approval"
+    }
+
+    enum Decision: String, Sendable { case accept, decline }
+
+    struct Agent: Decodable, Sendable {
+        let name: String
+        let description: String
+    }
+
+    let id: String
+    let owner: RoomAccount
+    let agent: Agent
+    let status: Status
+    let conversationId: String?
+    let url: URL?
+
+    var canOpenChat: Bool { url != nil && conversationId != nil }
+}
+
+struct RoomReceivedAgentPage: Decodable, Sendable {
+    struct Cursor: Decodable, Sendable {
+        let createdAt: Int
+        let id: String
+    }
+
+    let revision: Int
+    let invitations: [RoomReceivedAgentInvitation]
+    let nextCursor: Cursor?
+    let validConversationIds: [String]?
 }
 
 struct RoomSharedCard: Codable, Sendable {
