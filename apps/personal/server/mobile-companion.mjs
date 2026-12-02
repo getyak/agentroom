@@ -239,7 +239,7 @@ export function createMobileCompanion({
   publishThreadIndex, onThreadIndexChanged = () => {},
 }) {
   const config = checkConfig(input, true);
-  const approvalConsentKey = Buffer.from(config.pairingCodeHash, 'hex');
+  let approvalConsentKey;
   let closing = false;
   let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
   let indexTimer, lastThreadIndex;
@@ -251,11 +251,20 @@ export function createMobileCompanion({
     const info = store.get('setting', sourceKey) || store.put('setting', { id: sourceKey, sourceId: randomUUID() });
     return { sourceId: info.sourceId, sourceName: config.sourceName };
   };
-  function consentDigest(approval, sourceIdentity, deviceId) {
+  function consentSigningKey({ sourceId }) {
+    if (!approvalConsentKey) {
+      try {
+        approvalConsentKey = Buffer.from(store.vault.fingerprint(sourceId,
+          'agentroom-mobile-approval-consent-key-v1', config.publicOrigin), 'hex');
+      } catch { /* A source without an available private vault cannot attest a review. */ }
+    }
+    return approvalConsentKey;
+  }
+  function consentDigest(approval, sourceIdentity, deviceId, key) {
     if (approval.state !== 'pending' || approval.originalAppOnly || !approval.choices.length ||
         !Number.isSafeInteger(approval.version) || approval.version < 1) return undefined;
     const { sourceId, sourceName } = sourceIdentity;
-    return createHmac('sha256', approvalConsentKey).update(JSON.stringify([
+    return createHmac('sha256', key).update(JSON.stringify([
       'agentroom-mobile-approval-consent-v1', sourceId, sourceName, config.ownerCode, config.accessEpoch, deviceId,
       approval.id, approval.threadId, approval.version, approval.title, approval.summary, approval.preview ?? null,
       approval.choices.map(({ key, label }) => [key, label]),
@@ -488,10 +497,11 @@ export function createMobileCompanion({
     }).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
     const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
     const sourceIdentity = source();
+    const consentKey = config.allowApprovals && consentSigningKey(sourceIdentity);
     const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId))
       .map(record => {
         const approval = projectDecision(record, allowedThreads.get(record.threadId));
-        const review = consentDigest(approval, sourceIdentity, deviceId);
+        const review = consentKey && consentDigest(approval, sourceIdentity, deviceId, consentKey);
         return { ...approval, ...(review && { consentDigest: review }) };
       }) : [];
     if (config.allowApprovals && config.allowSharing && sharing) {
@@ -506,7 +516,7 @@ export function createMobileCompanion({
     publish(agents);
     changed();
     return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true,
-      ...(activity && { liveActivityBinding: true }), ...(config.allowApprovals && { approvalConsentDigests: true }), agents, threads, approvals,
+      ...(activity && { liveActivityBinding: true }), ...(consentKey && { approvalConsentDigests: true }), agents, threads, approvals,
       ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
   }
 
@@ -569,7 +579,9 @@ export function createMobileCompanion({
       authorize(access.current);
       if (!threadAgent(currentThread) || originalOnly(decision)) throw forbidden();
       const approval = projectDecision(decision, currentThread);
-      const expected = consentDigest(approval, source(), deviceId);
+      const sourceIdentity = source();
+      const consentKey = consentSigningKey(sourceIdentity);
+      const expected = consentKey && consentDigest(approval, sourceIdentity, deviceId, consentKey);
       if (!expected || !timingSafeEqual(Buffer.from(review, 'hex'), Buffer.from(expected, 'hex')) ||
           !approval.choices.some(choice => choice.key === command.choice)) {
         throw new APIError(409, 'mobile_approval_consent_changed', '请求详情或选项已变化，请重新核对');

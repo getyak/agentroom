@@ -16,9 +16,8 @@ const key = () => randomBytes(32).toString('base64url');
 
 async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } = {}) {
   const path = await mkdtemp(join(tmpdir(), 'agentroom-companion-'));
-  const store = new PersonalStore(path);
-  const messenger = new Messenger(store);
-  const decisions = new Decisions(store, { messenger });
+  let store = new PersonalStore(path);
+  let messenger = new Messenger(store);
   const pairingCode = key();
   const ownerToken = key();
   let checkedToken = ownerToken, ownerActive = true, sourceRetired = false;
@@ -46,12 +45,12 @@ async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } =
       requests[0].status = body.decision === 'deny' ? 'denied' : 'allowed';
     },
   };
-  const companion = createMobileCompanion({
+  const makeCompanion = () => createMobileCompanion({
     config: { port: 0, publicOrigin, ownerCode, pairingCodeHash: digest(pairingCode), sourceName: 'Test Mac',
       agentIds: ['agent_a'], allowApprovals: true, allowSharing: true, ...configChanges },
     store,
     messenger,
-    decisions,
+    decisions: new Decisions(store, { messenger }),
     sharing,
     refreshAgents,
     activityRelay,
@@ -67,8 +66,17 @@ async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } =
       return store.put('thread', thread);
     },
   });
-  const { port } = await companion.listen();
+  let companion = makeCompanion();
+  let { port } = await companion.listen();
   t.after(async () => { await companion.close(); store.close(); await rm(path, { recursive: true, force: true }); });
+  async function restart() {
+    await companion.close();
+    store.close();
+    store = new PersonalStore(path);
+    messenger = new Messenger(store);
+    companion = makeCompanion();
+    ({ port } = await companion.listen());
+  }
   let token;
   async function api(route, body, options = {}) {
     const response = await fetch('http://127.0.0.1:' + port + '/api/mobile/v1' + route, {
@@ -90,8 +98,9 @@ async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } =
     token = result.value.deviceToken;
     return result;
   }
-  return { store, companion, visible, hidden, api, pair, pairInput, cardCalls, cardId, cardUrl, requestId,
-    invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); },
+  return { get store() { return store; }, get companion() { return companion; }, restart,
+    visible, hidden, api, pair, pairInput, cardCalls, cardId, cardUrl, requestId,
+    invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); return checkedToken; },
     retireSource: () => { sourceRetired = true; } };
 }
 
@@ -461,7 +470,7 @@ test('mobile decisions reject stale versions and original-app-only choices and r
   assert.equal(f.store.get('thread', f.visible.id).decisions[0].version, 3);
 });
 
-test('paired consent rejects same-version drift before a new write and replays the exact accepted response', async t => {
+test('paired consent rejects same-version drift and replays its exact accepted request after a source restart', async t => {
   const f = await fixture(t);
   const id = 'dec_reviewed';
   const thread = f.store.get('thread', f.visible.id);
@@ -518,14 +527,47 @@ test('paired consent rejects same-version drift before a new write and replays t
 
   // No rejected attempt consumed this clientId. A new review can now record the same choice.
   const exact = command(review.consentDigest);
-  const recorded = await f.api(route, exact);
+  await f.restart();
+  const renewed = { ownerToken: f.invalidatePhone() };
+  assert.equal((await f.api(route, exact)).status, 401);
+  assert.equal((await preview(renewed)).consentDigest, review.consentDigest);
+  const recorded = await f.api(route, exact, renewed);
   assert.equal(recorded.status, 200);
-  assert.equal((await preview()).consentDigest, undefined);
-  assert.deepEqual(await f.api(route, exact), recorded);
+  assert.equal((await preview(renewed)).consentDigest, undefined);
+  await f.restart();
+  f.store.vault.blocked = true;
+  const later = { ownerToken: f.invalidatePhone() };
+  assert.equal((await f.api(route, exact, renewed)).status, 401);
+  assert.deepEqual(await f.api(route, exact, later), recorded);
   assert.equal(f.store.get('thread', thread.id).decisions[0].version, 2);
-  const changedReplay = await f.api(route, command('0'.repeat(64)));
+  const changedReplay = await f.api(route, command('0'.repeat(64)), later);
   assert.equal(changedReplay.status, 409);
   assert.equal(changedReplay.value.error.code, 'idempotency_conflict');
+});
+
+test('paired consent with an unavailable vault omits tags and refuses new guarded writes', async t => {
+  const f = await fixture(t);
+  f.store.vault.blocked = true;
+  const id = 'dec_vault_unavailable';
+  const thread = f.store.get('thread', f.visible.id);
+  thread.runs.push({ id: 'run_waiting', status: 'needs_input', messageId: 'none', mode: 'connection' });
+  thread.decisions.push({
+    id, runId: 'run_waiting', version: 1, state: 'pending', title: 'Confirm', summary: 'Review this destination',
+    choices: [{ key: 'reject', label: 'Decline' }],
+  });
+  f.store.put('thread', thread);
+  await f.pair();
+  const state = await f.api('/state');
+  assert.equal(state.status, 200);
+  assert.equal(state.value.approvalConsentDigests, undefined);
+  assert.equal(state.value.approvals.find(item => item.id === id).consentDigest, undefined);
+  const command = { choice: 'reject', version: 1, clientId: randomUUID() };
+  const route = '/decisions/' + id;
+  const guarded = await f.api(route, { ...command, consentDigest: '0'.repeat(64) });
+  assert.equal(guarded.status, 409);
+  assert.equal(guarded.value.error.code, 'mobile_approval_consent_changed');
+  assert.equal(f.store.get('thread', thread.id).decisions[0].state, 'pending');
+  assert.equal((await f.api(route, command)).status, 200);
 });
 
 test('card creation and its approval run with the Mac owner and access remains Agent scoped', async t => {
