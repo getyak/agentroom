@@ -176,6 +176,13 @@
 .web-agent-catalog ul { margin-top: 6px; }
 .web-agent-catalog li a { grid-template-columns: auto minmax(0, 1fr) auto; }
 .web-agent-catalog li a > svg { color: var(--web-accent); }
+.web-owned-source-list > li { border-top: 1px solid var(--web-line); padding: 10px 5px; }
+.web-owned-source-heading, .web-owned-agent-list > li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; overflow-wrap: anywhere; }
+.web-owned-source-heading h3 { margin: 0; font-size: 15px; }
+.web-owned-source-list .web-owned-agent-list { margin-top: 4px; }
+.web-owned-agent-list > li { align-items: baseline; padding: 6px 0; }
+.web-owned-source-list li :is(strong, small) { white-space: normal; }
+.web-owned-source-list > li > p { margin-inline: 0; }
 .web-conversation-pane { height: 100%; }
 .web-friend-chat .friends-chat { min-height: min(620px, calc(100dvh - 150px)); grid-template-rows: auto minmax(150px, 1fr) auto; }
 .web-friend-chat .friends-messages { height: auto; }
