@@ -113,6 +113,21 @@ try {
   await signIntoFriends(recipient, 'Native card recipient');
   const ownerGroup = invitations.getByTestId('received-agent-owner');
   await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
+  await ownerGroup.getByTestId('received-agent-owner-preferences').click();
+  const preferences = ownerGroup.getByTestId('friend-contact-preferences');
+  await preferences.getByTestId('friend-contact-preferences-edit').click();
+  await preferences.getByTestId('friend-contact-alias').fill('Native research partner');
+  await preferences.getByTestId('friend-contact-note').fill('Confirm the next draft');
+  await preferences.getByTestId('friend-contact-label').fill('Research');
+  await preferences.getByTestId('friend-contact-label-add').click();
+  await preferences.getByTestId('friend-contact-favorite').check();
+  await preferences.getByTestId('friend-contact-preferences-save').click();
+  await expect(preferences.getByTestId('friend-contact-preferences-summary')).toContainText('Confirm the next draft');
+  await ownerGroup.getByTestId('received-agent-owner-preferences').click();
+  await expect(ownerGroup).toContainText('Native research partner');
+  await invitations.getByTestId('received-agent-contact-filter').selectOption({ label: 'Research' });
+  await expect(ownerGroup).toContainText('Research');
+  console.log('PASS Electron received Agent owner preferences through the desktop account IPC');
   for (const card of [acceptedCard, declinedCard, revokedCard]) {
     await expect(row(card)).toHaveAttribute('data-invitation-id', card.id);
     await expect(row(card)).toHaveAttribute('data-status', 'pending');
