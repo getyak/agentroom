@@ -5,6 +5,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { openFriendsService } from './friends-service.mjs';
@@ -41,7 +42,7 @@ test('the public workspace entry uses the Friends session and dispatches only gr
     clock: () => clock,
     sendCode: async (_email, code) => { pin = code; },
     webAgents: [{ id: 'test-remote', name: 'Remote', url: 'http://127.0.0.1:' + upstream.address().port,
-      token: 'test-upstream-token', emails: ['allowed@example.test'] }],
+      token: 'test-upstream-token', emails: ['allowed@example.test', 'also-allowed@example.test'] }],
   });
   t.after(() => service.close());
   assert.equal(await (await fetch(service.origin)).text(), 'AgentRoom Web');
@@ -128,6 +129,57 @@ test('the public workspace entry uses the Friends session and dispatches only gr
   assert.equal((await agentPost(owner, { action: 'export', agentId })).body.turns.length, 0);
   assert.deepEqual((await agentPost(owner, withFile)).body, {jobId: fileTurn, cleared: true});
   assert.equal(requests.length, 3);
+
+  const other = await signIn('also-allowed@example.test');
+  assert.deepEqual((await agentPost(owner, { action: 'list' })).body, { agents: [{ id: agentId, name: 'Remote' }] });
+  const db = new DatabaseSync(join(root, 'data', 'friends.sqlite'));
+  t.after(() => db.close());
+  const insert = db.prepare(`INSERT INTO web_agent_turns
+    (id,owner,agent,binding,client_id,question,status,reply,created,deadline,retry_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)`);
+  const fixtureTurn = (actor, question, status = 'completed', reply = 'Café reply') => {
+    const id = randomUUID();
+    insert.run(id, actor.actorCode, agentId, 'fixture', randomUUID(), question, status, reply, clock, clock + 500_000, clock + 500_000);
+    return id;
+  };
+  const firstResult = fixtureTurn(owner, 'Cafe\u0301 earliest', 'completed', 'Different reply');
+  for (let index = 0; index < 36; index++) fixtureTurn(owner, `Question ${index}`);
+  const queued = fixtureTurn(owner, 'Queued % literal', 'queued', null);
+  const privateTurn = fixtureTurn(other, 'Other owner Café');
+  const search = { action: 'search', agentId, query: '  CAFÉ  ' };
+  const { body: firstPage } = await agentPost(owner, search);
+  assert.equal(firstPage.turns.length, 35);
+  assert.ok(firstPage.nextBefore);
+  assert.ok(firstPage.turns.every(turn => turn.id !== privateTurn && turn.readVersion === undefined));
+  const nextSearch = { ...search, before: firstPage.nextBefore, epoch: firstPage.epoch };
+  const next = await agentPost(owner, nextSearch);
+  assert.deepEqual(next.body.turns.map(turn => turn.text), ['Cafe\u0301 earliest', 'Question 0']);
+  assert.equal(next.body.nextBefore, null);
+  assert.equal((await agentPost(owner, { ...search, query: '%' })).body.turns[0].id, queued);
+  assert.equal((await agentPost(owner, { ...search, query: 'x'.repeat(101) })).status, 400);
+  assert.equal((await agentPost(other, { ...nextSearch, epoch: 0 })).status, 404);
+  assert.equal((await agentPost(stranger, search)).status, 404);
+  assert.equal((await agentPost(owner, { action: 'list' })).body.agents[0].unreadCount, 37);
+  assert.equal((await agentPost(other, { action: 'list' })).body.agents[0].unreadCount, 1);
+  const read = { action: 'read', agentId, epoch: firstPage.epoch };
+  assert.equal((await agentPost(owner, { ...read, receipts: [{ id: privateTurn, version: 0 }, { id: queued, version: 0 }] })).body.unreadCount, 37);
+  assert.equal((await agentPost(other, { ...read, epoch: 0, receipts: [{ id: firstResult, version: 0 }] })).body.unreadCount, 1);
+  const observed = (await agentPost(owner, { action: 'chat', agentId })).body.turns.find(turn => turn.status === 'completed');
+  assert.equal(typeof observed.readVersion, 'number');
+  const receipt = { id: observed.id, version: observed.readVersion };
+  assert.equal((await agentPost(owner, { ...read, receipts: [receipt] })).body.unreadCount, 36);
+  assert.equal((await agentPost(owner, { ...read, receipts: [receipt] })).body.unreadCount, 36);
+  db.prepare("UPDATE web_agent_turns SET status='unknown',error='Changed',reviewed_at=1 WHERE id=?").run(observed.id);
+  assert.equal((await agentPost(owner, { ...read, receipts: [receipt] })).body.unreadCount, 37);
+  const replaced = (await agentPost(owner, { action: 'chat', agentId })).body.turns.find(turn => turn.id === observed.id);
+  assert.notEqual(replaced.readVersion, receipt.version);
+  assert.equal((await agentPost(owner, { ...read, receipts: [{ id: observed.id, version: replaced.readVersion }] })).body.unreadCount, 36);
+  db.prepare("UPDATE web_agent_turns SET status='cancelled' WHERE id=?").run(queued);
+  const cleared = await agentPost(owner, { action: 'clear-history', agentId });
+  assert.equal(cleared.status, 200);
+  assert.equal((await agentPost(owner, nextSearch)).status, 409);
+  assert.deepEqual((await agentPost(owner, search)).body.turns, []);
+  assert.equal((await agentPost(owner, { ...read, receipts: [receipt] })).body.unreadCount, 0);
+  assert.equal((await agentPost(other, search)).body.turns[0].id, privateTurn);
 
   async function waitForTurn(id, status) {
     for (let tries = 0; tries < 50; tries++) {

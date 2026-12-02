@@ -587,8 +587,10 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 
 | Action | 参数 | 返回 |
 | --- | --- | --- |
-| `list` | 无 | `{agents}`，每个 Agent 只公开 `id`、`name` 和可选 `description` |
-| `chat` | `agentId, before?` | `{turns,hasMore,epoch}`，页内按时间从旧到新，`before` 用最旧消息的 ID |
+| `list` | 无 | `{agents}`，每个 Agent 公开 `id`、`name`、可选 `description` 和正数 `unreadCount` |
+| `chat` | `agentId, before?` | `{turns,hasMore,epoch}`，页内按时间从旧到新，`before` 用最旧消息的 ID。未读的终态记录带 `readVersion` |
+| `search` | `agentId, query, before?, epoch?` | `{turns,hasMore,epoch,nextBefore}`，在完整历史的消息、回复和已保存的进度中查找文字。`query` 至多 100 字符，后续页复用原样的 `epoch` 和 `nextBefore` |
+| `read` | `agentId, epoch, receipts` | `{epoch,unreadCount}`，最多处理 35 个 `{id,version}`，只有同一历史版本的终态记录可以确认为已读 |
 | `send` | `agentId, clientId, text, files?` | `{jobId,cleared?}`，相同 ID 与输入重用原回执；文本附件为 `{name,text}` |
 | `cancel` | `agentId, jobId` | 请求停止，结果使用 `chat` 读回 |
 | `recheck` | `agentId, jobId` | 对已知远程任务执行只读核查 |

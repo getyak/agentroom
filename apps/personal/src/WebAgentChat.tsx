@@ -10,9 +10,11 @@ type AttachedFile = { name: string; bytes: number };
 type TurnStatus = "queued" | "running" | "completed" | "failed" | "cancelled" | "unknown";
 type Turn = {
   id: string; text: string; reply?: string | null; partial?: string | null; status: TurnStatus; createdAt: string;
-  error?: string; needsReview?: boolean; canRecheck?: boolean; files?: AttachedFile[];
+  error?: string; needsReview?: boolean; canRecheck?: boolean; files?: AttachedFile[]; readVersion?: number;
 };
 type History = { turns: Turn[]; hasMore: boolean; epoch?: number };
+type SearchPage = { turns: Turn[]; nextBefore: string | null; epoch: number };
+type ReadReceipt = { id: string; version: number };
 type ExportHistory = { turns: (Omit<Turn, "files"> & {files?: Attachment[]})[]; hasMore: boolean; epoch?: number };
 type SendAttempt = { clientId: string; text: string; files?: Attachment[] };
 type JobAction = "cancel" | "recheck" | "acknowledge";
@@ -52,8 +54,8 @@ function mergeTurns(first: Turn[], second: Turn[]) {
 const textFile = /\.(?:txt|md|csv|tsv|json|log|yaml|yml)$/i;
 const attachmentLimit = 8192;
 
-function downloadJSON(name: string, value: unknown) {
-  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
+function downloadText(name: string, text: string, type: string) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement("a");
   link.href = url;
   link.download = name;
@@ -63,8 +65,8 @@ function downloadJSON(name: string, value: unknown) {
 
 const timeLabel = new Intl.DateTimeFormat("zh-CN", { dateStyle: "short", timeStyle: "short" });
 
-export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
-  agent: WebAgent; actorCode: string; onClose: () => void; onSessionChanged: () => void;
+export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRead }: {
+  agent: WebAgent; actorCode: string; onClose: () => void; onSessionChanged: () => void; onRead: () => void;
 }) {
   const draftKey = `agentroom.web.draft.${JSON.stringify([actorCode, agent.id])}`;
   const attemptKey = `${draftKey}.attempt`;
@@ -80,6 +82,10 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
   const [readingOlder, setReadingOlder] = useState(false);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState(false);
+  const [searchPage, setSearchPage] = useState<(SearchPage & { query: string })>();
+  const [searchError, setSearchError] = useState<{ query: string; message: string }>();
+  const [searchVersion, setSearchVersion] = useState(0);
+  const [searchingOlder, setSearchingOlder] = useState(false);
   const [refresh, setRefresh] = useState(0);
   const [historyError, setHistoryError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -98,6 +104,16 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
   const olderAnchor = useRef<{ element: HTMLElement; top: number }>(null);
   const requestInFlight = useRef(false);
   const jobActionInFlight = useRef(false);
+  const searchOlder = useRef<AbortController>(null);
+  const reading = useRef(new Set<string>());
+  const readReceipts = useRef(new Set<string>());
+  const term = query.trim();
+
+  const resetSearch = () => {
+    searchOlder.current?.abort();
+    setSearchPage(undefined);
+    setSearchVersion(current => current + 1);
+  };
 
   const updateDraft = (value: string) => {
     writeStored(draftKey, value);
@@ -134,6 +150,8 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
         if (cleared) {
           olderRequest.current?.abort();
           setReadingOlder(false);
+          readReceipts.current.clear();
+          resetSearch();
         }
         setTurns(current => cleared ? page.turns : mergeTurns(current, page.turns));
         if (firstPage.current || cleared) { setHasMore(page.hasMore); firstPage.current = false; }
@@ -145,6 +163,8 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
         if (controller.signal.aborted) return;
         if (webSessionChanged(error) || error instanceof RequestError && [403, 404].includes(error.status)) {
           setTurns([]);
+          setSearchPage(undefined);
+          searchOlder.current?.abort();
           setHasMore(false);
           setLoaded(false);
           firstPage.current = true;
@@ -171,14 +191,88 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
 
   useEffect(() => () => olderRequest.current?.abort(), []);
 
+  useEffect(() => {
+    if (!term) return;
+    const controller = new AbortController();
+    setSearchPage(undefined);
+    setSearchError(undefined);
+    setSearchingOlder(false);
+    const timer = window.setTimeout(() => {
+      void webAgentAction<SearchPage>(actorCode, "search", { agentId: agent.id, query: term }, controller.signal).then(page => {
+        if (!controller.signal.aborted && page.epoch >= historyEpoch.current) setSearchPage({ ...page, query: term });
+      }).catch(error => {
+        if (controller.signal.aborted) return;
+        if (webSessionChanged(error)) onSessionChanged();
+        setSearchError({ query: term, message: requestError(error) });
+      });
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+      searchOlder.current?.abort();
+    };
+  }, [actorCode, agent.id, onSessionChanged, term, searchVersion]);
+
+  useEffect(() => {
+    const node = list.current;
+    if (term || clearConfirm || !node || !turns.some(turn => turn.readVersion !== undefined)) return;
+    let frame = 0;
+    let disposed = false;
+    const check = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        if (disposed || document.hidden || !document.hasFocus() || document.querySelector("dialog[open]") || !node.clientHeight || !node.getClientRects().length) return;
+        const viewport = node.getBoundingClientRect();
+        const epoch = historyEpoch.current;
+        const receipts: ReadReceipt[] = [];
+        const marked: string[] = [];
+        for (const element of node.querySelectorAll<HTMLElement>("[data-read-id][data-read-version]")) {
+          const { readId: id, readVersion } = element.dataset;
+          const bounds = element.getBoundingClientRect();
+          const version = Number(readVersion);
+          const receipt = `${epoch}:${id}:${version}`;
+          if (!id || reading.current.has(receipt) || readReceipts.current.has(receipt) ||
+              bounds.bottom <= Math.max(viewport.top, 0) || bounds.top >= Math.min(viewport.bottom, window.innerHeight)) continue;
+          receipts.push({ id, version });
+          marked.push(receipt);
+          if (receipts.length === 35) break;
+        }
+        if (!receipts.length) return;
+        for (const receipt of marked) reading.current.add(receipt);
+        void webAgentAction<{ epoch: number; unreadCount: number }>(actorCode, "read", { agentId: agent.id, epoch, receipts }).then(result => {
+          if (result.epoch === epoch && result.epoch === historyEpoch.current) {
+            for (const receipt of marked) readReceipts.current.add(receipt);
+            onRead();
+            if (!disposed) check();
+          } else if (!disposed) setRefresh(current => current + 1);
+        }).catch(error => {
+          if (!disposed && webSessionChanged(error)) onSessionChanged();
+        }).finally(() => { for (const receipt of marked) reading.current.delete(receipt); });
+      });
+    };
+    check();
+    node.addEventListener("scroll", check, { passive: true });
+    window.addEventListener("focus", check);
+    window.addEventListener("resize", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      node.removeEventListener("scroll", check);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("resize", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [actorCode, agent.id, clearConfirm, onRead, onSessionChanged, term, turns]);
+
   useLayoutEffect(() => {
-    if (!list.current) return;
+    if (!list.current || term) return;
     if (olderAnchor.current) {
       const { element, top } = olderAnchor.current;
       list.current.scrollTop += element.getBoundingClientRect().top - top;
       olderAnchor.current = null;
-    } else if (!query && attach.current) scrollToEnd();
-  }, [turns, query, loaded]);
+    } else if (attach.current) scrollToEnd();
+  }, [turns, term, loaded]);
 
   async function loadOlder() {
     const oldest = turns[0];
@@ -190,7 +284,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     try {
       const page = await webAgentAction<History>(actorCode, "chat", { agentId: agent.id, before: oldest.id }, controller.signal);
       if (controller.signal.aborted || (page.epoch ?? 0) !== historyEpoch.current) return;
-      const element = content.current?.querySelector<HTMLElement>(".web-turn");
+      const element = list.current?.hidden ? null : content.current?.querySelector<HTMLElement>(".web-turn");
       olderAnchor.current = element ? { element, top: element.getBoundingClientRect().top } : null;
       setTurns(current => mergeTurns(page.turns, current));
       setHasMore(page.hasMore);
@@ -201,6 +295,29 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     } finally {
       olderRequest.current = null;
       if (!controller.signal.aborted) setReadingOlder(false);
+    }
+  }
+
+  async function loadOlderResults() {
+    if (!searchPage?.nextBefore || searchPage.query !== term || searchOlder.current) return;
+    const controller = new AbortController();
+    searchOlder.current = controller;
+    setSearchingOlder(true);
+    setSearchError(undefined);
+    try {
+      const older = await webAgentAction<SearchPage>(actorCode, "search", {
+        agentId: agent.id, query: term, before: searchPage.nextBefore, epoch: searchPage.epoch,
+      }, controller.signal);
+      if (controller.signal.aborted || older.epoch < historyEpoch.current) return;
+      setSearchPage(current => current === searchPage ? { ...older, turns: mergeTurns(older.turns, current.turns), query: term } : current);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (webSessionChanged(error)) onSessionChanged();
+      if (error instanceof RequestError && error.status === 409) { resetSearch(); setRefresh(current => current + 1); }
+      else setSearchError({ query: term, message: requestError(error) });
+    } finally {
+      if (searchOlder.current === controller) searchOlder.current = null;
+      if (!controller.signal.aborted) setSearchingOlder(false);
     }
   }
 
@@ -265,6 +382,9 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
         const { epoch } = await webAgentAction<{epoch: number}>(actorCode, "clear-history", { agentId: agent.id });
         historyEpoch.current = epoch;
         olderRequest.current?.abort();
+        readReceipts.current.clear();
+        resetSearch();
+        onRead();
         setTurns([]);
         setHasMore(false);
         setReadingOlder(false);
@@ -284,7 +404,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
         if (!page.hasMore || !first) break;
         before = first.id;
       }
-      downloadJSON(`agentroom-${agent.id}.json`, { agent: agent.name, turns: pages.reverse().flat() });
+      downloadText(`agentroom-${agent.id}.json`, JSON.stringify({ agent: agent.name, turns: pages.reverse().flat() }, null, 2), "application/json");
     } catch (error) {
       if (webSessionChanged(error)) onSessionChanged();
       setActionError(error instanceof RequestError ? error.message : "暂时无法操作会话记录，请刷新后重试。");
@@ -311,10 +431,41 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     }
   }
 
-  const term = query.trim().toLocaleLowerCase();
-  const visible = term ? turns.filter(turn => `${turn.text}\n${turn.reply || turn.partial || ""}`.toLocaleLowerCase().includes(term)) : turns;
+  const searchResults = searchPage?.query === term && searchPage.epoch >= historyEpoch.current ? searchPage : undefined;
+  const searchFailure = searchError?.query === term ? searchError.message : "";
   const needsReview = turns.some(turn => turn.needsReview);
   const waitForReply = !loaded || syncingSend || needsReview || turns.some(active);
+
+  const renderTurn = (turn: Turn, interactive: boolean) => <div className="web-turn" key={turn.id} data-testid={interactive ? "web-agent-turn" : "web-agent-search-turn"}>
+    <div className="web-message web-user-message" data-testid={interactive ? "web-agent-message" : undefined} data-author="user">
+      <p>{turn.text}</p>{Boolean(turn.files?.length) && <ul className="web-file-list">{turn.files?.map((file, index) => <li key={`${file.name}-${index}`}><Paperclip size={14} aria-hidden="true" />{file.name}</li>)}</ul>}<time dateTime={turn.createdAt}>{timeLabel.format(new Date(turn.createdAt))}</time>
+    </div>
+    {(turn.reply || turn.partial) && <div className="web-message web-agent-reply" data-testid={interactive ? "web-agent-message" : undefined} data-author="agent">
+      <div className="web-reply-meta"><span className="web-reply-name">{agent.name}</span>
+        {interactive && turn.status === "completed" && turn.reply && <button type="button" className="web-icon-button" aria-label="下载回复为 Markdown"
+          title="下载回复为 Markdown" data-testid="web-agent-download-reply"
+          onClick={() => downloadText(`agentroom-${turn.id}.md`, turn.reply!, "text/markdown;charset=utf-8")}><Download size={15} aria-hidden="true" /></button>}
+      </div>
+      <div data-read-id={interactive && turn.status === "completed" && turn.readVersion !== undefined ? turn.id : undefined}
+        data-read-version={interactive && turn.status === "completed" ? turn.readVersion : undefined}><RichText text={turn.reply || turn.partial || ""} /></div>
+    </div>}
+    {turn.status !== "completed" && <div className="web-turn-status" data-testid={interactive ? "web-agent-status" : undefined} data-status={turn.status}
+      data-read-id={interactive && turn.readVersion !== undefined ? turn.id : undefined}
+      data-read-version={interactive ? turn.readVersion : undefined}>
+      <span>{turn.status === "unknown" && turn.error ? turn.error : statusLabel[turn.status]}{turn.status === "failed" && turn.error ? `。${turn.error}` : ""}</span>
+      {interactive && active(turn) && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-stop" onClick={() => void updateJob("cancel", turn.id)}>
+        <Square size={13} aria-hidden="true" />{jobAction?.id === turn.id && jobAction.action === "cancel" ? "正在停止…" : turn.status === "running" ? "停止" : "取消排队"}
+      </button>}
+      {interactive && turn.needsReview && <>
+        {turn.canRecheck && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-recheck" onClick={() => void updateJob("recheck", turn.id)}>
+          {jobAction?.id === turn.id && jobAction.action === "recheck" ? "正在核查…" : "核查结果"}
+        </button>}
+        <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-acknowledge" onClick={() => void updateJob("acknowledge", turn.id)}>
+          我已在远程服务核对
+        </button>
+      </>}
+    </div>}
+  </div>;
 
   return <section className="web-chat" data-testid="web-agent-chat" aria-label={`与 ${agent.name} 的会话`}>
     <header className="web-chat-header">
@@ -332,9 +483,22 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
     </div>}
     {search && <label className="web-search web-message-search">
       <Search size={17} aria-hidden="true" />
-      <input type="search" value={query} aria-label="搜索已加载的消息" placeholder="搜索已加载的消息" data-testid="web-agent-search" onChange={event => setQuery(event.target.value)} />
+      <input type="search" value={query} aria-label="搜索聊天记录" placeholder="搜索聊天记录" data-testid="web-agent-search" maxLength={100}
+        onChange={event => setQuery(event.target.value)} />
     </label>}
-    <div className="web-chat-scroll" ref={list} onScroll={event => {
+    {term && <section className="web-chat-scroll" aria-label="搜索结果" data-testid="web-agent-search-results">
+      <div className="web-chat-content">
+        {searchFailure && <div className="web-inline-status" role="alert">{searchFailure}
+          <button type="button" className="web-button" onClick={resetSearch}>重试</button></div>}
+        {!searchResults && !searchFailure && <p className="web-empty-line" role="status">正在搜索聊天记录…</p>}
+        {searchResults && !searchResults.turns.length && <p className="web-empty-line">聊天记录中没有匹配结果。</p>}
+        {searchResults && [...searchResults.turns].reverse().map(turn => renderTurn(turn, false))}
+        {searchResults?.nextBefore && <button type="button" className="web-button web-older" data-testid="web-agent-search-more"
+          disabled={searchingOlder} onClick={() => void loadOlderResults()}>{searchingOlder ? "正在加载…" : "加载更早的匹配结果"}</button>}
+      </div>
+    </section>}
+    <div className="web-chat-scroll" ref={list} hidden={Boolean(term)} onScroll={event => {
+      if (term) return;
       const node = event.currentTarget;
       attach.current = node.scrollHeight - node.scrollTop - node.clientHeight < 72;
       setAtBottom(attach.current);
@@ -343,29 +507,8 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged }: {
         {hasMore && <button type="button" className="web-button web-older" disabled={readingOlder} data-testid="web-agent-older" onClick={() => void loadOlder()}>{readingOlder ? "正在加载…" : "加载更早的消息"}</button>}
         {historyError && <div className="web-inline-status" role="alert">{historyError}<button type="button" className="web-button" onClick={() => setRefresh(current => current + 1)}>重试</button></div>}
         {!loaded && !historyError && <p className="web-empty-line" role="status">正在读取会话…</p>}
-        {loaded && visible.length === 0 && <p className="web-empty-line">{term ? "已加载的消息中没有匹配结果。" : "发条消息，开始这段会话。"}</p>}
-        {visible.map(turn => <div className="web-turn" key={turn.id} data-testid="web-agent-turn">
-          <div className="web-message web-user-message" data-testid="web-agent-message" data-author="user">
-            <p>{turn.text}</p>{Boolean(turn.files?.length) && <ul className="web-file-list">{turn.files?.map((file, index) => <li key={`${file.name}-${index}`}><Paperclip size={14} aria-hidden="true" />{file.name}</li>)}</ul>}<time dateTime={turn.createdAt}>{timeLabel.format(new Date(turn.createdAt))}</time>
-          </div>
-          {(turn.reply || turn.partial) && <div className="web-message web-agent-reply" data-testid="web-agent-message" data-author="agent">
-            <span className="web-reply-name">{agent.name}</span><RichText text={turn.reply || turn.partial || ""} />
-          </div>}
-          {turn.status !== "completed" && <div className="web-turn-status" data-testid="web-agent-status" data-status={turn.status}>
-            <span>{turn.status === "unknown" && turn.error ? turn.error : statusLabel[turn.status]}{turn.status === "failed" && turn.error ? `。${turn.error}` : ""}</span>
-            {active(turn) && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-stop" onClick={() => void updateJob("cancel", turn.id)}>
-              <Square size={13} aria-hidden="true" />{jobAction?.id === turn.id && jobAction.action === "cancel" ? "正在停止…" : turn.status === "running" ? "停止" : "取消排队"}
-            </button>}
-            {turn.needsReview && <>
-              {turn.canRecheck && <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-recheck" onClick={() => void updateJob("recheck", turn.id)}>
-                {jobAction?.id === turn.id && jobAction.action === "recheck" ? "正在核查…" : "核查结果"}
-              </button>}
-              <button type="button" className="web-button" disabled={Boolean(jobAction)} data-testid="web-agent-acknowledge" onClick={() => void updateJob("acknowledge", turn.id)}>
-                我已在远程服务核对
-              </button>
-            </>}
-          </div>}
-        </div>)}
+        {loaded && turns.length === 0 && <p className="web-empty-line">发条消息，开始这段会话。</p>}
+        {turns.map(turn => renderTurn(turn, true))}
       </div>
     </div>
     {!atBottom && !term && <button type="button" className="web-button web-jump" onClick={scrollToEnd}><ArrowDown size={15} aria-hidden="true" /> 回到最新消息</button>}

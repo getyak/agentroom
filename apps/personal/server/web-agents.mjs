@@ -8,6 +8,8 @@ const jobId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const fields = {
   list: [],
   chat: ['agentId', 'before'],
+  search: ['agentId', 'query', 'before', 'epoch'],
+  read: ['agentId', 'epoch', 'receipts'],
   export: ['agentId', 'before'],
   'clear-history': ['agentId'],
   send: ['agentId', 'clientId', 'text', 'files'],
@@ -25,6 +27,7 @@ const fileTypes = /\.(?:txt|md|csv|tsv|json|log|yaml|yml)$/i;
 const maxFileBytes = 8192;
 const maxAttachmentBytes = 16_384;
 const invalidControl = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
+const terminalStatuses = "'completed','failed','cancelled','unknown'";
 const maxReply = 12000;
 const leaseTime = 25_000;
 const runTime = 180_000;
@@ -38,7 +41,9 @@ export function webAgentsFromEnv(env) {
     if (!info.isFile() || info.size > 64_000 || (process.getuid && (info.uid !== process.getuid() || info.mode & 0o077))) {
       throw new Error('Web Agent configuration must be a private file owned by the service user');
     }
-    return JSON.parse(readFileSync(descriptor, 'utf8'));
+    const source = readFileSync(descriptor, 'utf8');
+    try { return JSON.parse(source); }
+    catch { throw new Error('Invalid Web Agent configuration JSON'); }
   } finally {
     closeSync(descriptor);
   }
@@ -120,7 +125,7 @@ export class WebAgentService {
         binding TEXT NOT NULL, client_id TEXT NOT NULL, question TEXT NOT NULL, status TEXT NOT NULL,
         reply TEXT, partial TEXT, error TEXT, created INTEGER NOT NULL, deadline INTEGER NOT NULL,
         task_id TEXT, retry_at INTEGER NOT NULL, lease_id TEXT, lease_until INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, reviewed_at INTEGER,
-        files_json TEXT, request_hash TEXT, cleared_at INTEGER,
+        files_json TEXT, request_hash TEXT, cleared_at INTEGER, read_version INTEGER NOT NULL DEFAULT 0, read_at INTEGER,
         UNIQUE(owner, agent, client_id)
       );
       CREATE INDEX IF NOT EXISTS web_agent_history ON web_agent_turns(owner, agent);
@@ -136,6 +141,16 @@ export class WebAgentService {
     if (!columns.some(field => field.name === 'files_json')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN files_json TEXT');
     if (!columns.some(field => field.name === 'request_hash')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN request_hash TEXT');
     if (!columns.some(field => field.name === 'cleared_at')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN cleared_at INTEGER');
+    if (!columns.some(field => field.name === 'read_version')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN read_version INTEGER NOT NULL DEFAULT 0');
+    if (!columns.some(field => field.name === 'read_at')) this.db.exec('ALTER TABLE web_agent_turns ADD COLUMN read_at INTEGER');
+    this.db.exec(`
+      CREATE INDEX IF NOT EXISTS web_agent_unread ON web_agent_turns(owner, agent)
+        WHERE read_at IS NULL AND cleared_at IS NULL AND status IN (${terminalStatuses});
+      CREATE TRIGGER IF NOT EXISTS web_agent_read_version AFTER UPDATE OF status,reply,error ON web_agent_turns
+        WHEN NEW.cleared_at IS NULL AND (NEW.status IS NOT OLD.status OR NEW.reply IS NOT OLD.reply OR NEW.error IS NOT OLD.error)
+        BEGIN UPDATE web_agent_turns SET read_version=OLD.read_version+1,read_at=NULL WHERE id=NEW.id; END;
+    `);
+    this.db.function('web_agent_search_normalize', { deterministic: true }, value => (value ?? '').normalize('NFC').toLowerCase());
     if (this.catalog.size) {
       this.timer = setInterval(() => this.tick(), 700);
       this.timer.unref();
@@ -155,23 +170,72 @@ export class WebAgentService {
     if (input.action === 'list') {
       const agents = [...this.catalog.keys()].flatMap(id => {
         const entry = this.agentFor(owner, id);
-        return entry ? [entry.view] : [];
+        if (!entry) return [];
+        const unreadCount = this.unread(owner, id);
+        return [{ ...entry.view, ...(unreadCount && { unreadCount }) }];
       });
       return { agents };
     }
     if (typeof input.agentId !== 'string' || !agentId.test(input.agentId)) throw invalid();
     const entry = this.agentFor(owner, input.agentId);
     if (!entry) throw unavailable();
-    if (input.action === 'chat' || input.action === 'export') return this.chat(owner, input, entry.binding);
+    if (input.action === 'chat' || input.action === 'export' || input.action === 'search') {
+      return this.transaction(() => this.chat(owner, input, entry.binding));
+    }
+    if (input.action === 'read') return this.read(owner, input);
     if (input.action === 'clear-history') return this.clear(owner, input.agentId);
     if (input.action === 'cancel') return this.cancel(owner, input);
     if (input.action === 'acknowledge' || input.action === 'recheck') return this.review(owner, input, entry.binding);
     return this.send(owner, input, entry.binding);
   }
 
-  chat(owner, { action, agentId: agent, before }, binding) {
+  transaction(work, immediate = false) {
+    this.db.exec(immediate ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    try {
+      const result = work();
+      this.db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  epoch(owner, agent) {
+    return this.db.prepare('SELECT COALESCE(MAX(cleared_at),0) AS epoch FROM web_agent_turns WHERE owner=? AND agent=?').get(owner, agent).epoch;
+  }
+
+  unread(owner, agent) {
+    return this.db.prepare(`SELECT COUNT(*) AS count FROM web_agent_turns WHERE owner=? AND agent=? AND read_at IS NULL
+      AND cleared_at IS NULL AND status IN (${terminalStatuses})`).get(owner, agent).count;
+  }
+
+  read(owner, { agentId: agent, epoch, receipts }) {
+    if (!Number.isSafeInteger(epoch) || epoch < 0 || !Array.isArray(receipts) || !receipts.length || receipts.length > pageSize ||
+        receipts.some(receipt => !receipt || typeof receipt.id !== 'string' || !jobId.test(receipt.id) ||
+          !Number.isSafeInteger(receipt.version) || receipt.version < 0 || Object.keys(receipt).some(key => !['id', 'version'].includes(key)))) throw invalid();
+    return this.transaction(() => {
+      const current = this.epoch(owner, agent);
+      if (current === epoch) {
+        const update = this.db.prepare(`UPDATE web_agent_turns SET read_at=? WHERE owner=? AND agent=? AND id=? AND read_version=?
+          AND read_at IS NULL AND cleared_at IS NULL AND status IN (${terminalStatuses})`);
+        const now = this.clock();
+        for (const receipt of receipts) update.run(now, owner, agent, receipt.id, receipt.version);
+      }
+      return { epoch: current, unreadCount: this.unread(owner, agent) };
+    }, true);
+  }
+
+  chat(owner, { action, agentId: agent, before, query, epoch: requestedEpoch }, binding) {
     const size = action === 'export' ? 16 : pageSize;
-    const epoch = this.db.prepare('SELECT COALESCE(MAX(cleared_at),0) AS epoch FROM web_agent_turns WHERE owner=? AND agent=?').get(owner, agent).epoch;
+    const epoch = this.epoch(owner, agent);
+    let term;
+    if (action === 'search') {
+      if (typeof query !== 'string' || !query.trim() || query.length > 100 || invalidControl.test(query) ||
+          (requestedEpoch !== undefined && (!Number.isSafeInteger(requestedEpoch) || requestedEpoch < 0))) throw invalid();
+      if (requestedEpoch !== undefined && requestedEpoch !== epoch) throw conflict();
+      term = query.trim().normalize('NFC').toLowerCase();
+    }
     let beforeRow = Number.MAX_SAFE_INTEGER;
     if (before !== undefined) {
       if (typeof before !== 'string' || !jobId.test(before)) throw invalid();
@@ -179,13 +243,19 @@ export class WebAgentService {
       if (!cursor) throw unavailable();
       beforeRow = cursor.rowid;
     }
-    const rows = this.db.prepare(`SELECT id,question,status,reply,partial,error,created,reviewed_at,task_id,binding,files_json FROM web_agent_turns
-      WHERE owner=? AND agent=? AND cleared_at IS NULL AND rowid<? ORDER BY rowid DESC LIMIT ?`).all(owner, agent, beforeRow, size + 1);
+    const match = term === undefined ? '' : ` AND (instr(web_agent_search_normalize(question),?) OR
+      instr(web_agent_search_normalize(reply),?) OR instr(web_agent_search_normalize(partial),?))`;
+    const rows = this.db.prepare(`SELECT id,question,status,reply,partial,error,created,reviewed_at,task_id,binding,files_json,read_at,read_version FROM web_agent_turns
+      WHERE owner=? AND agent=? AND cleared_at IS NULL AND rowid<?${match} ORDER BY rowid DESC LIMIT ?`)
+      .all(owner, agent, beforeRow, ...(term === undefined ? [] : [term, term, term]), size + 1);
+    const hasMore = rows.length > size;
     return {
-      epoch, hasMore: rows.length > size,
+      epoch, hasMore,
+      ...(action === 'search' && { nextBefore: hasMore ? rows[size - 1].id : null }),
       turns: rows.slice(0, size).reverse().map(row => ({
         id: row.id, text: row.question, reply: row.reply, status: row.status, createdAt: new Date(row.created).toISOString(),
         ...(row.partial && { partial: row.partial }), ...(row.error && { error: row.error }),
+        ...(action === 'chat' && row.read_at === null && row.status !== 'queued' && row.status !== 'running' && { readVersion: row.read_version }),
         ...(row.files_json && { files: JSON.parse(row.files_json).map(file => action === 'export'
           ? file : { name: file.name, bytes: Buffer.byteLength(file.text) }) }),
         ...(row.status === 'unknown' && row.reviewed_at === null && {
@@ -227,23 +297,18 @@ export class WebAgentService {
   }
 
   clear(owner, agent) {
-    this.db.exec('BEGIN IMMEDIATE');
-    try {
+    return this.transaction(() => {
       if (this.db.prepare(`SELECT 1 FROM web_agent_turns WHERE owner=? AND agent=? AND
         (status IN ('queued','running') OR (status='unknown' AND reviewed_at IS NULL)) LIMIT 1`).get(owner, agent)) throw unresolved();
       const older = this.db.prepare('SELECT id,question FROM web_agent_turns WHERE owner=? AND agent=? AND request_hash IS NULL AND cleared_at IS NULL').all(owner, agent);
       const bind = this.db.prepare('UPDATE web_agent_turns SET request_hash=? WHERE id=?');
       for (const row of older) bind.run(this.accountMac('web-agent-request', owner, agent, row.question, []), row.id);
-      const previous = this.db.prepare('SELECT COALESCE(MAX(cleared_at),0) AS epoch FROM web_agent_turns WHERE owner=? AND agent=?').get(owner, agent).epoch;
+      const previous = this.epoch(owner, agent);
       const next = Math.max(this.clock(), previous + 1);
       const result = this.db.prepare(`UPDATE web_agent_turns SET cleared_at=?,question='',reply=NULL,partial=NULL,error=NULL,task_id=NULL,files_json=NULL
          WHERE owner=? AND agent=? AND cleared_at IS NULL`).run(next, owner, agent);
-      this.db.exec('COMMIT');
       return { epoch: result.changes ? next : previous };
-    } catch (error) {
-      this.db.exec('ROLLBACK');
-      throw error;
-    }
+    }, true);
   }
 
   cancel(owner, { agentId: agent, jobId: id }) {

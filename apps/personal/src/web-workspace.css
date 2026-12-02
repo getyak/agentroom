@@ -144,6 +144,8 @@
 .web-inbox-items li :is(strong, small), .web-agent-catalog li :is(strong, small) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .web-inbox-items li strong, .web-agent-catalog li strong { font-weight: 620; }
 .web-inbox-items li small, .web-agent-catalog li small { color: var(--web-muted); }
+.web-inbox-title { display: flex; align-items: center; gap: 7px; }
+.web-unread-badge { flex: none; padding: 0 5px; border-radius: 12px; background: var(--web-accent); color: white; font-size: 11px; font-weight: 650; }
 .web-identity { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: var(--web-accent); background: #deebe1; }
 .web-person-mark { border-radius: 50%; }
 .web-conversation-detail { min-width: 0; min-height: 0; background: var(--web-panel); }
@@ -206,7 +208,9 @@
 .web-user-message p { margin: 0; white-space: pre-wrap; }
 .web-user-message time { display: block; text-align: end; color: var(--web-muted); font-size: 11px; margin-top: 4px; }
 .web-agent-reply { align-self: flex-start; max-width: 100%; }
-.web-reply-name { display: block; margin-bottom: 5px; color: var(--web-muted); font-size: 12px; font-weight: 600; }
+.web-reply-meta { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
+.web-reply-meta .web-icon-button { width: 29px; height: 29px; }
+.web-reply-name { display: block; color: var(--web-muted); font-size: 12px; font-weight: 600; }
 .web-agent-reply .prose { font-size: 15px; line-height: 1.65; }
 .web-agent-reply .prose > :first-child { margin-top: 0; }
 .web-agent-reply .prose > :last-child { margin-bottom: 0; }

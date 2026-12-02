@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type MouseEvent, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Bot, Laptop, MessageCircle, Search, Settings2, Users } from "lucide-react";
 import type { FriendsState } from "./Friends";
 import type { FriendRoomSummary } from "./FriendsGroups";
@@ -72,24 +72,45 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   const [catalog, setCatalog] = useState<Catalog>();
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
+  const [catalogVersion, setCatalogVersion] = useState(0);
   const [runners, setRunners] = useState<PairedRunner[]>();
   const [runnerError, setRunnerError] = useState("");
   const { code } = profile;
   const reload = () => setRevision(current => current + 1);
+  const onRead = useCallback(() => setCatalogVersion(current => current + 1), []);
   const inboxOpen = route.view === "chats";
 
   useEffect(() => {
     const controller = new AbortController();
-    setError("");
-    void webAgentAction<Catalog>(code, "list", {}, controller.signal).then(result => {
-      if (!controller.signal.aborted) setCatalog(result);
-    }).catch(error => {
-      if (controller.signal.aborted) return;
-      if (webSessionChanged(error)) { setCatalog(undefined); onSessionChanged(); }
-      setError("暂时无法读取远程 Agent。");
-    });
-    return () => controller.abort();
-  }, [code, onSessionChanged, revision]);
+    let timer: number | undefined;
+    let inFlight = false;
+    const refresh = async (initial = false) => {
+      if (controller.signal.aborted || (!initial && document.hidden) || inFlight) return;
+      window.clearTimeout(timer);
+      inFlight = true;
+      try {
+        const result = await webAgentAction<Catalog>(code, "list", {}, controller.signal);
+        if (!controller.signal.aborted) { setCatalog(result); setError(""); }
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (webSessionChanged(error)) { setCatalog(undefined); onSessionChanged(); }
+        setError("暂时无法读取远程 Agent。");
+      } finally {
+        inFlight = false;
+        if (!controller.signal.aborted && inboxOpen) timer = window.setTimeout(() => void refresh(), 8000);
+      }
+    };
+    const wake = () => { if (inboxOpen) void refresh(); };
+    document.addEventListener("visibilitychange", wake);
+    window.addEventListener("online", wake);
+    void refresh(true);
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", wake);
+      window.removeEventListener("online", wake);
+    };
+  }, [catalogVersion, code, inboxOpen, onSessionChanged, revision]);
 
   useEffect(() => {
     if (!inboxOpen) return;
@@ -142,7 +163,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     </header>
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
       agents={agents} people={people} rooms={state.rooms ?? []} runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
-      error={error} runnerError={runnerError} go={go} onReload={reload} onSessionChanged={onSessionChanged} />}
+      error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
       <div className="web-page-inner"><header className="web-page-header"><h1>联系人</h1></header>
         <Friends browser webWorkspace={{ onOpenChat: person => go({ view: "chats", person: person.code }), onOpenGroup: group => go({ view: "chats", group }) }} />
@@ -175,12 +196,12 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
   </div>;
 }
 
-type InboxRow = { id: string; name: string; description?: string; status?: string; symbol: ReactNode };
+type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; symbol: ReactNode };
 
-function ConversationWorkspace({ route, profile, agents, people, rooms, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onSessionChanged }: {
+function ConversationWorkspace({ route, profile, agents, people, rooms, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
   route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
   loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
-  onReload: () => void; onSessionChanged: () => void;
+  onReload: () => void; onRead: () => void; onSessionChanged: () => void;
 }) {
   const [query, setQuery] = useState("");
   const term = query.trim().toLocaleLowerCase();
@@ -221,13 +242,14 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, runners,
             data-runner-id={kind === "runner" ? row.id : undefined} data-status={row.status}
             aria-current={route[kind] === row.id ? "page" : undefined} onClick={event => intercept(event, next, go)}>
             <span className={`web-identity${kind === "person" ? " web-person-mark" : ""}`} aria-hidden="true">{row.symbol}</span>
-            <span><strong>{row.name}</strong>{row.description && <small>{row.description}</small>}</span>
+            <span><span className="web-inbox-title"><strong>{row.name}</strong>{Boolean(row.unreadCount) && <span className="web-unread-badge" data-testid="web-agent-unread"
+              aria-label={`${row.unreadCount} 条未读结果`}>{row.unreadCount! > 99 ? "99+" : row.unreadCount}</span>}</span>{row.description && <small>{row.description}</small>}</span>
           </a></li>;
         })}</ul></section>)}
       </div>
     </aside>
     <div className="web-conversation-detail">
-      {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onSessionChanged={onSessionChanged} /> :
+      {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
         person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser
           webWorkspace={{ groupId: route.group, onOpenGroup: openGroup, onCloseChat: back }} /></section> :
