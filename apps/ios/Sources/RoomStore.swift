@@ -583,7 +583,7 @@ final class RoomStore {
         guard let transport = self.source(source.id) else { return false }
         return await perform(default: false) {
             _ = try await transport.call(Success.self, "device", method: "DELETE")
-            guard self.account?.token == transport.account.token else { return false }
+            guard self.isCurrentSource(transport) else { return false }
             let remaining = self.sourceCredentials.filter { $0.sourceId != source.id }
             try RoomKeychain.save(remaining, key: "sources")
             self.sourceCredentials = remaining
@@ -678,14 +678,16 @@ final class RoomStore {
               let transport = agentRunSource(route) else { return nil }
         do {
             let phase = try await agentRunPhase(route, using: transport)
-            guard !Task.isCancelled, isCurrentSource(transport) else { return nil }
-            if phase.isTerminal { agentRunActivities.stop(routeID: route.id, phase: phase) }
+            guard !Task.isCancelled, agentRunActivities.route?.id == routeID,
+                  isCurrentSource(transport) else { return nil }
             let result = try await transport.call(SourceThread.self, "threads/\(route.threadID)")
-            guard !Task.isCancelled, isCurrentSource(transport),
+            agentRunActivities.forgetDismissed()
+            guard !Task.isCancelled, agentRunActivities.route?.id == routeID, isCurrentSource(transport),
                   let thread = result.thread, thread.id == route.threadID else { return nil }
+            if phase.isTerminal { agentRunActivities.stop(routeID: route.id, phase: phase) }
             return retain(thread, sourceId: route.sourceID)
         } catch {
-            if !Task.isCancelled, isCurrentSource(transport) {
+            if !Task.isCancelled, agentRunActivities.route?.id == routeID, isCurrentSource(transport) {
                 stopUnavailableAgentRun(route, error: error)
                 errorMessage = String(localized: "Couldn’t open the tracked run.")
             }
