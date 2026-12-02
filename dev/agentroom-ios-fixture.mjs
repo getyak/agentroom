@@ -341,7 +341,7 @@ control = createServer(async (request, response) => {
         const researchId = inference ? agentId : randomUUID();
         receivedCards = {
           accepted: await share('Research Agent', emails.phone, researchId, Boolean(inference)),
-          repeated: await share('Research Agent', emails.phone, researchId),
+          repeated: await share('Research Agent trial access', emails.phone, researchId),
           declined: await share('Planner Agent', emails.phone),
           revocable: await share('Audit Agent', emails.phone),
           alternate: await share('Alternate Agent', emails.alternate),

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Bot } from "lucide-react";
 import { api, RequestError } from "./api";
 import { friendError } from "./friend-api";
@@ -27,6 +27,7 @@ const statusLabel: Record<ReceivedAgentStatus, string> = {
   awaiting_approval: "等待所有者批准", denied: "未获访问权限", expired: "访问权限已到期",
 };
 const expiryFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
+const grantDateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
 
 function groupReceivedAgents(invitations: ReceivedAgentInvitation[]) {
   const agents = new Map<string, [ReceivedAgentInvitation, ...ReceivedAgentInvitation[]]>();
@@ -55,6 +56,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
   const [label, setLabel] = useState("");
   const [notice, setNotice] = useState("");
   const [accessTime, setAccessTime] = useState(Date.now);
+  const grantContextPrefix = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const operation = useRef(false);
   const reconcileAfterOperation = useRef(false);
@@ -196,8 +198,9 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
       (!activeLabel || preference?.labels.some(name => contactLabelNameKey(name) === activeLabel)));
   });
 
-  const renderInvitation = (invitation: ReceivedAgentInvitation, showAgent: boolean) => {
+  const renderInvitation = (invitation: ReceivedAgentInvitation, headingAgent?: ReceivedAgentInvitation["agent"]) => {
     const { id, agent, url } = invitation;
+    const contextId = `${grantContextPrefix}-${id}`;
     const { status, action, expiresAt, shareExpired, waitsForFirstApproval } = receivedAgentAccess(invitation, accessTime);
     const sameOriginLink = action && url && !onOpen && readFriendShareUrl(url, location.origin)?.kind === "card"
       ? receivedAgentResumeHref(invitation.conversationId, action, url, receivedAgentResume) : undefined;
@@ -206,9 +209,11 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     return <div className="friends-row received-agent-row" key={id}
       data-testid="received-agent-row" data-invitation-id={id} data-status={status}>
       <div className="received-agent-identity">
-        {showAgent && <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>}
-        <span>{showAgent && <><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</>}
-          <small className="received-agent-grant-scope">{invitation.audience === "friend" ? "好友分享" : "邮箱分享"} · <time dateTime={new Date(invitation.createdAt).toISOString()}>{expiryFormat.format(invitation.createdAt)}</time></small>
+        {!headingAgent && <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>}
+        <span id={contextId}>
+          {agent.name !== headingAgent?.name && <strong>{agent.name}</strong>}
+          {agent.description && agent.description !== headingAgent?.description && <small>{agent.description}</small>}
+          <small>{invitation.audience === "friend" ? "好友分享" : "邮箱分享"} · <time dateTime={new Date(invitation.createdAt).toISOString()}>{(headingAgent ? grantDateFormat : expiryFormat).format(invitation.createdAt)}</time></small>
           <small className="received-agent-state" data-testid="received-agent-access-state">{shareExpired ? "分享已到期"
             : status === "accepted" && waitsForFirstApproval ? "已接受邀请" : statusLabel[status]}</small>
           {invitation.requiresApproval && (status === "pending" || status === "accepted" && waitsForFirstApproval) &&
@@ -217,12 +222,12 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
             data-testid="received-agent-access-expiry">{expiryFormat.format(expiresAt)}</time></small>}</span>
       </div>
       {status === "pending" ? <div className="friends-actions">
-        <button type="button" className="friends-button primary" disabled={Boolean(busy)} data-testid="received-agent-accept" aria-label={`接受 ${agent.name} 的 Agent 邀请`}
+        <button type="button" className="friends-button primary" disabled={Boolean(busy)} data-testid="received-agent-accept" aria-label={`接受 ${agent.name} 的 Agent 邀请`} aria-describedby={contextId}
           onClick={() => void respond(id, "accept")}>接受</button>
-        <button type="button" className="friends-text" disabled={Boolean(busy)} data-testid="received-agent-decline" aria-label={`拒绝 ${agent.name} 的 Agent 邀请`}
+        <button type="button" className="friends-text" disabled={Boolean(busy)} data-testid="received-agent-decline" aria-label={`拒绝 ${agent.name} 的 Agent 邀请`} aria-describedby={contextId}
           onClick={() => void respond(id, "decline")}>拒绝</button>
-      </div> : sameOriginLink ? <a className="friends-button" href={sameOriginLink} data-testid={actionTestId}>{actionLabel}</a>
-        : action && url && onOpen && <button type="button" className="friends-button" disabled={Boolean(busy)} data-testid={actionTestId}
+      </div> : sameOriginLink ? <a className="friends-button" href={sameOriginLink} data-testid={actionTestId} aria-describedby={contextId}>{actionLabel}</a>
+        : action && url && onOpen && <button type="button" className="friends-button" disabled={Boolean(busy)} data-testid={actionTestId} aria-describedby={contextId}
           onClick={() => void run(id, async () => { await onOpen(url, invitation); })}>{actionLabel}</button>}
     </div>;
   };
@@ -260,7 +265,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
         所有者 {group.person.name} · <bdi>{group.person.code}</bdi>
       </p>
       {editingOwner === group.person.code && <SyncedFriendContactPreferences actorCode={actorCode} code={group.person.code} />}
-      {scope === "pending" ? group.invitations.map(invitation => renderInvitation(invitation, true))
+      {scope === "pending" ? group.invitations.map(invitation => renderInvitation(invitation))
         : groupReceivedAgents(group.invitations).map(grants => {
           const { agent } = grants[0];
           const many = grants.length > 1;
@@ -270,7 +275,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
               <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>
               <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>
             </div>}
-            {grants.map(invitation => renderInvitation(invitation, !many))}
+            {grants.map(invitation => renderInvitation(invitation, many ? agent : undefined))}
           </article>;
         })}
     </div>)}

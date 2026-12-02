@@ -83,7 +83,8 @@ struct RoomContactAgentsView: View {
                         .accessibilityIdentifier("room-received-agent-card-\(key)")
                     ForEach(shares) { invitation in
                         if invitation.id != shares.first?.id { Divider() }
-                        RoomReceivedAgentRow(store: store, route: route, invitation: invitation, openChat: openChat)
+                        RoomReceivedAgentRow(store: store, route: route, invitation: invitation,
+                                             headingAgent: latest.agent, openChat: openChat)
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -287,6 +288,7 @@ private struct RoomReceivedAgentRow: View {
     let store: RoomStore
     let route: RoomContactRoute
     let invitation: RoomReceivedAgentInvitation
+    let headingAgent: RoomReceivedAgentInvitation.Agent
     let openChat: (RoomChat) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -305,12 +307,17 @@ private struct RoomReceivedAgentRow: View {
 
     private func invitationCard(status: RoomReceivedAgentInvitation.Status, shareExpired: Bool) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            if let audience = invitation.audience {
-                let shareTitle: LocalizedStringKey = audience == .friend ? "Friend share" : "Email share"
+            if invitation.agent.name != headingAgent.name {
+                Text(invitation.agent.name).font(.subheadline.weight(.medium))
+            }
+            if !invitation.agent.description.isEmpty && invitation.agent.description != headingAgent.description {
+                Text(invitation.agent.description).font(.caption).foregroundStyle(.secondary)
+            }
+            if let shareTitle {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(shareTitle)
                     if let createdAt = invitation.createdAt {
-                        Text(createdAt, format: .dateTime.month().day().hour().minute())
+                        Text(createdAt, format: .dateTime.month().day().hour().minute().second())
                     }
                 }
                 .font(.caption)
@@ -344,6 +351,16 @@ private struct RoomReceivedAgentRow: View {
         .padding(.vertical, 4)
     }
 
+    private var shareTitle: String? {
+        invitation.audience.map { $0 == .friend ? String(localized: "Friend share") : String(localized: "Email share") }
+    }
+
+    private var grantContext: String {
+        [invitation.agent.name, shareTitle, invitation.createdAt?.formatted(date: .abbreviated, time: .standard)]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
     private func statusTitle(_ status: RoomReceivedAgentInvitation.Status) -> LocalizedStringKey {
         switch status {
         case .pending: "Pending"
@@ -368,6 +385,7 @@ private struct RoomReceivedAgentRow: View {
                     Text("Accept").frame(minHeight: 44)
                 }
                 .roomProminentButtonStyle()
+                .accessibilityHint(Text(grantContext))
                 .accessibilityIdentifier("room-received-agent-accept-\(invitation.id)")
                 Button {
                     Task { await store.answerReceivedAgent(invitation.id, from: route, decision: .decline) }
@@ -375,6 +393,7 @@ private struct RoomReceivedAgentRow: View {
                     Text("Decline").frame(minHeight: 44)
                 }
                 .buttonStyle(.bordered)
+                .accessibilityHint(Text(grantContext))
                 .accessibilityIdentifier("room-received-agent-decline-\(invitation.id)")
             }
         } else if invitation.canOpenChat, status != .declined {
@@ -389,6 +408,7 @@ private struct RoomReceivedAgentRow: View {
                     .frame(minHeight: 44)
             }
             .buttonStyle(.bordered)
+            .accessibilityHint(Text(grantContext))
             .accessibilityIdentifier(mayChat ? "room-received-agent-open-\(invitation.id)" : "room-received-agent-access-\(invitation.id)")
         }
     }

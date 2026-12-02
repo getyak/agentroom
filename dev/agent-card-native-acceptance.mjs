@@ -117,6 +117,7 @@ try {
   await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
   await expect(ownerGroup.getByTestId('received-agent-card')).toHaveCount(1);
   await expect(ownerGroup.getByTestId('received-agent-row')).toHaveCount(3);
+  await expect(row(acceptedCard)).toContainText(acceptedCard.name);
   const localAccount = (await request({ path: '/api/friends', method: 'GET' })).body;
   const legacyLabel = await request({ path: '/api/contact-labels', method: 'POST', body: {
     action: 'assign', target: JSON.stringify(['friends', localAccount.origin, localAccount.profile.code, owner.profile.code]), name: 'Legacy',

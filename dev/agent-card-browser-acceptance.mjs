@@ -466,7 +466,7 @@ try {
   const ownShare = cards.find(card => card.name === gatedName);
   assert.equal(ownShare?.requiresApproval, true);
   const { card: secondShare } = await workspaceRequest('/friends', {
-    action: 'card-create', clientId: randomUUID(), localAgentId: ownShare.localAgentId, name: gatedName,
+    action: 'card-create', clientId: randomUUID(), localAgentId: ownShare.localAgentId, name: 'Independent trial access',
     audience: 'email', recipient: gatedEmail,
   });
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-directed-approval-receipt.png') });
@@ -482,6 +482,7 @@ try {
   const secondRow = verifiedRecipient.getByTestId('received-agent-row')
     .and(verifiedRecipient.locator(`[data-invitation-id="${secondShare.id}"]`));
   await expect(verifiedRecipient.getByTestId('received-agent-card')).toHaveCount(1);
+  await expect(row).toContainText(gatedName);
   await secondRow.getByTestId('received-agent-decline').click();
   await expect(secondRow).toHaveAttribute('data-status', 'declined');
   await expect(row.getByTestId('received-agent-approval-policy')).toBeVisible();
