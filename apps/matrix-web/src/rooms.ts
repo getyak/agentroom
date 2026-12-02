@@ -58,6 +58,7 @@ export function selectedImage(room: Room, mxid: string, eventId: string): ImageA
   if (!creation?.startsWith('$') || !encryption?.startsWith('$') || !membership?.startsWith('$') || own?.isRedacted() ||
       own?.getSender() !== mxid || own.getOriginalContent().membership !== 'join') return undefined;
   const event = room.getLiveTimeline().getEvents().slice(-timelineLimit).find(candidate => candidate.getId() === eventId);
-  const image = event && imageEvent(event);
+  if (!event || event.getRoomId() !== room.roomId) return undefined;
+  const image = imageEvent(event);
   return image && { ...image, roomId: room.roomId, generation: { creation, encryption, membership } };
 }

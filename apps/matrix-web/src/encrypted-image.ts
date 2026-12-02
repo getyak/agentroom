@@ -241,7 +241,7 @@ export async function matrixImageProof(session: Pick<Session, 'home' | 'token' |
   const event = object(wire), content = object(event?.content);
   const relations = object(object(event?.unsigned)?.['m.relations']);
   if (!event || !unredacted(event) || (relations && Object.hasOwn(relations, 'm.replace')) || event.event_id !== anchor.eventId || event.sender !== anchor.from ||
-      event.type !== 'm.room.encrypted' || Object.hasOwn(event, 'state_key') || (event.room_id !== undefined && event.room_id !== anchor.roomId) ||
+      event.type !== 'm.room.encrypted' || Object.hasOwn(event, 'state_key') || event.room_id !== anchor.roomId ||
       content?.algorithm !== megolm || content?.ciphertext !== anchor.ciphertext) throw unavailable();
   signal.throwIfAborted();
   guard();

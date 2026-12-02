@@ -1,5 +1,7 @@
 export type ImagePreviewView = { state: 'loading' | 'unavailable' } | { state: 'ready'; url: string };
-type PreviewRequest = { current: () => boolean; controller: AbortController; view: ImagePreviewView };
+type ImageProof = (signal: AbortSignal) => Promise<() => number>;
+type PreviewRequest = { current: () => boolean; controller: AbortController; view: ImagePreviewView;
+  remaining?: () => number; refresh?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout> };
 
 export class ImagePreview {
   private request?: PreviewRequest;
@@ -19,33 +21,57 @@ export class ImagePreview {
     const request = this.request;
     if (!request) return;
     this.request = undefined;
+    clearTimeout(request.refresh);
+    clearTimeout(request.expiry);
     request.controller.abort();
     if (request.view.state === 'ready') this.revokeURL(request.view.url);
     this.changed();
   }
 
   revalidate() {
-    if (this.request && !this.request.current()) this.close();
+    if (this.request) this.stillCurrent(this.request);
   }
 
-  async open(current: () => boolean, load: (signal: AbortSignal) => Promise<Blob>) {
+  private stillCurrent(request: PreviewRequest) {
+    if (this.request !== request) return false;
+    if (request.current() && (request.remaining?.() ?? 1) > 0) return true;
+    this.close();
+    return false;
+  }
+
+  private async authorize(request: PreviewRequest, proof: ImageProof) {
+    const remaining = await proof(request.controller.signal);
+    if (!this.stillCurrent(request)) return false;
+    const delay = remaining();
+    if (delay <= 0) { this.close(); return false; }
+    request.remaining = remaining;
+    clearTimeout(request.refresh);
+    clearTimeout(request.expiry);
+    request.expiry = setTimeout(() => { if (this.request === request) this.close(); }, delay);
+    request.refresh = setTimeout(() => {
+      if (this.stillCurrent(request)) void this.authorize(request, proof).catch(() => {
+        if (this.request === request) this.close();
+      });
+    }, Math.max(1, Math.min(10_000, delay / 2)));
+    return true;
+  }
+
+  async open(current: () => boolean, load: (signal: AbortSignal) => Promise<Blob>, proof?: ImageProof) {
     this.close();
     if (!current()) return;
     const request: PreviewRequest = { current, controller: new AbortController(), view: { state: 'loading' } };
     this.request = request;
     this.changed();
-    const stillCurrent = () => {
-      if (this.request !== request) return false;
-      if (current()) return true;
-      this.close();
-      return false;
-    };
     try {
       const thumbnail = await load(request.controller.signal);
-      if (!stillCurrent()) return;
+      if (!this.stillCurrent(request)) return;
+      if (proof && !await this.authorize(request, proof)) return;
+      if (!this.stillCurrent(request)) return;
       request.view = { state: 'ready', url: this.makeURL(thumbnail) };
     } catch {
-      if (!stillCurrent()) return;
+      if (!this.stillCurrent(request)) return;
+      clearTimeout(request.refresh);
+      clearTimeout(request.expiry);
       request.controller.abort();
       request.view = { state: 'unavailable' };
     }

@@ -80,6 +80,17 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  await page.addInitScript(() => {
+    const original = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const response = await original(input, init);
+      const url = new URL(input instanceof Request ? input.url : input, location.href);
+      if (window.agentroomFixtureHoldSync && url.pathname.endsWith('/sync')) {
+        await new Promise(resolve => addEventListener('agentroom-fixture-release-sync', resolve, { once: true }));
+      }
+      return response;
+    };
+  });
   const wasm = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('.wasm')).catch(() => undefined);
   await page.goto(appOrigin);
   await page.getByLabel('完整 Matrix ID').fill(userId);
@@ -121,7 +132,7 @@ try {
   page.on('request', request => {
     if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/_matrix/client/v1/media/download/')) mediaRequests.push(request);
   });
-  await fixture.sendImages();
+  const { encryptedImageId } = await fixture.sendImages();
   const imageOpen = timeline.getByTestId('matrix-web-image-open');
   await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
   assert.equal(mediaRequests.length, 0);
@@ -136,11 +147,17 @@ try {
   assert.ok(mediaHeaders.authorization?.startsWith('Bearer '));
   assert.equal(mediaHeaders.cookie, undefined);
   assert.equal(mediaHeaders.referer, undefined);
+  await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
   assert.equal(await fixture.redactImage(), true);
   await expect(preview).not.toBeVisible({ timeout: 18_000 });
   await expect(previewImage).not.toHaveAttribute('src');
+  await expect(imageOpen).toHaveCount(1);
+  await page.evaluate(() => {
+    window.agentroomFixtureHoldSync = false;
+    dispatchEvent(new Event('agentroom-fixture-release-sync'));
+  });
   await expect(imageOpen).toHaveCount(0);
-  console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction');
+  console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction while SDK sync is held');
 
   let repeatedLogin = false;
   page.on('request', request => { if (request.url().endsWith('/login')) repeatedLogin = true; });
@@ -200,12 +217,32 @@ try {
     fetch('http://127.0.0.1:9/not-allowed').catch(() => {});
   }));
   assert.equal(policyDenied, 'connect-src');
-  sessionBinding = 'fixture-browser-session-b';
-  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  const race = await fixture.sendImages();
+  assert.notEqual(encryptedImageId, race.encryptedImageId);
+  await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
+  let eventProofs = 0;
+  await page.route(url => decodeURIComponent(url.pathname).endsWith('/event/' + race.encryptedImageId), async route => {
+    if (route.request().method() !== 'GET') return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    if (++eventProofs === 2) sessionBinding = 'fixture-browser-session-b';
+    await route.fulfill({ response });
+  });
+  await page.evaluate(() => {
+    window.agentroomFixtureImagePublished = false;
+    const image = document.querySelector('[data-testid="matrix-web-image-content"]');
+    new MutationObserver(() => { window.agentroomFixtureImagePublished ||= image.hasAttribute('src'); })
+      .observe(image, { attributes: true, attributeFilter: ['src'] });
+  });
+  await imageOpen.press('Enter');
   await expect(page.getByText('Friends 登录已变化，请重新连接 Matrix。')).toBeVisible();
+  assert.equal(eventProofs, 2);
+  assert.equal(await page.evaluate(() => window.agentroomFixtureImagePublished), false);
+  await expect(preview).not.toBeVisible();
   await expect(timeline).not.toContainText('Encrypted message from desktop.');
   assert.equal(await page.evaluate(() => sessionStorage.getItem('agentroom-matrix-web-session-v1')), null);
   await expect.poll(() => fixture.hasPreviewDevice(device)).toBe(false);
+  console.log('PASS a Friends rebind during the last Matrix proof cannot publish decrypted pixels');
   const next = await context.newPage();
   await next.goto(appOrigin);
   await expect(next.getByTestId('matrix-web-login')).toBeVisible();

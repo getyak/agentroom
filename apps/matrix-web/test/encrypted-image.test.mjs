@@ -106,7 +106,7 @@ const state = [
   { event_id: '$member', sender: session.mxid, type: 'm.room.member', state_key: session.mxid, content: { membership: 'join' } },
 ];
 const wire = { event_id: eventId, room_id: roomId, sender, type: 'm.room.encrypted', content: { algorithm, ciphertext: 'wire-ciphertext' } };
-const projected = (event = wire, extra = {}) => ({ status: null, isState: () => false, isRedacted: () => false,
+const projected = (event = wire, extra = {}) => ({ status: null, isState: () => false, isRedacted: () => false, getRoomId: () => event.room_id,
   getId: () => event.event_id, getSender: () => event.sender, getWireType: () => event.type, getWireContent: () => event.content,
   getTs: () => 123, getClearContent: () => content, isDecryptionFailure: () => false, getType: () => 'm.room.message',
   getOriginalContent: () => content, replacingEvent: () => null, messageVisibility: () => ({ visible: true }), ...extra });
@@ -126,6 +126,7 @@ test('projects only original remote Megolm images without exposing attachment me
     assert.equal(imageEvent(projected(wire, extra)), undefined);
   }
   assert.equal(selectedImage(room([]), session.mxid, eventId), undefined);
+  assert.equal(selectedImage(room([projected({ ...wire, room_id: '!different:matrix-peer.example' })]), session.mxid, eventId), undefined);
 });
 
 test('compares authoritative room and event proof to the exact captured local revision', async () => {
@@ -138,6 +139,7 @@ test('compares authoritative room and event proof to the exact captured local re
     return Response.json(new URL(url).pathname.endsWith('/state') ? states : event);
   };
   await matrixImageProof(session, selected, signal, () => {}, reply(state, wire));
+  await assert.rejects(matrixImageProof(session, selected, signal, () => {}, reply(state, { ...wire, room_id: undefined })));
   await assert.rejects(matrixImageProof(session, selected, signal, () => {}, reply(state, { ...wire, unsigned: { redacted_because: {} } })));
   await assert.rejects(matrixImageProof(session, selected, signal, () => {}, reply(state, { ...wire, content: { ...wire.content, ciphertext: 'different' } })));
   const membershipChanged = state.map(event => event.type === 'm.room.member' ? { ...event, event_id: '$rejoined' } : event);
@@ -165,4 +167,28 @@ test('revocation closes the current preview, prevents late URL creation and revo
   preview.revalidate();
   assert.deepEqual(revoked, ['blob:fixture-1']);
   assert.deepEqual(changes, ['loading', undefined, 'loading', 'ready', undefined]);
+});
+
+test('an open image cannot survive an expired exact proof or be reopened by a late proof', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const revoked = [];
+  const preview = new ImagePreview(() => {}, () => 'blob:fixture', url => revoked.push(url));
+  const delayed = Promise.withResolvers();
+  let proofCalls = 0, proofSignal;
+  await preview.open(() => true, async () => new Blob([png]), async signal => {
+    proofCalls++;
+    if (proofCalls === 1) return () => 20_000 - Date.now();
+    proofSignal = signal;
+    return delayed.promise;
+  });
+  assert.equal(preview.view?.state, 'ready');
+  t.mock.timers.tick(10_000);
+  assert.equal(proofCalls, 2);
+  t.mock.timers.tick(10_000);
+  assert.equal(proofSignal.aborted, true);
+  assert.equal(preview.view, undefined);
+  delayed.resolve(() => 20_000);
+  await delayed.promise;
+  assert.deepEqual(revoked, ['blob:fixture']);
+  assert.equal(preview.view, undefined);
 });

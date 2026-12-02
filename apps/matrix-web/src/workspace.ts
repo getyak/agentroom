@@ -6,7 +6,7 @@ import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent
 import { eligibleRoom, messageRow, roomRow, selectedImage, timelineLimit, type MessageRow, type RoomRow } from './rooms.ts';
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
-import { expiredPermit, requestPermit, type Permit } from './permit.ts';
+import { expiredPermit, permitDeadline, requestPermit, type Permit } from './permit.ts';
 import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof } from './encrypted-image.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
@@ -243,24 +243,32 @@ export class MatrixWorkspace {
         latest.attachment.revision === anchor.attachment.revision && latest.generation.creation === anchor.generation.creation &&
         latest.generation.encryption === anchor.generation.encryption && latest.generation.membership === anchor.generation.membership);
     };
+    const guard = () => { if (!current()) throw expiredPermit(); };
+    const verify = async (signal: AbortSignal, check: () => Promise<void>) => {
+      try { await check(); }
+      catch (error) { if (!signal.aborted && current()) this.authorizationError(error); throw error; }
+      guard();
+    };
     await this.imagePreview.open(current, async previewSignal => {
       const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(25_000)]);
-      const guard = () => { if (!current()) throw expiredPermit(); };
-      const renew = async () => {
-        try { await this.checkSession(session, wave, signal); }
-        catch (error) { if (!signal.aborted && current()) this.authorizationError(error); throw error; }
-        guard();
-      };
-      await renew();
+      await verify(signal, () => this.checkSession(session, wave, signal));
       await matrixImageProof(session, anchor, signal, guard);
       const ciphertext = await downloadMatrixImage(session, anchor.attachment, signal, guard);
       const { bytes, extent } = await decryptMatrixImage(anchor.attachment, ciphertext, signal);
       guard();
-      const thumbnail = await imageThumbnail(bytes, extent, signal);
-      guard();
-      await renew();
+      return imageThumbnail(bytes, extent, signal);
+    }, async previewSignal => {
+      const remaining = permitDeadline(undefined, 20_000);
+      const signal = AbortSignal.any([previewSignal, wave, AbortSignal.timeout(10_000)]);
       await matrixImageProof(session, anchor, signal, guard);
-      return thumbnail;
+      await verify(signal, () => verifyMatrixIdentity(session, signal));
+      // Check the browser account after the last Matrix response, just before revealing pixels.
+      await verify(signal, async () => {
+        const permit = await this.matchingPermit(wave, session, signal);
+        guard();
+        this.installPermit(permit, wave, signal);
+      });
+      return remaining;
     });
   }
 
@@ -326,6 +334,10 @@ export class MatrixWorkspace {
   private async checkSession(session: Session, wave: AbortSignal, signal = wave) {
     const permit = await this.matchingPermit(wave, session, signal);
     await verifyMatrixIdentity(session, signal);
+    this.installPermit(permit, wave, signal);
+  }
+
+  private installPermit(permit: Permit, wave: AbortSignal, signal: AbortSignal) {
     signal.throwIfAborted();
     this.assertForeground(wave);
     const remaining = permit.remaining();
