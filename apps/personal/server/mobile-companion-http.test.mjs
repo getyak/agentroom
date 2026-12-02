@@ -117,6 +117,8 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const message = { text: 'Continue in the original chat', clientId: randomUUID(), attachments: [file] };
   const messageReceipt = await ok(mobile('/threads/' + initial.id + '/messages', message));
   assert.deepEqual(messageReceipt.thread.messages[0].textAttachments, [{ name: file.name, byteSize: Buffer.byteLength(file.text) }]);
+  assert.deepEqual(messageReceipt.sentMessage, { clientId: message.clientId, messageId: messageReceipt.thread.messages[0].id,
+    textAttachments: messageReceipt.thread.messages[0].textAttachments });
   assert.ok(!JSON.stringify(messageReceipt).includes(file.text.trim()));
   await ok(mobile('/threads/' + initial.id + '/messages', message));
   await until(workspaceEvents, 'update', () => app.store.get('thread', initial.id).messages
@@ -127,6 +129,9 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal(resultFile.name, file.name);
   assert.equal(resultFile.text, file.text);
   assert.ok(executed.some(prompt => prompt?.includes(file.text.trim())));
+  const desktopRetry = await ok(desktop('/threads/' + initial.id + '/messages', message));
+  assert.equal(desktopRetry.id, initial.id);
+  assert.deepEqual(desktopRetry.messages.filter(item => item.role === 'user').map(item => item.text), [message.text]);
   const run = app.store.get('thread', initial.id).runs[0];
   const runPath = '/threads/' + initial.id + '/runs/' + run.id;
   assert.deepEqual(await ok(mobile(runPath)), { runId: run.id, phase: 'completed',

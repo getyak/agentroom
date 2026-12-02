@@ -132,7 +132,7 @@ async function body(request, keys) {
     chunks.push(chunk);
   }
   let value;
-  try { value = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw invalid(); }
+  try { value = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(Buffer.concat(chunks))); } catch { throw invalid(); }
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(key => !keys.includes(key))) throw invalid();
   return value;
 }
@@ -463,8 +463,15 @@ export function createMobileCompanion({
     const command = { text: field(input.text, 30_000), clientId: clientId(input.clientId), ...(attachments.length && { attachments }) };
     await refreshAgents();
     await revalidate();
-    chats.send(id, command);
-    return mobileThreadDetail(requireThread(id));
+    if (attachments.length && requireThread(id).sharedAgent) throw missing();
+    const { ownedMessageId } = chats.send(id, command);
+    const thread = requireThread(id);
+    const detail = mobileThreadDetail(thread);
+    if (!attachments.length) return detail;
+    const sent = thread.messages.find(message => message.id === ownedMessageId && message.contactId === 'self');
+    const textAttachments = projectTextAttachments(sent);
+    if (!sent || textAttachments.length !== attachments.length) throw missing();
+    return { ...detail, sentMessage: { clientId: command.clientId, messageId: sent.id, textAttachments } };
   }
 
   async function cardApprovals(id, command, { current, revalidate }) {

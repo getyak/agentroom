@@ -136,12 +136,15 @@ test('a paired iPhone can send bounded UTF-8 text files to its exact owned Agent
   assert.equal(reply.status, 200);
   const summaries = input.attachments.map(file => ({ name: file.name, byteSize: Buffer.byteLength(file.text) }));
   assert.deepEqual(reply.value.thread.messages[0].textAttachments, summaries);
+  const messageId = reply.value.thread.messages[0].id;
+  assert.deepEqual(reply.value.sentMessage, { clientId: input.clientId, messageId, textAttachments: summaries });
   assert.ok(!JSON.stringify(reply).includes('独立附件正文'));
   const exact = f.store.get('thread', f.visible.id).messages[0].attachments;
   assert.deepEqual(exact.map(({ name, text }) => ({ name, text })), input.attachments);
   assert.deepEqual((await f.api(`/threads/${f.visible.id}`)).value.thread.messages[0].textAttachments, summaries);
   assert.deepEqual((await f.api(path, input)).value.thread.messages, reply.value.thread.messages);
   assert.equal((await f.api(path, { ...input, attachments: [{ name: 'notes.txt', text: 'changed' }] })).status, 409);
+  assert.equal((await f.api(path, { text: input.text, clientId: input.clientId })).status, 409);
   for (const attachments of [
     [{ name: '../absolute.txt', text: 'contents' }], [{ name: 'notes.txt', text: '\u0000' }],
     [{ name: 'oversize.txt', text: '你'.repeat(2731) }],
@@ -149,7 +152,20 @@ test('a paired iPhone can send bounded UTF-8 text files to its exact owned Agent
     Array.from({ length: 3 }, (_, index) => ({ name: `${index}.txt`, text: 'a'.repeat(6000) })),
     [{ name: 'custom.txt', text: 'not a media reference', mediaId: 'another-thread' }],
   ]) assert.equal((await f.api(path, { ...input, clientId: randomUUID(), attachments })).status, 400);
-  assert.equal(f.store.get('thread', f.visible.id).messages.length, 1);
+  const thread = f.store.get('thread', f.visible.id);
+  assert.equal(thread.messages.length, 1);
+  const command = { text: input.text, clientId: input.clientId, attachments: input.attachments };
+  assert.deepEqual(f.store.replay(`threads:${thread.id}:messages`, input.clientId, command).value, { ownedMessageId: messageId });
+  thread.messages.push(...Array.from({ length: 101 }, (_, index) => ({
+    id: `later-${index}`, role: 'assistant', text: 'Later message', createdAt: new Date().toISOString(),
+  })));
+  f.store.put('thread', thread);
+  const retry = await f.api(path, input);
+  assert.equal(retry.status, 200);
+  assert.deepEqual(retry.value.sentMessage, reply.value.sentMessage);
+  assert.equal(retry.value.thread.messages.length, 100);
+  assert.ok(!retry.value.thread.messages.some(message => message.id === messageId));
+  assert.equal(f.store.get('thread', f.visible.id).messages.length, 102);
 });
 
 const runPath = (thread, run) => '/threads/' + thread.id + '/runs/' + run.id;
