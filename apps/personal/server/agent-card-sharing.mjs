@@ -319,7 +319,8 @@ export class AgentCardSharing {
   receivedInvitation(card, origin) {
     const awaitingPrompt = card.require_owner_approval && card.access === 'unrequested';
     const statuses = { allowed: 'accepted', pending: 'awaiting_approval', denied: 'denied', unrequested: awaitingPrompt ? 'accepted' : 'expired' };
-    const status = this.shareExpired(card) ? 'expired'
+    const shareExpired = this.shareExpired(card);
+    const status = shareExpired ? 'expired'
       : card.conversation_id ? statuses[this.access(card)] : card.declined ? 'declined' : 'pending';
     return {
       id: card.id, owner: { code: card.owner, name: card.owner_name },
@@ -331,6 +332,7 @@ export class AgentCardSharing {
       audience: card.audience, status, createdAt: card.created_at,
       ...(card.require_owner_approval && { requiresApproval: true }),
       ...(card.share_open_until != null && { shareExpiresAt: card.share_open_until }),
+      ...(shareExpired && { shareExpired: true }),
       ...(card.conversation_id && {
         conversationId: card.conversation_id, conversationUpdatedAt: card.updated_at,
         expiresAt: card.expires_at, url: `${origin}/friends#card=${this.token(card)}`,

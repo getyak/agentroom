@@ -332,6 +332,13 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       async redactReplyOriginal(originalId) {
         return Boolean((await peer.redactEvent(roomId, originalId)).event_id);
       },
+      async sendTextMarker(text) {
+        const { event_id: eventId } = await peer.sendTextMessage(roomId, text);
+        await assertOnBothHomeservers(eventId);
+      },
+      async changePhoneDisplayName(name) {
+        await phone.client.setDisplayName(name);
+      },
       async sendHistory(prefix) {
         let first, last;
         for (let sequence = 0; sequence < 45; sequence++) {

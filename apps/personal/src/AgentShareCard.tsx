@@ -347,8 +347,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           </div>;
         })}
         {!view.messages.length && <div className="im-conversation-start">
-          {avatar}<h2>和 {card.name} 聊聊</h2>
-          {card.description && <p data-testid="agent-share-description">{card.description}</p>}
+          {avatar}<h2 data-testid="agent-share-empty-title">{view.shareExpired ? "暂无历史消息" : <>和 {card.name} 聊聊</>}</h2>
+          {!view.shareExpired && card.description && <p data-testid="agent-share-description">{card.description}</p>}
         </div>}
       </div>
       {newMessages && <button type="button" className="im-new-messages" onClick={scrollToLatest}><ArrowDown size={16} />回到最新</button>}

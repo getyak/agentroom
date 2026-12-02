@@ -7,56 +7,66 @@ import WidgetKit
 struct AgentRunLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: AgentRunActivityAttributes.self) { context in
-            HStack(spacing: 13) {
-                Image(systemName: "sparkles")
-                    .font(.title2)
-                    .frame(width: 42, height: 42)
-                    .background(.quaternary, in: .circle)
-                    .accessibilityHidden(true)
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Agent run").font(.headline)
-                    Text(statusTitle(context)).font(.subheadline)
-                        .foregroundStyle(.secondary)
+            let presentation = AgentRunActivityPresentation(phase: context.state.phase, isStale: context.isStale)
+            describePhase(presentation) {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.title3)
+                        .frame(width: 40, height: 40)
+                        .background(.quaternary, in: .circle)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text("Agent run")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text(presentation.title)
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: presentation.symbol)
+                        .font(.title3.weight(.semibold))
                 }
-                Spacer(minLength: 0)
-                statusIcon(context).foregroundStyle(.secondary).accessibilityHidden(true)
             }
             .padding(16)
             .widgetURL(context.attributes.url)
         } dynamicIsland: { context in
-            DynamicIsland {
+            let presentation = AgentRunActivityPresentation(phase: context.state.phase, isStale: context.isStale)
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("Agent run", systemImage: "sparkles").font(.headline)
+                    Label("Agent run", systemImage: "sparkles")
+                        .font(.caption.weight(.medium))
+                        .accessibilityHidden(true)
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    phaseGlyph(presentation).accessibilityHidden(true)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Label {
-                        Text(statusTitle(context))
-                    } icon: {
-                        Image(systemName: statusSymbol(context))
+                    describePhase(presentation) {
+                        Text(presentation.title)
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                        .font(.subheadline)
-                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } compactLeading: {
                 Image(systemName: "sparkles").accessibilityHidden(true)
             } compactTrailing: {
-                statusIcon(context)
+                describePhase(presentation) { phaseGlyph(presentation) }
             } minimal: {
-                statusIcon(context)
+                describePhase(presentation) { phaseGlyph(presentation) }
             }
             .widgetURL(context.attributes.url)
         }
     }
 
-    private func statusTitle(_ context: ActivityViewContext<AgentRunActivityAttributes>) -> LocalizedStringResource {
-        context.isStale ? "Waiting for a status update" : context.state.phase.title
+    private func phaseGlyph(_ presentation: AgentRunActivityPresentation) -> some View {
+        Image(systemName: presentation.symbol).font(.body.weight(.semibold))
     }
 
-    private func statusSymbol(_ context: ActivityViewContext<AgentRunActivityAttributes>) -> String {
-        context.isStale ? "clock.badge.exclamationmark" : context.state.phase.symbol
-    }
-
-    private func statusIcon(_ context: ActivityViewContext<AgentRunActivityAttributes>) -> some View {
-        Image(systemName: statusSymbol(context)).accessibilityLabel(Text(statusTitle(context)))
+    private func describePhase(_ presentation: AgentRunActivityPresentation, content: () -> some View) -> some View {
+        content()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text("Agent run"))
+            .accessibilityValue(Text(presentation.title))
     }
 }

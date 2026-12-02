@@ -255,21 +255,36 @@ test('node refuses command injection, empty or oversized inputs and public bind 
   await assert.rejects(createAgentNode({ dataDir: '/nonexistent', token, agents: ['codex'], host: '0.0.0.0' }), /loopback/);
 });
 
-test('unconfirmed child stop fences the durable queue across node restarts', async t => {
-  const f = await fixture(t, { execute: async () => { throw new LocalAgentError('stop_unconfirmed'); } });
-  await call(f.base, 'message/send', payload('uncertain-process'));
-  await untilUnknown();
-  const base = await f.restart({ execute: async () => ({ markdown: 'Must not start while a prior child might be alive' }) });
+test('unconfirmed child stop fences the durable queue across node restarts', { timeout: 5000 }, async t => {
+  const id = 'uncertain-process';
+  const started = Promise.withResolvers();
+  const persisted = Promise.withResolvers();
+  const f = await fixture(t, { execute: async () => {
+    started.resolve();
+    throw new LocalAgentError('stop_unconfirmed');
+  } });
+  const put = f.node.store.put.bind(f.node.store);
+  t.mock.method(f.node.store, 'put', (kind, record) => {
+    const stored = put(kind, record);
+    if (kind === 'node_task' && stored.id === id && stored.state === 'unknown') persisted.resolve();
+    return stored;
+  });
+  const submitted = await call(f.base, 'message/send', payload(id));
+  assert.equal(submitted.result.status.state, 'submitted');
+  await Promise.all([started.promise, persisted.promise]);
+  const unknown = (await call(f.base, 'tasks/get', { id })).result;
+  assert.equal(unknown.status.state, 'unknown');
+  assert.equal(unknown.metadata.uncertain, true);
+  assert.equal(f.node.store.get('node', 'execution_fence')?.taskId, id);
+  let restartedExecutions = 0;
+  const base = await f.restart({ execute: async () => {
+    restartedExecutions++;
+    return { markdown: 'Must not start while a prior child might be alive' };
+  } });
   await call(base, 'message/send', payload('must-remain-queued'));
   assert.equal((await call(base, 'tasks/get', { id: 'must-remain-queued' })).result.status.state, 'submitted');
-  assert.equal((await call(base, 'tasks/get', { id: 'uncertain-process' })).result.status.state, 'unknown');
-  async function untilUnknown() {
-    for (let i = 0; i < 100; i++) {
-      if ((await call(f.base, 'tasks/get', { id: 'uncertain-process' })).result.status.state === 'unknown') return;
-      await new Promise(resolve => setImmediate(resolve));
-    }
-    assert.fail('uncertain stop was reported as an ordinary failure');
-  }
+  assert.equal((await call(base, 'tasks/get', { id })).result.status.state, 'unknown');
+  assert.equal(restartedExecutions, 0);
 });
 
 test('shutdown persists an unconfirmed stop before allowing a replacement node', async t => {

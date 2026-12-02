@@ -64,7 +64,36 @@ const conditions = [
 function submit(f, member, planId, value) {
   return member.send('dining-submit', { groupId: f.groupId, actorCode: member.code, planId, input: value });
 }
-const privateMarkers = /34\.67123454321|135\.50123454321|4500|3000|5200|vegetarian|halal|gluten-free|HIDDEN_DIET_LABEL/i;
+const privateText = /34\.67123454321|135\.50123454321|vegetarian|halal|gluten-free|HIDDEN_DIET_LABEL/i;
+const privateBudgets = new Set(conditions.map(({ budget }) => budget));
+const budgetInText = new RegExp(`(?<![0-9])(?:${[...privateBudgets].join('|')})(?![0-9])`);
+const opaqueReference = /^(?:(?:fg_)?[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}|AR(?:-[a-f0-9]{4}){3})$/i;
+
+function assertNoPrivateDiningInputs(value) {
+  const json = JSON.stringify(value, (key, field) => {
+    if (typeof field === 'number') assert.equal(privateBudgets.has(field), false, `Private budget in ${key}`);
+    if (typeof field === 'string' && !opaqueReference.test(field) &&
+        !(key === 'shareAudience' && /^[a-f0-9]{64}$/.test(field))) {
+      assert.doesNotMatch(field, budgetInText);
+    }
+    return field;
+  });
+  assert.doesNotMatch(json, privateText);
+}
+
+test('the Dining privacy check distinguishes private inputs from opaque references', () => {
+  const shareAudience = '27b76520034a'.padEnd(64, 'a');
+  assert.match(shareAudience, /5200/);
+  assertNoPrivateDiningInputs({ shareAudience, room: { id: 'fg_00000000-5200-4000-8000-000000000000', owner: 'AR-4500-ABCD-1234' } });
+  for (const budget of privateBudgets) {
+    assert.throws(() => assertNoPrivateDiningInputs({ messages: [{ budget }] }), /Private budget/);
+    assert.throws(() => assertNoPrivateDiningInputs({ summary: `Budget ¥${budget}` }), { operator: 'doesNotMatch' });
+  }
+  const { latitude, longitude } = conditions[0].origin;
+  for (const summary of ['vegetarian', 'halal', 'gluten-free', 'HIDDEN_DIET_LABEL', latitude, longitude]) {
+    assert.throws(() => assertNoPrivateDiningInputs({ summary }), { operator: 'doesNotMatch' });
+  }
+});
 const knownVenue = { name: 'Shared Table', latitude: 34.675, longitude: 135.505, maxPrice: 2900,
   diets: ['vegetarian', 'halal', 'gluten-free'], source: 'https://menu.example/shared-table' };
 const venues = [
@@ -89,7 +118,7 @@ test('three verified friends submit privately, and one public-only Agent search 
     assert.equal(result.dining.received, i + 1);
   }
   assert.deepEqual((await f.a.send('group-work', {})).jobs, []);
-  assert.doesNotMatch(JSON.stringify(await f.view(f.c)), privateMarkers);
+  assertNoPrivateDiningInputs(await f.view(f.c));
   await f.restart();
   assert.equal((await f.view(f.c)).dining.received, 2);
   const result = await submit(f, f.c, planId, conditions[2]);
@@ -102,8 +131,16 @@ test('three verified friends submit privately, and one public-only Agent search 
   assert.equal(work.status, 200);
   assert.deepEqual(work.context.dining, { publicArea: 'Osaka', currency: 'JPY' });
   assert.deepEqual(work.context.messages, []);
-  assert.doesNotMatch(JSON.stringify(work), privateMarkers);
-  assert.doesNotMatch(JSON.stringify(f.query('SELECT payload FROM friend_dining_inputs')), privateMarkers);
+  assertNoPrivateDiningInputs(work);
+  // Check sealed storage without searching the random encoding for budget digits.
+  const sealedInputs = f.query('SELECT payload FROM friend_dining_inputs');
+  assert.equal(sealedInputs.length, conditions.length);
+  for (const { payload } of sealedInputs) {
+    const bytes = Buffer.from(payload, 'base64url');
+    assert.equal(bytes.toString('base64url'), payload);
+    assert.ok(bytes.length > 28);
+    assert.throws(() => JSON.parse(bytes.toString('utf8')), SyntaxError);
+  }
   const completion = { jobId, claim };
   assert.equal((await f.a.send('group-finish', { ...completion, failed: false, text: 'Invented dietary promises' })).status, 400);
   assert.equal((await f.b.send('group-dining-search', completion)).status, 403);
@@ -116,7 +153,7 @@ test('three verified friends submit privately, and one public-only Agent search 
     assert.equal(view.messages.filter(m => m.id === receipt.replyId).length, 1);
     assert.match(view.messages.at(-1).text, /Shared Table.*menu\.example/s);
     assert.doesNotMatch(JSON.stringify(view), /Missing Observer|Over the small budget|Too far|Price not supplied|Invented dietary promises/);
-    assert.doesNotMatch(JSON.stringify(view), privateMarkers);
+    assertNoPrivateDiningInputs(view);
   }
   assert.deepEqual(f.query('SELECT payload FROM friend_dining_inputs'), []);
 });

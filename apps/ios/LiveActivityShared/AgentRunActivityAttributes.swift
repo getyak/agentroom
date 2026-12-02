@@ -3,7 +3,7 @@ import Foundation
 import ActivityKit
 #endif
 
-enum AgentRunPhase: String, Codable, Hashable, Sendable {
+enum AgentRunPhase: String, CaseIterable, Codable, Hashable, Sendable {
     case queued, running, verifying, stopping, completed, failed, blocked, cancelled, unknown
     case waitingForInput = "waiting_for_input"
 
@@ -37,9 +37,25 @@ enum AgentRunPhase: String, Codable, Hashable, Sendable {
         case .verifying: "checkmark.shield"
         case .stopping: "stop.circle"
         case .completed: "checkmark.circle"
-        case .failed, .blocked: "exclamationmark.circle"
+        case .failed: "exclamationmark.circle"
+        case .blocked: "hand.raised.circle"
         case .cancelled: "xmark.circle"
         case .unknown: "questionmark.circle"
+        }
+    }
+}
+
+struct AgentRunActivityPresentation {
+    let title: LocalizedStringResource
+    let symbol: String
+
+    init(phase: AgentRunPhase, isStale: Bool) {
+        if isStale {
+            title = "Waiting for a status update"
+            symbol = "clock.badge.exclamationmark"
+        } else {
+            title = phase.title
+            symbol = phase.symbol
         }
     }
 }

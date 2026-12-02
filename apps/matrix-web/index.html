@@ -16,7 +16,7 @@
     <main>
       <section id="access" class="access" aria-labelledby="access-title">
         <h1 id="access-title" tabindex="-1">连接 Matrix</h1>
-        <p id="access-status" role="status" aria-live="polite">正在核对会话…</p>
+        <p id="access-status" role="status" data-testid="matrix-web-access-status" aria-live="polite">正在核对会话…</p>
         <form id="login" hidden>
           <label>Matrix 服务器<select id="home" required></select></label>
           <label>完整 Matrix ID<input id="mxid" type="text" placeholder="@name:example.org" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="255"></label>
@@ -48,7 +48,7 @@
             <p id="history-status" role="status" tabindex="-1" data-testid="matrix-web-history-status"></p>
           </div>
           <div id="timeline" class="timeline" role="log" aria-label="加密消息" aria-live="polite" data-testid="matrix-web-timeline"></div>
-          <p id="chat-note" class="chat-note" role="status"></p>
+          <p id="chat-note" class="chat-note" data-testid="matrix-web-chat-note" role="status"></p>
           <form id="composer" class="composer" hidden>
             <label class="sr-only" for="message">消息</label>
             <textarea id="message" rows="2" maxlength="10000" placeholder="输入加密消息" data-testid="matrix-web-message-input"></textarea>
