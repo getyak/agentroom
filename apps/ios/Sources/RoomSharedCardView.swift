@@ -97,7 +97,7 @@ private struct RoomContactPreferencesEditor: View {
 
     private var canAddLabel: Bool {
         !label.isEmpty && label.unicodeScalars.count <= 24 && preference.labels.count < 12 &&
-            !preference.labels.contains { $0.lowercased() == label.lowercased() }
+            !preference.labels.contains { RoomContactPreference.labelKey($0) == RoomContactPreference.labelKey(label) }
     }
 
     var body: some View {

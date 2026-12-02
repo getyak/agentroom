@@ -5,6 +5,7 @@ import { friendError } from "./friend-api";
 import { readFriendShareUrl } from "./friend-share-links";
 import { useFriendsAccount } from "./FriendsAccount";
 import { SyncedFriendContactPreferences } from "./FriendContactPreferences";
+import { contactLabelNameKey } from "./ContactLabels";
 import { answerReceivedAgent, receivedAgents, type ReceivedAgentInvitation, type ReceivedAgentPage, type ReceivedAgentStatus } from "./received-agent-api";
 import "./received-agent-invitations.css";
 
@@ -117,11 +118,13 @@ function AccountInvitations({ actorCode, revision, owner, onOpen }: Props) {
   const preferences = new Map(state?.profile?.code === actorCode ? state.contactPreferences?.map(item => [item.code, item]) : []);
   const groups = [...owners.values()].sort((left, right) =>
     Number(Boolean(preferences.get(right.person.code)?.favorite)) - Number(Boolean(preferences.get(left.person.code)?.favorite)));
-  const labels = [...new Set(groups.flatMap(group => preferences.get(group.person.code)?.labels ?? []))];
+  const labels = new Map(groups.flatMap(group => preferences.get(group.person.code)?.labels ?? [])
+    .map(name => [contactLabelNameKey(name), name]));
+  const activeLabel = labels.has(label) ? label : "";
   const filtered = groups.filter(group => {
     const preference = preferences.get(group.person.code);
     return owner || ((showHidden || !preference?.hidden || editingOwner === group.person.code) &&
-      (!label || !labels.includes(label) || preference?.labels.includes(label)));
+      (!activeLabel || preference?.labels.some(name => contactLabelNameKey(name) === activeLabel)));
   });
 
   if (!available || owner && page && !invitations.length && !page.nextCursor && !error) return null;
@@ -131,10 +134,10 @@ function AccountInvitations({ actorCode, revision, owner, onOpen }: Props) {
       <button type="button" className="friends-text" onClick={refresh}>重试</button></div>}
     {!page && !error && <p className="friends-muted" role="status">正在读取邀请…</p>}
     {page && !invitations.length && !page.nextCursor && <p className="friends-muted">还没有收到 Agent 邀请。</p>}
-    {!owner && (labels.length > 0 || groups.some(group => preferences.get(group.person.code)?.hidden)) && <div className="friends-actions">
-      {labels.length > 0 && <label>标签 <select value={labels.includes(label) ? label : ""} onChange={event => setLabel(event.target.value)}
+    {!owner && (labels.size > 0 || groups.some(group => preferences.get(group.person.code)?.hidden)) && <div className="friends-actions">
+      {labels.size > 0 && <label>标签 <select value={activeLabel} onChange={event => setLabel(event.target.value)}
         data-testid="received-agent-contact-filter"><option value="">全部</option>
-        {labels.map(tag => <option key={tag}>{tag}</option>)}</select></label>}
+        {[...labels].map(([key, name]) => <option key={key} value={key}>{name}</option>)}</select></label>}
       {groups.some(group => preferences.get(group.person.code)?.hidden) && <button type="button" className="friends-text"
         aria-pressed={showHidden} onClick={() => setShowHidden(value => !value)}
         data-testid="received-agent-show-hidden">{showHidden ? "收起隐藏联系人" : "显示隐藏联系人"}</button>}

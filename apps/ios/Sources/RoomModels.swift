@@ -43,6 +43,10 @@ struct RoomContactPreference: Codable, Sendable {
     var labels: [String] = []
     var favorite = false
     var hidden = false
+
+    static func labelKey(_ name: String) -> String {
+        name.precomposedStringWithCompatibilityMapping.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
 }
 
 struct RoomApprovalChoice: Identifiable, Hashable, Sendable {

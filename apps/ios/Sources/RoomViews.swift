@@ -546,11 +546,14 @@ private struct RoomFriendsList: View {
 
     var body: some View {
         let allContacts = contacts
-        let labels = Set(allContacts.flatMap { $0.preference?.labels ?? [] }).sorted()
-        let label = selectedLabel.flatMap { labels.contains($0) ? $0 : nil }
+        let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
+            .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
+        let label = selectedLabel.flatMap { labels[$0] == nil ? nil : $0 }
         let hasHidden = allContacts.contains { $0.preference?.hidden == true }
         let visible = allContacts.filter { contact in
-            (showHidden || contact.preference?.hidden != true) && (label.map { contact.preference?.labels.contains($0) == true } ?? true)
+            (showHidden || contact.preference?.hidden != true) && (label.map { key in
+                contact.preference?.labels.contains { RoomContactPreference.labelKey($0) == key } == true
+            } ?? true)
         }
         List {
             Section {
@@ -569,9 +572,11 @@ private struct RoomFriendsList: View {
                     if !labels.isEmpty {
                         Menu {
                             Button("All contacts") { selectedLabel = nil }
-                            ForEach(labels, id: \.self) { label in Button(label) { selectedLabel = label } }
+                            ForEach(labels.keys.sorted(), id: \.self) { key in
+                                Button(labels[key] ?? key) { selectedLabel = key }
+                            }
                         } label: {
-                            Label(label ?? String(localized: "Contact tags"), systemImage: "tag")
+                            Label(label.flatMap { labels[$0] } ?? String(localized: "Contact tags"), systemImage: "tag")
                         }
                         .accessibilityIdentifier("room-contact-tag-filter")
                     }
