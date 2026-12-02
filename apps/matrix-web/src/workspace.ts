@@ -1,0 +1,500 @@
+import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, RoomEvent, RoomStateEvent,
+  type MatrixClient } from 'matrix-js-sdk';
+import type { Logger } from 'matrix-js-sdk/lib/logger.js';
+import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
+  type ShowSasCallbacks, type VerificationRequest, type Verifier } from 'matrix-js-sdk/lib/crypto-api/index.js';
+import { eligibleRoom, messageRow, roomRow, type MessageRow, type RoomRow } from './rooms.ts';
+import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
+  sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
+import { expiredPermit, requestPermit, type Permit } from './permit.ts';
+import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './crypto-scope.ts';
+
+type DeviceTrust = 'unknown' | 'unverified' | 'verified';
+type ViewState = 'checking' | 'login' | 'connecting' | 'live' | 'paused' | 'locked' | 'ended';
+type VerificationView = { device?: string; phase: 'incoming' | 'waiting' | 'ready' | 'comparing';
+  emoji?: [string, string][]; decimal?: number[] };
+export type WorkspaceView = {
+  state: ViewState; note?: string; rooms?: RoomRow[]; messages?: MessageRow[]; roomId?: string;
+  device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView;
+};
+
+const quiet = () => {};
+const logger: Logger = { trace: quiet, debug: quiet, info: quiet, warn: quiet, error: quiet, getChild: () => logger };
+const interval = 20_000;
+const retryDelay = 6000;
+const sasMethod = 'm.sas.v1';
+
+export class MatrixWorkspace {
+  private readonly policy: Policy;
+  private readonly render: (view: WorkspaceView) => void;
+  private readonly lifetime = new AbortController();
+  private readonly dismissed = Promise.withResolvers<void>();
+  private commands: Promise<void> = Promise.resolve();
+  private foreground = new AbortController();
+  private recheckPending?: AbortSignal;
+  private frozen = false;
+  private networkOnline = navigator.onLine;
+  private permit?: Permit;
+  private permitTimer?: number;
+  private syncLifetime?: AbortController;
+  private client?: MatrixClient;
+  private cleanupClient?: MatrixClient;
+  private session?: Session;
+  private provisional = false;
+  private binding?: FriendsBinding;
+  private namespace?: string;
+  private timer?: number;
+  private frame?: number;
+  private current: ViewState = 'checking';
+  private roomId?: string;
+  private trust: DeviceTrust = 'unknown';
+  private synchronized = false;
+  private visibleAuthority = false;
+  private discard = false;
+  private revoke = false;
+  private explicitDisconnect = false;
+  private request?: VerificationRequest;
+  private verifier?: Verifier;
+  private sas?: ShowSasCallbacks;
+  private verificationBusy = false;
+
+  constructor(policy: Policy, render: (view: WorkspaceView) => void) {
+    this.policy = policy;
+    this.render = render;
+  }
+
+  // The callback holds the lock through SDK cancellation and retirement of the current crypto scope.
+  async run() {
+    this.show('checking');
+    await navigator.locks.request('agentroom:matrix-web-device:v1', { ifAvailable: true }, async lock => {
+      if (!lock) {
+        // A duplicated tab can inherit sessionStorage. It does not get to reuse it later.
+        sessionStorage.removeItem(sessionKey);
+        this.show('locked', '另一个标签页正在使用 Matrix。关闭该标签页后可以重试。');
+        return;
+      }
+      try {
+        if (this.lifetime.signal.aborted) return;
+        const raw = sessionStorage.getItem(sessionKey);
+        // Capture the retirement handle before admission, without starting the SDK.
+        const saved = parseSavedSession(raw, this.policy);
+        if (saved) {
+          const prefix = await storageNamespace(saved);
+          if (isCurrentCryptoScope(localStorage, prefix)) {
+            this.session = saved;
+            this.namespace = prefix;
+          }
+        }
+        if (raw && !this.session) sessionStorage.removeItem(sessionKey);
+        if (this.lifetime.signal.aborted) return;
+        document.addEventListener('visibilitychange', this.visibilityChanged);
+        document.addEventListener('freeze', this.freeze);
+        document.addEventListener('resume', this.resume);
+        window.addEventListener('online', this.online);
+        window.addEventListener('offline', this.offline);
+        this.recheck();
+        await this.dismissed.promise;
+      } finally {
+        this.lifetime.abort();
+        this.quiesce();
+        document.removeEventListener('visibilitychange', this.visibilityChanged);
+        document.removeEventListener('freeze', this.freeze);
+        document.removeEventListener('resume', this.resume);
+        window.removeEventListener('online', this.online);
+        window.removeEventListener('offline', this.offline);
+        window.clearTimeout(this.timer);
+        if (this.frame !== undefined) window.cancelAnimationFrame(this.frame);
+        const session = this.session;
+        if (this.discard && session) {
+          const receipt = this.revoke ? logoutMatrix(session) : Promise.resolve(false);
+          const cleanupClient = this.cleanupClient;
+          const cleanup = this.namespace && retireCryptoScope(localStorage, this.namespace, this.commands, prefix => {
+            const client = cleanupClient ?? createClient({ baseUrl: session.home, logger, disableVoip: true,
+              fetchFn: matrixFetch(session.home, this.lifetime.signal) });
+            return client.clearStores({ cryptoDatabasePrefix: prefix });
+          }).catch(() => {});
+          const [confirmed] = await Promise.all([receipt, cleanup]);
+          if (this.explicitDisconnect) this.show('ended', confirmed ? '已断开此浏览器设备。' : '已清除本地会话。请在 Matrix 客户端核对旧设备。');
+        } else await this.commands;
+        this.session = undefined;
+        this.binding = undefined;
+        this.cleanupClient = undefined;
+      }
+    });
+  }
+
+  stop(note = '此标签页的 Matrix 会话已结束。', disposition: 'keep' | 'forget' | 'revoke' = 'keep') {
+    if (this.lifetime.signal.aborted) return;
+    this.discard = disposition !== 'keep' || this.provisional;
+    this.revoke = disposition === 'revoke' || this.provisional;
+    if (this.discard) {
+      try { sessionStorage.removeItem(sessionKey); } catch { /* A blocked store cannot restore the session. */ }
+    }
+    this.lifetime.abort();
+    this.quiesce();
+    this.show('ended', note);
+    this.dismissed.resolve();
+  }
+
+  recheck() {
+    const wave = this.foreground.signal;
+    if (!this.isForeground(wave) || this.recheckPending) return;
+    window.clearTimeout(this.timer);
+    if (!this.visibleAuthority && this.current !== 'checking') this.show('checking');
+    this.recheckPending = wave;
+    void this.queue(async () => {
+      try {
+        if (!this.isForeground(wave)) return;
+        if (this.session) await this.activate(this.session, wave);
+        else {
+          await this.matchingPermit(wave);
+          this.show('login');
+        }
+      } catch (error) {
+        if (this.isForeground(wave)) this.authorizationError(error);
+      } finally {
+        if (this.recheckPending === wave) {
+          this.recheckPending = undefined;
+          this.scheduleRecheck(interval);
+        }
+      }
+    });
+  }
+
+  login(input: { home: string; mxid: string; password: string }) {
+    const wave = this.foreground.signal;
+    if (this.current !== 'login' || !this.binding || !this.isForeground(wave)) return;
+    this.show('connecting');
+    void this.queue(async () => {
+      let issued: Session | undefined;
+      try {
+        const permit = await this.matchingPermit(wave);
+        // A bounded unauthenticated login may already have issued a device when the tab is cancelled.
+        // Keep its reply long enough to retire that device instead of aborting the only known receipt.
+        issued = await loginMatrix(this.policy, permit.binding, input, AbortSignal.timeout(15_000));
+        if (!this.isForeground(wave)) { await logoutMatrix(issued); return; }
+        this.session = issued;
+        this.provisional = true;
+        await this.activate(issued, wave);
+        this.scheduleRecheck(interval);
+      } catch (error) {
+        if (!this.isForeground(wave)) {
+          if (!this.lifetime.signal.aborted && this.provisional && issued && this.session === issued) {
+            this.session = undefined;
+            this.provisional = false;
+            await logoutMatrix(issued);
+          }
+          return;
+        }
+        if (this.session || error instanceof AuthorityFailure && error.definitive) this.authorizationError(error);
+        else this.show('login', error instanceof AuthorityFailure ? error.message : '暂时无法连接服务器。');
+      } finally { input.password = ''; }
+    });
+  }
+
+  private async activate(session: Session, wave: AbortSignal) {
+    await this.checkSession(session, wave);
+    if (this.provisional) {
+      const prefix = await storageNamespace(session);
+      this.assertForeground(wave);
+      this.namespace = prefix;
+      try {
+        rememberCryptoScope(localStorage, prefix);
+        sessionStorage.setItem(sessionKey, JSON.stringify(session));
+      }
+      catch { throw new AuthorityFailure('浏览器无法保护此标签页的加密会话。', true); }
+      this.provisional = false;
+    }
+    if (!this.client) {
+      await this.startMatrix(session, wave);
+      await this.checkSession(session, wave);
+    }
+    this.assertForeground(wave);
+    this.visibleAuthority = true;
+    this.publish();
+    await this.refreshTrust();
+  }
+
+  select(id: string | undefined) {
+    if (!this.hasAuthority()) return;
+    if (id !== undefined) {
+      const room = this.client?.getRoom(id);
+      if (!room || !eligibleRoom(room)) return;
+    }
+    this.roomId = id;
+    this.publish();
+  }
+
+  async send(roomId: string, input: string) {
+    const client = this.client, session = this.session, wave = this.foreground.signal;
+    const text = input.trim();
+    if (this.current !== 'live' || !this.hasAuthority() || !client || !session || !text || text.length > 10_000 || this.roomId !== roomId) return false;
+    const canSend = () => {
+      const room = client.getRoom(roomId);
+      return this.hasAuthority() && this.client === client &&
+        this.roomId === roomId && room && eligibleRoom(room);
+    };
+    try { await this.checkSession(session, wave); }
+    catch (error) { if (this.isForeground(wave)) this.authorizationError(error); return false; }
+    if (!canSend() || !await client.getCrypto()?.isEncryptionEnabledInRoom(roomId) || !canSend()) return false;
+    await client.sendTextMessage(roomId, text);
+    return this.hasAuthority() && this.roomId === roomId;
+  }
+
+  disconnect() {
+    if (this.lifetime.signal.aborted) return;
+    this.explicitDisconnect = true;
+    this.stop('已清除本地会话。正在断开浏览器设备…', 'revoke');
+  }
+
+  async verify(action: 'request' | 'accept' | 'start' | 'match' | 'mismatch' | 'cancel') {
+    const client = this.client, session = this.session, wave = this.foreground.signal;
+    if (!this.hasAuthority() || !client || !session || this.current !== 'live' || this.verificationBusy) return;
+    this.verificationBusy = true;
+    try {
+      if (action === 'request' && !this.request) {
+        const request = await client.getCrypto()?.requestOwnUserVerification();
+        if (request && this.hasAuthority() && this.client === client) this.useRequest(request);
+      } else if (action === 'accept' && this.request?.phase === VerificationPhase.Requested && !this.request.initiatedByMe) {
+        await this.request.accept();
+      } else if (action === 'start' && this.request?.phase === VerificationPhase.Ready && this.request.otherDeviceId) {
+        this.useVerifier(await this.request.startVerification(sasMethod));
+      } else if (action === 'match' && this.sas) {
+        const sas = this.sas;
+        try { await this.checkSession(session, wave); }
+        catch (error) { if (this.isForeground(wave)) this.authorizationError(error); return; }
+        if (this.sas === sas && this.hasAuthority()) await sas.confirm();
+      }
+      else if (action === 'mismatch' && this.sas) this.sas.mismatch();
+      else if (action === 'cancel' && this.request) await this.request.cancel();
+    } catch { if (!this.lifetime.signal.aborted && this.visibleAuthority) this.publish('设备核验未完成。'); }
+    finally { this.verificationBusy = false; }
+  }
+
+  private async matchingPermit(wave: AbortSignal, session = this.session) {
+    this.assertForeground(wave);
+    const permit = await requestPermit(this.policy, wave);
+    this.assertForeground(wave);
+    if ((this.binding && !matchesBinding(this.binding, permit.binding)) || (session && !matchesBinding(session, permit.binding))) {
+      throw new AuthorityFailure('Friends 登录已变化，请重新连接 Matrix。', true, true);
+    }
+    this.binding = permit.binding;
+    return permit;
+  }
+
+  private async checkSession(session: Session, wave: AbortSignal) {
+    const permit = await this.matchingPermit(wave, session);
+    await verifyMatrixIdentity(session, wave);
+    this.assertForeground(wave);
+    const remaining = permit.remaining();
+    if (!remaining) throw expiredPermit();
+    this.permit = permit;
+    window.clearTimeout(this.permitTimer);
+    this.permitTimer = window.setTimeout(() => {
+      if (this.permit === permit) this.authorizationError(expiredPermit());
+    }, remaining);
+  }
+
+  private queue(action: () => Promise<void>) {
+    this.commands = this.commands.then(async () => {
+      if (!this.lifetime.signal.aborted) await action();
+    }).catch(error => this.authorizationError(error));
+    return this.commands;
+  }
+
+  private isForeground(wave = this.foreground.signal) {
+    return !this.lifetime.signal.aborted && !wave.aborted && wave === this.foreground.signal &&
+      !document.hidden && !this.frozen && this.networkOnline && navigator.onLine;
+  }
+
+  private assertForeground(wave: AbortSignal) {
+    if (!this.isForeground(wave)) throw expiredPermit();
+  }
+
+  private hasAuthority() {
+    return this.visibleAuthority && this.isForeground() && Boolean(this.permit?.remaining());
+  }
+
+  private scheduleRecheck(delay: number) {
+    window.clearTimeout(this.timer);
+    if (this.isForeground()) this.timer = window.setTimeout(() => this.recheck(), delay);
+  }
+
+  private async startMatrix(session: Session, wave: AbortSignal) {
+    this.show('connecting');
+    this.assertForeground(wave);
+    const prefix = this.namespace;
+    if (!prefix) throw new AuthorityFailure('浏览器无法保护此标签页的加密会话。', true);
+    const sync = new AbortController();
+    const requirePermit = () => {
+      if (!this.isForeground(wave) || this.syncLifetime !== sync || !this.permit?.remaining()) throw expiredPermit();
+    };
+    this.syncLifetime = sync;
+    const client = createClient({ baseUrl: session.home, userId: session.mxid, deviceId: session.device,
+      accessToken: session.token, fetchFn: matrixFetch(session.home, AbortSignal.any([wave, sync.signal]), fetch, requirePermit), logger,
+      useAuthorizationHeader: true, disableVoip: true, verificationMethods: [sasMethod] });
+    this.client = this.cleanupClient = client;
+    try {
+      await client.initRustCrypto({ useIndexedDB: true, cryptoDatabasePrefix: prefix, storageKey: new Uint8Array(session.key) });
+      requirePermit();
+      client.on(ClientEvent.Sync, phase => {
+        if (this.client !== client || sync.signal.aborted) return;
+        this.synchronized = phase === 'PREPARED' || phase === 'SYNCING';
+        if (phase === 'ERROR') this.authorizationError(new AuthorityFailure('Matrix 同步连接中断。', false));
+        else if (this.hasAuthority()) this.schedulePublish();
+      });
+      client.on(HttpApiEvent.SessionLoggedOut, () => {
+        if (this.client === client && !sync.signal.aborted) this.stop('Matrix 设备已失效，请重新连接。', 'forget');
+      });
+      client.on(ClientEvent.Room, this.schedulePublish);
+      client.on(RoomEvent.MyMembership, this.schedulePublish);
+      client.on(RoomEvent.Timeline, this.schedulePublish);
+      client.on(RoomStateEvent.Events, this.schedulePublish);
+      client.on(MatrixEventEvent.Decrypted, this.schedulePublish);
+      client.on(RoomEvent.Redaction, this.schedulePublish);
+      client.on(CryptoEvent.VerificationRequestReceived, request => {
+        if (this.hasAuthority() && this.client === client && request.otherUserId === session.mxid && request.otherDeviceId && request.otherDeviceId !== session.device) {
+          this.useRequest(request);
+        }
+      });
+      client.on(CryptoEvent.DevicesUpdated, () => { void this.refreshTrust(); });
+      client.on(CryptoEvent.UserTrustStatusChanged, () => { void this.refreshTrust(); });
+      await client.startClient({ initialSyncLimit: 40, disablePresence: true });
+      requirePermit();
+    } catch (error) {
+      sync.abort();
+      client.stopClient();
+      if (this.client === client) this.client = undefined;
+      throw error;
+    }
+  }
+
+  private async refreshTrust() {
+    const client = this.client, session = this.session;
+    if (!client || !session || !this.hasAuthority()) return;
+    try {
+      const status = await client.getCrypto()?.getDeviceVerificationStatus(session.mxid, session.device);
+      if (client !== this.client || !this.hasAuthority()) return;
+      this.trust = !status ? 'unknown' : status.crossSigningVerified ? 'verified' : 'unverified';
+      this.schedulePublish();
+    } catch {
+      if (client === this.client && this.hasAuthority()) { this.trust = 'unknown'; this.schedulePublish(); }
+    }
+  }
+
+  private useRequest(request: VerificationRequest) {
+    if (this.request || this.lifetime.signal.aborted || request.otherUserId !== this.session?.mxid ||
+        request.otherDeviceId === this.session?.device) return;
+    this.request = request;
+    request.on(VerificationRequestEvent.Change, this.verificationChanged);
+    this.verificationChanged();
+  }
+
+  private verificationChanged = () => {
+    const request = this.request;
+    if (!request) return;
+    if (request.phase === VerificationPhase.Done || request.phase === VerificationPhase.Cancelled) {
+      this.clearVerification();
+      void this.refreshTrust();
+    } else if (request.phase === VerificationPhase.Started && request.verifier) this.useVerifier(request.verifier);
+    this.schedulePublish();
+  };
+
+  private useVerifier(verifier: Verifier) {
+    if (this.verifier === verifier || !this.hasAuthority()) return;
+    this.verifier = verifier;
+    verifier.on(VerifierEvent.ShowSas, this.showSas);
+    const callbacks = verifier.getShowSasCallbacks();
+    if (callbacks) this.showSas(callbacks);
+    void verifier.verify().catch(() => {}).finally(this.verificationChanged);
+  }
+
+  private showSas = (callbacks: ShowSasCallbacks) => {
+    this.sas = callbacks;
+    this.schedulePublish();
+  };
+
+  private clearVerification() {
+    this.request?.off(VerificationRequestEvent.Change, this.verificationChanged);
+    this.verifier?.off(VerifierEvent.ShowSas, this.showSas);
+    this.request = this.verifier = this.sas = undefined;
+  }
+
+  private quiesce() {
+    this.visibleAuthority = false;
+    this.synchronized = false;
+    this.trust = 'unknown';
+    this.foreground.abort();
+    this.foreground = new AbortController();
+    this.recheckPending = undefined;
+    this.permit = undefined;
+    window.clearTimeout(this.timer);
+    window.clearTimeout(this.permitTimer);
+    this.syncLifetime?.abort();
+    this.syncLifetime = undefined;
+    this.clearVerification();
+    const client = this.client;
+    this.client = undefined;
+    client?.stopClient();
+  }
+
+  private pause(note?: string) {
+    if (this.lifetime.signal.aborted) return;
+    this.quiesce();
+    this.show('paused', note ?? '连接已暂停。核对会话后会恢复。');
+  }
+
+  private offline = () => { this.networkOnline = false; this.pause(); };
+
+  private online = () => { this.networkOnline = true; this.pause(); this.recheck(); };
+
+  private visibilityChanged = () => {
+    if (document.hidden) this.pause();
+    else this.recheck();
+  };
+
+  private freeze = () => { this.frozen = true; this.pause(); };
+  private resume = () => { this.frozen = false; this.recheck(); };
+
+  private authorizationError(error: unknown) {
+    if (this.lifetime.signal.aborted) return;
+    if (error instanceof AuthorityFailure && error.definitive) {
+      this.stop(error.message, error.revokeDevice ? 'revoke' : 'forget');
+      return;
+    }
+    this.pause(error instanceof AuthorityFailure ? error.message : '暂时无法核对连接。请重试。');
+    this.scheduleRecheck(retryDelay);
+  }
+
+  private show(state: ViewState, note?: string) {
+    this.current = state;
+    this.render({ state, note });
+  }
+
+  private schedulePublish = () => {
+    if (this.frame !== undefined || !this.hasAuthority()) return;
+    this.frame = window.requestAnimationFrame(() => { this.frame = undefined; this.publish(); });
+  };
+
+  private publish(note?: string) {
+    if (!this.hasAuthority() || !this.client || !this.session) return;
+    if (!this.synchronized) { this.show('connecting', note); return; }
+    const rooms = this.client.getRooms().filter(eligibleRoom);
+    const room = rooms.find(item => item.roomId === this.roomId);
+    if (!room) this.roomId = undefined;
+    const messages = room?.getLiveTimeline().getEvents().slice(-150).flatMap(event => {
+      const row = messageRow(event);
+      return row ? [row] : [];
+    });
+    const request = this.request;
+    const verification: VerificationView | undefined = request && {
+      device: request.otherDeviceId,
+      phase: this.sas ? 'comparing' : request.phase === VerificationPhase.Ready ? 'ready' :
+        !request.initiatedByMe && request.phase === VerificationPhase.Requested ? 'incoming' : 'waiting',
+      emoji: this.sas?.sas.emoji, decimal: this.sas?.sas.decimal,
+    };
+    this.current = 'live';
+    this.render({ state: 'live', note, rooms: rooms.map(roomRow), roomId: room?.roomId, messages,
+      device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification });
+  }
+}
