@@ -22,19 +22,20 @@ final class RoomAgentRunActivities {
     private static let key = "agent-run-activity"
 
     private(set) var route: RoomAgentRunActivityRoute?
-    @ObservationIgnored private var activity: Activity<AgentRunActivityAttributes>?
+    @ObservationIgnored private var activityID: String?
 
     init() {
         let activities = Activity<AgentRunActivityAttributes>.activities
         if let saved = RoomKeychain.data(RoomAgentRunActivityRoute.self, key: Self.key),
            let existing = activities.first(where: { $0.attributes.routeID == saved.id }) {
             route = saved
-            activity = existing
+            activityID = existing.id
         } else {
             RoomKeychain.remove(Self.key)
         }
-        for orphan in activities where orphan.id != activity?.id {
-            Task { await orphan.end(nil, dismissalPolicy: .immediate) }
+        for orphan in activities where orphan.id != activityID {
+            let orphanID = orphan.id
+            Task { await Self.endActivity(orphanID, phase: nil) }
         }
     }
 
@@ -43,8 +44,8 @@ final class RoomAgentRunActivities {
     func start(_ route: RoomAgentRunActivityRoute, phase: AgentRunPhase) throws {
         try RoomKeychain.save(route, key: Self.key)
         do {
-            activity = try Activity.request(attributes: AgentRunActivityAttributes(routeID: route.id),
-                                            content: Self.content(phase), pushType: nil)
+            activityID = try Activity.request(attributes: AgentRunActivityAttributes(routeID: route.id),
+                                              content: Self.content(phase), pushType: nil).id
             self.route = route
         } catch {
             RoomKeychain.remove(Self.key)
@@ -53,27 +54,40 @@ final class RoomAgentRunActivities {
     }
 
     func update(_ phase: AgentRunPhase, routeID: UUID) async {
-        guard route?.id == routeID, let activity else { return }
-        await activity.update(Self.content(phase))
+        guard route?.id == routeID, let activityID else { return }
+        await Self.updateActivity(activityID, phase: phase)
     }
 
     func forgetDismissed() {
-        guard let activity, activity.activityState == .ended || activity.activityState == .dismissed else { return }
+        guard let activityID else { return }
+        if let activity = Activity<AgentRunActivityAttributes>.activities.first(where: { $0.id == activityID }),
+           activity.activityState != .ended, activity.activityState != .dismissed { return }
         stop()
     }
 
     func stop(routeID: UUID? = nil, phase: AgentRunPhase? = nil) {
         guard let route, routeID == nil || route.id == routeID else { return }
-        let ending = activity
-        activity = nil
+        let endingID = activityID
+        activityID = nil
         self.route = nil
         RoomKeychain.remove(Self.key)
-        guard let ending else { return }
-        let final = phase.map { ActivityContent(state: AgentRunActivityAttributes.ContentState(phase: $0), staleDate: nil) }
-        Task { await ending.end(final, dismissalPolicy: .immediate) }
+        guard let endingID else { return }
+        Task { await Self.endActivity(endingID, phase: phase) }
     }
 
-    private static func content(_ phase: AgentRunPhase) -> ActivityContent<AgentRunActivityAttributes.ContentState> {
+    // ActivityKit's reference stays in the task that uses it. Only the system ID crosses actors.
+    @concurrent private nonisolated static func updateActivity(_ id: String, phase: AgentRunPhase) async {
+        guard let activity = Activity<AgentRunActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        await activity.update(content(phase))
+    }
+
+    @concurrent private nonisolated static func endActivity(_ id: String, phase: AgentRunPhase?) async {
+        guard let activity = Activity<AgentRunActivityAttributes>.activities.first(where: { $0.id == id }) else { return }
+        let final = phase.map { ActivityContent(state: AgentRunActivityAttributes.ContentState(phase: $0), staleDate: nil) }
+        await activity.end(final, dismissalPolicy: .immediate)
+    }
+
+    private nonisolated static func content(_ phase: AgentRunPhase) -> ActivityContent<AgentRunActivityAttributes.ContentState> {
         ActivityContent(state: .init(phase: phase), staleDate: Date().addingTimeInterval(25))
     }
 }
