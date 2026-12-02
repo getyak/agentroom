@@ -100,6 +100,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `join` | `token, version`，提交待接受申请 |
 | `messages` | `code, actorCode?` |
 | `send` | `code, text, clientId, actorCode?`，相同标识和正文重试返回原消息 |
+| `read-position` | `actorCode, code 或 groupId, messageId?`，查询或推进自己的已读位置 |
 | `react` | `code, actorCode, messageId, emoji, clientId`，设置私信回应 |
 | `group-react` | `groupId, actorCode, messageId, emoji, clientId`，设置好友群消息回应 |
 
@@ -108,6 +109,12 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 只有已互加的验证好友可以从 `profile-view` 收到当前可见的 `presence` 及其剩余有效期 `presenceExpiresInMs`。状态隐藏或过期时，两项都会省略。
 
 支持表情回应的服务向已登录账号返回 `messageReactions: true`。`emoji` 可取 👍、❤️、😂、🎉、🤔、👀、✅ 或 `null`，其中 `null` 移除自己的回应。`messages` 和 `group-view` 在相关消息上返回 `reactions: [{from, emoji}]`。同一个 `clientId` 重试原操作不会改变已提交的结果。服务对每次提交重新核对身份和消息可见性，只更新能读取该消息的会话成员的订阅版本。群聊按加入时间和消息来源的可见范围判定权限。
+
+### 私有已读位置
+
+好友服务用已登录状态中的 `readPositions: true` 声明此接口。验证账号提供本人的 `actorCode`，并指定一个私聊对方的名片码 `code` 或一个 `groupId`。省略 `messageId` 时查询当前已读位置，提供可见消息的 ID 时推进位置。返回 `{messageId}`，此前没有有效位置时为 `null`。服务按数据库中的消息顺序比较，重复或较早的请求返回当前值。位置推进与本人的订阅修订号一起提交。
+
+读取和推进均核对当前私聊权限或群成员身份。群消息及其来源都必须在本次加入后可见。其他成员只能读取自己的位置。此阶段提供服务端接口，客户端启用同步前继续沿用各自的已读状态。
 
 ## 实时投递和好友群
 

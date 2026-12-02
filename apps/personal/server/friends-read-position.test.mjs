@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { openFriendsService } from './friends-service.mjs';
+
+async function fixture(t, verified = true) {
+  const dataDir = await mkdtemp(join(tmpdir(), 'agentroom-friends-read-'));
+  const outbox = new Map();
+  let clock = Date.now();
+  const service = await openFriendsService({
+    dataDir, clock: () => clock,
+    ...(verified && { sendCode: async (email, code) => { outbox.set(email, code); } }),
+  });
+  t.after(async () => { await service.close(); await rm(dataDir, { recursive: true, force: true }); });
+  const raw = async (authentication, action, fields = {}) => {
+    const response = await fetch(service.origin + '/api/friends', {
+      ...(action && { method: 'POST', body: JSON.stringify({ action, ...fields }) }),
+      headers: { Origin: service.origin, 'Content-Type': 'application/json', ...authentication },
+      signal: AbortSignal.timeout(13000),
+    });
+    return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
+  };
+  return async (name, browser = false) => {
+    clock += 60_001;
+    const email = `${name}@example.test`;
+    let authentication = browser ? {} : { Authorization: `Bearer ${randomBytes(32).toString('base64url')}` };
+    const call = (action, fields) => raw(authentication, action, fields);
+    const act = async (action, fields) => {
+      const { status, body } = await call(action, fields);
+      assert.equal(status, 200, action);
+      return body;
+    };
+    let state;
+    if (verified) {
+      const { challengeId } = await act('auth-start', { email });
+      const response = await call('auth-verify', { challengeId, code: outbox.get(email), name });
+      assert.equal(response.status, 200);
+      state = response.body;
+      authentication = browser ? { Cookie: response.cookie.split(';')[0] } : { Authorization: `Bearer ${state.sessionToken}` };
+    } else {
+      state = await act('register', { name, clientId: randomUUID() });
+    }
+    const code = state.profile.code;
+    return {
+      code, call, act,
+      read: fields => act('read-position', { actorCode: code, ...fields }),
+      revision: async () => (await act()).revision,
+    };
+  };
+}
+
+async function befriend(first, second) {
+  const { relationship } = await first.act('request', { code: second.code, version: 0 });
+  return (await second.act('respond', { code: first.code, version: relationship.version, decision: 'accept' })).relationship;
+}
+
+test('DM read positions are private to one account and older retries leave its shared revision alone', async t => {
+  const login = await fixture(t);
+  const phone = await login('reader'), web = await login('reader', true), peer = await login('peer');
+  const accepted = await befriend(phone, peer);
+  const { message: earlier } = await peer.act('send', { code: phone.code, text: 'First', clientId: randomUUID() });
+  const { message: later } = await peer.act('send', { code: phone.code, text: 'Second', clientId: randomUUID() });
+  assert.equal(phone.code, web.code);
+  assert.equal(earlier.createdAt, later.createdAt);
+  assert.equal((await phone.act()).readPositions, true);
+  assert.deepEqual(await web.read({ code: peer.code }), { messageId: null });
+  const before = await phone.revision(), peerBefore = await peer.revision();
+  const watched = web.act('watch', { revision: before });
+  assert.deepEqual(await phone.read({ code: peer.code, messageId: later.id }), { messageId: later.id });
+  assert.deepEqual(await watched, { revision: before + 1 });
+  assert.deepEqual(await web.read({ code: peer.code, messageId: earlier.id }), { messageId: later.id });
+  assert.deepEqual(await phone.read({ code: peer.code }), { messageId: later.id });
+  assert.equal(await phone.revision(), before + 1);
+  assert.deepEqual(await peer.read({ code: phone.code }), { messageId: null });
+  assert.equal(await peer.revision(), peerBefore);
+  assert.equal((await peer.call('read-position', { actorCode: phone.code, code: phone.code, messageId: later.id })).status, 409);
+  assert.equal((await phone.call('read-position', { actorCode: phone.code, code: peer.code, messageId: randomUUID() })).status, 403);
+  assert.deepEqual(await web.act('messages', { code: peer.code }), { messages: [earlier, later] });
+
+  await phone.act('respond', { code: peer.code, version: accepted.version, decision: 'remove' });
+  assert.equal((await web.call('read-position', { actorCode: web.code, code: peer.code })).status, 403);
+  assert.equal((await web.call('read-position', { actorCode: web.code, code: peer.code, messageId: later.id })).status, 403);
+});
+
+test('group read positions require membership and reject messages outside the joined history', async t => {
+  const login = await fixture(t);
+  const host = await login('host'), member = await login('member'), secondDevice = await login('member', true);
+  const outsider = await login('outsider');
+  await befriend(host, member);
+  const { room } = await host.act('group-create', { title: 'Group', people: [member.code], clientId: randomUUID() });
+  const groupId = room.id, agentId = randomUUID(), claim = randomBytes(32).toString('base64url');
+  await host.act('group-agent-add', { groupId, agentId, name: 'Host Agent' });
+  const { message: hidden } = await host.act('group-send', { groupId, targetAgentId: agentId, text: 'Before join', clientId: randomUUID() });
+  const { jobs: [{ id: jobId }] } = await host.act('group-work');
+  await host.act('group-claim', { jobId, claim });
+  const scoped = { actorCode: member.code, groupId };
+  assert.equal((await member.call('read-position', scoped)).status, 403);
+  await member.act('group-answer', { groupId, decision: 'join' });
+  const { replyId } = await host.act('group-finish', { jobId, claim, text: 'Derived from hidden history', failed: false });
+  const { message: visible } = await host.act('group-send', { groupId, text: 'After join', clientId: randomUUID() });
+  const before = await member.revision(), hostBefore = await host.revision();
+  assert.equal((await member.call('read-position', { ...scoped, messageId: hidden.id })).status, 403);
+  assert.equal((await member.call('read-position', { ...scoped, messageId: replyId })).status, 403);
+  assert.deepEqual(await member.read({ groupId }), { messageId: null });
+  assert.equal(await member.revision(), before);
+  assert.deepEqual(await member.read({ groupId, messageId: visible.id }), { messageId: visible.id });
+  assert.deepEqual(await secondDevice.read({ groupId }), { messageId: visible.id });
+  assert.equal(await member.revision(), before + 1);
+  assert.equal(await host.revision(), hostBefore);
+  assert.deepEqual(await host.read({ groupId }), { messageId: null });
+  assert.equal((await outsider.call('read-position', { actorCode: outsider.code, groupId })).status, 403);
+  await member.act('group-answer', { groupId, decision: 'leave' });
+  assert.equal((await secondDevice.call('read-position', scoped)).status, 403);
+  assert.equal((await secondDevice.call('read-position', { ...scoped, messageId: visible.id })).status, 403);
+});
+
+test('read positions require verified sessions and an exact request scope', async t => {
+  const login = await fixture(t);
+  const verified = await login('verified');
+  assert.equal((await verified.call('read-position', { code: verified.code })).status, 409);
+  assert.equal((await verified.call('read-position', { actorCode: verified.code })).status, 400);
+  assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, groupId: 'fg_' + randomUUID() })).status, 400);
+  assert.equal((await verified.call('read-position', { actorCode: verified.code, code: verified.code, messageId: null })).status, 400);
+  const legacy = await (await fixture(t, false))('legacy');
+  assert.equal((await legacy.act()).readPositions, undefined);
+  assert.equal((await legacy.call('read-position', { actorCode: legacy.code, code: legacy.code })).status, 401);
+});

@@ -36,6 +36,7 @@ const actionFields = {
   respond: ['code', 'version', 'decision'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
   preview: ['token'], join: ['token', 'version'], messages: ['code', 'actorCode'], send: ['code', 'text', 'clientId', 'actorCode'],
   react: ['code', 'actorCode', 'messageId', 'emoji', 'clientId'],
+  'read-position': ['actorCode', 'code', 'groupId', 'messageId'],
   watch: ['revision'],
   follow: ['code', 'actorCode', 'following'],
   'profile-view': ['code', 'actorCode'],
@@ -183,6 +184,11 @@ class FriendDirectory {
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
+      CREATE TABLE IF NOT EXISTS friend_read_positions (
+        reader TEXT NOT NULL REFERENCES people(code),
+        scope TEXT NOT NULL CHECK(scope IN ('direct','group')), conversation TEXT NOT NULL,
+        message_id TEXT NOT NULL, PRIMARY KEY(reader, scope, conversation)
+      );
       CREATE TABLE IF NOT EXISTS friend_message_reactions (
         message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
         actor TEXT NOT NULL REFERENCES people(code), emoji TEXT NOT NULL, PRIMARY KEY(message_id,actor)
@@ -577,6 +583,40 @@ class FriendDirectory {
     }, false);
   }
 
+  readPosition(code, input) {
+    const direct = Object.hasOwn(input, 'code');
+    const { messageId } = input;
+    if (direct === Object.hasOwn(input, 'groupId') || (messageId !== undefined &&
+        (typeof messageId !== 'string' || !messagePattern.test(messageId)))) throw invalid();
+    return this.transaction(() => {
+      const conversation = direct ? peerCode(input.code) : input.groupId;
+      const scope = direct ? 'direct' : 'group';
+      let findVisible;
+      if (direct) {
+        const [low, high] = this.messagePair(code, conversation);
+        const lookup = this.db.prepare('SELECT id,seq FROM messages WHERE id=? AND low=? AND high=?');
+        findVisible = id => lookup.get(id, low, high);
+      } else {
+        const group = this.groups.joined(code, conversation);
+        findVisible = id => this.groups.visibleMessage(group, id);
+      }
+      const saved = this.db.prepare(`
+        SELECT message_id FROM friend_read_positions WHERE reader=? AND scope=? AND conversation=?
+      `).get(code, scope, conversation);
+      const current = saved && findVisible(saved.message_id);
+      if (messageId === undefined) return { messageId: current?.id ?? null };
+      const target = findVisible(messageId);
+      if (!target) throw forbidden();
+      if (current && target.seq <= current.seq) return { messageId: current.id };
+      this.db.prepare(`
+        INSERT INTO friend_read_positions(reader,scope,conversation,message_id) VALUES (?,?,?,?)
+        ON CONFLICT(reader,scope,conversation) DO UPDATE SET message_id=excluded.message_id
+      `).run(code, scope, conversation, target.id);
+      this.bump(code);
+      return { messageId: target.id };
+    }, messageId !== undefined);
+  }
+
   attachReactions(scope, messages) {
     if (!messages.length) return;
     const byId = new Map(messages.map(message => [message.id, message]));
@@ -868,6 +908,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(currentSession && person && {
           profileAgents: directory.profileAgents(person.code),
           messageReactions: true,
+          readPositions: true,
           emailDiscovery: accounts.emailDiscovery(person.code),
           profileNameEditing: true,
         }),
@@ -879,8 +920,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
       const sessionAction = input.action === 'auth-sessions' || input.action === 'auth-revoke-session';
-      if ((emailDiscoveryAction || sessionAction) && !session) throw mustLogin();
-      const actorPinned = emailDiscoveryAction || sessionAction ||
+      const accountAction = emailDiscoveryAction || sessionAction || input.action === 'read-position';
+      if (accountAction && !session) throw mustLogin();
+      const actorPinned = accountAction ||
         (input.actorCode !== undefined && ['request', 'invite', 'auth-logout'].includes(input.action));
       if (actorPinned && (!session || input.actorCode !== session.code)) throw loginChanged();
       if (input.action === 'auth-start') {
@@ -1024,6 +1066,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           break;
         }
         case 'messages': result = directory.messages(code, peerCode(input.code), Boolean(session)); break;
+        case 'read-position': result = directory.readPosition(code, input); break;
         case 'send':
           result = directory.send(code, input);
           mobilePush.kick();
