@@ -6,6 +6,7 @@ import { createRequire } from 'node:module';
 import { createServer } from 'node:net';
 import { release } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
@@ -27,6 +28,7 @@ const runnerPath = join(work, 'agentroom-runner', 'runner.mjs');
 const stateDir = join(work, 'runner-state');
 const friendsData = join(work, 'friends-db');
 const children = [];
+const modelRequests = [];
 
 await mkdir(piConfig, { mode: 0o700 });
 
@@ -41,14 +43,53 @@ async function loopbackPort() {
   return port;
 }
 
-function start(command, args, options) {
-  const child = spawn(command, args, { ...options, stdio: 'ignore' });
+function start(command, args, options, onLine) {
+  const child = spawn(command, args, { ...options, stdio: onLine ? ['ignore', 'pipe', 'pipe'] : 'ignore' });
+  if (onLine) for (const input of [child.stdout, child.stderr]) createInterface({ input }).on('line', onLine);
   const finished = new Promise(done => {
     child.once('error', error => done(error.code));
     child.once('close', (code, signal) => done(code ?? signal));
   });
   children.push({ child, finished });
   return finished;
+}
+
+function observeModelRequest(line) {
+  const request = line.match(/\b(GET|POST) (\/health|\/v1\/chat\/completions) \S+ (\d{3})\b/);
+  if (request) modelRequests.push({ method: request[1], endpoint: request[2], status: Number(request[3]) });
+  if (modelRequests.length > 12) modelRequests.shift();
+}
+
+async function verifyModel() {
+  const response = await fetch(modelOrigin + '/v1/chat/completions', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(60_000),
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], max_tokens: 32, temperature: 0 }),
+  });
+  const payload = await response.json().catch(() => null);
+  const result = payload?.choices?.[0];
+  const finishReason = ['stop', 'length'].includes(result?.finish_reason) ? result.finish_reason : null;
+  const replyPresent = typeof result?.message?.content === 'string' && Boolean(result.message.content.trim());
+  console.log('Local model preflight', JSON.stringify({ status: response.status, finishReason, replyPresent }));
+  assert.ok(response.ok && finishReason && replyPresent, 'llama.cpp did not return a valid local model completion');
+}
+
+async function inspectDirectPi() {
+  const result = await exec('pi', ['--mode', 'json', '--print', '--no-session', '--no-tools', '--no-extensions', '--no-skills',
+    '--no-prompt-templates', '--no-themes', '--no-context-files', '--no-approve', '--offline', '--provider', 'local-qwen',
+    '--model', model, '--thinking', 'off', prompt], { env: runnerEnv, cwd: work, timeout: 60_000 }).catch(error => error);
+  const messages = String(result.stdout ?? '').split('\n').flatMap(line => {
+    try {
+      const event = JSON.parse(line);
+      return event.type === 'message_end' && event.message?.role === 'assistant' ? [event.message] : [];
+    } catch { return []; }
+  });
+  const message = messages.at(-1);
+  console.log('Direct Pi diagnostic', JSON.stringify({ exit: result.code ?? 0,
+    stopReason: ['stop', 'length', 'error', 'aborted', 'toolUse'].includes(message?.stopReason) ? message.stopReason : null,
+    providerStatus: message?.errorMessage?.match(/\b(400|401|403|404|429|500|503)\b/)?.[1],
+    replyPresent: message?.content?.some(part => part.type === 'text' && part.text?.trim()) ?? false,
+    modelRequests,
+  }));
 }
 
 async function runCLI(args, input) {
@@ -118,6 +159,7 @@ function acceptanceDiagnostics() {
       node: agentNode.store.list('node_task').map(task => ({
         state: task.state, errorCode: task.error?.match(/^Agent execution stopped \(([a-z_]{1,60})\)/)?.[1],
       })),
+      modelRequests,
     };
   } finally { db.close(); }
 }
@@ -144,7 +186,7 @@ try {
   const modelProcess = start(modelServer, [
     '--host', '127.0.0.1', '--port', String(modelPort), '--model', modelFile, '--alias', model,
     '--threads', '2', '--ctx-size', '4096', '--parallel', '1', '--predict', '128',
-  ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } });
+  ], { env: { ...runnerEnv, LD_LIBRARY_PATH: dirname(modelServer) } }, observeModelRequest);
   await Promise.race([
     expect.poll(async () => {
       try { return (await fetch(modelOrigin + '/health', { signal: AbortSignal.timeout(1_000) })).ok; }
@@ -153,6 +195,7 @@ try {
     modelProcess.then(code => { throw new Error(`llama.cpp exited before readiness (${code})`); }),
   ]);
   console.log(`Ready ${expectedPlatform} (${kernel}) with llama.cpp and ${model}`);
+  await verifyModel();
 
   const nodeToken = randomBytes(32).toString('base64url');
   agentNode = await createAgentNode({
@@ -192,7 +235,10 @@ try {
       console.error(`FAIL ${name}`, JSON.stringify(acceptanceDiagnostics()));
     }
   }
-  if (failures.length) throw new AggregateError(failures, 'Real model acceptance did not complete');
+  if (failures.length) {
+    await inspectDirectPi();
+    throw new AggregateError(failures, 'Real model acceptance did not complete');
+  }
   assert.deepEqual(pageErrors, []);
 } finally {
   await browser?.close();

@@ -51,10 +51,14 @@ if [[ "$platform" == wsl2 && "$prepare" == --ci ]]; then
   install_args=(--with-deps chromium)
 fi
 pnpm --filter @agentstudio/desktop exec playwright install "${install_args[@]}"
+if [[ "$platform" == wsl2 && "$prepare" == --ci ]]; then
+  apt-get install --yes --no-install-recommends libgomp1
+fi
 
 download https://github.com/ggml-org/llama.cpp/releases/download/b12751/llama-b12751-bin-ubuntu-x64.tar.gz "$work/llama.tar.gz" \
   d0f565208f8b28b1129e95d723a05e58a6ec97c87f7ca933df8023fa60a274ea
 tar -xzf "$work/llama.tar.gz" -C "$work/llama" --strip-components=1
+LD_LIBRARY_PATH="$work/llama" "$work/llama/llama-server" --version
 download https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf "$work/qwen.gguf" \
   74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db
 
