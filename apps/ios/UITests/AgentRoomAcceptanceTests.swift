@@ -114,7 +114,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         }
         let live: Status = try await read("live-friend-message", at: endpoint)
         XCTAssertTrue(live.ok)
-        wait(message("Desktop followed up while the chat was open.", in: app))
+        XCTAssertTrue(message("Desktop followed up while the chat was open.", in: app).waitForExistence(timeout: 8))
         back(in: app)
 
         tap(identified("room-compose", in: app))
