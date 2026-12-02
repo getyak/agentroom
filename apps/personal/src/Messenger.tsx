@@ -951,7 +951,10 @@ function Messenger() {
     <span className="workspace-mode-indicator" data-testid="workspace-mode" data-test-mode={desktop?.testMode || false} hidden={!desktop?.testMode} role="status">测试模式 · 独立资料</span>
     <a className="skip-link" data-testid="im-skip" href="#im-main">跳到聊天内容</a>
 
-    <NavigationRail ownerContact={ownerContact} screen={screen} owner={data?.workspace?.displayName || ownerContact?.name || "我"} pending={pendingCount} unread={(data?.threads || []).reduce((sum, item) => sum + (item.unreadCount || 0), 0)} onScreen={switchScreen} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
+    <NavigationRail ownerContact={ownerContact} screen={screen} owner={data?.workspace?.displayName || ownerContact?.name || "我"} pending={pendingCount}
+      unread={(data?.threads || []).reduce((sum, item) => sum + (item.unreadCount || 0), 0)}
+      friendsUnread={directInbox.some(item => item.unread)}
+      onScreen={switchScreen} onProfile={() => setMeOpen(true)} onSettings={() => setPreferences(true)} onRefresh={() => void refreshContacts()} updateControl={desktop && <DesktopUpdateControl desktop={desktop} canApply={() => {
       if (draftWarning) return false;
       if (!currentId.current || write(`draft.${currentId.current}`, draftRef.current)) return true;
       setDraftWarning(true);

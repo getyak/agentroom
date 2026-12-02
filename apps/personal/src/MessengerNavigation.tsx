@@ -16,14 +16,18 @@ function UnreadBadge({ count = 0, testId }: { count?: number; testId: string }) 
   return count > 0 ? <span className="im-unread-badge" data-testid={testId} aria-label={`${count} 条未读消息`}>{count > 99 ? "99+" : count}</span> : null;
 }
 
-export function NavigationRail({ screen, owner, ownerContact, pending, unread = 0, onScreen, onProfile, onSettings, onRefresh, updateControl }: {
-  screen: MessengerScreen; owner: string; ownerContact?: Contact; pending: number; unread?: number;
+export function NavigationRail({ screen, owner, ownerContact, pending, unread = 0, friendsUnread = false, onScreen, onProfile, onSettings, onRefresh, updateControl }: {
+  screen: MessengerScreen; owner: string; ownerContact?: Contact; pending: number; unread?: number; friendsUnread?: boolean;
   onScreen: (screen: MessengerScreen) => void; onProfile: () => void; onSettings: () => void; onRefresh: () => void; updateControl?: ReactNode;
 }) {
+  const chatsLabel = ["聊天", unread > 0 && `${unread} 条未读消息`, friendsUnread && "有好友未读消息"].filter(Boolean).join("，");
   return <nav className="im-rail" aria-label="主导航" data-testid="im-rail">
     <div className="im-rail-drag" />
     <button className="im-owner" aria-label="我" title={owner || "我"} data-testid="im-profile" onClick={onProfile}><Avatar contact={ownerContact || { id: "self", name: owner || "我", kind: "human", color: "blue" }} /><span className="im-owner-dot" /></button>
-    <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" && unread > 0 ? `${label}，${unread} 条未读消息` : id === "approvals" && pending > 0 ? `${label}，${pending} 项待决定` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />{id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}{id === "approvals" && pending > 0 && <b data-testid="im-approval-count" aria-hidden="true">{pending}</b>}</span></button>)}</div>
+    <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" ? chatsLabel : id === "approvals" && pending > 0 ? `${label}，${pending} 项待决定` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />
+      {id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}
+      {id === "chats" && friendsUnread && unread === 0 && <i className="friends-unread-dot" data-testid="im-friends-unread-total" aria-hidden="true" />}
+      {id === "approvals" && pending > 0 && <b data-testid="im-approval-count" aria-hidden="true">{pending}</b>}</span></button>)}</div>
     <div className="im-rail-bottom">{updateControl}<button className="im-icon" aria-label="刷新联系人和会话" title="刷新联系人和会话" data-testid="im-refresh" onClick={onRefresh}><RefreshCw size={18} /></button><button className="im-icon" aria-label="连接与设置" title="连接与设置" data-testid="im-settings" onClick={onSettings}><Settings2 size={21} strokeWidth={1.7} /></button></div>
   </nav>;
 }
@@ -60,6 +64,7 @@ export type ConversationEntry = {
 };
 
 type ConversationNotifications = { modes: Record<string, ConversationNotificationMode>; setMode(id: string, mode: ConversationNotificationMode): Promise<void> };
+const chatHasUnread = (chat: ConversationEntry) => Boolean(chat.unread || chat.unreadCount);
 const attentionLabel = (chat: ConversationEntry) => {
   if (chat.attentionKind === "approval") return "等待你审批";
   if (chat.attentionKind === "input" || chat.attentionKind === "message-input") return "等待你补充信息";
@@ -102,9 +107,9 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
   const chats = [...local, ...otherConversations].filter(chat => {
     if (!`${chat.title} ${chat.searchTerms || ""}`.toLowerCase().includes(query)) return false;
     switch (filter) {
-      case "unread": return (chat.unreadCount || 0) > 0;
+      case "unread": return chatHasUnread(chat);
       case "pinned": return pinnedIds.has(chat.id);
-      case "attention": return Boolean(attentionLabel(chat) || chat.unreadCount);
+      case "attention": return Boolean(attentionLabel(chat) || chatHasUnread(chat));
       case "group": return chat.kind === filter;
       case "agent":
       case "human": return chat.kind === filter || chat.participantKinds?.includes(filter);
@@ -202,7 +207,7 @@ export function ConversationList({ threads, contacts, otherConversations = [], s
     {filter !== "attention" && pinned.length > 0 && <div className="im-pinned" role="group" aria-label="置顶会话" data-testid="im-pinned">{pinned.map(chat => renderRow(chat, true))}</div>}
     {filter === "attention" ? ([
       ["待处理", recent.filter(chat => attentionLabel(chat))],
-      ["新结果与消息", recent.filter(chat => !attentionLabel(chat) && chat.unreadCount)],
+      ["新结果与消息", recent.filter(chat => !attentionLabel(chat) && chatHasUnread(chat))],
     ] as const).map(([label, items]) => items.length > 0 && <section key={label} aria-label={label}>
       <h3 className="im-attention-heading">{label}</h3>
       {items.map(chat => renderRow(chat, pinnedIds.has(chat.id)))}

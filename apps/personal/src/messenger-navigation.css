@@ -81,6 +81,7 @@
 .im-chat-portrait > .im-avatar { width: 36px; height: 36px; border-radius: 10px; font-size: 17px; }
 .im-unread-badge { position: absolute; z-index: 1; top: -5px; right: -7px; display: inline-flex; align-items: center; justify-content: center; min-width: 18px; height: 18px; padding: 0 4px; border: 2px solid var(--im-paper); border-radius: 20px; background: #ef4444; color: #fff; font: 600 10px/1 -apple-system, BlinkMacSystemFont, sans-serif; white-space: nowrap; pointer-events: none; }
 .im-nav-item .im-unread-badge { top: -8px; right: -12px; border-color: var(--im-sidebar); }
+.im-nav-item .friends-unread-dot { position: absolute; top: -4px; right: -5px; }
 
 .im-update-control { position: relative; }
 .im-update-control .im-update-button { position: relative; color: var(--im-blue); background: var(--im-blue-soft); }
