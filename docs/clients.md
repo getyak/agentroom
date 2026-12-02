@@ -723,5 +723,5 @@ Mac 和 Web 的已验证好友私信在服务允许时显示 `friends-image-inpu
 | 群名、任务摘要、步骤 | `im-task-team-title`、`im-task-team-summary`、`im-task-team-agent-<index>`、`im-task-team-instruction-<index>`、`im-task-team-add-step` |
 | 可发给 A2A 的资料 | `im-task-team-attachment`、`im-task-team-share-previous-<index>`、`im-task-team-share-attachments-<index>` |
 | 调整提议、确认和反馈 | `im-task-team-edit`、`im-task-team-start`、`im-task-team-error` |
-| 群内进度、结束和原私聊回执 | `im-task-team-progress`、`im-task-team-finish`、`im-task-team-receipt` |
+| 群内进度、继续未发送的步骤、结束和原私聊回执 | `im-task-team-progress`、`im-task-team-retry`、`im-task-team-finish`、`im-task-team-receipt` |
 | 无法读回原远端任务时的人工停止确认 | `im-task-team-check-stop`、`im-task-team-confirm-stop` |

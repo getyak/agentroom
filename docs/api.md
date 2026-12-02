@@ -657,6 +657,7 @@ Mac 每次发布需要使用同一个已验证来源设备。旧目录会在此�
 - `POST /api/chats/:sourceThreadId/task-team` 接受 `{clientId,title,text,sourceMessageId?,attachmentIds?,steps}`。按顺序确认 2–4 个步骤，涉及 2–3 位 Agent。每个步骤为 `{contactId,instruction,expectedIdentity,sharePrevious?,shareAttachments?}`，其中 `expectedIdentity` 来自用户预览时联系人的 `taskTeamIdentity`。附件限所选原消息里的文本，最多五份、合计 64 KiB。确认在一个事务里创建私有群、保存任务摘要并加入队列。相同请求标识与内容复用同一结果。
 - 聊天工具 `create_room` 可以附上 `taskSteps`，审批后启动已列分工。主人可通过原审批接口的 `taskTeam` 字段确认调整后的群名、摘要、附件和步骤。原私聊和源消息通过保存的审批绑定。
 - A2A 步骤发送任务摘要与本步骤指令。只有该步骤明确授权时才发送前序交付及选定的附件。临时群中补发给 A2A 的消息使用本次正文及附件。任务组队的资料及目录限已参与的聊天范围。已发送且有任务标识的运行在重启后读取原 `taskId`。无法取得任务标识或原任务无法读回时等待人工核对。主人确认原服务的任务已停止或不存在后，可向 `POST /api/chats/:id/acknowledge-task-team-stop` 提交 `{clientId,runId}`，依赖步骤随即标记为阻塞。
+- `POST /api/threads/:id/retry` 接受 `{clientId,runId}`，可继续同一临时组队中明确未发送的 A2A 步骤，每步最多两次。继续前检查成员、前序交付和原连接身份。已完成的交付与运行标识保留，依赖步骤继续等待原结果。已发送的请求通过原任务核查入口处理。
 - `POST /api/chats/:id/finish-task-team` 接受 `{clientId}`。运行、审批和未知结果处理完毕方可结束。群与成果保留，可经原私聊里的回执或搜索打开。任务队列不接受已结束群的新运行。临时组队沿用聊天及 MCP 工具，成员范围固定。
 
 ## iPhone companion

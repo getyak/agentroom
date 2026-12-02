@@ -1023,6 +1023,10 @@ export async function createPersonalServer(options = {}) {
             throw new APIError(409, 'task_team_run_resolved', '此步骤没有需要核查的远端结果');
           }
           if (action === 'retry' && (run.sharedGroup || playrooms.current(threadId)?.state === 'published')) throw new APIError(409, 'shared_retry_message', '公开群聊请重新发一条消息，按当前公开范围和次数执行');
+          if (action === 'retry' && thread.taskTeam && run.groupTask) {
+            if (!body.runId) invalid('请选择要继续的原步骤');
+            return { thread: messenger.retryTaskTeamStep(thread, run), runId: run.id };
+          }
           if (action === 'retry' && run.groupTask) throw new APIError(409, 'group_task_retry_message', '请核对已完成的步骤，再在原群聊发送新的分工。');
           if (run.collaboration) throw new APIError(409, 'collaboration_control_required', '共创步骤请从作品卡片处理，不能作为普通聊天重复派工');
           if (action === 'cancel') {

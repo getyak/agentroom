@@ -87,6 +87,9 @@ export type Message = {
 export type Run = {
   phase?: string;
   deliveryState?: "not_sent" | "sending" | "delivered" | "unknown";
+  actionState?: string;
+  taskTeamBlock?: "membership_changed" | "missing_result";
+  taskTeamRetries?: number;
   collaboration?: { workId: string; stepId: string };
   groupTask?: { instruction: string; prerequisiteRunIds: string[]; step: number; total: number };
   id: string;
