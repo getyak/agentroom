@@ -30,6 +30,27 @@ test('verified add binds the actual backend once and proposes adoptable contacts
  const role=state.recommendations.find(x=>x.kind==='role');assert.ok(role);const first=f.roomie.action({action:'add_role',recommendationId:role.id},detected),again=f.roomie.action({action:'add_role',recommendationId:role.id},detected);assert.equal(first.contactId,again.contactId);
  const group=f.roomie.snapshot(detected).recommendations.find(x=>x.kind==='group');const one=f.roomie.action({action:'create_group',recommendationId:group.id},detected),two=f.roomie.action({action:'create_group',recommendationId:group.id},detected);assert.equal(one.threadId,two.threadId);assert.ok(f.store.require('thread',one.threadId).memberIds.includes(first.contactId));
 });
+test('Roo prepare exposes ordinary group metadata without disclosing private task teams', async t => {
+ let prompt;
+ const f = await fixture(t, request => {
+  if (!request.prompt.includes('challenge:')) prompt = request.prompt;
+  return execute(request);
+ });
+ const roo = f.roomie.snapshot(detected);
+ const members = ['planner', 'reviewer'].map(handle => f.messenger.saveContact({
+  kind: 'agent', name: handle, handle, binding: { type: 'local', localAgentId: 'pi' },
+ }).id);
+ const ordinary = f.messenger.createChat({ kind: 'group', title: 'Ordinary projects', memberIds: members });
+ const team = f.messenger.createChat({ kind: 'group', title: 'Private task team marker', memberIds: members });
+ f.store.put('thread', { ...team, taskTeam: { sourceThreadId: roo.threadId, runIds: [] } });
+ f.roomie.say('Prepare advice for my new project', 'user');
+ const job = f.roomie.action({ action: 'prepare', agentId: 'pi' }, detected);
+ assert.equal((await finish(f, job)).job.status, 'completed');
+ assert.ok(prompt.includes(ordinary.title));
+ assert.ok(prompt.includes(ordinary.id));
+ assert.equal(prompt.includes(team.title), false);
+ assert.equal(prompt.includes(team.id), false);
+});
 test('a wrong challenge never adopts or marks configured and stale model configurations reject adoption',async t=>{
  const f=await fixture(t,async()=>({markdown:'{"status":"ok","challenge":"wrong"}'}));f.roomie.snapshot(detected);const job=f.roomie.start({agentId:'pi',text:'写作',autoAdd:true},detected);await assert.rejects(()=>finish(f,job));assert.equal(f.store.require('contact','agent_pi').added,false);assert.equal(f.roomie.snapshot(detected).job.status,'failed');
  const g=await fixture(t,execute);g.roomie.snapshot(detected);await finish(g,g.roomie.start({agentId:'pi',text:'写作'},detected));const role=g.roomie.snapshot(detected).recommendations.find(x=>x.kind==='role');const changed=structuredClone(detected);changed.agents[0].profile.version='v2';assert.throws(()=>g.roomie.action({action:'add_role',recommendationId:role.id},changed),/配置.*变化/);
