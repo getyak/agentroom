@@ -7,7 +7,7 @@ import { Brand } from "./WebBrand";
 const WebSignedWorkspace = lazy(() => import("./WebSignedWorkspace").then(module => ({ default: module.WebSignedWorkspace })));
 
 export function WebWorkspace() {
-  const { state, error, setState, refresh } = useFriendsAccount();
+  const { state, error, browserAuthEpoch, browserAuthPending, setState, refresh } = useFriendsAccount();
   const refreshAccount = useCallback(() => { void refresh({ fresh: true }); }, [refresh]);
   const sessionChanged = useCallback(() => {
     setState(null);
@@ -15,7 +15,7 @@ export function WebWorkspace() {
   }, [refreshAccount, setState]);
   const profile = state?.auth?.signedIn === true ? state.profile : null;
   if (profile && state) return <Suspense fallback={<main className="web-entry"><p role="status">正在打开工作区…</p></main>}>
-    <WebSignedWorkspace key={profile.code} state={state} profile={profile} onSessionChanged={sessionChanged} />
+    <WebSignedWorkspace key={`${profile.code}/${browserAuthEpoch}`} state={state} profile={profile} onSessionChanged={sessionChanged} />
   </Suspense>;
 
   return <main className="web-entry" data-testid="web-sign-in">
@@ -29,7 +29,7 @@ export function WebWorkspace() {
       </section>
       <section className="friends-panel web-entry-account" aria-label="AgentRoom 账号">
         {error && <div className="web-inline-status" role="alert">{error}<button type="button" className="web-button" onClick={refreshAccount}>重试</button></div>}
-        {!state && !error && <p role="status">正在连接 AgentRoom…</p>}
+        {!state && !error && <p role="status">{browserAuthPending ? "正在核对当前账号…" : "正在连接 AgentRoom…"}</p>}
         {state && <>
           {state.sessionExpired && <p role="status">登录已过期，请重新登录以继续。</p>}
           <FriendsSignIn<FriendsState> available={state.enabled && state.auth?.available === true} providers={state.auth?.providers} ownerName="" onSignedIn={setState} />
