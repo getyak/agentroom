@@ -23,12 +23,14 @@ function managedAccountKey(origin, session) {
   return digest(JSON.stringify(['managed-matrix-account-v1', origin, session.profileCode]));
 }
 
-async function directImageResponse(response) {
+const liveActivityEndpoint = '/api/friends/live-activity';
+
+async function boundedResponse(response, limit) {
   let bytes = 0;
   const chunks = [];
   for await (const chunk of response.body) {
     bytes += chunk.byteLength;
-    if (bytes > directImageBodyLimit) throw unreachable();
+    if (bytes > limit) throw unreachable();
     chunks.push(chunk);
   }
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
@@ -133,8 +135,8 @@ export class FriendsClient {
     return this.act({ action: 'card-received-handoff', actorCode, token, conversationId });
   }
 
-  async call(input, signal, directImage = false) {
-    const verifiedActor = directImage || verifiedActorActions.has(input?.action);
+  async call(input, signal, fixedPath) {
+    const verifiedActor = Boolean(fixedPath) || verifiedActorActions.has(input?.action);
     const sessionRef = verifiedActor ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
       (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
@@ -147,7 +149,7 @@ export class FriendsClient {
     let response;
     try {
       const timeout = AbortSignal.timeout(input?.action === 'watch' ? 14000 : 8000);
-      response = await this.fetch(directImage ? this.origin + directImagePath : this.endpoint, {
+      response = await this.fetch(fixedPath ? this.origin + fixedPath : this.endpoint, {
         method: input ? 'POST' : 'GET', redirect: 'error', signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
         headers: { ...headers, ...(input && { 'Content-Type': 'application/json', Origin: this.origin }) },
         ...(input && { body: JSON.stringify(input) }),
@@ -156,7 +158,8 @@ export class FriendsClient {
       if (checksSession) assertSameSession();
       throw unreachable();
     }
-    const payload = await (directImage ? directImageResponse(response) : response.json()).catch(() => null);
+    const payload = await (fixedPath ? boundedResponse(response, fixedPath === directImagePath ? directImageBodyLimit : 8192)
+      : response.json()).catch(() => null);
     if (checksSession) assertSameSession();
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw unreachable();
     const { sessionToken, legacyLinked, ...result } = payload;
@@ -205,6 +208,10 @@ export class FriendsClient {
   }
 
   directImage(input, signal) {
-    return this.call(directImageInput(input), signal, true);
+    return this.call(directImageInput(input), signal, directImagePath);
+  }
+
+  liveActivity(input) {
+    return this.call(input, undefined, liveActivityEndpoint);
   }
 }

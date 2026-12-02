@@ -154,14 +154,14 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 ### 自有 Agent 运行活动的后台注册
 
-服务端试点默认关闭。配置现有 APNs 凭据和环境，并设置 `AGENTROOM_APNS_LIVE_ACTIVITIES=1`，已验证的原生会话才会收到 `liveActivityRegistration: true`。这个阶段提供 Friends 注册和投递接口。来源 Mac 需要接入确切私聊和运行的复核，iPhone 需要接入 ActivityKit 的每活动令牌，才能开启实际后台更新。
+服务端试点默认关闭。配置现有 APNs 凭据和环境，并设置 `AGENTROOM_APNS_LIVE_ACTIVITIES=1`，已验证的原生会话才会收到 `liveActivityRegistration: true`。后台更新同时需要支持独立活动令牌的 iPhone 与能够核对确切运行的配对 Mac。旧客户端继续使用其已有的前台能力。
 
 原生客户端向 `POST /api/friends/live-activity` 发送 JSON 和当前登录 Bearer。每个动作都带当前账号的 `actorCode`。
 
 | `action` | 其他字段和授权 |
 | --- | --- |
 | `prepare` | iPhone 提交 `sourceId`，获得 `{registrationId, bindSecret, expiresAt}`。`expiresAt` 是 60 秒绑定截止时间，以 ISO 8601 返回。每个原生会话可保留一项活动，未绑定的预留可以被新请求替换。 |
-| `bind` | 发布该来源的 Mac 提交 `sourceId, registrationId, bindSecret, phoneProof`。手机证明必须属于预留时的原生会话和确切来源地址。绑定保留确切来源 Mac 的原生会话。相同绑定可在截止时间前重试。 |
+| `bind` | 发布该来源的 Mac 提交 `sourceId, registrationId, bindSecret, phoneProof`。手机证明必须属于预留时的原生会话和确切来源地址。绑定保留确切来源 Mac 的原生会话。相同绑定可在截止时间前重试。预留后两分钟仍未收到第一个令牌时，服务释放注册，即使来源仍在发送阶段。 |
 | `token` | 原 iPhone 会话提交 `registrationId, token, environment, version`。`environment` 必须与服务所用的 `sandbox` 或 `production` 一致。`version` 是正整数，独立于阶段版本。同一版本和同一令牌可重试。轮换掉的令牌不能重新生效，每个令牌只能用于首次登记的活动。 |
 | `sample` | 原 Mac 会话提交 `sourceId, registrationId, version, phase`。阶段只接受 `queued`、`running`、`waiting_for_input`、`verifying`、`stopping`、`unknown`、`completed`、`failed`、`blocked` 和 `cancelled`。版本必须递增，相同版本和阶段可重试。服务收到有效样本才延长 75 秒来源租约。终止后不会重新进入运行状态。 |
 | `stop` | 原 iPhone 会话提交 `registrationId` 即撤销注册，重复提交不会产生新投递。 |

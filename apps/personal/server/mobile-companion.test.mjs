@@ -14,7 +14,7 @@ const publicOrigin = 'https://source.example';
 const friendCode = 'AR-3210-7654-BA98';
 const key = () => randomBytes(32).toString('base64url');
 
-async function fixture(t, configChanges = {}, { refreshAgents } = {}) {
+async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } = {}) {
   const path = await mkdtemp(join(tmpdir(), 'agentroom-companion-'));
   const store = new PersonalStore(path);
   const messenger = new Messenger(store);
@@ -54,6 +54,7 @@ async function fixture(t, configChanges = {}, { refreshAgents } = {}) {
     decisions,
     sharing,
     refreshAgents,
+    activityRelay,
     async verifyOwner(token, expected) {
       if (token !== checkedToken || expected !== ownerCode || !ownerActive) throw new APIError(401, 'mobile_owner_required', 'Test account unavailable');
       if (sourceRetired) throw new APIError(403, 'mobile_source_retired', 'Test source retired');
@@ -88,7 +89,7 @@ async function fixture(t, configChanges = {}, { refreshAgents } = {}) {
     token = result.value.deviceToken;
     return result;
   }
-  return { store, visible, hidden, api, pair, pairInput, cardCalls, cardId, cardUrl, requestId,
+  return { store, companion, visible, hidden, api, pair, pairInput, cardCalls, cardId, cardUrl, requestId,
     invalidateOwner: () => { ownerActive = false; }, invalidatePhone: () => { checkedToken = key(); },
     retireSource: () => { sourceRetired = true; } };
 }
@@ -122,6 +123,126 @@ function ownerRun(store, threadId, contactId) {
 }
 
 const runPath = (thread, run) => '/threads/' + thread.id + '/runs/' + run.id;
+
+test('a paired phone binds one exact owned run and source samples expose only its phase', { timeout: 5000 }, async t => {
+  const commands = [], first = Promise.withResolvers(), finished = Promise.withResolvers(), withdrawn = Promise.withResolvers();
+  const registrationId = randomUUID(), bindSecret = key();
+  const session = { id: 'synthetic-publisher-credential', current: () => true };
+  const fixtureRelay = {
+    captureSession: () => session,
+    async send(input, captured) {
+      assert.equal(captured, session);
+      commands.push(input);
+      if (input.registrationId === registrationId && input.action === 'sample') {
+        (input.phase === 'completed' ? finished : first).resolve(input);
+      }
+      if (input.action === 'withdraw') withdrawn.resolve(input);
+      return { ok: true };
+    },
+  };
+  const f = await fixture(t, { allowApprovals: false }, { activityRelay: fixtureRelay });
+  const target = ownerRun(f.store, f.visible.id, 'agent_a');
+  const other = ownerRun(f.store, f.visible.id, 'agent_a');
+  const hidden = ownerRun(f.store, f.hidden.id, 'agent_b');
+  const bindPath = (thread, run) => runPath(thread, run) + '/live-activity';
+  const binding = { registrationId, bindSecret };
+  assert.equal((await f.api(bindPath(f.visible, target), binding, { unpaired: true })).status, 401);
+  await f.pair();
+  assert.equal((await f.api('/state')).value.liveActivityBinding, true);
+  assert.equal((await f.api(bindPath(f.hidden, hidden), binding)).status, 404);
+  assert.equal(commands.length, 0);
+  assert.deepEqual(await f.api(bindPath(f.visible, target), binding), { status: 200, value: { ok: true } });
+  assert.deepEqual(await f.api(bindPath(f.visible, target), binding), { status: 200, value: { ok: true } });
+  assert.equal((await f.api(bindPath(f.visible, other), binding)).status, 403);
+  const initial = await first.promise;
+  assert.equal(initial.phase, 'queued');
+  assert.equal(initial.version, 1);
+  const [bind] = commands;
+  assert.deepEqual(Object.keys(bind).sort(), ['action', 'bindSecret', 'phoneProof', 'registrationId', 'sourceId']);
+  assert.equal(bind.registrationId, registrationId);
+  assert.equal(bind.bindSecret, bindSecret);
+
+  f.store.updateThread(f.visible.id, thread => {
+    thread.runs.find(run => run.id === target.id).status = 'completed';
+    thread.runs.find(run => run.id === other.id).status = 'running';
+  });
+  f.companion.changed();
+  assert.deepEqual(await finished.promise, { action: 'sample', sourceId: initial.sourceId, registrationId, version: 2, phase: 'completed' });
+  assert.equal((await f.api(bindPath(f.visible, target), { ...binding, registrationId: randomUUID() })).status, 403);
+
+  const second = randomUUID();
+  assert.equal((await f.api(bindPath(f.visible, other), { ...binding, registrationId: second })).status, 200);
+  assert.equal((await f.api('/device', undefined, { method: 'DELETE' })).status, 200);
+  assert.deepEqual(await withdrawn.promise, { action: 'withdraw', sourceId: initial.sourceId, registrationId: second });
+  assert.ok(!JSON.stringify(commands).includes('Private prompt'));
+  assert.ok(!JSON.stringify(commands).includes(f.visible.id));
+  assert.ok(!JSON.stringify(commands).includes(target.id));
+});
+
+test('a pending Live Activity binding survives a lost acknowledgment and holds its exact run', { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers(), release = Promise.withResolvers(), sampled = Promise.withResolvers();
+  const session = { id: 'synthetic-live-publisher', current: () => true };
+  const binding = { registrationId: randomUUID(), bindSecret: key() };
+  let bindAttempts = 0;
+  const f = await fixture(t, {}, { activityRelay: {
+    captureSession: () => session,
+    async send(input) {
+      if (input.action === 'bind' && ++bindAttempts === 1) {
+        started.resolve();
+        await release.promise;
+        throw new Error('Lost acknowledgment after the Friends service committed the bind');
+      }
+      if (input.action === 'sample') sampled.resolve(input);
+      return { ok: true };
+    },
+  } });
+  const first = ownerRun(f.store, f.visible.id, 'agent_a');
+  const other = ownerRun(f.store, f.visible.id, 'agent_a');
+  f.store.updateThread(f.visible.id, thread => { thread.runs.find(run => run.id === other.id).status = 'running'; });
+  const bind = (run, input = binding) => f.api(runPath(f.visible, run) + '/live-activity', input);
+  await f.pair();
+  const firstRequest = bind(first);
+  await started.promise;
+  let competing;
+  try { competing = await bind(other); }
+  finally { release.resolve(); }
+  assert.equal((await firstRequest).status, 500);
+  assert.equal(competing.status, 403);
+  assert.equal(bindAttempts, 1);
+  assert.equal((await bind(first, { ...binding, bindSecret: key() })).status, 403);
+  assert.equal((await bind(other)).status, 403);
+  assert.equal((await bind(first)).status, 200);
+  assert.equal(bindAttempts, 2);
+  assert.equal((await sampled.promise).phase, 'queued');
+  assert.ok(!JSON.stringify(f.store.list('mobile_run_live_activity')).includes(binding.bindSecret));
+});
+
+test('retirement during an accepted upstream bind prevents a phase sample', { timeout: 5000 }, async t => {
+  const started = Promise.withResolvers(), released = Promise.withResolvers(), withdrawn = Promise.withResolvers();
+  const session = { id: 'synthetic-live-publisher', current: () => true };
+  const binding = { registrationId: randomUUID(), bindSecret: key() };
+  const actions = [];
+  const activityRelay = { captureSession: () => session, async send(input) {
+    actions.push(input.action);
+    if (input.action === 'bind') {
+      started.resolve();
+      await released.promise;
+    }
+    if (input.action === 'withdraw') withdrawn.resolve(input.registrationId);
+    return { ok: true };
+  } };
+  const f = await fixture(t, {}, { activityRelay });
+  await f.pair();
+  const run = ownerRun(f.store, f.visible.id, 'agent_a');
+  const request = f.api(runPath(f.visible, run) + '/live-activity', binding);
+  await started.promise;
+  f.retireSource();
+  released.resolve();
+  assert.equal((await request).status, 403);
+  assert.equal(await withdrawn.promise, binding.registrationId);
+  assert.deepEqual(actions, ['bind', 'withdraw']);
+  assert.equal(f.store.get('mobile_run_live_activity', binding.registrationId)?.retired, true);
+});
 
 test('run status projects the selected run and its own pending decision', async t => {
   const f = await fixture(t, { agentIds: ['agent_a', 'agent_b'], allowApprovals: false });

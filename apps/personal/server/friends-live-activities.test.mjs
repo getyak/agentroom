@@ -229,6 +229,24 @@ test('failed delivery resumes after SQLite restart and withdrawal wins over pend
   assert.equal(f.row(id).token, null);
 });
 
+test('a crashed client without an ActivityKit token is released despite source heartbeats', async t => {
+  const f = await fixture(t);
+  const mac = await f.login(), phone = await f.login();
+  await registerSource(mac);
+  const abandoned = await bind(phone, mac);
+  await ok(mac.live('sample', sampleRequest(abandoned, 1, 'queued')));
+  f.advance(60_000);
+  await ok(mac.live('sample', sampleRequest(abandoned, 2, 'running')));
+  f.advance(60_000);
+  assert.equal((await phone.live('token', tokenRequest(abandoned))).status, 404);
+  assert.equal((await mac.live('sample', sampleRequest(abandoned, 3, 'running'))).status, 404);
+  const recovered = await bind(phone, mac);
+  assert.notEqual(recovered, abandoned);
+  await ok(phone.live('token', tokenRequest(recovered)));
+  await ok(mac.live('sample', sampleRequest(recovered, 1, 'running')));
+  assert.equal((await f.pushed(1)).token, tokens[0]);
+});
+
 test('stopping a registration keeps retired token digests across accounts and disabled restarts until expiry', async t => {
   const inFlight = Promise.withResolvers();
   const f = await fixture(t, { push: () => inFlight.promise });

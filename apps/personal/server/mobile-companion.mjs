@@ -7,11 +7,14 @@ import { APIError, digest, now } from './store.mjs';
 import { createWorkspaceAgentChats, projectWorkspaceAgentThread } from './workspace-agent-chats.mjs';
 import { createOwnedWorkspaceWorker } from './owned-workspace-worker.mjs';
 import { normalizeEmail } from './friends-account.mjs';
+import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
 
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
 const identifierPattern = /^[A-Za-z0-9_-]{1,128}$/;
 const sourceIdentifierPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const registrationPattern = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
+const runActivityPath = /^\/threads\/([A-Za-z0-9_-]{1,128})\/runs\/([A-Za-z0-9_-]{1,128})\/live-activity$/;
 const cardRequestPattern = /^card_([a-f0-9-]{36})$/;
 const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const accessKind = 'mobile_companion_device';
@@ -180,7 +183,7 @@ function projectCardRequest(request) {
 export function createMobileCompanion({
   config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
-  guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay,
+  guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
 }) {
   const config = checkConfig(input, true);
   let closing = false;
@@ -239,6 +242,9 @@ export function createMobileCompanion({
     if (!status) throw missing();
     return status;
   };
+  const activity = activityRelay && createMobileRunActivityRelay({ store, source, ownerCode: config.ownerCode,
+    relay: { ...activityRelay, unavailable: forbidden }, readRun: runStatus, isTerminal: phase => terminalRunPhases.has(phase),
+    enabledDevice: deviceId => sessionScope(store.get(accessKind, deviceId)), guard: guardRequest });
 
   function authorize(stillCurrent) {
     if (closing) throw new APIError(503, 'mobile_source_unavailable', '来源 Mac 暂时不可用');
@@ -305,6 +311,7 @@ export function createMobileCompanion({
   }
 
   function changed(withCardRequests = false) {
+    activity?.wake();
     if (!config.allowApprovals || !publishNotice || closing) return;
     noticeDirty = true;
     refreshCardNotices ||= withCardRequests;
@@ -363,7 +370,7 @@ export function createMobileCompanion({
     await revalidate();
     publish(agents);
     changed();
-    return { ...source(), explicitShareAudience: true, agents, threads, approvals };
+    return { ...source(), explicitShareAudience: true, ...(activity && { liveActivityBinding: true }), agents, threads, approvals };
   }
 
   async function openAgent(request, id, { revalidate }) {
@@ -468,7 +475,20 @@ export function createMobileCompanion({
     if (path === '/state' && method === 'GET') return snapshot(access);
     if (path === '/device' && method === 'DELETE') {
       store.delete(accessKind, deviceId);
+      activity?.wake();
       return { ok: true };
+    }
+    const binding = method === 'POST' && path.match(runActivityPath);
+    if (binding) {
+      if (!activity) throw missing();
+      const [, threadId, runId] = binding;
+      const { registrationId, bindSecret } = await body(request, ['registrationId', 'bindSecret']);
+      if (typeof registrationId !== 'string' || !registrationPattern.test(registrationId) ||
+          typeof bindSecret !== 'string' || !tokenPattern.test(bindSecret)) throw invalid();
+      await access.revalidate();
+      if (terminalRunPhases.has(runStatus(threadId, runId).phase)) throw forbidden();
+      return activity.bind({ registrationId, bindSecret, phoneProof: token, threadId, runId, deviceId,
+        verifyCurrent: access.revalidate });
     }
     const match = path.match(/^\/(agents|threads|decisions)\/([A-Za-z0-9_-]{1,128})(?:\/([A-Za-z0-9_/-]{1,128}))?$/);
     if (!match) throw missing();
@@ -549,6 +569,7 @@ export function createMobileCompanion({
         resolve(server.address());
         publish();
         webChats?.start();
+        activity?.start();
         if (publishCatalog) {
           catalogTimer = setInterval(() => publish(), 45_000);
           catalogTimer.unref();
@@ -559,6 +580,7 @@ export function createMobileCompanion({
       closing = true;
       clearInterval(catalogTimer);
       await webChats?.stop();
+      await activity?.close();
       clearTimeout(noticeTimer);
       if (server.listening) await new Promise(resolve => server.close(resolve));
       await Promise.all([catalogTask, noticeTask, withdrawalTask]);
