@@ -75,7 +75,8 @@ try {
   const room = title => tools.call({ threadId: direct.id, runId }, 'create_room', { name: title, memberIds: [otherAgentId] }, randomUUID());
   const acceptedTitle = '本机协作验收计划';
   const changedTitle = '本机先处理的申请';
-  const accepted = room(acceptedTitle), changed = room(changedTitle);
+  const rejectedTitle = '在浏览器拒绝的申请';
+  const accepted = room(acceptedTitle), changed = room(changedTitle), rejected = room(rejectedTitle);
   const originalOnlyId = 'dec_browser_original_only';
   const privateText = 'PRIVATE_PREVIEW_NEVER_WEB';
   source.store.updateThread(direct.id, thread => {
@@ -183,6 +184,13 @@ try {
   assert.equal(groups().length, 1);
   assert.deepEqual(errors, []);
   console.log('PASS a competing native decision wins and a stale browser review creates no additional room');
+
+  const rejectedReview = await detail(rejected, rejectedTitle);
+  await rejectedReview.getByTestId('web-owned-approval-reject').press('Enter');
+  await check(status).toHaveText('来源 Mac 已记录不执行。');
+  await check(row(rejected.decisionId)).toHaveCount(0);
+  assert.equal(groups().length, 1);
+  console.log('PASS a browser decline is recorded at the source and creates no room');
 
   const outsider = await signedBrowser('web-local-room-outsider@example.test');
   assert.notEqual(outsider.code, actorCode);
