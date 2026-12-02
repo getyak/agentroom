@@ -152,6 +152,30 @@ try {
   assert.equal(await read({ groupId: room.id }), null);
   console.log('PASS exact direct and group inbox rows show accessible unread dots before either session opens a chat');
 
+  const rowOptions = (target, anchor) => target.getByTestId('web-conversation-row').filter({ has: anchor });
+  const organize = async (target, anchor, field) => {
+    const row = rowOptions(target, anchor);
+    await row.getByTestId('web-chat-organization-menu').click();
+    await row.getByTestId(`web-chat-organization-${field}`).click();
+  };
+  await focus(page);
+  await organize(page, direct(page), 'pinned');
+  await expect(rowOptions(page, direct(page)).getByTestId('web-chat-pinned')).toBeVisible();
+  await organize(page, group(page), 'archived');
+  await expect(group(page)).toHaveCount(0);
+  await focus(readerPage);
+  await expect(rowOptions(readerPage, direct(readerPage)).getByTestId('web-chat-pinned')).toBeVisible();
+  await expect(group(readerPage)).toHaveCount(0);
+  await readerPage.getByTestId('web-chat-archive').click();
+  await groupUnread(readerPage, true);
+  await organize(readerPage, group(readerPage), 'archived');
+  await expect(group(readerPage)).toHaveCount(0);
+  await readerPage.getByTestId('web-chat-archive').click();
+  await groupUnread(readerPage, true);
+  await focus(page);
+  await groupUnread(page, true);
+  console.log('PASS separate same-account browser sessions sync pin, archive and restore while preserving unread state');
+
   await focus(page);
   await direct(page).click();
   await expect(page.getByTestId('friends-chat')).toBeVisible();

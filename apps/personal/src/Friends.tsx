@@ -24,6 +24,7 @@ import { matrixFriendAddress, matrixFriendLink } from "./matrix-friend-address";
 import { ProfileActions, SocialProfileCard, SocialProfileEditor, type Person, type SocialContact, type SocialProfile, type SocialProfileInput } from "./SocialProfile";
 import type { Contact } from "./types";
 import { useFriendReadPosition } from "./use-friend-read-position";
+import type { ConversationPreference } from "./conversation-preferences";
 import { FriendImageDraft, FriendMessageImage, prepareFriendImage } from "./FriendImage";
 import type { FriendImageDescriptor } from "./friend-image-contract";
 import "./friends.css";
@@ -61,6 +62,8 @@ export type FriendsState = {
   mobileSourceRetirement?: boolean;
   directImageWrites?: boolean;
   friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
+  conversationPreferences?: ConversationPreference[];
+  conversationPreferenceSources?: string[];
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];

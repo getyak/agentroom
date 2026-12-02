@@ -541,6 +541,8 @@ export function createMobileCompanion({
 
   return {
     address: () => server.address(),
+    conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread)
+      ? `workspace/${source().sourceId}/${thread.id}` : undefined,
     publish, changed,
     listen: () => new Promise((resolve, reject) => {
       server.once('error', reject);

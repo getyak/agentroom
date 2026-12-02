@@ -16,6 +16,23 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     let kind: RoomChatKind
     let time: Date?
     let unreadCount: Int
+
+    var preferenceKey: String {
+        switch kind {
+        case .friend: "direct/" + id
+        case .group: "group/" + id
+        case .agent: id
+        }
+    }
+}
+
+struct RoomConversationPreference: Decodable, Sendable {
+    enum Field: String, Sendable { case pinned, archived }
+
+    let key: String
+    let version: Int
+    let pinned: Bool
+    let archived: Bool
 }
 
 struct RoomAgent: Identifiable, Hashable, Sendable {
@@ -216,6 +233,7 @@ struct FriendState: Decodable, Sendable {
     let mobileSourceRetirement: Bool?
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
+    let conversationPreferences: [RoomConversationPreference]?
     let rooms: [FriendGroupSummary]?
     let revision: Int?
 

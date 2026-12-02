@@ -20,6 +20,8 @@ final class RoomStore {
     static let signInCallbackScheme = "agentstudio"
     private static let signInToken = /^[A-Za-z0-9_-]{43}$/
     private(set) var chats: [RoomChat] = []
+    private var conversationPreferences: [String: RoomConversationPreference]?
+    private var pendingConversationPreferences: Set<String> = []
     private(set) var agents: [RoomAgent] = []
     private(set) var friends: [RoomFriend] = []
     private(set) var contactPreferences: [String: RoomContactPreference]?
@@ -116,6 +118,10 @@ final class RoomStore {
     private struct Success: Decodable {}
     private struct FriendsRevision: Decodable { let revision: Int }
     private struct PrivateReadPosition: Decodable { let messageId: String? }
+    private struct ConversationPreferenceReply: Decodable {
+        let preference: RoomConversationPreference
+        let revision: Int
+    }
     private struct ChallengeReply: Decodable { let challengeId: String }
     private struct FriendMessages: Decodable {
         let messages: [FriendMessage]
@@ -174,6 +180,7 @@ final class RoomStore {
     @ObservationIgnored private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
     @ObservationIgnored private var contactPreferencesRevision = 0
+    @ObservationIgnored private var conversationPreferencesRevision = 0
     @ObservationIgnored private var friendPreviews: [String: FriendInbox.Entry] = [:]
     @ObservationIgnored private var friendRead: [String: String] = [:]
     @ObservationIgnored private var confirmedFriendsRead: [String: String] = [:]
@@ -354,6 +361,7 @@ final class RoomStore {
         supportsPrivateReadPositions = result.supportsMobileInboxReadPositions
         supportsGroupReadPositions = result.supportsGroupReadPositions
         applyContactPreferences(result)
+        applyConversationPreferences(result)
         restoreAccountSources(credentials)
         rebuild()
     }
@@ -491,6 +499,7 @@ final class RoomStore {
             supportsPrivateReadPositions = state.supportsMobileInboxReadPositions
             supportsGroupReadPositions = state.supportsGroupReadPositions
             applyContactPreferences(state)
+            applyConversationPreferences(state)
             if priorGroupRevision == groupRevision {
                 groupSummaries = Dictionary((state.rooms ?? []).map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
                 let joined = Set(groupSummaries.values.filter { $0.membership == "joined" }.map(\.id))
@@ -1445,6 +1454,54 @@ final class RoomStore {
         contactPreferencesRevision = revision
     }
 
+    private func applyConversationPreferences(_ state: FriendState) {
+        guard let revision = state.revision, revision >= conversationPreferencesRevision else { return }
+        conversationPreferences = state.conversationPreferences.map {
+            Dictionary($0.map { ($0.key, $0) }, uniquingKeysWith: { _, latest in latest })
+        }
+        conversationPreferencesRevision = revision
+    }
+
+    func organization(of chat: RoomChat) -> RoomConversationPreference? {
+        guard let preferences = conversationPreferences else { return nil }
+        let key = chat.preferenceKey
+        if chat.kind == .agent, let route = threadRoutes[chat.id] {
+            guard accountSources.contains(where: { $0.id == route.sourceId }) else { return nil }
+        }
+        return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false)
+    }
+
+    func organizationPending(for chat: RoomChat) -> Bool {
+        pendingConversationPreferences.contains(chat.preferenceKey)
+    }
+
+    func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool) async {
+        guard let current = account, let previous = organization(of: chat),
+              chats.contains(where: { $0.id == chat.id }),
+              pendingConversationPreferences.insert(previous.key).inserted else { return }
+        let sessionID = accountSessionID
+        defer {
+            if accountSessionID == sessionID { pendingConversationPreferences.remove(previous.key) }
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            let result = try await service.action(ConversationPreferenceReply.self, "conversation-preferences-set",
+                token: current.token, fields: ["actorCode": current.profile.code, "key": previous.key, "field": field.rawValue],
+                numbers: ["version": previous.version], flags: ["value": value])
+            guard accountSessionID == sessionID, result.preference.key == previous.key,
+                  result.revision >= conversationPreferencesRevision else { return }
+            conversationPreferences?[previous.key] = result.preference
+            conversationPreferencesRevision = result.revision
+        } catch {
+            guard accountSessionID == sessionID, !Task.isCancelled else { return }
+            _ = await refreshFriendsState(current)
+            guard accountSessionID == sessionID, !Task.isCancelled else { return }
+            errorMessage = (error as? RoomServerError)?.status == 409
+                ? String(localized: "This chat changed on another device. Review the latest state and try again.")
+                : error.localizedDescription
+        }
+    }
+
     func saveContactPreference(_ preference: RoomContactPreference, expectedSessionID: UUID) async throws {
         guard accountSessionID == expectedSessionID, !Task.isCancelled else { throw CancellationError() }
         guard let current = account, contactPreferences != nil else {
@@ -1684,6 +1741,9 @@ final class RoomStore {
         supportsGroupReadPositions = false
         contactPreferences = nil
         contactPreferencesRevision = 0
+        conversationPreferences = nil
+        conversationPreferencesRevision = 0
+        pendingConversationPreferences.removeAll()
         friendPreviews = [:]
         friendRead = [:]
         confirmedFriendsRead = [:]

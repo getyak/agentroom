@@ -4,6 +4,8 @@ import { RequestError } from "./api";
 import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
+import { WebConversationOptions } from "./WebConversationOptions";
+import { useConversationPreferences } from "./conversation-preferences";
 
 export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, onSessionChanged }: {
   actorCode: string;
@@ -13,6 +15,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
   onSessionChanged: () => void;
 }) {
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
+  const organization = useConversationPreferences(actorCode);
   const [draft, setDraft] = useState("");
   const [pending, setPending] = useState<{ clientId: string; text: string; threadId: string }>();
   const [sending, setSending] = useState(false);
@@ -119,6 +122,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
         data-testid="web-owned-chat-back"><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
       <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
+      {thread && <WebConversationOptions organization={organization} title={thread.title} inHeader
+        conversation={`workspace/${sourceId}/${thread.id}`} />}
     </header>
     <div className="web-chat-scroll" ref={timeline} onScroll={event => {
       const pane = event.currentTarget;
@@ -134,6 +139,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, onClose, o
       </div>
     </div>
     <form className="web-composer" onSubmit={send}>
+      {organization.error && <p role="alert">{organization.error}</p>}
       {error && <div className="web-inline-status" role="alert"><p>{error}</p>
         {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
       {pending && !sending && <p role="status">{thread && pending.threadId !== thread.id

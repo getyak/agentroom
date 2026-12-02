@@ -149,6 +149,80 @@ test('the private inbox includes accepted contacts without follows and only inco
   assert.deepEqual((await web.act()).friendInbox.direct, []);
 });
 
+test('conversation preferences sync across verified sessions without exposing or restoring inaccessible chats', async t => {
+  const login = await fixture(t);
+  const phone = await login('organizer'), web = await login('organizer', true);
+  const peer = await login('peer'), stranger = await login('stranger');
+  const relation = await befriend(phone, peer);
+  const key = 'direct/' + peer.code;
+  const update = (session, fields) => session.call('conversation-preferences-set', { actorCode: session.code, key, ...fields });
+  const initial = await phone.revision(), peerBefore = await peer.revision();
+  const pinned = { key, version: 1, pinned: true, archived: false };
+  const result = await update(phone, { version: 0, field: 'pinned', value: true });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body.preference, pinned);
+  assert.deepEqual((await web.act()).conversationPreferences, [pinned]);
+  assert.deepEqual((await peer.act()).conversationPreferences, []);
+  assert.equal(await phone.revision(), initial + 1);
+  assert.equal(await peer.revision(), peerBefore);
+
+  const archived = { ...pinned, version: 2, archived: true };
+  assert.deepEqual((await update(web, { version: 1, field: 'archived', value: true })).body.preference, archived);
+  assert.equal((await update(phone, { version: 1, field: 'pinned', value: false })).status, 409);
+  assert.deepEqual((await phone.act()).conversationPreferences, [archived]);
+  const restored = { ...archived, version: 3, archived: false };
+  assert.deepEqual((await update(phone, { version: 2, field: 'archived', value: false })).body.preference, restored);
+  assert.deepEqual((await update(web, { version: 3, field: 'archived', value: false })).body.preference, restored);
+  assert.equal(await phone.revision(), initial + 3);
+  assert.equal((await update(stranger, { version: 0, field: 'pinned', value: true })).status, 403);
+  assert.equal((await update(peer, { actorCode: phone.code, version: 0, field: 'pinned', value: true })).status, 409);
+
+  await phone.act('respond', { code: peer.code, version: relation.version, decision: 'remove' });
+  assert.deepEqual((await web.act()).conversationPreferences, []);
+  assert.equal((await update(web, { version: 3, field: 'archived', value: true })).status, 403);
+});
+
+test('conversation preferences disappear when group, received Agent or owned workspace access is removed', async t => {
+  const login = await fixture(t);
+  const mac = await login('mac'), phone = await login('phone'), web = await login('phone', true);
+  const update = (session, key, version = 0) => session.call('conversation-preferences-set', {
+    actorCode: session.code, key, version, field: 'archived', value: true,
+  });
+  await befriend(mac, phone);
+  const { room } = await mac.act('group-create', { title: 'Group', people: [phone.code], clientId: randomUUID() });
+  const groupKey = 'group/' + room.id;
+  assert.equal((await update(phone, groupKey)).status, 403);
+  await phone.act('group-answer', { groupId: room.id, decision: 'join' });
+  assert.equal((await update(phone, groupKey)).status, 200);
+
+  const { card } = await mac.act('card-create', {
+    clientId: randomUUID(), localAgentId: 'local_agent', name: 'Shared Agent', audience: 'friend', recipient: phone.code,
+  });
+  const { invitation } = await phone.act('card-received-answer', { actorCode: phone.code, cardId: card.id, decision: 'accept' });
+  const sharedKey = 'shared/' + invitation.conversationId;
+  assert.equal((await update(mac, sharedKey)).status, 403);
+  assert.equal((await update(phone, sharedKey)).status, 200);
+
+  const sourceId = randomUUID(), sourceOrigin = 'https://preference-source.example.test';
+  await phone.act('mobile-source-publish', { sourceId, sourceOrigin, sourceName: 'Private workspace', agents: [] });
+  const workspaceKey = `workspace/${sourceId}/${randomUUID()}`;
+  assert.equal((await update(mac, workspaceKey)).status, 403);
+  assert.equal((await update(web, workspaceKey)).status, 200);
+  const keys = async () => (await web.act()).conversationPreferences.map(preference => preference.key).sort();
+  assert.deepEqual(await keys(), [groupKey, sharedKey, workspaceKey].sort());
+  assert.deepEqual((await web.act()).conversationPreferenceSources, [sourceId]);
+
+  await phone.act('group-answer', { groupId: room.id, decision: 'leave' });
+  await mac.act('card-revoke', { cardId: card.id });
+  const before = await web.revision();
+  const watched = web.act('watch', { revision: before });
+  await phone.act('mobile-source-remove', { sourceId });
+  assert.deepEqual(await watched, { revision: before + 1 });
+  assert.deepEqual(await keys(), []);
+  assert.deepEqual((await web.act()).conversationPreferenceSources, []);
+  for (const oldKey of [groupKey, sharedKey, workspaceKey]) assert.equal((await update(web, oldKey, 1)).status, 403);
+});
+
 test('read positions require verified sessions and an exact request scope', async t => {
   const login = await fixture(t);
   const verified = await login('verified');

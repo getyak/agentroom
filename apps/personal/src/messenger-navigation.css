@@ -39,6 +39,7 @@
 .im-new-button { display: grid; place-items: center; width: 34px; height: 34px; flex-shrink: 0; border-radius: 10px; color: var(--im-muted); background: var(--im-well); }
 .im-new-button:hover { color: var(--im-blue); background: var(--im-blue-soft); }
 .im-list-scroll { padding: 0 8px 12px; }
+.im-chat-archive-toggle { margin: 4px 5px 8px; }
 .im-pinned:has(+ .im-chat-item) { padding-bottom: 5px; margin-bottom: 5px; border-bottom: 1px solid var(--im-line); }
 .im-chat-item { position: relative; }
 .im-chat-item .im-chat-row { min-height: 60px; padding: 8px 30px 8px 10px; gap: 9px; }

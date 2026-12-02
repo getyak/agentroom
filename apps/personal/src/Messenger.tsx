@@ -39,6 +39,7 @@ import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { FriendDraftHandoff, Friends } from "./Friends";
 import { friendDraftScope } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
+import { useConversationPreferences } from "./conversation-preferences";
 import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { createMatrixMediaDrafts } from "./MatrixMedia";
@@ -152,6 +153,7 @@ function Messenger() {
   const [collaborationApprovals, setCollaborationApprovals] = useState<CollaborationApprovals[]>([]);
   const { state: accountState, error: friendsError, refresh: refreshFriends } = useFriendsAccount();
   const friendsState = accountState ?? undefined;
+  const conversationOrganization = useConversationPreferences(friendsState?.profile?.code);
   const friendsOffline = Boolean(friendsError);
   const [selected, setSelected] = useState<string | null>(selectedId);
   const currentId = useRef(selected); currentId.current = selected;
@@ -189,6 +191,8 @@ function Messenger() {
   const [friendsOpen, setFriendsOpen] = useState<boolean | "add">(false);
   const [friendDraft, setFriendDraft] = useState<{ scope: string; threadId: string; text: string }>();
   const [friendsChat, setFriendsChat] = useState<{ actorCode: string; person: { code: string; name: string } }>();
+  const [friendsGroup, setFriendsGroup] = useState<{ actorCode: string; id: string }>();
+  useEffect(() => { if (!friendsOpen) setFriendsGroup(undefined); }, [friendsOpen]);
   const [friendsContact, setFriendsContact] = useState<{ actorCode: string; person: { code: string; name: string } }>();
   const [friendShare, setFriendShare] = useState<{ target: FriendShareTarget; sequence: number } | null>(null);
   const [shareAgentId, setShareAgentId] = useState<string>();
@@ -811,11 +815,28 @@ function Messenger() {
     const person = officialFriends.get(code);
     if (!person) return [];
     return [{ id: JSON.stringify(["friends-social", friendsActorCode, code]), testId: `friends-social-chat-${code}`,
+      preferenceKey: `direct/${code}`,
       title: person.name, searchTerms: code, kind: "human", updatedAt: lastMessageAt, unread,
       fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === code,
-      onOpen: () => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
+      onOpen: () => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsGroup(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
     }];
   }) : [];
+  const friendsGroups: ConversationEntry[] = friendsActorCode && screen === "chats" ? (friendsState?.rooms ?? []).flatMap(room => {
+    if (room.membership !== "joined") return [];
+    return [{ id: JSON.stringify(["friends-group", friendsActorCode, room.id]), testId: `im-friends-group-${room.id}`,
+      preferenceKey: `group/${room.id}`, title: room.title, kind: "group", updatedAt: 0, fallback: "好友群",
+      unread: friendsState?.friendInbox?.groupUnread.includes(room.id),
+      selected: friendsGroup?.actorCode === friendsActorCode && friendsGroup.id === room.id,
+      onOpen: () => {
+        cancelNotificationRouting();
+        setFriendsContact(undefined);
+        setFriendsChat(undefined);
+        setFriendsGroup({ actorCode: friendsActorCode, id: room.id });
+        setFriendsOpen(true);
+      },
+    }];
+  }) : [];
+  const browsedGroup = friendsGroup?.actorCode === friendsActorCode ? friendsGroup?.id : undefined;
   const friendPreferences = new Map(friendsState?.contactPreferences?.map(value => [value.code, value]));
   const friendLabelsSet = friendsState?.contactLabelsSet ? new Set(friendsState.contactLabelsSet) : undefined;
   const matchedFriends = (search || hasLabelFilter) && filter !== "agent" && friendsActorCode && friendsState?.auth?.signedIn
@@ -973,9 +994,9 @@ function Messenger() {
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
-        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations]}
+        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
-          onOpen={openThread} onNew={() => setNewChat(true)} notifications={notificationPrefs && {
+          onOpen={openThread} onNew={() => setNewChat(true)} organization={conversationOrganization} notifications={notificationPrefs && {
             modes: notificationPrefs.modes,
             setMode: (threadId, value) => changeNotificationSettings({ kind: "mode", threadId, value }),
           }} />}
@@ -1198,11 +1219,12 @@ function Messenger() {
     {friendDraft && showFriendDraft && <Modal title="作为草稿发给好友" className="im-dialog im-friends-dialog im-friends-center" onClose={closeFriendDraft}>
       <FriendDraftHandoff scope={friendDraft.scope} text={friendDraft.text} onClose={closeFriendDraft} />
     </Modal>}
-    {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? "friends"} title={shareAgentId ? "分享 Agent" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
-      onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
+    {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? browsedGroup ?? "friends"} title={shareAgentId ? "分享 Agent" : browsedGroup ? "好友群" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
+      onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsGroup(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
       <Friends key={shareAgentId ?? "friends-panel"} focusAddFriend={friendsOpen === "add" && !friendShare && !shareAgentId && !friendsChat && !friendsContact} ownerName={data?.workspace?.displayName || ""}
         sourceAgents={shareableFriendAgents} shareTarget={friendShare?.target} shareAgentId={shareAgentId} initialChat={friendShare || shareAgentId ? undefined : friendsChat}
         initialProfile={friendShare || shareAgentId ? undefined : friendsContact}
+        webWorkspace={browsedGroup && !friendShare && !shareAgentId ? { groupId: browsedGroup, onCloseChat: () => setFriendsGroup(undefined) } : undefined}
         matrix={!friendShare && !shareAgentId && (matrixAccount || managedMatrixProfile) ? {
           mxid: matrixAccount?.mxid,
           preferManagedLookup: matrixAccount ? matrixAccount.managed : Boolean(managedMatrixProfile),

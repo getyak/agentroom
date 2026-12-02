@@ -8,9 +8,10 @@ const absentProof = () => new APIError(401, 'mobile_proof_invalid', '验证已�
 const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
 
 export class FriendsMobileSources {
-  constructor(db, clock) {
+  constructor(db, clock, onChange) {
     this.db = db;
     this.clock = clock;
+    this.onChange = onChange;
     db.exec(`
       CREATE TABLE IF NOT EXISTS mobile_source_proofs (
         proof_hash TEXT PRIMARY KEY, session_hash TEXT NOT NULL REFERENCES friend_login_sessions(token_hash) ON DELETE CASCADE,
@@ -101,6 +102,7 @@ export class FriendsMobileSources {
         (mobile_sources.publisher_device IS NULL OR mobile_sources.publisher_device=excluded.publisher_device)
     `).run(owner, sourceId, sourceOrigin, sourceName.trim(), JSON.stringify(projection), this.clock(), publisherDevice);
     if (!result.changes) throw new APIError(409, 'mobile_source_changed', '请先移除旧的工作区地址');
+    if (!present) this.onChange?.(owner);
     return { ok: true };
   }
 
@@ -122,6 +124,7 @@ export class FriendsMobileSources {
     if (source) {
       this.db.prepare('INSERT OR IGNORE INTO mobile_source_retirements(owner,source_id,origin_hash) VALUES (?,?,?)')
         .run(owner, sourceId, digest(source.source_origin));
+      this.onChange?.(owner);
     }
     this.db.prepare('DELETE FROM mobile_sources WHERE owner=? AND source_id=?').run(owner, sourceId);
     return { ok: true };

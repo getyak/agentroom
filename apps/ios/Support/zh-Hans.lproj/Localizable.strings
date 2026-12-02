@@ -230,3 +230,13 @@
 "The image response is too large." = "收到的照片数据超出大小限制。";
 "This photo couldn’t be read." = "无法读取这张照片。";
 "This photo is too large. Choose a smaller photo." = "照片过大，请选择较小的照片。";
+"All chats" = "全部会话";
+"Archived chats" = "已归档";
+"Archive chat" = "归档会话";
+"Restore chat" = "恢复会话";
+"Pin" = "置顶";
+"Unpin" = "取消置顶";
+"Pinned" = "已置顶";
+"No archived chats" = "没有归档会话";
+"Archived conversations will appear here." = "归档后的会话会出现在这里。";
+"This chat changed on another device. Review the latest state and try again." = "这段会话已在其他设备上更新。查看最新状态后再试。";
