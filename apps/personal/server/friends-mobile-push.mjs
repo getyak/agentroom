@@ -37,6 +37,10 @@ export class FriendsMobilePush {
       CREATE TABLE IF NOT EXISTS mobile_push_events (
         receipt TEXT PRIMARY KEY, created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS mobile_push_message_events (
+        receipt TEXT PRIMARY KEY REFERENCES mobile_push_events(receipt) ON DELETE CASCADE,
+        message_id TEXT NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS mobile_push_event_expiry ON mobile_push_events(created_at);
       ${deliveryTables.map(table => `
         CREATE TABLE IF NOT EXISTS ${table} (
@@ -115,6 +119,9 @@ export class FriendsMobilePush {
     const receipt = digest(JSON.stringify([pushVersion, owner, kind, eventId]));
     if (!this.db.prepare('INSERT OR IGNORE INTO mobile_push_events VALUES (?,?)').run(receipt, now).changes) return;
     const approval = kind === 'approval';
+    if (!approval) {
+      this.db.prepare('INSERT INTO mobile_push_message_events(receipt,message_id) VALUES (?,?)').run(receipt, eventId);
+    }
     const body = approval ? '有一条请求待处理' : group ? '收到一条好友群消息' : '收到一条好友消息';
     const threadId = approval ? 'approvals' : group ? `group-${noticeId}` : 'friend-messages';
     const payload = {
@@ -147,7 +154,11 @@ export class FriendsMobilePush {
 
   async drain() {
     const clock = this.clock();
-    const due = this.db.prepare(`SELECT * FROM (${queuedDeliveries}) WHERE next_at<=? ORDER BY next_at LIMIT 20`).all(clock);
+    const due = this.db.prepare(`
+      SELECT delivery.*, message.message_id FROM (${queuedDeliveries}) delivery
+      LEFT JOIN mobile_push_message_events message ON message.receipt=delivery.receipt
+      WHERE delivery.next_at<=? ORDER BY delivery.next_at LIMIT 20
+    `).all(clock);
     const remove = deliveryTables.map(table => this.db.prepare(`DELETE FROM ${table} WHERE receipt=? AND token=?`));
     const pending = deliveryTables.map(table => this.db.prepare(`SELECT 1 FROM ${table} WHERE receipt=? AND token=?`));
     const seal = deliveryTables.map(table => this.db.prepare(`UPDATE ${table} SET payload=? WHERE receipt=? AND token=?`));
@@ -159,9 +170,6 @@ export class FriendsMobilePush {
       LEFT JOIN mobile_push_group_devices g ON g.session_hash=d.session_hash AND g.token=d.token
       WHERE d.session_hash=? AND d.token=? AND s.expires_at>?
     `);
-    const groupMember = this.db.prepare(`
-      SELECT 1 FROM friend_group_members WHERE group_id=? AND code=? AND state='joined'
-    `);
     const publishedSource = this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?');
     for (const row of due) {
       if (this.closed) return;
@@ -172,11 +180,12 @@ export class FriendsMobilePush {
         continue;
       }
       const payload = JSON.parse(row.payload);
+      const group = payload.kind === 'group';
       if ((payload.recipientCode !== undefined && payload.recipientCode !== device.code) ||
           this.conversationMuted(device.code, payload.kind, payload.noticeId) ||
-          (payload.kind === 'group' && (!device.group_messages || !groupMember.get(payload.noticeId, device.code))) ||
+          (group && !device.group_messages) ||
           (payload.kind === 'approval' && !publishedSource.get(device.code, payload.sourceId)) ||
-          (payload.kind === 'friend' && !this.canReceiveDirect(device.code, payload.noticeId))) {
+          ((group || payload.kind === 'friend') && !this.canReceiveMessage(device.code, group ? 'group' : 'direct', payload.noticeId, row.message_id))) {
         remove[row.queue].run(row.receipt, row.token);
         continue;
       }
@@ -198,10 +207,19 @@ export class FriendsMobilePush {
     }
   }
 
-  canReceiveDirect(recipient, peer) {
-    try { this.directory.messagePair(recipient, peer); }
-    catch (error) { if (error instanceof APIError && [403, 404].includes(error.status)) return false; throw error; }
-    return true;
+  canReceiveMessage(recipient, scope, conversation, messageId) {
+    try {
+      const findVisible = this.directory.visibleConversationMessages(recipient, scope, conversation);
+      // Upgraded queues can still carry an alert without a stored message identity.
+      if (messageId === null) return true;
+      const message = findVisible(messageId);
+      if (!message) return false;
+      const read = this.directory.conversationReadMessage(recipient, scope, conversation, findVisible);
+      return !read || message.seq > read.seq;
+    } catch (error) {
+      if (error instanceof APIError && [400, 403, 404].includes(error.status)) return false;
+      throw error;
+    }
   }
 
   close() {
