@@ -263,6 +263,7 @@ export class CreationService {
       if (!allowedStates.includes(proposal.state) || !['approve', 'reject'].includes(body.choice)) fail(409, 'inactive_proposal', '这个方案当前不能执行该决定');
       if (body.choice === 'reject') { proposal.state = 'rejected'; proposal.version++; proposal.decidedAt = now(); this.store.put('creation_proposal', proposal); return { proposal, collaboration: null }; }
       const thread = this.store.require('thread', proposal.threadId);
+      if (thread.taskTeam?.finishedAt) fail(409, 'task_team_finished', '这次任务已经结束');
       if (thread.sharedAgent) for (const contributor of proposal.contributors) {
         this.options.assertSharedAgentRun(thread, thread.runs.find(run => run.id === this.contributorRun(proposal, contributor)));
       }

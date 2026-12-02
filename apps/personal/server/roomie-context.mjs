@@ -32,7 +32,7 @@ export class RoomieContext {
  }
  groups() {
   const context=this.context();
-  return this.store.list('thread').filter(t=>t.kind==='group'&&!t.purpose&&t.memberIds.includes('self')&&!this.chats.publicRoom(t.id))
+  return this.store.list('thread').filter(t=>t.kind==='group'&&!t.purpose&&!t.taskTeam&&t.memberIds.includes('self')&&!this.chats.publicRoom(t.id))
    .filter(t=>{try{this.chats.directoryRoom(context,t.id);return true;}catch{return false;}});
  }
  scopedTools() {
@@ -82,7 +82,7 @@ export function roomieFingerprint(roomie) {
  const chats=roomie.options.chatTools,store=roomie.store;
  const environment=guideContext(store);delete environment.sampledAt;
  const dm=store.get('thread',roomie.settings().threadId);
- const groups=store.list('thread').filter(t=>t.kind==='group'&&!t.purpose&&t.memberIds.includes('self')&&!chats.publicRoom(t.id));
+ const groups=store.list('thread').filter(t=>t.kind==='group'&&!t.purpose&&!t.taskTeam&&t.memberIds.includes('self')&&!chats.publicRoom(t.id));
  return digest(JSON.stringify({environment,guide:chats.identity(roomie.contactId),
   goal:dm?.messages.filter(m=>!m.roomieObservation).slice(-12).map(m=>[m.id,m.text]),
   groups:groups.map(t=>[chats.snapshot(t,true),t.title,t.memberIds.includes(roomie.contactId)?t.messages.slice(-20).map(m=>[m.id,m.text]):null])}));

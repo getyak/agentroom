@@ -27,7 +27,7 @@ export class AgentOnboarding {
     const add = source => { const safe = this.store.vault.redact(source), size = JSON.stringify(safe).length; if (used + size > 48000) { omitted++; return; } used += size; sources.push(safe); };
     const allContacts = this.messenger.contacts();
     const contacts = allContacts.filter(x => x.kind === 'agent');
-    const groups = this.store.list('thread').filter(x => x.kind === 'group');
+    const groups = this.store.list('thread').filter(x => x.kind === 'group' && !x.taskTeam);
     // Project group/role cards first so long histories cannot displace their identity.
     for (const group of groups.slice(0, 20)) add({ id: `group:${group.id}`, kind: 'group', targetId: group.id, label: clip(group.title, 80), memberIds: group.memberIds });
     for (const c of contacts.slice(0, 30)) add({ id: `contact:${c.id}`, kind: 'role', targetId: c.id, label: c.name, handle: c.handle, description: clip(c.description, 300), instructions: clip(c.instructions, 1200) });

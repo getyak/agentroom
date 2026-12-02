@@ -47,6 +47,7 @@ export class GroupSharing extends Playrooms {
   prepare(threadId, body, inTransaction = false) {
     groupFields(body, ['clientId', 'brief', 'hostName', 'agents', 'maxGuests', 'maxTurns', 'ttlHours', 'template']);
     const thread = this.member(threadId, 'self');
+    if (thread.taskTeam) groupError(409, 'task_team_private', '临时组队只供已确认的参与者使用');
     if (!Array.isArray(body.agents) || body.agents.length > 10) groupError(400, 'invalid_agents', '最多可公开 10 位 Agent');
     const agents = body.agents.map(item => {
       groupFields(item, ['contactId', 'persona']);

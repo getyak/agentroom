@@ -466,12 +466,14 @@ export function DecisionView({
   busy,
   onOpenOriginal,
   onOpenChat,
+  onEditTaskTeam,
 }: {
   decision: Decision;
   onDecide: (choice: string) => void;
   busy: boolean;
   onOpenOriginal?: () => void;
   onOpenChat?: (threadId: string) => void;
+  onEditTaskTeam?: () => void;
 }) {
   const pending = decision.state === "pending";
   const provider = decision.kind === "provider_approval";
@@ -614,6 +616,8 @@ export function DecisionView({
             </button>
           ))}
         </div>
+        {decision.taskTeamDraft && onEditTaskTeam && <button type="button" className="im-text-button" disabled={busy}
+          data-testid="im-task-team-edit" onClick={onEditTaskTeam}>调整分工</button>}
         {!provider && decision.capabilities?.canRepeat && <details className="decision-grant-option"><summary>在本次对话内复用这项授权</summary><p>仅允许相同工具、相同参数和所列读回。有效期 1 小时，最多 10 次相同操作，可以随时撤销。</p><button className="secondary-button" disabled={busy} data-testid="personal-decision-approve-conversation" onClick={() => onDecide("approve_conversation")}>对话内允许相同操作</button></details>}
         </>
       ) : (
