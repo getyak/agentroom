@@ -39,6 +39,7 @@ import type { GroupInviteFriend } from "./GroupInvitationMessage";
 import { FriendDraftHandoff, Friends } from "./Friends";
 import { friendDraftScope } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
+import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { createMatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentChat, type MatrixAgentTarget } from "./MatrixAgents";
@@ -813,12 +814,12 @@ function Messenger() {
     if (item.canMessage) officialFriends.set(item.person.code, item.person);
   }
   const friendPreferences = new Map(friendsState?.contactPreferences?.map(value => [value.code, value]));
-  const friendLabelsSet = new Set(friendsState?.contactLabelsSet);
+  const friendLabelsSet = friendsState?.contactLabelsSet ? new Set(friendsState.contactLabelsSet) : undefined;
   const matchedFriends = (search || hasLabelFilter) && filter !== "agent" && friendsActorCode && friendsState?.auth?.signedIn
     ? [...officialFriends.values()].flatMap(friend => {
         const preferences = friendPreferences.get(friend.code);
         if (preferences?.hidden) return [];
-        const labelsSet = friendLabelsSet.has(friend.code) || Boolean(preferences?.labels.length);
+        const labelsSet = hasSyncedContactLabels(preferences, friendLabelsSet?.has(friend.code));
         const target = labelsSet ? undefined : friendLabelTarget(friendsState.origin, friendsActorCode, friend.code);
         const name = preferences?.alias || friend.name;
         return withinLabels(target, preferences?.labels) &&

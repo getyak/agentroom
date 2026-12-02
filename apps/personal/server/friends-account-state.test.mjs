@@ -1,15 +1,37 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createFriendsAccountState } from '../src/friends-account-state.ts';
+import { contactPreferenceRequest, createFriendsAccountState, hasSyncedContactLabels } from '../src/friends-account-state.ts';
 
 const origin = 'https://friends.example';
 const signedOut = { enabled: true, profile: null, relationships: [], invitation: null, auth: { required: true, available: true, signedIn: false } };
 const signedIn = code => ({ ...signedOut, origin, profile: { code, name: code }, auth: { ...signedOut.auth, signedIn: true } });
+const clearedContact = { code: 'Bob', version: 2, alias: '', note: '', labels: [], labelsSet: true, favorite: false, hidden: false };
 function deferred() {
   let resolve;
   const promise = new Promise(accept => { resolve = accept; });
   return { promise, resolve };
 }
+
+test('explicitly cleared contact labels survive both account response shapes', () => {
+  const state = signedIn('Alice');
+  const { labelsSet, ...compatibleRecord } = clearedContact;
+  assert.equal(hasSyncedContactLabels(clearedContact, state.contactLabelsSet?.includes('Bob')), true);
+  const current = { ...state, contactLabelsSet: ['Bob'] };
+  assert.equal(hasSyncedContactLabels(compatibleRecord, current.contactLabelsSet.includes('Bob')), true);
+  assert.equal(hasSyncedContactLabels(clearedContact, false), false);
+  assert.equal(hasSyncedContactLabels({ ...compatibleRecord, labels: ['Synced tag'] }), true);
+});
+
+test('saving with an older service omits unsupported metadata and local tags', () => {
+  const draft = { ...clearedContact, labels: ['Local Mac tag'] };
+  const state = { ...signedIn('Alice'), contactPreferences: [{ ...clearedContact, labels: ['Synced tag'] }] };
+  const legacy = contactPreferenceRequest(draft, false, state);
+  assert.equal(Object.hasOwn(legacy, 'labelsSet'), false);
+  assert.deepEqual(legacy.labels, ['Synced tag']);
+  const current = { ...state, contactLabelOverrides: true };
+  assert.deepEqual(contactPreferenceRequest(draft, false, current), { ...clearedContact, labelsSet: false });
+  assert.deepEqual(contactPreferenceRequest(clearedContact, true, current), clearedContact);
+});
 
 test('shares a single in-flight account read and exposes it in the snapshot', async () => {
   const read = deferred();

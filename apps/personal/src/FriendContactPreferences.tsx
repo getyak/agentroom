@@ -4,19 +4,10 @@ import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 import type { FriendsState } from "./Friends";
 import { useFriendsAccount } from "./FriendsAccount";
+import { contactPreferenceRequest, hasSyncedContactLabels, type FriendContactPreference } from "./friends-account-state";
 import { contactLabelNameKey, friendLabelTarget, useContactLabels } from "./ContactLabels";
 import { desktopBridge } from "./native";
 import "./friends.css";
-
-export type FriendContactPreference = {
-  code: string;
-  version: number;
-  alias: string;
-  note: string;
-  labels: string[];
-  favorite: boolean;
-  hidden: boolean;
-};
 
 export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode: string; code: string }) {
   const { state, getSnapshot, setState, refresh } = useFriendsAccount();
@@ -24,7 +15,7 @@ export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode:
   if (state?.profile?.code !== actorCode || !state.auth?.signedIn || !state.contactPreferences) return null;
   const { origin } = state;
   const preference = state.contactPreferences.find(item => item.code === code);
-  const labelsSet = state.contactLabelsSet?.includes(code) === true || Boolean(preference?.labels.length);
+  const labelsSet = hasSyncedContactLabels(preference, state.contactLabelsSet?.includes(code));
   const target = friendLabelTarget(origin, actorCode, code);
   const assigned = target && localLabels?.snapshot.assignments[target];
   const legacyLabels = localLabels?.snapshot.labels.filter(label => assigned && assigned.includes(label.id)).map(label => label.name) ?? [];
@@ -34,24 +25,22 @@ export function SyncedFriendContactPreferences({ actorCode, code }: { actorCode:
   async function save(value: FriendContactPreference, labelsEdited: boolean) {
     const { state: signedIn } = getSnapshot();
     if (!signedIn || !isCurrent(signedIn)) throw new Error("登录状态已改变，请刷新后重试");
-    const { labels, ...contact } = value;
-    const currentLabels = signedIn.contactPreferences?.find(item => item.code === code)?.labels ?? [];
-    const labelFields = signedIn.contactLabelOverrides
-      ? { labels: labelsEdited ? labels : [], labelsSet: labelsEdited }
-      : { labels: labelsEdited ? labels : currentLabels };
     try {
       const { contactPreference, labelsSet } = await friendAction<{ contactPreference: FriendContactPreference; labelsSet?: boolean }>(
         "contact-preferences-set", {
-          ...contact, ...labelFields, actorCode, ...(desktopBridge() && { expectedProfileCode: actorCode }),
+          ...contactPreferenceRequest(value, labelsEdited, signedIn), actorCode,
+          ...(desktopBridge() && { expectedProfileCode: actorCode }),
         });
       setState(current => {
         if (!current || !isCurrent(current)) return current;
         const preferences = current.contactPreferences ?? [];
         const existing = preferences.find(item => item.code === code);
         if (existing && existing.version > contactPreference.version) return current;
-        const explicit = (current.contactLabelsSet ?? []).filter(peer => peer !== code);
-        return { ...current, contactPreferences: [...preferences.filter(item => item.code !== code), contactPreference],
-          ...(labelsSet !== undefined && { contactLabelsSet: labelsSet ? [...explicit, code] : explicit }) };
+        const nextLabelsSet = labelsSet ?? contactPreference.labelsSet;
+        const saved = labelsSet === undefined ? contactPreference : { ...contactPreference, labelsSet };
+        const explicit = current.contactLabelsSet?.filter(peer => peer !== code);
+        return { ...current, contactPreferences: [...preferences.filter(item => item.code !== code), saved],
+          ...(explicit && nextLabelsSet !== undefined && { contactLabelsSet: nextLabelsSet ? [...explicit, code] : explicit }) };
       });
     } finally {
       if (isCurrent(getSnapshot().state)) void refresh({ fresh: true });

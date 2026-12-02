@@ -1090,10 +1090,10 @@ final class RoomStore {
     private func applyContactPreferences(_ state: FriendState) {
         guard let preferences = state.contactPreferences, let revision = state.revision,
               revision >= contactPreferencesRevision else { return }
-        let explicit = Set(state.contactLabelsSet ?? [])
+        let explicit = state.contactLabelsSet.map { Set($0) }
         let hydrated = preferences.map { preference in
             var value = preference
-            value.labelsSet = explicit.contains(value.code) || !value.labels.isEmpty
+            value.labelsSet = (explicit?.contains(value.code) ?? value.labelsSet) == true || !value.labels.isEmpty
             return (value.code, value)
         }
         contactPreferences = Dictionary(hydrated, uniquingKeysWith: { _, latest in latest })
@@ -1120,7 +1120,7 @@ final class RoomStore {
                   result.contactPreference.code == preference.code else { throw CancellationError() }
             if (contactPreferences?[preference.code]?.version ?? 0) <= result.contactPreference.version {
                 var latest = result.contactPreference
-                latest.labelsSet = result.labelsSet == true || !latest.labels.isEmpty
+                latest.labelsSet = (result.labelsSet ?? latest.labelsSet) == true || !latest.labels.isEmpty
                 contactPreferences?[preference.code] = latest
             }
             contactPreferencesRevision = max(contactPreferencesRevision, result.revision)
