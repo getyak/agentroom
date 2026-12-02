@@ -304,6 +304,9 @@ try {
     });
     await fixture.changePhoneDisplayName(profileName);
     await sawCurrentMember;
+    const applied = 'Synthetic member refresh was applied before the held receipt.';
+    await fixture.sendTextMarker(applied);
+    await expect(timeline).toContainText(applied);
     releaseAfterMembership.resolve();
     await expect(page.getByTestId('matrix-web-chat-note')).toContainText('原发送尚未确认');
     await expect(composerInput).toHaveValue(freshText);
