@@ -42,6 +42,14 @@ const reactionEmoji = new Set(['👍', '❤️', '😂', '🎉', '🤔', '👀',
 const reactionTables = { direct: 'friend_message_reactions', group: 'friend_group_message_reactions' };
 const cookieName = 'agentroom_friends';
 const accountCookieName = 'agentroom_account';
+const directContacts = `WITH contacts(peer) AS (
+  SELECT CASE WHEN low=:reader THEN high ELSE low END FROM relationships
+    WHERE state='accepted' AND (low=:reader OR high=:reader)
+  UNION
+  SELECT following.followed FROM friend_follows following
+    JOIN friend_follows reverse ON reverse.follower=following.followed AND reverse.followed=following.follower
+    WHERE following.follower=:reader
+)`;
 const actionFields = {
   register: ['name', 'clientId'], lookup: ['code'], request: ['code', 'version', 'actorCode'],
   respond: ['code', 'version', 'decision', 'actorCode'], invite: ['clientId', 'actorCode'], revoke: ['inviteId'],
@@ -237,6 +245,7 @@ class FriendDirectory {
         UNIQUE(sender, client_id), FOREIGN KEY(low, high) REFERENCES relationships(low, high)
       );
       CREATE INDEX IF NOT EXISTS messages_pair ON messages(low, high, seq DESC);
+      CREATE INDEX IF NOT EXISTS messages_pair_sender ON messages(low, high, sender, seq DESC);
       CREATE TABLE IF NOT EXISTS friend_direct_images (
         message_id TEXT PRIMARY KEY NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
         sender TEXT NOT NULL REFERENCES people(code), input_hash TEXT NOT NULL,
@@ -716,26 +725,36 @@ class FriendDirectory {
 
   mobileInbox(code) {
     const rows = this.db.prepare(`
-      WITH contacts(peer) AS (
-        SELECT CASE WHEN low=? THEN high ELSE low END FROM relationships
-          WHERE state='accepted' AND (low=? OR high=?)
-        UNION
-        SELECT following.followed FROM friend_follows following
-        JOIN friend_follows reverse ON reverse.follower=following.followed AND reverse.followed=following.follower
-          WHERE following.follower=?
-      )
+      ${directContacts}
       SELECT contacts.peer, message.id, message.sender, substr(message.text, 1, 180) AS text, message.created_at,
         seen.id AS read_message_id
       FROM contacts JOIN messages message ON message.seq = (
-        SELECT max(seq) FROM messages WHERE low=min(?, contacts.peer) AND high=max(?, contacts.peer)
+        SELECT max(seq) FROM messages WHERE low=min(:reader,contacts.peer) AND high=max(:reader,contacts.peer)
       )
-      LEFT JOIN friend_read_positions position ON position.reader=? AND position.scope='direct'
+      LEFT JOIN friend_read_positions position ON position.reader=:reader AND position.scope='direct'
         AND position.conversation=contacts.peer
       LEFT JOIN messages seen ON seen.id=position.message_id AND seen.low=message.low AND seen.high=message.high
       ORDER BY message.seq DESC
-    `).all(code, code, code, code, code, code, code);
+    `).all({ ':reader': code });
     return { entries: rows.map(row => ({ code: row.peer, ...this.message(row),
       ...(row.read_message_id && { readMessageId: row.read_message_id }) })) };
+  }
+
+  friendInbox(code) {
+    const direct = this.db.prepare(`
+      ${directContacts}
+      SELECT contacts.peer AS code, latest.created_at AS lastMessageAt, EXISTS (
+        SELECT 1 FROM messages incoming WHERE incoming.low=latest.low AND incoming.high=latest.high
+          AND incoming.sender=contacts.peer AND incoming.seq>coalesce(seen.seq,0)
+      ) AS unread
+      FROM contacts JOIN messages latest ON latest.seq=(
+        SELECT max(seq) FROM messages WHERE low=min(:reader,contacts.peer) AND high=max(:reader,contacts.peer)
+      )
+      LEFT JOIN friend_read_positions cursor ON cursor.reader=:reader AND cursor.scope='direct' AND cursor.conversation=contacts.peer
+      LEFT JOIN messages seen ON seen.id=cursor.message_id AND seen.low=latest.low AND seen.high=latest.high
+      ORDER BY latest.seq DESC
+    `).all({ ':reader': code }).map(row => ({ ...row, unread: Boolean(row.unread) }));
+    return { direct, groupUnread: this.groups.unreadIds(code) };
   }
 
   messages(code, peer, verified, imageWrites) {
@@ -1190,6 +1209,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           messageReactions: true,
           requestActors: true,
           readPositions: true,
+          friendInbox: directory.friendInbox(person.code),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
           ...(imageCodec && { directImageWrites: true }),

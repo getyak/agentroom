@@ -60,6 +60,7 @@ export type FriendsState = {
   readPositions?: boolean;
   mobileSourceRetirement?: boolean;
   directImageWrites?: boolean;
+  friendInbox?: { direct: { code: string; lastMessageAt: number; unread: boolean }[]; groupUnread: string[] };
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
@@ -946,7 +947,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         <span><strong>{item.person.name}</strong><small>{item.person.code}</small></span>
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
       </div>)}</section>}
-      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={openGroup} refresh={refresh} legacy={Boolean(matrix)} />}
+      {state.rooms && <FriendRooms rooms={state.rooms} friends={accepted.map(item => item.person)} open={openGroup} refresh={refresh}
+        legacy={Boolean(matrix)} unreadGroups={state.friendInbox?.groupUnread} />}
       {hasHiddenContacts && <button type="button" className="friends-text" onClick={() => setShowHiddenContacts(value => !value)}
         aria-pressed={showHiddenContacts} data-testid="friend-contact-show-hidden">{showHiddenContacts ? "收起隐藏联系人" : "显示隐藏联系人"}</button>}
       {!!listedSocialContacts.length && <section className="friends-list" aria-label="关注与关注者"><h3>关注与关注者</h3>

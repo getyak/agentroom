@@ -146,6 +146,7 @@
 .web-inbox-items li small, .web-agent-catalog li small { color: var(--web-muted); }
 .web-inbox-title { display: flex; align-items: center; gap: 7px; }
 .web-unread-badge { flex: none; padding: 0 5px; border-radius: 12px; background: var(--web-accent); color: white; font-size: 11px; font-weight: 650; }
+.web-friends-unread-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--web-accent); }
 .web-identity { flex: none; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 9px; color: var(--web-accent); background: #deebe1; }
 .web-person-mark { border-radius: 50%; }
 .web-conversation-detail { min-width: 0; min-height: 0; background: var(--web-panel); }

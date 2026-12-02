@@ -10,6 +10,7 @@
 .friends-field { min-width: 0; }
 .friends-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .friends-row > span, .friends-row > div { min-width: 0; }
+.friends-unread-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--im-blue, #23634b); }
 .friends-row strong, .friends-person strong { overflow-wrap: anywhere; }
 .friends-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .friends-panel input, .friends-panel textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; color: inherit; font: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
