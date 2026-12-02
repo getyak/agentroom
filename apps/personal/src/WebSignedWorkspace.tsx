@@ -5,6 +5,7 @@ import type { FriendRoomSummary } from "./FriendsGroups";
 import type { Person } from "./SocialProfile";
 import { WebAccountSessions } from "./WebAccountSessions";
 import { Brand } from "./WebBrand";
+import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import { WebOwnedAgentSources } from "./WebOwnedAgentSources";
 import { pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
 import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
@@ -167,6 +168,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
     {route.view === "contacts" && <main className="web-page" data-testid="web-contacts">
       <div className="web-page-inner"><header className="web-page-header"><h1>联系人</h1></header>
+        <section className="friends-panel web-received-agents"><ReceivedAgentInvitations actorCode={code} revision={state.revision} /></section>
         <Friends browser webWorkspace={{ onOpenChat: person => go({ view: "chats", person: person.code }), onOpenGroup: group => go({ view: "chats", group }) }} />
       </div>
     </main>}

@@ -59,7 +59,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, origin: URL, path: String, token: String? = nil, deviceToken: String? = nil,
         body: [String: String]? = nil, numberFields: [String: Int] = [:],
-        listFields: [String: [String]] = [:], objectFields: [String: [String: String]] = [:],
+        listFields: [String: [String]] = [:], objectFields: [String: [String: any Sendable]] = [:],
         includeOrigin: Bool = false, method: String? = nil
     ) async throws -> Value {
         var request = URLRequest(url: origin.appending(path: path), cachePolicy: .reloadIgnoringLocalCacheData)
@@ -162,11 +162,23 @@ struct FriendsTransport: Sendable {
 
     func action<Response: Decodable & Sendable>(
         _ type: Response.Type, _ action: String, token: String? = nil,
-        fields: [String: String] = [:], numbers: [String: Int] = [:], lists: [String: [String]] = [:]
+        fields: [String: String] = [:], numbers: [String: Int] = [:], lists: [String: [String]] = [:],
+        objects: [String: [String: any Sendable]] = [:]
     ) async throws -> Response {
         var body = fields
         body["action"] = action
-        return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body, numberFields: numbers, listFields: lists, includeOrigin: true)
+        return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body,
+                                   numberFields: numbers, listFields: lists, objectFields: objects, includeOrigin: true)
+    }
+
+    func receivedAgents(
+        _ account: AccountCredentials, before: RoomReceivedAgentPage.Cursor? = nil, verifyConversationIds: [String]? = nil
+    ) async throws -> RoomReceivedAgentPage {
+        var objects: [String: [String: any Sendable]] = [:]
+        if let before { objects["before"] = ["createdAt": before.createdAt, "id": before.id] }
+        let lists = verifyConversationIds.map { ["verifyConversationIds": $0] } ?? [:]
+        return try await action(RoomReceivedAgentPage.self, "card-received", token: account.token,
+                                fields: ["actorCode": account.profile.code], lists: lists, objects: objects)
     }
 }
 

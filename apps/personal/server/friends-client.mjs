@@ -6,6 +6,7 @@ import { validateBearerToken } from './vault.mjs';
 
 const signInActions = new Set(['auth-start', 'auth-verify', 'auth-provider-start', 'auth-provider-finish']);
 const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
+const receivedCardActions = new Set(['card-received', 'card-received-answer', 'card-received-handoff']);
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');
 const unreachable = () => new APIError(503, 'friends_unreachable', '好友服务暂时无法连接，请稍后重试');
@@ -108,12 +109,24 @@ export class FriendsClient {
     if (previous || token) this.onSessionChanged?.();
   }
 
+  requireSessionActor(actorCode) {
+    const session = this.session;
+    if (!session?.credentialRef) throw loginRequired();
+    if (typeof actorCode !== 'string' || session.profileCode !== actorCode) throw loginChanged();
+    return session.credentialRef;
+  }
+
+  async openReceivedCard({ actorCode, token, conversationId }) {
+    return this.act({ action: 'card-received-handoff', actorCode, token, conversationId });
+  }
+
   async call(input, signal) {
-    const sessionRef = this.session?.credentialRef;
+    const receivedCard = receivedCardActions.has(input?.action);
+    const sessionRef = receivedCard ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
       (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
     if (sessionRef && usesProvider) throw loginChanged();
-    const checksSession = !input || ['lookup-email', 'set-email-discovery', 'auth-logout'].includes(input.action);
+    const checksSession = receivedCard || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };

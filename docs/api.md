@@ -597,6 +597,18 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 好友服务的同源 `POST /api/friends` 接受 `card-preview`、`card-open`、`card-view`、`card-send` 和 `card-handoff`。每次访问通过 `token` 定位名片。发送附带稳定的 `clientId` 和正文，Mac 交接通过 `card-open` 的 `handoff` 兑换。独立 HttpOnly Cookie 保存访客会话。验证过的指定好友或邮箱能在原网页恢复对话，匿名访客只能访问自己浏览器中建立的会话。支持 `cardProfiles` 的好友服务可在获邀访客的 `card-preview` 响应中提供 `card.profile`。它是分享时的头像、客户端类型及可选的公开模型和思考深度快照。回复中每条消息的 `createdAt` 为毫秒时间戳，旧服务可能省略。
 
+经过验证的浏览器及原生账号可在同一接口读取定向分享。两个动作均要求 `actorCode` 与当前登录账号一致。
+
+| Action | 参数 | 返回 |
+| --- | --- | --- |
+| `card-received` | `actorCode, before?, verifyConversationIds?` | `{revision, invitations, nextCursor?, validConversationIds?}`。每页最多 40 条，下一页把 `nextCursor` 原样作为 `before`。传入最多 80 个待复核的原会话标识时，只返回当前账号仍有权访问的标识 |
+| `card-received-answer` | `actorCode, cardId, decision` | `{invitation}`，`decision` 为 `accept` 或 `decline` |
+| `card-received-handoff` | `actorCode, token, conversationId` | `{handoff}`，仅原生账号可打开已经有权访问的接收会话。窗口会话绑定到签发本次交接的账号登录 |
+
+邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
+
+桌面从收件列表打开对话时，主进程负责申请和交接，渲染进程无法取得交接凭据。退出登录、远程撤销该登录会话或登录到期后，未兑换的交接和已兑换的窗口权限均失效。其他仍有效的设备会话可以继续访问原对话。
+
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
 网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。

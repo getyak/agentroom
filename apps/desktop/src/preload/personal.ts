@@ -69,6 +69,7 @@ const api: AgentStudioPersonal = {
   },
   openFriendsSignIn: state => ipcRenderer.invoke(PERSONAL_IPC.friendsSignIn, state),
   cancelFriendsSignIn: state => ipcRenderer.invoke(PERSONAL_IPC.friendsSignInCancel, state),
+  openReceivedAgentCard: input => ipcRenderer.invoke(PERSONAL_IPC.openReceivedAgentCard, input),
   onFriendShare: (callback) => {
     receiveFriendShare = callback;
     if (queuedFriendShare) {
