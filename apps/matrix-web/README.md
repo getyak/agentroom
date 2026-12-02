@@ -32,3 +32,11 @@ In a joined standard encrypted room, **加载更早消息** opens an earlier pag
 Encrypted replies show a short reference when the original has already loaded in the same room. Select the reference to focus the original. An unavailable or removed original shows a generic state. The page omits legacy quoted fallback and does not retrieve a message on selecting its reference.
 
 Text writes leave the browser as scoped Megolm room events. The transport checks the exact room and transaction, rejects plaintext event paths or extra clear content, and rechecks current room membership, Matrix device and Friends account immediately before dispatch. Leaving the conversation cancels a pending local write. If the send response is lost, retry the unchanged draft in its original authorized room to reuse the exact Matrix transaction. The browser can confirm its own matching event once it arrives. Clearing the editor starts a separate draft. An already-dispatched write is subject to Matrix server handling.
+
+### Send an encrypted photo
+
+When built with `AGENTROOM_MATRIX_WEB_IMAGE_SEND=1`, an eligible joined encrypted room offers **添加图片**. Choose one static PNG or JPEG (up to 8 MiB, 16 megapixels and 8192 pixels per edge), review the locally normalized preview, and choose **发送图片**. The preview preserves the image format and reduces the longest edge to at most 2048 pixels. The image and preparation state stay in this tab. Changing rooms, losing permission or closing the composer removes the preview.
+
+The browser reserves a media ID on the signed-in Matrix homeserver and uploads only attachment ciphertext. The original filename stays out of the requests. An authenticated readback verifies an already-uploaded media ID after a lost upload response. A lost room-event response is retried with the original Matrix transaction. An upload may outlive a canceled send as orphaned ciphertext on the homeserver. Image sending requires the standard reservation and authenticated upload endpoints. Text and image viewing remain available in a build without this flag.
+
+Set the same flag for `dev/matrix-web-browser-acceptance.mjs` to check image sending. It chooses both formats through the picker, drops upload and room-event replies for the PNG, and independently decrypts the destination bytes through the other Synapse.

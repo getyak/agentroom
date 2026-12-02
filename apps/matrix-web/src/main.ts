@@ -1,10 +1,12 @@
 import './style.css';
+import { bindImageComposer } from './image-composer.ts';
 import { RoomSendUnconfirmed } from './outbound.ts';
 import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
 import type { Policy } from './transport.ts';
 
 declare const __MATRIX_WEB_POLICY__: Policy;
+declare const __MATRIX_WEB_IMAGE_SEND__: boolean;
 const policy = __MATRIX_WEB_POLICY__;
 function element<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 function setText(node: HTMLElement, value: string) { if (node.textContent !== value) node.textContent = value; }
@@ -39,6 +41,17 @@ let draftIdentity: string | undefined;
 let verificationSignature = '';
 let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
+
+const imageComposer = __MATRIX_WEB_IMAGE_SEND__ ? bindImageComposer(() => {
+  const client = controller, room = activeRoom;
+  if (!client || !room) return;
+  const selected = client.imageSelectionScope(room);
+  if (!selected) return;
+  const current = () => controller === client && activeRoom === room && selected();
+  return { name: heading.textContent || '当前会话', current,
+    send: (upload, draftId, draftCurrent) => client.sendImage(room, upload, draftId, () => current() && draftCurrent()),
+    discard: draftId => client.discardSendDraft(draftId) };
+}, status => setText(note, status)) : undefined;
 
 for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
 friends.href = `${policy.friendsOrigin}/app`;
@@ -114,6 +127,7 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
       meta.className = 'message-meta';
       meta.append(author, time);
       node.dataset.testid = 'matrix-web-message';
+      node.dataset.messageId = row.id;
       node.tabIndex = -1;
       body.dataset.testid = 'matrix-web-message-body';
       image.type = 'button';
@@ -233,6 +247,7 @@ function render(view: WorkspaceView) {
   workspace.hidden = !live;
   access.hidden = Boolean(live);
   if (!live) {
+    imageComposer?.sync();
     showHistory(undefined);
     showImage(undefined, false);
   }
@@ -274,6 +289,7 @@ function render(view: WorkspaceView) {
   showHistory(view.history);
   showImage(view.image, !changedRoom);
   composer.hidden = !activeRoom;
+  imageComposer?.sync();
   send.disabled = Boolean(pendingSend) || !message.value.trim();
   if (view.note || changedRoom) setText(note, view.note ?? '');
 }
@@ -292,7 +308,7 @@ function open() {
     return;
   }
   friends.hidden = false;
-  const next = new MatrixWorkspace(policy, render);
+  const next = new MatrixWorkspace(policy, render, __MATRIX_WEB_IMAGE_SEND__);
   controller = next;
   running = next.run().catch(() => render({ state: 'ended', note: '浏览器无法使用独立的加密存储。' })).finally(() => {
     if (controller === next) { controller = undefined; running = undefined; }
@@ -349,6 +365,6 @@ composer.addEventListener('submit', async event => {
     if (pendingSend === attempt) { pendingSend = undefined; send.disabled = !message.value.trim(); }
   }
 });
-window.addEventListener('pagehide', () => controller?.stop());
+window.addEventListener('pagehide', () => { imageComposer?.clear(); controller?.stop(); });
 window.addEventListener('pageshow', event => { if (event.persisted) void (running ?? Promise.resolve()).then(open); });
 open();

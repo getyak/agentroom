@@ -1,6 +1,7 @@
 import { matrixFetch, type Session } from './transport.ts';
 
-const byteLimit = 8 * 1024 * 1024;
+export const matrixImageByteLimit = 8 * 1024 * 1024;
+const byteLimit = matrixImageByteLimit;
 const pixelLimit = 16_000_000;
 const dimensionLimit = 8192;
 const megolm = 'm.megolm.v1.aes-sha2';
@@ -8,7 +9,7 @@ const pngSignature = [137, 80, 78, 71, 13, 10, 26, 10];
 const mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/;
 type ImageType = 'image/jpeg' | 'image/png';
 type ImageExtent = { type: ImageType; width: number; height: number };
-export type RoomGeneration = { creation: string; encryption: string; membership: string };
+export type RoomGeneration = { creation: string; encryption: string; membership: string; powerLevels?: string | null };
 
 export type EncryptedImage = {
   server: string; mediaId: string; key: Uint8Array<ArrayBuffer>; iv: Uint8Array<ArrayBuffer>; digest: Uint8Array<ArrayBuffer>;
@@ -36,7 +37,7 @@ function base64(value: unknown, bytes: number, url = false) {
   } catch { return undefined; }
 }
 
-function mediaLocation(value: unknown) {
+export function matrixMediaLocation(value: unknown) {
   if (typeof value !== 'string' || value.length > 518) return undefined;
   const match = mxc.exec(value);
   const server = match?.[1], mediaId = match?.[2];
@@ -58,7 +59,7 @@ export function parseEncryptedImage(value: unknown): EncryptedImage | undefined 
   const file = object(content?.file), keyInfo = object(file?.key), hashes = object(file?.hashes);
   if (content?.msgtype !== 'm.image' || Object.hasOwn(content, 'url') || file?.v !== 'v2' ||
       keyInfo?.kty !== 'oct' || keyInfo.alg !== 'A256CTR' || !Array.isArray(keyInfo.key_ops) || !keyInfo.key_ops.includes('decrypt')) return undefined;
-  const media = mediaLocation(file.url), key = base64(keyInfo.k, 32, true), iv = base64(file.iv, 16), digest = base64(hashes?.sha256, 32);
+  const media = matrixMediaLocation(file.url), key = base64(keyInfo.k, 32, true), iv = base64(file.iv, 16), digest = base64(hashes?.sha256, 32);
   if (!media || !key || !iv || !digest || iv.subarray(8).some(byte => byte !== 0)) return undefined;
   const info = object(content.info);
   if (content.info !== undefined && !info) return undefined;
@@ -173,7 +174,7 @@ export async function imageThumbnail(bytes: Uint8Array<ArrayBuffer>, extent: Ima
   }
 }
 
-async function readMatrixBytes(session: Pick<Session, 'home' | 'token'>, path: string, limit: number,
+export async function readMatrixBytes(session: Pick<Session, 'home' | 'token'>, path: string, limit: number,
   signal: AbortSignal, guard: () => void, transport: typeof fetch) {
   const fetchMatrix = matrixFetch(session.home, signal, transport, guard);
   const response = await fetchMatrix(session.home + path, {
@@ -236,6 +237,11 @@ export async function matrixRoomProof(session: Pick<Session, 'home' | 'token' | 
     return event;
   };
   const creation = unique('m.room.create'), encryption = unique('m.room.encryption'), member = unique('m.room.member', session.mxid);
+  if (generation.powerLevels !== undefined) {
+    const power = states.map(object).filter(event => event?.type === 'm.room.power_levels' && event.state_key === '');
+    if (generation.powerLevels === null ? power.length !== 0
+      : power.length !== 1 || !power[0] || power[0].event_id !== generation.powerLevels || !unredacted(power[0])) throw unavailable();
+  }
   const createContent = object(creation.content);
   if (!createContent || Object.hasOwn(createContent, 'type') || typeof createContent.room_version !== 'string' || !createContent.room_version ||
       object(encryption.content)?.algorithm !== megolm || member.sender !== session.mxid || object(member.content)?.membership !== 'join' ||

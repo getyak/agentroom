@@ -10,6 +10,7 @@ import { openMatrixFixture } from './agentroom-ios-matrix-fixture.mjs';
 
 const artifact = process.env.DEV_ARTIFACT_DIR;
 const python = process.env.AGENTROOM_MATRIX_TEST_PYTHON;
+const imageSendEnabled = process.env.AGENTROOM_MATRIX_WEB_IMAGE_SEND === '1';
 assert.ok(artifact && python, 'A managed artifact and isolated Synapse interpreter are required');
 await mkdir(artifact, { recursive: true, mode: 0o700 });
 const directory = await mkdtemp(join(artifact, 'browser-'));
@@ -66,7 +67,7 @@ try {
   appOrigin = `http://${loopback}:${await listen(frontend)}`;
   fixture = await openMatrixFixture(directory, python, allocatePort, { federated: true, historyBurst: true, prepareVerification: true });
   const { homeserver, userId, password } = fixture.contract;
-  execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'test', '--outDir', dist], {
+  execFileSync(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--configLoader', 'native', '--mode', 'test', '--outDir', dist], {
     cwd: app, env: { ...process.env, AGENTROOM_MATRIX_WEB_ORIGIN: appOrigin, AGENTROOM_MATRIX_WEB_FRIENDS_ORIGIN: friendsOrigin,
       AGENTROOM_MATRIX_WEB_HOMESERVERS: homeserver }, stdio: 'inherit', timeout: 45_000,
   });
@@ -80,6 +81,16 @@ try {
   const page = await context.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
+  if (imageSendEnabled) await page.addInitScript(() => {
+    const create = URL.createObjectURL.bind(URL);
+    URL.createObjectURL = object => {
+      if (object instanceof Blob && /^image\/(png|jpeg)$/.test(object.type)) {
+        window.fixtureDraftImageDigest = object.arrayBuffer().then(bytes => crypto.subtle.digest('SHA-256', bytes)).then(hash =>
+          Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join(''));
+      }
+      return create(object);
+    };
+  });
   await page.addInitScript(() => {
     const original = window.fetch.bind(window);
     window.fetch = async (input, init) => {
@@ -386,10 +397,106 @@ try {
   page.on('request', request => {
     if (request.method() === 'GET' && new URL(request.url()).pathname.startsWith('/_matrix/client/v1/media/download/')) mediaRequests.push(request);
   });
-  const { encryptedImageId } = await fixture.sendImages();
-  const imageOpen = timeline.getByTestId('matrix-web-image-open').filter({ visible: true });
+  if (imageSendEnabled) {
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEElEQVR4nGMQmLABiBhQKABPBQfhkHwF3wAAAABJRU5ErkJggg==', 'base64');
+    const pick = page.getByTestId('matrix-web-pick-image');
+    const sendImage = page.getByTestId('matrix-web-send-image');
+    const imageStatus = page.getByTestId('matrix-web-image-send-status');
+    const draft = page.getByTestId('matrix-web-image-draft');
+    const uploadPath = /\/_matrix\/media\/v3\/upload\/[^/]+\/[^/]+$/;
+    const eventPath = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\/m\.room\.encrypted\//;
+    const mediaWrites = [];
+    const roomWrites = [];
+    const captureWrites = request => {
+      const url = new URL(request.url());
+      if (url.pathname.endsWith('/media/v1/create') || uploadPath.test(url.pathname)) {
+        mediaWrites.push({ url, request, body: request.postDataBuffer() });
+      }
+      if (eventPath.test(url.pathname)) roomWrites.push({ url: request.url(), body: request.postDataJSON() });
+    };
+    page.on('request', captureWrites);
+    const select = async (contents, mimeType = 'image/png') => {
+      const chooser = page.waitForEvent('filechooser');
+      await pick.press('Enter');
+      await (await chooser).setFiles({ name: mimeType === 'image/png' ? 'private-source-name.png' : 'private-source-name.jpg', mimeType, buffer: contents });
+    };
+    await select(Buffer.from('mislabelled content'));
+    await expect(imageStatus).toContainText('无法打开');
+    await expect(sendImage).toBeDisabled();
+    await page.getByTestId('matrix-web-image-cancel').press('Enter');
+    await expect(pick).toBeFocused();
+    assert.equal(mediaWrites.length, 0);
+    await select(png);
+    await expect(page.getByTestId('matrix-web-image-draft-content')).toBeVisible();
+    await expect(sendImage).toBeEnabled();
+    const digest = await page.evaluate(() => window.fixtureDraftImageDigest);
+    assert.match(digest, /^[a-f0-9]{64}$/);
+    assert.equal(mediaWrites.length, 0);
+    assert.equal(roomWrites.length, 0);
+    await page.route(uploadPath, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      await route.abort('failed');
+    }, { times: 1 });
+    await sendImage.press('Enter');
+    await expect(imageStatus).toContainText('可以重试');
+    assert.equal(roomWrites.length, 0);
+    let eventId;
+    await page.route(eventPath, async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      eventId = (await response.json()).event_id;
+      await route.abort('failed');
+    }, { times: 1 });
+    await sendImage.press('Enter');
+    await expect(imageStatus).toContainText('尚未确认');
+    assert.match(eventId, /^\$/);
+    assert.equal(await fixture.verifyWebImage(eventId, digest, 'image/png'), true);
+    await sendImage.press('Enter');
+    await expect(draft).not.toBeVisible();
+    await expect(pick).toBeFocused();
+    page.off('request', captureWrites);
+    assert.equal(mediaWrites.length, 3);
+    assert.equal(mediaWrites[0].body, null);
+    const [first, retryUpload] = mediaWrites.slice(1);
+    assert.equal(first.url.origin, homeserver);
+    assert.equal(first.url.search, '');
+    assert.equal(first.url.href, retryUpload.url.href);
+    assert.deepEqual(first.body, retryUpload.body);
+    const headers = await first.request.allHeaders();
+    assert.equal(headers['content-type'], 'application/octet-stream');
+    assert.ok(headers.authorization.startsWith('Bearer '));
+    assert.equal(headers.cookie, undefined);
+    assert.notDeepEqual(first.body.subarray(0, 8), png.subarray(0, 8));
+    assert.equal(new Set(roomWrites.map(write => write.url)).size, 1);
+    assert.ok(roomWrites.every(({ body }) => typeof body.ciphertext === 'string' && !body.file && !body.info && !body.body));
+    console.log('PASS Web PNG selection, independent federated decryption, and same-media/same-transaction recovery after lost replies');
+
+    const jpeg = Buffer.from('/9j/4AAQSkZJRgABAgAAAQABAAD//gAPTGF2YzYzLjEuMTAyAP/bAEMACAQEBAQEBQUFBQUFBgYGBgYGBgYGBgYGBgcHBwgICAcHBwYGBwcICAgICQkJCAgICAkJCgoKDAwLCw4ODhERFP/EAEwAAQEAAAAAAAAAAAAAAAAAAAAGAQEBAAAAAAAAAAAAAAAAAAAGBxABAAAAAAAAAAAAAAAAAAAAABEBAAAAAAAAAAAAAAAAAAAAAP/AABEIAAQABAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AIsATX9//9k=', 'base64');
+    const marker = 'fixture-JPEG-private-APP1';
+    const app1 = Buffer.from('Exif\0\0' + marker), header = Buffer.from([0xff, 0xe1, 0, app1.length + 2]);
+    await select(Buffer.concat([jpeg.subarray(0, 2), header, app1, jpeg.subarray(2)]), 'image/jpeg');
+    await expect(sendImage).toBeEnabled();
+    const jpegDigest = await page.evaluate(() => window.fixtureDraftImageDigest);
+    const jpegSent = page.waitForResponse(response => eventPath.test(new URL(response.url()).pathname) && response.ok());
+    await sendImage.press('Enter');
+    const { event_id: jpegId } = await (await jpegSent).json();
+    await expect(draft).not.toBeVisible();
+    assert.equal(await fixture.verifyWebImage(jpegId, jpegDigest, 'image/jpeg', marker), true);
+    console.log('PASS Web JPEG was normalized without private APP1 metadata and decrypted through the second homeserver');
+  } else {
+    await expect(page.getByTestId('matrix-web-pick-image')).toBeHidden();
+  }
+
+  const receiveDownloads = mediaRequests.length;
+  const { encryptedImageId, clearAttachmentId, plaintextImageId } = await fixture.sendImages();
+  const openImage = id => timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${id}"]`))
+    .getByTestId('matrix-web-image-open').filter({ visible: true });
+  const imageOpen = openImage(encryptedImageId);
   await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
-  assert.equal(mediaRequests.length, 0);
+  assert.equal(mediaRequests.length, receiveDownloads);
+  await expect(openImage(clearAttachmentId)).toHaveCount(0);
+  await expect(openImage(plaintextImageId)).toHaveCount(0);
   await expect(timeline).not.toContainText('Plaintext outer image fixture');
   await expect(timeline).not.toContainText('Image without encrypted file metadata');
   await imageOpen.press('Enter');
@@ -397,9 +504,10 @@ try {
   const previewImage = preview.getByTestId('matrix-web-image-content');
   await expect(previewImage).toHaveAttribute('src', /^blob:/, { timeout: 18_000 });
   await expect.poll(() => previewImage.evaluate(node => [node.naturalWidth, node.naturalHeight])).toEqual([2, 3]);
-  assert.equal(mediaRequests.length, 1);
-  assert.equal(new URL(mediaRequests[0].url()).origin, homeserver);
-  const mediaHeaders = await mediaRequests[0].allHeaders();
+  assert.equal(mediaRequests.length, receiveDownloads + 1);
+  const mediaRequest = mediaRequests[receiveDownloads];
+  assert.equal(new URL(mediaRequest.url()).origin, homeserver);
+  const mediaHeaders = await mediaRequest.allHeaders();
   assert.ok(mediaHeaders.authorization?.startsWith('Bearer '));
   assert.equal(mediaHeaders.cookie, undefined);
   assert.equal(mediaHeaders.referer, undefined);
@@ -477,7 +585,8 @@ try {
   assert.equal(policyDenied, 'connect-src');
   const race = await fixture.sendImages();
   assert.notEqual(encryptedImageId, race.encryptedImageId);
-  await expect(imageOpen).toHaveCount(1, { timeout: 18_000 });
+  const raceImageOpen = openImage(race.encryptedImageId);
+  await expect(raceImageOpen).toHaveCount(1, { timeout: 18_000 });
   let eventProofs = 0;
   await page.route(url => decodeURIComponent(url.pathname).endsWith('/event/' + race.encryptedImageId), async route => {
     if (route.request().method() !== 'GET') return route.continue();
@@ -492,7 +601,7 @@ try {
     new MutationObserver(() => { window.agentroomFixtureImagePublished ||= image.hasAttribute('src'); })
       .observe(image, { attributes: true, attributeFilter: ['src'] });
   });
-  await imageOpen.press('Enter');
+  await raceImageOpen.press('Enter');
   await expect(page.getByText('Friends 登录已变化，请重新连接 Matrix。')).toBeVisible();
   assert.equal(eventProofs, 2);
   assert.equal(await page.evaluate(() => window.agentroomFixtureImagePublished), false);
