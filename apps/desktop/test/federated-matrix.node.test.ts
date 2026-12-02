@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "vitest";
+import { test, vi } from "vitest";
 import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_AGENT_PREVIEW, organizeMatrixContactRooms,
   readContactAgentPreview, readMatrixCommand, readMatrixHome,
@@ -7,7 +7,7 @@ import {
 import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
 import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
-import { matrixAgentMentionAt } from "../../personal/src/matrix-draft";
+import { beginMatrixSend, matrixAgentMentionAt, updateMatrixDraft } from "../../personal/src/matrix-draft";
 
 const alice = "@alice:a.example";
 const bob = "@bob:b.example";
@@ -25,6 +25,35 @@ test("Agent mentions accept multi-word queries and identify only the active toke
   assert.equal(matrixAgentMentionAt("@Travel\n", 8), undefined);
   assert.equal(matrixAgentMentionAt("@Travel\nResearch", 16), undefined);
   assert.equal(matrixAgentMentionAt("@Travel", 4), undefined);
+});
+
+test("retrying a card send after reload preserves a separate selection of the same Agent", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key),
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  try {
+    const key = "card-draft-retry";
+    const card = { name: "Travel Researcher" };
+    updateMatrixDraft(key, { text: "First caption", agentCard: card, cardContactId: "travel", cardSelectionId: crypto.randomUUID() });
+    const original = beginMatrixSend(key, "DEVICE");
+    assert.ok(original);
+    updateMatrixDraft(key, { agentCard: undefined, cardContactId: undefined, cardSelectionId: undefined });
+    updateMatrixDraft(key, { text: "Second caption", agentCard: card, cardContactId: "travel", cardSelectionId: crypto.randomUUID() });
+    vi.resetModules();
+    const reopened = await import("../../personal/src/matrix-draft");
+    const retry = reopened.beginMatrixSend(key, "DEVICE");
+    assert.ok(retry);
+    assert.equal(retry.transactionId, original.transactionId);
+    reopened.finishMatrixSend(key, retry);
+    const next = reopened.beginMatrixSend(key, "DEVICE");
+    assert.equal(next?.text, "Second caption");
+    assert.deepEqual(next?.agentCard, card);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {

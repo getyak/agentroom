@@ -81,7 +81,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
         [...value.replace(/[\p{Cc}\u202a-\u202e\u2066-\u2069]+/gu, " ").trim()].slice(0, limit).join("");
       const card = readMatrixAgentCard({ name: singleLine(contact.name, 80), description: singleLine(contact.description, 240) });
       if (!card) return;
-      save({ text: next, agentCard: card, cardContactId: contact.id });
+      save({ text: next, agentCard: card, cardContactId: contact.id, cardSelectionId: crypto.randomUUID() });
       if (contact.binding?.type === "local" && ["codex", "pi"].includes(contact.binding.localAgentId)) {
         const lookup = ++cardLookup.current;
         setPreparingCard(true);
@@ -191,7 +191,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     {agentCard && <MatrixAgentCard card={agentCard} onRemove={() => {
       cardLookup.current++;
       setPreparingCard(false);
-      save({ agentCard: undefined, cardContactId: undefined });
+      save({ agentCard: undefined, cardContactId: undefined, cardSelectionId: undefined });
       input.current?.focus();
     }} />}
     <MatrixMediaComposer scope={{ roomId, expectedAccount: mxid, expectedDeviceId: deviceId }} act={act} drafts={mediaDrafts}
