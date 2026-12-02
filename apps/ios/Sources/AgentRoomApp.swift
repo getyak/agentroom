@@ -1,10 +1,10 @@
+import Combine
 import SwiftUI
 import UIKit
 import UserNotifications
 
 private extension Notification.Name {
     static let agentRoomDeviceToken = Self("AgentRoomDeviceToken")
-    static let agentRoomNoticeOpened = Self("AgentRoomNoticeOpened")
 }
 
 @main
@@ -29,21 +29,33 @@ struct AgentRoomApp: App {
                     guard let token = notice.object as? String else { return }
                     Task { await store.updatePushToken(token) }
                 }
-                .onReceive(NotificationCenter.default.publisher(for: .agentRoomNoticeOpened)) { notice in
-                    guard let payload = notice.object as? RoomPushNotice else { return }
-                    Task { await store.openNotice(payload) }
+                .onReceive(delegate.$pendingNotice.compactMap { $0 }) { notice in
+                    Task { @MainActor in
+                        guard delegate.claimNotice(notice) else { return }
+                        await store.openNotice(notice)
+                    }
                 }
         }
     }
 }
 
 struct RoomPushNotice: Equatable, Sendable {
+    let presentationId = UUID()
     let kind: String
     let id: String
     let sourceId: String?
+    let recipientCode: String?
 }
 
-private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject {
+    @Published private(set) var pendingNotice: RoomPushNotice?
+
+    func claimNotice(_ notice: RoomPushNotice) -> Bool {
+        guard pendingNotice == notice else { return false }
+        pendingNotice = nil
+        return true
+    }
+
     func application(
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
@@ -62,9 +74,10 @@ private final class RoomAppDelegate: NSObject, UIApplicationDelegate, UNUserNoti
     ) async {
         let info = response.notification.request.content.userInfo
         guard let kind = info["kind"] as? String, let id = info["noticeId"] as? String else { return }
-        let notice = RoomPushNotice(kind: kind, id: id, sourceId: info["sourceId"] as? String)
+        let notice = RoomPushNotice(kind: kind, id: id, sourceId: info["sourceId"] as? String,
+                                    recipientCode: info["recipientCode"] as? String)
         await MainActor.run {
-            NotificationCenter.default.post(name: .agentRoomNoticeOpened, object: notice)
+            pendingNotice = notice
         }
     }
 
