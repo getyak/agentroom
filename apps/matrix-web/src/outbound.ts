@@ -9,6 +9,8 @@ export type OutboundPermit = {
   device: string;
   signal: AbortSignal;
   authorize(): Promise<void>;
+  startDispatch?(): void;
+  noteResponse?(status: number): void;
 };
 
 export function matrixEncryptedSendPath(roomId: string, transaction: string) {
@@ -37,7 +39,10 @@ export function protectMatrixRoomMessages(transport: typeof fetch, readPermit: (
     await permit.authorize();
     signal.throwIfAborted();
     if (readPermit() !== permit) throw new Error('Matrix room write is no longer current.');
-    return transport(input, { ...init, signal });
+    permit.startDispatch?.();
+    const response = await transport(input, { ...init, signal });
+    permit.noteResponse?.(response.status);
+    return response;
   };
 }
 
@@ -55,4 +60,19 @@ export async function withinSendScope<T>(work: Promise<T>, signal: AbortSignal):
 export function confirmedRoomSend(receipt: unknown): boolean {
   if (!receipt || typeof receipt !== 'object' || !('event_id' in receipt)) return false;
   return typeof receipt.event_id === 'string' && /^\$[^\s\x00-\x20\x7f]{1,254}$/.test(receipt.event_id);
+}
+
+
+export class RoomSendUnconfirmed extends Error {
+  constructor() { super('Matrix room send has no confirmed receipt.'); }
+}
+
+export function rejectedRoomSend(status: number) {
+  return [400, 401, 403, 404, 405, 413, 415, 422, 429].includes(status);
+}
+
+export async function scopedRoomSendKey(scope: readonly string[], text: string) {
+  const material = new TextEncoder().encode(JSON.stringify([...scope, text]));
+  const digest = await crypto.subtle.digest('SHA-256', material);
+  return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
 }

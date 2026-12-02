@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, withinSendScope } from '../src/outbound.ts';
+import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, scopedRoomSendKey, withinSendScope } from '../src/outbound.ts';
 
 const home = 'https://matrix.fixture.test';
 const room = '!fixture:matrix.fixture.test';
@@ -79,4 +79,27 @@ test('only an actual Matrix event ID confirms a room send', () => {
   for (const receipt of [{}, undefined, { event_id: 'not-an-event' }, { event_id: '$' }, { event_id: '$broken\n' }]) {
     assert.equal(confirmedRoomSend(receipt), false);
   }
+});
+
+
+test('records network dispatch only after the exact proof and preserves unknown receipt distinctions', async () => {
+  const calls = [];
+  const permit = { path, device, signal: new AbortController().signal,
+    authorize: async () => { calls.push('authorized'); },
+    startDispatch: () => calls.push('dispatch'),
+    noteResponse: status => calls.push(status),
+  };
+  const transport = protectMatrixRoomMessages(async () => {
+    calls.push('transport');
+    return Response.json({}, { status: 429 });
+  }, () => permit);
+  await transport(home + path, put(body));
+  assert.deepEqual(calls, ['authorized', 'dispatch', 'transport', 429]);
+  assert.equal(rejectedRoomSend(429), true);
+  assert.equal(rejectedRoomSend(408), false);
+  assert.equal(rejectedRoomSend(502), false);
+  const scope = ['friends-key', 'exact-device', 'room-generation'];
+  assert.equal(await scopedRoomSendKey(scope, 'exact text'), await scopedRoomSendKey(scope, 'exact text'));
+  assert.notEqual(await scopedRoomSendKey(scope, 'edited text'), await scopedRoomSendKey(scope, 'exact text'));
+  assert.notEqual(await scopedRoomSendKey(['different-account', ...scope], 'exact text'), await scopedRoomSendKey(scope, 'exact text'));
 });

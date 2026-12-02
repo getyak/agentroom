@@ -1,4 +1,4 @@
-import { ClientEvent, createClient, HttpApiEvent, MatrixEventEvent, MatrixScheduler, RoomEvent, RoomStateEvent,
+import { ClientEvent, createClient, EventStatus, HttpApiEvent, MatrixEventEvent, MatrixScheduler, RoomEvent, RoomStateEvent,
   type EventTimeline, type MatrixClient, type Room } from 'matrix-js-sdk';
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
@@ -11,7 +11,7 @@ import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixImageProof, matrixRoomProof, type RoomGeneration } from './encrypted-image.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { withReplyQuotes } from './replies.ts';
-import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, withinSendScope, type OutboundPermit } from './outbound.ts';
+import { confirmedRoomSend, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed, scopedRoomSendKey, withinSendScope, type OutboundPermit } from './outbound.ts';
 import { ImagePreview, type ImagePreviewView } from './image-preview.ts';
 
 type DeviceTrust = 'unknown' | 'unverified' | 'verified';
@@ -61,6 +61,7 @@ export class MatrixWorkspace {
   private history?: RoomHistory;
   private pageFetch?: { path: string; signal: AbortSignal; authorize: () => Promise<void> };
   private outbound?: OutboundPermit & { controller: AbortController };
+  private readonly unconfirmedSends = new Map<string, string>();
   private readonly historyFrontiers = new WeakMap<EventTimeline, TimelineFrontier>();
   private trust: DeviceTrust = 'unknown';
   private synchronized = false;
@@ -147,6 +148,7 @@ export class MatrixWorkspace {
       try { sessionStorage.removeItem(sessionKey); } catch { /* A blocked store cannot restore the session. */ }
     }
     this.lifetime.abort();
+    this.unconfirmedSends.clear();
     this.quiesce();
     this.show('ended', note);
     this.dismissed.resolve();
@@ -374,7 +376,14 @@ export class MatrixWorkspace {
       this.roomId === roomId && this.client === client && this.session === session && client.getRoom(roomId) === room &&
       sameGeneration(generation, joinedStandardRoom(room, session.mxid));
     if (!current()) return false;
-    const transaction = 'agentroom-web-' + crypto.randomUUID();
+    const receiptKey = await scopedRoomSendKey([
+      session.friendsOrigin, session.actorCode, session.sessionBinding, session.home, session.device,
+      roomId, generation.creation, generation.encryption, generation.membership,
+    ], text);
+    if (!current() || this.outbound) return false;
+    const previous = this.unconfirmedSends.get(receiptKey);
+    if (!previous && this.unconfirmedSends.size >= 64) return false;
+    const transaction = previous ?? 'agentroom-web-' + crypto.randomUUID();
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, wave, AbortSignal.timeout(25_000)]);
     const guard = () => {
@@ -383,10 +392,21 @@ export class MatrixWorkspace {
     };
     const attempt = {
       path: matrixEncryptedSendPath(roomId, transaction), device: session.device, controller, signal,
+      startDispatch: () => { this.unconfirmedSends.set(receiptKey, transaction); },
+      noteResponse: (status: number) => {
+        if (!previous && rejectedRoomSend(status) && this.unconfirmedSends.get(receiptKey) === transaction) {
+          this.unconfirmedSends.delete(receiptKey);
+        }
+      },
       authorize: async () => {
         try {
           guard();
-          await matrixRoomProof(session, roomId, generation, signal, guard);
+          try { await matrixRoomProof(session, roomId, generation, signal, guard); }
+          catch (error) {
+            guard();
+            await verifyMatrixIdentity(session, signal);
+            throw error;
+          }
           await verifyMatrixIdentity(session, signal);
           const permit = await this.matchingPermit(wave, session, signal);
           guard();
@@ -407,11 +427,25 @@ export class MatrixWorkspace {
       const crypto = client.getCrypto();
       if (!crypto || !await withinSendScope(crypto.isEncryptionEnabledInRoom(roomId), signal)) return false;
       guard();
-      const receipt = await withinSendScope(client.sendTextMessage(roomId, text, transaction), signal);
-      if (!confirmedRoomSend(receipt)) throw new Error('Matrix did not confirm the room event.');
+      const cached = previous && room.getLiveTimeline().getEvents().find(event =>
+        (event.getTxnId() === transaction || event.getUnsigned().transaction_id === transaction) &&
+        event.getRoomId() === roomId && event.getSender() === session.mxid);
+      if (cached) {
+        if ((cached.status === null || cached.status === EventStatus.SENT) && cached.getWireType() === 'm.room.encrypted' &&
+            confirmedRoomSend({ event_id: cached.getId() })) {
+          this.unconfirmedSends.delete(receiptKey);
+          return current();
+        }
+        if (cached.status !== EventStatus.NOT_SENT) throw new RoomSendUnconfirmed();
+      }
+      const work = cached ? client.resendEvent(cached, room) : client.sendTextMessage(roomId, text, transaction);
+      const receipt = await withinSendScope(work, signal);
+      if (!confirmedRoomSend(receipt)) throw new RoomSendUnconfirmed();
+      this.unconfirmedSends.delete(receiptKey);
       return current();
     } catch (error) {
       if (!signal.aborted && current() && error instanceof AuthorityFailure) this.authorizationError(error);
+      if (this.unconfirmedSends.get(receiptKey) === transaction) throw new RoomSendUnconfirmed();
       throw error;
     } finally {
       if (this.outbound === attempt) this.clearOutbound();

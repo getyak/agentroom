@@ -1,4 +1,5 @@
 import './style.css';
+import { RoomSendUnconfirmed } from './outbound.ts';
 import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
 import type { Policy } from './transport.ts';
@@ -319,8 +320,10 @@ composer.addEventListener('submit', async event => {
     if (pendingSend !== attempt || controller !== client || activeRoom !== room) return;
     if (sent && draft === message.value) message.value = '';
     setText(note, sent ? '' : '暂时无法发送。');
-  } catch {
-    if (pendingSend === attempt && controller === client && activeRoom === room) setText(note, '发送失败，草稿已保留。');
+  } catch (error) {
+    if (pendingSend === attempt && controller === client && activeRoom === room) {
+      setText(note, error instanceof RoomSendUnconfirmed ? '发送结果尚未确认，重试会核对同一条消息。' : '发送失败，草稿已保留。');
+    }
   } finally {
     if (pendingSend === attempt) { pendingSend = undefined; send.disabled = !message.value.trim(); }
   }

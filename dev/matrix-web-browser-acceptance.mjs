@@ -121,7 +121,8 @@ try {
   const sendsToRoom = /\/_matrix\/client\/v3\/rooms\/[^/]+\/send\//;
   page.on('request', request => {
     if (request.method() === 'PUT' && sendsToRoom.test(new URL(request.url()).pathname)) {
-      wireWrites.push({ event: new URL(request.url()).pathname.split('/').at(-2), fields: Object.keys(request.postDataJSON()).sort() });
+      const segments = new URL(request.url()).pathname.split('/');
+      wireWrites.push({ event: segments.at(-2), transaction: segments.at(-1), fields: Object.keys(request.postDataJSON()).sort() });
     }
   });
   const composerInput = page.getByTestId('matrix-web-message-input');
@@ -202,6 +203,42 @@ try {
   await expect(jump).not.toBeVisible();
   await expect(timeline).not.toContainText(privateFallback);
   console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
+
+  const uncertain = 'Synthetic Matrix send with a lost receipt.';
+  const delivered = Promise.withResolvers();
+  const releaseReceipt = Promise.withResolvers();
+  let heldReceipt = false;
+  const loseReceipt = async route => {
+    if (route.request().method() !== 'PUT' || heldReceipt) return route.continue();
+    heldReceipt = true;
+    const response = await route.fetch();
+    assert.ok(response.ok());
+    delivered.resolve();
+    await releaseReceipt.promise;
+    await route.fulfill({ response }).catch(() => {});
+  };
+  await page.route(sendsToRoom, loseReceipt);
+  const firstUncertain = wireWrites.length;
+  try {
+    await composerInput.fill(uncertain);
+    await send.press('Enter');
+    await Promise.race([delivered.promise, new Promise((_, reject) => {
+      const timer = setTimeout(() => reject(new Error('Synthetic Matrix event was not stored')), 14_000);
+      timer.unref();
+    })]);
+    await expect(page.getByTestId('matrix-web-chat-note')).toContainText('发送结果尚未确认', { timeout: 31_000 });
+    await expect(composerInput).toHaveValue(uncertain);
+    assert.equal(await fixture.verify(uncertain), true);
+    await send.press('Enter');
+    await expect(composerInput).toHaveValue('');
+    const transactions = new Set(wireWrites.slice(firstUncertain).map(write => write.transaction));
+    assert.equal(transactions.size, 1);
+    await expect(timeline.getByTestId('matrix-web-message').filter({ hasText: uncertain })).toHaveCount(1);
+  } finally {
+    releaseReceipt.resolve();
+    await page.unroute(sendsToRoom, loseReceipt);
+  }
+  console.log('PASS a lost encrypted send receipt keeps one Matrix transaction and the peer receives one message');
 
   const historical = 'Synthetic paged message ';
   await fixture.sendHistory(historical);
