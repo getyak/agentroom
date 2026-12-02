@@ -516,7 +516,8 @@ export function createMobileCompanion({
     publish(agents);
     changed();
     return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true,
-      ...(activity && { liveActivityBinding: true }), ...(consentKey && { approvalConsentDigests: true }), agents, threads, approvals,
+      ...(activity && { liveActivityBinding: true }), ...(consentKey && { approvalConsentDigests: true, approvalConsentLegacyReplacement: true }),
+      agents, threads, approvals,
       ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
   }
 
@@ -561,12 +562,17 @@ export function createMobileCompanion({
 
   async function answerDecision(request, id, access, deviceId) {
     if (!config.allowApprovals) throw forbidden();
-    const input = await body(request, ['choice', 'version', 'clientId', 'consentDigest']);
+    const input = await body(request, ['choice', 'version', 'clientId', 'consentDigest', 'replacesLegacyClientId', 'replacesLegacyChoice']);
     if (!Number.isInteger(input.version) || input.version < 1) throw invalid();
     const review = input.consentDigest;
     if (review !== undefined && (typeof review !== 'string' || !approvalConsentPattern.test(review))) throw invalid();
-    const command = { choice: field(input.choice, 300), version: input.version, clientId: clientId(input.clientId),
-      ...(review && { consentDigest: review, consentDeviceId: deviceId }) };
+    const requestId = clientId(input.clientId);
+    const replacing = input.replacesLegacyClientId !== undefined || input.replacesLegacyChoice !== undefined;
+    const legacy = replacing ? { choice: field(input.replacesLegacyChoice, 300), version: input.version,
+      clientId: clientId(input.replacesLegacyClientId) } : undefined;
+    if (legacy && (!review || legacy.clientId === requestId)) throw invalid();
+    const command = { choice: field(input.choice, 300), version: input.version, clientId: requestId,
+      ...(review && { consentDigest: review, consentDeviceId: deviceId }), ...(legacy && { replacesLegacy: legacy }) };
     if (cardRequestPattern.test(id)) {
       if (review) throw new APIError(400, 'mobile_approval_consent_unsupported', '访客请求不支持来源精确确认');
       return cardApprovals(id, command, access);
@@ -585,6 +591,14 @@ export function createMobileCompanion({
       if (!expected || !timingSafeEqual(Buffer.from(review, 'hex'), Buffer.from(expected, 'hex')) ||
           !approval.choices.some(choice => choice.key === command.choice)) {
         throw new APIError(409, 'mobile_approval_consent_changed', '请求详情或选项已变化，请重新核对');
+      }
+      if (legacy) {
+        const route = `decisions:${id}`;
+        if (store.replay(route, legacy.clientId, legacy).found) {
+          throw new APIError(409, 'mobile_approval_legacy_attempt_recorded', '原审批请求已有回执，请查看最新状态');
+        }
+        // A different fingerprint under the old key blocks its delayed write in the same SQLite transaction.
+        store.idempotent(route, legacy.clientId, { retiredMobileApproval: legacy }, () => ({ retired: true }));
       }
     } : undefined);
     afterDecision();
