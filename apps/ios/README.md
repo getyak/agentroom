@@ -11,7 +11,7 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 3. Enable the companion on a running Mac workspace using the [mobile companion contract](../../docs/api.md#iphone-companion). Sign the Mac into the same Friends account. The app shows the agents that workspace publishes. Add a device by entering the configured private HTTPS origin and its one-time pairing code.
 4. Open an eligible Agent from the iPhone. The Mac remains the authority for the direct conversation, execution, shares, and approvals. Invitees can open their verified Agent Card links in the app. Public guest links use the existing web conversation, with the owner approving the visitor’s first question.
 
-For a paired Agent with sharing enabled, open its profile and choose Share Agent. Use an accepted friend, an email the invitee can verify, or a public link. Sharing shows the selected audience before and after creation. Existing active links and revocation are available in Manage Shares.
+For a paired Agent with sharing enabled, open its profile and choose Share Agent. Use an accepted friend, an email the invitee can verify, or a public link. Sharing shows who can start a chat before and after creation. Anyone holding the link can preview the card. Update the source Mac to enable email sharing when pairing with an older version. Existing active links and revocation are available in Manage Shares.
 
 On iPhone, Apple and Google open the system authentication session. Using the same verified email on Mac or iPhone opens the same Friends profile and relationships. Email codes remain available on servers that send them. See the [Friends OAuth setup](../../docs/personal/friends.md#启用-apple-和-google-登录).
 

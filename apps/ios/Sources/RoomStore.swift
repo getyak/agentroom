@@ -656,6 +656,10 @@ final class RoomStore {
         agents.first { $0.id == agent.id }?.canShare == true
     }
 
+    func supportsEmailSharing(_ agent: RoomAgent) -> Bool {
+        agents.first { $0.id == agent.id }?.explicitShareAudience == true
+    }
+
     func canManageShares(_ agent: RoomAgent) -> Bool {
         // A binding change can prevent new links while existing links remain revocable.
         agents.contains { $0.id == agent.id } && agentRoutes[agent.id] != nil
@@ -680,16 +684,30 @@ final class RoomStore {
             if case .friend(let friend) = target, !self.acceptedFriends.contains(where: { $0.id == friend.id }) {
                 throw RoomServerError(status: 400, message: String(localized: "Choose a current friend."))
             }
-            if case .email(let email) = target, RoomShareTarget.normalizedEmail(email) != email {
-                throw RoomServerError(status: 400, message: String(localized: "Enter a valid email address."))
+            let explicitAudience = self.supportsEmailSharing(agent)
+            if case .email(let email) = target {
+                guard explicitAudience else {
+                    throw RoomServerError(status: 0, message: String(localized: "Update the source Mac to share by email."))
+                }
+                guard RoomShareTarget.normalizedEmail(email) == email else {
+                    throw RoomServerError(status: 400, message: String(localized: "Enter a valid email address."))
+                }
             }
             let material = legacyMatch ? legacyMaterial : String(
                 decoding: try JSONEncoder().encode([audience.rawValue, recipient ?? "", name, description]), as: UTF8.self
             )
-            var body = ["audience": audience.rawValue, "name": name, "description": description,
-                        "clientId": try self.receipt(key, material: material)]
+            var body = ["name": name, "description": description, "clientId": try self.receipt(key, material: material)]
+            // Older sources deterministically map a friend code to a friend link and omission to a public link.
+            if explicitAudience { body["audience"] = audience.rawValue }
             body["recipient"] = recipient
-            let response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
+            let response: AgentShareReply
+            do {
+                response = try await transport.call(AgentShareReply.self, "agents/\(route.value)/share", body: body)
+            } catch let error as RoomServerError where error.status == 409 && error.code == "card_share_revoked" {
+                guard self.account?.token == transport.account.token else { return nil }
+                self.finishReceipt(key)
+                throw RoomServerError(status: 409, message: String(localized: "The previous link was revoked. You can create a new one."))
+            }
             guard self.account?.token == transport.account.token else { return nil }
             guard Self.serviceLink(response.url, origin: transport.account.origin, field: "card") != nil else {
                 throw RoomServerError(status: 0, message: String(localized: "Could not verify the share link. Retry the same request."))
@@ -1064,7 +1082,8 @@ final class RoomStore {
                     agentRoutes[id] = SourceRoute(sourceId: state.sourceId, value: agent.id)
                     return RoomAgent(id: id, name: agent.name, summary: agent.description,
                                      source: state.sourceName, status: online ? agent.status : "offline",
-                                     canShare: online && agent.canShare == true)
+                                     canShare: online && agent.canShare == true,
+                                     explicitShareAudience: state.explicitShareAudience == true)
                 }
                 rows += state.threads.map { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)

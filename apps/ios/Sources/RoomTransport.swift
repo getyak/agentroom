@@ -4,6 +4,13 @@ import Security
 struct RoomServerError: LocalizedError, Sendable {
     let status: Int
     let message: String
+    let code: String?
+
+    init(status: Int, message: String, code: String? = nil) {
+        self.status = status
+        self.message = message
+        self.code = code
+    }
 
     var errorDescription: String? { message }
 }
@@ -12,7 +19,10 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let session: URLSession
 
     private struct ErrorReply: Decodable {
-        struct Detail: Decodable { let message: String? }
+        struct Detail: Decodable {
+            let message: String?
+            let code: String?
+        }
         let error: Detail?
     }
 
@@ -83,7 +93,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         guard (200...299).contains(http.statusCode) else {
             let details = try? JSONDecoder().decode(ErrorReply.self, from: data)
             throw RoomServerError(status: http.statusCode, message: details?.error?.message
-                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode), code: details?.error?.code)
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .custom { decoder in

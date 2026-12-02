@@ -553,7 +553,7 @@ private struct RoomShareAgentView: View {
     private var target: RoomShareTarget? {
         switch audience {
         case .friend: selectedFriend.map(RoomShareTarget.friend)
-        case .email: RoomShareTarget.normalizedEmail(email).map(RoomShareTarget.email)
+        case .email: store.supportsEmailSharing(agent) ? RoomShareTarget.normalizedEmail(email).map(RoomShareTarget.email) : nil
         case .publicLink: .publicLink
         }
     }
@@ -609,7 +609,7 @@ private struct RoomShareAgentView: View {
     }
 
     private var audienceSection: some View {
-        Section("Who can open the card") {
+        Section("Who can start a chat") {
             ForEach(RoomShareAudience.allCases, id: \.self) { option in
                 Button {
                     audience = option
@@ -648,7 +648,9 @@ private struct RoomShareAgentView: View {
         case .friend:
             Section("Recipient") {
                 if store.acceptedFriends.isEmpty {
-                    Text("You can share with a verified email before you add friends.")
+                    let hint: LocalizedStringKey = store.supportsEmailSharing(agent)
+                        ? "You can share with a verified email before you add friends." : "No accepted friends"
+                    Text(hint)
                         .foregroundStyle(.secondary)
                         .listRowBackground(RoomTheme.surface)
                 } else {
@@ -668,12 +670,18 @@ private struct RoomShareAgentView: View {
             .disabled(generating)
         case .email:
             Section("Recipient") {
-                TextField("Recipient email address", text: $email)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .listRowBackground(RoomTheme.surface)
-                    .accessibilityIdentifier("room-agent-share-email")
+                if store.supportsEmailSharing(agent) {
+                    TextField("Recipient email address", text: $email)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .listRowBackground(RoomTheme.surface)
+                        .accessibilityIdentifier("room-agent-share-email")
+                } else {
+                    Text("Update the source Mac to share by email.")
+                        .foregroundStyle(.secondary)
+                        .listRowBackground(RoomTheme.surface)
+                }
             }
             .disabled(generating)
         case .publicLink:
@@ -696,7 +704,7 @@ private struct RoomShareAgentView: View {
             if trimmedName.utf16.count > 64 || trimmedDescription.utf16.count > 400 {
                 Text("Use up to 64 characters for the name and 400 for the description.")
             } else {
-                Text("The name and description appear on the card. Private chats and workspace files stay in your workspace.")
+                Text("Anyone with the link can see the Agent name, description, and your display name.")
             }
         }
         .disabled(generating)
@@ -861,7 +869,9 @@ private struct RoomManageSharesView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 RoomShareAccessRow(share: share, friends: store.friends)
                                     .accessibilityIdentifier("room-agent-share-active-\(share.resolvedAudience?.rawValue ?? "unknown")-\(share.id)")
-                                ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                                if share.resolvedAudience != nil {
+                                    ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                                }
                                 Button("Revoke", role: .destructive) { toRevoke = share }
                                     .disabled(revoking || loading)
                                     .accessibilityIdentifier("room-revoke-share-\(share.id)")

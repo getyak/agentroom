@@ -26,6 +26,7 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     let status: String
     var isShared = false
     var canShare = false
+    var explicitShareAudience = false
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -294,6 +295,7 @@ struct SourceState: Decodable, Sendable {
 
     let sourceId: String
     let sourceName: String
+    let explicitShareAudience: Bool?
     let agents: [Agent]
     let threads: [Thread]
     let approvals: [Approval]

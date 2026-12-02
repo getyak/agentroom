@@ -90,6 +90,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal((await desktop('/mobile/v1/state')).status, 404);
   const state = await ok(mobile('/state'));
   assert.equal(state.sourceId, sourceId);
+  assert.equal(state.explicitShareAudience, true);
   assert.deepEqual(state.agents.map(agent => agent.id), ['agent_pi']);
   assert.deepEqual(state.threads.map(thread => thread.id), [initial.id]);
 
@@ -143,6 +144,16 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal((await friendsAction('card-open', { token: restrictedCard.token }, phone.sessionToken)).status, 403);
   const recipientChat = await ok(friendsAction('card-open', { token: restrictedCard.token }, recipient.sessionToken));
   assert.equal(recipientChat.access, 'allowed');
+
+  await ok(mobile('/agents/agent_pi/shares/' + restricted.cardId + '/revoke', {}));
+  const replay = await mobile('/agents/agent_pi/share', input);
+  assert.equal(replay.status, 409);
+  assert.equal(replay.body.error.code, 'card_share_revoked');
+  const conflict = await mobile('/agents/agent_pi/share', { ...input, name: 'Changed while retrying' });
+  assert.equal(conflict.status, 409);
+  assert.equal(conflict.body.error.code, 'card_request_changed');
+  const replacement = await ok(mobile('/agents/agent_pi/share', { ...input, clientId: randomUUID() }));
+  assert.notEqual(replacement.cardId, restricted.cardId);
 
   await ok(friendsAction('auth-logout', {}, phone.sessionToken));
   assert.equal((await mobile('/state')).status, 401);
