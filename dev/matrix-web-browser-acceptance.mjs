@@ -264,18 +264,43 @@ try {
   await startReply.press('Enter');
   await composerInput.fill(retained);
   await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
-  assert.equal(await fixture.redactReplyOriginal(originalId), true);
   const rejectedReplies = wireWrites.length;
+  const releaseReplyAdmission = Promise.withResolvers();
+  const admissionPattern = url => url.origin === friendsOrigin && url.pathname.endsWith('/matrix-web/authorize');
+  let replyRoomProved = false, replyAdmissionHeld = false;
+  const trackReplyRoom = async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    replyRoomProved = true;
+    await route.fulfill({ response });
+  };
+  const holdReplyAdmission = async route => {
+    if (route.request().method() !== 'POST' || !replyRoomProved || replyAdmissionHeld) return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    replyAdmissionHeld = true;
+    await releaseReplyAdmission.promise;
+    await route.fulfill({ response });
+  };
+  await page.route(roomStateEndpoint, trackReplyRoom, { times: 1 });
+  await page.route(admissionPattern, holdReplyAdmission);
   try {
     await expect(replyDraft).toContainText(replyOriginal);
-    const originalProof = page.waitForResponse(response =>
-      decodeURIComponent(new URL(response.url()).pathname).endsWith('/event/' + originalId));
     await send.press('Enter');
-    await originalProof;
+    await expect.poll(() => replyAdmissionHeld).toBe(true);
+    assert.equal(await fixture.redactReplyOriginal(originalId), true);
+    const originalProof = page.waitForResponse(response =>
+      decodeURIComponent(new URL(response.url()).pathname).endsWith('/event/' + originalId), { timeout: 5_000 });
+    releaseReplyAdmission.resolve();
     await expect(page.getByTestId('matrix-web-chat-note')).toContainText('草稿已保留');
+    const redacted = await (await originalProof).json();
+    assert.ok(redacted.unsigned?.redacted_because, 'The dispatch proof must see the new redaction');
     assert.equal(wireWrites.length, rejectedReplies);
     await expect(composerInput).toHaveValue(retained);
   } finally {
+    releaseReplyAdmission.resolve();
+    await page.unroute(admissionPattern, holdReplyAdmission);
+    await page.unroute(roomStateEndpoint, trackReplyRoom);
     await page.evaluate(() => {
       window.agentroomFixtureHoldSync = false;
       dispatchEvent(new Event('agentroom-fixture-release-sync'));
@@ -295,7 +320,7 @@ try {
   await send.press('Enter');
   assert.equal(await fixture.verify(retained), true);
   assert.equal(wireWrites.at(-1).relation, undefined);
-  console.log('PASS a redacted original aborts the reply while sync is held and the retained draft can send without its quotation');
+  console.log('PASS redaction during a held successful Friends admission aborts the reply while sync is held and keeps the draft');
   console.log('PASS encrypted reply locates the exact loaded original and hides obsolete fallback after redaction');
 
   const uncertain = 'Synthetic Matrix send with a lost receipt.';

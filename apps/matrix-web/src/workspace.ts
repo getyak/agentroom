@@ -31,6 +31,7 @@ const logger: Logger = { trace: quiet, debug: quiet, info: quiet, warn: quiet, e
 const interval = 20_000;
 const retryDelay = 6000;
 const sasMethod = 'm.sas.v1';
+const replyProofMs = 4_000;
 type TimelineFrontier = { recent: RecentFrontier; generation: RoomGeneration };
 type RoomHistory = { room: Room; generation: RoomGeneration; window: MatrixHistoryWindow; allowOlder: boolean };
 type RoomMessageDraft = { kind: 'text'; text: string; replyTo?: string } | { kind: 'image'; content: MatrixImageContent };
@@ -439,9 +440,13 @@ export class MatrixWorkspace {
       await verifyMatrixIdentity(session, signal);
       throw error;
     }
-    if (reply) await matrixEncryptedEventProof(session, reply, signal, guard);
     await verifyMatrixIdentity(session, signal);
-    const permit = await this.matchingPermit(wave, session, signal);
+    const replyDeadline = reply ? permitDeadline(undefined, replyProofMs) : undefined;
+    const finalSignal = reply ? AbortSignal.any([signal, AbortSignal.timeout(replyProofMs)]) : signal;
+    const permit = await this.matchingPermit(wave, session, finalSignal);
+    // A slow Friends response must not let a previously verified original through after its redaction.
+    if (reply) await matrixEncryptedEventProof(session, reply, finalSignal, guard);
+    if (replyDeadline?.() === 0) throw expiredPermit();
     guard();
     this.installPermit(permit, wave, signal);
   }
