@@ -46,6 +46,14 @@ struct RoomAgentExcerptRoute: Equatable, Sendable {
     func matches(origin: RoomAgentExcerptOrigin?, target: RoomAgentExcerptTarget?) -> Bool {
         self.origin == origin && self.target == target
     }
+
+    @MainActor
+    func verify(destination: () async throws -> Void, source: () async throws -> Void) async throws {
+        try await destination()
+        try Task.checkCancellation()
+        try await source()
+        try Task.checkCancellation()
+    }
 }
 
 struct RoomAgentExcerptDraft {
@@ -75,4 +83,21 @@ struct RoomAgentExcerptSubmission: Equatable {
     let clientID = UUID().uuidString.lowercased()
     let route: RoomAgentExcerptRoute
     let text: String
+}
+
+enum RoomAgentExcerptSendOutcome {
+    case sent, notSent, unconfirmed
+
+    static func isConfirmedRejection(status: Int, code: String?) -> Bool {
+        if status == 409 { return code == "card_busy" || code == "card_conversation_changed" }
+        return (400...499).contains(status) && status != 408
+    }
+
+    func pending(after attempt: RoomAgentExcerptSubmission, previous: RoomAgentExcerptSubmission?) -> RoomAgentExcerptSubmission? {
+        switch self {
+        case .sent: nil
+        case .notSent: previous
+        case .unconfirmed: attempt
+        }
+    }
 }

@@ -2,7 +2,8 @@ import Foundation
 
 @main
 struct RoomAgentExcerptDraftTest {
-    static func main() {
+    @MainActor
+    static func main() async {
         let text = "Private prefix 🐈 Selected text\nsecond line\nPrivate suffix"
         let selected = "🐈 Selected text\nsecond line"
         let range = (text as NSString).range(of: selected)
@@ -56,6 +57,51 @@ struct RoomAgentExcerptDraftTest {
         precondition(retry.clientID == submission.clientID && retry.text == "Edited before sending")
         precondition(UUID(uuidString: retry.clientID) != nil)
         precondition(target().sendFields(actorCode: "me")["expiresAt"] as? Int == 1_800_000_000_123)
-        print("Agent excerpt selection, exact source and grant, draft precedence, and stable retry checks passed.")
+        precondition(RoomAgentExcerptSendOutcome.isConfirmedRejection(status: 409, code: "card_busy"))
+        precondition(RoomAgentExcerptSendOutcome.isConfirmedRejection(status: 429, code: "card_rate_limited"))
+        precondition(!RoomAgentExcerptSendOutcome.isConfirmedRejection(status: 408, code: nil))
+        precondition(!RoomAgentExcerptSendOutcome.isConfirmedRejection(status: 502, code: nil))
+        precondition(RoomAgentExcerptSendOutcome.notSent.pending(after: submission, previous: nil) == nil)
+        precondition(RoomAgentExcerptSendOutcome.notSent.pending(after: submission, previous: retry) == retry)
+        precondition(RoomAgentExcerptSendOutcome.unconfirmed.pending(after: submission, previous: nil) == submission)
+        precondition(RoomAgentExcerptSendOutcome.sent.pending(after: submission, previous: retry) == nil)
+        await checkDelayedCardRevocation(route)
+        print("Agent excerpt selection, destination-first source proof, and receipt outcome checks passed.")
+    }
+
+    @MainActor
+    private static func checkDelayedCardRevocation(_ route: RoomAgentExcerptRoute) async {
+        enum SourceError: Error { case pairedDeviceRevoked }
+        let (cardStarted, startCard) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        let (cardReleased, releaseCard) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
+        var remotePairValid = true
+        var sourceReads = 0
+        var cardSends = 0
+        let attempt = Task { @MainActor in
+            do {
+                try await route.verify(destination: {
+                    startCard.yield(())
+                    for await _ in cardReleased { break }
+                }, source: {
+                    sourceReads += 1
+                    guard remotePairValid else { throw SourceError.pairedDeviceRevoked }
+                })
+                // The iPhone still has the old local pairing while the simulated source has revoked it.
+                precondition(route.matches(origin: route.origin, target: route.target))
+                cardSends += 1
+            } catch SourceError.pairedDeviceRevoked {
+                return
+            } catch {
+                preconditionFailure("Unexpected preflight failure: \(error)")
+            }
+        }
+        for await _ in cardStarted { break }
+        precondition(sourceReads == 0 && cardSends == 0)
+        remotePairValid = false
+        releaseCard.yield(())
+        await attempt.value
+        startCard.finish()
+        releaseCard.finish()
+        precondition(sourceReads == 1 && cardSends == 0)
     }
 }

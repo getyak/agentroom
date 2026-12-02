@@ -1732,24 +1732,27 @@ final class RoomStore {
         let origin = route.origin
         let changed = RoomServerError(status: 403, message: String(localized: "This excerpt or Agent conversation is no longer available."))
         do {
-            guard isCurrentAgentExcerptRoute(route), let account, let source = source(origin.sourceID),
+            guard isCurrentAgentExcerptRoute(route), let account,
                   let card = sharedCards[target.chatID]?.card else { throw changed }
             let service = FriendsTransport(http: http, origin: account.origin)
-            async let loaded = source.call(SourceThread.self, "threads/\(origin.threadID)")
-            async let friends = service.state(account.token)
-            let guest = try await viewSharedCard(card, account: account)
-            let (reply, state) = try await (loaded, friends)
-            try Task.checkCancellation()
-            guard isCurrentAgentExcerptRoute(route), isCurrentSource(source),
-                  reply.thread?.id == origin.threadID, reply.thread?.agentId == origin.agentID,
-                  reply.thread?.messages?.contains(where: {
-                      $0.id == origin.messageID && $0.role == "assistant" && Self.fingerprint($0.text) == origin.contentDigest
-                  }) == true,
-                  state.agentExcerptDrafts == true, state.auth?.signedIn == true, state.profile?.code == account.profile.code,
-                  state.directMessageAccess(for: target.ownerCode) == .accepted(version: target.relationshipVersion),
-                  guest.conversation.id == target.conversationID, guest.access == "allowed", guest.shareExpired != true,
-                  guest.expiresAt == target.expiresAt
-            else { throw changed }
+            try await route.verify(destination: {
+                async let friends = service.state(account.token)
+                let guest = try await viewSharedCard(card, account: account)
+                let state = try await friends
+                guard state.agentExcerptDrafts == true, state.auth?.signedIn == true, state.profile?.code == account.profile.code,
+                      state.directMessageAccess(for: target.ownerCode) == .accepted(version: target.relationshipVersion),
+                      guest.conversation.id == target.conversationID, guest.access == "allowed", guest.shareExpired != true,
+                      guest.expiresAt == target.expiresAt else { throw changed }
+            }, source: {
+                // Check paired-device access after the Friends reads finish.
+                guard isCurrentAgentExcerptRoute(route), let source = source(origin.sourceID) else { throw changed }
+                let reply = try await source.call(SourceThread.self, "threads/\(origin.threadID)")
+                guard isCurrentAgentExcerptRoute(route), isCurrentSource(source),
+                      reply.thread?.id == origin.threadID, reply.thread?.agentId == origin.agentID,
+                      reply.thread?.messages?.contains(where: {
+                          $0.id == origin.messageID && $0.role == "assistant" && Self.fingerprint($0.text) == origin.contentDigest
+                      }) == true else { throw changed }
+            })
         } catch let error as RoomServerError where [401, 403, 404, 409].contains(error.status) {
             if accountSessionID == origin.sessionID, !Task.isCancelled { rejectedAgentExcerpt = route.id }
             throw changed
@@ -1784,17 +1787,17 @@ final class RoomStore {
         _ = retain(thread, sourceId: scope.sourceID)
     }
 
-    func sendAgentExcerpt(_ submission: RoomAgentExcerptSubmission, isActive: () -> Bool) async -> Bool {
+    func sendAgentExcerpt(_ submission: RoomAgentExcerptSubmission, isActive: () -> Bool) async -> RoomAgentExcerptSendOutcome {
         let route = submission.route
         let text = submission.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard isActive(), (1...RoomAgentExcerptDraft.maximumDraftLength).contains(text.utf16.count),
-              let current = account, let card = sharedCards[route.target.chatID]?.card else { return false }
-        return await perform(default: false, reportError: { message in
+              let current = account, let card = sharedCards[route.target.chatID]?.card else { return .notSent }
+        return await perform(default: RoomAgentExcerptSendOutcome.notSent, reportError: { message in
             if !Task.isCancelled, self.accountSessionID == route.origin.sessionID { self.errorMessage = message }
         }) {
             try await self.verifyAgentExcerptRoute(route)
             try Task.checkCancellation()
-            guard isActive(), self.isCurrentAgentExcerptRoute(route), self.account?.token == current.token else { return false }
+            guard isActive(), self.isCurrentAgentExcerptRoute(route), self.account?.token == current.token else { return .notSent }
             let result: RoomSharedConversation
             do {
                 result = try await FriendsTransport(http: self.http, origin: current.origin)
@@ -1802,18 +1805,24 @@ final class RoomStore {
                             fields: ["token": card.token, "conversationId": route.target.conversationID,
                                      "clientId": submission.clientID, "text": text],
                             objects: ["excerptScope": route.target.sendFields(actorCode: current.profile.code)])
-            } catch let failure as RoomServerError {
-                if [400, 401, 403, 404].contains(failure.status), self.accountSessionID == route.origin.sessionID {
+            } catch let failure as RoomServerError
+                where RoomAgentExcerptSendOutcome.isConfirmedRejection(status: failure.status, code: failure.code) {
+                if self.accountSessionID == route.origin.sessionID,
+                   [400, 401, 403, 404].contains(failure.status) || failure.code == "card_conversation_changed" {
                     self.rejectedAgentExcerpt = route.id
                 }
                 throw failure
+            } catch let failure as URLError where [.badURL, .unsupportedURL, .cannotFindHost, .notConnectedToInternet].contains(failure.code) {
+                throw failure
+            } catch {
+                return .unconfirmed
             }
             guard self.accountSessionID == route.origin.sessionID, self.account?.token == current.token,
-                  result.conversation.id == card.conversationId else { return false }
+                  result.conversation.id == card.conversationId else { return .unconfirmed }
             if isActive(), !Task.isCancelled, self.isCurrentAgentExcerptRoute(route) {
                 self.retainSharedMessages(result, card: card)
             }
-            return true
+            return .sent
         }
     }
 

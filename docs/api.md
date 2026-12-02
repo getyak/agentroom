@@ -615,6 +615,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 原生登录的 Friends `state` 可返回 `agentExcerptDrafts: true`。受支持的 iPhone 在用户确认发送摘录时，向 `card-send` 附加 `excerptScope: {actorCode, relationshipVersion, expiresAt}`，同时提供原 `token`、`conversationId`、`clientId` 和正文。`expiresAt` 使用收到的会话授权到期时间（毫秒）。Friends 在加入现有队列的同一事务内复核原生会话、未到期的定向名片、原对话、好友关系版本和未过期的既有授权。条件失效时拒绝该操作，且不会录入正文或生成审批请求。该检查约束目标投递，iPhone 通过配对来源单独验证选中的原始回复。普通 `card-send` 沿用原协议。
 
+摘录的好友关系版本检查发生在入队时。任务领取继续使用原名片规则。移除好友关系会取消该好友定向名片的未完成任务。邮箱定向名片仍按其邮箱资格和已有会话授权处理。
+
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
 
 `cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。

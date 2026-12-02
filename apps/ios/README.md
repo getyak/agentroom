@@ -43,7 +43,9 @@ When a send can't be confirmed, **Retry message with attachments** resends the o
 
 On a reply in your own paired Agent conversation, tap **Choose excerpt for Agent** and select up to 2,000 UTF-16 units of text. Pick the target from your current Friends inbox page of received Agent conversations with active access. **Use as draft** checks the exact reply, friendship and target conversation, then opens that conversation with an editable draft if its composer is empty. **Cancel** closes the picker. **Discard** or leaving the destination clears the draft in memory.
 
-Only the destination’s **Send** shares the edited text. The Friends service checks the existing targeted access and friendship again before queuing it. An unsupported Friends service omits the excerpt action. An unconfirmed send can be retried with the same request ID while its draft remains open. The app checks the paired source and the Friends service separately. A logout, pairing change or observed loss of the target grant closes the scoped draft.
+Only the destination’s **Send** shares the edited text. The app waits for the Friends checks before re-reading the reply from the paired source, then submits the scoped send. The Friends service checks the existing targeted access and friendship again before queuing it. The source check and Friends send use separate services, so a source revocation immediately after the final successful read can race the send. An unsupported Friends service omits the excerpt action. An unconfirmed send can be retried with the same request ID while its draft remains open. A logout, pairing change or observed loss of the target grant closes the scoped draft.
+
+If the initial send fails before dispatch or the conversation reports that it is busy, the draft remains editable. After a send with an uncertain result, retries keep the attempted text and request ID until the send is confirmed or the draft is discarded.
 
 ## Track an Agent run
 

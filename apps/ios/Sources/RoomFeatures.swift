@@ -45,7 +45,7 @@ struct RoomChatView: View {
     @State private var reactionAttempt: ReactionAttempt?
     @State private var excerptReview: RoomAgentExcerptReview?
     @State private var excerptSubmission: RoomAgentExcerptSubmission?
-    @State private var excerptAttempt: UUID?
+    @State private var excerptAttempt: ExcerptAttempt?
     @FocusState private var composerFocused: Bool
 
     private struct TimelineLoad: Equatable {
@@ -79,6 +79,11 @@ struct RoomChatView: View {
         let context: RoomFriendReactionContext
         let messageID: String
         let choice: RoomFriendReactionChoice
+    }
+
+    private struct ExcerptAttempt: Equatable {
+        let id = UUID()
+        let submission: RoomAgentExcerptSubmission
     }
 
     private var reactionAccess: RoomFriendReactionContext? {
@@ -175,19 +180,20 @@ struct RoomChatView: View {
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
             .task(id: textAttachmentSendAttempt) { await sendTextAttachments(scroll: scroll) }
             .task(id: excerptAttempt) {
-                guard let attempt = excerptAttempt, let submission = excerptSubmission else { return }
+                guard let attempt = excerptAttempt else { return }
+                let submission = attempt.submission
                 defer {
                     if excerptAttempt == attempt {
                         excerptAttempt = nil
                         sending = false
                     }
                 }
-                let sent = await store.sendAgentExcerpt(submission) {
+                let outcome = await store.sendAgentExcerpt(submission) {
                     excerptAttempt == attempt && isExcerptActive(submission.route)
                 }
                 guard !Task.isCancelled, excerptAttempt == attempt else { return }
-                if sent {
-                    excerptSubmission = nil
+                excerptSubmission = outcome.pending(after: submission, previous: excerptSubmission)
+                if case .sent = outcome {
                     clearExcerpt(submission.route)
                 }
             }
@@ -637,7 +643,7 @@ struct RoomChatView: View {
             }
             TextField(photoDraft == nil ? "Message" : "Caption (optional)", text: photoDraft == nil ? $draft : $photoCaption, axis: .vertical)
                 .focused($composerFocused)
-                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil || excerptSubmission != nil)
+                .disabled(photoSend.request != nil || textAttachmentDraft.pending != nil || excerptSubmission != nil || excerptAttempt != nil)
                 .font(.body)
                 .lineLimit(1...6)
                 .padding(.leading, 14)
@@ -706,10 +712,8 @@ struct RoomChatView: View {
         guard canSend else { return }
         sending = true
         if let excerpt {
-            if excerptSubmission == nil {
-                excerptSubmission = RoomAgentExcerptSubmission(route: excerpt, text: draft)
-            }
-            excerptAttempt = UUID()
+            let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
+            excerptAttempt = ExcerptAttempt(submission: submission)
             return
         }
         if let photoDraft {
@@ -745,7 +749,7 @@ struct RoomChatView: View {
     }
 
     private func discardExcerptSubmission(_ route: RoomAgentExcerptRoute) {
-        if excerptSubmission?.route == route {
+        if excerptAttempt?.submission.route == route || excerptSubmission?.route == route {
             excerptAttempt = nil
             excerptSubmission = nil
             sending = false
