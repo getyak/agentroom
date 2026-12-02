@@ -58,3 +58,20 @@ test('a fresh post-change read cannot be overwritten by an earlier private respo
   assert.equal(await oldRefresh, null);
   assert.equal(account.getSnapshot().state.profile.code, 'Bob');
 });
+
+test('successful account reads refresh the open conversation even when its revision stays the same', async () => {
+  const state = { ...signedIn('Alice'), revision: 5 };
+  let unavailable = false;
+  const account = createFriendsAccountState(async () => {
+    if (unavailable) throw new Error('Connection interrupted');
+    return state;
+  });
+  await account.refresh();
+  assert.equal(account.getSnapshot().refreshCount, 1);
+  await account.refresh({ fresh: true });
+  assert.equal(account.getSnapshot().refreshCount, 2);
+  unavailable = true;
+  await account.refresh({ fresh: true });
+  assert.equal(account.getSnapshot().refreshCount, 2);
+  assert.equal(account.getSnapshot().state, state);
+});

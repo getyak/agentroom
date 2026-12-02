@@ -87,7 +87,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 | `lookup` | `code` |
 | `lookup-email` | `email, actorCode`，只允许已验证账号按完整邮箱查找。无可添加结果统一返回 `{person: null}` |
 | `set-email-discovery` | `enabled, actorCode`，修改当前已验证账号的发现许可，返回 `{emailDiscovery}` |
-| `contact-preferences-set` | `actorCode, code, version, alias, note, labels, favorite, hidden`，保存当前验证账号对该联系人的私人分类，返回 `{contactPreference,revision}` |
+| `contact-preferences-set` | `actorCode, code, version, alias, note, labels, labelsSet?, favorite, hidden`，保存当前验证账号对该联系人的私人分类，返回 `{contactPreference,revision}` |
 | `profile-agents` | `code`，仅验证账号本人或已互加好友可读取，只返回展示名称 |
 | `profile-agent-visibility` | `agentId, visible, name?`，验证账号修改自己的名片。Mac 通过本机联系人取展示名并生成独立标识 |
 | `request` | `code, version, actorCode?` |
@@ -109,6 +109,8 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 已验证账号还会收到自己的 `contactPreferences`。每条设置以对方的好友码为标识，新记录的版本从 0 开始。已互加好友、有关注关系的联系人和指定邮箱的 Agent 分享者可以添加分类。备注最多 500 字符，每位联系人最多 12 个标签。保存分类只更新当前账号的修订号。隐藏用于整理列表，已有好友与 Agent 调用权限继续按各自授权判断。
 
+当账号快照声明 `contactLabelOverrides:true` 时，客户端可发送 `labelsSet:true` 来替换或清空账号标签，发送 `labelsSet:false` 会保留已保存的标签。账号未保存标签时，Mac 在编辑联系人时带入本机标签。单独保存备注或备注名时，本机标签仍留在本机。旧客户端仍可通过原有字段保存与修改联系人资料。
+
 只有已互加的验证好友可以从 `profile-view` 收到当前可见的 `presence` 及其剩余有效期 `presenceExpiresInMs`。状态隐藏或过期时，两项都会省略。
 
 支持表情回应的服务向已登录账号返回 `messageReactions: true`。`emoji` 可取 👍、❤️、😂、🎉、🤔、👀、✅ 或 `null`，其中 `null` 移除自己的回应。`messages` 和 `group-view` 在相关消息上返回 `reactions: [{from, emoji}]`。同一个 `clientId` 重试原操作不会改变已提交的结果。服务对每次提交重新核对身份和消息可见性，只更新能读取该消息的会话成员的订阅版本。群聊按加入时间和消息来源的可见范围判定权限。
@@ -121,7 +123,7 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 ## 实时投递和好友群
 
-好友面板打开后，客户端长轮询当前账号的修订号。申请、接受、私信和群消息写入数据库时，在同一事务中推进有关账号的修订号。服务端立即唤醒等待方，十秒无变化时返回心跳，重连会读回快照。旧服务继续使用原刷新方式。离线消息保存在服务端；当前版本在打开好友面板时接收实时更新。
+Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号。已登录的 Web 工作区在可见时共用一条账号订阅，会话列表和打开的好友对话随之更新。切到后台会取消订阅，回到页面时重新读取账号状态。申请、接受、私信和群消息写入数据库时，在同一事务中推进有关账号的修订号。服务端立即唤醒等待方，十秒无变化时返回心跳。客户端收到通知后重新读取快照，旧服务继续使用定期刷新。离线消息保存在服务端。
 
 启用 APNs 后，已入群成员可在支持群消息通知的 iPhone 上接收其他成员发送的消息提醒。消息、修订号和投递队列在同一事务提交。服务重试前再次检查设备会话与群成员资格。推送只带通用提示、群标识和接收账号标识。点开后由 iPhone 重新向 Friends 读取会话。旧版 iPhone 继续接收私信与来源审批通知。群 Agent 的执行回执仍在群聊内查看。 [跨端 Messenger 设计](cross-platform-messenger-design.md) · [iPhone 推送配置](../../apps/ios/README.md#signed-links-and-push)
 

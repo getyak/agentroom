@@ -14,6 +14,11 @@ struct RoomChatView: View {
     @State private var groupTarget: String?
     @State private var showsGroupRoster = false
 
+    private struct TimelineLoad: Equatable {
+        let phase: ScenePhase
+        let friendsGeneration: Int?
+    }
+
     private var groupDetail: FriendGroupDetail? { store.groupDetails[chat.id] }
 
     private var messages: [RoomMessage] {
@@ -79,13 +84,15 @@ struct RoomChatView: View {
             if let groupDetail { RoomGroupRoster(detail: groupDetail) }
         }
         .refreshable { await store.loadMessages(chat: chat) }
-        .task(id: scenePhase) {
+        .task(id: TimelineLoad(phase: scenePhase,
+                               friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
             guard scenePhase == .active else { return }
             await store.loadMessages(chat: chat)
             attemptedLoad = true
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: .seconds(3))
+                    // Friends timelines also refresh on a new account revision.
+                    try await Task.sleep(for: .seconds(chat.kind == .agent ? 3 : 20))
                 } catch {
                     return
                 }

@@ -74,7 +74,12 @@ export function ContactLabelsProvider({ children }: { children: ReactNode }) {
   }, [accept]);
   const labelsByName = new Map(snapshot.labels.map(label => [contactLabelNameKey(label.name), label]));
   if (friends?.auth?.signedIn) {
+    const contacts = new Set([
+      ...friends.relationships.filter(item => item.state === "accepted").map(item => item.person.code),
+      ...(friends.socialContacts ?? []).filter(item => item.canMessage).map(item => item.person.code),
+    ]);
     for (const preference of friends.contactPreferences ?? []) {
+      if (!contacts.has(preference.code) || preference.hidden) continue;
       for (const name of preference.labels) {
         const key = contactLabelNameKey(name);
         if (!labelsByName.has(key)) labelsByName.set(key, { id: `friends-label/${friends.profile?.code}/${key}`, name });

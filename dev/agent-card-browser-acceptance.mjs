@@ -233,6 +233,34 @@ try {
   await expect(preferences.getByTestId('friend-contact-preferences-summary')).not.toContainText('已隐藏');
   await ownerSettings.click();
   console.log('PASS received Agent owner preferences, favorite, labels, hide and reload');
+
+  let legacySave = false;
+  const legacyPrefs = ({ labelsSet, ...old }) => old;
+  const legacyServer = async route => {
+    const write = route.request().method() === 'POST' && route.request().postDataJSON()?.action === 'contact-preferences-set';
+    if (write && Object.hasOwn(route.request().postDataJSON(), 'labelsSet')) {
+      return route.fulfill({ status: 400, json: { error: { code: 'invalid_input', message: 'Unexpected field' } } });
+    }
+    const response = await route.fetch();
+    if (!response.ok() || (!write && route.request().method() !== 'GET')) return route.fulfill({ response });
+    const { contactLabelOverrides, contactPreferences, contactPreference, ...legacy } = await response.json();
+    if (write) legacySave = true;
+    return route.fulfill({ response, json: { ...legacy,
+      ...(contactPreferences && { contactPreferences: contactPreferences.map(legacyPrefs) }),
+      ...(contactPreference && { contactPreference: legacyPrefs(contactPreference) }),
+    } });
+  };
+  await target.route(endpoint, legacyServer);
+  await target.reload();
+  await ownerSettings.click();
+  await preferences.getByTestId('friend-contact-preferences-edit').click();
+  await preferences.getByTestId('friend-contact-note').fill('兼容旧版好友服务');
+  await preferences.getByTestId('friend-contact-preferences-save').click();
+  await expect(preferences.getByTestId('friend-contact-preferences-summary')).toContainText('兼容旧版好友服务');
+  assert.equal(legacySave, true);
+  await target.unroute(endpoint, legacyServer);
+  await ownerSettings.click();
+  console.log('PASS the new contact editor saves through the previous Friends response and request contract');
   const targeted = await createCard('email', recipient);
   const targetedRow = receivedRow(targeted.card.id);
   await expect(targetedRow).toHaveAttribute('data-status', 'pending');

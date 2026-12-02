@@ -225,6 +225,11 @@ control = createServer(async (request, response) => {
       const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
       return responseJSON(response, { ok: messages.some(message => message.text === 'Hello from the iPhone account.') });
     }
+    if (command === 'live-friend-message') {
+      await friend({ action: 'send', code: phone.profile.code, text: 'Desktop followed up while the chat was open.',
+        clientId: randomUUID() }, peerAuth);
+      return responseJSON(response, { ok: true });
+    }
     if (command === 'accept-group') {
       const state = await fetch(friends.origin + '/api/friends', { headers: { Authorization: 'Bearer ' + peer.sessionToken } }).then(res => res.json());
       const room = state.rooms.find(room => room.title === 'iPhone acceptance group' && room.owner === phone.profile.code);
