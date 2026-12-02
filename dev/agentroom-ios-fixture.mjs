@@ -22,7 +22,7 @@ const token = () => randomBytes(32).toString('base64url');
 const emails = { phone: 'iphone@example.test', peer: 'desktop@example.test', owner: 'owner@example.test', alternate: 'alternate@example.test' };
 const codes = new Map();
 let timeOffset = 0;
-let workspace, friends, control, matrix;
+let workspace, friends, control, matrix, sourceGateway;
 function now() { return Date.now() + timeOffset; }
 const responseJSON = (response, result, status = 200) => {
   response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -128,10 +128,92 @@ let receivedCards;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
 
-const sourcePort = await freePort();
+const liveActivity = process.env.AGENTROOM_IOS_TEST_LIVE_ACTIVITY === '1' ? {
+  blockerPrompt: 'Hold the source execution lane for the Live Activity test.',
+  targetPrompt: 'Track this exact owner Agent run.',
+  legacyPrompt: 'This older source still delivers its conversation.',
+  result: 'The tracked Agent run completed on the source.',
+} : null;
+const heldRuns = new Map(liveActivity ? [liveActivity.blockerPrompt, liveActivity.targetPrompt]
+  .map(prompt => [prompt, Promise.withResolvers()]) : []);
+const runReads = new Map();
+let legacySource = false;
+let activityThreadId;
+const sourcePort = liveActivity ? 0 : await freePort();
+if (liveActivity) {
+  sourceGateway = createServer((request, response) => {
+    const upstreamPort = workspace?.mobileCompanion.address()?.port;
+    if (!upstreamPort || !activityThreadId) return responseJSON(response, {}, 503);
+    const threadPath = '/api/mobile/v1/threads/' + activityThreadId;
+    const get = request.method === 'GET';
+    const runPrefix = threadPath + '/runs/';
+    const runId = get && request.url.startsWith(runPrefix) ? request.url.slice(runPrefix.length) : null;
+    const legacyThread = get && legacySource && request.url === threadPath;
+    const legacyRun = legacySource && runId;
+    const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
+      method: request.method, headers: request.headers }, async reply => {
+      try {
+        if (reply.statusCode !== 200 || (!runId && !legacyThread)) {
+          response.writeHead(reply.statusCode, reply.headers);
+          reply.on('error', error => response.destroy(error));
+          reply.pipe(response);
+          return;
+        }
+        const result = JSON.parse(Buffer.concat(await Array.fromAsync(reply)));
+        if (legacyRun) return responseJSON(response, { error: { code: 'mobile_not_found', message: 'Unavailable' } }, 404);
+        if (legacyThread) delete result.thread.trackedRuns;
+        responseJSON(response, result);
+        if (result.runId === runId && ['queued', 'running'].includes(result.phase)) exactRead(runId, result.phase).resolve();
+      } catch (error) {
+        response.destroy(error);
+      }
+    });
+    response.once('close', () => upstream.destroy());
+    upstream.on('error', error => response.destroy(error));
+    request.pipe(upstream);
+  });
+  await new Promise((resolve, reject) => {
+    sourceGateway.once('error', reject);
+    sourceGateway.listen(0, '127.0.0.1', resolve);
+  });
+}
 const pairingCode = token();
-const sourceOrigin = 'http://127.0.0.1:' + sourcePort;
-const execute = async () => ({ markdown: 'Confirmed on the source Agent.' });
+const sourceOrigin = 'http://127.0.0.1:' + (sourceGateway?.address().port ?? sourcePort);
+const execute = async ({ signal } = {}) => {
+  if (heldRuns.size && workspace?.worker.current) {
+    const { threadId, runId } = workspace.worker.current;
+    const currentThread = workspace.store.get('thread', threadId);
+    const messageId = currentThread?.runs.find(run => run.id === runId)?.messageId;
+    const prompt = currentThread?.messages.find(message => message.id === messageId)?.text;
+    const hold = heldRuns.get(prompt);
+    if (hold) {
+      await hold.promise;
+      signal?.throwIfAborted();
+      if (prompt === liveActivity.targetPrompt) return { markdown: liveActivity.result };
+    }
+  }
+  return { markdown: 'Confirmed on the source Agent.' };
+};
+function findFixtureRun(prompt) {
+  const current = workspace.store.get('thread', activityThreadId);
+  const messageId = current.messages.findLast(message => message.role === 'user' && message.text === prompt)?.id;
+  return messageId ? current.runs.find(run => run.messageId === messageId) : undefined;
+}
+function exactRead(runId, phase) {
+  const key = runId + '/' + phase;
+  if (!runReads.has(key)) runReads.set(key, Promise.withResolvers());
+  return runReads.get(key);
+}
+async function waitForExactRead(runId, phase) {
+  let timeout;
+  try {
+    await Promise.race([exactRead(runId, phase).promise, new Promise((_, reject) => {
+      timeout = setTimeout(() => reject(new Error('Expected the phone to read the exact run')), 16_000);
+    })]);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 workspace = await createPersonalServer({
   dataDir: join(directory, 'source'), port: 0, friendsOrigin: friends.origin, assistantManager: false,
   discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true,
@@ -150,6 +232,7 @@ const challenge = await desktop('/friends', { action: 'auth-start', email: email
 await desktop('/friends', { action: 'auth-verify', challengeId: challenge.challengeId, code: codes.get(emails.phone) });
 await desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() });
 const thread = await desktop('/chats', { kind: 'direct', memberIds: ['agent_pi'], clientId: randomUUID() });
+activityThreadId = thread.id;
 timeOffset += 60_000;
 codes.delete(emails.phone);
 
@@ -170,6 +253,7 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
         messageReplies: phone.messageReplies === true,
         friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
+        ...(liveActivity && { liveActivity }),
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
@@ -303,6 +387,30 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { ok: live?.messages.some(message => message.role === 'user' &&
         message.text === 'Continue the source conversation.') === true });
     }
+    if (liveActivity && command === 'live-activity-queued') {
+      const blocker = findFixtureRun(liveActivity.blockerPrompt);
+      const target = findFixtureRun(liveActivity.targetPrompt);
+      if (blocker?.status !== 'running' || target?.status !== 'queued') return responseJSON(response, {}, 409);
+      return responseJSON(response, { blockerId: blocker.id, runId: target.id });
+    }
+    if (liveActivity && command === 'live-activity-release-blocker') {
+      const target = findFixtureRun(liveActivity.targetPrompt);
+      if (target?.status !== 'queued') return responseJSON(response, {}, 409);
+      await waitForExactRead(target.id, 'queued');
+      heldRuns.get(liveActivity.blockerPrompt).resolve();
+      await waitForExactRead(target.id, 'running');
+      return responseJSON(response, { ok: true });
+    }
+    if (liveActivity && command === 'live-activity-legacy-source') {
+      if (findFixtureRun(liveActivity.targetPrompt)?.status !== 'running') return responseJSON(response, {}, 409);
+      legacySource = true;
+      await desktop('/threads/' + thread.id + '/messages', { text: liveActivity.legacyPrompt, clientId: randomUUID() });
+      return responseJSON(response, { ok: true });
+    }
+    if (liveActivity && command === 'live-activity-release-target') {
+      heldRuns.get(liveActivity.targetPrompt).resolve();
+      return responseJSON(response, { ok: true });
+    }
     if (command === 'check-approval') {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });
       return responseJSON(response, { ok: requests.some(request => request.status === 'allowed' && request.text === 'May I talk with this Agent?') });
@@ -322,8 +430,10 @@ async function close() {
   if (closing) return;
   closing = true;
   releaseSharedValidation();
+  for (const hold of heldRuns.values()) hold.resolve();
   try {
     await new Promise(resolve => control.close(resolve));
+    if (sourceGateway) await new Promise(resolve => sourceGateway.close(resolve));
     await workspace.close();
   } finally {
     try {

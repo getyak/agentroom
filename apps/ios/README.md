@@ -50,3 +50,22 @@ The Friends inbox fallback can also be checked on the Mac by compiling `apps/ios
 The `AgentRoomUITests` scheme target exercises the client against isolated loopback Friends and companion services. On the managed Mac, use a registered `ai-test-agentroom-ios…` artifact, start `node dev/agentroom-ios-fixture.mjs` with its path as `DEV_ARTIFACT_DIR`, and run the AgentRoom scheme on the selected simulator with `AGENTROOM_UI_FIXTURE_URL` set to the contents of the artifact's private `fixture-url` file. Keep simulator app signing enabled so the test exercises the normal Keychain path. Create a fresh fixture for each run. To add the Matrix round trip, set `AGENTROOM_MATRIX_TEST_PYTHON` to a Synapse-capable Python interpreter and install the desktop workspace dependencies. That test uses a separate loopback homeserver and verifies the ciphertext type and plaintext readback across the iPhone and a JavaScript SDK peer.
 
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
+
+### Live Activity acceptance
+
+Use a fresh fixture with `AGENTROOM_IOS_TEST_LIVE_ACTIVITY=1` and select only `AgentRoomUITests/AgentRoomAcceptanceTests/testExactRunLiveActivity`. This test signs in and pairs normally, holds one source run to queue a second, and selects the second run's Track button. The fixture waits for the app's authenticated exact-run reads in both queued and running phases. The Stop button appears only after ActivityKit accepts the request. Stopping tracking restores the second run's button while its source execution is still active. The fixture then serves the older companion response, verifies the conversation still loads without a Track button, and finishes the run.
+
+Use the managed Mac mini simulator. Before running, confirm its host, simulator name and full UDID with `hostname`, `dev-ios-session select --profile primary` and `xcrun simctl list devices available`. Enable Live Activities for AgentRoom on the selected simulator. With the opted-in fixture running and `DEV_ARTIFACT_DIR` set to that fixture's managed directory, run the focused signed Debug test:
+
+```sh
+dev-ios-session run --profile primary --udid "$AGENTROOM_TEST_UDID" -- \
+  xcodebuild test -project apps/ios/AgentRoom.xcodeproj -scheme AgentRoom \
+  -destination "platform=iOS Simulator,id=$AGENTROOM_TEST_UDID" \
+  -derivedDataPath "$DEV_ARTIFACT_DIR/DerivedData-LiveActivity" \
+  -resultBundlePath "$DEV_ARTIFACT_DIR/LiveActivity.xcresult" \
+  -parallel-testing-enabled NO CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- \
+  -only-testing:AgentRoomUITests/AgentRoomAcceptanceTests/testExactRunLiveActivity \
+  "AGENTROOM_UI_FIXTURE_URL=$(cat "$DEV_ARTIFACT_DIR/fixture-url")"
+```
+
+The test records whether SpringBoard exposes the generic activity label. To verify the system UI on a compatible simulator, pause the Xcode test runner at `tap(stop)` in `testExactRunLiveActivity` so the source run is still held. Navigate out of the chat, then show the Lock Screen or expand Dynamic Island and confirm the generic label and phase. Tap the activity and confirm AgentRoom opens the paired chat. Resume the test and confirm the system activity disappears while the source run continues.
