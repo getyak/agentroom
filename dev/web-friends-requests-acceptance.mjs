@@ -450,7 +450,6 @@ try {
   try {
     await logout.click();
     await expect.poll(() => logoutHeld).toBe(true);
-    await expect.poll(() => authReaders[0].evaluate(() => document.body.dataset.legacyAuthNotice)).toBe('received');
     for (const reader of authReaders) {
       await expect(reader.getByTestId('web-sign-in')).toBeVisible();
       await expect(reader.getByTestId('web-workspace')).toHaveCount(0);
@@ -472,6 +471,7 @@ try {
   await signIn.getByTestId('friends-account-verify').click();
   await expect(signIn.getByTestId('friends-account-error')).toBeVisible();
   await expect(signIn.getByTestId('friends-account-code')).toHaveValue(incorrectCode);
+  await expect.poll(() => authReaders[0].evaluate(() => document.body.dataset.legacyAuthNotice)).toBe('received');
   await signIn.getByTestId('friends-account-code').fill(sentCode);
   await signIn.getByTestId('friends-account-verify').click();
   for (const reader of authReaders) {
@@ -480,6 +480,38 @@ try {
   assert.equal((await snapshot(afterExpiry.context)).profile.code, other.code);
   assert.equal((await snapshot(viewer.context)).profile.code, viewer.code);
   console.log('PASS whole-workspace account switch masks every peer, notifies legacy tabs, and keeps the initiating challenge after an incorrect code');
+
+  // A returning document can miss the first cross-tab signal while the browser keeps its DOM.
+  const returning = authReaders[0];
+  const checkRestoredMask = async sendSignal => {
+    const allowSnapshot = Promise.withResolvers();
+    let heldSnapshot = false;
+    const holdSnapshot = async route => {
+      if (!snapshotRequest(route.request())) return route.continue();
+      const response = await route.fetch();
+      assert.ok(response.ok());
+      heldSnapshot = true;
+      await allowSnapshot.promise;
+      await route.fulfill({ response }).catch(() => {});
+    };
+    await returning.route('**/api/friends', holdSnapshot);
+    try {
+      await sendSignal();
+      await expect.poll(() => heldSnapshot).toBe(true);
+      await expect(returning.getByTestId('web-workspace')).toHaveCount(0);
+    } finally {
+      allowSnapshot.resolve();
+      await returning.unroute('**/api/friends', holdSnapshot);
+    }
+    await expect(returning.getByTestId('web-account-profile-link')).toContainText('Different Account');
+  };
+  await checkRestoredMask(() => authSwitcher.evaluate(() => {
+    const sender = new BroadcastChannel('agentroom-friends-browser-auth-v2');
+    sender.postMessage({ phase: 'settled', id: crypto.randomUUID() });
+    sender.close();
+  }));
+  await checkRestoredMask(() => returning.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }))));
+  console.log('PASS an unseen settle and a persisted-page restore mask private state until a fresh authoritative read');
 } finally {
   await browser?.close();
   await service?.close();
