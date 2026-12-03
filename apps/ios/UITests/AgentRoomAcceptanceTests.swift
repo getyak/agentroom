@@ -189,6 +189,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         defer { app.terminate() }
 
         try await signIn(fixture, at: endpoint, in: app)
+        wait(prefix("room-chat-workspace/", ending: "/" + fixture.agentThreadID, in: app))
         tap(tab("Agents", in: app))
         tap(identified("room-account", in: app))
         let sourceRow = identified("room-source-workspace-" + identity.sourceId, in: app)
@@ -208,7 +209,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         send(fixture.inference?.owned.prompt ?? "Continue the source conversation.", in: app)
         wait(message(fixture.inference?.owned.reply ?? "Confirmed on the source Agent.", in: app),
              timeout: fixture.inference == nil ? 25 : 125)
-        let original: Status = try await read("read-source", at: endpoint)
+        let original: Status = try await read("read-paired-source", at: endpoint)
         XCTAssertTrue(original.ok)
 
         let visitor: Status = try await read("pairing-visitor-request", at: endpoint)
