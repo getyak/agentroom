@@ -431,7 +431,7 @@ struct RoomChatView: View {
 
     @ViewBuilder
     private func messageRow(_ message: RoomMessage, previous: RoomMessage?, next: RoomMessage?, scroll: ScrollViewProxy) -> some View {
-        let startsGroup = !message.sharesTimeGroup(with: previous, calendar: calendar)
+        let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
         let endsGroup = !message.sharesTimeGroup(with: next, calendar: calendar)
         if let time = message.time,
            previous?.time.map({ !calendar.isDate($0, inSameDayAs: time) }) ?? true {
@@ -1113,17 +1113,22 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(RoomTheme.accent)
                         .accessibilityLabel("Sent to \(target)")
                 }
-                VStack(alignment: .trailing, spacing: 3) {
-                    bubbleContent
-                        .font(.body)
-                        .multilineTextAlignment(.leading)
-                        .textSelection(.enabled)
+                Grid(alignment: .leading, verticalSpacing: 3) {
+                    GridRow {
+                        bubbleContent
+                            .font(.body)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                    }
                     if showsTime, let time = message.time {
-                        Text(time, style: .time)
-                            .font(.caption2)
-                            .monospacedDigit()
-                            .foregroundStyle(.secondary)
-                            .accessibilityHidden(true)
+                        GridRow {
+                            Text(time, style: .time)
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                                .gridCellAnchor(.trailing)
+                        }
                     }
                 }
                 .padding(.horizontal, 13)

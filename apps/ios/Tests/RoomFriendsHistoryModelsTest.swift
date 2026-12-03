@@ -69,6 +69,13 @@ struct RoomFriendsHistoryModelsTest {
         let first = row("one", minute)
         precondition(first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(59)), calendar: calendar))
         precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(60)), calendar: calendar))
+        precondition(first.hasSameAuthor(as: row("two", minute.addingTimeInterval(60))))
+        var localCalendar = calendar
+        localCalendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600)!
+        let localMidnight = minute.addingTimeInterval(-8 * 3600)
+        let dayStart = row("today", localMidnight)
+        let endOfYesterday = row("yesterday", localMidnight.addingTimeInterval(-1))
+        precondition(!dayStart.sharesTimeGroup(with: endOfYesterday, calendar: localCalendar))
         precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(-1)), calendar: calendar))
         precondition(!first.sharesTimeGroup(with: row("two", minute, senderID: "other-friend"), calendar: calendar))
         precondition(!first.sharesTimeGroup(with: row("two", minute, isAgent: true), calendar: calendar))
