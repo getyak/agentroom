@@ -805,10 +805,10 @@ private struct RoomAgentList: View {
         }
         .refreshable { await store.refresh() }
         .sheet(item: $agentToShare) { agent in RoomAgentSharingView(store: store, agent: agent) }
-        .confirmationDialog("Remove Agent?", isPresented: Binding(
+        .alert("Remove Agent?", isPresented: Binding(
             get: { removal != nil },
             set: { if !$0 { removal = nil } }
-        ), titleVisibility: .visible) {
+        )) {
             if let removal {
                 Button("Remove Agent", role: .destructive) {
                     store.organize(.agent(removal.agent.id), action: .remove, sessionID: removal.sessionID)
