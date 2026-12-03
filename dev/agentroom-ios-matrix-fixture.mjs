@@ -1,9 +1,11 @@
+import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { closeSync, openSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
@@ -58,7 +60,7 @@ keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
   return { root, clientPort, federationPort, serverName, homeserver, cert, key };
 }
 
-async function startHomeserver(plan, peer, python, processes, ipBlocklist, historyBurst) {
+async function startHomeserver(plan, peer, python, processes, ipBlocklist, historyBurst, federationOutage) {
   const { root, clientPort, federationPort, serverName, homeserver, cert, key } = plan;
   const config = join(root, 'homeserver.yaml');
   const listeners = [{ type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false,
@@ -79,14 +81,23 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist, histo
     database: { name: 'sqlite3', args: { database: join(root, 'homeserver.sqlite') } },
     federation_domain_whitelist: peer ? [peer.serverName] : [],
     ip_range_blacklist: ipBlocklist,
+    ...(federationOutage && { federation: {
+      client_timeout: '5s', max_short_retries: 1, max_long_retries: 1, max_long_retry_delay: '1s',
+      destination_min_retry_interval: '1s', destination_max_retry_interval: '4s',
+    } }),
     ...(peer && { tls_certificate_path: cert, tls_private_key_path: key,
       federation_custom_ca_list: [peer.cert] }),
     listeners,
   }), { mode: 0o600 });
   execFileSync(python, ['-m', 'synapse.app.homeserver', '--config-path', config, '--generate-keys'], {
-    cwd: root, stdio: 'ignore',
+    cwd: root, stdio: 'ignore', timeout: 30_000,
   });
-  const log = openSync(join(root, 'synapse.log'), 'wx', 0o600);
+  return launchHomeserver(plan, python, processes, 'synapse.log');
+}
+
+async function launchHomeserver({ root, homeserver }, python, processes, logName) {
+  const config = join(root, 'homeserver.yaml');
+  const log = openSync(join(root, logName), 'wx', 0o600);
   const env = { ...process.env };
   for (const key of Object.keys(env)) {
     if (['http_proxy', 'https_proxy', 'all_proxy'].includes(key.toLowerCase())) delete env[key];
@@ -106,6 +117,7 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist, histo
     const response = await fetch(homeserver + '/_matrix/client/versions', { signal: AbortSignal.timeout(1000) }).catch(() => null);
     return response?.ok;
   }, 'Isolated Matrix server did not become ready.', 60_000);
+  return child;
 }
 
 async function stopHomeserver(child) {
@@ -118,9 +130,19 @@ async function stopHomeserver(child) {
   } finally { clearTimeout(deadline); }
 }
 
+function listenerRefuses(port) {
+  return new Promise((resolve, reject) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    socket.once('connect', () => { socket.destroy(); resolve(false); });
+    socket.once('error', error => error.code === 'ECONNREFUSED' ? resolve(true) : reject(error));
+    socket.setTimeout(1_000, () => { socket.destroy(); reject(new Error('Outage listener probe timed out.')); });
+  });
+}
+
 export async function openMatrixFixture(directory, python, allocatePort, {
-  prepareBackup = false, prepareVerification = false, federated = false, historyBurst = false,
+  prepareBackup = false, prepareVerification = false, federated = false, historyBurst = false, federationOutage = false,
 } = {}) {
+  if (federationOutage && !federated) throw new Error('The outage fixture requires two independent homeservers.');
   const { ClientEvent, EventType, MsgType, createClient } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk')));
   const { VerificationPhase } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk/lib/crypto-api/index.js')));
   const processes = [];
@@ -155,10 +177,11 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       'print(json.dumps(list(map(str, outside))))',
     ].join('\n')], { encoding: 'utf8' })) : ['0.0.0.0/0'];
     const ipBlocklist = [...blockedIPv4, '::/0'];
-    await startHomeserver(phoneHome, federated ? peerHome : null, python, processes, ipBlocklist, historyBurst);
-    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, historyBurst);
+    const initialPhoneProcess = await startHomeserver(phoneHome, federated ? peerHome : null, python, processes,
+      ipBlocklist, historyBurst, federationOutage);
+    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, historyBurst, federationOutage);
     const { homeserver } = phoneHome;
-    async function register(baseUrl, username, cryptoCallbacks, verificationMethods) {
+    async function register(baseUrl, username, cryptoCallbacks, verificationMethods, fetchFn) {
       const auth = createClient({ baseUrl, logger });
       const password = randomBytes(24).toString('base64url');
       const input = { username, password, initial_device_display_name: 'Isolated Matrix fixture' };
@@ -169,7 +192,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         account = await auth.registerRequest({ ...input, auth: { type: 'm.login.dummy', session: error.data.session } });
       }
       const client = createClient({ baseUrl, logger, userId: account.user_id,
-        deviceId: account.device_id, accessToken: account.access_token, cryptoCallbacks, verificationMethods });
+        deviceId: account.device_id, accessToken: account.access_token, cryptoCallbacks, verificationMethods, fetchFn });
       clients.push(client);
       return { userId: account.user_id, password, client };
     }
@@ -178,7 +201,20 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       cacheSecretStorageKey: (id, _info, key) => { secretStorageKey = [id, key]; },
       getSecretStorageKey: async ({ keys }) => secretStorageKey && keys[secretStorageKey[0]] ? secretStorageKey : null,
     }, prepareVerification ? ['m.sas.v1'] : undefined);
-    const desktop = await register(peerHome.homeserver, 'desktop');
+    let outageSend;
+    const desktop = await register(peerHome.homeserver, 'desktop', undefined, undefined, federationOutage ? (input, init) => {
+      const endpoint = new URL(input);
+      if (outageSend && init?.method === 'PUT' && endpoint.pathname.endsWith('/' + outageSend.transactionId)) {
+        const expected = ['','_matrix','client','v3','rooms',outageSend.roomId,'send','m.room.encrypted',outageSend.transactionId];
+        assert.equal(endpoint.origin, peerHome.homeserver, 'Outage send crossed its sender origin.');
+        assert.deepEqual(endpoint.pathname.split('/').map(decodeURIComponent), expected, 'Outage send missed the exact encrypted route.');
+        assert(typeof init.body === 'string' && init.body.length <= 64 * 1024, 'Invalid encrypted send size.');
+        assert(!outageSend.body, 'SDK emitted more than one send for the outage transaction.');
+        outageSend.body = init.body;
+        outageSend.endpoint = endpoint;
+      }
+      return fetch(input, init);
+    } : undefined);
     const peer = desktop.client;
     async function start(client) {
       await client.initRustCrypto({ useIndexedDB: false });
@@ -211,8 +247,8 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       'Isolated peer did not see the joined phone account.');
 
     let recoveryKey;
+    if (prepareBackup || prepareVerification || federationOutage) await start(phone.client);
     if (prepareBackup || prepareVerification) {
-      await start(phone.client);
       await phone.client.getCrypto().bootstrapCrossSigning({ authUploadDeviceSigningKeys: publish => publish(null) });
     }
     if (prepareVerification) {
@@ -320,6 +356,104 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       return { content, plain };
     }
 
+    let outageRun = false;
+    async function verifyFederationOutage(report) {
+      if (!federationOutage || outageRun) throw new Error('This fixture cannot run a federation outage.');
+      outageRun = true;
+      const { DatabaseSync } = await import('node:sqlite');
+      const databasePath = plan => join(plan.root, 'homeserver.sqlite');
+      function inspect(plan, query) {
+        const db = new DatabaseSync(databasePath(plan), { readOnly: true });
+        try { return query(db); } finally { db.close(); }
+      }
+      const encryptedLedger = plan => inspect(plan, db => db.prepare(
+        "SELECT event_id FROM events WHERE room_id = ? AND type = 'm.room.encrypted' AND outlier = 0 ORDER BY event_id",
+      ).all(roomId).map(row => row.event_id));
+      const retryInterval = () => inspect(peerHome, db => db.prepare(
+        'SELECT retry_interval FROM destinations WHERE destination = ?',
+      ).get(phoneHome.serverName)?.retry_interval ?? 0);
+      const isCiphertext = content => content?.algorithm === 'm.megolm.v1.aes-sha2' &&
+        typeof content.ciphertext === 'string' && content.ciphertext.length > 0 && !Object.hasOwn(content, 'body');
+      const verifyBody = async (eventId, expected, timeout) => until(async () => {
+        const event = phone.client.getRoom(roomId)?.getLiveTimeline().getEvents().find(row => row.getId() === eventId);
+        if (!event || event.getSender() !== desktop.userId || event.getWireType() !== EventType.RoomMessageEncrypted) return false;
+        await phone.client.decryptEventIfNeeded(event);
+        return event.getContent().msgtype === MsgType.Text && event.getContent().body === expected;
+      }, 'The original recipient did not decrypt the exact encrypted event.', timeout);
+      const send = async (body, transactionId) => (await peer.sendEvent(roomId, EventType.RoomMessage,
+        { msgtype: MsgType.Text, body }, transactionId)).event_id;
+      const assertOutage = async () => {
+        assert(initialPhoneProcess.exitCode !== null || initialPhoneProcess.signalCode !== null, 'Receiver did not exit.');
+        assert(await listenerRefuses(phoneHome.clientPort) && await listenerRefuses(phoneHome.federationPort),
+          'Receiver still answers at its client or federation listener.');
+        const sender = await fetch(peerHome.homeserver + '/_matrix/client/versions', { signal: AbortSignal.timeout(3_000) });
+        assert(sender.ok, 'Sender is unavailable during the receiver outage.');
+        await sender.body?.cancel();
+      };
+
+      const warmText = 'Synthetic encrypted baseline before federation outage.';
+      await until(async () => {
+        const { device_keys: keys } = await peer.downloadKeysForUsers([phone.userId]);
+        return Boolean(keys?.[phone.userId]?.[phone.client.getDeviceId()]);
+      }, 'Sender did not see the exact recipient device keys before the outage.');
+      const warmEventId = await send(warmText, 'baseline-' + randomUUID());
+      await assertOnBothHomeservers(warmEventId, EventType.RoomMessageEncrypted, isCiphertext);
+      await verifyBody(warmEventId, warmText);
+      assert.deepEqual(encryptedLedger(phoneHome), [warmEventId]);
+      assert.equal(retryInterval(), 0, 'The sender destination was backed off before the outage.');
+      const originalDatabase = await stat(databasePath(phoneHome));
+      report('The same joined room and recipient device decrypt the baseline on both authorities.');
+
+      await stopHomeserver(initialPhoneProcess);
+      await assertOutage();
+      report('Only the receiver Synapse stopped; both receiver listeners refused new connections.');
+
+      const plaintext = 'Synthetic encrypted message committed during federation outage.';
+      outageSend = { roomId, transactionId: 'outage-' + randomUUID() };
+      const { transactionId } = outageSend;
+      const eventId = await send(plaintext, transactionId);
+      assert(typeof eventId === 'string' && eventId.startsWith('$') && eventId !== warmEventId, 'Invalid new event receipt.');
+      assert(outageSend.endpoint && outageSend.body && isCiphertext(JSON.parse(outageSend.body)), 'The SDK did not emit the exact ciphertext.');
+      const local = await peer.fetchRoomEvent(roomId, eventId);
+      assert(local.type === EventType.RoomMessageEncrypted && isCiphertext(local.content), 'Sender does not serve the encrypted event.');
+      assert.deepEqual(local.content, JSON.parse(outageSend.body), 'Persisted sender ciphertext changed.');
+      const expectedLedger = [warmEventId, eventId].sort();
+      assert.deepEqual(encryptedLedger(peerHome), expectedLedger, 'Sender SQLite did not commit exactly the two events.');
+      await assertOutage();
+      report('The sender returned a stable event ID and its SQLite ledger committed the ciphertext while the peer was stopped.');
+
+      async function replayExact() {
+        const response = await fetch(outageSend.endpoint, {
+          method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(8_000),
+          headers: { Authorization: 'Bearer ' + peer.getAccessToken(), 'Content-Type': 'application/json' }, body: outageSend.body,
+        });
+        assert.equal(response.status, 200, 'The same-device transaction replay failed.');
+        assert.equal((await response.json()).event_id, eventId, 'The transaction was assigned a different event ID.');
+        assert.deepEqual(encryptedLedger(peerHome), expectedLedger, 'The replay added a sender event.');
+      }
+      await replayExact();
+      await until(() => retryInterval() > 0, 'Sender did not record a failed delivery attempt to the stopped destination.', 18_000);
+      await assertOutage();
+      report('Exact ciphertext and transaction replay returned the same event; stock federation recorded a failed destination attempt.');
+
+      if (closing) throw new Error('Outage fixture has closed.');
+      await launchHomeserver(phoneHome, python, processes, 'synapse-recovered.log');
+      const reopenedDatabase = await stat(databasePath(phoneHome));
+      assert(originalDatabase.dev === reopenedDatabase.dev && originalDatabase.ino === reopenedDatabase.ino,
+        'The receiver reopened a different database file.');
+      const original = await phone.client.fetchRoomEvent(roomId, warmEventId);
+      assert.equal(original.event_id, warmEventId, 'Original paired account and room did not survive restart.');
+      await verifyBody(eventId, plaintext, 95_000);
+      await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content =>
+        isCiphertext(content) && content.ciphertext === local.content.ciphertext);
+      await replayExact();
+      assert.deepEqual(encryptedLedger(phoneHome), expectedLedger, 'Peer ledger contains a missing or duplicated encrypted event.');
+      const views = phone.client.getRoom(roomId).getLiveTimeline().getEvents().filter(item => item.getId() === eventId);
+      assert.equal(views.length, 1, 'The recovered event did not appear exactly once in the recipient timeline.');
+      report('Stock catch-up recovered the exact plaintext and event once from the same receiver database; both ledgers agree.');
+      return { roomId, warmEventId, transactionId, eventId, sender: peerHome.serverName, receiver: phoneHome.serverName };
+    }
+
     let imageId;
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
@@ -327,6 +461,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       existingDeviceReceipt() {
         return { device: phone.client.getDeviceId(), token: phone.client.getAccessToken() };
       },
+      ...(federationOutage && { verifyFederationOutage }),
       async acceptBrowserVerification(deviceId) {
         const crypto = requireBrowserVerification(deviceId);
         const request = await until(() => crypto.getVerificationRequestsToDeviceInProgress(phone.userId).find(item =>
