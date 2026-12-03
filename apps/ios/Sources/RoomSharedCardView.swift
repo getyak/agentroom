@@ -78,13 +78,14 @@ struct RoomContactAgentsView: View {
         return ForEach(keys, id: \.self) { key in
             if let shares = grants[key],
                let latest = shares.max(by: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }) {
+                let shareNumbers = RoomReceivedAgentInvitation.matchingLabelNumbers(in: shares)
                 VStack(alignment: .leading, spacing: 8) {
                     RoomIdentityRow(name: latest.agent.name, detail: latest.agent.description, kind: .agent)
                         .accessibilityIdentifier("room-received-agent-card-\(key)")
                     ForEach(shares) { invitation in
                         if invitation.id != shares.first?.id { Divider() }
                         RoomReceivedAgentRow(store: store, route: route, invitation: invitation,
-                                             headingAgent: latest.agent, openChat: openChat)
+                                             headingAgent: latest.agent, shareNumber: shareNumbers[invitation.id], openChat: openChat)
                     }
                 }
                 .listRowBackground(Color.clear)
@@ -289,6 +290,7 @@ private struct RoomReceivedAgentRow: View {
     let route: RoomContactRoute
     let invitation: RoomReceivedAgentInvitation
     let headingAgent: RoomReceivedAgentInvitation.Agent
+    let shareNumber: Int?
     let openChat: (RoomChat) -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -313,11 +315,16 @@ private struct RoomReceivedAgentRow: View {
             if !invitation.agent.description.isEmpty && invitation.agent.description != headingAgent.description {
                 Text(invitation.agent.description).font(.caption).foregroundStyle(.secondary)
             }
-            if let shareTitle {
+            if invitation.shareTitle != nil || shareNumber != nil {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(shareTitle)
-                    if let createdAt = invitation.createdAt {
-                        Text(createdAt, format: .dateTime.month().day().hour().minute().second())
+                    if let shareNumberLabel = RoomReceivedAgentInvitation.shareNumberLabel(shareNumber) {
+                        Text(shareNumberLabel)
+                    }
+                    if let shareTitle = invitation.shareTitle {
+                        Text(shareTitle)
+                        if let createdAt = invitation.createdAt {
+                            Text(createdAt, format: .dateTime.month().day().hour().minute().second())
+                        }
                     }
                 }
                 .font(.caption)
@@ -351,14 +358,8 @@ private struct RoomReceivedAgentRow: View {
         .padding(.vertical, 4)
     }
 
-    private var shareTitle: String? {
-        invitation.audience.map { $0 == .friend ? String(localized: "Friend share") : String(localized: "Email share") }
-    }
-
     private var grantContext: String {
-        [invitation.agent.name, shareTitle, invitation.createdAt?.formatted(date: .abbreviated, time: .standard)]
-            .compactMap { $0 }
-            .joined(separator: ", ")
+        invitation.shareContext(number: shareNumber)
     }
 
     private func statusTitle(_ status: RoomReceivedAgentInvitation.Status) -> LocalizedStringKey {

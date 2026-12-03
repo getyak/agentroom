@@ -14,6 +14,7 @@
 "Shared Agents" = "共享的 Agent";
 "Friend share" = "好友分享";
 "Email share" = "邮箱分享";
+"Share %lld" = "分享 %lld";
 "Accept %@" = "接受%@";
 "Decline %@" = "拒绝%@";
 "Open Agent conversation for %@" = "打开 %@ 的对话";
