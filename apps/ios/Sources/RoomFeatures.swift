@@ -340,7 +340,7 @@ struct RoomChatView: View {
                 NavigationLink {
                     RoomApprovalView(store: store, initialApproval: approval)
                 } label: {
-                    RoomIdentityRow(name: approval.title, detail: String(localized: "Review request"), kind: .inbox)
+                    RoomIdentityRow(name: approval.displayTitle, detail: String(localized: "Review request"), kind: .inbox)
                         .padding(12)
                         .background(RoomTheme.surface, in: .rect(cornerRadius: 20))
                 }
@@ -1333,6 +1333,7 @@ struct RoomApprovalView: View {
     let initialApproval: RoomApproval
     let openChat: ((RoomChat) -> Void)?
 
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var openedSessionID: UUID
     @State private var selected: RoomApprovalConsent?
     @State private var submission: RoomApprovalConsent?
@@ -1373,14 +1374,14 @@ struct RoomApprovalView: View {
             get: { selected != nil },
             set: { if !$0 { selected = nil } }
         ), titleVisibility: .visible, presenting: selected) { consent in
-            Button(consent.choice.title) {
+            Button(consent.approval.displayTitle(for: consent.choice), role: decisionRole(consent.choice, for: consent.approval)) {
                 submit(consent)
             }
             .disabled(!store.isCurrentApprovalConsent(consent))
             .accessibilityIdentifier("room-confirm-choice")
             Button("Cancel", role: .cancel) {}
         } message: { consent in
-            Text(verbatim: [consent.approval.title, consent.approval.source].filter { !$0.isEmpty }.joined(separator: "\n"))
+            Text(verbatim: [consent.approval.displayTitle, consent.approval.source].filter { !$0.isEmpty }.joined(separator: "\n"))
         }
         .onChange(of: selected.map { store.isCurrentApprovalConsent($0) }) { _, current in
             if current == false { markReviewChanged() }
@@ -1407,10 +1408,11 @@ struct RoomApprovalView: View {
     private func approvalContent(_ approval: RoomApproval) -> some View {
         VStack(alignment: .leading, spacing: 22) {
             VStack(alignment: .leading, spacing: 8) {
-                RoomAvatar(name: approval.title, kind: .inbox, size: 54)
-                Text(approval.title)
+                RoomAvatar(name: approval.displayTitle, kind: .inbox, size: 54)
+                Text(approval.displayTitle)
                     .font(.title2.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("room-approval-title")
                 if !approval.source.isEmpty {
                     Text(approval.source)
                         .font(.subheadline)
@@ -1440,24 +1442,8 @@ struct RoomApprovalView: View {
                 Label("Request unavailable", systemImage: "tray")
                     .font(.subheadline)
             } else if approval.isRoomPending && !approval.choices.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    ForEach(approval.choices, id: \.id) { choice in
-                        Button {
-                            guard let consent = store.approvalConsent(for: approval, choice: choice),
-                                  consent.sessionID == openedSessionID else { markReviewChanged(); return }
-                            reviewChanged = false
-                            selected = consent
-                        } label: {
-                            Text(choice.title)
-                                .font(.headline)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .padding(.horizontal, 13)
-                        }
-                        .buttonStyle(.bordered)
-                        .accessibilityIdentifier("room-choice-\(choice.id)")
-                    }
-                }
-                .disabled(submission != nil)
+                approvalActions(approval)
+                    .disabled(submission != nil)
             } else {
                 Label(approval.roomStateTitle, systemImage: "info.circle")
                     .font(.subheadline)
@@ -1483,6 +1469,60 @@ struct RoomApprovalView: View {
         .padding(24)
         .frame(maxWidth: 560)
         .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private func approvalActions(_ approval: RoomApproval) -> some View {
+        if approval.isCardAccessRequest {
+            let durations: Set<String> = ["1d", "7d", "30d"]
+            let timed = approval.choices.filter { durations.contains($0.id) }
+            let directActions = dynamicType.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+            directActions {
+                ForEach(approval.choices.filter { !durations.contains($0.id) }) { choice in
+                    approvalButton(choice, for: approval)
+                }
+            }
+            if !timed.isEmpty {
+                Menu {
+                    ForEach(timed) { choice in
+                        Button(approval.displayTitle(for: choice)) { review(choice, for: approval) }
+                            .accessibilityIdentifier("room-choice-\(choice.id)")
+                    }
+                } label: {
+                    Label("Choose access duration", systemImage: "clock")
+                        .frame(minHeight: 44)
+                }
+                .accessibilityIdentifier("room-approval-duration")
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(approval.choices) { choice in approvalButton(choice, for: approval) }
+            }
+        }
+    }
+
+    private func approvalButton(_ choice: RoomApprovalChoice, for approval: RoomApproval) -> some View {
+        Button(role: decisionRole(choice, for: approval)) {
+            review(choice, for: approval)
+        } label: {
+            Text(approval.displayTitle(for: choice))
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                .padding(.horizontal, 13)
+        }
+        .buttonStyle(.bordered)
+        .accessibilityIdentifier("room-choice-\(choice.id)")
+    }
+
+    private func decisionRole(_ choice: RoomApprovalChoice, for approval: RoomApproval) -> ButtonRole? {
+        approval.isCardAccessRequest && choice.id == "deny" ? .destructive : nil
+    }
+
+    private func review(_ choice: RoomApprovalChoice, for approval: RoomApproval) {
+        guard let consent = store.approvalConsent(for: approval, choice: choice),
+              consent.sessionID == openedSessionID else { markReviewChanged(); return }
+        reviewChanged = false
+        selected = consent
     }
 
     private func submit(_ consent: RoomApprovalConsent) {

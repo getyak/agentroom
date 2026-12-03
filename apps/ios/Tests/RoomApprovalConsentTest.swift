@@ -88,6 +88,18 @@ struct RoomApprovalConsentTest {
         let card = try source(advertisesDigest: true, approval: ["id": "card_836a2d73-7345-45a3-80e6-85c79b077c61", "threadId": ""])
         let cardRow = card.roomApproval(card.approvals[0])
         precondition(cardRow.sourceConsent == .legacy)
+        precondition(cardRow.isCardAccessRequest && cardRow.displayTitle == cardRow.title)
+
+        let agentName = "Studio Agent"
+        let namedCard = try source(approval: [
+            "id": card.approvals[0].id, "threadId": "", "cardAgentName": agentName,
+            "choices": [["key": "once", "label": "允许本次对话"], ["key": "deny", "label": "不允许"]],
+        ])
+        let namedRow = namedCard.roomApproval(namedCard.approvals[0])
+        precondition(namedRow.displayTitle == String(localized: "Request to chat with \(agentName)"))
+        precondition(namedRow.displayTitle(for: namedRow.choices[0]) == String(localized: "Allow this conversation"))
+        precondition(namedRow.displayTitle(for: namedRow.choices[1]) == String(localized: "Decline"))
+        precondition(namedRow.choices[0].title == "允许本次对话")
         let cardConsent = RoomApprovalConsent(sessionID: session, approval: cardRow, choice: cardRow.choices[0],
             scope: .source(id: "source", origin: endpoint, deviceDigest: "paired", requestID: card.approvals[0].id))!
         let nullThread = try decisionReply(#"{"thread":null}"#)

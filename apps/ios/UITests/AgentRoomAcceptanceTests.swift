@@ -13,6 +13,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let agentName: String?
         let inference: InferenceContract?
         let alternateEmail: String
         let liveActivity: LiveActivityContract?
@@ -418,6 +419,100 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-friend-code-done", in: app))
         XCTAssertTrue(displayedFriendCode.waitForNonExistence(timeout: 8))
         XCTAssertTrue(identified("room-add-friend", in: app).isHittable)
+    }
+
+    @MainActor
+    func testGuestApprovalPresentation() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        let agentID = fixture.inference?.agentId ?? "agent_pi"
+        tap(prefix("room-agent-", ending: "/" + agentID, in: app))
+        tap(app.buttons["room-share-agent"])
+        tap(app.buttons["room-agent-share-audience-public"])
+        tap(app.buttons["room-create-agent-share"])
+        wait(identified("room-agent-share-receipt-public", in: app))
+        let visitor: Status = try await read("visitor-request", at: endpoint)
+        XCTAssertTrue(visitor.ok)
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(tab("Inbox", in: app))
+        let approval = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@", "room-approval-", "/card_"))
+            .firstMatch
+        tap(approval)
+        let title = app.staticTexts["room-approval-title"]
+        wait(title)
+        let agentName = try XCTUnwrap(fixture.agentName)
+        XCTAssertEqual(title.label, "Request to chat with \(agentName)")
+        wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
+        let allow = app.buttons["room-choice-once"]
+        let decline = app.buttons["room-choice-deny"]
+        wait(allow)
+        wait(decline)
+        XCTAssertEqual(allow.label, "Allow this conversation")
+        XCTAssertEqual(decline.label, "Decline")
+        XCTAssertTrue(allow.isHittable)
+        XCTAssertTrue(decline.isHittable)
+        capture("Guest request with localized approval and decline", in: app)
+
+        let confirmation = app.sheets.buttons["room-confirm-choice"].firstMatch
+        tap(decline)
+        wait(confirmation)
+        XCTAssertEqual(confirmation.label, "Decline")
+        let cancel = app.sheets.buttons["Cancel"].firstMatch
+        if cancel.exists && cancel.isHittable {
+            tap(cancel)
+        } else {
+            // The compact confirmation can present an anchored popover without a Cancel button.
+            let dismissRegion = app.otherElements["PopoverDismissRegion"].firstMatch
+            let popover = app.sheets["Confirm your decision"].firstMatch
+            wait(dismissRegion)
+            wait(popover)
+            let appFrame = app.frame
+            let region = dismissRegion.frame.intersection(appFrame)
+            let popoverFrame = popover.frame
+            let top = max(region.minY, popoverFrame.maxY) + 44
+            let bottom = region.maxY - 44
+            guard !popoverFrame.isEmpty, !region.isEmpty, top < bottom else {
+                XCTFail("Expected a tappable dismissal region below the guest approval popover.")
+                return
+            }
+            let offset = CGVector(dx: region.midX - appFrame.minX, dy: (top + bottom) / 2 - appFrame.minY)
+            app.coordinate(withNormalizedOffset: .zero).withOffset(offset).tap()
+        }
+        XCTAssertTrue(confirmation.waitForNonExistence(timeout: 8))
+        if fixture.inference != nil {
+            let pending: Status = try await read("check-visitor-pending", at: endpoint)
+            XCTAssertTrue(pending.ok, "Dismissing Decline should leave the original guest request pending.")
+        }
+
+        tap(app.buttons["room-approval-duration"])
+        let day = app.buttons["room-choice-1d"]
+        wait(day)
+        XCTAssertEqual(day.label, "Allow for up to 1 day")
+        tap(day)
+        wait(confirmation)
+        XCTAssertEqual(confirmation.label, "Allow for up to 1 day")
+        tap(confirmation)
+        wait(identified("room-approval-resolved-state", in: app))
+        let decided: Status = try await read("check-visitor-one-day-approval", at: endpoint)
+        XCTAssertTrue(decided.ok)
+        if fixture.inference != nil {
+            let receipt: Status = try await read("check-visitor-reply", at: endpoint, timeout: 125)
+            XCTAssertTrue(receipt.ok)
+        }
     }
 
     @MainActor
