@@ -174,7 +174,10 @@ export async function createPersonalServer(options = {}) {
   let mobileConfig, mobileStatus = 'disabled';
   try {
     mobileConfig = options.mobileCompanion === undefined ? await readMobileCompanionConfig(dataDir) : options.mobileCompanion;
-    if (mobileConfig) mobileStatus = 'starting';
+    if (mobileConfig) {
+      mobileStatus = 'starting';
+      if (options.workspaceDiscovery && mobileConfig.allowWebChats === undefined) mobileConfig = { ...mobileConfig, allowWebChats: true };
+    }
   } catch { mobileStatus = 'invalid_configuration'; }
   const store = new PersonalStore(dataDir);
   const friendCardSetting = 'friend-profile-agent-source';
@@ -303,6 +306,8 @@ export async function createPersonalServer(options = {}) {
       messenger.sync(detected);
       const source = previous ?? { id: key, owner: actorCode, sourceId: 'mac-' + randomUUID() };
       if (!previous) store.put('setting', source);
+      const sourceName = hostname().replace(/\.local$/i, '').slice(0, 80) || 'Mac';
+      if (state.accountWorkspaceAccess === true) startAccountWorkspace(actorCode, sourceName);
       const agents = store.list('contact').filter(contact => canPublishFriendCard(contact) && contact.binding &&
         (contact.added !== false || contact.binding.type === 'local' && contact.availability === 'ready'))
         .map(contact => messenger.publicContact(contact))
@@ -311,7 +316,7 @@ export async function createPersonalServer(options = {}) {
         .map(contact => ({ id: contact.id, name: contact.name.trim().slice(0, 80), description: '',
           status: (contact.availability || 'unknown').slice(0, 40) }));
       await friends.act({ action: 'mobile-source-discover', actorCode, sourceId: source.sourceId,
-        sourceName: hostname().replace(/\.local$/i, '').slice(0, 80) || 'Mac', agents,
+        sourceName, agents,
         ...(discoveryMatrix && { matrix: discoveryMatrix }) }, discoveryStop.signal);
     })().catch(() => {}).finally(() => {
       discoveryTask = null;
@@ -482,17 +487,19 @@ export async function createPersonalServer(options = {}) {
     }
     return result;
   };
-  const captureCompanionSession = () => {
+  const captureCompanionSession = ownerCode => {
     const current = friends.session;
-    if (!current?.credentialRef || current.profileCode !== mobileConfig?.ownerCode) return null;
+    if (!current?.credentialRef || current.profileCode !== ownerCode) return null;
     return { id: current.credentialRef,
       current: () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode };
   };
-  try {
-    mobileCompanion = mobileConfig && createMobileCompanion({
-      config: mobileConfig, store, messenger, decisions,
-      verifyOwner: (proof, ownerCode, sourceId) => verifyCompanionOwner(friends, proof, ownerCode, mobileConfig.publicOrigin, sourceId),
-      onPairingPrompt: options.onMobilePairingPrompt,
+  function makeMobileCompanion(config, accountWorkspace) {
+    const { ownerCode } = config ?? accountWorkspace;
+    const captureSession = () => captureCompanionSession(ownerCode);
+    return createMobileCompanion({
+      config, accountWorkspace, store, messenger, decisions,
+      verifyOwner: config && ((proof, owner, sourceId) => verifyCompanionOwner(friends, proof, owner, config.publicOrigin, sourceId)),
+      onPairingPrompt: config ? options.onMobilePairingPrompt : undefined,
       appendMessage: appendChatMessage,
       refreshAgents: async () => { const detected = await localAgents(); if (!switchPrepared && !shuttingDown) messenger.sync(detected); },
       onThreadChanged: (threadId, send) => { notify({ threadId }); if (send) worker.kick(); },
@@ -501,22 +508,19 @@ export async function createPersonalServer(options = {}) {
         if (switchPrepared || shuttingDown) throw new APIError(409, 'workspace_switching', '工作区正在切换，没有接受新的操作');
       },
       beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
-      canPublishCatalog: () => friends.session?.profileCode === mobileConfig.ownerCode,
+      canPublishCatalog: () => friends.session?.profileCode === ownerCode,
       publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
       publishThreadIndex: (index, ownerCode) => friends.actForProfile({ action: 'mobile-source-thread-index', actorCode: ownerCode, ...index }, ownerCode),
       onThreadIndexChanged: () => notify({ workspaceIndexChanged: true }),
       ownedWorkspaceRelay: {
-        captureSession: captureCompanionSession,
-        send(input, signal) {
-          const scoped = { ...input, actorCode: mobileConfig.ownerCode };
-          return signal ? friends.act(scoped, signal) : friends.actForProfile(scoped, mobileConfig.ownerCode);
-        },
+        captureSession,
+        send: (input, signal) => friends.act({ ...input, actorCode: ownerCode }, signal),
       },
-      activityRelay: {
-        captureSession: captureCompanionSession,
+      activityRelay: config && {
+        captureSession,
         send(input, session) {
           if (!session.current()) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
-          return friends.liveActivity({ ...input, actorCode: mobileConfig.ownerCode });
+          return friends.liveActivity({ ...input, actorCode: ownerCode });
         },
       },
       publishNotice: (notice, ownerCode) => {
@@ -551,7 +555,21 @@ export async function createPersonalServer(options = {}) {
         },
       },
     });
+  }
+  function startAccountWorkspace(ownerCode, sourceName) {
+    if (mobileCompanion || mobileStatus !== 'disabled') return;
+    const key = 'account-owned-workspace';
+    const prior = store.get('setting', key);
+    if (prior && (prior.ownerCode !== ownerCode || prior.origin !== friends.origin)) return;
+    const { sourceId } = prior ?? store.put('setting', { id: key, sourceId: randomUUID(), ownerCode, origin: friends.origin });
+    mobileCompanion = makeMobileCompanion(null, { sourceId, sourceName, ownerCode });
+    void mobileCompanion.listen();
+  }
+  try {
+    mobileCompanion = mobileConfig ? makeMobileCompanion(mobileConfig) : null;
   } catch { mobileStatus = 'invalid_configuration'; }
+  const configuredMobileCompanion = mobileCompanion;
+  const ownedWorkspaceActions = new Set(['owned-agent-sources', 'owned-agent-thread-index', 'owned-workspace-submit', 'owned-workspace-result']);
   const server = http.createServer(async (request, response) => {
     const mutating = !['GET', 'HEAD', 'OPTIONS'].includes(request.method) && request.url !== '/api/friends/watch';
     if (mutating) activeMutations++;
@@ -576,9 +594,17 @@ export async function createPersonalServer(options = {}) {
       const method = request.method;
       let match;
       if (path === '/api/friends') {
-        if (method === 'GET') return json(response, 200, localFriendState(await friends.state()));
+        if (method === 'GET') {
+          const state = await friends.state();
+          const localOwnedWorkspaceId = state.auth?.signedIn ? mobileCompanion?.ownedSourceId() : undefined;
+          return json(response, 200, localFriendState({ ...state, localOwnedWorkspaceId }));
+        }
         if (method === 'POST') {
           const { expectedProfileCode, ...body } = await readJSON(request);
+          if (ownedWorkspaceActions.has(body.action)) {
+            if (expectedProfileCode !== undefined && body.actorCode !== expectedProfileCode) invalid('无效的工作区账号请求');
+            return json(response, 200, await friends.act(body));
+          }
           if (body.action === 'set-local-profile-agent' || body.action === 'hide-published-profile-agent') {
             if (!friends.session) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
             if (expectedProfileCode === undefined && body.profileCode !== friends.session.profileCode) throw new APIError(409, 'friend_state_changed', '账号已切换，请刷新后重试');
@@ -1303,7 +1329,7 @@ export async function createPersonalServer(options = {}) {
   agentCardHost.start();
   scheduler.start(options.schedulerTickMs ?? 30_000);
   return {
-    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, mobileCompanion, agentWorkspaces: messenger.workspaces,
+    server, store, worker, scheduler, creation, providerApprovals, sharing, playrooms, playNetwork, federatedAgentHost, matrixOwnAgent, mobileCompanion: configuredMobileCompanion, agentWorkspaces: messenger.workspaces,
     updateWorkspaceMatrixConnection(value) {
       const connection = value?.origin && value?.userId ? { origin: value.origin, userId: value.userId } : undefined;
       if (connection?.origin === discoveryMatrix?.origin && connection?.userId === discoveryMatrix?.userId) return;
@@ -1359,9 +1385,9 @@ export async function createPersonalServer(options = {}) {
         discoveryTimer = setInterval(publishWorkspaceDiscovery, 45_000);
         discoveryTimer.unref();
       }
-      if (mobileCompanion) {
+      if (configuredMobileCompanion) {
         try {
-          await mobileCompanion.listen();
+          await configuredMobileCompanion.listen();
           mobileStatus = 'listening';
         } catch { mobileStatus = 'listener_unavailable'; }
       }

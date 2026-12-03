@@ -13,6 +13,7 @@ const model = process.env.AGENTROOM_IOS_REAL_MODEL;
 const liveActivityEnabled = process.env.AGENTROOM_IOS_TEST_LIVE_ACTIVITY === '1';
 const groupTimelineEnabled = process.env.AGENTROOM_IOS_GROUP_TIMELINE === '1';
 const draftSyncEnabled = process.env.AGENTROOM_IOS_DRAFT_SYNC === '1';
+const accountWorkspaceEnabled = process.env.AGENTROOM_IOS_ACCOUNT_WORKSPACE === '1';
 if (model !== undefined && !model.trim()) throw new Error('Set a Codex model for real iOS inference');
 if (model && liveActivityEnabled) throw new Error('Use separate fixtures for Codex inference and held Live Activity runs');
 
@@ -315,6 +316,7 @@ try {
   workspace = await openWorkspace('source', {
     port: 0, publicOrigin: sourceOrigin, ownerCode: phone.profile.code, pairingCodeHash: digest(pairingCode),
     sourceName: 'Fixture Mac', agentIds: [agentId], allowApprovals: true, allowSharing: true,
+    allowWebChats: accountWorkspaceEnabled,
   });
   await signInWorkspace(workspace, emails.phone, phone, 'Mac Codex');
   if (model) {
@@ -385,6 +387,7 @@ control = createServer(async (request, response) => {
         ...(liveActivity && { liveActivity }),
         ...(groupTimelineEnabled && { groupTimeline: true }),
         ...(draftSyncEnabled && { draftSync: true }),
+        ...(accountWorkspaceEnabled && { accountWorkspace: true }),
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
@@ -417,6 +420,27 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { ok: true });
     }
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'prepare-directories') {
+      const auth = { bearer: phone.sessionToken };
+      const names = ['Avery Chen', 'Jordan Lee', 'Morgan Park', 'Remy Kim', 'Sam Rivera', 'Taylor Zhao'];
+      const contacts = [];
+      for (const [index, name] of names.entries()) {
+        const contact = await enroll(`directory-${index}@example.test`, name);
+        const code = contact.profile.code;
+        const { relationship } = await friend({ action: 'request', code, version: 0 }, auth);
+        const result = await friend({ action: 'respond', code: phone.profile.code, version: relationship.version,
+          decision: 'accept' }, { bearer: contact.sessionToken });
+        if (result.relationship?.state !== 'accepted') throw new Error('Could not seed directory contact');
+        const favorite = index === 0 || index === 1;
+        const hidden = index === 1;
+        if (favorite) {
+          await friend({ action: 'contact-preferences-set', actorCode: phone.profile.code, code, version: 0, labels: ['Design team'],
+            labelsSet: true, favorite, hidden, alias: '', note: '' }, auth);
+        }
+        contacts.push(code);
+      }
+      return responseJSON(response, { favorite: contacts[0], hidden: contacts[1], other: contacts[2] });
+    }
     if (command === 'publish-received') {
       if (!receivedCards) {
         const share = async (name, recipient, localAgentId = randomUUID(), requireApproval = false) => {
@@ -731,7 +755,8 @@ control = createServer(async (request, response) => {
         item.status === 'completed' && item.localAgentId === 'codex' && item.executionSnapshot?.model === model);
       const reply = ownedRun && live.messages.some(message => message.role === 'assistant' && message.runId === ownedRun.id &&
         matchesReply(message.text, inference.owned));
-      return responseJSON(response, { ok: prompts.length === 1 && (!inference || Boolean(reply)) });
+      const pairingCount = accountWorkspaceEnabled ? workspace.store.list('mobile_companion_device').length : 0;
+      return responseJSON(response, { ok: prompts.length === 1 && (!inference || Boolean(reply)) && pairingCount === 0 });
     }
     if (command === 'source-identity' || command === 'check-source-retired') {
       const sourceId = workspace.store.get('setting', 'mobile-companion-source')?.sourceId;

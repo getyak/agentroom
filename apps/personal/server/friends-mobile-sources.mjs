@@ -275,7 +275,8 @@ export class FriendsMobileSources {
         knownSourceIds.some(id => typeof id !== 'string' || !sourceIdPattern.test(id)))) throw invalid();
     const rows = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
     const sources = rows.map(row => ({ id: row.source_id, name: row.source_name,
-      ...(includeOrigin && { origin: row.source_origin }),
+      ...(includeOrigin && row.source_origin && { origin: row.source_origin }),
+      ...(!row.source_origin && { webChat: { online: false } }),
       agents: JSON.parse(row.agents), updatedAt: new Date(row.updated_at).toISOString() }));
     const result = { sources };
     if (includeDiscovered) {

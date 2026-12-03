@@ -123,7 +123,11 @@ export function createOwnedWorkspaceWorker({ captureSession, send, source, nextE
       await task;
       if (active) {
         const { sourceId, epoch } = active.scope;
-        await send({ action: 'owned-workspace-withdraw', sourceId, epoch }).catch(() => {});
+        const withdrawal = { action: 'owned-workspace-withdraw', sourceId, epoch };
+        try { await send({ ...withdrawal, offline: true }); }
+        catch (error) {
+          if (error?.status === 400 && error.code === 'invalid_input') await send(withdrawal).catch(() => {});
+        }
       }
     },
   };

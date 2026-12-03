@@ -574,7 +574,8 @@ struct RoomAccountView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(source.name)
             if !source.status.isEmpty {
-                Text(LocalizedStringKey(source.status))
+                Text(source.accountWorkspace && source.status == "online"
+                     ? "Available with your account" : LocalizedStringKey(source.status))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

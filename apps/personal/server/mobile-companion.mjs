@@ -241,12 +241,12 @@ function projectCardRequest(request) {
 }
 
 export function createMobileCompanion({
-  config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing, groupSharing,
+  config: input, accountWorkspace, store, messenger, decisions, verifyOwner, appendMessage, sharing, groupSharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
   guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
   publishThreadIndex, onThreadIndexChanged = () => {}, onPairingPrompt = () => {},
 }) {
-  const config = checkConfig(input, true);
+  const config = accountWorkspace ? { ...accountWorkspace, allowWebChats: true } : checkConfig(input, true);
   let approvalConsentKey;
   let pendingPairing, pairingTimer;
   let closing = false;
@@ -281,7 +281,15 @@ export function createMobileCompanion({
   }
   const sessionScope = device => device?.ownerCode === config.ownerCode && (device.accessEpoch ?? 1) === config.accessEpoch &&
     (device.sourceId === undefined ? !config.sourceId : device.sourceId === source().sourceId);
-  const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents: config.agentIds, appendMessage, onThreadChanged, missing });
+  const selectedAgents = config.agentIds ?? {
+    has(id) {
+      const binding = store.get('contact', id)?.binding;
+      if (binding?.type === 'local') return true;
+      const connection = binding?.type === 'connection' && store.get('connection', binding.connectionId);
+      return Boolean(connection && !connection.node);
+    },
+  };
+  const chats = createWorkspaceAgentChats({ store, messenger, selectedAgents, appendMessage, onThreadChanged, missing });
   const { availableAgent, requireAgent, threadAgent, requireThread, threadDetail } = chats;
   const roomApprovals = config.allowWebApprovalDecisions
     ? createOwnedRoomApprovals({ store, decisions, availableAgent, threadAgent, afterDecision }) : undefined;
@@ -457,17 +465,19 @@ export function createMobileCompanion({
     });
   }
 
-  const catalog = () => [...config.agentIds].map(availableAgent).filter(Boolean).map(contact => {
+  const catalog = () => (config.agentIds ? [...config.agentIds] : store.list('contact').map(contact => contact.id))
+    .map(availableAgent).filter(Boolean).slice(0, 100).map(contact => {
       const info = messenger.publicContact(contact);
       return { id: info.id, name: info.name, description: info.card?.description ?? (info.description || ''), status: info.availability || 'unknown',
         canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId),
         ...(config.allowSharing && groupSharing?.canShareMobile(contact) && { canShareToGroup: true }) };
-  });
+    });
 
-  function threadIndex() {
+  function threadIndex(agents) {
+    const published = new Set(agents.map(agent => agent.id));
     return store.list('thread').flatMap(thread => {
       const agentId = threadAgent(thread);
-      if (!agentId || !identifierPattern.test(thread.id)) return [];
+      if (!published.has(agentId) || !identifierPattern.test(thread.id)) return [];
       return [{ id: thread.id, agentId, title: (thread.title?.trim() || requireAgent(agentId).name).slice(0, 80),
         updatedAt: Date.parse(thread.updatedAt) || Date.parse(thread.createdAt) || 0 }];
     }).sort((first, second) => first.id.localeCompare(second.id));
@@ -511,7 +521,7 @@ export function createMobileCompanion({
       guardRequest();
       const input = { ...source(), sourceOrigin: config.publicOrigin,
         agents: (agents || catalog()).map(({ id, name, description, status }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400), status: status.slice(0, 40) })) };
-      const threads = publishThreadIndex ? threadIndex() : [];
+      const threads = publishThreadIndex ? threadIndex(input.agents) : [];
       const indexFingerprint = digest(JSON.stringify(threads));
       const fingerprint = digest(JSON.stringify([input, indexFingerprint]));
       if (fingerprint === lastPublished && Date.now() - publishedAt < 30_000) return;
@@ -891,26 +901,37 @@ export function createMobileCompanion({
   server.headersTimeout = 5000;
   server.maxHeadersCount = 40;
 
+  function startPublication() {
+    publish();
+    webChats?.start();
+    activity?.start();
+    if (publishCatalog) {
+      catalogTimer = setInterval(() => publish(), 45_000);
+      catalogTimer.unref();
+    }
+  }
+
   return {
     address: () => server.address(),
+    ownedSourceId: () => canPublishCatalog() ? source().sourceId : undefined,
     conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread)
       ? `workspace/${source().sourceId}/${thread.id}` : undefined,
     conversationPreferenceReady: threadId => indexedThreads.has(threadId),
     publish, changed, scheduleThreadIndex, recheckPairingSession: () => { currentPairing(); },
-    listen: () => new Promise((resolve, reject) => {
-      server.once('error', reject);
-      server.listen(config.port, '127.0.0.1', () => {
-        server.off('error', reject);
-        resolve(server.address());
-        publish();
-        webChats?.start();
-        activity?.start();
-        if (publishCatalog) {
-          catalogTimer = setInterval(() => publish(), 45_000);
-          catalogTimer.unref();
-        }
+    async listen() {
+      if (accountWorkspace) {
+        startPublication();
+        return null;
+      }
+      return new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(config.port, '127.0.0.1', () => {
+          server.off('error', reject);
+          resolve(server.address());
+          startPublication();
+        });
       });
-    }),
+    },
     async close() {
       closing = true;
       clearPairing();

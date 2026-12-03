@@ -20,6 +20,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let matrix: MatrixContract?
         let groupTimeline: Bool?
         let draftSync: Bool?
+        let accountWorkspace: Bool?
     }
 
     private struct InferenceContract: Decodable {
@@ -177,6 +178,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.accountWorkspace == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_ACCOUNT_WORKSPACE=1.")
+        }
         let identity: SourceIdentity = try await read("source-identity", at: endpoint)
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
@@ -525,6 +529,74 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testCompactDirectoryFilters() async throws {
+        struct DirectoryContacts: Decodable { let favorite: String; let hidden: String; let other: String }
+
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run + "-directories"
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Friends", in: app))
+        let favorite = identified("room-friend-" + contacts.favorite, in: app)
+        let hidden = identified("room-friend-" + contacts.hidden, in: app)
+        let other = identified("room-friend-" + contacts.other, in: app)
+        wait(favorite)
+        wait(other)
+        XCTAssertFalse(hidden.exists)
+        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
+        XCTAssertLessThan(favorite.frame.height, 56)
+        let add = identified("room-add-friend", in: app)
+        let code = identified("room-my-qr", in: app)
+        let detail = identified("room-agent-owner-" + contacts.favorite, in: app)
+        XCTAssertGreaterThan(add.frame.width, 80)
+        XCTAssertGreaterThan(code.frame.width, 80)
+        XCTAssertLessThan(favorite.frame.minY - add.frame.maxY, 90)
+        XCTAssertGreaterThan(detail.frame.maxX, app.frame.maxX - 30)
+        capture("Compact Friends list", in: app)
+        tap(detail)
+        wait(identified("room-contact-identity", in: app))
+        back(in: app)
+        wait(favorite)
+
+        let contactFilter = identified("room-contact-filter", in: app)
+        tap(contactFilter)
+        tap(identified("room-contact-scope-favorites", in: app))
+        XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+        wait(favorite)
+        tap(contactFilter)
+        tap(identified("room-show-hidden-contacts", in: app))
+        wait(hidden)
+        XCTAssertFalse(other.exists)
+        capture("Favorite and hidden contacts", in: app)
+        tap(contactFilter)
+        tap(identified("room-contact-filter-reset", in: app))
+        wait(other)
+        XCTAssertTrue(hidden.waitForNonExistence(timeout: 5))
+
+        pairWorkspace(fixture, in: app)
+        let agent = prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app)
+        wait(agent)
+        capture("Compact Agent list", in: app)
+        let agentFilter = identified("room-agent-filter", in: app)
+        tap(agentFilter)
+        tap(identified("room-agent-scope-shared", in: app))
+        wait(identified("room-agent-filter-empty", in: app))
+        XCTAssertFalse(agent.exists)
+        tap(agentFilter)
+        tap(identified("room-agent-filter-reset", in: app))
+        wait(agent)
+        tap(agent)
+        wait(identified("room-open-agent-chat", in: app))
+    }
+
+    @MainActor
     func testFriendCodeSheetDismisses() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
@@ -682,6 +754,38 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(latest)
         XCTAssertTrue(latest.waitForNonExistence(timeout: 10))
         capture("End of the Agent reply after jumping to latest", in: app)
+    }
+
+    @MainActor
+    func testAccountWorkspaceOpensWithoutPairing() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.accountWorkspace == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_ACCOUNT_WORKSPACE=1.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        try await signIn(fixture, at: endpoint, in: app)
+
+        // The conversation already created on the Mac is visible before any pairing.
+        wait(prefix("room-chat-workspace/", ending: "/" + fixture.agentThreadID, in: app))
+        tap(tab("Agents", in: app))
+        tap(prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app))
+        XCTAssertFalse(identified("room-agent-pair-workspace", in: app).exists)
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+        let prompt = fixture.inference?.owned.prompt ?? "Continue the source conversation."
+        send(prompt, in: app)
+        wait(message(prompt, in: app))
+        wait(message(fixture.inference?.owned.reply ?? "Confirmed on the source Agent.", in: app),
+             timeout: fixture.inference == nil ? 25 : 125)
+        let receipt: Status = try await read("read-source", at: endpoint)
+        XCTAssertTrue(receipt.ok, "Expected the original Mac thread to record one send and have zero paired devices")
     }
 
     @MainActor

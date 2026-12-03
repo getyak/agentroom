@@ -342,7 +342,7 @@ test('a verified Web session receives the result only from its opted-in workspac
   assert.equal((await worker('claim', hello, otherMac)).status, 404);
   assert.equal((await browser('claim', hello)).status, 401);
   assert.deepEqual(await worker('claim', hello), { status: 200, request: null });
-  assert.equal((await worker('submit', open)).status, 401);
+  assert.equal((await worker('submit', { ...open, agentId: 'unpublished' })).status, 404);
   assert.equal((await browser('submit', open, outsider, { ...actor, actorCode: outsider.code })).status, 404);
   assert.equal((await browser('submit', { ...open, agentId: 'unpublished' })).status, 404);
   const admitted = await browser('submit', open);
@@ -384,7 +384,45 @@ test('a verified Web session receives the result only from its opted-in workspac
   assert.equal(sourceLogoutRequest.status, 200);
   assert.equal((await call('auth-logout', mac.token, { actorCode: mac.code })).status, 200);
   assert.equal((await browser('result', { requestId: sourceLogoutRequest.requestId }, secondTab)).status, 404);
-  assert.equal((await browser('submit', { ...open, clientId: randomUUID() }, secondTab)).status, 404);
+  assert.equal((await browser('submit', { ...open, clientId: randomUUID() }, secondTab)).status, 503);
+  const catalog = await call('owned-agent-sources', null, { actorCode: mac.code }, secondTab);
+  assert.deepEqual(catalog.sources.find(source => source.id === sourceId).webChat, { online: false });
+});
+
+test('revoking a native login removes its claimed workspace work without disabling another login', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const mac = await login('workspace-sessions');
+  addTime(61_000);
+  const phone = await login('workspace-sessions');
+  addTime(61_000);
+  const other = await login('workspace-sessions');
+  const actor = { actorCode: mac.code, sourceId };
+  const agent = { id: 'agent_pi', name: 'Pi', description: '', status: 'ready' };
+  const presence = { ...actor, epoch: 1, claim: randomToken() };
+  const opening = { ...actor, agentId: agent.id, operation: 'open', clientId: randomUUID() };
+  assert.equal((await call('mobile-source-publish', mac.token, { sourceId, sourceName: 'Mac source', agents: [agent] })).status, 200);
+  assert.deepEqual(await call('owned-workspace-claim', mac.token, presence), { status: 200, request: null });
+  const { requestId } = await call('owned-workspace-submit', phone.token, opening);
+  assert.ok(requestId);
+  assert.equal((await call('owned-workspace-claim', mac.token, presence)).request.id, requestId);
+  assert.equal((await call('owned-workspace-result', other.token, { ...actor, requestId })).status, 404);
+
+  const { sessions } = await call('auth-sessions', phone.token, { actorCode: mac.code });
+  const { id: sessionId } = sessions.find(session => session.current);
+  assert.equal((await call('auth-revoke-session', other.token, { actorCode: mac.code, sessionId })).status, 200);
+  assert.equal((await call('owned-workspace-finish', mac.token, { ...presence, requestId, result: { unavailable: true } })).status, 404);
+  assert.deepEqual(await call('owned-workspace-claim', mac.token, presence), { status: 200, request: null });
+  assert.equal((await call('owned-workspace-result', phone.token, { ...actor, requestId })).status, 401);
+
+  const admitted = await call('owned-workspace-submit', other.token, opening);
+  assert.equal(admitted.status, 200);
+  assert.notEqual(admitted.requestId, requestId);
+  assert.equal((await call('owned-workspace-claim', mac.token, presence)).request.id, admitted.requestId);
+
+  addTime(30_001);
+  const catalog = await call('mobile-source-list', other.token);
+  assert.deepEqual(catalog.sources.find(source => source.id === sourceId).webChat, { online: false });
+  assert.equal((await call('owned-workspace-submit', other.token, { ...opening, clientId: randomUUID() })).status, 503);
 });
 
 test('owned Web approval previews require exact publisher, session, epoch and fresh opt-in', async t => {
@@ -423,7 +461,7 @@ test('owned Web approval previews require exact publisher, session, epoch and fr
   assert.deepEqual((await catalog()).sources[0].webApprovalPreview, { online: true });
   assert.equal((await browser('submit', command(), outsider, outsider.code)).status, 404);
   assert.equal((await browser('submit', command(), outsider)).status, 409);
-  assert.equal((await worker('submit', command())).status, 401);
+  assert.equal((await worker('submit', command())).status, 404);
   assert.equal((await browser('submit', { ...command(), agentId: agent.id })).status, 400);
   const request = command();
   const submitted = await browser('submit', request);

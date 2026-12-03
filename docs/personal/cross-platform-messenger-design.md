@@ -4,14 +4,14 @@
 
 ## 现状与交付顺序
 
-三端可在同一 Friends 服务使用同一验证账号，同步名片、关系、个人已读及文字私聊或群。Mac 和 iPhone 可连接 Friends 服务提供的同一个托管 Matrix 身份，每台设备保存各自的登录和加密密钥。独立 Web 工作区连接用户所选 Matrix 身份，使用自己的浏览器设备。用户从配对 Mac 继续自己的 Agent 会话及审批。 [Friends](friends.md) · [联邦会话](../matrix-events.md) · [iPhone](../../apps/ios/README.md) · [Web 工作区](web-workspace.md)
+三端可在同一 Friends 服务使用同一验证账号，同步名片、关系、个人已读及文字私聊或群。Mac 和 iPhone 可连接 Friends 服务提供的同一个托管 Matrix 身份，每台设备保存各自的登录和加密密钥。独立 Web 工作区连接用户所选 Matrix 身份，使用自己的浏览器设备。用户通过同账号中继继续自己 Mac 工作区的原 Agent 会话。私有配对仍支持来源已开放的审批、附件和活动跟踪。 [Friends](friends.md) · [联邦会话](../matrix-events.md) · [iPhone](../../apps/ios/README.md) · [Web 工作区](web-workspace.md)
 
 | 已合入的路线 | 客户端范围与操作 |
 | --- | --- |
 | Friends 私聊和群 | Mac、iPhone、Web 支持文字、引用及表情回应。能力开启后，已互加和验证的私聊可在三端发送 JPEG。历史按可见范围分页，看到新消息后同步本人的已读位置。 |
 | 标准加密 Matrix 会话 | 独立 Web 和 iPhone 读写文字，按房间分页查看旧消息。引用定位已载入的原消息。JPEG、PNG 和不超过 64 KiB 的 `.txt`、`.md` 经明确点击查看，权限失效或原消息撤回时关闭预览。Web 在当前会话用另一台可信设备进行短码核验。Web 的图片与文本附件发送分别由默认关闭的构建开关控制。 |
 | Mac 的现有加密好友房 | 新接受方的 Mac 可发布兼容的加密通知。接受方的 iPhone 在同一账号下可核对通知与旧回执的确切关联，联系人房的完整时间线仍按后续阶段验收。 |
-| 配对 Mac 的自有 Agent | iPhone 可继续原会话，选取最多三份 UTF‑8 小文件，读写已获准的操作，并跟踪确切运行。Web 可按来源许可打开指定会话和获准的审批摘要。 |
+| Mac 工作区的自有 Agent | 同账号的 iPhone、Mac 和 Web 默认可以打开并继续在线来源的原文字会话。私有配对支持 iPhone 的文本附件、已获准审批和运行跟踪。Web 审批仍由来源显式授权。 |
 | 收到的 Agent 和用户审阅的转交 | 受众匹配的名片进入当前账号的请求和会话。iPhone 可将自己 Agent 的一段回复放进已获授权好友 Agent 的空白草稿，再由用户确认发送。 |
 | 会话与设备 | iPhone 的账号页区分当前 iPhone、浏览器及其它 AgentRoom 会话。Web 标签页发生 Friends 登录变化时，隐藏旧账号内容并向服务端重新确认。受管 Matrix Web 可在同站 HTTPS 检查资格和取消设备预留。 |
 

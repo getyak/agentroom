@@ -1,0 +1,17 @@
+.im-app .im-dialog.im-owned-workspaces.modal {
+  width: min(680px, calc(100vw - 28px));
+  --web-bg: var(--im-sidebar);
+  --web-panel: var(--im-paper);
+  --web-tint: var(--im-blue-soft);
+  --web-ink: var(--im-ink);
+  --web-muted: var(--im-muted);
+  --web-line: var(--im-line);
+  --web-accent: var(--im-blue);
+  --web-danger: var(--danger);
+}
+
+.im-owned-workspace-catalog { padding: 12px; }
+.im-owned-workspace-catalog .web-agent-catalog { margin: 0; }
+.im-owned-workspace-chat { height: min(550px, calc(100dvh - 150px)); min-height: 170px; }
+.im-owned-workspace-chat .web-chat-back { display: inline-flex; }
+.im-owned-workspace-chat .web-identity { background: var(--web-tint); }
