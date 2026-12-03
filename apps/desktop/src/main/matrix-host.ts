@@ -589,8 +589,7 @@ export class MatrixHost {
             if (this.signingOut || this.authorityEpoch !== epoch || this.directoryEpoch !== directoryEpoch) return;
             this.promotingShares.add(edge.roomId);
             try {
-              directory = await this.agentAction({ action: "apply-invitation-directory", owner, scope, receiptId: edge.channelGeneration,
-                selections: draft.selections, showAllFriendProfiles: draft.showAllFriendProfiles });
+              directory = await this.agentAction({ action: "apply-invitation-directory", owner, scope, receiptId: edge.channelGeneration, selections: draft.selections });
             } finally {
               this.promotingShares.delete(edge.roomId);
             }
@@ -602,23 +601,17 @@ export class MatrixHost {
           if (!current()) return;
           if (profile?.epoch && profile.revision) {
             const interval = Math.floor(Date.now() / 300_000);
-            const payloads = [
-              ...(profile.roster ? [{ kind: "profile-roster" as const, agents: profile.roster }] : []),
-              { kind: "profile-card" as const, names: profile.cards.map(card => card.name) },
-            ];
-            for (const payload of payloads) {
-              if (!current()) return;
-              const key = `${payload.kind}:${edge.roomId}`;
-              const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
-                edge.channelGeneration, edge.peerDeviceIds, interval, profile.epoch, profile.revision, payload])).digest("hex");
-              if (this.sharedTransactions.get(key) === transactionId) continue;
+            const key = `profile:${edge.roomId}`;
+            const transactionId = createHash("sha256").update(JSON.stringify([key, owner, edge.peerMxid, edge.membershipGeneration,
+              edge.channelGeneration, edge.peerDeviceIds, interval, profile])).digest("hex");
+            if (this.sharedTransactions.get(key) !== transactionId) {
               const controller = new AbortController();
               this.directorySends.add(controller);
               try {
                 await this.publishDevicePacket({ owner, peerIdentityKey: edge.peerIdentityKey,
-                  envelope: { version: 1, ...payload, transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
+                  envelope: { version: 1, kind: "profile-card", transactionId, addressedTo: edge.peerMxid, createdAt: Date.now(),
                     roomId: edge.roomId, membershipGeneration: edge.membershipGeneration, channelGeneration: edge.channelGeneration,
-                    profileEpoch: profile.epoch, profileRevision: profile.revision } },
+                    profileEpoch: profile.epoch, profileRevision: profile.revision, names: profile.cards.map(card => card.name) } },
                 AbortSignal.any([controller.signal, AbortSignal.timeout(18_000)]));
                 if (!controller.signal.aborted) this.sharedTransactions.set(key, transactionId);
               } catch { /* Retry during the next verified sync. */ }
@@ -681,9 +674,9 @@ export class MatrixHost {
       }
       case "agent-share": {
         const directory = await this.changeAgentVisibility(() => this.agentAction!({ action: "save-directory", owner, scope,
-          input: { expectedVersion: command.expectedVersion, selections: command.selections, showAllFriendProfiles: command.showAllFriendProfiles } }));
+          input: { expectedVersion: command.expectedVersion, selections: command.selections } }));
         const directoryEpoch = this.directoryEpoch;
-        if (command.selections !== undefined && shareDraft?.peerMxid === scope.peerMxid && epoch === this.authorityEpoch) {
+        if (shareDraft?.peerMxid === scope.peerMxid && epoch === this.authorityEpoch) {
           await this.send({ action: "agent-share-draft-ack", roomId: edge.roomId, receiptId: edge.channelGeneration,
             ...(shareDraft.draftId ? { draftId: shareDraft.draftId } : {}) });
         }

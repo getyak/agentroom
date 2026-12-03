@@ -13,7 +13,7 @@ const buildInfo = (() => {
   catch { return { revision: "unknown-source", automation: 0, browserWorkspace: 0 }; }
 })();
 const sourceRevision = buildInfo.revision;
-const federatedRuntimeFiles = ["agent-call-permissions.mjs", "friend-agent-roster.mjs", "agent-card-profile.mjs", "native-agent-card-portrait.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
+const federatedRuntimeFiles = ["agent-call-permissions.mjs", "agent-card-profile.mjs", "native-agent-card-portrait.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
 const bundledRuntimeFiles = ["integration-sdks.mjs", "agent-card-portrait.mjs"];
 
 const friendsRuntimeFiles = ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-managed-web-reservations.mjs", "friends-groups.mjs", "friends-dining.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-approval.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"];

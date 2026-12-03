@@ -1,19 +1,16 @@
 import { MessageCircle, ShieldCheck } from "lucide-react";
 import type { ReactNode } from "react";
 import { Avatar } from "./ContactAvatar";
-import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedFriendAgentProfile, FederatedOutgoingCall, FederatedRemoteAgentCard } from "./federated-agent-contract";
+import type { FederatedAgentCandidate, FederatedAgentCard, FederatedAgentSelection, FederatedOutgoingCall, FederatedRemoteAgentCard } from "./federated-agent-contract";
 import "./friend-share.css";
 
 const availabilityLabel = { ready: "最近可用", unavailable: "最近不可用", unknown: "状态未确认" };
 const availabilityRank = { ready: 0, unknown: 1, unavailable: 2 };
 const capabilityLabel = { conversation: "对话", "read-only": "只读协作" };
-const profileStatusLabel: Record<FederatedFriendAgentProfile["status"], string> = {
-  available: "可用", busy: "忙碌", waiting: "等待处理", offline: "离线", setup: "待配置", unknown: "状态未确认",
-};
 const compareAgentCards = (a: FederatedAgentCard | FederatedAgentCandidate, b: FederatedAgentCard | FederatedAgentCandidate) =>
   availabilityRank[a.availability] - availabilityRank[b.availability] || a.name.localeCompare(b.name, "zh-CN") || a.agentId.localeCompare(b.agentId);
 
-function DirectoryIdentity({ id, name, avatar, onIdentity, children }: Pick<FederatedFriendAgentProfile, "name" | "avatar"> & {
+function DirectoryIdentity({ id, name, avatar, onIdentity, children }: Pick<FederatedAgentCard, "name" | "avatar"> & {
   id: string; onIdentity?(): void; children: ReactNode;
 }) {
   const portrait = <Avatar contact={{ id, kind: "agent", name, color: avatar?.palette ?? "teal", avatar }} size="small" />;
@@ -30,73 +27,59 @@ function CardCapability({ capability }: { capability: FederatedAgentCard["capabi
 }
 
 function CardAvailability({ availability }: { availability: FederatedAgentCard["availability"] }) {
-  return <span><i data-availability={availability} aria-hidden="true" />{availabilityLabel[availability]}</span>;
+  return <span data-testid="federated-agent-status" data-status={availability}>
+    <i data-availability={availability} aria-hidden="true" />{availabilityLabel[availability]}
+  </span>;
 }
 
-type DirectoryEntry = Pick<FederatedFriendAgentProfile, "name" | "avatar"> & {
-  key: string; id: string; status?: FederatedFriendAgentProfile["status"]; card?: FederatedRemoteAgentCard;
-};
-
-export function FederatedAgentCards({ cards = [], profiles, names = [], outgoing = [], waiting = "暂未收到完整的 Agent 列表。", onCall, onIdentity }: {
-  cards?: readonly FederatedRemoteAgentCard[]; profiles?: readonly FederatedFriendAgentProfile[]; names?: readonly string[];
+export function FederatedAgentCards({ cards = [], names = [], outgoing = [], waiting, onCall, onIdentity }: {
+  cards?: readonly FederatedRemoteAgentCard[]; names?: readonly string[];
   outgoing?: readonly FederatedOutgoingCall[]; waiting?: string;
   onCall?(card: FederatedRemoteAgentCard): void; onIdentity?(card: FederatedRemoteAgentCard): void;
 }) {
-  const cardByTarget = new Map(cards.map(card => [card.targetKey, card]));
-  const profileEntries = (profiles ?? []).map(({ key, targetKey, name, avatar, status }): DirectoryEntry => {
-    const card = targetKey ? cardByTarget.get(targetKey) : undefined;
-    return { key: `profile:${key}`, id: key, name, avatar: avatar ?? card?.avatar ?? null, status, card };
-  });
-  const representedTargets = new Set(profileEntries.flatMap(({ card }) => card ? [card.targetKey] : []));
-  const representedNames = new Set([...cards.map(card => card.name), ...profileEntries.map(entry => entry.name)]);
-  const unmatchedCards = cards.filter(card => !representedTargets.has(card.targetKey)).sort(compareAgentCards);
-  const namesOnly = [...new Set(names)].filter(name => !representedNames.has(name));
-  const entries: DirectoryEntry[] = [
-    ...profileEntries,
-    ...unmatchedCards.map(card => ({ key: `card:${card.targetKey}`, id: card.agentId, name: card.name, avatar: card.avatar, card })),
-    ...namesOnly.map((name): DirectoryEntry => ({ key: `name:${name}`, id: name, name, avatar: null, status: "unknown" })),
-  ];
+  const directoryNames = new Set(cards.map(card => card.name));
+  const namesOnly = [...new Set(names)].filter(name => !directoryNames.has(name));
   return <section className="contact-agent-directory" aria-label="好友的 Agent" data-testid="federated-agent-cards">
     <h3>好友的 Agent</h3>
     {onCall && cards.some(card => card.availability === "ready") && <p className="contact-agent-hint">首次对话需要好友审批。</p>}
-    {entries.length > 0 && <ul className="contact-agent-list" role="list" data-testid="matrix-friend-agent-profile">
-      {entries.map(({ key, id, name, avatar, status, card }) => {
-        const previous = card && outgoing.findLast(call => call.targetKey === card.targetKey);
+    {(cards.length > 0 || namesOnly.length > 0) && <ul className="contact-agent-list" role="list" data-testid="matrix-friend-agent-profile">
+      {[...cards].sort(compareAgentCards).map(card => {
+        const previous = outgoing.findLast(call => call.targetKey === card.targetKey);
         const awaiting = previous && (previous.state === "pending" || previous.state === null);
         const hasConversation = previous && !["denied", "expired", "revoked"].includes(previous.state ?? "");
-        const action = awaiting ? "查看申请" : hasConversation ? "继续对话" : card?.availability === "ready" ? "申请对话" : "查看对话";
-        return <li className="contact-agent-entry" key={key} data-testid="federated-agent-card">
+        const action = awaiting ? "查看申请" : hasConversation ? "继续对话" : card.availability === "ready" ? "申请对话" : "查看对话";
+        return <li className="contact-agent-entry" key={`card:${card.targetKey}`} data-testid="federated-agent-card">
           <div className="contact-agent-entry-main">
-            <DirectoryIdentity id={id} name={name} avatar={avatar}
-              onIdentity={card && onIdentity && card.identityFiles?.length ? () => onIdentity(card) : undefined}>
-              {status ? <span className="contact-agent-status" data-status={status} data-testid="federated-agent-status">
-                <i aria-hidden="true" />{profileStatusLabel[status]}
-              </span> : card && <CardAvailability availability={card.availability} />}
-              {card && <CardCapability capability={card.capability} />}
+            <DirectoryIdentity id={card.agentId} name={card.name} avatar={card.avatar}
+              onIdentity={onIdentity && card.identityFiles?.length ? () => onIdentity(card) : undefined}>
+              <CardAvailability availability={card.availability} />
+              <CardCapability capability={card.capability} />
               {awaiting && <span>{previous.state === "pending" ? "等待好友审批" : "申请待确认"}</span>}
             </DirectoryIdentity>
-            {!!card?.skills.length && <ul className="friends-directory-skills" aria-label="已公开技能">{card.skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
+            {card.skills.length > 0 && <ul className="friends-directory-skills" aria-label="已公开技能">{card.skills.map(skill => <li key={skill}>{skill}</li>)}</ul>}
           </div>
-          {card && onCall && (card.availability === "ready" || previous) && <button className="contact-agent-action" type="button"
-            data-testid="federated-agent-call-open" aria-label={`${name}：${action}`}
+          {onCall && (card.availability === "ready" || previous) && <button className="contact-agent-action" type="button"
+            data-testid="federated-agent-call-open" aria-label={`${card.name}：${action}`}
             onClick={() => onCall(card)}>{action}</button>}
         </li>;
       })}
+      {namesOnly.map(name => <li className="contact-agent-entry" key={`name:${name}`} data-testid="federated-agent-card">
+        <span><strong dir="auto">{name}</strong><small>仅展示</small></span>
+      </li>)}
     </ul>}
-    {profiles === undefined ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
-      entries.length === 0 && <p className="contact-agent-empty" role="status">这位好友暂无可见的 Agent。</p>}
+    {waiting ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
+      cards.length === 0 && namesOnly.length === 0 && <p className="contact-agent-empty" role="status">这位好友暂无可见的 Agent。</p>}
   </section>;
 }
 
-export function FederatedAgentSelector({ candidates, selections, onChange, disabled, legend = "向这位好友展示" }: {
+export function FederatedAgentSelector({ candidates, selections, onChange, disabled }: {
   candidates: readonly FederatedAgentCandidate[];
   selections: readonly FederatedAgentSelection[];
   onChange(selections: FederatedAgentSelection[]): void;
   disabled?: boolean;
-  legend?: string;
 }) {
   return <fieldset className="friends-options" data-testid="federated-agent-selector" disabled={disabled}>
-    <legend>{legend}</legend>
+    <legend>向这位好友展示</legend>
     {candidates.length ? [...candidates].sort(compareAgentCards).map(candidate => {
       const selection = selections.find(item => item.agentId === candidate.agentId);
       const availableFiles = candidate.identityFiles ?? [];

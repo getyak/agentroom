@@ -207,7 +207,7 @@ function MatrixPreviewNames({ names, open }: { names: string[]; open?(): void })
   </section>;
 }
 
-const agentDirectoryNeedsVerification = "核验加密身份后会同步完整名单和状态。";
+const agentDirectoryNeedsVerification = "核验加密身份后会同步好友展示的 Agent。";
 
 export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents, onOpenAgent, onImported }: {
   room: MatrixRoomSummary; account?: string; act: MatrixAction; bridge?: PersonalDesktopBridge;
@@ -340,9 +340,10 @@ export function MatrixInvitationCard({ room, contacts, pending, respond, showIde
     </span>}
     {room.invitationNote && <p>{room.invitationNote}</p>}
     {!room.encrypted && <small>等待确认加密状态</small>}
-    {room.kind === "contact" && <small>核验后，好友可以查看你已添加且设为可见的 Agent。首次对话仍由你审批。</small>}
-    {candidates.length > 0 && <FederatedAgentSelector candidates={candidates} selections={selections}
-      onChange={setEdited} disabled={pending} legend="好友可以申请对话的 Agent" />}
+    {candidates.length > 0 && <>
+      <FederatedAgentSelector candidates={candidates} selections={selections} onChange={setEdited} disabled={pending} />
+      <small>核验身份后展示选中的 Agent。实际调用权限需要另行确认。</small>
+    </>}
     <div className="friends-actions">
       <button className="friends-button primary" type="button" data-testid="matrix-accept" disabled={pending || !room.encrypted}
         onClick={() => respond({ action: "accept", roomId: room.id, ...(edited ? {

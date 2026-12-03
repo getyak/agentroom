@@ -27,20 +27,17 @@ const room = { id: '!friend:example.test', title: 'Neo', kind: 'contact', member
 const snapshot = { state: 'ready', account: { mxid: '@owner:example.test', deviceId: 'SYNTHETIC', homeserver: 'https://example.test' }, rooms: [room] };
 const publication = { agentId: 'researcher', name: '研究助手', avatar: null, capability: 'conversation', availability: 'ready',
   publicationId: 'published-researcher', publicationVersion: 1, targetKey: 'researcher-key', skills: [] };
-const friendAgentProfiles = [
-  { key: 'research-profile', name: '研究助手', avatar: null, status: 'available', targetKey: publication.targetKey },
-  { key: 'offline-profile', name: '资料助手', avatar: defaultAgentAvatar({ id: 'offline', name: '资料助手', color: 'pink' }), status: 'offline' },
-  { key: 'setup-profile', name: '资料助手', avatar: null, status: 'setup' },
-  { key: 'busy-profile', name: '写作助手', avatar: null, status: 'busy' },
-];
-const roster = { ready: true, cards: [publication], friendAgentProfiles, candidates: [], shared: null,
+const unavailable = { agentId: 'other-researcher', name: publication.name, capability: 'conversation', availability: 'unavailable',
+  avatar: defaultAgentAvatar({ id: 'other-researcher', name: publication.name, color: 'pink' }), publicationId: 'published-other-researcher',
+  publicationVersion: 1, targetKey: 'unavailable-researcher-key', skills: [] };
+const sharedDirectory = { ready: true, cards: [publication, unavailable], profileNames: ['资料助手', publication.name], candidates: [], shared: null,
   requests: [], grants: [], artifacts: [], identityRequests: [], identityOutbox: [] };
 const browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' && { channel: 'chrome' }) });
 try {
   const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
   const errors = [], calls = [];
   page.on('pageerror', error => errors.push(error.message));
-  let profiles;
+  let directory;
   let outgoing = [];
   await page.exposeFunction('fixtureMatrix', command => {
     if (command.action === 'agent-call') {
@@ -49,7 +46,7 @@ try {
         publicationId: publication.publicationId, state: 'pending', purpose: command.purpose, createdAt: Date.now(), sentAt: Date.now() }];
     }
     return { ...snapshot, messages: [], ...(['agent-view', 'agent-call'].includes(command.action) &&
-      { agents: { ...roster, cards: profiles?.length ? roster.cards : [], friendAgentProfiles: profiles, outgoing } }) };
+      { agents: directory && { ...directory, outgoing } }) };
   });
   await page.addInitScript(() => {
     window.agentStudioPersonal = {
@@ -71,17 +68,22 @@ try {
   const card = page.getByTestId('matrix-contact-card');
   const rows = card.getByTestId('federated-agent-card');
   await expect(card.getByTestId('matrix-agents-waiting')).toBeVisible();
-  profiles = [];
+  directory = { ...sharedDirectory, cards: [], profileNames: [] };
   await page.evaluate(() => window.refreshRoster());
-  await expect(card.getByTestId('federated-agent-cards')).toContainText('这位好友暂无可见的 Agent');
-  profiles = friendAgentProfiles;
+  await expect(card.getByTestId('federated-agent-cards')).toContainText('这位好友暂无可见的 Agent', { timeout: 12_000 });
+  directory = sharedDirectory;
   await page.evaluate(() => window.refreshRoster());
-  await expect(rows).toHaveCount(4);
-  await expect(rows.filter({ hasText: '资料助手' })).toHaveCount(2);
-  for (const state of ['available', 'offline', 'setup', 'busy']) {
+  await expect(rows).toHaveCount(3);
+  await expect(rows.filter({ hasText: '研究助手' })).toHaveCount(2);
+  for (const state of ['ready', 'unavailable']) {
     await expect(card.getByTestId('federated-agent-status').and(card.locator(`[data-status="${state}"]`))).toBeVisible();
   }
-  const portrait = rows.filter({ has: page.getByTestId('federated-agent-status').and(page.locator('[data-status="offline"]')) })
+  const nameOnly = rows.filter({ hasText: '资料助手' });
+  await expect(nameOnly).toContainText('仅展示');
+  await expect(nameOnly.getByTestId('federated-agent-status')).toHaveCount(0);
+  await expect(nameOnly.getByTestId('im-avatar-image')).toHaveCount(0);
+  await expect(nameOnly.getByTestId('federated-agent-call-open')).toHaveCount(0);
+  const portrait = rows.filter({ has: page.getByTestId('federated-agent-status').and(page.locator('[data-status="unavailable"]')) })
     .getByTestId('im-avatar-image');
   await expect(portrait).toBeVisible();
   await expect.poll(() => portrait.evaluate(image => image.complete && image.naturalWidth > 0)).toBe(true);
@@ -89,7 +91,7 @@ try {
   if (evidence) await card.screenshot({ path: resolve(evidence, 'friends-agent-roster-contacts.png') });
   await card.getByTestId('matrix-contact-send').click();
   await page.getByTestId('matrix-chat-contact').click();
-  await expect(rows).toHaveCount(4);
+  await expect(rows).toHaveCount(3);
   await page.setViewportSize({ width: 390, height: 720 });
   await expect(card).toBeVisible();
   assert(await card.evaluate(node => node.scrollWidth <= node.clientWidth), 'Friend roster should fit the narrow profile');
@@ -102,7 +104,7 @@ try {
   assert.equal(calls.length, 1);
   assert.equal(calls[0].publicationId, publication.publicationId);
   assert.deepEqual(errors, []);
-  console.log('PASS Contacts and chat show the same Agent roster, distinct statuses and the pending approval');
+  console.log('PASS Contacts and chat show authorized directory status, keep legacy names separate, and open the exact approval');
 } finally {
   await browser.close();
   await new Promise(resolve => server.close(resolve));

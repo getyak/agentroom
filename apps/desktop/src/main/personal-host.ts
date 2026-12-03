@@ -40,8 +40,8 @@ export type FederatedAgentCommand =
     { action: "candidates" | "requests" | "device-conversations" | "approval-inbox" }
     | { action: "directory"; scope: FederatedFriendScope; includeDefaults?: boolean }
     | { action: "profile-shared"; scope: FederatedFriendScope }
-    | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections?: FederatedAgentSelection[]; showAllFriendProfiles?: boolean } }
-    | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[]; showAllFriendProfiles?: true }
+    | { action: "save-directory"; scope: FederatedFriendScope; input: { expectedVersion: number; selections: FederatedAgentSelection[] } }
+    | { action: "apply-invitation-directory"; scope: FederatedFriendScope; receiptId: string; selections: FederatedInvitationSelection[] }
     | { action: "device-view"; scope: FederatedFriendScope; targetKey?: string; groupRoomId?: string }
     | { action: "group-agent-view"; roomId: string }
     | { action: "import-agent-template"; scope: FederatedFriendScope; input: AgentTemplateImport }
@@ -64,7 +64,7 @@ export type FederatedAgentCommand =
 export type FederatedReply = {
   "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
   "profile-visibility": FederatedReply["profile-list"];
-  "profile-shared": FederatedReply["profile-list"] & { roster?: import("../../../personal/src/federated-agent-contract").FederatedAgentRosterEntry[] };
+  "profile-shared": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;

@@ -206,16 +206,16 @@ test("identity messages bind the proposed version and carry body-free decision r
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, requestVersion: 1 } }, now), undefined);
 });
 
-test("friend roster packets expose bounded status without call or workspace fields", () => {
+test("the verified name-only profile codec rejects Agent presence and portable IDs", () => {
   const now = 1_800_000_200_000;
-  const agent = { id: "a".repeat(32), name: "Offline Researcher", status: "offline", avatar: null };
-  const frame = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
-    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64), kind: "profile-roster",
-    profileEpoch: "valid-profile-epoch", profileRevision: 1, agents: [agent] };
-  assert.deepEqual(readAgentDeviceEnvelope(frame, now), frame);
-  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [agent, agent] }, now), undefined);
-  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [{ ...agent, publicationId: "unapproved" }] }, now), undefined);
-  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [{ ...agent, status: "invented" }] }, now), undefined);
+  const base = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
+  const profile = { ...base, kind: "profile-card", profileEpoch: "legacy-profile-epoch", profileRevision: 1, names: ["Adopted Agent"] };
+  assert.deepEqual(readAgentDeviceEnvelope(profile, now), profile);
+  const agents = [{ id: "f".repeat(32), name: profile.names[0], avatar: null, status: "busy" }];
+  assert.equal(readAgentDeviceEnvelope({ ...profile, agents }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "profile-roster", profileEpoch: profile.profileEpoch,
+    profileRevision: profile.profileRevision, agents }, now), undefined);
 });
 
 test("identity snapshots leave the version-one card directory readable to older devices", () => {
