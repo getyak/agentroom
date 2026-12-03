@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 enum RoomMatrixSendOutcome: Sendable {
@@ -16,12 +17,13 @@ struct RoomMatrixComposerState {
     private(set) var text = ""
     private var revision = UUID()
     private var pendingID: UUID?
-    private var unconfirmedText: String?
+    private var unconfirmedFingerprints: Set<SHA256.Digest> = []
 
-    var hasUnknownOutcome: Bool { unconfirmedText != nil }
+    var hasUnknownOutcome: Bool { !unconfirmedFingerprints.isEmpty }
 
     var canSend: Bool {
-        pendingID == nil && text != unconfirmedText && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard pendingID == nil, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        return !hasUnknownOutcome || !unconfirmedFingerprints.contains(Self.fingerprint(text))
     }
 
     mutating func replaceText(_ value: String) {
@@ -45,10 +47,14 @@ struct RoomMatrixComposerState {
         switch outcome {
         case .notInvoked: break
         case .queueAccepted:
-            unconfirmedText = nil
             if revision == submission.revision { replaceText("") }
         case .unknown:
-            unconfirmedText = submission.text
+            unconfirmedFingerprints.insert(Self.fingerprint(submission.text))
         }
+    }
+
+    private static func fingerprint(_ text: String) -> SHA256.Digest {
+        // Preserve String's canonical Unicode equality without keeping the submitted text.
+        SHA256.hash(data: Data(text.precomposedStringWithCanonicalMapping.utf8))
     }
 }

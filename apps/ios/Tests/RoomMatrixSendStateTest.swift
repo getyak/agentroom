@@ -32,6 +32,36 @@ struct RoomMatrixSendStateTest {
         composer.replaceText(unknown.text)
         precondition(composer.begin() == nil)
 
+        let laterOutcomes: [RoomMatrixSendOutcome] = [.queueAccepted, .unknown, .notInvoked]
+        let forgotten = laterOutcomes.filter { outcome in
+            var editor = RoomMatrixComposerState()
+            editor.replaceText("first draft")
+            let first = editor.begin()!
+            editor.complete(first, outcome: .unknown)
+            editor.replaceText("second draft")
+            let second = editor.begin()!
+            editor.replaceText("first draft")
+            editor.complete(second, outcome: outcome)
+            precondition(editor.text == "first draft")
+            let firstIsBlocked = editor.begin() == nil && editor.hasUnknownOutcome
+            if case .unknown = outcome, firstIsBlocked {
+                editor.replaceText("second draft")
+                precondition(editor.begin() == nil, "The second unknown submission must also stay blocked")
+            }
+            return !firstIsBlocked
+        }
+        precondition(forgotten.isEmpty, "Later outcomes forgot the first unknown submission: \(forgotten)")
+
+        var canonicalEditor = RoomMatrixComposerState()
+        canonicalEditor.replaceText("caf\u{00E9}")
+        let canonicalSubmission = canonicalEditor.begin()!
+        canonicalEditor.complete(canonicalSubmission, outcome: .unknown)
+        canonicalEditor.replaceText("cafe\u{0301}")
+        precondition(canonicalEditor.begin() == nil, "Equivalent Unicode must stay blocked")
+        canonicalEditor = RoomMatrixComposerState()
+        canonicalEditor.replaceText("caf\u{00E9}")
+        precondition(canonicalEditor.canSend && !canonicalEditor.hasUnknownOutcome)
+
         composer.replaceText("will move")
         let oldRoom = composer.begin()!
         composer = RoomMatrixComposerState()
