@@ -415,6 +415,27 @@ export async function createPersonalServer(options = {}) {
     if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
     return result;
   };
+  const localDirectPeer = thread => {
+    if (thread.kind !== 'direct' || thread.purpose || thread.sharedAgent || thread.federatedAgentScope || thread.memberIds?.length !== 2 ||
+        !thread.memberIds.includes('self')) return null;
+    const peerId = thread.memberIds.find(id => id !== 'self');
+    const peer = peerId && store.get('contact', peerId);
+    return peer && !peer.externalGuest && !peer.systemRole && peer.added !== false &&
+      (peer.kind === 'human' && !peer.binding || peer.kind === 'agent' && peer.binding?.type === 'local') ? peer : null;
+  };
+  const localTextSendReceipt = 'local_text_send_receipt';
+  const appendLocalChatMessage = (thread, body) => {
+    const originalLength = thread.messages.length;
+    const result = appendChatMessage(thread, body);
+    const message = result.messages[originalLength];
+    if (localDirectPeer(thread) && typeof body.text === 'string' && body.text.trim() && body.mode === undefined &&
+        body.replyTo == null && !body.attachments?.length && !body.workspaceFiles?.length &&
+        message?.role === 'user' && message.contactId === 'self') {
+      const links = store.get(localTextSendReceipt, thread.id)?.byMessage ?? {};
+      store.put(localTextSendReceipt, { id: thread.id, byMessage: { ...links, [message.id]: body.clientId } });
+    }
+    return result;
+  };
   const captureCompanionSession = () => {
     const current = friends.session;
     if (!current?.credentialRef || current.profileCode !== mobileConfig?.ownerCode) return null;
@@ -996,8 +1017,11 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && (match = path.match(/^\/api\/threads\/([^/]+)$/))) {
         const thread = store.require('thread', match[1]);
         const { attention } = attentionFor(thread);
+        const links = localDirectPeer(thread) && store.get(localTextSendReceipt, thread.id)?.byMessage;
+        const localTextSendClientIds = links && thread.messages.flatMap(message => links[message.id] ? [links[message.id]] : []);
         return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.state(thread),
-          attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]) });
+          attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]),
+          ...(localTextSendClientIds?.length && { localTextSendClientIds }) });
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/read$/))) {
         const body = await readJSON(request);
@@ -1034,7 +1058,7 @@ export async function createPersonalServer(options = {}) {
         if (store.require('thread', threadId).kind) messenger.sync(detected);
         const result = store.idempotent(`threads:${threadId}:messages`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
-          if (thread.kind) return appendChatMessage(thread, body);
+          if (thread.kind) return appendLocalChatMessage(thread, body);
           const input = acceptedLocalInput(body, detected);
           store.appendRun(thread, input); return store.put('thread', thread);
         });
