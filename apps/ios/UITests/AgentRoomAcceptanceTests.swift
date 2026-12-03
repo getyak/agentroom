@@ -231,6 +231,86 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendsTextAppearsBeforeReceipt() async throws {
+        continueAfterFailure = false
+        let (app, endpoint) = try await openIMFixture()
+        defer { app.terminate() }
+        let action = [URLQueryItem(name: "action", value: "send")]
+        let held: Status = try await read("hold-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(held.ok)
+
+        send("Hello from the iPhone account.", in: app)
+        wait(identified("room-friends-text-sending", in: app), timeout: 4)
+        let composer = identified("room-message-composer", in: app)
+        XCTAssertNotEqual(composer.value as? String, "Hello from the iPhone account.")
+        composer.typeText("Queued follow-up")
+        tap(app.buttons["room-message-send"])
+        wait(identified("room-friends-text-queued", in: app), timeout: 4)
+        composer.typeText("Next draft")
+
+        let released: Status = try await read("release-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(released.ok)
+        wait(message("Hello from the iPhone account.", in: app), timeout: 8)
+        wait(message("Queued follow-up", in: app), timeout: 8)
+        XCTAssertEqual(composer.value as? String, "Next draft")
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Next draft".count))
+        XCTAssertNotEqual(composer.value as? String, "Next draft")
+        let received: Status = try await read("read-friend", at: endpoint)
+        XCTAssertTrue(received.ok)
+    }
+
+    @MainActor
+    func testFriendsTimelineRefreshesWhileInboxPreviewWaits() async throws {
+        continueAfterFailure = false
+        let (app, endpoint) = try await openIMFixture()
+        defer { app.terminate() }
+        let action = [URLQueryItem(name: "action", value: "mobile-inbox")]
+        let held: Status = try await read("hold-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(held.ok)
+        let sent: Status = try await read("live-friend-message", at: endpoint)
+        XCTAssertTrue(sent.ok)
+        wait(message("Desktop followed up while the chat was open.", in: app), timeout: 5)
+        let released: Status = try await read("release-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(released.ok)
+    }
+
+    @MainActor
+    func testFriendsTimelineConfirmsCommittedTextBeforeSendResponse() async throws {
+        continueAfterFailure = false
+        let (app, endpoint) = try await openIMFixture()
+        defer { app.terminate() }
+        let action = [URLQueryItem(name: "action", value: "send"), URLQueryItem(name: "phase", value: "response")]
+        let held: Status = try await read("hold-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(held.ok)
+        let text = "Committed before the response"
+        send(text, in: app)
+        wait(message(text, in: app), timeout: 8)
+        XCTAssertFalse(identified("room-friends-text-sending", in: app).exists)
+        let delivered: Status = try await read("count-im", at: endpoint, queryItems: [.init(name: "text", value: text)])
+        XCTAssertTrue(delivered.ok)
+        let released: Status = try await read("release-im", at: endpoint, queryItems: action)
+        XCTAssertTrue(released.ok)
+    }
+
+    @MainActor
+    private func openIMFixture() async throws -> (XCUIApplication, URL) {
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let prepared: Status = try await read("prepare-im", at: endpoint)
+        XCTAssertTrue(prepared.ok)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Friends", in: app))
+        tap(identified("room-friend-" + fixture.peerCode, in: app))
+        wait(identified("room-message-composer", in: app))
+        wait(app.buttons["room-message-send"])
+        return (app, endpoint)
+    }
+
+    @MainActor
     func testFriendsAndSourceJourney() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
