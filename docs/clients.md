@@ -313,6 +313,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 
 Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation.
 
+好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，`federated-agent-status` 的 `data-status` 是最近同步的状态。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
+
 加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
 
 Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。已核验好友的档案直接列出 Agent，提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。核验加密身份和进阶共享授权在聊天详情里。好友 Agent 的首条消息进入主人审批，获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，点击输入栏的「请我的 Agent 回答」可选择已添加的本机 Agent。只有勾选近期私聊记录时，Agent 才会使用本条消息之前已解密且可见的近期消息。回答以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。

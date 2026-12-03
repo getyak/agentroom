@@ -78,7 +78,10 @@ function publicationBinding(agent, profileVersion) {
 }
 
 function normalizedSelections(input) {
-  if (!fields(input, ['expectedVersion', 'selections']) || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 || !Array.isArray(input.selections) || input.selections.length > maxAgents) throw badDirectory();
+  if (!fields(input, ['expectedVersion', 'selections', 'showAllFriendProfiles']) ||
+      !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 0 ||
+      !Array.isArray(input.selections) || input.selections.length > maxAgents ||
+      (input.showAllFriendProfiles !== undefined && typeof input.showAllFriendProfiles !== 'boolean')) throw badDirectory();
   const seen = new Set();
   return input.selections.map(selection => {
     if (!fields(selection, ['agentId', 'skillIds', 'identityFiles', 'allowTemplateImport']) || !identifier(selection.agentId) || seen.has(selection.agentId) ||
@@ -156,7 +159,8 @@ export class FederatedAgentDirectory {
       manual: previous?.manual ?? Boolean(previous?.selectionEpoch || previous?.publications.length), publications: active ? previous.publications : [] };
   }
 
-  publishProjection({ directoryId, epochId, ownerMxid, previous, manual }, publications, { selected = previous?.selectionEpoch === epochId, enforceSize = false } = {}) {
+  publishProjection({ directoryId, epochId, ownerMxid, previous, manual }, publications,
+    { selected = previous?.selectionEpoch === epochId, enforceSize = false, showAllFriendProfiles = previous?.showAllFriendProfiles } = {}) {
     let cards = this.project(publications, ownerMxid);
     const selectionEpoch = selected ? epochId : null;
     const revision = (previous?.revision ?? 0) + 1;
@@ -173,11 +177,11 @@ export class FederatedAgentDirectory {
       }
       cards = minimal;
     }
-    if (previous?.epochId === epochId && (previous.selectionEpoch ?? null) === selectionEpoch &&
+    if (previous?.epochId === epochId && (previous.selectionEpoch ?? null) === selectionEpoch && previous.showAllFriendProfiles === showAllFriendProfiles &&
       canonical(previous.publications) === canonical(publications) && canonical(previous.cards) === canonical(cards)) {
       return { version: 1, revision: previous.revision, cards };
     }
-    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch, manual: manual || selected });
+    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch, manual: manual || selected, showAllFriendProfiles });
     return { version: 1, revision, cards };
   }
 
@@ -222,11 +226,12 @@ export class FederatedAgentDirectory {
       });
       // A temporary loss of runtime proof makes a card unavailable without ending its conversation.
       const dormant = automatic ? state.publications.filter(item => !publications.some(current => current.agentId === item.agentId)) : [];
-      return this.publishProjection(state, [...publications, ...dormant].slice(0, maxAgents), { selected: !automatic, enforceSize: !automatic && expands });
+      return this.publishProjection(state, [...publications, ...dormant].slice(0, maxAgents),
+        { selected: !automatic, enforceSize: !automatic && expands, showAllFriendProfiles: input.showAllFriendProfiles });
     });
   }
 
-  applyInvitation(scope, selections) {
+  applyInvitation(scope, selections, showAllFriendProfiles) {
     const friend = this.friend(scope);
     if (!friend) throw friendUnverified();
     const state = this.state(friend);
@@ -239,7 +244,8 @@ export class FederatedAgentDirectory {
       const skills = skillCatalog(agent);
       return [{ agentId, skillIds: skillIds.filter(id => skills.has(id)) }];
     });
-    return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections: selected });
+    return this.save(scope, { expectedVersion: state.previous?.revision ?? 0, selections: selected,
+      ...(state.previous?.showAllFriendProfiles === undefined && !state.manual && { showAllFriendProfiles }) });
   }
 
   currentAgent(publication, ownerMxid, resolveAgent = this.resolveAgent) {
@@ -284,9 +290,23 @@ export class FederatedAgentDirectory {
     });
   }
 
-  hasManualSelection(scope) {
+  profileSelection(scope) {
     const friend = this.friend(scope);
-    return friend ? this.state(friend).manual : true;
+    if (!friend) return new Set();
+    const state = this.state(friend);
+    if (state.previous?.showAllFriendProfiles ?? !state.manual) return null;
+    return new Set(state.publications.map(item => item.agentId));
+  }
+
+  setProfileSelection(scope, expectedVersion, showAllFriendProfiles) {
+    if (typeof showAllFriendProfiles !== 'boolean') throw badDirectory();
+    return this.store.transaction(() => {
+      const friend = this.friend(scope);
+      if (!friend) throw friendUnverified();
+      const state = this.state(friend);
+      if ((state.previous?.revision ?? 0) !== expectedVersion) throw revisionConflict();
+      return this.publishProjection(state, state.publications, { showAllFriendProfiles });
+    });
   }
 
   view(scope, { includeDefaults = false } = {}) {

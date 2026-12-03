@@ -82,6 +82,7 @@ jobs:
           node dev/group-im-acceptance.mjs
           node dev/group-avatar-acceptance.mjs
           node dev/agent-profile-ui-acceptance.mjs
+          AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friend-agent-roster" node dev/friend-agent-roster-acceptance.mjs
           AGENTROOM_CARDS_EVIDENCE_DIR=output/playwright/local-agent-cards node dev/local-agent-cards-acceptance.mjs
           node dev/platform-agent-cards-acceptance.mjs
           node dev/chat-tools-acceptance.mjs
@@ -118,6 +119,7 @@ jobs:
             output/playwright/group-im/
             output/playwright/group-avatars/
             output/playwright/agent-profile-ui/
+            ${{ runner.temp }}/friend-agent-roster/
             output/playwright/local-agent-cards/
             output/playwright/platform-agent-cards/
             output/playwright/cc-switch/
