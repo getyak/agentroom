@@ -215,6 +215,60 @@ try {
   await page.unroute(endpoint, interceptSend);
   page.off('request', observeReceipt);
   console.log('PASS lost successful relay response, opaque browser history, same-thread recovery, and one Web send');
+
+  const expiryScope = { actorCode: owner.profile.code, sourceId: source.id, agentId, threadId: original.id, clientId: webSends[0] };
+  const originalRoute = page.url();
+  const exactRoute = new URL(originalRoute);
+  exactRoute.searchParams.set('thread', original.id);
+  await page.evaluate(({ scope, href }) => {
+    history.replaceState({ ...history.state, agentroomOwnedSendReceipt: { ...scope, recordedAt: Date.now() } }, '', href);
+  }, { scope: expiryScope, href: exactRoute.href });
+  const releaseExpiredReceipt = Promise.withResolvers();
+  const readBeforeChoice = [];
+  let choseNewDraft = false;
+  let sampledReceipt = false;
+  let heldResult;
+  const holdReceipt = async route => {
+    const input = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+    if (sampledReceipt && !choseNewDraft && input?.action === 'owned-workspace-submit') readBeforeChoice.push(input.operation);
+    if (sampledReceipt || input?.action !== 'owned-workspace-result' || input.clientId !== expiryScope.clientId) return route.fallback();
+    sampledReceipt = true;
+    const response = await route.fetch({ timeout: 10_000 });
+    heldResult = { status: response.status(), body: await response.json() };
+    await releaseExpiredReceipt.promise;
+    await route.fulfill({ response });
+  };
+  await page.route(endpoint, holdReceipt);
+  try {
+    await page.reload();
+    await expect(chat.getByTestId('web-owned-chat-send-recovery')).toContainText('正在核对');
+    await expect.poll(() => heldResult, { timeout: 12_000 }).toEqual({ status: 200, body: { state: 'complete' } });
+    await page.evaluate(() => {
+      const realNow = Date.now;
+      Date.now = () => realNow() + 120_000;
+      window.restoreOwnedSendClock = () => { Date.now = realNow; delete window.restoreOwnedSendClock; };
+    });
+    releaseExpiredReceipt.resolve();
+    const newDraft = chat.getByTestId('web-owned-chat-new-draft');
+    await expect(newDraft).toBeVisible();
+    await expect(chat.getByTestId('web-owned-chat-send')).toBeDisabled();
+    await expect(chat.getByTestId('web-owned-chat-message')).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event('online')));
+    assert.deepEqual(readBeforeChoice, []);
+    await page.evaluate(() => window.restoreOwnedSendClock());
+    choseNewDraft = true;
+    await newDraft.click();
+    await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
+    assert.deepEqual(readBeforeChoice, []);
+    assert.equal((await page.evaluate(() => history.state)).agentroomOwnedSendReceipt, undefined);
+    await page.evaluate(href => history.replaceState(history.state, '', href), originalRoute);
+  } finally {
+    releaseExpiredReceipt.resolve();
+    await page.evaluate(() => window.restoreOwnedSendClock?.()).catch(() => {});
+    await page.unroute(endpoint, holdReceipt);
+  }
+  console.log('PASS a compact result crossing its local receipt deadline requires a new draft before the exact thread is read');
+
   await page.reload();
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await expect(replies).toHaveCount(2);

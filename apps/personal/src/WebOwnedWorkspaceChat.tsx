@@ -9,7 +9,7 @@ import { useConversationPreferences } from "./conversation-preferences";
 import { clearOwnedSendReceipt, ownedSendReceiptExpired, readOwnedSendReceipt, storeOwnedSendReceipt,
   type OwnedSendReceipt } from "./owned-workspace-send-history";
 
-type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown" };
+type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
 export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, onClose, onSessionChanged }: {
   actorCode: string;
@@ -72,7 +72,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     let timer: number | undefined;
     let loading = false;
     const read = async (first = false) => {
-      if (controller.signal.aborted || loading || busy.current || (!first && document.hidden)) return;
+      if (controller.signal.aborted || loading || busy.current || pendingRef.current?.expiredDuringLookup ||
+          (!first && document.hidden)) return;
       window.clearTimeout(timer);
       loading = true;
       const version = mutation.current;
@@ -88,6 +89,11 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
             try {
               const state = await readOwnedWorkspaceSendReceipt(receipt, controller.signal);
               if (!current()) return;
+              if (ownedSendReceiptExpired(receipt)) {
+                updatePending({ receipt, state: "unknown", expiredDuringLookup: true });
+                setError("");
+                return;
+              }
               if (state === "waiting") { setError(""); return; }
               confirmed = receipt;
             } catch (failure) {
@@ -112,7 +118,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         if (current()) report(failure);
       } finally {
         loading = false;
-        if (!controller.signal.aborted && (pendingRef.current?.state !== "unknown" || threadRef.current || initialThreadId !== undefined)) {
+        if (!controller.signal.aborted && !pendingRef.current?.expiredDuringLookup &&
+            (pendingRef.current?.state !== "unknown" || threadRef.current || initialThreadId !== undefined)) {
           timer = window.setTimeout(wake, 3500);
         }
       }
