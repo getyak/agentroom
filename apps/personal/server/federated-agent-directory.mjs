@@ -1,5 +1,4 @@
-import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
-import { agentCardIcons } from './agent-card-profile.mjs';
+import { normalizeAgentAvatar } from './agent-avatar.mjs';
 import { canonical } from './decisions.mjs';
 import { APIError, digest, id } from './store.mjs';
 
@@ -19,8 +18,7 @@ const roomId = value => token(value) && value.startsWith('!') && value.length > 
 const label = (value, max) => typeof value === 'string' && value.trim() && value.trim().length <= max && !/[\x00-\x1f\x7f<>\\/]/u.test(value) ? value.trim() : null;
 const publicSeed = (seed, agentId) => /^[A-Za-z0-9_.-]{1,128}$/.test(seed) || seed === `agentroom:${agentId}`;
 const epochFields = ['ownerMxid', 'peerMxid', 'roomId', 'peerIdentityKey', 'membershipGeneration', 'channelGeneration', 'sourceDeviceId'];
-const cardFields = ['agentId', 'publicationId', 'publicationVersion', 'name', 'avatar', 'capability', 'availability', 'skills', 'identityFiles', 'allowTemplateImport', 'cardDetails'];
-const cardDetailFields = ['description', 'harness', 'color', 'icon'];
+const cardFields = ['agentId', 'publicationId', 'publicationVersion', 'name', 'avatar', 'capability', 'availability', 'skills', 'identityFiles', 'allowTemplateImport'];
 export const shareableIdentityPaths = ['IDENTITY.md', 'SOUL.md', 'AGENTS.md'];
 export const validIdentityText = text => typeof text === 'string' && Buffer.byteLength(text) <= 2048 && !text.includes('\0');
 
@@ -70,17 +68,8 @@ function eligible(agent) {
 }
 
 function agentSummary(agent) {
-  const { cardDetails } = agent;
-  return { agentId: agent.id, name: label(agent.name, 80), avatar: agentAvatar(agent), ...(cardDetails && { cardDetails: readCardDetails(cardDetails) }), capability: agent.capability,
+  return { agentId: agent.id, name: label(agent.name, 80), avatar: agentAvatar(agent), capability: agent.capability,
     availability: availability.includes(agent.availability) ? agent.availability : 'unknown' };
-}
-
-function readCardDetails(details) {
-  if (!fields(details, cardDetailFields) || typeof details.description !== 'string' ||
-      details.description.length > 300 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(details.description) ||
-      !['codex', 'pi'].includes(details.harness) || !avatarChoices.palette.includes(details.color) || !agentCardIcons.includes(details.icon)) throw badDirectory();
-  const { description, harness, color, icon } = details;
-  return { description, harness, color, icon };
 }
 
 function publicationBinding(agent, profileVersion) {
@@ -119,9 +108,7 @@ export function readFederatedAgentDirectory(value) {
     agents.add(card.agentId); publications.add(card.publicationId);
     const identityFiles = readIdentityFiles(card.identityFiles, true);
     if (card.allowTemplateImport !== undefined && (card.allowTemplateImport !== true || !identityFiles.length)) throw badDirectory();
-    const details = card.cardDetails === undefined ? null : readCardDetails(card.cardDetails);
     return { agentId: card.agentId, publicationId: card.publicationId, publicationVersion: card.publicationVersion, name: card.name, avatar,
-      ...(details && { cardDetails: details }),
       capability: card.capability, availability: card.availability, skills: [...card.skills], ...(identityFiles.length ? { identityFiles } : {}),
       ...(card.allowTemplateImport ? { allowTemplateImport: true } : {}) };
   });
@@ -175,21 +162,14 @@ export class FederatedAgentDirectory {
     const revision = (previous?.revision ?? 0) + 1;
     const fits = value => Buffer.byteLength(JSON.stringify({ version: 1, revision, cards: value })) <= maxDirectoryBytes;
     if (!fits(cards)) {
-      const legacy = cards.map(({ cardDetails: _details, ...card }) => card);
-      if (enforceSize && !fits(legacy)) throw new APIError(400, 'federated_agent_directory_too_large', '这位好友的分享目录超过大小限制，请减少已选文件或技能');
+      if (enforceSize) throw new APIError(400, 'federated_agent_directory_too_large', '这位好友的分享目录超过大小限制，请减少已选文件或技能');
       // Optional details can be compacted to deliver a current directory, including withdrawals.
-      const minimal = legacy.map(({ identityFiles: _identity, allowTemplateImport: _template, ...card }) => ({ ...card, skills: [] }));
+      const minimal = cards.map(({ identityFiles: _identity, allowTemplateImport: _template, ...card }) => ({ ...card, skills: [] }));
       while (!fits(minimal)) minimal.pop();
       for (let index = 0; index < minimal.length; index++) {
         const fallback = minimal[index];
-        minimal[index] = legacy[index];
+        minimal[index] = cards[index];
         if (!fits(minimal)) minimal[index] = fallback;
-      }
-      for (let index = 0; index < minimal.length; index++) {
-        const { cardDetails } = cards[index];
-        if (!cardDetails) continue;
-        minimal[index].cardDetails = cardDetails;
-        if (!fits(minimal)) delete minimal[index].cardDetails;
       }
       cards = minimal;
     }

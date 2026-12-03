@@ -224,12 +224,6 @@ test("identity snapshots leave the version-one card directory readable to older 
   assert.deepEqual(withTemplate.templateImports, [true]);
   assert.deepEqual(readAgentDeviceEnvelope({ ...frame, ...withTemplate }, now), { ...frame, ...withTemplate });
   assert.equal(readAgentDeviceEnvelope({ ...frame, templateImports: ["true"] }, now), undefined);
-  const details = { description: "Finds train routes", harness: "codex", color: "teal", icon: "auto" } as const;
-  const withDetails = wireAgentDirectory({ ...directory, cards: [{ ...directory.cards[0]!, cardDetails: details }] });
-  assert.deepEqual(withDetails.directory, wire.directory);
-  assert.deepEqual(withDetails.cardDetails, [details]);
-  assert.deepEqual(readAgentDeviceEnvelope({ ...frame, ...withDetails }, now), { ...frame, ...withDetails });
-  assert.equal(readAgentDeviceEnvelope({ ...frame, cardDetails: {} }, now), undefined);
 });
 
 test("template import accepts local runtime and version references without caller-supplied file contents", () => {

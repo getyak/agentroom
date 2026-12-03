@@ -227,6 +227,13 @@ export type AgentInfo = {
 };
 export type AgentOrigin = "local" | "remote-device" | "friend" | "service";
 export type AgentUsage = { checkedAt: string; days: { date: string; tokens: number }[] };
+export type AgentCardDetails = {
+  description: string;
+  harness: "codex" | "pi";
+  color: AgentAvatar["palette"];
+  icon: "auto" | "spark" | "code" | "research" | "write" | "compass" | "brain" | "person";
+};
+
 export type Contact = {
   taskTeamIdentity?: string;
   agentInfo?: AgentInfo;
@@ -236,7 +243,7 @@ export type Contact = {
   systemRole?: "guide";
   externalGuest?: boolean; groupLegacy?: boolean;
   avatar?: AgentAvatar | null;
-  card?: import("./federated-agent-contract").AgentCardDetails & { avatar: AgentAvatar | null };
+  card?: AgentCardDetails & { avatar: AgentAvatar | null };
   avatarActivity?: AvatarActivity;
   followsDeviceAvatar?: boolean;
   presence?: Presence | null;

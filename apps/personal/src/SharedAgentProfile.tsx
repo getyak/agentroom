@@ -3,8 +3,7 @@ import type { ReactNode } from "react";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
 import { AgentOriginTag } from "./AgentOriginTag";
 import "./profile-cards.css";
-import type { AgentAvatar, Contact } from "./types";
-import type { AgentCardDetails } from "./federated-agent-contract";
+import type { AgentAvatar, AgentCardDetails, Contact } from "./types";
 
 export type SharedAgentCard = {
   name: string;
@@ -19,7 +18,7 @@ export type SharedAgentCard = {
   };
 };
 
-export const agentCardHarnessNames = { codex: "Codex", pi: "Pi" };
+const agentCardHarnessNames = { codex: "Codex", pi: "Pi" };
 
 export function ownedAgentCardPortrait(contact: Contact): AvatarContact {
   const { card } = contact;
