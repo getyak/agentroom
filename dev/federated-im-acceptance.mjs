@@ -998,8 +998,8 @@ async function verifyAgentRequest(a, b) {
       await bob.getByTestId('matrix-chat-contact').click();
       const profile = bob.getByTestId('matrix-contact-card');
       const passive = profile.getByTestId('federated-agent-card').filter({ hasText: passiveAgentName });
-      await passive.getByTestId('federated-agent-status').waitFor({ timeout: 45_000 });
-      await passive.getByTestId('im-avatar-image').waitFor();
+      await passive.getByText('仅展示', { exact: true }).waitFor({ timeout: 45_000 });
+      assert.equal(await passive.getByTestId('federated-agent-status').count(), 0);
       assert.equal(await passive.getByTestId('federated-agent-call-open').count(), 0);
       const remoteProfile = profile.getByTestId('federated-agent-card').filter({ hasText: friendAgentName });
       await remoteProfile.getByTestId('federated-agent-status').waitFor();

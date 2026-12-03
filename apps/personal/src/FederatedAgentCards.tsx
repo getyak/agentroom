@@ -30,15 +30,15 @@ function CardCapability({ capability }: { capability: FederatedAgentCard["capabi
 }
 
 function CardAvailability({ availability }: { availability: FederatedAgentCard["availability"] }) {
-  return <span><i data-availability={availability} aria-hidden="true" />{availabilityLabel[availability]}</span>;
+  return <span data-status={availability} data-testid="federated-agent-status"><i data-availability={availability} aria-hidden="true" />{availabilityLabel[availability]}</span>;
 }
 
 type DirectoryEntry = Pick<FederatedFriendAgentProfile, "name" | "avatar"> & {
   key: string; id: string; status?: FederatedFriendAgentProfile["status"]; card?: FederatedRemoteAgentCard;
 };
 
-export function FederatedAgentCards({ cards = [], profiles, names = [], outgoing = [], waiting = "暂未收到完整的 Agent 列表。", onCall, onIdentity }: {
-  cards?: readonly FederatedRemoteAgentCard[]; profiles?: readonly FederatedFriendAgentProfile[]; names?: readonly string[];
+export function FederatedAgentCards({ cards = [], profiles, names = [], profilesSynced = profiles !== undefined, outgoing = [], waiting = "暂未收到完整的 Agent 列表。", onCall, onIdentity }: {
+  cards?: readonly FederatedRemoteAgentCard[]; profiles?: readonly FederatedFriendAgentProfile[]; names?: readonly string[]; profilesSynced?: boolean;
   outgoing?: readonly FederatedOutgoingCall[]; waiting?: string;
   onCall?(card: FederatedRemoteAgentCard): void; onIdentity?(card: FederatedRemoteAgentCard): void;
 }) {
@@ -54,7 +54,7 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], outgoing
   const entries: DirectoryEntry[] = [
     ...profileEntries,
     ...unmatchedCards.map(card => ({ key: `card:${card.targetKey}`, id: card.agentId, name: card.name, avatar: card.avatar, card })),
-    ...namesOnly.map((name): DirectoryEntry => ({ key: `name:${name}`, id: name, name, avatar: null, status: "unknown" })),
+    ...namesOnly.map((name): DirectoryEntry => ({ key: `name:${name}`, id: name, name, avatar: null })),
   ];
   return <section className="contact-agent-directory" aria-label="好友的 Agent" data-testid="federated-agent-cards">
     <h3>好友的 Agent</h3>
@@ -71,7 +71,7 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], outgoing
               onIdentity={card && onIdentity && card.identityFiles?.length ? () => onIdentity(card) : undefined}>
               {status ? <span className="contact-agent-status" data-status={status} data-testid="federated-agent-status">
                 <i aria-hidden="true" />{profileStatusLabel[status]}
-              </span> : card && <CardAvailability availability={card.availability} />}
+              </span> : card ? <CardAvailability availability={card.availability} /> : <span>仅展示</span>}
               {card && <CardCapability capability={card.capability} />}
               {awaiting && <span>{previous.state === "pending" ? "等待好友审批" : "申请待确认"}</span>}
             </DirectoryIdentity>
@@ -83,7 +83,7 @@ export function FederatedAgentCards({ cards = [], profiles, names = [], outgoing
         </li>;
       })}
     </ul>}
-    {profiles === undefined ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
+    {!profilesSynced ? <p className="contact-agent-empty" role="status" data-testid="matrix-agents-waiting">{waiting}</p> :
       entries.length === 0 && <p className="contact-agent-empty" role="status">这位好友暂无可见的 Agent。</p>}
   </section>;
 }

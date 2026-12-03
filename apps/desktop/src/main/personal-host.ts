@@ -64,7 +64,7 @@ export type FederatedAgentCommand =
 export type FederatedReply = {
   "profile-list": { epoch?: string; revision: number; cards: { id: string; name: string }[] };
   "profile-visibility": FederatedReply["profile-list"];
-  "profile-shared": FederatedReply["profile-list"] & { roster?: import("../../../personal/src/federated-agent-contract").FederatedAgentRosterEntry[] };
+  "profile-shared": FederatedReply["profile-list"];
   "replace-authority": { sequence: number }; receive: FederatedOwnerRequest; candidates: FederatedAgentCandidate[];
   directory: FederatedAgentDirectorySnapshot | null; "save-directory": FederatedAgentDirectorySnapshot; requests: FederatedOwnerRequest[];
   grant: FederatedOwnerGrant; decide: FederatedOwnerRequest; revoke: FederatedOwnerGrant; reconcile: FederatedOwnerRequest;

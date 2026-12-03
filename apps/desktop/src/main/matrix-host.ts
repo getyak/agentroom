@@ -611,16 +611,11 @@ export class MatrixHost {
           if (!current()) return;
           if (profile?.epoch && profile.revision) {
             const interval = Math.floor(Date.now() / 300_000);
-            const payloads = [
-              ...(profile.roster ? [{ kind: "profile-roster" as const, agents: profile.roster }] : []),
-              { kind: "profile-card" as const, names: profile.cards.map(card => card.name) },
-            ];
-            for (const payload of payloads) {
-              if (!current()) return;
-              const key = `${payload.kind}:${edge.roomId}`;
-              const transactionId = createHash("sha256").update(JSON.stringify([this.sharePublisherId, key, owner, edge.peerMxid, edge.membershipGeneration,
-                edge.channelGeneration, edge.peerDeviceIds, interval, profile.epoch, profile.revision, payload])).digest("hex");
-              if (this.sharedTransactions.get(key) === transactionId) continue;
+            const payload = { kind: "profile-card" as const, names: profile.cards.map(card => card.name) };
+            const key = `${payload.kind}:${edge.roomId}`;
+            const transactionId = createHash("sha256").update(JSON.stringify([this.sharePublisherId, key, owner, edge.peerMxid, edge.membershipGeneration,
+              edge.channelGeneration, edge.peerDeviceIds, interval, profile.epoch, profile.revision, payload])).digest("hex");
+            if (this.sharedTransactions.get(key) !== transactionId) {
               const controller = new AbortController();
               this.directorySends.add(controller);
               try {
