@@ -33,6 +33,16 @@ security set-keychain-settings -lut 3600 "$keychain"
 security unlock-keychain -p "$keychain_password" "$keychain"
 security import "$signing_dir/release.p12" -P "$MAC_CERTIFICATE_PASSWORD" -k "$keychain" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain" >/dev/null
+# codesign also resolves identity and certificate-chain items through the search list.
+# This job runs on a disposable hosted VM and removes its keychain before exit.
+security list-keychains -d user -s "$keychain"
+identity=$(printf '%s' "$AGENTSTUDIO_MAC_SIGN_IDENTITY" | tr '[:lower:]' '[:upper:]')
+if ! security find-identity -v -p codesigning "$keychain" | awk -v pin="$identity" '$2 == pin && /"Developer ID Application: / { found=1 } END { exit !found }'; then
+  echo "The pinned Developer ID Application identity is not valid in the runner keychain." >&2
+  exit 1
+fi
+cp /usr/bin/true "$signing_dir/signing-probe"
+codesign --force --sign "$identity" --keychain "$keychain" --timestamp=none "$signing_dir/signing-probe"
 export AGENTROOM_MAC_RELEASE_KEYCHAIN="$keychain"
 export AGENTROOM_MAC_NOTARY_PROFILE=agentroom-github-release
 xcrun notarytool store-credentials "$AGENTROOM_MAC_NOTARY_PROFILE" --keychain "$keychain" \
