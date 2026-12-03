@@ -48,7 +48,30 @@ struct RoomApprovalNoticeTest {
         precondition(RoomApprovalNoticeTarget(sourceID: "source-a", requestID: String(repeating: "x", count: 151)) == nil)
         precondition(RoomApprovalNoticeTarget(sourceID: "source-a", requestID: "decision/provider")?.approvalID == "source-a/decision/provider")
 
-        print("Approval notices resolve only the current exact request and compare the authorized account and pairing.")
+        verifyOverlappingSourceReads()
+        print("Approval notices require the exact current request, account, pairing, and a fresh source read.")
+    }
+
+    private static func verifyOverlappingSourceReads() {
+        var reads = RoomApprovalNoticeSourceReads()
+        let oldA = reads.begin(sourceID: "source-a", forNotice: false)!
+        let readB = reads.begin(sourceID: "source-b", forNotice: false)!
+        let noticeA = reads.begin(sourceID: "source-a", forNotice: true)!
+        precondition(!reads.isCurrent(oldA), "A held background poll cannot authorize or overwrite the notice.")
+        precondition(reads.isCurrent(readB), "The exact read does not interrupt an unrelated source.")
+        let competingPoll = reads.begin(sourceID: "source-a", forNotice: false)
+        precondition(competingPoll == nil, "Polling cannot replace an exact read in progress.")
+
+        let newerNotice = reads.begin(sourceID: "source-a", forNotice: true)!
+        reads.finish(noticeA)
+        precondition(!reads.isCurrent(noticeA) && reads.isCurrent(newerNotice), "A superseded notice cannot clear its replacement.")
+        reads.finish(newerNotice)
+        precondition(!reads.isCurrent(oldA), "Old data remains stale after the confirmed exact read completes.")
+        let freshPoll = reads.begin(sourceID: "source-a", forNotice: false)!
+        reads.finish(oldA)
+        precondition(reads.isCurrent(freshPoll))
+        reads = RoomApprovalNoticeSourceReads()
+        precondition(!reads.isCurrent(freshPoll) && !reads.isCurrent(readB), "An account reset invalidates all old source reads.")
     }
 
     private static func approval(_ id: String, title: String, state: String = "pending") -> RoomApproval {

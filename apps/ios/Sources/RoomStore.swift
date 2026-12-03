@@ -216,6 +216,7 @@ final class RoomStore {
     @ObservationIgnored private var didRestoreAccountCaches = false
     @ObservationIgnored private var sourceCredentials: [SourceCredentials] = []
     private var sourceStates: [String: SourceState] = [:]
+    @ObservationIgnored private var sourceStateReads = RoomApprovalNoticeSourceReads()
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
     @ObservationIgnored private var retiredSourceIds = Set<String>()
     private var onlineSources: Set<String> = []
@@ -656,36 +657,54 @@ final class RoomStore {
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
-            let transport = SourceTransport(http: http, account: current, source: source)
-            do {
-                let state = try await transport.call(SourceState.self, "state")
-                guard account?.token == current.token else { return }
-                guard isCurrentSource(transport) else { continue }
-                guard state.sourceId == source.sourceId else {
-                    discardSourceState(source.sourceId)
-                    continue
-                }
-                sourceStates[source.sourceId] = state
-                onlineSources.insert(source.sourceId)
-                if let route = agentRunActivities.route, route.sourceID == source.sourceId,
-                   route.push != nil, state.liveActivityBinding != true {
-                    stopAgentRunActivity(routeID: route.id)
-                }
-            } catch {
-                guard account?.token == current.token else { return }
-                guard isCurrentSource(transport) else { continue }
-                let problem = error as? RoomServerError
-                if problem?.code == "mobile_source_retired" {
-                    if forgetRetiredSources([source.sourceId]) { rebuild() }
-                } else if problem?.status == 401 || problem?.status == 403 {
-                    discardSourceState(source.sourceId)
-                } else {
-                    onlineSources.remove(source.sourceId)
-                    discardSourceMessages(source.sourceId)
-                }
-            }
+            guard account?.token == current.token else { return }
+            _ = await refreshPairedSource(SourceTransport(http: http, account: current, source: source))
         }
         if account?.token == current.token { rebuild() }
+    }
+
+    private func refreshPairedSource(_ transport: SourceTransport, forNotice: Bool = false,
+                                     isRequested: () -> Bool = { true }) async -> Bool {
+        let sourceID = transport.source.sourceId
+        let sessionID = accountSessionID
+        guard !Task.isCancelled, isRequested(), isCurrentSource(transport),
+              let read = sourceStateReads.begin(sourceID: sourceID, forNotice: forNotice) else { return false }
+        defer { sourceStateReads.finish(read) }
+        @MainActor func isCurrent() -> Bool {
+            !Task.isCancelled && accountSessionID == sessionID && isCurrentSource(transport)
+                && sourceStateReads.isCurrent(read) && isRequested()
+        }
+
+        do {
+            let proof = try await transport.proof()
+            guard isCurrent() else { return false }
+            let state = try await http.call(SourceState.self, origin: transport.source.url, path: "api/mobile/v1/state",
+                token: proof.proof, deviceToken: transport.source.deviceToken)
+            guard isCurrent() else { return false }
+            guard state.sourceId == sourceID else {
+                discardSourceState(sourceID)
+                return false
+            }
+            sourceStates[sourceID] = state
+            onlineSources.insert(sourceID)
+            if let route = agentRunActivities.route, route.sourceID == sourceID,
+               route.push != nil, state.liveActivityBinding != true {
+                stopAgentRunActivity(routeID: route.id)
+            }
+            return true
+        } catch {
+            guard isCurrent() else { return false }
+            let problem = error as? RoomServerError
+            if problem?.code == "mobile_source_retired" {
+                if forgetRetiredSources([sourceID]) { rebuild() }
+            } else if problem?.status == 401 || problem?.status == 403 {
+                discardSourceState(sourceID)
+            } else {
+                onlineSources.remove(sourceID)
+                discardSourceMessages(sourceID)
+            }
+            return false
+        }
     }
 
     func pairSource(url: String, code: String) async -> Bool {
@@ -2645,9 +2664,14 @@ final class RoomStore {
             guard expected != nil || !didRestoreAccountCaches else { return }
             // A cold start restores pairing credentials only after Friends confirms the account.
             guard await refreshFriendsState(current) != nil, isOpeningNotice(notice, sessionID: sessionID, account: current),
-                  let active = approvalNoticeAuthority(for: target), expected == nil || expected == active else { return }
-            await refreshCompanions()
-            guard approval(for: target, expected: active) != nil else { return }
+                  let active = approvalNoticeAuthority(for: target), expected == nil || expected == active,
+                  let transport = source(target.sourceID) else { return }
+            let fresh = await refreshPairedSource(transport, forNotice: true) {
+                self.isOpeningNotice(notice, sessionID: sessionID, account: current)
+            }
+            guard isOpeningNotice(notice, sessionID: sessionID, account: current) else { return }
+            rebuild()
+            guard fresh, approval(for: target, expected: active) != nil else { return }
             approvalAuthority = active
         }
         guard isOpeningNotice(notice, sessionID: sessionID, account: current) else { return }
@@ -2820,6 +2844,7 @@ final class RoomStore {
         groupLoads = [:]
         sourceCredentials = []
         sourceStates = [:]
+        sourceStateReads = .init()
         registeredPushToken = nil
         noticeFocus = nil
         noticeApprovalAuthority = nil

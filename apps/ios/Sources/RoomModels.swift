@@ -156,6 +156,30 @@ struct RoomApprovalNoticeAuthority: Equatable, Sendable {
     let deviceFingerprint: String
 }
 
+struct RoomApprovalNoticeSourceReads {
+    struct Read: Equatable {
+        let sourceID: String
+        private let id = UUID()
+    }
+
+    private var active: [String: Read] = [:]
+
+    mutating func begin(sourceID: String, forNotice: Bool) -> Read? {
+        guard forNotice || active[sourceID] == nil else { return nil }
+        let read = Read(sourceID: sourceID)
+        active[sourceID] = read
+        return read
+    }
+
+    func isCurrent(_ read: Read) -> Bool {
+        active[read.sourceID] == read
+    }
+
+    mutating func finish(_ read: Read) {
+        if isCurrent(read) { active.removeValue(forKey: read.sourceID) }
+    }
+}
+
 struct RoomSource: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
