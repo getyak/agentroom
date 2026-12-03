@@ -187,6 +187,8 @@ Friends 在 SQLite 仅保留最新待投递阶段。每个服务进程最多并�
 
 共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
 
+已配对的 iPhone 可从 Agent 资料的「群分享」或群成员页的「分享我的 Agent」核对成员并提交授权。名单在提交前变化时，iPhone 重新显示当前成员并等待再次确认。群资料显示当前可用或暂停的 Agent。分享者可以从同一配对来源停止分享，停止后由服务取消未完成的群任务。
+
 `GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision,actorCode?}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
 
 主人可在本机 Agent 工作区选中保存过的记忆文字，核对原文、目标好友群和当前成员后发送。一条普通群消息只携带选中文字。已登录的 `group-view` 提供 `shareAudience`。本机将其随 `group-share-excerpt` 请求发送，服务在写入消息时核对成员，成员变化时重新确认。后续 Agent 调用通过该群现有的历史可见范围读取消息。群成员和 Agent 的工作区权限保持各自独立。

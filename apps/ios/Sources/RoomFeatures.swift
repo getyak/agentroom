@@ -229,7 +229,7 @@ struct RoomChatView: View {
             }
         }
         .sheet(isPresented: $showsGroupRoster) {
-            if let groupDetail { RoomGroupRoster(detail: groupDetail) }
+            if let groupDetail { RoomGroupRoster(detail: groupDetail, store: store) }
         }
         .sheet(isPresented: Binding(get: { viewingPhoto != nil }, set: { if !$0 { photoViewer = RoomChatPhotoViewer() } })) {
             RoomFriendPhotoPreview(photo: photoViewer.photo, image: photoViewer.image, error: photoViewer.error) {
@@ -1226,6 +1226,7 @@ struct RoomAgentDetailView: View {
     private enum Sheet: String, Identifiable {
         case share
         case manage
+        case group
 
         var id: String { rawValue }
     }
@@ -1262,6 +1263,11 @@ struct RoomAgentDetailView: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-manage-shares")
                     }
+                    if store.canManageGroupShares(agent) {
+                        Button("Group sharing", systemImage: "person.3.sequence") { sheet = .group }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("room-agent-group-sharing")
+                    }
                 }
             }
             .padding(24)
@@ -1280,6 +1286,7 @@ struct RoomAgentDetailView: View {
             switch item {
             case .share: RoomShareAgentView(store: store, agent: agent)
             case .manage: RoomManageSharesView(store: store, agent: agent)
+            case .group: NavigationStack { RoomGroupSharingView(store: store, agent: agent, showsDone: true) }
             }
         }
     }
