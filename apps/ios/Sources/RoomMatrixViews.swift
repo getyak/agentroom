@@ -212,8 +212,7 @@ private struct RoomMatrixChatView: View {
     let owner: RoomMatrixOwner
     let room: RoomMatrixRoom
 
-    @State private var draft = ""
-    @State private var sending = false
+    @State private var composer = RoomMatrixComposerState()
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var quoteFocus: String?
     @State private var pendingQuoteFocus: RoomMatrixReplyJump?
@@ -233,10 +232,13 @@ private struct RoomMatrixChatView: View {
         .task(id: room.id) { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .refreshable { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .onDisappear {
+            composer = RoomMatrixComposerState()
             pendingQuoteFocus = nil
             quoteFocus = nil
             matrix.closeMessages(roomId: room.id, owner: owner)
         }
+        .onChange(of: matrix.account) { _, _ in composer = RoomMatrixComposerState() }
+        .onChange(of: matrix.owner) { _, _ in composer = RoomMatrixComposerState() }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
                 pendingQuoteFocus = nil
@@ -264,26 +266,35 @@ private struct RoomMatrixChatView: View {
             RoomMatrixTextFilePreviewView(matrix: matrix, owner: owner, roomID: room.id)
         }
         .safeAreaInset(edge: .bottom) {
-            HStack(spacing: 12) {
-                TextField("Message", text: $draft, axis: .vertical)
-                    .lineLimit(1...5)
-                    .accessibilityIdentifier("room-matrix-message-composer")
-                Button("Send", systemImage: "arrow.up.circle.fill", action: send)
-                    .labelStyle(.iconOnly)
-                    .font(.title2)
-                    .frame(minWidth: 44, minHeight: 44)
-                    .disabled(sending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .accessibilityIdentifier("room-matrix-message-send")
+            if matrix.owner == owner, matrix.account != nil {
+                VStack(alignment: .leading, spacing: 6) {
+                    if composer.hasUnknownOutcome {
+                        Text("Send status unknown. Check this conversation for the message.")
+                            .font(.footnote).foregroundStyle(.secondary)
+                            .accessibilityIdentifier("room-matrix-send-unknown")
+                    }
+                    HStack(spacing: 12) {
+                        TextField("Message", text: Binding(get: { composer.text }, set: { composer.replaceText($0) }), axis: .vertical)
+                            .lineLimit(1...5)
+                            .accessibilityIdentifier("room-matrix-message-composer")
+                        Button("Send", systemImage: "arrow.up.circle.fill", action: send)
+                            .labelStyle(.iconOnly)
+                            .font(.title2)
+                            .frame(minWidth: 44, minHeight: 44)
+                            .disabled(scenePhase != .active || !composer.canSend)
+                            .accessibilityIdentifier("room-matrix-message-send")
+                    }
+                }
+                .padding(.horizontal)
+                .background(.bar)
             }
-            .padding(.horizontal)
-            .background(.bar)
         }
         .modifier(RoomMatrixErrorAlert(matrix: matrix))
     }
 
     private func timeline(scroll: ScrollViewProxy) -> some View {
         let rows = messages
-        let timelineID = matrix.replyTimelineID(roomID: room.id, owner: owner)
+        let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner)
         let replies = RoomMatrixReplyTargets(timelineID != nil ? rows : [])
         let pending = pendingQuoteFocus
         let pendingIsCurrent = pending?.isCurrent(timelineID: timelineID, rows: rows, replies: replies)
@@ -315,8 +326,10 @@ private struct RoomMatrixChatView: View {
                         if let time = message.time {
                             Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
                         }
-                        if message.state == .failed {
-                            Text("Message failed to send").font(.caption).foregroundStyle(.secondary)
+                        if message.state == .sending {
+                            Text("Queued").font(.caption).foregroundStyle(.secondary)
+                        } else if message.state == .failed {
+                            Text("Send not confirmed").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: message.isMine ? .trailing : .leading)
@@ -331,7 +344,7 @@ private struct RoomMatrixChatView: View {
                         await Task.yield()
                         guard !Task.isCancelled, pendingQuoteFocus == focusRequest else { return }
                         let currentRows = messages
-                        let currentID = matrix.replyTimelineID(roomID: room.id, owner: owner)
+                        let currentID = matrix.openTimelineID(roomID: room.id, owner: owner)
                         pendingQuoteFocus = nil
                         if scenePhase == .active, matrix.imagePreview == nil, matrix.textFilePreview == nil,
                            focusRequest.isCurrent(timelineID: currentID, rows: currentRows,
@@ -360,7 +373,7 @@ private struct RoomMatrixChatView: View {
             Button {
                 let rows = messages
                 guard scenePhase == .active,
-                      let timelineID = matrix.replyTimelineID(roomID: room.id, owner: owner), rows.contains(message),
+                      let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner), rows.contains(message),
                       RoomMatrixReplyTargets(rows).quote(for: message) == quote else { return }
                 pendingQuoteFocus = RoomMatrixReplyJump(timelineID: timelineID, replyID: message.id, targetID: quote.eventID)
                 scroll.scrollTo(quote.eventID, anchor: .center)
@@ -439,11 +452,15 @@ private struct RoomMatrixChatView: View {
     }
 
     private func send() {
-        let text = draft
-        sending = true
+        guard scenePhase == .active, let account = matrix.account,
+              let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner),
+              let submission = composer.begin() else { return }
         Task {
-            if await matrix.send(roomId: room.id, text: text, owner: owner), draft == text { draft = "" }
-            sending = false
+            let outcome = await matrix.send(roomId: room.id, text: submission.text, owner: owner, timelineID: timelineID) {
+                composer.isPending(submission)
+            }
+            guard matrix.owner == owner, matrix.account == account else { return }
+            composer.complete(submission, outcome: outcome)
         }
     }
 }

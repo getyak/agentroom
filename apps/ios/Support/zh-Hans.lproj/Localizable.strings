@@ -67,6 +67,8 @@
 "Restore history" = "恢复历史";
 "History is syncing" = "正在同步历史";
 "Waiting for a room key" = "等待会话密钥";
+"Send status unknown. Check this conversation for the message." = "发送状态未确认。请查看会话中是否出现这条消息。";
+"Send not confirmed" = "发送未确认";
 "Load earlier messages" = "加载更早的消息";
 "Message failed to send" = "消息发送失败";
 "Reply" = "回复";
