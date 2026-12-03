@@ -92,7 +92,9 @@ async function verifyExistingRelease(release, target, revision) {
     const { files, sha256 } = await readProvenance(folder, target, revision, target.asset, true);
     const size = release.assets.find(asset => asset.name === target.asset)?.size;
     if (!Number.isSafeInteger(size) || size < 1 || size > maxArchive) throw new Error('Invalid published update archive size.');
-    verifyGitHubAssets(release, target, [{ name: target.asset, size, sha256 }, ...files], false);
+    const published = [{ name: target.asset, size, sha256 }, ...files];
+    verifyGitHubAssets(release, target, published, false);
+    return published;
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
@@ -125,7 +127,8 @@ async function publish(folder, target, revision) {
   verifyTagSource(target, revision);
   let release = existingRelease(target);
   if (release && !release.draft) {
-    await verifyExistingRelease(release, target, revision);
+    const files = await verifyExistingRelease(release, target, revision);
+    await verifyPublicRelease(target, files);
     console.log(`Existing signed release verified: ${releasesPage}/tag/${target.tag}`);
     return;
   }
