@@ -240,11 +240,12 @@ try {
   console.log('PASS Electron received invitations, accept, decline, revoke, same chat reopen and account isolation');
   const model = process.env.AGENTROOM_AGENT_CARD_REAL_MODEL;
   if (model) {
+    await request({ path: '/api/contacts', method: 'GET' });
     const preparedAgent = await request({ path: '/api/contacts', method: 'POST',
       body: { clientId: randomUUID(), kind: 'agent', name: 'Native publisher', handle: 'publisher',
         binding: { type: 'local', localAgentId: 'codex' },
         configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' } } });
-    assert.equal(preparedAgent.status, 200);
+    assert.equal(preparedAgent.status, 201);
     assert.equal(preparedAgent.body.availability, 'ready', preparedAgent.body.configurationError);
     await page.getByTestId('personal-modal-close').click();
     await page.reload();
