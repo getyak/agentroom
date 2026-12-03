@@ -167,7 +167,7 @@ struct RoomRootView: View {
             case .scan:
                 RoomAddFriendView(store: store, opensScanner: true)
             case .friendCode:
-                RoomFriendCodeView(store: store)
+                RoomFriendCodeView(store: store) { sheet = nil }
             case .incomingInvite(let invite):
                 RoomIncomingInviteView(store: store, invite: invite)
             case .source:
