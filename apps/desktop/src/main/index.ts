@@ -54,7 +54,7 @@ import { artifactPreviewResponse } from "./artifact-preview";
 import { MatrixHost } from "./matrix-host";
 import { MATRIX_IPC, readMxid } from "../shared/federated-matrix";
 import { DesktopUpdater } from "./desktop-updater";
-import { checkWritableBundle, fetchMacUpdate, stageMacUpdate, supportsMacUpdate } from "./macos-update";
+import { checkWritableBundle, fetchMacUpdate, saveMacUpdate, stageMacUpdate, supportsMacUpdate } from "./macos-update";
 import { findUpdate } from "./update-release";
 
 declare const __APP_VERSION__: string;
@@ -819,7 +819,7 @@ function configureUpdates() {
     version, enabled,
     find: async () => findUpdate(version, process.arch, await supportsMacUpdate(bundle)),
     download: (release, signal) => fetchMacUpdate(release, app.getPath("temp"), signal),
-    openRelease: page => shell.openExternal(page),
+    saveDownload: (release, signal) => saveMacUpdate(release, app.getPath("downloads"), signal),
     changed: state => {
       const contents = mainWindow?.webContents;
       if (rendererReady && contents && !contents.isDestroyed() && isOwnUrl(contents.getURL())) contents.send(PERSONAL_IPC.updateChanged, state);
