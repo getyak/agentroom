@@ -74,6 +74,7 @@ export type FriendsState = {
   receivedConversations?: ReceivedAgentPage;
   receivedAgentResume?: true;
   receivedAgentExcerpt?: true;
+  boundSessionRevocation?: true;
   ownedAgentThreads?: OwnedThreadPage;
   requestActors?: boolean;
   socialProfile?: SocialProfile;

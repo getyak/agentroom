@@ -225,7 +225,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
             data-testid="web-matrix-open">打开 Matrix <ArrowRight size={15} aria-hidden="true" /></a></header>
         </section>}
         <Friends browser accountOnly shareProfile webWorkspace={{}} />
-        <WebAccountSessions actorCode={code} onSessionChanged={onSessionChanged} />
+        <WebAccountSessions actorCode={code} boundSessionRevocation={state.boundSessionRevocation} onSessionChanged={onSessionChanged} />
       </div>
     </main>}</Suspense>
   </div>;
