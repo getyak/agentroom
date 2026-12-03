@@ -500,6 +500,26 @@ control = createServer(async (request, response) => {
       }
       return responseJSON(response, { ok: true, id: phoneSharedGroupId });
     }
+    if (command === 'send-group-timeline-messages' && phoneSharedGroupId) {
+      const groupId = phoneSharedGroupId;
+      const outsider = { bearer: cardOwner.sessionToken };
+      const phoneAuth = { bearer: phone.sessionToken };
+      await friend({ action: 'group-answer', groupId, decision: 'join' }, outsider);
+      // Begin near the start of the next minute without moving the fixture clock backwards.
+      timeOffset += 65_000 - now() % 60_000;
+      await friend({ action: 'group-send', groupId, text: 'Bridge ready.', clientId: randomUUID() }, peerAuth);
+      await friend({ action: 'group-send', groupId, text: 'Crew is aboard.', clientId: randomUUID() }, peerAuth);
+      timeOffset += 60_000;
+      await friend({ action: 'group-send', groupId, text: 'Leaving the dock.', clientId: randomUUID() }, peerAuth);
+      await friend({ action: 'group-send', groupId, text: 'See you at the island.', clientId: randomUUID() }, outsider);
+      const { messages } = await friend({ action: 'group-view', groupId }, phoneAuth);
+      const [first, second, nextMinute, otherMember] = messages;
+      const minute = message => Math.floor(Date.parse(message.createdAt) / 60_000);
+      const ok = messages.length === 4 && first.from === peer.profile.code && second.from === first.from &&
+        nextMinute.from === first.from && minute(first) === minute(second) && minute(nextMinute) === minute(first) + 1 &&
+        minute(nextMinute) === minute(otherMember) && otherMember.from === cardOwner.profile.code;
+      return responseJSON(response, { ok, id: groupId, messageIDs: messages.map(message => message.id) });
+    }
     if (command === 'call-phone-shared-group' && inference && phoneSharedGroupId) {
       const detail = await friend({ action: 'group-view', groupId: phoneSharedGroupId }, peerAuth);
       const agent = detail.agents.find(item => item.owner === phone.profile.code && item.access === 'source' && item.canCall === true);

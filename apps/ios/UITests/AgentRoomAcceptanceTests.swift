@@ -86,6 +86,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
     private struct GroupSharingFixture: Decodable { let ok: Bool; let id: String }
     private struct GroupSharingReceipt: Decodable { let ok: Bool; let agentId: String }
+    private struct GroupTimelineFixture: Decodable {
+        let ok: Bool
+        let id: String
+        let messageIDs: [String]
+    }
     private struct ReceivedAgents: Decodable {
         let ownerCode: String
         let accepted: String
@@ -612,6 +617,35 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         send("Write a brief Markdown status update. Begin with a heading combining Orbit and Relay using a space. Include a bullet list, a short shell code block, and a block quote. End with the words Evidence, ready, and today, joined by spaces.", in: app)
         wait(message("Evidence ready today", in: app), timeout: 125)
         capture("Markdown reply and surrounding conversation", in: app)
+    }
+
+    @MainActor
+    func testFriendsGroupMessageTimes() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let prepared: GroupSharingFixture = try await read("prepare-phone-group-sharing", at: endpoint)
+        XCTAssertTrue(prepared.ok)
+        let group: GroupTimelineFixture = try await read("send-group-timeline-messages", at: endpoint)
+        XCTAssertTrue(group.ok)
+        XCTAssertEqual(group.id, prepared.id)
+        XCTAssertEqual(group.messageIDs.count, 4)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Chats", in: app))
+        tap(identified("room-chat-group/" + group.id, in: app))
+        for id in group.messageIDs {
+            let bubble = identified("room-message-" + id, in: app)
+            wait(bubble)
+            XCTAssertTrue((bubble.value as? String)?.contains("Message time") == true)
+        }
+        capture("Same-minute Friends group messages and next-minute messages", in: app)
     }
 
     private func fixtureEndpoint() throws -> URL {
