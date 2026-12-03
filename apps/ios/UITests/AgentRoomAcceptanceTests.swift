@@ -386,10 +386,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
         app.launch()
-        defer {
-            UIPasteboard.general.items = []
-            app.terminate()
-        }
+        defer { app.terminate() }
 
         try await signIn(fixture, at: endpoint, in: app)
         pairWorkspace(fixture, in: app)
@@ -523,7 +520,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let codeField = identified("room-login-code", in: app)
         wait(codeField)
         let verification: Code = try await read("code", at: endpoint)
-        paste(try XCTUnwrap(verification.code), into: codeField, in: app)
+        tap(codeField)
+        codeField.typeText(try XCTUnwrap(verification.code))
         tap(app.buttons["room-login-submit"])
         wait(tab("Chats", in: app))
     }
@@ -536,7 +534,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let source = app.textFields["room-source-address"]
         tap(source)
         source.typeText(fixture.sourceOrigin)
-        paste(fixture.pairingCode, into: identified("room-source-code", in: app), in: app)
+        let pairingCode = identified("room-source-code", in: app)
+        tap(pairingCode)
+        pairingCode.typeText(fixture.pairingCode)
         tap(app.buttons["room-source-submit"])
         wait(identified("room-pair-workspace", in: app))
         tap(app.buttons["Done"].firstMatch)
