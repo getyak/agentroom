@@ -9,7 +9,7 @@ export const friendGroupActions = {
   'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
   'group-share-excerpt': ['groupId', 'text', 'clientId', 'actorCode', 'audienceVersion'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
-  'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients', 'audienceVersion', 'mobileSource'],
+  'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients', 'audienceVersion', 'mobileSource', 'supersededLegacy'],
   'group-agent-remove': ['groupId', 'agentId', 'mobileSource'],
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
@@ -249,6 +249,10 @@ export class FriendGroups {
     const version = input.audienceVersion;
     if (!remove && (authorizeSource || version !== undefined) &&
         (!recipients || typeof version !== 'string' || !/^[0-9a-f]{64}$/.test(version))) throw invalid();
+    const superseded = input.supersededLegacy;
+    if (superseded !== undefined && (!authorizeSource || !recipients || !Array.isArray(superseded) || superseded.length > 4 ||
+        new Set(superseded).size !== superseded.length ||
+        superseded.some(value => typeof value !== 'string' || !opaque.test(value) || value === agentId))) throw invalid();
     const grant = recipients && JSON.stringify(recipients);
     const result = { agentId, ...(recipients && { access: 'source', recipients }) };
     return this.directory.transaction(() => {
@@ -260,9 +264,7 @@ export class FriendGroups {
       if (remove) {
         if (authorizeSource && (!existing.recipients || existing.device_key !== device)) throw forbidden();
         if (existing.removed) return result;
-        this.dining.invalidate(group.id, agentId);
-        this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE id=?').run(agentId);
-        this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
+        this.removeAgent(group.id, agentId);
       } else {
         if (version !== undefined && version !== shareAudience(group.id, this.members(group.id))) throw conflict();
         if (existing) {
@@ -270,6 +272,13 @@ export class FriendGroups {
           return result;
         }
         if (recipients && JSON.stringify(this.shareRecipients(group.id, code)) !== grant) throw conflict();
+        for (const previousId of superseded ?? []) {
+          const previous = this.db.prepare('SELECT * FROM friend_group_agents WHERE id=?').get(previousId);
+          if (!previous || previous.removed) continue;
+          if (previous.group_id !== group.id || previous.owner !== code || previous.recipients ||
+              previous.device_key && previous.device_key !== device) throw forbidden();
+          this.removeAgent(group.id, previousId);
+        }
         if (this.db.prepare('SELECT COUNT(*) AS n FROM friend_group_agents WHERE group_id=? AND owner=? AND removed=0').get(group.id, code).n >= 4) throw conflict();
         this.db.prepare('INSERT INTO friend_group_agents(id,group_id,owner,name,visible_after,device_key,recipients) VALUES (?,?,?,?,?,?,?)')
           .run(agentId, group.id, code, name, this.latest(group.id), device, grant);
@@ -277,6 +286,12 @@ export class FriendGroups {
       this.bump(group.id);
       return result;
     });
+  }
+
+  removeAgent(groupId, agentId) {
+    this.dining.invalidate(groupId, agentId);
+    this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE id=?').run(agentId);
+    this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
   }
 
   rowMessage(row) {

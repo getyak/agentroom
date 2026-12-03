@@ -145,6 +145,13 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal(state.groupAgentSharing, true);
   const preview = await reviewGroup();
   const groupCommand = { groupId: group.id, audienceVersion: preview.shareAudience, clientId: randomUUID() };
+  const oldGroupAgentId = randomUUID();
+  const sourceSession = app.store.get('friends_identity', 'friend-login-' + digest(friends.origin));
+  const sourceHeaders = app.store.vault.authorization(sourceSession);
+  await ok(request(endpoint, { action: 'group-agent-add', groupId: group.id, agentId: oldGroupAgentId, name: 'Legacy isolated grant' },
+    { headers: { ...sourceHeaders, Origin: friends.origin } }));
+  app.store.put('friend_group_binding', { id: oldGroupAgentId, groupId: group.id, contactId: 'agent_pi',
+    name: 'Legacy isolated grant', origin: friends.origin, accountCode: phone.profile.code, active: true });
   assert.deepEqual(await ok(mobile(groupSharePath)), { shares: [] });
   assert.equal((await mobile('/agents/other/group-shares', groupCommand)).status, 404);
   const groupGrant = await ok(mobile(groupSharePath, groupCommand));
@@ -152,7 +159,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const assertVisible = () => ok(friendsAction('group-view', { groupId: group.id }, groupPeer.sessionToken));
   assert.deepEqual((await assertVisible()).agents.map(({ id, canCall }) => [id, canCall]), [[groupGrant.agentId, true]]);
   const { bindings: desktopGroupBindings } = await ok(desktop('/friends/group-codex', { action: 'list', groupId: group.id }));
-  assert.deepEqual(desktopGroupBindings.map(binding => binding.agentId), [groupGrant.agentId]);
+  assert.deepEqual(desktopGroupBindings.filter(binding => !binding.pendingRemove).map(binding => binding.agentId), [groupGrant.agentId]);
   const audienceRace = { actions: new Set(['group-agent-add']), arrived: new Set(), resume: Promise.withResolvers() };
   delayedCardWrite = audienceRace;
   const attemptAfterPreview = mobile(groupSharePath, { ...groupCommand, clientId: randomUUID() });
@@ -217,6 +224,10 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   finally { lost.release.resolve(); delayedGroupReply = undefined; }
   assert.equal((await lostWrite).status, 503);
   assert.equal((await ok(mobile(groupSharePath))).shares.find(item => item.groupId === recoveryGroup.id)?.agentId, unconfirmed.clientId);
+  await ok(desktop('/friends/group-codex', { action: 'remove', groupId: recoveryGroup.id, agentId: unconfirmed.clientId }));
+  assert.equal((await ok(mobile(groupSharePath))).shares.some(item => item.groupId === recoveryGroup.id), false);
+  const reassigned = await ok(mobile(groupSharePath, { ...unconfirmed, clientId: randomUUID() }));
+  assert.notEqual(reassigned.agentId, unconfirmed.clientId);
 
   const opened = await ok(mobile('/agents/agent_pi/open', { clientId: randomUUID() }));
   assert.equal(opened.thread.id, initial.id);

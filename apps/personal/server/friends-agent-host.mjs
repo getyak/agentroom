@@ -250,6 +250,10 @@ export class FriendsAgentHost {
       !binding.pendingRemove && !binding.mobileRevoked);
   }
 
+  legacyShares(groupId, contactId) {
+    return this.rows(groupId).filter(binding => binding.contactId === contactId && binding.active && !binding.access);
+  }
+
   activateShare(binding) {
     const siblings = this.relatedShares(binding.groupId, binding.contactId).filter(item => item.id !== binding.id);
     const order = binding.shareOrder ?? 0;
@@ -262,6 +266,7 @@ export class FriendsAgentHost {
     for (const old of siblings) {
       if ((old.shareOrder ?? 0) <= order) this.disable(old);
     }
+    for (const old of this.legacyShares(binding.groupId, binding.contactId)) this.disable(old);
     this.kick();
   }
 
@@ -297,7 +302,7 @@ export class FriendsAgentHost {
   async listMobile(contactId) {
     await this.recoverMobileShares(contactId);
     return { shares: this.rows().filter(binding => binding.contactId === contactId && binding.access === 'source' &&
-      (binding.active || binding.pendingRemove)).map(binding => ({
+      !binding.mobileRevoked && (binding.active || binding.pendingRemove)).map(binding => ({
       groupId: binding.groupId, agentId: binding.id, pendingRemove: Boolean(binding.pendingRemove),
     })) };
   }
@@ -359,8 +364,10 @@ export class FriendsAgentHost {
         ...(mobile && { audienceVersion: mobile.audienceVersion }) });
     }
     const command = { action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients };
+    const legacy = mobile && this.legacyShares(groupId, contact.id).map(item => item.id);
     const accepted = mobile ? await this.friends.actForProfile({
       ...command, audienceVersion: mobile.audienceVersion, mobileSource: mobile.mobileSource,
+      ...(legacy.length && { supersededLegacy: legacy }),
     }, accountCode) : await this.friends.act(command);
     const current = this.store.get(bindings, binding.id);
     if (this.stop.signal.aborted || !current || current.pendingRemove || current.mobileRevoked ||
@@ -390,8 +397,10 @@ export class FriendsAgentHost {
     try { await this.friends.act({ action: 'group-agent-remove', groupId: binding.groupId, agentId: binding.id }, this.stop.signal); }
     catch (error) { if (!(error instanceof APIError) || error.status !== 403) throw error; }
     if (this.friends.session?.credentialRef === sessionRef) {
-      if (binding.audienceVersion) this.store.put(bindings, { ...binding, pendingRemove: false, mobileRevoked: true });
-      else this.store.delete(bindings, binding.id);
+      const current = this.store.get(bindings, binding.id);
+      if (!current?.pendingRemove || !this.owns(current)) return;
+      if (current.audienceVersion) this.store.put(bindings, { ...current, active: false, pendingRemove: false, mobileRevoked: true });
+      else this.store.delete(bindings, current.id);
     }
   }
 
