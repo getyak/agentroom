@@ -942,7 +942,7 @@ class FriendDirectory {
 
   setConversationDraft(owner, { key, version, text }) {
     if (!Number.isSafeInteger(version) || version < 0 || typeof text !== 'string' ||
-        !text.isWellFormed() || text.includes('\0') || text.length > 10_000) throw invalid();
+        !text.isWellFormed() || text.includes('\0') || text.length > 30_000) throw invalid();
     return this.transaction(() => {
       const current = this.conversationDraft(owner, key);
       if (current.text === text) return { draft: current };
@@ -1381,7 +1381,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           if (body?.actorCode !== session.code) throw loginChanged();
           return json(response, 200, webAgentService.act(session.code, body));
         }
-        const body = await readJSON(request);
+        // A verified desktop composer accepts 30,000 UTF-16 units. JSON escaping can require six bytes per unit.
+        const signedIn = !runner && accounts.session(readAccountToken(request, cookieKey(accountCookieName)));
+        const body = await readJSON(request, signedIn ? 192_000 : undefined);
         if (runner) {
           checkRate(buckets, `ip:${ip}`, 240);
           const authorization = request.headers.authorization;

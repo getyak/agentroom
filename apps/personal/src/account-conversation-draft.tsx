@@ -8,7 +8,9 @@ import { editAccountDraft, keepLocalAccountDraft, observeAccountDraft, pendingAc
   useOtherAccountDraft, type AccountDraftState, type AccountDraftValue } from "./account-draft-state";
 
 type DraftReply = { draft: AccountDraftValue & { key: string } };
+type LocalDraft = { text: string; release: () => void };
 const storageKey = (scope: string) => `agentroom.conversation-draft.${scope}`;
+const draftStorage = () => desktopBridge() ? localStorage : sessionStorage;
 
 function ownDraftScope(state: ReturnType<typeof useFriendsAccount>["state"]) {
   const known = friendDraftScope(state);
@@ -18,19 +20,22 @@ function ownDraftScope(state: ReturnType<typeof useFriendsAccount>["state"]) {
 
 function readLocalDraft(scope: string) {
   try {
-    const value = JSON.parse(sessionStorage.getItem(storageKey(scope)) ?? "null");
+    const value = JSON.parse(draftStorage().getItem(storageKey(scope)) ?? "null");
     if (typeof value?.text === "string") return { text: value.text, version: typeof value.version === "number" ? value.version : undefined, dirty: true };
   } catch { /* The in-memory draft remains usable when tab storage is unavailable. */ }
 }
 
 function storeLocalDraft(scope: string, draft: AccountDraftState) {
   try {
-    if (draft.dirty) sessionStorage.setItem(storageKey(scope), JSON.stringify({ text: draft.text, version: draft.version }));
-    else sessionStorage.removeItem(storageKey(scope));
+    if (draft.dirty) draftStorage().setItem(storageKey(scope), JSON.stringify({ text: draft.text, version: draft.version }));
+    else draftStorage().removeItem(storageKey(scope));
+    return true;
   } catch { /* The in-memory draft remains usable when tab storage is unavailable. */ }
+  return false;
 }
 
-export function useAccountConversationDraft(actorCode: string, key: string | undefined, initialText = "") {
+export function useAccountConversationDraft(actorCode: string | undefined, key: string | undefined, initialText = "",
+  migrateLocalDraft?: () => LocalDraft | undefined) {
   const account = useFriendsAccount();
   const identity = ownDraftScope(account.state);
   const scope = identity && account.state?.conversationDrafts && account.state.profile?.code === actorCode && key
@@ -43,6 +48,10 @@ export function useAccountConversationDraft(actorCode: string, key: string | und
   const edits = useRef(0);
   const worker = useRef<{ scope: string; schedule: (read?: boolean) => void }>(undefined);
   const activeScope = useRef<string | undefined>(undefined);
+  const requestedScope = useRef(scope);
+  requestedScope.current = scope;
+  const localDraft = useRef(migrateLocalDraft);
+  localDraft.current = migrateLocalDraft;
 
   const apply = useCallback((update: (draft: AccountDraftState) => AccountDraftState) => {
     const next = update(model.current);
@@ -56,12 +65,21 @@ export function useAccountConversationDraft(actorCode: string, key: string | und
   useEffect(() => {
     const previousScope = activeScope.current;
     activeScope.current = scope;
+    if (previousScope !== scope) edits.current++;
     if (previousScope && previousScope !== scope) {
       apply(() => ({ text: "", dirty: false }));
     }
     if (!scope || !key) return;
     const cached = readLocalDraft(scope);
     if (cached && !model.current.dirty) apply(() => cached);
+    const local = !cached && !model.current.dirty ? localDraft.current?.() : undefined;
+    if (local) {
+      const moved = editAccountDraft(model.current, local.text);
+      if (storeLocalDraft(scope, moved)) {
+        apply(() => moved);
+        local.release();
+      }
+    }
     let alive = true, inFlight = false, readRequested = true;
     let timer: number | undefined;
     const active = () => alive && name().browserAuthEpoch === session && ownDraftScope(name().state) === identity;
@@ -130,12 +148,13 @@ export function useAccountConversationDraft(actorCode: string, key: string | und
   }, [apply]);
   const generation = useCallback(() => edits.current, []);
   const clearSent = useCallback((sentGeneration: number) => {
-    if (sentGeneration === edits.current) edit("");
-  }, [edit]);
+    if (scope === requestedScope.current && session === name().browserAuthEpoch &&
+        sentGeneration === edits.current) edit("");
+  }, [edit, name, scope, session]);
   const useRemote = () => apply(useOtherAccountDraft);
   const keepLocal = () => { apply(keepLocalAccountDraft); worker.current?.schedule(); };
 
-  return { text: activeScope.current === scope ? frame.text : "", edit, generation, clearSent,
+  return { enabled: Boolean(scope), text: activeScope.current === scope ? frame.text : "", edit, generation, clearSent,
     changedOnAnotherDevice: activeScope.current === scope && Boolean(frame.conflict), useRemote, keepLocal };
 }
 
