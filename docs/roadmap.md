@@ -31,7 +31,7 @@
 | 5 | Developer ID、公证及真实升级，再接更新器 | 干净 Mac 安装/上一公开版本升级，原资料与凭据连续。 |
 | 6 | 根据测量整理 Messenger 状态接口 | 长列表、草稿、焦点、输入法和窄屏返回保持正确。 |
 
-一、二提供后续入口的共同规则。备份恢复应先于自动升级；正式签名准备可以独立推进。已有[自动更新设计](superpowers/specs/2026-11-11-macos-auto-update-design.md)和预览不等于真实更新能力已交付。
+一、二提供后续入口的共同规则。macOS 已接入 GitHub Releases 检查和[版本 tag 发布流程](../apps/desktop/README.md#macos-updates)。应用内安装需要先安装经过公证的 Developer ID 版本。
 
 ## 需要单独设计的范围
 

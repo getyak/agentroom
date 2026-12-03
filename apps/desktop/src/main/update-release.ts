@@ -4,7 +4,7 @@ import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
 export const releasesPage = "https://github.com/getyak/agentroom/releases";
-const releasesAPI = "https://api.github.com/repos/getyak/agentroom/releases?per_page=20";
+export const releasesAPI = "https://api.github.com/repos/getyak/agentroom/releases?per_page=20";
 const maxArchiveBytes = 512 * 1024 * 1024;
 const versionPattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})(?:-(alpha|beta|rc)\.(0|[1-9]\d{0,8}))?$/;
 const channels = ["alpha", "beta", "rc", "stable"];

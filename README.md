@@ -17,7 +17,7 @@ Roo uses the AgentRoom icon and an eligible local Codex, Claude Code or Pi backe
 2. Open Roo's first conversation. Inspect this computer, add a local assistant or connect an existing account/device.
 3. Send a message, or create a group and choose which partners to include. Adopt role suggestions after reviewing them.
 
-The current release is **0.2.0-alpha.1**, for Apple Silicon Macs. It is ad-hoc signed and **not Apple notarized**. Installation details, checksums and exact source provenance are in the [release notes](docs/releases/0.2.0-alpha.1.md). Existing workspaces keep their data; Settings → 测试与引导 reopens the guide or creates an isolated test profile.
+The Apple Silicon download includes checksums and build provenance on its release page. Install the first notarized Developer ID build manually to enable future [in-app updates](apps/desktop/README.md#macos-updates). Existing workspaces keep their data. Settings → 测试与引导 reopens the guide or creates an isolated test profile.
 
 ## Work with your agents
 
@@ -91,7 +91,7 @@ Open issues and PRs against **`getyak/agentroom:main`**. Start with [CONTRIBUTIN
 
 Use AgentRoom with your own accounts and trusted devices. The existing personal learning/research disclaimer excludes commercial use and operating a service for others; read the full [disclaimer](#disclaimer) before connecting services. Generic Bearer credentials use a protected local AES-GCM file vault; service-specific sign-ins have their own storage. A separate CLI working directory and prompt rules do not sandbox every preconfigured plugin.
 
-AgentRoom is alpha. The desktop app connects to the [AgentRoom Friends service](docs/personal/friends.md) by default for friend requests, invitations and human direct messages. Self-hosted deployments can set their own service address. Shared desktop database synchronization, general friend grants for Agent tools, automatic updates and Apple-notarized distribution are not shipped features. Current limits are listed with the [architecture](docs/architecture.md#当前范围与演进) and [security policy](SECURITY.md).
+AgentRoom is alpha. The desktop app connects to the [AgentRoom Friends service](docs/personal/friends.md) by default for friend requests, invitations and human direct messages. Self-hosted deployments can set their own service address. Shared desktop database synchronization and general friend grants for Agent tools are outside the current scope. Current limits are listed with the [architecture](docs/architecture.md#当前范围与演进) and [security policy](SECURITY.md).
 
 ## Disclaimer
 
