@@ -1,4 +1,4 @@
-import type { Attachment, Mode } from "./types";
+import type { Attachment, Contact, Mode, Thread } from "./types";
 
 export type WorkspaceReference = { path: string; revision: number };
 
@@ -11,9 +11,22 @@ export type ConversationDraft = {
   connectionId?: string;
   recoveryError?: string;
   revision: number;
-  pending?: { body: Record<string, unknown>; revision: number; create?: boolean };
+  pending?: { body: Record<string, unknown>; revision: number; create?: boolean; localTextPreview?: true };
 };
 export const emptyDraft = (): ConversationDraft => ({ text: "", attachments: [], revision: 0 });
+
+export function localPendingText(thread: Thread | null, peer: Contact | undefined, threadId: string | null, pending: ConversationDraft["pending"]) {
+  if (!threadId || thread?.id !== threadId || thread.kind !== "direct" || thread.purpose || thread.sharedAgent ||
+      thread.memberIds?.length !== 2 || !thread.memberIds.includes("self") || !peer || !thread.memberIds.includes(peer.id) ||
+      peer.externalGuest || peer.systemRole || peer.added === false ||
+      !(peer.kind === "human" && !peer.binding || peer.kind === "agent" && peer.binding?.type === "local") ||
+      !pending || pending.create || !record(pending.body)) return;
+  const { text, clientId, mode, replyTo, attachments, workspaceFiles } = pending.body;
+  const empty = (value: unknown) => value === undefined || Array.isArray(value) && value.length === 0;
+  if (typeof text !== "string" || !text.trim() || typeof clientId !== "string" || !clientId ||
+      mode !== undefined || replyTo != null || !empty(attachments) || !empty(workspaceFiles)) return;
+  return { text, clientId };
+}
 export function settleCreatedDraft(current: ConversationDraft, revision: number, destination: ConversationDraft, ownsView: boolean): { source: ConversationDraft; target: ConversationDraft | null } {
   const remaining = current.revision === revision ? { ...emptyDraft(), mode: current.mode, connectionId: current.connectionId } : { ...current, pending: undefined };
   const occupied = Boolean(destination.text || destination.attachments.length || destination.workspaceFiles?.length || destination.pending || destination.recoveryError);

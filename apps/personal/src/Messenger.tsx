@@ -29,7 +29,7 @@ import { CreationCards } from "./CreationCard";
 import { ArtifactLibrary, LibraryWelcome } from "./ArtifactLibrary";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import "./artifacts.css";
-import { ChatSendButton } from "./ChatMessage";
+import { ChatBubble, ChatSendButton } from "./ChatMessage";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { TaskTeamDialog, TaskTeamProgress } from "./TaskTeam";
 import { ConversationIdentity } from "./MessengerIdentity";
@@ -58,7 +58,7 @@ import { DraftAttachments } from "./DraftAttachments";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
 import { DesktopUpdateControl } from "./DesktopUpdateControl";
-import { emptyDraft, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
+import { emptyDraft, localPendingText, restoreDraft, settleCreatedDraft, type ConversationDraft as Draft } from "./conversation-state";
 import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
@@ -229,7 +229,8 @@ function Messenger() {
   const [taskTeamSource, setTaskTeamSource] = useState<{ thread: Thread; proposal?: Thread["decisions"][number] } | null>(null);
   const [groupInviteFriend, setGroupInviteFriend] = useState<GroupInviteFriend>();
   const [reading, setReading] = useState<Artifact | null>(null), [source, setSource] = useState<Attachment | null>(null);
-  const [sending, setSending] = useState(false), [busy, setBusy] = useState("");
+  const [sendingScope, setSendingScope] = useState<{ threadId: string; clientId: unknown }>(), [busy, setBusy] = useState("");
+  const sending = Boolean(sendingScope);
   const sendingRef = useRef(false), syncing = useRef(0), threadFetch = useRef(0), mounted = useRef(true);
   const viewEpoch = useRef(0);
   const lastFullRefresh = useRef(0);
@@ -261,6 +262,10 @@ function Messenger() {
   const profileContact = contacts.find(c => c.id === profileId);
   const ownerContact = contacts.find(c => c.id === "self");
   const directContact = thread?.kind === "direct" ? contacts.find(c => thread.memberIds?.includes(c.id) && c.id !== "self") : undefined;
+  const pendingText = draft.pending?.localTextPreview === true ? localPendingText(thread, directContact, selected, draft.pending) : undefined;
+  const confirmedText = Boolean(pendingText && Array.isArray(thread?.localTextSendClientIds) &&
+    thread.localTextSendClientIds.includes(pendingText.clientId));
+  const visiblePendingText = confirmedText ? undefined : pendingText;
   const workspaceContact = thread?.kind === "direct" && !thread.purpose && !thread.sharedAgent && directContact?.kind === "agent" && !directContact.systemRole && directContact.added !== false &&
     directContact.binding?.type === "local" && ["codex", "claude", "pi"].includes(directContact.binding.localAgentId) ? directContact : undefined;
   const approvalAgent = contacts.find(c => c.id === approvalAgentId);
@@ -286,6 +291,13 @@ function Messenger() {
     if (!write(`draft.${id}`, value)) setDraftWarning(true);
     if (currentId.current === id) { draftRef.current = value; setDraftState(value); }
   };
+  useEffect(() => {
+    if (!confirmedText || !selected || !draft.pending || sending || sendingRef.current ||
+        currentId.current !== selected || draftRef.current !== draft) return;
+    persistDraft(selected, draft.revision === draft.pending.revision
+      ? { ...emptyDraft(), mode: draft.mode, connectionId: draft.connectionId }
+      : { ...draft, pending: undefined });
+  }, [confirmedText, draft, selected, sending]);
   const editDraft = (patch: Partial<Draft>) => {
     if (!currentId.current) return;
     persistDraft(currentId.current, { ...draftRef.current, ...patch, revision: draftRef.current.revision + 1 });
@@ -538,7 +550,7 @@ function Messenger() {
     if (notificationRouting) return;
     if (nearBottom.current) node.scrollTop = node.scrollHeight;
     else setNewMessages(true);
-  }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail]);
+  }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail, visiblePendingText?.clientId]);
   useEffect(() => { const node = input.current; if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 160)}px`; } }, [draft.text, selected]);
 
   const startChat = async (person: Contact, propagateError = false) => {
@@ -564,8 +576,9 @@ function Messenger() {
       ? { text: snapshot.text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
       : { text: snapshot.text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
         ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision, ...(id === "new" ? { create: true } : {}) };
-    persistDraft(id, { ...snapshot, pending: request });
-    sendingRef.current = true; setSending(true); setError("");
+    const isLocalText = Boolean((!snapshot.pending || snapshot.pending.localTextPreview) && localPendingText(thread, directContact, id, request));
+    persistDraft(id, { ...snapshot, pending: isLocalText ? { ...request, localTextPreview: true } : request });
+    sendingRef.current = true; setSendingScope({ threadId: id, clientId: request.body.clientId }); setError("");
     try {
       const result = await api<Thread>(request.create ? "/threads" : `/threads/${id}/messages`, request.body);
       const current = currentId.current === id ? draftRef.current : savedDraft(id);
@@ -581,13 +594,14 @@ function Messenger() {
       if (currentId.current === result.id) { setThread(result); write(`thread.${result.id}`, result); }
       await refresh();
     } catch (e) {
-      if (e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict") {
+      const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
+      if (rejected) {
         const current = currentId.current === id ? draftRef.current : savedDraft(id);
         persistDraft(id, { ...current, pending: undefined });
       }
-      setError(errorText(e));
+      if (!isLocalText || rejected && currentId.current === id && viewEpoch.current === sendingView) setError(errorText(e));
     }
-    finally { sendingRef.current = false; setSending(false); }
+    finally { sendingRef.current = false; setSendingScope(undefined); }
   };
   const react = async (message: Message, emoji: string, active: boolean) => {
     if (!thread) return;
@@ -1186,6 +1200,12 @@ function Messenger() {
               cancelNotificationRouting();
               setFriendDraft({ scope: draftScope, threadId: thread.id, text });
             } : undefined} onDecide={(decision, choice) => void decide(decision, choice)} originalAction={originalAction} limit={messageLimit} onMore={minimum => setMessageLimit(value => Math.max(value + 80, minimum ?? 0))} onReply={message => { editDraft({ replyTo: message.id }); input.current?.focus(); }} onContact={id => { cancelNotificationRouting(); setContactId(id); setScreen("contacts"); setMobileDetail(true); }} onSource={setSource} onRun={(run, action) => void mutateRun(run, action)} onReaction={(message, emoji, active) => void react(message, emoji, active)} onError={setError} busy={busy} />}
+          {visiblePendingText && <ChatBubble incoming={false} label="待发消息" testId="im-message">
+            <p className="im-pending-chat-text">{visiblePendingText.text}</p>
+            <p className="im-message-notice" role="status" data-testid="im-pending-chat-send">
+              {sendingScope?.threadId === selected && sendingScope?.clientId === visiblePendingText.clientId ? "发送中" : "发送尚未确认"}
+            </p>
+          </ChatBubble>}
           {directContact?.systemRole === "guide" && selected===rooThreadId && data && <WorkspaceGuide data={data} onDiscover={() => setDiscoveryOpen(true)} onLocal={() => setLocalPicker("local")} onConnect={() => setPreferences(true)} onRoles={() => setOnboardingOpen(true)} onSetup={() => void openRoo()} onRefresh={refresh} />}
           {directContact?.systemRole === "guide" && selected===rooThreadId && <details className="roo-inline-settings" open={roomieOpen} onToggle={event=>setRoomieOpen(event.currentTarget.open)} data-testid="roo-settings"><summary>项目、伙伴与对话配置</summary><RoomieChat onOpenThread={openThread} onConnect={()=>setPreferences(true)} onChanged={refresh}/></details>}
           {directContact?.systemRole === "guide" && rooThreadId && selected!==rooThreadId && <button className="im-secondary" data-testid="roo-open-canonical" onClick={()=>void openRoo()}>回到阿屋的对话与配置<ChevronRight size={16}/></button>}

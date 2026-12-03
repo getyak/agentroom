@@ -76,6 +76,47 @@ test('discovery, custom identities, stable direct chats and local-only people su
   assert.equal((await f.api(`/threads/${chat.id}`)).body.id, chat.id);
 });
 
+test('local direct text receipts commit atomically and stay out of stored messages and other chats', async t => {
+  const f = await fixture(t);
+  const direct = async (name, handle) => {
+    const { body: person } = await f.api('/contacts', { kind: 'human', name, handle, clientId: key() });
+    const response = await f.api('/chats', { kind: 'direct', memberIds: [person.id], clientId: key() });
+    assert.equal(response.status, 201);
+    return response.body;
+  };
+  const chat = await direct('本机合成新会话', 'receipt-local');
+  const archive = await direct('本机合成历史', 'receipt-archive');
+  const archived = f.store.get('thread', archive.id);
+  archived.messages.push({ id: 'msg_archive', role: 'user', contactId: 'self', text: '旧记录', createdAt: archived.createdAt });
+  f.store.put('thread', archived);
+  const body = { text: '合成重复正文', clientId: key() };
+  const messages = `/threads/${chat.id}/messages`;
+  const put = f.store.put;
+  f.store.put = function (kind, value) {
+    if (kind === 'local_text_send_receipt') throw new Error('synthetic receipt unavailable');
+    return put.call(this, kind, value);
+  };
+  try {
+    assert.equal((await f.api(messages, body)).status, 500);
+  } finally { f.store.put = put; }
+
+  const detail = `/threads/${chat.id}`;
+  assert.equal((await f.api(detail)).body.messages.length, 0);
+  assert.equal((await f.api(detail)).body.localTextSendClientIds, undefined);
+  const accepted = await f.api(messages, body);
+  assert.equal(accepted.status, 200);
+  assert.equal(accepted.body.localTextSendClientIds, undefined);
+  assert.deepEqual((await f.api(messages, body)).body, accepted.body);
+  const next = { ...body, clientId: key() };
+  assert.equal((await f.api(messages, next)).status, 200);
+  await f.restart();
+  const current = (await f.api(detail)).body;
+  assert.deepEqual(current.localTextSendClientIds, [body.clientId, next.clientId]);
+  assert.deepEqual(current.messages.map(message => message.text), [body.text, body.text]);
+  assert.ok(!JSON.stringify(f.store.get('thread', chat.id)).includes(body.clientId));
+  assert.equal((await f.api(`/threads/${archive.id}`)).body.localTextSendClientIds, undefined);
+});
+
 test('Codex presence requires a usable contact model and thinking configuration', async t => {
   const codex = detected.agents[0];
   const profile = {
