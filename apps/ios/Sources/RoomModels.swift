@@ -177,6 +177,33 @@ struct RoomContactDirectoryFilter: Equatable {
     }
 }
 
+struct RoomDirectoryOrganization: Codable, Equatable {
+    enum Visibility: String, Codable {
+        case active, archived, removed
+    }
+
+    enum Action {
+        case pin, archive, restore, remove
+    }
+
+    var pinned = false
+    var visibility: Visibility = .active
+
+    mutating func apply(_ action: Action) {
+        switch action {
+        case .pin:
+            if visibility == .active { pinned.toggle() }
+        case .archive:
+            if visibility == .active { visibility = .archived }
+        case .restore:
+            visibility = .active
+        case .remove:
+            pinned = false
+            visibility = .removed
+        }
+    }
+}
+
 struct RoomAgentDirectoryFilter: Equatable {
     enum Scope: String, CaseIterable {
         case all = "All Agents"
@@ -186,9 +213,12 @@ struct RoomAgentDirectoryFilter: Equatable {
 
     var scope: Scope = .all
     var status: String?
+    var visibility: RoomDirectoryOrganization.Visibility = .active
 
-    func includes(_ agent: RoomAgent, matching search: String) -> Bool {
-        guard scope == .all || agent.isShared == (scope == .shared),
+    func includes(_ agent: RoomAgent, matching search: String,
+                  visibility entryVisibility: RoomDirectoryOrganization.Visibility = .active) -> Bool {
+        guard visibility == entryVisibility,
+              scope == .all || agent.isShared == (scope == .shared),
               status == nil || agent.status == status else { return false }
         let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
         return query.isEmpty || [agent.name, agent.source, agent.summary].contains {

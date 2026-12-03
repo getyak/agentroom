@@ -8,9 +8,13 @@ GitHub Actions compiles the unsigned Simulator target when a pull request change
 
 ## Contact and Agent actions
 
-Long-press a Friends or Chats row to preview it and open its available actions. Friends supports contact tags, pinning, archiving, sharing, marking a direct chat read, and confirmed removal of accepted friends. Show archived contacts from the list or its filter. One-way follows appear in Friends; messaging follows the existing relationship rules.
+Chats, Agents, and Friends put pinned items in a horizontal strip of circular portraits above the list. Tap a portrait to open it, or long-press for its menu. Searching and filtering shows matching rows, including pinned items. On list rows, swipe right to pin and swipe left for archive and the other available quick actions. Long-press opens the complete menu. Archived items can be restored from the filters.
 
-Use **Connect encrypted contacts** in Friends to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as an AgentRoom web card or a verified encrypted contact as a Matrix profile link. In Agents, long-press an eligible owned Agent to share it using the existing audience controls. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
+Chats and ordinary Friends contacts use account-synced preferences where the server supports them. Encrypted contact pins and archives, plus Agent pins, archives, and removals, are stored on the iPhone for the signed-in account. **Remove from Agents** moves that entry to **Removed Agents** after confirmation. The source workspace, Agent and conversation remain available through their existing paths. Restore the directory entry from the filter.
+
+Long-press any Agent to share it. An owned Agent that can grant access opens the existing audience picker. Other Agents share an introduction containing their name and, when the owner is known, the owner's AgentRoom contact link. The owner manages chat access. Friends supports tags, contact sharing, marking a direct chat read, and confirmed removal of accepted friends. One-way follows appear in Friends. The relationship controls whether the contact can receive a direct message.
+
+Use **Connect encrypted contacts** to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as an AgentRoom web card or a verified encrypted contact as a Matrix profile link. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
 
 ## Release versioning
 

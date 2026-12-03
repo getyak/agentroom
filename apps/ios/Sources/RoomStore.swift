@@ -34,6 +34,7 @@ final class RoomStore {
     static let signInCallbackScheme = "agentstudio"
     private static let signInToken = /^[A-Za-z0-9_-]{43}$/
     private(set) var chats: [RoomChat] = []
+    private var directoryOrganization: [String: RoomDirectoryOrganization] = [:]
     private var conversationPreferences: [String: RoomConversationPreference]?
     private var supportsConversationMute = false
     private var pendingConversationPreferences: Set<String> = []
@@ -2541,6 +2542,19 @@ final class RoomStore {
         agents.first { $0.id == agent.id }?.canShare == true
     }
 
+    func agentOwnerShareURL(_ agent: RoomAgent) -> URL? {
+        guard let account, let current = agents.first(where: { $0.id == agent.id }) else { return nil }
+        if !current.isShared {
+            return RoomContactShareLink.make(code: account.profile.code, origin: account.origin)
+        }
+        guard let card = sharedCards[current.id]?.card,
+              let invitationID = card.invitationID,
+              let invitation = receivedAgentInvitations.first(where: {
+                  $0.id == invitationID && $0.conversationId == card.conversationId
+              }) else { return nil }
+        return RoomContactShareLink.make(code: invitation.owner.code, origin: account.origin)
+    }
+
     func supportsEmailSharing(_ agent: RoomAgent) -> Bool {
         agents.first { $0.id == agent.id }?.explicitShareAudience == true
     }
@@ -3230,6 +3244,46 @@ final class RoomStore {
         return preferences[key] ?? .init(key: key, version: 0, pinned: false, archived: false, muted: nil)
     }
 
+    enum DirectoryEntry {
+        case agent(String)
+        case encryptedContact(RoomMatrixAccount, peer: String)
+
+        var key: String {
+            switch self {
+            case .agent(let id):
+                "agent:" + id
+            case .encryptedContact(let account, let peer):
+                "matrix-contact:" + account.homeserver.absoluteString + "\n" + account.userId + "\n" + peer
+            }
+        }
+    }
+
+    func organization(of entry: DirectoryEntry) -> RoomDirectoryOrganization {
+        directoryOrganization[Self.fingerprint(entry.key)] ?? .init()
+    }
+
+    func organize(_ entry: DirectoryEntry, action: RoomDirectoryOrganization.Action, sessionID: UUID) {
+        guard accountSessionID == sessionID, let account else { return }
+        if case .agent(let id) = entry, !agents.contains(where: { $0.id == id }) { return }
+        let key = Self.fingerprint(entry.key)
+        let previous = organization(of: entry)
+        var updated = previous
+        updated.apply(action)
+        guard updated != previous else { return }
+        var next = directoryOrganization
+        next[key] = updated == RoomDirectoryOrganization() ? nil : updated
+        do {
+            try RoomKeychain.save(next, key: Self.directoryOrganizationKey(account))
+            directoryOrganization = next
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private static func directoryOrganizationKey(_ account: AccountCredentials) -> String {
+        "directory-organization-" + fingerprint(account.origin.absoluteString + "\n" + account.profile.code)
+    }
+
     func draftAccess(in chat: RoomChat) -> RoomDraftAccess? {
         guard contactState?.conversationDrafts == true, let account, organization(of: chat) != nil,
               chats.contains(where: { $0.id == chat.id }) else { return nil }
@@ -3281,12 +3335,11 @@ final class RoomStore {
         conversationPreferences?.values.contains(where: \.archived) == true
     }
 
-    func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool) async {
-        guard let current = account, let previous = organization(of: chat),
+    func organize(_ chat: RoomChat, field: RoomConversationPreference.Field, value: Bool, sessionID: UUID) async {
+        guard accountSessionID == sessionID, let current = account, let previous = organization(of: chat),
               field != .muted || canMute(chat),
               chats.contains(where: { $0.id == chat.id }),
               pendingConversationPreferences.insert(previous.key).inserted else { return }
-        let sessionID = accountSessionID
         defer {
             if accountSessionID == sessionID { pendingConversationPreferences.remove(previous.key) }
         }
@@ -3600,6 +3653,8 @@ final class RoomStore {
     }
 
     private func restoreAccountSources(_ current: AccountCredentials, restoreLegacySharedCards: Bool = false) {
+        directoryOrganization = RoomKeychain.data([String: RoomDirectoryOrganization].self,
+                                                   key: Self.directoryOrganizationKey(current)) ?? [:]
         let stored = RoomKeychain.data([SourceCredentials].self, key: "sources") ?? []
         sourceCredentials = stored.filter { $0.accountCode == current.profile.code && $0.accountOrigin == current.origin }
         receipts = RoomKeychain.data([String: Receipt].self, key: "receipts") ?? [:]
@@ -3686,6 +3741,7 @@ final class RoomStore {
         supportsSourceRetirement = false
         supportsPrivateReadPositions = false
         supportsGroupReadPositions = false
+        directoryOrganization = [:]
         contactPreferences = nil
         contactPreferencesRevision = 0
         conversationPreferences = nil
