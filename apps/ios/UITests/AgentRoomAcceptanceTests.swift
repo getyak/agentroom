@@ -537,7 +537,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(prefix("room-agent-", ending: "/" + inference.agentId, in: app))
         tap(app.buttons["room-open-agent-chat"])
         wait(identified("room-chat-detail", in: app))
-        send("Reply in Markdown with four blocks. Give a level-two heading with the words Orbit and Relay joined by a space, one bullet item, one Markdown block quote, and one fenced sh code block containing printf. Return only these four blocks.", in: app)
+        send("Reply in Markdown with four blocks. Give a level-two heading with the words Orbit and Relay joined by a space, one bullet item, one Markdown block quote, and one fenced sh code block with 20 lines, each printing its line number with printf. Return only these four blocks.", in: app)
 
         let heading = identified("room-agent-markdown-heading", in: app)
         wait(heading, timeout: 125)
@@ -547,15 +547,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let code = identified("room-agent-markdown-code", in: app)
         wait(code)
         XCTAssertTrue(code.label.contains("printf"))
-        if app.keyboards.firstMatch.exists {
-            identified("room-chat-detail", in: app).swipeDown()
-        }
+        let timeline = identified("room-chat-detail", in: app)
         let latest = app.buttons["room-chat-latest"]
-        if latest.isHittable {
-            latest.tap()
-            XCTAssertTrue(latest.waitForNonExistence(timeout: 10))
+        for _ in 0..<4 where !latest.isHittable || !heading.isHittable {
+            timeline.swipeDown()
         }
+        XCTAssertTrue(heading.isHittable)
+        XCTAssertTrue(latest.isHittable)
         capture("Agent reply with heading, list, quote and code", in: app)
+        tap(latest)
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 10))
+        capture("End of the Agent reply after jumping to latest", in: app)
     }
 
     @MainActor
