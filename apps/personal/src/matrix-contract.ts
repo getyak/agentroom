@@ -156,6 +156,7 @@ export interface MatrixSnapshot {
   activeRoomId?: string;
   messages?: MatrixMessage[];
   ownAgentFailures?: { requestId: string; name: string }[];
+  ownAgentSendRejection?: "unavailable";
   agents?: FederatedRoomAgents;
   groupAgents?: FederatedGroupAgents;
   workspaceEdit?: FederatedWorkspaceEdit;

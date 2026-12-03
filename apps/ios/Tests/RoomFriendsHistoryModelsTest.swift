@@ -67,6 +67,8 @@ struct RoomFriendsHistoryModelsTest {
             RoomMessage(id: id, text: id, sender: "Shared name", isMine: false, time: time, isAgent: isAgent, senderId: senderID)
         }
         let first = row("one", minute)
+        precondition(first.formattedTimestamp == minute.formatted(date: .abbreviated, time: .shortened))
+        precondition(row("untimed", nil).formattedTimestamp == nil)
         precondition(first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(59)), calendar: calendar))
         precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(60)), calendar: calendar))
         precondition(first.hasSameAuthor(as: row("two", minute.addingTimeInterval(60))))

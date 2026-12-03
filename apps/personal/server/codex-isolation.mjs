@@ -4,8 +4,9 @@ import { homedir } from 'node:os';
 import { readAgentProfile } from './agent-profiles.mjs';
 
 const transportOverrides = ['OPENAI_API_BASE', 'OPENAI_ORGANIZATION', 'OPENAI_PROJECT', 'CHATGPT_BASE_URL', 'CODEX_OPENAI_BASE_URL', 'CODEX_CHATGPT_BASE_URL', 'CODEX_PROFILE', 'CODEX_CONFIG_PROFILE'];
-const supportedRootFields = new Set(['model', 'model_provider', 'model_reasoning_effort', 'approval_policy', 'approvals_reviewer', 'sandbox_mode', 'notify', 'service_tier', 'cli_auth_credentials_store']);
-const isolatedTables = new Set(['analytics', 'apps', 'browser_use', 'computer_use', 'desktop', 'features', 'marketplaces', 'mcp_servers', 'permissions', 'plugins', 'projects', 'sandbox_workspace_write', 'tui']);
+const supportedRootFields = new Set(['model', 'model_provider', 'model_reasoning_effort', 'approval_policy', 'approvals_reviewer', 'sandbox_mode', 'notify', 'personality', 'service_tier', 'cli_auth_credentials_store']);
+// Local hooks, notices and shell environment settings stay in the owning CLI home.
+const isolatedTables = new Set(['analytics', 'apps', 'browser_use', 'computer_use', 'desktop', 'features', 'hooks', 'marketplaces', 'mcp_servers', 'notice', 'permissions', 'plugins', 'projects', 'sandbox_workspace_write', 'shell_environment_policy', 'tui']);
 
 /** An isolated home can only preserve the built-in transport and these known user settings. */
 export async function codexConversationTransport(deps) {

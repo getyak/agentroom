@@ -206,6 +206,10 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
 
+    var formattedTimestamp: String? {
+        time?.formatted(date: .abbreviated, time: .shortened)
+    }
+
     func hasSameAuthor(as other: RoomMessage) -> Bool {
         isMine == other.isMine && sender == other.sender && senderId == other.senderId && isAgent == other.isAgent
     }
