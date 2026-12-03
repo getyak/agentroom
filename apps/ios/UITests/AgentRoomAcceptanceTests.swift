@@ -13,6 +13,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let nativeFriendPair: Bool?
         let inference: InferenceContract?
         let alternateEmail: String
         let liveActivity: LiveActivityContract?
@@ -80,6 +81,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
     private struct Code: Decodable { let code: String? }
     private struct Status: Decodable { let ok: Bool }
+    private struct NativeFriendPair: Decodable { let macCode: String; let sent: String; let received: String }
     private struct ShareExpiry: Decodable { let id: String; let expiresAt: Int64 }
     private struct SourceIdentity: Decodable { let sourceId: String }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
@@ -97,6 +99,46 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let conversationId: String
         let revocableConversationId: String?
         let hasMessage: Bool
+    }
+
+    @MainActor
+    func testNativeFriendPair() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.nativeFriendPair == true else {
+            throw XCTSkip("Start a fresh fixture with AGENTROOM_IOS_TEST_NATIVE_FRIEND_PAIR=1.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        let signedIn: Status = try await read("check-login", at: endpoint)
+        XCTAssertTrue(signedIn.ok)
+        let counterpart: NativeFriendPair = try await read("mac-ui-pair", at: endpoint)
+
+        tap(tab("Friends", in: app))
+        tap(identified("room-add-friend", in: app))
+        let query = app.textFields["room-friend-query"]
+        enterFixtureText(counterpart.macCode, into: query)
+        XCTAssertEqual(query.value as? String, counterpart.macCode)
+        tap(app.buttons["room-friend-lookup"])
+        wait(identified("room-friend-preview", in: app))
+        tap(app.buttons["room-send-friend-request"])
+        wait(app.staticTexts["Request sent"])
+        tap(app.buttons["Done"].firstMatch)
+
+        let macFriend = identified("room-friend-" + counterpart.macCode, in: app)
+        wait(macFriend, timeout: 90)
+        tap(macFriend)
+        wait(message(counterpart.sent, in: app), timeout: 90)
+        send(counterpart.received, in: app)
+        wait(message(counterpart.received, in: app))
+        capture("iPhone renders the Mac message and its own reply", in: app)
     }
 
     @MainActor

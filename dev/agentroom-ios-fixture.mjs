@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from 'node:crypto';
-import { mkdir, realpath, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { createServer, request as forwardHTTP } from 'node:http';
 import { createServer as reservePort } from 'node:net';
 import { basename, dirname, join } from 'node:path';
@@ -11,8 +11,12 @@ import { digest } from '../apps/personal/server/store.mjs';
 
 const model = process.env.AGENTROOM_IOS_REAL_MODEL;
 const liveActivityEnabled = process.env.AGENTROOM_IOS_TEST_LIVE_ACTIVITY === '1';
+const nativeFriendPairEnabled = process.env.AGENTROOM_IOS_TEST_NATIVE_FRIEND_PAIR === '1';
 if (model !== undefined && !model.trim()) throw new Error('Set a Codex model for real iOS inference');
 if (model && liveActivityEnabled) throw new Error('Use separate fixtures for Codex inference and held Live Activity runs');
+if (nativeFriendPairEnabled && (model || liveActivityEnabled || process.env.AGENTROOM_MATRIX_TEST_PYTHON)) {
+  throw new Error('Use a fresh synthetic Friends fixture for the Mac and iPhone pair.');
+}
 
 const configuredArtifact = process.env.DEV_ARTIFACT_DIR;
 if (!configuredArtifact || !basename(configuredArtifact).startsWith('ai-test-agentroom-ios')) {
@@ -330,6 +334,7 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
         messageReplies: phone.messageReplies === true,
         friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
+        ...(nativeFriendPairEnabled && { nativeFriendPair: true }),
         ...(inference && { inference }),
         ...(liveActivity && { liveActivity }),
         ...(matrix && { matrix: matrix.contract }) });
@@ -339,6 +344,17 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { code: code ?? null });
     }
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'mac-ui-pair' && nativeFriendPairEnabled) {
+      const { macCode, sent, received } = JSON.parse(await readFile(join(artifact, 'mac-ui-pair.json'), 'utf8'));
+      const suffix = run.slice(0, 8);
+      if (typeof macCode !== 'string' || !/^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/.test(macCode) ||
+          sent !== `Mac UI to iPhone UI ${suffix}` || received !== `iPhone UI to Mac UI ${suffix}`) {
+        throw new Error('The Mac helper did not write a marker for this fixture.');
+      }
+      const target = await friend({ action: 'lookup', code: macCode }, { bearer: phone.sessionToken });
+      if (target.self || target.person?.name !== 'Mac UI Counterpart') throw new Error('Unexpected Mac helper account.');
+      return responseJSON(response, { macCode, sent, received });
+    }
     if (command === 'publish-received') {
       if (!receivedCards) {
         const share = async (name, recipient, localAgentId = randomUUID(), requireApproval = false) => {
