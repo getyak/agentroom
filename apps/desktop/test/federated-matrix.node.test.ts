@@ -4,7 +4,7 @@ import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_AGENT_PREVIEW, organizeMatrixContactRooms,
   readContactAgentPreview, readMatrixCommand, readMatrixHome,
 } from "../src/shared/federated-matrix";
-import { readAgentDeviceEnvelope, wireAgentDirectory } from "../src/shared/matrix-agent-device";
+import { isFriendshipAgentEnvelope, readAgentDeviceEnvelope, wireAgentDirectory, wireFriendAgentDirectory } from "../src/shared/matrix-agent-device";
 import { readEnabledGroupAgent } from "../src/shared/matrix-agent-authority";
 import { mayCancelMatrixApproval, type MatrixRoomSummary } from "../../personal/src/matrix-contract";
 import { beginMatrixSend, matrixAgentMentionAt, updateMatrixDraft } from "../../personal/src/matrix-draft";
@@ -206,16 +206,16 @@ test("identity messages bind the proposed version and carry body-free decision r
   assert.equal(readAgentDeviceEnvelope({ ...base, kind: "identity-receipt", event: { ...event, requestVersion: 1 } }, now), undefined);
 });
 
-test("the verified name-only profile codec rejects Agent presence and portable IDs", () => {
+test("friend roster packets expose bounded status without call or workspace fields", () => {
   const now = 1_800_000_200_000;
-  const base = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
-    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64) };
-  const profile = { ...base, kind: "profile-card", profileEpoch: "legacy-profile-epoch", profileRevision: 1, names: ["Adopted Agent"] };
-  assert.deepEqual(readAgentDeviceEnvelope(profile, now), profile);
-  const agents = [{ id: "f".repeat(32), name: profile.names[0], avatar: null, status: "busy" }];
-  assert.equal(readAgentDeviceEnvelope({ ...profile, agents }, now), undefined);
-  assert.equal(readAgentDeviceEnvelope({ ...base, kind: "profile-roster", profileEpoch: profile.profileEpoch,
-    profileRevision: profile.profileRevision, agents }, now), undefined);
+  const agent = { id: "a".repeat(32), name: "Offline Researcher", status: "offline", avatar: null };
+  const frame = { version: 1, transactionId: "transaction-ID-012345", addressedTo: bob, createdAt: now,
+    roomId, channelGeneration: "$accept-confirmed", membershipGeneration: "a".repeat(64), kind: "profile-roster",
+    profileEpoch: "valid-profile-epoch", profileRevision: 1, agents: [agent] };
+  assert.deepEqual(readAgentDeviceEnvelope(frame, now), frame);
+  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [agent, agent] }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [{ ...agent, publicationId: "unapproved" }] }, now), undefined);
+  assert.equal(readAgentDeviceEnvelope({ ...frame, agents: [{ ...agent, status: "invented" }] }, now), undefined);
 });
 
 test("identity snapshots leave the version-one card directory readable to older devices", () => {
@@ -236,6 +236,17 @@ test("identity snapshots leave the version-one card directory readable to older 
   assert.deepEqual(withTemplate.templateImports, [true]);
   assert.deepEqual(readAgentDeviceEnvelope({ ...frame, ...withTemplate }, now), { ...frame, ...withTemplate });
   assert.equal(readAgentDeviceEnvelope({ ...frame, templateImports: ["true"] }, now), undefined);
+  const baseDirectory = wireFriendAgentDirectory({ ...directory, cards: [{ ...directory.cards[0]!, skills: ["Workspace skill"], allowTemplateImport: true }] });
+  const { identityFiles: _oldFiles, ...header } = frame;
+  const baseFrame = { ...header, ...baseDirectory };
+  const accepted = readAgentDeviceEnvelope(baseFrame, now)!;
+  assert.equal(accepted.kind, "friend-directory");
+  assert.equal(isFriendshipAgentEnvelope(accepted), true);
+  assert.equal(isFriendshipAgentEnvelope(readAgentDeviceEnvelope(frame, now)!), false);
+  const richDirectory = { ...directory, cards: [{ ...card, skills: ["Advanced"] }] };
+  assert.equal(readAgentDeviceEnvelope({ ...baseFrame, directory: richDirectory }, now), undefined);
+  const skillsOnly = readAgentDeviceEnvelope({ ...header, directory: richDirectory }, now)!;
+  assert.equal(isFriendshipAgentEnvelope(skillsOnly), false);
 });
 
 test("template import accepts local runtime and version references without caller-supplied file contents", () => {

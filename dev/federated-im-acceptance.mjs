@@ -44,7 +44,8 @@ const testAgentCardMention = process.env.AGENTROOM_EVAL_AGENT_CARD_MENTION === '
 const mentionedCardName = 'Travel Researcher';
 const mentionedCardCaption = '你可能会喜欢这个伙伴。';
 let testFriendOnboarding = process.env.AGENTROOM_EVAL_FRIEND_ONBOARDING === '1';
-const previewAgentName = 'Arrival Storyteller';
+const friendAgentName = 'Arrival Storyteller';
+const passiveAgentName = 'Claude Profile Only';
 const ownAgentQuestion = "Repeat Bob's first message in this chat exactly";
 const ownAgentAnswer = 'Federated encrypted reply from Bob';
 const children = [];
@@ -639,6 +640,21 @@ async function exercise(stage, { a, b, evaluationId }) {
   const label = stage.startsWith('alice-') ? 'alice' : 'bob';
   if (stage === 'alice-register') await desktop(label, async page => {
     await matrixAccount(page, a.mxid, a);
+    if (testFriendOnboarding) {
+      const agents = await page.evaluate(async ({ friendAgentName, passiveAgentName, model }) => {
+        const bridge = window.agentStudioPersonal;
+        await bridge.request({ method: 'GET', path: '/api/contacts' });
+        const create = (name, handle, localAgentId, configuration) => bridge.request({ method: 'POST', path: '/api/contacts', body: {
+          clientId: crypto.randomUUID(), kind: 'agent', name, handle, binding: { type: 'local', localAgentId }, configuration,
+        } });
+        return [
+          (await create(friendAgentName, 'eval-arrival-storyteller', 'codex',
+            model ? { modelMode: 'fixed', model, provider: 'openai', thinking: 'low' } : undefined)).status,
+          (await create(passiveAgentName, 'eval-profile-only', 'claude')).status,
+        ];
+      }, { friendAgentName, passiveAgentName, model: requestedAgentModel });
+      assert.deepEqual(agents, [201, 201]);
+    }
     await page.getByTestId('friends-search').fill(b.mxid);
     await page.getByTestId('friends-find').click();
     await page.getByTestId('matrix-outgoing').waitFor({ timeout: 20_000 });
@@ -761,25 +777,6 @@ async function exercise(stage, { a, b, evaluationId }) {
       assert.equal(await page.getByTestId('matrix-composer').inputValue(), profileDraft);
       await page.getByTestId('matrix-composer').fill('');
     } else await page.getByTestId('personal-modal-close').click();
-    if (testFriendOnboarding) {
-      const created = await page.evaluate(async ({ name, model }) => {
-        const bridge = window.agentStudioPersonal;
-        await bridge.request({ method: 'GET', path: '/api/contacts' });
-        return (await bridge.request({ method: 'POST', path: '/api/contacts', body: {
-          clientId: crypto.randomUUID(), kind: 'agent', name, handle: 'eval-arrival-storyteller',
-          binding: { type: 'local', localAgentId: 'codex' }, federatedVisibility: 'shareable',
-          ...(model ? { configuration: { modelMode: 'fixed', model, provider: 'openai', thinking: 'low' } } : {}),
-        } })).status;
-      }, { name: previewAgentName, model: requestedAgentModel });
-      assert.equal(created, 201);
-      await page.getByTestId('matrix-contact-agents-open').click();
-      await page.getByTestId('matrix-preview-share-edit').click();
-      const option = page.getByTestId('federated-agent-option').filter({ hasText: previewAgentName });
-      await option.getByTestId('federated-agent-select').check();
-      await page.getByTestId('matrix-preview-share-save').click();
-      await page.getByTestId('matrix-preview-share-edit').filter({ hasText: '管理已选 Agent' }).waitFor({ timeout: 20_000 });
-      await page.getByTestId('personal-modal-close').click();
-    }
     assert.equal(await page.getByTestId('matrix-verification').isVisible(), false);
     await page.getByTestId('matrix-chat-details').click();
     await page.getByTestId('matrix-chat-details-panel').getByTestId('matrix-verify-open').waitFor();
@@ -906,14 +903,6 @@ async function exercise(stage, { a, b, evaluationId }) {
     await assertContactCard(page, 'alice');
     await page.getByTestId('matrix-contact-send').click();
     await assertMessage(page, 'Federated encrypted reply after Alice restart');
-    if (testFriendOnboarding) {
-      await page.getByTestId('matrix-contact-agent-preview').filter({ hasText: previewAgentName }).waitFor({ timeout: 30_000 });
-      await page.screenshot({ path: join(artifact, 'contact-agent-preview-before-verification.png') });
-      await page.getByTestId('matrix-contact-agent-preview-open').click();
-      await page.getByTestId('matrix-agent-verify-and-open').waitFor();
-      assert.equal(await page.getByTestId('personal-modal').getByTestId('federated-agent-call-open').count(), 0);
-      await page.getByTestId('personal-modal-close').click();
-    }
     if (testOwnAgent) {
       await assertMessage(page, '@Codex ' + ownAgentQuestion);
       const reply = page.getByTestId('matrix-agent-message').filter({ hasText: ownAgentAnswer });
@@ -1007,17 +996,18 @@ async function verifyAgentRequest(a, b) {
       await matrixAccount(bob, b.mxid);
       await bob.getByTestId('personal-modal').getByTestId('matrix-room-row').filter({ hasText: 'alice' }).click({ timeout: 30_000 });
       await bob.getByTestId('matrix-chat-contact').click();
-      await bob.getByTestId('matrix-contact-agent-directory').click();
-      await bob.getByTestId('matrix-agent-verify-and-open').click();
-      await alice.getByTestId('matrix-verify-request').click({ timeout: 30_000 });
-      await alice.getByTestId('matrix-verify-accept').click();
-
-      const comparison = page => page.getByTestId('matrix-verification').getByLabel('表情验证码');
-      await Promise.all([comparison(alice).waitFor({ timeout: 30_000 }), comparison(bob).waitFor({ timeout: 30_000 })]);
-      assert.equal(await comparison(alice).innerText(), await comparison(bob).innerText());
-      await Promise.all([alice.getByTestId('matrix-verify-match').click(), bob.getByTestId('matrix-verify-match').click()]);
-      await alice.getByTestId('matrix-verify-open').filter({ hasText: '加密身份已验证' }).waitFor({ timeout: 30_000 });
-      await alice.getByTestId('personal-modal-close').click();
+      const profile = bob.getByTestId('matrix-contact-card');
+      const passive = profile.getByTestId('federated-agent-card').filter({ hasText: passiveAgentName });
+      await passive.getByTestId('federated-agent-status').waitFor({ timeout: 45_000 });
+      await passive.getByTestId('im-avatar-image').waitFor();
+      assert.equal(await passive.getByTestId('federated-agent-call-open').count(), 0);
+      const remoteProfile = profile.getByTestId('federated-agent-card').filter({ hasText: friendAgentName });
+      await remoteProfile.getByTestId('federated-agent-status').waitFor();
+      await remoteProfile.getByTestId('federated-agent-call-open').waitFor();
+      assert.equal(await bob.getByTestId('matrix-verify-match').count(), 0);
+      await profile.screenshot({ path: join(artifact, 'accepted-friend-agent-roster.png') });
+      await bob.getByTestId('personal-modal-close').click();
+      await bob.getByTestId('matrix-contact-agents-open').click();
       await alice.getByTestId('matrix-contact-agents-open').click();
 
       const defaultAgentName = 'First-light Researcher';
@@ -1033,10 +1023,11 @@ async function verifyAgentRequest(a, b) {
       }, { name: defaultAgentName, model: requestedAgentModel });
       const defaultCard = alice.getByTestId('federated-agent-card').filter({ hasText: defaultAgentName });
       await defaultCard.getByTestId('federated-agent-call-open').waitFor({ timeout: 45_000 });
+      await defaultCard.getByTestId('federated-agent-status').waitFor();
       assert.equal(await defaultCard.getByTestId('federated-agent-call-open').innerText(), '申请对话');
       await alice.screenshot({ path: join(artifact, 'verified-contact-agents.png') });
 
-      const card = bob.getByTestId('federated-agent-card').filter({ hasText: previewAgentName });
+      const card = bob.getByTestId('personal-modal').getByTestId('federated-agent-card').filter({ hasText: friendAgentName });
       const openCall = card.getByTestId('federated-agent-call-open');
       await openCall.waitFor({ timeout: 40_000 });
       if (testAgentLifecycle) await bob.screenshot({ path: join(artifact, 'same-owner-agent-verified.png') });
@@ -1044,10 +1035,10 @@ async function verifyAgentRequest(a, b) {
         await alice.getByTestId('personal-modal-close').click();
         const composer = alice.getByTestId('matrix-composer');
         await composer.fill('@Arrival');
-        await alice.getByTestId('matrix-mention-option').filter({ hasText: previewAgentName }).click();
+        await alice.getByTestId('matrix-mention-option').filter({ hasText: friendAgentName }).click();
         await alice.getByTestId('matrix-send').click();
         await bob.getByTestId('personal-modal-close').click();
-        const shared = bob.getByTestId('matrix-agent-card').filter({ hasText: previewAgentName });
+        const shared = bob.getByTestId('matrix-agent-card').filter({ hasText: friendAgentName });
         await shared.getByTestId('matrix-agent-card-open').click({ timeout: 30_000 });
         await alice.getByTestId('matrix-contact-agents-open').click();
         console.log('Agent card opened the already published Agent from the encrypted friend chat');
@@ -1063,18 +1054,19 @@ async function verifyAgentRequest(a, b) {
         await field.press('Enter');
       } else await bob.getByTestId('matrix-agent-call-submit').click();
       const approval = alice.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
+      await bob.getByTestId('matrix-agent-call-result').filter({ hasText: '等待对方审批' }).waitFor({ timeout: 40_000 });
       if (testAgentComposer) {
         await approval.waitFor({ timeout: 40_000 });
         let ownerDecision = approval;
         if (testAgentLifecycle) {
           await alice.getByTestId('personal-modal-close').click();
           await alice.getByTestId('im-nav-approvals').click();
-          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: previewAgentName }).click();
+          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: friendAgentName }).click();
           const detail = alice.getByTestId('im-approval-relationship-detail');
           ownerDecision = detail.getByTestId('matrix-agent-approval').filter({ hasText: purpose });
           await ownerDecision.waitFor();
           const identity = await detail.innerText();
-          assert(identity.includes(b.mxid) && identity.includes(previewAgentName));
+          assert(identity.includes(b.mxid) && identity.includes(friendAgentName));
         }
         const pendingTurn = bob.getByTestId('matrix-agent-call-result').filter({ hasText: marker });
         await pendingTurn.filter({ hasText: '等待对方审批' }).waitFor();
@@ -1101,7 +1093,7 @@ async function verifyAgentRequest(a, b) {
           await profile.waitFor({ state: 'hidden' });
           await assertRestoredFocus(header);
           const turn = bob.getByTestId('matrix-agent-call-result').filter({ has: reply });
-          assert.equal(await turn.getByTestId('matrix-agent-result-author').innerText(), previewAgentName);
+          assert.equal(await turn.getByTestId('matrix-agent-result-author').innerText(), friendAgentName);
           await field.fill(second);
           await turn.getByTestId('matrix-agent-message-profile').click();
           assert.equal(await profile.getByTestId('matrix-agent-profile-owner-id').innerText(), a.mxid);
@@ -1113,11 +1105,11 @@ async function verifyAgentRequest(a, b) {
           await secondTurn.filter({ hasText: '等待对方审批' }).waitFor({ timeout: 45_000 });
           await bob.screenshot({ path: join(artifact, 'friend-agent-repeat-request.png') });
 
-          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: previewAgentName }).click();
+          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: friendAgentName }).click();
           const secondApproval = alice.getByTestId('im-approval-relationship-detail').getByTestId('matrix-agent-approval').filter({ hasText: second });
           await secondApproval.waitFor();
           const detailText = await alice.getByTestId('im-approval-relationship-detail').innerText();
-          assert(detailText.includes(b.mxid) && detailText.includes(previewAgentName));
+          assert(detailText.includes(b.mxid) && detailText.includes(friendAgentName));
           await alice.screenshot({ path: join(artifact, 'friend-agent-repeat-global-approval.png') });
           await secondApproval.getByTestId('matrix-agent-deny').click();
           await secondTurn.filter({ hasText: '已拒绝' }).waitFor({ timeout: 45_000 });
@@ -1145,7 +1137,7 @@ async function verifyAgentRequest(a, b) {
         const sourceId = await alice.evaluate(async name => {
           const response = await window.agentStudioPersonal.request({ method: 'GET', path: '/api/contacts' });
           return response.body.contacts.find(contact => contact.name === name)?.id;
-        }, previewAgentName);
+        }, friendAgentName);
         assert(sourceId);
         await bob.getByTestId('personal-modal-close').click();
         await alice.getByTestId('personal-modal-close').click();
@@ -1165,7 +1157,7 @@ async function verifyAgentRequest(a, b) {
     // Alice's launch already owns the host-wide lock for this isolated pair.
     }, '', {}, join(artifact, 'paired-desktop.lock'));
   });
-  console.log(`Verified friend directory, default Agent discovery, ${testAgentComposer ? 'one-time owner approval' : 'owner denial'} and profile opt-out passed`);
+  console.log(`Accepted friend directory without SAS, default Agent discovery, ${testAgentComposer ? 'one-time owner approval' : 'owner denial'} and profile opt-out passed`);
 }
 
 async function remoteExercise(host, runner, stage, { a, b, evaluationId }) {

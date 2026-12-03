@@ -6,7 +6,7 @@ import {
 import { CrossSigningKey, CryptoEvent, type CryptoApi } from "matrix-js-sdk/lib/crypto-api/index";
 import { mayCancelMatrixApproval, type MatrixMessage, type MatrixRoomSummary, type MatrixSnapshot } from "../../../../personal/src/matrix-contract";
 import { MATRIX_GROUP_AGENT, readEnabledGroupAgent, type FederatedGroupAuthority, type FederatedRoomAuthority, type MatrixAgentAuthority } from "../../shared/matrix-agent-authority";
-import { AGENT_DEVICE_EVENT, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
+import { AGENT_DEVICE_EVENT, isFriendshipAgentEnvelope, readAgentDeviceEnvelope, type AgentDeviceEnvelope, type AgentDeviceIncoming, type AgentDeviceReceipt, type AgentDeviceSend } from "../../shared/matrix-agent-device";
 import {
   canSendMatrixText, contactAccepted, matchesPriorContactInvite, MATRIX_CONTACT_ACCEPT, MATRIX_CONTACT_ACCOUNT_DATA, MATRIX_CONTACT_AGENT_PREVIEW,
   MATRIX_CONTACT_TYPE, matrixProfileName, organizeMatrixContactRooms, readContactAgentPreview, sameMatrixOwnAgentScope,
@@ -90,7 +90,8 @@ const compatibilityJobs = new Map<string, { receiptId: string; abort: AbortContr
 let compatibilityClient: MatrixClient | undefined;
 const shortRequestDeadlineMs = 32_000;
 
-type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope };
+type InboxEntry = { inboxId: string; sender: string; deviceId: string; curveKey: string; receivedAt: number; envelope: AgentDeviceEnvelope;
+  friendshipOnly?: true };
 type ContactRemoval = { generation: string; retired: string[]; reopened: string[] };
 
 function knownInboxContact(entry: Pick<InboxEntry, "envelope" | "sender">) {
@@ -312,21 +313,22 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
     next.on(RoomEvent.TimelineReset, changedRoom);
     next.on(RoomEvent.Redaction, (_event, room) => changedRoom(room));
     next.on(ClientEvent.ReceivedToDeviceMessage, ({ message, encryptionInfo }) => {
-      if (client !== next || !agentInboxKey || message.type !== AGENT_DEVICE_EVENT || !encryptionInfo?.senderVerified ||
-          encryptionInfo.sender !== message.sender || !encryptionInfo.senderDevice || !encryptionInfo.senderCurve25519KeyBase64) return;
+      if (client !== next || !agentInboxKey || message.type !== AGENT_DEVICE_EVENT || !encryptionInfo?.senderDevice ||
+          encryptionInfo.sender !== message.sender || !encryptionInfo.senderCurve25519KeyBase64) return;
       const envelope = readAgentDeviceEnvelope(message.content);
-      if (!envelope || envelope.addressedTo !== session.userId) return;
+      if (!envelope || envelope.addressedTo !== session.userId || (!encryptionInfo.senderVerified && !isFriendshipAgentEnvelope(envelope))) return;
       const scope = knownInboxContact({ sender: message.sender, envelope });
       if (scope === false) return;
       const inboxId = JSON.stringify([message.sender, encryptionInfo.senderDevice, envelope.transactionId]);
       const inbox = readDeviceInbox();
       const peerPackets = inbox.filter(entry => entry.sender === message.sender);
       if (inbox.some(entry => entry.inboxId === inboxId) || inbox.length >= 96 || peerPackets.length >= 16 ||
-          (scope === undefined && (peerPackets.some(entry => knownInboxContact(entry) === undefined) ||
+          (scope === undefined && (peerPackets.some(entry => entry.envelope.kind === envelope.kind && knownInboxContact(entry) === undefined) ||
             inbox.filter(entry => knownInboxContact(entry) === undefined).length >= 6))) return;
       try {
         saveDeviceInbox([...inbox, { inboxId, sender: message.sender, deviceId: encryptionInfo.senderDevice,
-          curveKey: encryptionInfo.senderCurve25519KeyBase64, receivedAt: Date.now(), envelope }]);
+          curveKey: encryptionInfo.senderCurve25519KeyBase64, receivedAt: Date.now(), envelope,
+          ...(!encryptionInfo.senderVerified && { friendshipOnly: true }) }]);
         port.deviceInboxChanged();
       } catch { /* A copy that could not be saved cannot be dispatched. */ }
     });
@@ -599,10 +601,37 @@ async function refreshContactAgentPreview(active: MatrixClient, roomId: string) 
 async function verifiedIdentity(cryptoApi: CryptoApi, mxid: string): Promise<string | undefined> {
   const status = await cryptoApi.getUserVerificationStatus(mxid);
   if (!status.isCrossSigningVerified() || status.needsUserApproval) return;
-  const key = (await cryptoApi.getUserCrossSigningKeys(mxid))?.[CrossSigningKey.Master];
+  return crossSigningPublicKey((await cryptoApi.getUserCrossSigningKeys(mxid))?.[CrossSigningKey.Master], mxid);
+}
+
+type WireSigningKey = { user_id?: string; keys?: Record<string, string> };
+function crossSigningPublicKey(key: WireSigningKey | undefined, mxid: string): string | undefined {
   const publicKeys = Object.entries(key?.keys ?? {});
   const [keyId, value] = publicKeys[0] ?? [];
   if (key?.user_id === mxid && publicKeys.length === 1 && value && keyId === `ed25519:${value}` && /^[A-Za-z0-9+/]{43}$/.test(value)) return value;
+}
+
+async function friendAgentIdentity(cryptoApi: CryptoApi, peer: string) {
+  const status = await cryptoApi.getUserVerificationStatus(peer);
+  const crossSigned = status.isCrossSigningVerified();
+  if (status.needsUserApproval || (!crossSigned && status.wasCrossSigningVerified())) return { state: "closed" as const };
+  const keys = status.known ? await cryptoApi.getUserCrossSigningKeys(peer) : undefined;
+  const key = crossSigningPublicKey(keys?.[CrossSigningKey.Master], peer);
+  const selfSigning = crossSigningPublicKey(keys?.[CrossSigningKey.SelfSigning], peer);
+  return key && selfSigning ? { state: "verified" as const, key, selfSigning, crossSigned } : { state: "paused" as const };
+}
+
+function pinFriendAgentIdentity(ownMxid: string, peerMxid: string, identity: { key: string; crossSigned: boolean }) {
+  const storageKey = `agentroom.matrix.agent-friend-identity.${JSON.stringify([account?.homeserver, ownMxid, peerMxid])}`;
+  try {
+    const saved = localStorage.getItem(storageKey);
+    const pin = saved && JSON.parse(saved) as { key: string; crossSigned: boolean } | null;
+    if (!identity.crossSigned && pin && (pin.crossSigned || pin.key !== identity.key)) return false;
+    if (!pin || pin.key !== identity.key || pin.crossSigned !== identity.crossSigned) {
+      localStorage.setItem(storageKey, JSON.stringify({ key: identity.key, crossSigned: identity.crossSigned }));
+    }
+    return true;
+  } catch { return false; }
 }
 
 async function textDigest(text: string) {
@@ -611,10 +640,11 @@ async function textDigest(text: string) {
 }
 const generation = (values: string[]) => textDigest(JSON.stringify(values));
 
-type WireDevices = Record<string, { keys?: Record<string, string> }>;
+type WireDevices = Record<string, { user_id?: string; device_id?: string; keys?: Record<string, string>; signatures?: Record<string, Record<string, string>> }>;
 type LiveKeyQuery = {
   device_keys?: Record<string, WireDevices>;
-  master_keys?: Record<string, { keys?: Record<string, string> }>;
+  master_keys?: Record<string, WireSigningKey>;
+  self_signing_keys?: Record<string, WireSigningKey>;
   failures?: Record<string, unknown>;
 };
 type RuntimeAgentRoom = Exclude<FederatedRoomAuthority, { state: "verified" }> | (
@@ -637,28 +667,37 @@ async function roomAuthority(active: MatrixClient, room: Room, ownMxid: string, 
   const observedReceipt = accepted();
   const observedMembers = membershipLookup(room, contact)?.result;
   if (!observedReceipt || !observedMembers) return { ...edge, state: "paused" };
-  const peerIdentityKey = await verifiedIdentity(cryptoApi, peerMxid);
-  if (!peerIdentityKey) {
-    const status = await cryptoApi.getUserVerificationStatus(peerMxid);
-    return { ...edge, state: status.wasCrossSigningVerified() || status.needsUserApproval ? "closed" : "paused" };
-  }
+  const identity = await friendAgentIdentity(cryptoApi, peerMxid);
+  if (identity.state !== "verified") return { ...edge, state: identity.state };
+  const { key: peerIdentityKey, selfSigning, crossSigned } = identity;
   const wireDevices = liveKeys.device_keys?.[peerMxid];
-  if (keyQueryFailed(liveKeys, peerMxid) || liveKeys.master_keys?.[peerMxid]?.keys?.[`ed25519:${peerIdentityKey}`] !== peerIdentityKey || !wireDevices) return { ...edge, state: "paused" };
+  if (keyQueryFailed(liveKeys, peerMxid) || !wireDevices ||
+      crossSigningPublicKey(liveKeys.master_keys?.[peerMxid], peerMxid) !== peerIdentityKey ||
+      crossSigningPublicKey(liveKeys.self_signing_keys?.[peerMxid], peerMxid) !== selfSigning) return { ...edge, state: "paused" };
   const devices = (await cryptoApi.getUserDeviceInfo([peerMxid])).get(peerMxid);
   const verifiedDevices = (await Promise.all(Array.from(devices?.values() ?? []).slice(0, 200).map(async device => {
     const status = await cryptoApi.getDeviceVerificationStatus(peerMxid, device.deviceId);
     const wire = wireDevices[device.deviceId]?.keys;
+    const signatureId = `ed25519:${selfSigning}`;
+    const signature = device.signatures.get(peerMxid)?.get(signatureId);
+    const currentDevice = wireDevices[device.deviceId];
     const ed25519 = device.getFingerprint(), curve25519 = device.getIdentityKey();
-    return !device.dehydrated && status?.crossSigningVerified && status.signedByOwner && !status.blocked && wire &&
+    return !device.dehydrated && status?.signedByOwner && (!crossSigned || status.crossSigningVerified) && !status.blocked && wire &&
+      currentDevice?.user_id === peerMxid && currentDevice.device_id === device.deviceId &&
+      signature && currentDevice.signatures?.[peerMxid]?.[signatureId] === signature &&
       ed25519 && curve25519 && wire[`ed25519:${device.deviceId}`] === ed25519 && wire[`curve25519:${device.deviceId}`] === curve25519
       ? { deviceId: device.deviceId, curveKey: curve25519, edKey: ed25519 } : undefined;
   }))).flatMap(device => device ? [device] : []);
   const peerDeviceIds = verifiedDevices.map(device => device.deviceId).sort();
   const membershipGeneration = await generation([observedMembers.initiatorJoin, observedMembers.recipientJoin, observedMembers.invitation]);
+  const currentIdentity = await friendAgentIdentity(cryptoApi, peerMxid);
   if (!peerDeviceIds.length || accepted() !== observedReceipt || membershipLookup(room, contact)?.result !== observedMembers ||
-      await verifiedIdentity(cryptoApi, peerMxid) !== peerIdentityKey) return { ...edge, state: "paused" };
+      currentIdentity.state !== "verified" || currentIdentity.key !== peerIdentityKey || currentIdentity.selfSigning !== selfSigning ||
+      currentIdentity.crossSigned !== crossSigned) return { ...edge, state: "paused" };
+  if (!pinFriendAgentIdentity(ownMxid, peerMxid, identity)) return { ...edge, state: "closed" };
   const deviceKeys = Object.fromEntries(verifiedDevices.map(({ deviceId, curveKey, edKey }) => [deviceId, { curveKey, edKey }]));
-  return { ...edge, state: "verified", peerIdentityKey, peerDeviceIds, deviceKeys, membershipGeneration, channelGeneration: observedReceipt };
+  return { ...edge, state: "verified", peerIdentityKey, peerDeviceIds, deviceKeys, membershipGeneration, channelGeneration: observedReceipt,
+    ...(!crossSigned && { friendshipOnly: true }) };
 }
 
 async function agentAuthority(): Promise<RuntimeAgentAuthority | undefined> {
@@ -689,7 +728,7 @@ async function agentAuthority(): Promise<RuntimeAgentAuthority | undefined> {
     const proof = await roomAuthority(active, room, ownMxid, cryptoApi, liveKeys);
     if (proof) channels.push(proof);
   }
-  const relevantMembers = new Set([ownMxid, ...channels.filter(edge => edge.state === "verified").map(edge => edge.peerMxid)]);
+  const relevantMembers = new Set([ownMxid, ...channels.filter(edge => edge.state === "verified" && !edge.friendshipOnly).map(edge => edge.peerMxid)]);
   const groups = active.getRooms().flatMap(room => groupAuthority(active, room, relevantMembers) ?? []).slice(0, 200);
   if (active !== client || currentEpoch !== authorityEpoch || !recentSync() || Date.now() - observedAt > 10_000) return;
   return { owner: { ownerMxid: ownMxid, sourceDeviceId, sourceGeneration }, observedAt,
@@ -701,15 +740,17 @@ function incomingAgentPackets(proof: RuntimeAgentAuthority) {
   if (!owner || proof.validUntil <= Date.now()) return [];
   const accepted: Array<{ inboxId: string; packet: AgentDeviceIncoming }> = [];
   const obsolete: string[] = [];
-  for (const { inboxId, sender, deviceId, curveKey, envelope } of readDeviceInbox()) {
+  for (const { inboxId, sender, deviceId, curveKey, envelope, friendshipOnly } of readDeviceInbox()) {
     const channel = proof.channels.find(edge => edge.roomId === envelope.roomId && edge.peerMxid === sender);
     if (channel?.state === "closed") { obsolete.push(inboxId); continue; }
     if (channel?.state !== "verified") continue;
+    if ((channel.friendshipOnly || friendshipOnly) && !isFriendshipAgentEnvelope(envelope)) { obsolete.push(inboxId); continue; }
     if (!channel.peerDeviceIds.includes(deviceId) || channel.membershipGeneration !== envelope.membershipGeneration ||
         channel.channelGeneration !== envelope.channelGeneration) { obsolete.push(inboxId); continue; }
     const device = channel.deviceKeys[deviceId];
     if (device?.curveKey !== curveKey) { obsolete.push(inboxId); continue; }
-    accepted.push({ inboxId, packet: { owner, sender: { mxid: sender, identityKey: channel.peerIdentityKey, deviceId, ...device }, envelope } });
+    accepted.push({ inboxId, packet: { owner, sender: { mxid: sender, identityKey: channel.peerIdentityKey, deviceId, ...device }, envelope,
+      ...(friendshipOnly && { friendshipOnly }) } });
     if (accepted.length === 12) break;
   }
   if (obsolete.length) saveDeviceInbox(readDeviceInbox().filter(entry => !obsolete.includes(entry.inboxId)));
@@ -727,10 +768,10 @@ async function sendAgentReceipt(receipt: AgentDeviceReceipt, signal: AbortSignal
   const original = receipt.event.result?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, "").trim();
   const result = original && (original.length > 8192 ? `${original.slice(0, 8188).trimEnd()}\n…` : original);
   return sendAgentDevice({ owner, peerIdentityKey: recipientIdentityKey, peerDevice: receipt.recipientDevice,
-    envelope: { ...base, kind: "receipt", event: { ...receipt.event, result: result || undefined } } }, signal);
+    envelope: { ...base, kind: "receipt", event: { ...receipt.event, result: result || undefined } } }, signal, roomId !== channelRoomId);
 }
 
-async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {
+async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal, needsCrossSigning = false) {
   const { owner, peerIdentityKey, peerDevice } = delivery;
   const envelope = readAgentDeviceEnvelope(delivery.envelope);
   if (!envelope) throw new MatrixActionError("Agent 消息无法编码");
@@ -742,7 +783,8 @@ async function sendAgentDevice(delivery: AgentDeviceSend, signal: AbortSignal) {
   if (!active || !cryptoApi || !proof?.owner || sessionChanged() || owner.ownerMxid !== proof.owner.ownerMxid ||
       owner.sourceDeviceId !== proof.owner.sourceDeviceId || owner.sourceGeneration !== proof.owner.sourceGeneration ||
       edge?.state !== "verified" || edge.peerIdentityKey !== peerIdentityKey || edge.membershipGeneration !== membershipGeneration ||
-      edge.channelGeneration !== channelGeneration || (peerDevice && (!edge.peerDeviceIds.includes(peerDevice.deviceId) ||
+      edge.channelGeneration !== channelGeneration || (edge.friendshipOnly && (needsCrossSigning || !isFriendshipAgentEnvelope(envelope))) ||
+      (peerDevice && (!edge.peerDeviceIds.includes(peerDevice.deviceId) ||
         edge.deviceKeys[peerDevice.deviceId]?.curveKey !== peerDevice.curveKey || edge.deviceKeys[peerDevice.deviceId]?.edKey !== peerDevice.edKey))) {
     throw new MatrixActionError("等待核对 Agent 消息的收件设备");
   }
@@ -1366,6 +1408,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
           if (client !== active || readContactRemoval(invited.initiator)?.generation !== generation ||
               contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
           const draft: MatrixShareDraft = { roomId: command.roomId, peerMxid: invited.initiator, selections: command.agentSelections,
+            showAllFriendProfiles: true,
             ...(inviteEvent?.startsWith("$") ? { invitationId: inviteEvent } : {}) };
           localStorage.setItem(shareDraftKey(command.roomId), JSON.stringify(draft));
         }
@@ -1575,7 +1618,7 @@ port.listen((id, command) => {
   const controller = new AbortController();
   activeCommands.set(id, controller);
   if (command.action === "contact-preview-share" ||
-      (command.action === "agent-device-send" && ["directory", "profile-card"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
+      (command.action === "agent-device-send" && ["directory", "friend-directory", "profile-card", "profile-roster"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError || error instanceof MatrixMediaError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"

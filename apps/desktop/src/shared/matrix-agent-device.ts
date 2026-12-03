@@ -1,5 +1,6 @@
 import type { FederatedSourceOwner } from "./matrix-agent-authority";
-import type { AgentCallReason, AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
+import type { AgentCallReason, AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, FederatedAgentRosterEntry, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
+import { friendAgentProfileLifetime, friendConversationCard, readFriendAgentRoster } from "../../../personal/server/friend-agent-roster.mjs";
 
 export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
 
@@ -18,14 +19,18 @@ export type AgentDeviceEnvelope = AgentDeviceScope & {
   ({ kind: "call" } & AgentCallInput)
   | ({ kind: "group-call"; group: AgentCallGroup } & AgentCallInput)
   | { kind: "receipt"; event: AgentCallEvent }
-  | { kind: "directory"; directory: FederatedAgentDirectorySnapshot; identityFiles?: (SharedAgentIdentityFile[] | null)[]; templateImports?: boolean[] }
+  | { kind: "directory"; directory: FederatedAgentDirectorySnapshot;
+      identityFiles?: (SharedAgentIdentityFile[] | null)[]; templateImports?: boolean[] }
+  | { kind: "friend-directory"; directory: FederatedAgentDirectorySnapshot }
   | { kind: "profile-card"; profileEpoch: string; profileRevision: number; names: string[] }
+  | { kind: "profile-roster"; profileEpoch: string; profileRevision: number; agents: FederatedAgentRosterEntry[] }
   | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
   | { kind: "identity-receipt"; event: AgentIdentityEvent }
 );
 
 export type AgentDeviceIncoming = {
   owner: FederatedSourceOwner; sender: { mxid: string; identityKey: string; deviceId: string; curveKey: string; edKey: string }; envelope: AgentDeviceEnvelope;
+  friendshipOnly?: true;
 };
 
 export type AgentDeviceReceipt = {
@@ -48,11 +53,27 @@ const id = (value: unknown): value is string => typeof value === "string" && /^[
 const matrixEventId = (value: unknown): value is string => token(value) && value.startsWith("$") && value.length > 1;
 export const identityPath = (value: unknown): value is AgentIdentityPath => value === "IDENTITY.md" || value === "SOUL.md" || value === "AGENTS.md";
 
-export function wireAgentDirectory(directory: FederatedAgentDirectorySnapshot): Pick<Extract<AgentDeviceEnvelope, { kind: "directory" }>, "directory" | "identityFiles" | "templateImports"> {
+export function wireFriendAgentDirectory(directory: FederatedAgentDirectorySnapshot): Pick<Extract<AgentDeviceEnvelope, { kind: "friend-directory" }>, "kind" | "directory"> {
+  return { kind: "friend-directory", directory: { ...directory, cards: directory.cards.map(friendConversationCard) } };
+}
+
+export function wireAgentDirectory(directory: FederatedAgentDirectorySnapshot): Pick<Extract<AgentDeviceEnvelope, { kind: "directory" }>,
+  "directory" | "identityFiles" | "templateImports"> {
   if (!directory.cards.some(card => card.identityFiles?.length)) return { directory };
   return { directory: { ...directory, cards: directory.cards.map(({ identityFiles: _files, allowTemplateImport: _template, ...card }) => card) },
     identityFiles: directory.cards.map(card => card.identityFiles ?? null),
     ...(directory.cards.some(card => card.allowTemplateImport) ? { templateImports: directory.cards.map(card => card.allowTemplateImport === true) } : {}) };
+}
+
+export function isFriendshipAgentEnvelope(envelope: AgentDeviceEnvelope): boolean {
+  switch (envelope.kind) {
+    case "profile-card": case "profile-roster": case "call": case "receipt": return true;
+    case "directory": case "friend-directory":
+      return (envelope.kind === "friend-directory" || (envelope.identityFiles === undefined && envelope.templateImports === undefined)) &&
+        Array.isArray(envelope.directory.cards) && envelope.directory.cards.every(card =>
+        card && Array.isArray(card.skills) && card.skills.length === 0 && card.identityFiles === undefined && card.allowTemplateImport === undefined);
+    default: return false;
+  }
 }
 
 export function readAgentIdentityProposal(value: unknown): AgentIdentityProposalInput | undefined {
@@ -76,11 +97,23 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
     const { names, profileEpoch, profileRevision } = frame;
     if (Object.keys(frame).length !== 11 || typeof profileRevision !== "number" || !Number.isSafeInteger(profileRevision) ||
         profileRevision < 1 || !id(profileEpoch) || !Array.isArray(names) || names.length > 128 || !names.every(name => text(name, 80)) ||
-        new TextEncoder().encode(JSON.stringify(names)).length > 24_000) return;
+        now - createdAt >= friendAgentProfileLifetime || new TextEncoder().encode(JSON.stringify(names)).length > 24_000) return;
     return { ...base, kind: "profile-card", profileEpoch, profileRevision, names };
   }
-  if (frame.kind === "directory" && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
+  if (frame.kind === "profile-roster") {
+    const { profileEpoch, profileRevision } = frame;
+    if (Object.keys(frame).length !== 11 || typeof profileRevision !== "number" || !Number.isSafeInteger(profileRevision) ||
+        profileRevision < 1 || !id(profileEpoch) || now - createdAt >= friendAgentProfileLifetime) return;
+    const agents = readFriendAgentRoster(frame.agents);
+    if (agents) return { ...base, kind: "profile-roster", profileEpoch, profileRevision, agents };
+    return;
+  }
+  if ((frame.kind === "directory" || frame.kind === "friend-directory") && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
       new TextEncoder().encode(JSON.stringify(frame.directory)).length <= 25_000) {
+    if (frame.kind === "friend-directory") {
+      const envelope = { ...base, kind: "friend-directory" as const, directory: frame.directory as FederatedAgentDirectorySnapshot };
+      return Object.keys(frame).length === 9 && isFriendshipAgentEnvelope(envelope) ? envelope : undefined;
+    }
     const { identityFiles, templateImports } = frame;
     if (identityFiles !== undefined && (!Array.isArray(identityFiles) || identityFiles.length > 30 ||
         identityFiles.some(files => files !== null && (!Array.isArray(files) || files.length > 3)))) return;
