@@ -242,9 +242,13 @@ private struct RoomMatrixChatView: View {
                 pendingQuoteFocus = nil
                 quoteFocus = nil
                 if matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() }
+                if matrix.textFilePreview?.roomID == room.id { matrix.closeTextFilePreview() }
             }
         }
         .onChange(of: matrix.imagePreview?.id) { _, preview in
+            if preview != nil { pendingQuoteFocus = nil }
+        }
+        .onChange(of: matrix.textFilePreview?.id) { _, preview in
             if preview != nil { pendingQuoteFocus = nil }
         }
         .sheet(isPresented: Binding(
@@ -252,6 +256,12 @@ private struct RoomMatrixChatView: View {
             set: { if !$0, matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() } }
         )) {
             RoomMatrixImagePreviewView(matrix: matrix)
+        }
+        .sheet(isPresented: Binding(
+            get: { scenePhase == .active && matrix.owner == owner && matrix.textFilePreview?.roomID == room.id },
+            set: { if !$0, matrix.textFilePreview?.roomID == room.id { matrix.closeTextFilePreview() } }
+        )) {
+            RoomMatrixTextFilePreviewView(matrix: matrix, owner: owner, roomID: room.id)
         }
         .safeAreaInset(edge: .bottom) {
             HStack(spacing: 12) {
@@ -323,7 +333,7 @@ private struct RoomMatrixChatView: View {
                         let currentRows = messages
                         let currentID = matrix.replyTimelineID(roomID: room.id, owner: owner)
                         pendingQuoteFocus = nil
-                        if scenePhase == .active, matrix.imagePreview == nil,
+                        if scenePhase == .active, matrix.imagePreview == nil, matrix.textFilePreview == nil,
                            focusRequest.isCurrent(timelineID: currentID, rows: currentRows,
                                                   replies: RoomMatrixReplyTargets(currentRows)) {
                             quoteFocus = focusRequest.targetID
@@ -404,6 +414,21 @@ private struct RoomMatrixChatView: View {
                     }
                 }
             }
+        case .textFile(let filename):
+            Button {
+                guard scenePhase == .active else { return }
+                matrix.openTextFilePreview(message, roomID: room.id, owner: owner)
+            } label: {
+                Label {
+                    Text(verbatim: filename).multilineTextAlignment(.leading)
+                } icon: {
+                    Image(systemName: "doc.text").accessibilityHidden(true)
+                }
+                .frame(minHeight: 44, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .accessibilityHint("Preview encrypted text")
+            .accessibilityIdentifier("room-matrix-text-file-\(message.id)")
         case nil:
             Text("Waiting for a room key")
         }
@@ -447,6 +472,56 @@ private struct RoomMatrixImagePreviewView: View {
                 }
             }
             .accessibilityIdentifier("room-matrix-image-preview")
+        }
+    }
+}
+
+private struct RoomMatrixTextFilePreviewView: View {
+    let matrix: RoomMatrixTransport
+    let owner: RoomMatrixOwner
+    let roomID: String
+
+    @Environment(\.scenePhase) private var scenePhase
+
+    private var state: RoomMatrixTextFilePreview.State? {
+        guard scenePhase == .active, matrix.owner == owner, let preview = matrix.textFilePreview, preview.roomID == roomID,
+              preview.expiresAt.map({ ContinuousClock.now < $0 }) != false else { return nil }
+        return preview.state
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                switch state {
+                case .loading:
+                    ProgressView("Opening text attachment")
+                case .ready(let name, let text):
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 16) {
+                            Text(verbatim: name)
+                                .font(.headline)
+                                .accessibilityAddTraits(.isHeader)
+                            Text(verbatim: text)
+                                .font(.body.monospaced())
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .accessibilityIdentifier("room-matrix-text-file-content")
+                        }
+                        .padding()
+                    }
+                case .unavailable:
+                    ContentUnavailableView("Text attachment unavailable", systemImage: "doc.text")
+                case nil:
+                    Color.clear
+                }
+            }
+            .navigationTitle("Text attachment")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { matrix.closeTextFilePreview() }
+                }
+            }
+            .accessibilityIdentifier("room-matrix-text-file-preview")
         }
     }
 }

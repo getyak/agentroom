@@ -33,6 +33,7 @@
 		C1FEC1CB0666AF7BC1B5D6E4 /* RoomGroupViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 498D886FC38935F3128AE375 /* RoomGroupViews.swift */; };
 		C20DF86CB85E77BE608BE9B9 /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = 11B48F651BC32CE39F3E1351 /* zh-Hans.lproj */; };
 		C55B25F40ADEC7419D75FFFE /* RoomManagedMatrixGrant.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23A3954CC3E88CCC8884188A /* RoomManagedMatrixGrant.swift */; };
+		C9381F7E1F06351DF49CE44D /* RoomMatrixEncryptedTextFile.swift in Sources */ = {isa = PBXBuildFile; fileRef = 301F194BA2E9BD7E67E98819 /* RoomMatrixEncryptedTextFile.swift */; };
 		D1306FD7A132703AB0630F5C /* RoomAgentRunActivities.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EEA8BA745F55A5DD115DE2D /* RoomAgentRunActivities.swift */; };
 		D232D3704B8D137ACFF77C99 /* AgentRunActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */; };
 		DE62E6FEC70F172358A4F08D /* RoomApprovalConsent.swift in Sources */ = {isa = PBXBuildFile; fileRef = A957D0CD589D4DB9317909EF /* RoomApprovalConsent.swift */; };
@@ -82,6 +83,7 @@
 		23A3954CC3E88CCC8884188A /* RoomManagedMatrixGrant.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomManagedMatrixGrant.swift; sourceTree = "<group>"; };
 		2719460B67998EE8DE019114 /* RoomMatrixContactVerifier.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixContactVerifier.swift; sourceTree = "<group>"; };
 		2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomFeatures.swift; sourceTree = "<group>"; };
+		301F194BA2E9BD7E67E98819 /* RoomMatrixEncryptedTextFile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixEncryptedTextFile.swift; sourceTree = "<group>"; };
 		498D886FC38935F3128AE375 /* RoomGroupViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomGroupViews.swift; sourceTree = "<group>"; };
 		52130ECE7EAE101005CEA7DB /* RoomOwnedTextAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOwnedTextAttachments.swift; sourceTree = "<group>"; };
 		56FEB0324E9CE84EB3338638 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
@@ -172,6 +174,7 @@
 				191C1058770A46F45D1A03E3 /* RoomMatrixContactEvidence.swift */,
 				2719460B67998EE8DE019114 /* RoomMatrixContactVerifier.swift */,
 				FEB4014D7D3890AB4235AA0C /* RoomMatrixEncryptedImage.swift */,
+				301F194BA2E9BD7E67E98819 /* RoomMatrixEncryptedTextFile.swift */,
 				6811BB92278AA0CF44761566 /* RoomMatrixReplies.swift */,
 				96612CF377C4F65E85075887 /* RoomMatrixTransport.swift */,
 				5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */,
@@ -360,6 +363,7 @@
 				BA19729B5AD7CAC258CFF747 /* RoomMatrixContactEvidence.swift in Sources */,
 				AC7BC7A429DEE2C400E352F6 /* RoomMatrixContactVerifier.swift in Sources */,
 				AF214ECAD90C90259B98E06E /* RoomMatrixEncryptedImage.swift in Sources */,
+				C9381F7E1F06351DF49CE44D /* RoomMatrixEncryptedTextFile.swift in Sources */,
 				2F9264E969175123710F63A5 /* RoomMatrixReplies.swift in Sources */,
 				AD5EA25AB0348936302D3826 /* RoomMatrixTransport.swift in Sources */,
 				15DFE8390E4EAB48F319B9AE /* RoomMatrixViews.swift in Sources */,
