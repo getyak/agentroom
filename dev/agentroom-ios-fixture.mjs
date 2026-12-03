@@ -242,6 +242,8 @@ const legacyInboxApprovals = [
   { id: 'legacy_empty_choices', state: 'pending', choices: [] },
 ].map((approval, index) => ({ ...approval, title: 'Legacy internal card ' + (index + 1), summary: '', version: 1 }));
 let activityThreadId;
+let loseNextShareReply = false;
+let withheldShareId;
 let loseNextRenewalReply = false;
 let renewalReplayStatus;
 sourceGateway = createServer((request, response) => {
@@ -254,10 +256,17 @@ sourceGateway = createServer((request, response) => {
   const legacyThread = activityThreadId && get && legacySource && request.url === threadPath;
   const legacyRun = legacySource && runId;
   const legacyState = legacyInbox && get && request.url === '/api/mobile/v1/state';
-  const renew = request.method === 'POST' && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
+  const post = request.method === 'POST';
+  const share = post && /^\/api\/mobile\/v1\/agents\/[^/]+\/share$/.test(request.url);
+  const renew = post && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
   const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
     method: request.method, headers: request.headers }, async reply => {
     try {
+      if (share && loseNextShareReply && reply.statusCode === 200) {
+        loseNextShareReply = false;
+        ({ cardId: withheldShareId } = JSON.parse(Buffer.concat(await Array.fromAsync(reply))));
+        return responseJSON(response, { error: { code: 'lost_reply', message: 'Share receipt unavailable' } }, 502);
+      }
       if (renew && loseNextRenewalReply && reply.statusCode === 200) {
         loseNextRenewalReply = false;
         await Array.fromAsync(reply);
@@ -901,15 +910,19 @@ control = createServer(async (request, response) => {
       heldRuns.get(liveActivity.targetPrompt).resolve();
       return responseJSON(response, { ok: true });
     }
-    if (command === 'check-directed-share') {
-      const { cards } = await desktop('/friends', { action: 'card-list' });
-      return responseJSON(response, { ok: cards.some(card => card.audience === 'email' && card.requiresApproval === true) });
+    if (command === 'lose-next-share-reply') {
+      loseNextShareReply = true;
+      withheldShareId = undefined;
+      return responseJSON(response, { ok: true });
     }
     if (command === 'directed-share-expiry') {
       const { cards } = await desktop('/friends', { action: 'card-list' });
-      const share = cards.find(card => card.audience === 'email' && card.requiresApproval);
-      if (!share?.expiresAt) return responseJSON(response, {}, 404);
-      return responseJSON(response, { id: share.id, expiresAt: share.expiresAt });
+      const directed = cards.filter(card => card.audience === 'email');
+      const [card] = directed;
+      if (directed.length !== 1 || card.id !== withheldShareId || !card.requiresApproval || !card.expiresAt) {
+        return responseJSON(response, {}, 404);
+      }
+      return responseJSON(response, { id: card.id, expiresAt: card.expiresAt });
     }
     if (command === 'lose-next-renewal-reply') {
       loseNextRenewalReply = true;
