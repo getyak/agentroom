@@ -44,6 +44,7 @@ type Invitation = { id: string; expiresAt: string; claims: number; revealable?: 
 type ProfileAgent = { id: string; name: string };
 export type FriendsState = {
   cardSentRequests?: boolean;
+  cardOwnedShares?: boolean;
   enabled: boolean;
   profile: Person | null;
   relationships: Relationship[];

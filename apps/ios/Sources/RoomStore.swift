@@ -2158,8 +2158,9 @@ final class RoomStore {
                 throw RoomServerError(status: 0, message: String(localized: "Could not verify the share link. Retry the same request."))
             }
             self.finishReceipt(key)
-            return RoomShare(id: response.cardId, url: response.url, recipient: recipient, audience: audience.rawValue,
-                             expiresAt: response.expiresAt, expired: response.expired, requiresApproval: response.requiresApproval)
+            return RoomShare(id: response.cardId, url: response.url, name: name, recipient: recipient, audience: audience.rawValue,
+                             expiresAt: response.expiresAt, expired: response.expired, requiresApproval: response.requiresApproval,
+                             management: nil)
         }
     }
 

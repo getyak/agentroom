@@ -277,9 +277,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(tab("Agents", in: app))
         tap(app.buttons["room-manage-shares"])
         for audience in ["friend", "email", "public"] {
-            wait(app.descendants(matching: .any)
+            let share = app.descendants(matching: .any)
                 .matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-agent-share-active-" + audience + "-"))
-                .firstMatch)
+                .firstMatch
+            wait(share)
+            if audience == "email" {
+                XCTAssertTrue(share.label.contains("Invitation unclaimed"))
+            }
         }
         let revoke = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-revoke-share-")).firstMatch
         wait(revoke)

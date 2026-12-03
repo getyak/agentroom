@@ -238,6 +238,36 @@ try {
   await expect(row(otherCard)).toHaveAttribute('data-status', 'pending');
   await expect(invitations.getByTestId('received-agent-row')).toHaveCount(1);
   console.log('PASS Electron received invitations, accept, decline, revoke, same chat reopen and account isolation');
+  const model = process.env.AGENTROOM_AGENT_CARD_REAL_MODEL;
+  if (model) {
+    const preparedAgent = await request({ path: '/api/contacts', method: 'POST',
+      body: { clientId: randomUUID(), kind: 'agent', name: 'Native publisher', handle: 'publisher',
+        binding: { type: 'local', localAgentId: 'codex' },
+        configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' } } });
+    assert.equal(preparedAgent.status, 200);
+    assert.equal(preparedAgent.body.availability, 'ready', preparedAgent.body.configurationError);
+    await page.getByTestId('personal-modal-close').click();
+    await page.reload();
+    await page.getByTestId('im-nav-contacts').click();
+    await page.getByTestId(`im-contact-${preparedAgent.body.id}`).click();
+    await page.getByTestId('im-agent-profile-open').click();
+    await page.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
+    await page.getByTestId('im-agent-sharing-public').check();
+    await page.getByTestId('im-agent-sharing-create').click();
+    const status = page.getByTestId('agent-share-management-status');
+    await expect(status).toHaveAttribute('data-status', 'public_link');
+    const { body: { cards } } = await request({ path: '/api/friends', method: 'POST', body: { action: 'card-list' } });
+    const share = cards.find(card => card.localAgentId === preparedAgent.body.id);
+    assert.ok(share);
+    const { conversation } = await action('card-open', { token: share.token, nickname: 'Share status visitor' }, true);
+    await action('card-send', { token: share.token, conversationId: conversation.id, clientId: randomUUID(), text: 'Please review my access request.' }, true);
+    await page.getByTestId('im-agent-sharing-refresh').click();
+    await expect(page.getByTestId('im-agent-sharing-management')).toContainText('1 条访客申请待处理');
+    await page.getByTestId('im-agent-sharing-revoke').click();
+    await page.getByTestId('im-agent-sharing-revoke-confirm').click();
+    await expect(status).toHaveCount(0);
+    console.log('PASS Electron publisher sees the actual visitor request count and revokes the source share');
+  }
 } finally {
   await application?.close();
   await service?.close();

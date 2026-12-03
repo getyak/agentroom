@@ -457,7 +457,13 @@ export async function createPersonalServer(options = {}) {
       },
       sharing: {
         create: (input, authorizeSource) => agentCardHost.create(input, authorizeSource),
-        list: () => friends.act({ action: 'card-list' }),
+        async list() {
+          try { return await friends.act({ action: 'card-list', management: true }); }
+          catch (error) {
+            if (!(error instanceof APIError) || error.code !== 'invalid_input') throw error;
+            return friends.act({ action: 'card-list' });
+          }
+        },
         inbox: () => friends.act({ action: 'card-inbox' }),
         async revoke(cardId, localAgentId, mobileSource) {
           await friends.act({ action: 'card-revoke', cardId, localAgentId, ...(mobileSource && { mobileSource }) });
@@ -526,7 +532,7 @@ export async function createPersonalServer(options = {}) {
           if (expectedProfileCode !== undefined && (typeof expectedProfileCode !== 'string' ||
               !((body.action === 'respond' && ['accept', 'decline', 'withdraw'].includes(body.decision)) ||
                 (body.action === 'group-answer' && ['join', 'decline'].includes(body.decision)) ||
-                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set']
+                ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set', 'card-list', 'card-revoke']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
           if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
