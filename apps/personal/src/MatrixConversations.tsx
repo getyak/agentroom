@@ -683,12 +683,14 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   </article>;
 }
 
-export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, shareAgents, shareContacts, contactRooms, act, onBack, onOpenAgent, onOpenRoom, onImported, onOpenContact, contactMxids, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef, mediaDrafts }: {
+export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, shareAgents, shareContacts, contactRooms, act, onBack, onOpenAgent, onOpenRoom, onOpenContactRequest, friendsCardAction, onImported, onOpenContact, contactMxids, bridge, identityReady, contactDetailsOpen, setContactDetailsOpen, composerRef, mediaDrafts }: {
   contactDetailsOpen: "chat" | "agents" | null; setContactDetailsOpen(value: "chat" | "agents" | null): void;
   composerRef: RefObject<HTMLTextAreaElement | null>; mediaDrafts: MatrixMediaDrafts;
   roomId: string; room?: MatrixRoomSummary; mxid?: string; deviceId?: string; ownName?: string; ownAgents: readonly Contact[]; act: MatrixAction; onBack(): void;
   shareAgents: readonly Contact[]; shareContacts: readonly MatrixMentionPerson[]; contactRooms: readonly MatrixRoomSummary[];
-  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onImported(contactId: string): void; onOpenContact?(peer: string, trigger: HTMLButtonElement): void; contactMxids: ReadonlySet<string>; bridge?: PersonalDesktopBridge; identityReady?: boolean;
+  onOpenAgent(target: MatrixAgentTarget): void; onOpenRoom(roomId: string): void; onOpenContactRequest(roomId: string): void;
+  friendsCardAction?(code: string): { label: string; run: () => void } | undefined;
+  onImported(contactId: string): void; onOpenContact?(peer: string, trigger: HTMLButtonElement): void; contactMxids: ReadonlySet<string>; bridge?: PersonalDesktopBridge; identityReady?: boolean;
 }) {
   const [chatTimeline, setChatTimeline] = useState<Pick<MatrixSnapshot, "messages" | "ownAgentFailures">>({});
   const messages = chatTimeline.messages ?? emptyMatrixTimeline;
@@ -827,19 +829,20 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
           const canReact = canSend && mxid && message.text !== null && message.id.startsWith("$");
           const publicationId = contactCardRoom && peer === message.sender ? message.agentCard?.publicationId : undefined;
           const card = message.contactCard;
-          const relationship = card && contactRelationships.get(card.mxid);
+          const contactMxid = card?.mxid;
+          const relationship = contactMxid ? contactRelationships.get(contactMxid) : undefined;
           const existing = relationship && isEstablishedMatrixContact(relationship);
           const incoming = relationship && isMatrixInvitation(relationship);
           const contactAction = relationship && (existing || incoming) ?
-            { label: existing ? "打开聊天" : "查看好友申请", run: () => onOpenRoom(relationship.id) } : undefined;
-          const contactStatus = card?.mxid === mxid ? "这是你的名片" : relationship && isMatrixOutgoingRequest(relationship) ? "好友申请已发送" : undefined;
+            { label: existing ? "打开聊天" : "查看好友申请", run: () => (existing ? onOpenRoom : onOpenContactRequest)(relationship.id) } : card?.friendCode ? friendsCardAction?.(card.friendCode) : undefined;
+          const contactStatus = contactMxid && contactMxid === mxid ? "这是你的名片" : relationship && isMatrixOutgoingRequest(relationship) ? "好友申请已发送" : undefined;
           return <Fragment key={message.id}>
             {startsDay && <div className="im-date matrix-chat-date" data-testid="matrix-chat-date"><span>{matrixChatDay.format(day)}</span></div>}
             <MatrixChatMessage message={message} room={room} mxid={mxid} ownName={ownName} mediaScope={mediaScope} act={act} continued={!isGroup && continuesMatrixMessage(message, previous, startsDay)}
               onOpenSharedAgent={publicationId ? () => openSharedAgent(publicationId) : undefined}
               sharedContact={card && <MatrixSharedContactCard card={card} action={contactAction} status={contactStatus}
-                onAdd={mxid && deviceId && !contactAction && !contactStatus ? async () => {
-                  await act({ action: "friend-request", mxid: card.mxid, expectedAccount: mxid, expectedDeviceId: deviceId });
+                onAdd={contactMxid && mxid && deviceId && !contactAction && !contactStatus ? async () => {
+                  await act({ action: "friend-request", mxid: contactMxid, expectedAccount: mxid, expectedDeviceId: deviceId });
                 } : undefined} />}
               onOpenContact={onOpenContact && contactMxids.has(message.sender) ? trigger => onOpenContact(message.sender, trigger) : undefined}
               original={message.replyTo ? messagesById.get(message.replyTo) : undefined} onJump={jumpTo}

@@ -1510,9 +1510,9 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const active = client;
       const send = () => sendMatrixText(active, room, command.text, command.transactionId, undefined, command.replyTo, command.agentCard, command.contactCard);
       if ((command.agentCard || command.contactCard) && summary.kind === "group") {
-        if (!groupPolicyAllows(room) || command.agentCard?.publicationId) throw new MatrixActionError("请在加密群聊中分享名片");
-        await withScopedMatrixRecipients(room, members => !signal.aborted && client === active &&
-          groupPolicyAllows(room) && members.every(member => room.getMember(member.userId)?.membership === KnownMembership.Join), send);
+        if (command.agentCard?.publicationId) throw new MatrixActionError("群聊名片不能携带私聊共享标识");
+        // Profile-only cards use the same encrypted recipient and history rules as group text.
+        await send();
       } else if (command.agentCard || command.contactCard) {
         const peer = verifiedContactPeer(active, room.roomId);
         if (!peer || summary.peerMembership !== KnownMembership.Join) throw new MatrixActionError("请在已加入的好友私聊中分享名片");

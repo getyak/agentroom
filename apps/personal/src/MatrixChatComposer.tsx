@@ -10,7 +10,7 @@ import type { AvatarContact } from "./ContactAvatar";
 import { compactMatrixCardImage, matrixCardForAgent } from "./matrix-card-profile";
 import { Modal } from "./ConversationPanels";
 import type { MatrixAction } from "./MatrixConversations";
-import { matrixAgentCardBody, matrixContactCardBody, type MatrixContactCard, type MatrixMessage, type MatrixSnapshot } from "./matrix-contract";
+import { matrixAgentCardBody, matrixContactCardBody, matrixContactCardId, type MatrixContactCard, type MatrixMessage, type MatrixSnapshot } from "./matrix-contract";
 import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, matrixAgentMentionAt, rejectMatrixSend, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
 import type { Contact } from "./types";
 
@@ -37,7 +37,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
   const cardLookup = useRef(0);
   const [preparingCard, setPreparingCard] = useState(false);
   useEffect(() => () => { cardLookup.current++; }, []);
-  const { text, agentId, agentCard, contactCard, cardContactId, replyTo, attempt } = draft;
+  const { text, agentId, agentCard, contactCard, replyTo, attempt } = draft;
   const agent = agents?.find(contact => contact.id === agentId);
   const includeHistory = Boolean(agent && draft.includeHistory);
   const mention = matrixAgentMentionAt(text, caret);
@@ -51,22 +51,32 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
       .filter(contact => [contact.name, contact.handle, contact.providerName].some(value => value?.toLowerCase().includes(query)))
       .map(contact => ({ ...contact, agent: contact })),
     ...(mode === "share" ? shareContacts ?? [] : [])
-      .filter(person => [person.name, person.alias, person.mxid].some(value => value?.toLowerCase().includes(query)))
-      .map(person => ({ id: person.mxid, handle: person.mxid.slice(1), name: person.alias || person.name, kind: "human" as const, color: "teal", person })),
+      .filter(person => [person.name, person.alias, matrixContactCardId(person)].some(value => value?.toLowerCase().includes(query)))
+      .map(person => ({ id: matrixContactCardId(person), handle: matrixContactCardId(person).replace(/^@/, ""), name: person.alias || person.name, kind: "human" as const, color: "teal", person })),
   ] : [];
   const active = Math.min(activeIndex, candidates.length - 1);
   const activeContact = candidates[active];
   const question = text.trim();
   const bytes = new TextEncoder().encode(agentCard ? matrixAgentCardBody(agentCard, text) : contactCard ? matrixContactCardBody(contactCard, text) : agentId ? question : text).length;
+  function unavailableCard(fields: Pick<MatrixDraft, "agentCard" | "contactCard" | "cardContactId">) {
+    if (fields.agentCard && !shareAgents?.some(contact => contact.id === fields.cardContactId)) return "所选 Agent 暂时不可分享。";
+    if (fields.contactCard) {
+      const selectedId = matrixContactCardId(fields.contactCard);
+      if (!shareContacts?.some(person => matrixContactCardId(person) === selectedId)) return "所选联系人暂时不可分享。";
+    }
+    return "";
+  }
+  const cardError = unavailableCard(draft);
   const questionError = text.includes("\0") ? "请移除消息中的无效字符。" :
     agentId && replyTo ? "请先取消引用，再单独提问本机 Agent。" :
     replyTo && typeof original?.text !== "string" ? "当前无法读取原消息，请取消引用后发送。" :
     agentId && !agent ? "所选 Agent 暂时不可用。" :
-    agentCard && !shareAgents?.some(contact => contact.id === cardContactId) ? "所选 Agent 暂时不可分享，请移除名片后重试。" :
-    contactCard && !shareContacts?.some(person => person.mxid === contactCard.mxid) ? "所选联系人暂时不可分享，请移除名片后重试。" :
+    cardError ? `${cardError}请移除名片后重试。` :
     agent && bytes > 8000 ? "请缩短问题，Agent 单次最多接收 8 KB 文本。" :
     !agentId && bytes > 32768 ? "消息太长，请分开发送。" : "";
-  const retryAllowed = attempt?.deviceId === deviceId;
+  const retryOnThisDevice = attempt?.deviceId === deviceId;
+  const retryCardError = attempt && retryOnThisDevice ? unavailableCard(attempt) : "";
+  const retryAllowed = retryOnThisDevice && !retryCardError;
   const canSend = Boolean(!sending && !preparingCard && !draft.recoveryError && !attempt && (question || hasCard) && !questionError);
 
   function save(changes: Parameters<typeof updateMatrixDraft>[1]) {
@@ -91,7 +101,8 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     const after = text.slice(end);
     const next = mention ? before + after.replace(/^ /, "") : text;
     if (mode === "share" && person) {
-      save({ text: next, contactCard: { name: person.name, mxid: person.mxid }, cardContactId: person.mxid, cardSelectionId: crypto.randomUUID() });
+      const { alias: _alias, ...card } = person;
+      save({ text: next, contactCard: card, cardContactId: matrixContactCardId(card), cardSelectionId: crypto.randomUUID() });
     } else if (mode === "share" && contact) {
       const card = matrixCardForAgent(contact);
       if (!card) return;
@@ -186,8 +197,9 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     </div>}
     {!sending && (attempt || draft.recoveryError) && <div className="im-composer-reply matrix-send-recovery" data-testid="matrix-send-recovery">
       <span role="status">
-        <strong>{attempt && !retryAllowed ? "请在原 Matrix 设备核对发送状态" : "原消息的发送状态待确认"}</strong>
+        <strong>{attempt && !retryOnThisDevice ? "请在原 Matrix 设备核对发送状态" : "原消息的发送状态待确认"}</strong>
         {attempt && <small>原消息 · {(attempt.agentCard ? matrixAgentCardBody(attempt.agentCard, attempt.text) : attempt.contactCard ? matrixContactCardBody(attempt.contactCard, attempt.text) : attempt.text).slice(0, 120)}{attempt.includeHistory ? " · 含已授权的近期记录" : ""}</small>}
+        {retryCardError && <small className="matrix-recovery-hint">{retryCardError}</small>}
         {retryAllowed && <small className="matrix-recovery-hint">重试会使用原消息，下方的草稿会保留。</small>}
       </span>
       {retryAllowed && <button type="button" className="im-primary matrix-retry-send" data-testid="matrix-retry-send"
@@ -216,7 +228,7 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
     {storageWarning && <p className="im-error" role="alert">本机无法保存草稿，请先复制内容。</p>}
     {pickerOpen && <AgentMentionPicker id="matrix-mention-list" className="matrix-chat-mentions" label={mode === "share" ? "分享 Agent 或联系人" : "请我的 Agent 回答"}
       candidates={candidates} activeIndex={active} onHighlight={setActiveIndex} onChoose={choose} optionTestId={() => "matrix-mention-option"}
-      optionDetail={mode === "share" ? option => option.person ? `联系人 · ${option.person.mxid}` : `Agent · @${option.handle}` : undefined}
+      optionDetail={mode === "share" ? option => option.person ? `联系人 · ${matrixContactCardId(option.person)}` : `Agent · @${option.handle}` : undefined}
       empty={mode === "share" ? query ? "没有匹配的 Agent 或联系人" : "没有可分享的名片" : query ? "没有匹配的 Agent" : "本机没有可用的 Agent"}
       hint={mode === "share" ? "选择一张名片，可附上一句话再发送" : undefined} />}
     {agentCard && <MatrixAgentCard card={agentCard} onRemove={removeCard} />}

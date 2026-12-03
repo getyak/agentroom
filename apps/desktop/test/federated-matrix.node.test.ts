@@ -154,6 +154,9 @@ test("contact cards accept an exact Matrix account and reject extra identity met
   const send = { action: "send", roomId, text: "", transactionId: "send-contact",
     contactCard: { name: "Carol", mxid: carol } };
   assert.deepEqual(readMatrixCommand(send), send);
+  const codeCard = { ...send, contactCard: { name: "Carol", friendCode: "AR-1234-5678-9ABC" } };
+  assert.deepEqual(readMatrixCommand(codeCard), codeCard);
+  assert.throws(() => readMatrixCommand({ ...codeCard, contactCard: { ...codeCard.contactCard, mxid: carol } }), /联系人名片/);
   assert.throws(() => readMatrixCommand({ ...send, contactCard: { ...send.contactCard, email: "hidden@example.org" } }), /联系人名片/);
   assert.throws(() => readMatrixCommand({ ...send, agentCard: { name: "Agent" } }), /Agent 名片/);
 });

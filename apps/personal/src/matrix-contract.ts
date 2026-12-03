@@ -47,7 +47,8 @@ export type MatrixAgentCardDetails = {
   origin?: typeof matrixCardOrigins[number]; model?: string; provider?: string; skills?: string[];
 };
 export type MatrixAgentCard = { name: string; description?: string; publicationId?: string; details?: MatrixAgentCardDetails };
-export type MatrixContactCard = { name: string; mxid: string };
+export type MatrixContactCard = { name: string } & ({ mxid: string; friendCode?: never } | { friendCode: string; mxid?: never });
+export const matrixContactCardId = (card: MatrixContactCard) => card.mxid ?? card.friendCode;
 export const matrixAgentCardKey = "com.agentstudio.agent_card.v1";
 export const matrixAgentCardDetailsKey = "com.agentstudio.agent_card_details.v1";
 export const matrixContactCardKey = "com.agentstudio.contact_card.v1";
@@ -70,7 +71,7 @@ export function matrixCardImage(value: unknown) {
   const dimensions = new DataView(Uint8Array.from(header, char => char.charCodeAt(0)).buffer);
   const width = dimensions.getUint32(16);
   const height = dimensions.getUint32(20);
-  return width > 0 && height > 0 && width <= 256 && height <= 256 ? value : undefined;
+  return Math.max(width, height) >= 16 && width > 0 && height > 0 && width <= 256 && height <= 256 ? value : undefined;
 }
 
 export function readMatrixAgentCardDetails(value: unknown): MatrixAgentCardDetails | undefined {
@@ -87,7 +88,7 @@ export function readMatrixAgentCardDetails(value: unknown): MatrixAgentCardDetai
     catch { /* Invalid art falls back to the local portrait. */ }
   }
   const origin = cardChoice(matrixCardOrigins, details.origin);
-  const model = typeof details.model === "string" && /^[a-z0-9][a-z0-9_.+ -]{0,79}$/i.test(details.model) ? details.model : undefined;
+  const model = typeof details.model === "string" && /^[a-z0-9][a-z0-9_.:/@+ -]{0,159}$/i.test(details.model) ? details.model : undefined;
   const provider = typeof details.provider === "string" && /^[a-z0-9][a-z0-9_. -]{0,47}$/i.test(details.provider) ? details.provider : undefined;
   const skills = Array.isArray(details.skills) ? [...new Set(details.skills.slice(0, 3).flatMap(value => {
     return isCardText(value, 40) && value.trim() ? [value.trim()] : [];
@@ -114,10 +115,12 @@ export function readMatrixAgentCard(value: unknown): MatrixAgentCard | undefined
 export function readMatrixContactCard(value: unknown): MatrixContactCard | undefined {
   const card = record(value);
   if (!card) return;
-  const { name: rawName, mxid, ...extra } = card;
-  if (Object.keys(extra).length || !isCardText(rawName, 80) || !rawName.trim() || typeof mxid !== "string" || mxid.length > 255 ||
-      cardControls.test(mxid) || !/^@[^:\s/?#]+:[^\s/?#]+$/u.test(mxid)) return;
-  return { name: rawName.trim(), mxid };
+  const { name: rawName, mxid, friendCode, ...extra } = card;
+  if (Object.keys(extra).length || !isCardText(rawName, 80) || !rawName.trim()) return;
+  const name = rawName.trim();
+  if (mxid === undefined && typeof friendCode === "string" && /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/.test(friendCode)) return { name, friendCode };
+  if (friendCode === undefined && typeof mxid === "string" && mxid.length <= 255 &&
+      !cardControls.test(mxid) && /^@[^:\s/?#]+:[^\s/?#]+$/u.test(mxid)) return { name, mxid };
 }
 
 export function matrixAgentCardBody(card: MatrixAgentCard, caption = "") {

@@ -3,7 +3,7 @@ import { ArrowUpRight, UserPlus, X } from "lucide-react";
 import { AgentOriginTag } from "./AgentOriginTag";
 import { Avatar, type AvatarContact } from "./ContactAvatar";
 import { Modal } from "./ConversationPanels";
-import type { MatrixAgentCard as AgentCard, MatrixContactCard } from "./matrix-contract";
+import { matrixContactCardId, type MatrixAgentCard as AgentCard, type MatrixContactCard } from "./matrix-contract";
 
 function CardHeading({ name, label, portrait, testId, onRemove }: {
   name: string; label: string; portrait: AvatarContact; testId: string; onRemove?: () => void;
@@ -60,6 +60,7 @@ export function MatrixSharedContactCard({ card, onRemove, onAdd, action, status 
   card: MatrixContactCard; onRemove?: () => void; onAdd?: () => Promise<void>;
   action?: { label: string; run: () => void }; status?: ReactNode;
 }) {
+  const account = matrixContactCardId(card);
   const request = useRef(false);
   const [confirm, setConfirm] = useState(false);
   const [sending, setSending] = useState(false);
@@ -84,8 +85,8 @@ export function MatrixSharedContactCard({ card, onRemove, onAdd, action, status 
   return <div className={`matrix-agent-card${onRemove ? " matrix-agent-card-draft" : ""}`}
     data-testid={onRemove ? "matrix-contact-card-draft" : "matrix-shared-contact-card"}>
     <CardHeading name={card.name} label="联系人名片" testId="matrix-contact-card-remove" onRemove={onRemove}
-      portrait={{ id: card.mxid, name: card.name, kind: "human", color: "teal" }} />
-    <p className="matrix-card-account" dir="ltr">{card.mxid}</p>
+      portrait={{ id: account, name: card.name, kind: "human", color: "teal" }} />
+    <p className="matrix-card-account" dir="ltr">{account}</p>
     {action ? <button className="matrix-agent-card-open" type="button" data-testid="matrix-shared-contact-open"
       onClick={action.run}>{action.label}<ArrowUpRight size={15} aria-hidden="true" /></button> :
       status || sent ? <small role="status" data-testid="matrix-shared-contact-status">{status || "好友申请已发送"}</small> :
@@ -94,7 +95,7 @@ export function MatrixSharedContactCard({ card, onRemove, onAdd, action, status 
     {confirm && <Modal title="添加好友" className="im-dialog matrix-discard-dialog" onClose={() => { if (!request.current) setConfirm(false); }}>
       <div className="matrix-discard-body">
         <p>向 <strong dir="auto">{card.name}</strong> 发送好友申请</p>
-        <p className="matrix-card-account" dir="ltr">{card.mxid}</p>
+        <p className="matrix-card-account" dir="ltr">{account}</p>
         {error && <p role="alert">{error}</p>}
         <div className="matrix-discard-actions">
           <button className="im-secondary" type="button" disabled={sending} onClick={() => setConfirm(false)}>返回</button>

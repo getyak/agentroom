@@ -15,7 +15,7 @@ export function matrixCardForAgent(contact: Contact, image?: string): MatrixAgen
         brand: contact.avatarAgent || runtime || contact.card?.harness || contact.avatarService,
         icon: contact.card?.icon || contact.icon,
         color: contact.card?.color || contact.color,
-        avatar: contact.card?.avatar ?? contact.avatar,
+        avatar: contact.card ? contact.card.avatar : contact.avatar,
         image,
       },
       origin: contact.agentOrigin || (runtime ? "local" : contact.avatarService ? "service" : undefined),
