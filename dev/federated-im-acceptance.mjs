@@ -187,8 +187,16 @@ async function verifyFriendPresence(a, b) {
   const headers = { Authorization: `Bearer ${fixture.access_token}`, 'Content-Type': 'application/json' };
   const statusURL = mxid => `${b.endpoint}/_matrix/client/v3/presence/${encodeURIComponent(mxid)}/status`;
   const setPeerState = async presence => {
-    const response = await fetch(statusURL(b.mxid), { method: 'PUT', headers, body: JSON.stringify({ presence }) });
-    assert.equal(response.status, 200);
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const response = await fetch(statusURL(b.mxid), { method: 'PUT', headers, body: JSON.stringify({ presence }) });
+      if (response.status === 200) return;
+      assert.equal(response.status, 429, 'Synthetic Matrix presence update failed');
+      const { retry_after_ms: retryAfter } = await response.json();
+      assert(Number.isFinite(retryAfter) && retryAfter >= 0 && Date.now() + retryAfter < deadline);
+      await delay(retryAfter + 100);
+    }
+    assert.fail('Synthetic Matrix presence update stayed rate limited');
   };
   try {
     await desktop('alice', async page => {
