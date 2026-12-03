@@ -153,6 +153,7 @@ try {
     expect(prior.status).toBe(200);
     let profile = owner;
     const sent = [];
+    const sendRequests = [];
     let loseReceipt = false, attempts = 0;
     const friendsRoute = '**/api/friends';
     await page.route(friendsRoute, async route => {
@@ -162,6 +163,7 @@ try {
           auth: { required: true, available: true, signedIn: true }, revision: 1, messageReplies: true } });
       }
       const request = route.request().postDataJSON(), { expectedProfileCode, ...body } = request;
+      if (request.action === 'send') sendRequests.push(request);
       if (expectedProfileCode && expectedProfileCode !== profile.code) return route.fulfill({ status: 409, json: { error: { message: 'Account changed' } } });
       const { status, value } = await profile.request(body);
       if (request.action === 'send' && status === 200) {
@@ -228,6 +230,27 @@ try {
       expect(sent[1].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
         code: sameNamed[0].code, text: draftedReply.text.trim(), clientId: `agent-draft-${draftedReply.id}` });
       await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', true);
+      await expect(page.getByTestId('friends-send')).toBeEnabled();
+
+      const originalFriend = sameNamed[0];
+      const { value: lookup } = await owner.request({ action: 'lookup', code: originalFriend.code });
+      const removed = await owner.request({ action: 'respond', code: originalFriend.code, decision: 'remove', version: lookup.relationship.version });
+      expect(removed.status).toBe(200);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByTestId('friends-message-input')).toHaveCount(0);
+      await expect(page.getByTestId('friends-draft-confirmed-recipient')).toContainText('目前无法收信');
+
+      const renewed = await originalFriend.request({ action: 'request', code: owner.code, version: removed.value.relationship.version });
+      expect(renewed.status).toBe(200);
+      const joined = await owner.request({ action: 'respond', code: originalFriend.code, decision: 'accept', version: renewed.value.relationship.version });
+      expect(joined.status).toBe(200);
+      expect(joined.value.relationship.version).toBeGreaterThan(lookup.relationship.version);
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await expect(page.getByTestId('friends-message').filter({ hasText: priorText })).toBeVisible();
+      expect(sendRequests).toHaveLength(2);
+      await expect(page.getByTestId('friends-message-input')).toHaveValue(draftedReply.text.trim());
+      await expect(page.getByTestId('friends-send')).toBeEnabled();
+      check('a confirmed draft does not send itself when a Friends relationship is restored');
 
       await page.keyboard.press('Escape');
       await expect(page.getByTestId('friends-message-input')).toHaveCount(0);

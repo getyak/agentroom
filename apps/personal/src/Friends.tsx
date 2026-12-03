@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
@@ -176,7 +176,7 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-type FriendChatDraft = { text: string; canSend: () => boolean; clientId?: string; sendImmediately?: boolean; onDelivered?: () => void };
+type FriendChatDraft = { text: string; canSend: () => boolean; clientId?: string; consumeAutomaticSend?: () => boolean; onDelivered?: () => void };
 type FriendChatMedia = {
   relationshipVersion: number; canWrite: boolean; isCurrent: () => boolean;
   verifyAccess: (signal: AbortSignal) => Promise<boolean>;
@@ -203,7 +203,6 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const [error, setError] = useState("");
   const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string } | null>(null);
   const sending = useRef(false);
-  const handoffStarted = useRef(false);
   const handoffDelivered = useRef(false);
   const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
   const composerForm = useRef<HTMLFormElement>(null);
@@ -341,11 +340,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       if (active.current) setBusy(false);
     }
   };
+  const consumeAutomaticSend = handoff?.consumeAutomaticSend;
   useEffect(() => {
-    if (!handoff?.clientId || !handoff.sendImmediately || handoffStarted.current) return;
-    handoffStarted.current = true;
-    composerForm.current?.requestSubmit();
-  }, [handoff?.clientId, handoff?.sendImmediately]);
+    if (consumeAutomaticSend?.()) composerForm.current?.requestSubmit();
+  }, [consumeAutomaticSend]);
 
   return <section className="friends-chat" data-testid="friends-chat" hidden={contact?.hidden}>
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
@@ -418,7 +416,8 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   onDelivered?: (name: string) => void;
 }) {
   const { state, error, getSnapshot } = useFriendsAccount();
-  const [selection, setSelection] = useState<{ code?: string; sendImmediately?: boolean; error?: string }>({});
+  const [selection, setSelection] = useState<{ code?: string; error?: string }>({});
+  const automaticRecipient = useRef<string | undefined>(undefined);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -434,6 +433,9 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   const recipients = current ? friendDraftRecipients(state, confirmedCode ? undefined : send?.recipientName) : [];
   const recipientCode = confirmedCode ?? selection.code;
   const recipient = recipients.find(person => person.code === recipientCode);
+  useLayoutEffect(() => {
+    if (recipientCode && !recipient) automaticRecipient.current = undefined;
+  }, [recipientCode, recipient]);
   const canUseRecipient = (code: string, recipientName?: string) => {
     const snapshot = getSnapshot();
     return !snapshot.error && friendDraftScope(snapshot.state) === scope &&
@@ -447,8 +449,10 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
     try {
       await navigator.locks.request(targetKey, () => {
         if (!mounted.current || !canUseRecipient(code, send?.recipientName)) return;
-        const original = confirmFriendDraftTarget(localStorage, targetKey, code);
-        setSelection({ code: original, sendImmediately: original === code });
+        const existing = readFriendDraftTarget(localStorage, targetKey);
+        const original = existing ?? confirmFriendDraftTarget(localStorage, targetKey, code);
+        if (!existing) automaticRecipient.current = original;
+        setSelection({ code: original });
       });
     } catch {
       if (mounted.current) setSelection({ error: "无法保存收件人确认，本次未发送。" });
@@ -458,6 +462,11 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
     if (!canUseRecipient(code)) return false;
     try { return !targetKey || readFriendDraftTarget(localStorage, targetKey) === code; }
     catch { return false; }
+  };
+  const consumeInitialSend = (code: string) => {
+    const initial = automaticRecipient.current;
+    automaticRecipient.current = undefined;
+    return initial === code && maySend(code);
   };
 
   const invalid = !current || Boolean(!confirmedCode && recipientCode && !recipient);
@@ -469,7 +478,7 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   if (targetError) return <p role="alert" className="friends-muted">{targetError}</p>;
   if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code, send?.clientId])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
     revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
-    handoff={{ text, canSend: () => maySend(recipient.code), clientId: send?.clientId, sendImmediately: selection.sendImmediately,
+    handoff={{ text, canSend: () => maySend(recipient.code), clientId: send?.clientId, consumeAutomaticSend: () => consumeInitialSend(recipient.code),
       onDelivered: () => onDelivered?.(recipient.name) }} />;
   if (confirmedCode) return <section className="friends-list" aria-label="原收件人">
     <p className="friends-draft-preview">{text.trim()}</p>
