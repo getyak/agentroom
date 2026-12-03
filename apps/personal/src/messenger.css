@@ -136,15 +136,6 @@
 .im-load-more { display: block; margin: 0 auto 20px; font-size: 11px; color: var(--im-blue); }
 .im-new-messages { align-self: flex-end; flex: none; margin: 0 16px 8px; display: flex; gap: 8px; align-items: center; padding: 9px 15px; background: var(--im-paper); border-radius: 30px; box-shadow: 0 2px 12px #243f5820; font-size: 12px; color: var(--im-blue); }
 .im-composer-area { position: relative; padding: 9px clamp(18px, 4vw, 64px) 13px; flex-shrink: 0; }
-.im-composer { display: flex; align-items: flex-end; gap: 10px; background: var(--im-paper); border: 1px solid #e8edf1; padding: 10px 12px; border-radius: 13px; }
-.im-composer:focus-within { border-color: var(--im-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--im-blue) 12%, transparent); }
-.im-composer textarea { resize: none; background: transparent; color: var(--im-ink); border: 0; outline: none; flex: 1; min-width: 0; font-size: 14px; line-height: 24px; padding: 5px 0; max-height: 160px; height: 34px; }
-.im-composer textarea::placeholder { color: var(--im-muted); }
-.im-file-button { cursor: pointer; position: relative; height: 34px; }
-.im-file-button input { position: absolute; opacity: 0; width: 34px; height: 34px; inset: 0; cursor: pointer; }
-.im-file-button:focus-within { outline: 2px solid var(--im-blue); }
-.im-send { border-radius: 50%; width: 35px; height: 35px; background: var(--im-outgoing); color: #fff; display: grid; place-items: center; flex-shrink: 0; padding: 0; }
-.im-send:hover:not(:disabled) { background: color-mix(in srgb, var(--im-outgoing) 86%, #000); }
 .im-composer-hint { text-align: center; color: var(--im-muted); font-size: 9px; padding-top: 8px; }
 .im-composer-reply { display: flex; align-items: center; gap: 11px; padding: 10px 10px 14px; color: var(--im-blue); }
 .im-composer-reply > span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
@@ -341,7 +332,7 @@
   }
   .im-app .im-nav-item b { border-color: var(--im-sidebar); color: #32240d; }
   .im-app .im-welcome-symbol { color: var(--im-blue); }
-  .im-app .im-primary, .im-app .im-send { color: #fff; }
+  .im-app .im-primary { color: #fff; }
   .im-app .im-pending-bar { background: var(--attention-soft); border-color: var(--im-line); color: var(--attention); }
   .im-app .im-callout, .im-app .im-connection-warning { background: var(--attention-soft); color: var(--attention); }
   .im-app .im-error-banner { background: #3f2c2c; color: var(--danger); }
@@ -369,7 +360,6 @@
   .im-message.outgoing > :is(.im-bubble, .im-bubble-stack) { max-width: 88%; }
   .im-bubble .prose { font-size: 14px; }
   .im-composer-area { padding: 9px 12px max(12px, env(safe-area-inset-bottom)); }
-  .im-composer { gap: 4px; padding: 9px; border-radius: 11px; }
   .im-composer-hint { font-size: 9px; }
   .im-contact-detail { padding: 12px; }
   .im-profile-actions { gap: 7px; }
@@ -483,9 +473,6 @@
 .im-typing-dots i:nth-child(2) { animation-delay: .15s; }
 .im-typing-dots i:nth-child(3) { animation-delay: .3s; }
 @keyframes im-reply-breathe { 0%, 75%, 100% { opacity: .3; transform: translateY(0); } 35% { opacity: .9; transform: translateY(-2px); } }
-.im-composer { border: 1px solid var(--im-line); border-radius: 16px; padding: 9px 10px; background: var(--im-bg); box-shadow: 0 3px 14px rgb(30 50 70 / 3%); }
-.im-composer textarea { font-size: 15px; }
-.im-app .im-composer textarea:focus-visible { outline: none; box-shadow: none; }
 .im-composer-hint { font-size: 10px; }
 .im-chat-row { min-height: 68px; padding-block: 10px; margin-bottom: 2px; border-radius: 10px; }
 .im-chat-row > .im-avatar { width: 40px; height: 40px; border-radius: 12px; font-size: 17px; }
@@ -503,7 +490,6 @@
   .im-bubble { padding: 10px 12px; }
   .im-bubble .prose { font-size: 15px; }
   .im-message.outgoing > :is(.im-bubble, .im-bubble-stack) { max-width: 91%; }
-  .im-composer { border-radius: 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .im-typing-dots i { animation: none; opacity: .65; } }
 
@@ -543,7 +529,6 @@
 .im-app .modal, .im-app .im-dialog.modal { border-radius: 18px; }
 .im-app .reader-scroll .prose { font-size: 17px; line-height: 1.9; }
 .im-app .im-approval-content .decision-pending { border-color: color-mix(in srgb, var(--porch) 40%, var(--im-line)); }
-.im-send:disabled { background: var(--im-well); color: var(--im-muted); opacity: 1; }
 
 @media (min-width: 761px) {
   .im-app.im-focused { grid-template-columns: minmax(0, 1fr); }

@@ -32,7 +32,7 @@ export const ownedWorkspaceRelayActions = {
   'owned-workspace-claim': ['actorCode', 'sourceId', 'epoch', 'claim', 'approvalPreview', 'approvalDecisions'],
   'owned-workspace-authorize-answer': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim'],
   'owned-workspace-finish': ['actorCode', 'sourceId', 'epoch', 'requestId', 'claim', 'result'],
-  'owned-workspace-withdraw': ['actorCode', 'sourceId', 'epoch'],
+  'owned-workspace-withdraw': ['actorCode', 'sourceId', 'epoch', 'offline'],
 };
 
 function validate(value, pattern) {
@@ -217,19 +217,21 @@ export class OwnedWorkspaceRelay {
   }
 
   act(input, session, browser, token) {
-    const native = ['owned-workspace-claim', 'owned-workspace-authorize-answer', 'owned-workspace-finish', 'owned-workspace-withdraw'].includes(input.action);
-    if (!session || native === browser) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+    const isPublisher = ['owned-workspace-claim', 'owned-workspace-authorize-answer', 'owned-workspace-finish', 'owned-workspace-withdraw'].includes(input.action);
+    if (!session || isPublisher && browser) throw new APIError(401, 'friend_login_required', '请先登录 AgentRoom 账号');
     if (input.actorCode !== session.code) throw new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
     const sourceId = validate(input.sourceId, identifier);
     return this.directory.transaction(() => {
       const now = this.clock();
       this.db.prepare('DELETE FROM owned_workspace_requests WHERE expires_at<=?').run(now);
       const source = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? AND source_id=?').get(session.code, sourceId);
-      if (!source || (native && source.publisher_device !== session.device)) throw unavailable();
+      if (!source || (isPublisher && source.publisher_device !== session.device)) throw unavailable();
       const agents = new Set(JSON.parse(source.agents).map(agent => agent.id));
       const sessionHash = digest(token);
       switch (input.action) {
-        case 'owned-workspace-submit': return this.submit(source, agents, input, sessionHash, now);
+        case 'owned-workspace-submit':
+          if (!browser && (input.operation === 'approval-preview' || isWritingApproval(input.operation))) throw unavailable();
+          return this.submit(source, agents, input, sessionHash, now);
         case 'owned-workspace-result': return this.result(source, agents, input, sessionHash, now);
         case 'owned-workspace-claim': return this.claim(source, agents, input, sessionHash, now);
         case 'owned-workspace-authorize-answer': return this.authorizeAnswer(source, agents, input, sessionHash, now);
@@ -250,14 +252,15 @@ export class OwnedWorkspaceRelay {
 
   browserSources(owner, sources) {
     const now = this.clock();
-    const seen = new Map(this.db.prepare(`SELECT p.source_id,p.seen_at,p.approval_preview_seen_at,p.approval_decisions_seen_at FROM owned_workspace_presence p
-      JOIN friend_login_sessions s ON p.source_session=s.token_hash AND s.expires_at>? AND s.browser=0
-      JOIN mobile_sources m ON m.owner=p.owner AND m.source_id=p.source_id AND m.publisher_device=s.device_key AND s.code=m.owner
+    const seen = new Map(this.db.prepare(`SELECT p.source_id,p.seen_at,p.approval_preview_seen_at,p.approval_decisions_seen_at,s.token_hash IS NOT NULL AS signed_in
+      FROM owned_workspace_presence p JOIN mobile_sources m ON m.owner=p.owner AND m.source_id=p.source_id
+      LEFT JOIN friend_login_sessions s ON p.source_session=s.token_hash AND s.expires_at>? AND s.browser=0
+        AND m.publisher_device=s.device_key AND s.code=m.owner
       WHERE p.owner=? AND p.enabled=1`).all(now, owner).map(row => [row.source_id, row]));
     return sources.map(source => {
       const presence = seen.get(source.id);
       if (!presence) return source;
-      const online = now - presence.seen_at < heartbeatLifetime;
+      const online = Boolean(presence.signed_in) && now - presence.seen_at < heartbeatLifetime;
       return { ...source, webChat: { online }, ...(presence.approval_preview_seen_at && {
         webApprovalPreview: { online: online && now - presence.approval_preview_seen_at < heartbeatLifetime },
       }), ...(presence.approval_decisions_seen_at && {
@@ -288,7 +291,8 @@ export class OwnedWorkspaceRelay {
 
   submit(source, agents, input, browserSession, now) {
     const presence = this.presence(source, now);
-    if (presence && (!presence.enabled || !presence.signed_in)) throw unavailable();
+    if (presence && !presence.enabled) throw source.source_origin ? unavailable() : offline();
+    if (presence && !presence.signed_in) throw offline();
     const operation = command(input);
     const preview = operation.operation === 'approval-preview';
     const approval = isWritingApproval(operation.operation);
@@ -401,7 +405,7 @@ export class OwnedWorkspaceRelay {
 
   activeRequest(source, now, where, argumentsForRequest) {
     return this.db.prepare(`SELECT r.* FROM owned_workspace_requests r
-      JOIN friend_login_sessions s ON s.token_hash=r.browser_session AND s.expires_at>? AND s.browser=1
+      JOIN friend_login_sessions s ON s.token_hash=r.browser_session AND s.expires_at>? AND s.code=r.owner
       WHERE r.owner=? AND r.source_id=? AND ${where}`)
       .get(now, source.owner, source.source_id, ...argumentsForRequest);
   }
@@ -505,13 +509,15 @@ export class OwnedWorkspaceRelay {
 
   withdraw(source, input, now) {
     const epoch = this.assertEpoch(input);
+    if (input.offline !== undefined && typeof input.offline !== 'boolean') throw invalid();
     const existing = this.presence(source, now);
     if (existing && epoch < existing.epoch) throw conflicted();
+    const remainsAvailable = input.offline === true && existing?.enabled === 1;
     this.db.prepare('DELETE FROM owned_workspace_requests WHERE owner=? AND source_id=?').run(source.owner, source.source_id);
     this.db.prepare(`INSERT INTO owned_workspace_presence (owner,source_id,epoch,seen_at,enabled,source_session)
-      VALUES (?,?,?,?,0,NULL) ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,enabled=0,source_session=NULL,
-        approval_preview_seen_at=0,approval_decisions_seen_at=0`)
-      .run(source.owner, source.source_id, epoch, now);
+      VALUES (?,?,?,0,?,NULL) ON CONFLICT(owner,source_id) DO UPDATE SET epoch=excluded.epoch,seen_at=0,
+        enabled=excluded.enabled,source_session=NULL,approval_preview_seen_at=0,approval_decisions_seen_at=0`)
+      .run(source.owner, source.source_id, epoch, Number(remainsAvailable));
     if (existing?.enabled) this.directory.bump(source.owner);
     return { ok: true };
   }

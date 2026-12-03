@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type R
 import { AtSign, Bot, Check, Reply, X } from "lucide-react";
 import { AgentMentionPicker } from "./AgentMentionPicker";
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
+import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { MatrixMediaComposer, type MatrixMediaDrafts } from "./MatrixMedia";
 import { MatrixAgentCard } from "./MatrixAgentCard";
@@ -200,46 +201,51 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
       input.current?.focus();
     }} />}
     <MatrixMediaComposer scope={{ roomId, expectedAccount: mxid, expectedDeviceId: deviceId }} act={act} drafts={mediaDrafts}
-      disabled={sending || Boolean(agentId || agentCard)} onSent={onSent} />
-    <form className="im-composer matrix-chat-composer" onSubmit={submit}>
-      {!agentId && !agentCard && (["share", "ask"] as const).map(action => {
-        if (!(action === "share" ? shareAgents : agents?.length)) return null;
-        const label = action === "share" ? "分享 Agent 名片" : "请我的 Agent 回答";
-        const open = mode === action && pickerOpen;
-        return <button key={action} className="im-icon matrix-chat-mention-trigger" type="button" aria-label={label} title={label}
-          data-testid={action === "share" ? "matrix-mention-open" : "matrix-ask-agent"} aria-expanded={open} aria-controls={open ? "matrix-mention-list" : undefined}
-          onMouseDown={event => event.preventDefault()} onClick={() => {
-            if (open) closePicker();
-            else { input.current?.focus(); setManualMode(action); setActiveIndex(0); }
-          }}>{action === "share" ? <AtSign size={20} /> : <Bot size={19} />}</button>;
-      })}
-      <div className="matrix-chat-composer-input">
-        {agentId && <div className="matrix-chat-mention-selected" data-testid="matrix-mention-selected">
-          <span>@{agent?.name || "暂不可用的 Agent"}</span>
-          <button className="im-icon" type="button" aria-label={`移除 ${agent?.name || "Agent"}`} data-testid="matrix-mention-remove"
-            onClick={() => { save({ agentId: undefined, includeHistory: undefined }); input.current?.focus(); }}><X size={13} /></button>
-        </div>}
-        {agent && <label className="matrix-chat-context-option">
-          <input type="checkbox" data-testid="matrix-mention-include-history" checked={includeHistory} disabled={sending || Boolean(attempt)}
-            onChange={event => save({ includeHistory: event.target.checked })} />
-          将最近的私聊消息提供给 {agent.name}
-        </label>}
-        <textarea ref={input} aria-label="消息" data-testid="matrix-composer" value={text} rows={1}
-          placeholder={agent ? "问 Agent…" : agentCard ? "附上一句话（选填）…" : shareAgents ? "发消息，@ 分享 Agent…" : "发消息…"}
-          aria-autocomplete={(shareAgents || agents) && !agentId && !agentCard ? "list" : undefined} aria-controls={activeContact ? "matrix-mention-list" : undefined}
-          aria-activedescendant={activeContact ? `matrix-mention-list-${activeContact.id}` : undefined}
-          onFocus={event => locateCaret(event.currentTarget)} onSelect={event => locateCaret(event.currentTarget)}
-          onBlur={() => { setCaret(undefined); closePicker(); }}
-          onChange={event => {
-            const { value, selectionStart, selectionEnd } = event.currentTarget;
-            save({ text: value });
-            if (!matrixAgentMentionAt(value, selectionStart === selectionEnd ? selectionStart : undefined)) setManualMode(undefined);
-            setDismissed(false); setActiveIndex(0);
-            locateCaret(event.currentTarget);
-          }} onKeyDown={keyDown} />
-      </div>
-      <ComposerEmojiButton input={input} onChange={text => { save({ text }); closePicker(); }} />
-      <ChatSendButton testId="matrix-send" disabled={!canSend} sending={sending} />
-    </form>
+      disabled={sending || Boolean(agentId || agentCard)} onSent={onSent}>
+      {({ tools, preview }) => <>
+        {preview}
+        <form onSubmit={submit}>
+          <ChatComposer tools={<>
+            {tools}
+            {!agentId && !agentCard && (["share", "ask"] as const).map(action => {
+              if (!(action === "share" ? shareAgents : agents?.length)) return null;
+              const label = action === "share" ? "分享 Agent 名片" : "请我的 Agent 回答";
+              const open = mode === action && pickerOpen;
+              return <button key={action} className="im-icon" type="button" aria-label={label} title={label}
+                data-testid={action === "share" ? "matrix-mention-open" : "matrix-ask-agent"} aria-expanded={open} aria-controls={open ? "matrix-mention-list" : undefined}
+                onMouseDown={event => event.preventDefault()} onClick={() => {
+                  if (open) closePicker();
+                  else { input.current?.focus(); setManualMode(action); setActiveIndex(0); }
+                }}>{action === "share" ? <AtSign size={20} /> : <Bot size={19} />}</button>;
+            })}
+            <ComposerEmojiButton input={input} onChange={text => { save({ text }); closePicker(); }} />
+          </>} send={<ChatSendButton testId="matrix-send" disabled={!canSend} sending={sending} />}>
+            {agentId && <div className="matrix-chat-mention-selected" data-testid="matrix-mention-selected">
+              <span>@{agent?.name || "暂不可用的 Agent"}</span>
+              <button className="im-icon" type="button" aria-label={`移除 ${agent?.name || "Agent"}`} data-testid="matrix-mention-remove"
+                onClick={() => { save({ agentId: undefined, includeHistory: undefined }); input.current?.focus(); }}><X size={13} /></button>
+            </div>}
+            {agent && <label className="matrix-chat-context-option">
+              <input type="checkbox" data-testid="matrix-mention-include-history" checked={includeHistory} disabled={sending || Boolean(attempt)}
+                onChange={event => save({ includeHistory: event.target.checked })} />
+              将最近的私聊消息提供给 {agent.name}
+            </label>}
+            <textarea ref={input} aria-label="消息" data-testid="matrix-composer" value={text} rows={1}
+              placeholder={agent ? "问 Agent…" : agentCard ? "附上一句话（选填）…" : "发送消息…"}
+              aria-autocomplete={(shareAgents || agents) && !agentId && !agentCard ? "list" : undefined} aria-controls={activeContact ? "matrix-mention-list" : undefined}
+              aria-activedescendant={activeContact ? `matrix-mention-list-${activeContact.id}` : undefined}
+              onFocus={event => locateCaret(event.currentTarget)} onSelect={event => locateCaret(event.currentTarget)}
+              onBlur={() => { setCaret(undefined); closePicker(); }}
+              onChange={event => {
+                const { value, selectionStart, selectionEnd } = event.currentTarget;
+                save({ text: value });
+                if (!matrixAgentMentionAt(value, selectionStart === selectionEnd ? selectionStart : undefined)) setManualMode(undefined);
+                setDismissed(false); setActiveIndex(0);
+                locateCaret(event.currentTarget);
+              }} onKeyDown={keyDown} />
+          </ChatComposer>
+        </form>
+      </>}
+    </MatrixMediaComposer>
   </div>;
 }

@@ -658,7 +658,7 @@ private struct RoomAgentList: View {
                     RoomEmptyView(
                         title: "Your Agents",
                         symbol: "sparkles",
-                        detail: store.sources.isEmpty ? "Pair an AgentRoom workspace to see the Agents you use on your Mac." : "Agents available to this device will appear here.",
+                        detail: store.sources.isEmpty ? "Sign in to AgentRoom on your Mac with the same account to see your Agents here." : "Agents available to this device will appear here.",
                         actionTitle: store.sources.isEmpty ? "Pair a workspace" : nil,
                         action: addSource
                     )
@@ -1309,7 +1309,7 @@ struct RoomNewChatView: View {
                 if !agents.isEmpty {
                     Section("Agents") {
                         ForEach(agents, id: \.id) { agent in
-                            if agent.workspaceToPair != nil || agent.discoveredWithoutConnection {
+                            if agent.workspaceToPair != nil || agent.discoveredWithoutConnection || agent.accountWorkspaceOnline == false {
                                 NavigationLink {
                                     RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
                                 } label: {

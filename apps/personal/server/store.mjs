@@ -131,7 +131,7 @@ export class PersonalStore {
     finally{this.transactionDepth=depth;}
   }
 
-  idempotent(route, key, input, fn) {
+  idempotent(route, key, input, fn, previousInput) {
     if (typeof key !== 'string' || key.length < 8 || key.length > 160) {
       throw new APIError(400, 'bad_request', 'clientId 必须是 8–160 字符的唯一请求标识');
     }
@@ -139,7 +139,10 @@ export class PersonalStore {
     return this.transaction(() => {
       const previous = this.db.prepare('SELECT fingerprint,body FROM idempotency WHERE route=? AND key=?').get(route, key);
       if (previous) {
-        if (previous.fingerprint !== fingerprint) throw new APIError(409, 'idempotency_conflict', '相同 clientId 的请求内容不同');
+        if (previous.fingerprint !== fingerprint &&
+            (previousInput === undefined || previous.fingerprint !== digest(JSON.stringify(previousInput)))) {
+          throw new APIError(409, 'idempotency_conflict', '相同 clientId 的请求内容不同');
+        }
         return JSON.parse(previous.body);
       }
       const result = this.vault.redact(fn());

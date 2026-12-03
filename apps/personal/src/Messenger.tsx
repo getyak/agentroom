@@ -5,7 +5,7 @@ import { useConversationRead } from "./use-conversation-read";
 import { contactDescription, contactPresenceBadge, contactStatus } from "./contact-presence";
 import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName, directoryContacts, isPriorityAgent, savedContacts, canStartContactChat } from "./contact-directory.mjs";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, AtSign, Bot, Check, ChevronRight, Copy, FileText, Info, Link2, Loader2, MessageCircle, Monitor, PanelLeft, Paperclip, Plus, RefreshCw, Reply, Search, Share2, ShieldCheck, Sparkles, UserPlus, UserRound, Users, WifiOff, X } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { desktopBridge } from "./native";
 import { NotificationSettings } from "./NotificationSettings";
@@ -29,6 +29,7 @@ import { CreationCards } from "./CreationCard";
 import { ArtifactLibrary, LibraryWelcome } from "./ArtifactLibrary";
 import { ArtifactWorkspace } from "./ArtifactWorkspace";
 import "./artifacts.css";
+import { ChatComposer } from "./ChatComposer";
 import { ChatBubble, ChatSendButton } from "./ChatMessage";
 import { ConversationTimeline } from "./ConversationTimeline";
 import { TaskTeamDialog, TaskTeamProgress } from "./TaskTeam";
@@ -42,6 +43,8 @@ import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { useConversationPreferences } from "./conversation-preferences";
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useReceivedConversations } from "./use-received-conversations";
+import { DesktopOwnedWorkspaces, type OwnedWorkspaceTarget } from "./DesktopOwnedWorkspaces";
+import { useOwnedWorkspaceThreads } from "./use-owned-workspace-threads";
 import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
 import { createMatrixMediaDrafts } from "./MatrixMedia";
@@ -161,6 +164,18 @@ function Messenger() {
   const [collaborationApprovals, setCollaborationApprovals] = useState<CollaborationApprovals[]>([]);
   const { state: accountState, error: friendsError, refresh: refreshFriends, getSnapshot: getFriendsSnapshot } = useFriendsAccount();
   const friendsState = accountState ?? undefined;
+  const ownedWorkspaceActor = desktop && friendsState?.auth?.signedIn ? friendsState.profile?.code : undefined;
+  const ownedWorkspaceAccount = ownedWorkspaceActor ? JSON.stringify([friendsState?.origin, ownedWorkspaceActor]) : undefined;
+  const [ownedWorkspaceRequest, setOwnedWorkspace] = useState<{ account: string; chat?: OwnedWorkspaceTarget }>();
+  const ownedWorkspace = ownedWorkspaceRequest?.account === ownedWorkspaceAccount ? ownedWorkspaceRequest : undefined;
+  const ownedThreadIndex = useOwnedWorkspaceThreads(ownedWorkspaceActor, friendsState?.ownedAgentThreads);
+  useEffect(() => {
+    if (ownedWorkspaceRequest && !ownedWorkspace) setOwnedWorkspace(undefined);
+  }, [ownedWorkspace, ownedWorkspaceRequest]);
+  const closeOwnedWorkspace = useCallback(() => {
+    setOwnedWorkspace(undefined);
+    void refreshFriends({ fresh: true });
+  }, [refreshFriends]);
   const conversationOrganization = useConversationPreferences(friendsState?.profile?.code);
   const receivedIndex = useReceivedConversations(
     desktop?.openReceivedAgentCard && conversationOrganization.preferences ? friendsState?.profile?.code : undefined,
@@ -175,6 +190,7 @@ function Messenger() {
   const [error, setError] = useState(""), [draftWarning, setDraftWarning] = useState(false);
   const [search, setSearch] = useState(""), [filter, setFilter] = useState("all");
   const [mentionIndex, setMentionIndex] = useState(0), [dismissedMention, setDismissedMention] = useState("");
+  const [manualMention, setManualMention] = useState<string>();
   const [mentionCaretAtEnd, setMentionCaretAtEnd] = useState(true);
   const [contactSelection, setContactSelection] = useState<{ kind: "local" | "matrix"; id: string } | null>(null);
   const [approvalKey, setApprovalKey] = useState<string | null>(null);
@@ -345,7 +361,7 @@ function Messenger() {
   const didRead = useCallback((id: string, unreadCount: number) => {
     setData(current => current ? { ...current, threads: current.threads.map(item => item.id === id ? { ...item, unreadCount } : item) } : current);
   }, []);
-  useConversationRead(thread, !notificationRouting && screen === "chats" && !agentActivityOpen && selected === thread?.id && !preferences && !newChat && !details && !playOpen && !reading && !source && !onboardingOpen && !discoveryOpen && !localPicker && !contactEditor && !profileId && !groupEditor, timeline, didRead, messageLimit);
+  useConversationRead(thread, !notificationRouting && screen === "chats" && !agentActivityOpen && selected === thread?.id && !ownedWorkspace && !preferences && !newChat && !details && !playOpen && !reading && !source && !onboardingOpen && !discoveryOpen && !localPicker && !contactEditor && !profileId && !groupEditor, timeline, didRead, messageLimit);
   const refresh = useCallback(async () => {
     lastFullRefresh.current = Date.now();
     const sequence = ++syncing.current;
@@ -585,7 +601,6 @@ function Messenger() {
     if (nearBottom.current) node.scrollTop = node.scrollHeight;
     else setNewMessages(true);
   }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail, visiblePendingText?.clientId]);
-  useEffect(() => { const node = input.current; if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 160)}px`; } }, [composerText, selected]);
 
   const startChat = async (person: Contact, propagateError = false) => {
     setBusy(person.id); setError("");
@@ -938,6 +953,21 @@ function Messenger() {
         .catch(error => setError(error instanceof Error ? error.message : "暂时无法打开这段会话。"));
     },
   })) : [];
+  const openOwnedWorkspace = (chat?: OwnedWorkspaceTarget) => {
+    if (!ownedWorkspaceAccount) return;
+    cancelNotificationRouting();
+    setOwnedWorkspace({ account: ownedWorkspaceAccount, chat });
+  };
+  const ownedConversations: ConversationEntry[] = ownedWorkspaceAccount && screen === "chats" ? ownedThreadIndex.threads
+    .filter(item => item.sourceId !== friendsState?.localOwnedWorkspaceId)
+    .map(item => ({
+      id: JSON.stringify(["owned-workspace", ownedWorkspaceAccount, item.sourceId, item.id]),
+      testId: `im-owned-chat-${item.sourceId}-${item.id}`, preferenceKey: `workspace/${item.sourceId}/${item.id}`,
+      title: item.title, searchTerms: item.sourceName, kind: "agent", updatedAt: item.updatedAt,
+      fallback: item.online ? item.sourceName : `${item.sourceName} · 离线`,
+      selected: ownedWorkspace?.chat?.sourceId === item.sourceId && ownedWorkspace?.chat?.threadId === item.id,
+      onOpen: () => openOwnedWorkspace({ sourceId: item.sourceId, sourceName: item.sourceName, agentId: item.agentId, threadId: item.id }),
+    })) : [];
   const friendsGroups: ConversationEntry[] = friendsActorCode && screen === "chats" ? (friendsState?.rooms ?? []).flatMap(room => {
     if (room.membership !== "joined") return [];
     return [{ id: JSON.stringify(["friends-group", friendsActorCode, room.id]), testId: `im-friends-group-${room.id}`,
@@ -1081,19 +1111,39 @@ function Messenger() {
     input.current?.focus();
   };
   const mentionMatch = composerText.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+  const mentionAtEnd = mentionMatch?.index !== undefined && mentionMatch.index + mentionMatch[0].length === composerText.length;
   const mentionKey = `${selected}:${composerText}`;
-  const mentionCandidates = thread?.kind === "group" && mentionMatch && mentionMatch.index !== undefined && mentionMatch.index + mentionMatch[0].length === composerText.length && mentionCaretAtEnd && dismissedMention !== mentionKey
-    ? contacts.filter(c => c.kind === "agent" && thread.memberIds?.includes(c.id) && c.handle.startsWith((mentionMatch[1] || "").toLowerCase())).sort(compareDirectoryContacts) : [];
+  const mentionable = thread?.kind === "group" ? contacts.filter(c => c.kind === "agent" && thread.memberIds?.includes(c.id)) : [];
+  const mentionCandidates = manualMention === mentionKey ? mentionable.sort(compareDirectoryContacts) : mentionAtEnd && mentionCaretAtEnd && dismissedMention !== mentionKey
+    ? mentionable.filter(c => c.handle.startsWith((mentionMatch[1] || "").toLowerCase())).sort(compareDirectoryContacts) : [];
+  function dismissMentions() {
+    setManualMention(undefined);
+    setDismissedMention(mentionKey);
+  }
+  function openMentions() {
+    if (mentionCandidates.length > 0) { dismissMentions(); return; }
+    setManualMention(mentionKey);
+    setMentionIndex(0);
+    input.current?.focus();
+    input.current?.setSelectionRange(composerText.length, composerText.length);
+  }
   const activeMention = Math.min(mentionIndex, mentionCandidates.length - 1);
   const activeMentionContact = mentionCandidates[activeMention];
   useEffect(() => { setMentionIndex(0); }, [selected, mentionMatch?.[1], mentionCandidates.length]);
-  const selectMention = (person: Contact) => { editDraft({ text: composerText.replace(/@[a-z0-9_-]*$/i, `@${person.handle} `) }); input.current?.focus(); };
+  function selectMention(person: Contact) {
+    const mention = `@${person.handle} `;
+    const separator = composerText && !/\s$/.test(composerText) ? " " : "";
+    const text = mentionAtEnd ? composerText.replace(/@[a-z0-9_-]*$/i, mention) : composerText + separator + mention;
+    setManualMention(undefined);
+    if (text.length <= 30000) editDraft({ text });
+    input.current?.focus();
+  }
   const composerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (mentionCandidates.length && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); setMentionIndex((activeMention + (event.key === "ArrowDown" ? 1 : -1) + mentionCandidates.length) % mentionCandidates.length); return; }
       if (event.key === "Enter") { event.preventDefault(); if (!event.repeat && activeMentionContact) selectMention(activeMentionContact); return; }
-      if (event.key === "Escape") { event.preventDefault(); setDismissedMention(mentionKey); return; }
+      if (event.key === "Escape") { event.preventDefault(); dismissMentions(); return; }
     }
     if (isComposerSendKey(event.nativeEvent)) { event.preventDefault(); if (!event.repeat) void send(); }
   };
@@ -1127,7 +1177,7 @@ function Messenger() {
       <div className="im-list-scroll" key={screen} data-testid="im-list-scroll">
         {loading && !data && <p className="im-list-note"><Loader2 size={16} className="working" />正在打开…</p>}
         {screen === "library" && <ArtifactLibrary artifacts={library.filter(item => matches(item.title))} selected={artifactId} query={search} onOpen={openArtifact} onClearSearch={() => { setSearch(""); searchInput.current?.focus(); }} onCreate={() => setGroupEditor("new")} />}
-        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups, ...receivedConversations]}
+        {screen === "chats" && <ConversationList threads={(data?.threads || []).filter(item => search.trim() || !item.taskTeam?.finishedAt)} contacts={contacts} otherConversations={[...matrixConversations, ...socialConversations, ...friendsGroups, ...receivedConversations, ...ownedConversations]}
           search={search} filter={filter} selected={matrixRoomId || matrixAgent ? null : selected} loading={loading}
           onOpen={openThread} onNew={() => setNewChat(true)} organization={conversationOrganization} notifications={notificationPrefs && {
             modes: notificationPrefs.modes,
@@ -1136,6 +1186,9 @@ function Messenger() {
         {screen === "chats" && receivedIndex.error && <p className="im-list-note" role="alert">{receivedIndex.error}</p>}
         {screen === "chats" && receivedIndex.hasMore && <button type="button" className="im-secondary im-chat-archive-toggle"
           data-testid="im-shared-conversations-more" onClick={receivedIndex.loadMore}>更多共享会话</button>}
+        {screen === "chats" && ownedThreadIndex.error && <p className="im-list-note" role="alert">{ownedThreadIndex.error}</p>}
+        {screen === "chats" && ownedThreadIndex.hasMore && <button type="button" className="im-secondary im-chat-archive-toggle"
+          data-testid="im-owned-conversations-more" onClick={ownedThreadIndex.loadMore}>更多工作区会话</button>}
         {screen === "contacts" && available.map(contactRow)}
         {screen === "contacts" && !search && !hasLabelFilter && filter !== "agent" && <button className="im-chat-row" data-testid="im-friends-open" onClick={() => { cancelNotificationRouting(); setFriendsContact(undefined); setFriendsOpen(true); }}>
           <span className="im-avatar im-avatar-group" aria-hidden="true"><UserPlus size={21} /></span>
@@ -1178,6 +1231,10 @@ function Messenger() {
           <div className="im-list-empty"><span>{search || hasLabelFilter ? "没有找到匹配的内容" : "还没有这类联系人"}</span>
             {!search && !hasLabelFilter && <button onClick={() => setLocalPicker("local")}>添加联系人</button>}</div>}
       </div>
+      {screen === "contacts" && ownedWorkspaceActor && <button type="button" className="im-onboarding-entry"
+        data-testid="im-owned-workspaces-open" onClick={() => openOwnedWorkspace()}>
+        <Monitor size={18} aria-hidden="true" /><span>我的工作区<small>使用其他 Mac 上的 Agent</small></span><ChevronRight size={16} aria-hidden="true" />
+      </button>}
       {screen === "contacts" && <button className="im-onboarding-entry" data-testid="im-local-add-entry" onClick={() => setLocalPicker("local")}><Plus size={18} /><span>快速添加本机助手<small>选择常用 Agent，添加后开始聊天</small></span><ChevronRight size={16} /></button>}
       {screen === "contacts" && <div className="im-contact-tools">
         <button type="button" className="im-text-button" data-testid="im-discovery-entry" onClick={() => setDiscoveryOpen(true)}><Search size={13} aria-hidden="true" />发现本机助手</button>
@@ -1332,9 +1389,36 @@ function Messenger() {
           {mentionCandidates.length > 0 && <AgentMentionPicker id="im-mention-list" label="选择要提及的 Agent" candidates={mentionCandidates}
             activeIndex={activeMention} onHighlight={setMentionIndex} onChoose={selectMention} optionTestId={contact => `im-mention-${contact.id}`}
             hint="↑↓ 选择 · Enter 采用 · Esc 收起" />}
-          <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title={mediaEnabled ? "添加图片或文件" : "添加文本资料"}><Paperclip size={22} /><input type="file" multiple accept={mediaEnabled ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"} aria-label={mediaEnabled ? "添加图片或文件" : "添加文本资料"} data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label>{mediaEnabled && <VoiceRecording key={selected} testId="im-record"
-            disabled={!connected || sending || uploadingAttachments.includes(selected || "")} onFile={file => { if (currentId.current === selected) void addFiles([file]); }} onError={setError} />}<textarea ref={input} rows={1} maxLength={30000} value={composerText} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
-            onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} /></form>
+          <form onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }}
+            onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer">
+            <ChatComposer tools={<>
+              <label className="im-icon im-file-button" title={mediaEnabled ? "添加图片或文件" : "添加文本资料"}>
+                <Paperclip size={18} aria-hidden="true" /><input type="file" multiple
+                  accept={mediaEnabled ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"}
+                  aria-label={mediaEnabled ? "添加图片或文件" : "添加文本资料"} data-testid="im-attach"
+                  onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} />
+              </label>
+              {mediaEnabled && <VoiceRecording key={selected} testId="im-record"
+                disabled={!connected || sending || uploadingAttachments.includes(selected || "")}
+                onFile={file => { if (currentId.current === selected) void addFiles([file]); }} onError={setError} />}
+              {mentionable.length > 0 && <button className="im-icon" type="button" data-testid="im-mention-open"
+                aria-label="提及 Agent" title="提及 Agent" aria-expanded={mentionCandidates.length > 0}
+                aria-controls={mentionCandidates.length ? "im-mention-list" : undefined}
+                onMouseDown={e => e.preventDefault()} onClick={openMentions}><AtSign size={18} aria-hidden="true" /></button>}
+              <ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
+                onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} />
+            </>} send={<ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending}
+              disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} />}>
+              <textarea ref={input} rows={1} maxLength={30000} value={composerText}
+                onChange={e => { setManualMention(undefined); setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }}
+                onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)}
+                onBlur={() => setManualMention(undefined)}
+                onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined}
+                aria-controls={mentionCandidates.length ? "im-mention-list" : undefined}
+                aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined}
+                aria-label="消息" placeholder={directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" />
+            </ChatComposer>
+          </form>
           {(selected === "new" || (thread && !thread.kind)) && <details className="im-send-options"><summary data-testid="im-send-options-toggle">{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local") === "local" ? "本地整理" : (draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" ? data?.connections.find(c => c.id === (draft.connectionId ?? thread?.runs.at(-1)?.connectionId))?.name || "原连接已移除" : "本机助手"}<ChevronRight size={13} /></summary><div><label>发送方式<select data-testid="im-task-mode" value={draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local"} onChange={e => editDraft({ mode: e.target.value as Draft["mode"], connectionId: e.target.value === "connection" ? draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? "" : "" })}><option value="local">本地整理资料</option><option value="codex">本机助手</option><option value="connection">已连接服务</option></select></label>{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" && <label>选择连接<select data-testid="im-task-connection" value={draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? ""} onChange={e => editDraft({ connectionId: e.target.value })}><option value="">请选择原连接</option>{data?.connections.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}{Boolean(draft.connectionId) && !data?.connections.some(c => c.id === draft.connectionId) && <option value={draft.connectionId}>原连接已移除</option>}</select></label>}</div></details>}
           {uploadingAttachments.includes(selected || "") && <p className="im-composer-hint" role="status">正在添加附件…</p>}
           {draft.recoveryError && <p className="im-error" role="alert">{draft.recoveryError}</p>}
@@ -1378,6 +1462,9 @@ function Messenger() {
           setNotificationNotice(`已发送给 ${name}。`);
         }} />
     </Modal>}
+    {ownedWorkspace && ownedWorkspaceActor && <DesktopOwnedWorkspaces key={ownedWorkspace.account} actorCode={ownedWorkspaceActor}
+      localSourceId={friendsState?.localOwnedWorkspaceId} initialChat={ownedWorkspace.chat}
+      onClose={closeOwnedWorkspace} onSessionChanged={closeOwnedWorkspace} />}
     {friendsOpen && <Modal key={friendShare?.sequence ?? friendsContact?.person.code ?? friendsChat?.person.code ?? browsedGroup ?? "friends"} title={shareAgentId ? "分享 Agent" : browsedGroup ? "好友群" : "好友"} className="im-dialog im-friends-dialog im-friends-center"
       onClose={() => { setFriendsOpen(false); setFriendsChat(undefined); setFriendsGroup(undefined); setFriendsContact(undefined); setFriendShare(null); setShareAgentId(undefined); }}>
       <Friends key={shareAgentId ?? "friends-panel"} focusAddFriend={friendsOpen === "add" && !friendShare && !shareAgentId && !friendsChat && !friendsContact} ownerName={data?.workspace?.displayName || ""}

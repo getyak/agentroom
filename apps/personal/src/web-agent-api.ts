@@ -1,4 +1,5 @@
 import { api, RequestError } from "./api";
+import { desktopBridge } from "./native";
 import type { OwnedSendReceipt } from "./owned-workspace-send-history";
 
 export type WebAgent = { id: string; name: string; description?: string; unreadCount?: number };
@@ -38,7 +39,7 @@ export type OwnedThreadCursor = { updatedAt: number; sourceId: string; threadId:
 export type OwnedThreadPage = { snapshot: string; threads: OwnedThreadIndexEntry[]; nextCursor?: OwnedThreadCursor };
 
 export function readOwnedThreadPage(actorCode: string, before: OwnedThreadCursor, signal: AbortSignal) {
-  return api<OwnedThreadPage>("/friends", { action: "owned-agent-thread-index", actorCode, before }, "POST", signal);
+  return ownedFriendsAction<OwnedThreadPage>(actorCode, { action: "owned-agent-thread-index", before }, signal);
 }
 
 export type OwnedApprovalPreview = {
@@ -71,7 +72,7 @@ type OwnedWorkspaceCommand = (WorkspaceCommand & { agentId: string }) |
   ({ operation: "approval-answer" } & OwnedApprovalAnswer);
 
 export async function readOwnedAgentSources(actorCode: string, signal: AbortSignal) {
-  const { sources } = await api<{ sources: OwnedAgentSource[] }>("/friends", { action: "owned-agent-sources", actorCode }, "POST", signal);
+  const { sources } = await ownedFriendsAction<{ sources: OwnedAgentSource[] }>(actorCode, { action: "owned-agent-sources" }, signal);
   return sources;
 }
 
@@ -92,9 +93,9 @@ export async function readOwnedWorkspaceSendReceipt(
     "actorCode" | "sourceId" | "agentId" | "threadId" | "clientId">,
   signal: AbortSignal,
 ) {
-  const result = await api<{ state?: string }>("/friends", {
-    action: "owned-workspace-result", actorCode, sourceId, agentId, threadId, clientId,
-  }, "POST", signal);
+  const result = await ownedFriendsAction<{ state?: string }>(actorCode, {
+    action: "owned-workspace-result", sourceId, agentId, threadId, clientId,
+  }, signal);
   if (result.state !== "waiting" && result.state !== "complete") throw ownedWorkspaceRejected();
   return result.state;
 }
@@ -133,20 +134,29 @@ export async function answerOwnedApproval(actorCode: string, sourceId: string, c
 
 const ownedWorkspaceRejected = () => new RequestError("来源 Mac 未执行此操作。", "owned_workspace_command_rejected", 404);
 
+async function ownedFriendsAction<T>(actorCode: string, body: Record<string, unknown>, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const result = await api<T>("/friends", { ...body, actorCode,
+    ...(desktopBridge() && { expectedProfileCode: actorCode }),
+  }, "POST", signal);
+  // Native IPC cannot abort an in-flight request, but the closed view must ignore its result.
+  signal.throwIfAborted();
+  return result;
+}
+
 async function ownedWorkspaceRequest(actorCode: string, sourceId: string,
   command: OwnedWorkspaceCommand, signal: AbortSignal) {
-  const scope = { actorCode, sourceId };
-  const { requestId } = await api<{ requestId: string }>("/friends", {
-    action: "owned-workspace-submit", ...scope, ...command,
-  }, "POST", signal);
+  const { requestId } = await ownedFriendsAction<{ requestId: string }>(actorCode, {
+    action: "owned-workspace-submit", sourceId, ...command,
+  }, signal);
   const deadline = Date.now() + 18_000;
   let pollDelay = 500;
   do {
     signal.throwIfAborted();
-    const result = await api<{ state: "waiting" | "complete"; thread?: OwnedWorkspaceThread; approvals?: OwnedApprovalPreview[];
-      approvalDetail?: OwnedApprovalDetail; approvalReceipt?: OwnedApprovalReceipt }>("/friends", {
-      action: "owned-workspace-result", ...scope, requestId,
-    }, "POST", signal);
+    const result = await ownedFriendsAction<{ state: "waiting" | "complete"; thread?: OwnedWorkspaceThread; approvals?: OwnedApprovalPreview[];
+      approvalDetail?: OwnedApprovalDetail; approvalReceipt?: OwnedApprovalReceipt }>(actorCode, {
+      action: "owned-workspace-result", sourceId, requestId,
+    }, signal);
     if (result.state === "complete") return { ...result, requestId };
     const delay = Math.min(pollDelay, Math.max(0, deadline - Date.now()));
     await new Promise<void>(resolve => window.setTimeout(resolve, delay));

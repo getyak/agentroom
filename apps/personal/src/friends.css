@@ -21,6 +21,26 @@
 .friends-actions { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .friends-panel input, .friends-panel textarea { box-sizing: border-box; width: 100%; min-width: 0; padding: 8px 10px; color: inherit; font: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
 .friends-panel textarea { resize: vertical; }
+.friends-composer-target {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding-inline-start: 8px;
+  color: var(--composer-muted);
+}
+.friends-composer-target svg { flex: none; }
+.friends-composer-target select {
+  min-width: 0;
+  max-width: min(12rem, 100%);
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-overflow: ellipsis;
+}
 .friends-panel .friends-copy-value { cursor: copy; }
 .friends-panel .friends-button, .friends-panel .friends-text, .friends-panel .friends-person { font: inherit; cursor: pointer; }
 .friends-panel .friends-button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 10px; color: inherit; background: transparent; border: 1px solid var(--friends-border); border-radius: 8px; }
@@ -64,10 +84,6 @@
 .friends-message.mine { align-self: flex-end; background: #ecf6ee; color: #1d3027; }
 .friends-message > span { white-space: pre-wrap; }
 .friends-message time { opacity: .7; font-size: .7rem; display: block; }
-.friends-image-picker { position: relative; flex-shrink: 0; cursor: pointer; }
-.friends-image-picker input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
-.friends-image-picker:focus-within { outline: 2px solid currentColor; outline-offset: 2px; }
-.friends-image-picker:has(input:disabled) { opacity: .5; cursor: not-allowed; }
 .friends-image-draft { display: flex; align-items: center; gap: 10px; }
 .friends-image-draft img { width: 44px; height: 44px; object-fit: cover; border-radius: 6px; }
 .friends-image-message { display: grid; justify-items: start; gap: 6px; margin-block: 5px; }

@@ -1383,7 +1383,11 @@ struct RoomAgentDetailView: View {
         var id: String { rawValue }
     }
 
+    private var currentAgent: RoomAgent? { store.agents.first { $0.id == agent.id } }
+
     var body: some View {
+        let current = currentAgent
+        let agent = current ?? self.agent
         ScrollView {
             VStack(spacing: 24) {
                 RoomAgentCardIdentityView(name: agent.name, description: agent.summary, profile: cardProfile)
@@ -1402,7 +1406,11 @@ struct RoomAgentDetailView: View {
                     .background(RoomTheme.surface, in: .rect(cornerRadius: 20))
                 }
                 VStack(spacing: 13) {
-                    if let origin = agent.workspaceToPair {
+                    if current == nil {
+                        Text("This workspace conversation is unavailable.")
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                    } else if let origin = agent.workspaceToPair {
                         NavigationLink {
                             RoomSourceView(store: store, embedded: true, pairingOrigin: origin)
                         } label: {
@@ -1414,8 +1422,14 @@ struct RoomAgentDetailView: View {
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
                     } else {
+                        if agent.accountWorkspaceOnline == false {
+                            Text("The Mac is offline. Try again when it reconnects.")
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .accessibilityIdentifier("room-account-workspace-offline")
+                        }
                         RoomPrimaryButton(title: "Message", systemImage: "bubble.left") { startChat() }
-                            .disabled(opening)
+                            .disabled(opening || agent.accountWorkspaceOnline == false)
                             .accessibilityIdentifier("room-open-agent-chat")
                     }
                     if store.canShareAgent(agent) {
@@ -1442,9 +1456,11 @@ struct RoomAgentDetailView: View {
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Agent")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: agent) {
+        .refreshable { await store.refreshCompanions() }
+        .task(id: current) {
             cardProfile = nil
-            let profile = await store.ownedAgentCard(agent)
+            guard let current else { return }
+            let profile = await store.ownedAgentCard(current)
             if !Task.isCancelled { cardProfile = profile }
         }
         .sheet(item: $sheet) { item in
@@ -1457,7 +1473,7 @@ struct RoomAgentDetailView: View {
     }
 
     private func startChat() {
-        guard !opening else { return }
+        guard !opening, let agent = currentAgent else { return }
         opening = true
         Task {
             if let chat = await store.openAgent(agent) { openChat(chat) }

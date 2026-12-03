@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
-import { ArrowDown, ArrowLeft, ArrowUp, Bot, Download, Paperclip, Search, Square, Trash2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, Bot, Download, Paperclip, Search, Square, Trash2, X } from "lucide-react";
 import { key, RequestError } from "./api";
-import { submitComposerOnEnter } from "./ComposerEmojiButton";
+import { ChatComposer } from "./ChatComposer";
+import { ChatSendButton } from "./ChatMessage";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { webAgentAction, webSessionChanged, type WebAgent } from "./web-agent-api";
 
@@ -100,6 +102,7 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
   const historyEpoch = useRef(0);
   const historyActionInFlight = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const olderRequest = useRef<AbortController>(null);
   const olderAnchor = useRef<{ element: HTMLElement; top: number }>(null);
   const requestInFlight = useRef(false);
@@ -523,15 +526,21 @@ export function WebAgentChat({ agent, actorCode, onClose, onSessionChanged, onRe
           {!attempt && <button type="button" className="web-icon-button" aria-label={`移除 ${file.name}`} onClick={() => setFiles(current => current.filter((_, i) => i !== index))}><X size={14} aria-hidden="true" /></button>}
         </li>)}
       </ul>}
-      <div className="web-composer-box">
-        <input ref={fileInput} type="file" accept=".txt,.md,.csv,.tsv,.json,.log,.yaml,.yml" multiple hidden data-testid="web-agent-file-input" onChange={event => void attachFiles(event)} />
-        <button type="button" className="web-icon-button" aria-label="添加文本文件" title="选择要发给远程 Agent 的文本文件" data-testid="web-agent-attach" disabled={sending || readingFiles || Boolean(attempt)} onClick={() => fileInput.current?.click()}><Paperclip size={18} aria-hidden="true" /></button>
-        <textarea aria-label={`发消息给 ${agent.name}`} rows={2} maxLength={4000} placeholder={`发消息给 ${agent.name}`} data-testid="web-agent-input" value={draft}
-          onChange={event => updateDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
-        <button type="submit" className="web-send" aria-label={attempt && !sending ? "重试发送" : "发送"} disabled={sending || readingFiles || Boolean(historyAction) || (!attempt && (!draft.trim() || waitForReply))} data-testid="web-agent-send">
-          {attempt && !sending ? "重试发送" : <ArrowUp size={21} aria-hidden="true" />}
+      <ChatComposer tools={<>
+        <input ref={fileInput} type="file" accept=".txt,.md,.csv,.tsv,.json,.log,.yaml,.yml" multiple hidden
+          data-testid="web-agent-file-input" onChange={event => void attachFiles(event)} />
+        <button type="button" className="im-icon" aria-label="添加文本文件" title="选择要发给远程 Agent 的文本文件"
+          data-testid="web-agent-attach" disabled={sending || readingFiles || Boolean(attempt)} onClick={() => fileInput.current?.click()}>
+          <Paperclip size={18} aria-hidden="true" />
         </button>
-      </div>
+        <ComposerEmojiButton input={composerInput} onChange={updateDraft} />
+      </>} send={attempt && !sending
+        ? <button type="submit" className="im-send" disabled={readingFiles || Boolean(historyAction)} data-testid="web-agent-send">重试发送</button>
+        : <ChatSendButton testId="web-agent-send" label="发送" disabled={sending || readingFiles || Boolean(historyAction) || !draft.trim() || waitForReply}
+            sending={sending} />}>
+        <textarea ref={composerInput} aria-label={`发消息给 ${agent.name}`} rows={1} maxLength={4000} placeholder={`发消息给 ${agent.name}`}
+          data-testid="web-agent-input" value={draft} onChange={event => updateDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
+      </ChatComposer>
     </form>
   </section>;
 }

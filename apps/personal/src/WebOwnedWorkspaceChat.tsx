@@ -1,14 +1,17 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowUp, Bot, Forward } from "lucide-react";
+import { ArrowLeft, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
-import { submitComposerOnEnter } from "./ComposerEmojiButton";
+import { ChatComposer } from "./ChatComposer";
+import { ChatSendButton } from "./ChatMessage";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, readOwnedWorkspaceSendReceipt, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
-import { clearOwnedSendReceipt, ownedSendReceiptExpired, readOwnedSendReceipt, storeOwnedSendReceipt,
-  type OwnedSendReceipt } from "./owned-workspace-send-history";
+import { clearDesktopOwnedSendReceipt, clearOwnedSendReceipt, ownedSendReceiptExpired, readDesktopOwnedSendReceipt,
+  readOwnedSendReceipt, storeDesktopOwnedSendReceipt, storeOwnedSendReceipt, type OwnedSendReceipt } from "./owned-workspace-send-history";
+import { desktopBridge } from "./native";
 import type { useReceivedConversations } from "./use-received-conversations";
 import { WebAgentExcerpt, type WebExcerptSource } from "./WebAgentExcerpt";
 import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptReceipt,
@@ -16,9 +19,10 @@ import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptRec
 
 type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
+  sourceName?: string;
   agentId: string;
   initialThreadId?: string;
   returnToInbox?: boolean;
@@ -26,13 +30,16 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const organization = useConversationPreferences(actorCode);
   const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
   const { text: draft, edit: setDraft, clearSent } = draftSync;
+  const desktop = Boolean(desktopBridge());
   const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
-    const saved = readOwnedSendReceipt(history.state, { actorCode, sourceId, agentId, threadId: initialThreadId });
+    const scope = { actorCode, sourceId, agentId, threadId: initialThreadId };
+    const saved = desktop ? readDesktopOwnedSendReceipt(scope) : readOwnedSendReceipt(history.state, scope);
     return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
   });
   const [sending, setSending] = useState(false);
@@ -63,13 +70,16 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
 
   const clearPending = useCallback((confirmed = false) => {
     const previous = pendingRef.current;
-    if (previous) clearOwnedSendReceipt(history, previous.receipt.clientId);
+    if (previous) {
+      if (desktop) clearDesktopOwnedSendReceipt(previous.receipt);
+      else clearOwnedSendReceipt(history, previous.receipt.clientId);
+    }
     const submitted = submittedDraft.current;
     if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
       ? submitted.delivery : { receipt: previous.receipt.draft });
     submittedDraft.current = undefined;
     updatePending();
-  }, [clearSent, updatePending]);
+  }, [clearSent, desktop, updatePending]);
 
   const report = useCallback((error: unknown) => {
     if (webSessionChanged(error)) {
@@ -170,7 +180,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     mutation.current++;
     setSending(true);
     submittedDraft.current = { clientId: attempt.clientId, delivery };
-    storeOwnedSendReceipt(history, attempt);
+    if (desktop) storeDesktopOwnedSendReceipt(attempt);
+    else storeOwnedSendReceipt(history, attempt);
     updatePending({ receipt: attempt, state: "checking" });
     setError("");
     try {
@@ -222,7 +233,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         aria-label={initialThreadId === undefined ? "返回 Agent 列表" : returnToInbox ? "返回会话列表" : "返回请求"}
         data-testid="web-owned-chat-back" data-exact-thread={initialThreadId !== undefined || undefined}><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
-      <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
+      <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>{sourceName || "Mac 工作区"}</span></div>
       {thread && <WebConversationOptions organization={organization} title={thread.title} inHeader
         conversation={`workspace/${sourceId}/${thread.id}`} />}
     </header>
@@ -263,15 +274,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
           <button className="web-button" type="button" onClick={startNewDraft} data-testid="web-owned-chat-new-draft">开始新草稿</button>
         </div>)}
       <AccountDraftConflict draft={draftSync} />
-      <div className="web-composer-box">
-        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={pending && !sending ? "" : draft}
+      <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={Boolean(pending)} />}
+        send={<ChatSendButton testId="web-owned-chat-send" label="发送" sending={sending} disabled={sending || Boolean(pending) || !thread || !draft.trim()} />}>
+        <textarea ref={composerInput} aria-label="给工作区 Agent 发消息" rows={1} maxLength={10000} value={pending && !sending ? "" : draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
-          data-testid="web-owned-chat-input" placeholder="输入消息" />
-        <button type="submit" className="web-send" aria-label="发送"
-          disabled={sending || Boolean(pending) || !thread || !draft.trim()} data-testid="web-owned-chat-send">
-          <ArrowUp size={21} aria-hidden="true" />
-        </button>
-      </div>
+          data-testid="web-owned-chat-input" placeholder="发送消息…" />
+      </ChatComposer>
     </form>
     {excerptDialog && excerptTargets && <WebAgentExcerpt actorCode={actorCode} sourceId={sourceId} agentId={agentId}
       {...excerptDialog} conversations={excerptTargets.chats} hasMore={excerptTargets.hasMore} onMore={excerptTargets.loadMore}

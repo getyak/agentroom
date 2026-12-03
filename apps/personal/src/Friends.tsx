@@ -1,9 +1,11 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
-import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
+import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
+import { ChatComposer } from "./ChatComposer";
+import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { GroupInvitationMessage } from "./GroupInvitationMessage";
 import { useFriendsAccount } from "./FriendsAccount";
@@ -79,6 +81,7 @@ export type FriendsState = {
   receivedAgentExcerpt?: true;
   boundSessionRevocation?: true;
   ownedAgentThreads?: OwnedThreadPage;
+  localOwnedWorkspaceId?: string;
   requestActors?: boolean;
   socialProfile?: SocialProfile;
   socialContacts?: SocialContact[];
@@ -399,19 +402,23 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     {preparingImage && <p role="status" className="friends-muted">正在准备图片…</p>}
     {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
     <AccountDraftConflict draft={draftSync} />
-    <form ref={composerForm} className="friends-row" onSubmit={send}>
-      <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
-      {canSendImage && <label className="friends-button friends-image-picker">
-        <ImagePlus size={16} aria-hidden="true" /><span>选图</span>
-        <input type="file" aria-label="选择好友图片" accept="image/jpeg,image/png" data-testid="friends-image-input" disabled={busy || preparingImage}
-          onChange={event => {
-            const file = event.currentTarget.files?.[0];
-            event.currentTarget.value = "";
-            if (file) void selectImage(file);
-          }} />
-      </label>}
-      <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={lockedDraft} />
-      <button type="submit" className="friends-button primary" disabled={busy || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} data-testid="friends-send"><Send size={16} />发送</button>
+    <form ref={composerForm} onSubmit={send}>
+      <ChatComposer tools={<>
+        {canSendImage && <label className="im-icon im-file-button" title="选择好友图片">
+          <ImagePlus size={18} aria-hidden="true" />
+          <input type="file" aria-label="选择好友图片" accept="image/jpeg,image/png" data-testid="friends-image-input" disabled={busy || preparingImage}
+            onChange={event => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void selectImage(file);
+            }} />
+        </label>}
+        <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={lockedDraft} />
+      </>} send={<ChatSendButton testId="friends-send" sending={busy}
+        disabled={busy || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} />}>
+        <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input"
+          placeholder="发送消息…" rows={1} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
+      </ChatComposer>
     </form>
   </section>;
 }
