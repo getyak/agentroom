@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants, createReadStream } from "node:fs";
-import { access, mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, link, mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:http";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { autoUpdater } from "electron";
 import { downloadUpdate, type UpdateRelease } from "./update-release";
@@ -27,7 +27,6 @@ export async function supportsMacUpdate(bundle: string) {
 }
 
 export async function fetchMacUpdate(release: UpdateRelease, tempDir: string, signal: AbortSignal) {
-  if (!release.archive) throw new Error("Missing update archive");
   const directory = await mkdtemp(join(tempDir, "agentroom-update-"));
   const path = join(directory, "AgentRoom.zip");
   const discard = () => { void rm(directory, { recursive: true, force: true }).catch(() => {}); };
@@ -55,11 +54,36 @@ export async function fetchMacUpdate(release: UpdateRelease, tempDir: string, si
   }
 }
 
+export async function saveMacUpdate(release: UpdateRelease, downloads: string, signal: AbortSignal) {
+  await mkdir(downloads, { recursive: true });
+  const directory = await mkdtemp(join(downloads, ".agentroom-update-"));
+  const path = join(directory, "update.zip");
+  try {
+    await downloadUpdate(release.archive, path, signal);
+    // Mark the ZIP as an Internet download so extraction retains Gatekeeper checks.
+    const timestamp = Math.floor(Date.now() / 1000).toString(16);
+    await exec("/usr/bin/xattr", ["-w", "com.apple.quarantine", `0083;${timestamp};AgentRoom;`, path], { ...plistOptions, signal });
+    const name = basename(new URL(release.archive.url).pathname, ".zip");
+    for (let suffix = 0; ; suffix++) {
+      signal.throwIfAborted();
+      const filename = suffix ? `${name} (${suffix}).zip` : `${name}.zip`;
+      try {
+        // Publish the complete, verified archive without overwriting a previous download.
+        await link(path, join(downloads, filename));
+        return;
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
 /** Squirrel verifies the staged app against the running app's designated requirement. */
 export async function stageMacUpdate(release: UpdateRelease, path: string) {
   if (nativeStagePending) throw new Error("The previous native update check is still pending");
   const archive = release.archive;
-  if (!archive) throw new Error("Missing update archive");
   // Expose only this verified ZIP on an unguessable, short-lived loopback route.
   const route = "/" + randomUUID();
   let base: string;

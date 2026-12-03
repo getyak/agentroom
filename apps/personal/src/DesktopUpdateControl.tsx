@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { CircleArrowUp, Loader2 } from "lucide-react";
+import { CircleArrowUp, CircleCheck, Loader2 } from "lucide-react";
 import type { DesktopUpdate, PersonalDesktopBridge } from "./desktop-contract";
 
 export function DesktopUpdateControl({ desktop, canApply }: { desktop: PersonalDesktopBridge; canApply: () => boolean }) {
@@ -42,10 +42,12 @@ export function DesktopUpdateControl({ desktop, canApply }: { desktop: PersonalD
 
   const busy = phase === "downloading" || phase === "preparing" || phase === "installing";
   const waiting = phase === "waiting";
+  const downloaded = phase === "downloaded";
   const label = phase === "downloading" ? "正在下载更新…" : busy ? "正在准备重启…" : waiting ? "任务结束后自动更新" :
-    phase === "error" ? "更新未完成" : "发现新版本";
+    downloaded ? "下载完成" : phase === "error" ? "更新未完成" : "发现新版本";
   const hint = phase === "downloading" ? "下载期间可以继续使用" : busy ? "即将重新打开 AgentRoom" :
-    waiting ? "仍有 Agent 任务或操作待处理" : state.detail || (state.manual ? "点击打开发行页面" : "点击下载并自动重启");
+    waiting ? "仍有 Agent 任务或操作待处理" : downloaded ? "已保存到「下载」，解压后安装" :
+    state.detail || (state.manual ? "点击直接下载更新" : "点击下载并自动重启");
   const command = (kind: "apply" | "postpone") => {
     if (kind === "apply" && !state.manual && !canApply()) return;
     void desktop.update?.({ kind, version }).catch(() => {});
@@ -62,9 +64,10 @@ export function DesktopUpdateControl({ desktop, canApply }: { desktop: PersonalD
     }}>
     <button ref={button} type="button" className={`im-icon im-update-button${busy ? " is-busy" : ""}`}
       data-testid="im-update" data-phase={phase} aria-label={`${label} ${version}`} aria-describedby={description}
-      aria-disabled={busy || waiting} onFocus={() => setDismissed(false)}
-      onClick={() => { if (!busy && !waiting) command("apply"); }}>
-      {busy ? <Loader2 size={20} aria-hidden="true" className="im-update-spinner" /> : <CircleArrowUp size={20} aria-hidden="true" />}
+      aria-disabled={busy || waiting || downloaded} onFocus={() => setDismissed(false)}
+      onClick={() => { if (!busy && !waiting && !downloaded) command("apply"); }}>
+      {busy ? <Loader2 size={20} aria-hidden="true" className="im-update-spinner" /> :
+        downloaded ? <CircleCheck size={20} aria-hidden="true" /> : <CircleArrowUp size={20} aria-hidden="true" />}
       {phase === "available" && <span className="im-update-dot" aria-hidden="true" />}
     </button>
     <div className="im-update-tooltip" id={description} data-testid="im-update-tooltip" role={waiting ? "status" : "tooltip"}>

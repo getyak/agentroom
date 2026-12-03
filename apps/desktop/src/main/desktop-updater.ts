@@ -9,8 +9,8 @@ type UpdaterOptions = {
   enabled: boolean;
   find(): Promise<UpdateRelease | undefined>;
   download(release: UpdateRelease, signal: AbortSignal): Promise<CandidateFile>;
+  saveDownload(release: UpdateRelease, signal: AbortSignal): Promise<void>;
   install(release: UpdateRelease, file: CandidateFile, signal: AbortSignal, preparing: () => void): Promise<"busy" | "installing">;
-  openRelease(page: string): Promise<void>;
   changed(state: DesktopUpdate): void;
   waitMs?: number;
 };
@@ -55,12 +55,6 @@ export class DesktopUpdater {
     const candidate = this.candidate;
     if (this.closed || !candidate || candidate.version !== version || this.state.phase === "installing") return;
     if (this.updateJob || !["available", "error"].includes(this.state.phase)) return;
-    if (!candidate.archive) {
-      this.updateJob = this.options.openRelease(candidate.page)
-        .catch(() => this.publish("error", "无法打开发行页面，点击重试"))
-        .finally(() => { this.updateJob = undefined; });
-      return;
-    }
     this.cancellation = new AbortController();
     void this.run(candidate, this.cancellation.signal);
   }
@@ -88,7 +82,10 @@ export class DesktopUpdater {
     try {
       const next = await this.options.find();
       if (this.closed || this.updateJob || this.state.phase === "waiting" || this.state.phase === "installing") return;
-      if (next?.version !== this.candidate?.version || next?.archive?.sha256 !== this.candidate?.archive?.sha256) {
+      const sameCandidate = next?.version === this.candidate?.version && next?.manual === this.candidate?.manual &&
+        next?.archive.url === this.candidate?.archive.url && next?.archive.sha256 === this.candidate?.archive.sha256;
+      if (!manual && sameCandidate && this.state.phase === "downloaded") return;
+      if (!sameCandidate) {
         this.file?.discard();
         this.file = undefined;
       }
@@ -107,6 +104,12 @@ export class DesktopUpdater {
 
   private async update(candidate: UpdateRelease, signal: AbortSignal) {
     try {
+      if (candidate.manual) {
+        this.publish("downloading");
+        await this.options.saveDownload(candidate, signal);
+        if (!signal.aborted) this.publish("downloaded");
+        return;
+      }
       if (!this.file) {
         this.publish("downloading");
         const file = await this.options.download(candidate, signal);
@@ -129,9 +132,11 @@ export class DesktopUpdater {
   }
 
   private publish(phase: DesktopUpdate["phase"], detail?: string) {
-    if (this.closed || (phase === this.state.phase && detail === this.state.detail && this.candidate?.version === this.state.targetVersion)) return;
-    this.state = { phase, currentVersion: this.options.version, targetVersion: this.candidate?.version,
-      manual: Boolean(this.candidate && !this.candidate.archive), detail };
+    const targetVersion = this.candidate?.version;
+    const manual = this.candidate?.manual ?? false;
+    if (this.closed || (phase === this.state.phase && detail === this.state.detail &&
+        targetVersion === this.state.targetVersion && manual === this.state.manual)) return;
+    this.state = { phase, currentVersion: this.options.version, targetVersion, manual, detail };
     this.options.changed(this.state);
   }
 }

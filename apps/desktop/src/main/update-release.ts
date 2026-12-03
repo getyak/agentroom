@@ -16,11 +16,22 @@ function versionParts(version: string) {
 
 export type UpdateRelease = {
   version: string;
-  page: string;
-  archive?: { url: string; size: number; sha256: string };
+  manual: boolean;
+  archive: { url: string; size: number; sha256: string };
 };
 
 type ReleaseAsset = { name?: unknown; state?: unknown; digest?: unknown; browser_download_url?: unknown; size?: unknown };
+
+function verifiedArchive(assets: ReleaseAsset[], version: string, name: string): UpdateRelease["archive"] | undefined {
+  const url = `${releasesPage}/download/v${version}/${name}`;
+  for (const asset of assets) {
+    if (asset?.state !== "uploaded" || asset.name !== name || asset.browser_download_url !== url) continue;
+    const digest = typeof asset.digest === "string" && /^sha256:([a-f0-9]{64})$/.exec(asset.digest);
+    if (digest && typeof asset.size === "number" && Number.isSafeInteger(asset.size) && asset.size > 0 && asset.size <= maxArchiveBytes) {
+      return { url, size: asset.size, sha256: digest[1]! };
+    }
+  }
+}
 
 export function selectUpdate(value: unknown, current: string, arch: string, canInstall: boolean): UpdateRelease | undefined {
   const installed = versionParts(current);
@@ -38,16 +49,11 @@ export function selectUpdate(value: unknown, current: string, arch: string, canI
     if (firstDifference < 0 || parts[firstDifference]! < highest[firstDifference]!) continue;
 
     const base = `AgentRoom-${version}-macOS-${arch}`;
-    const asset = release.assets.find((asset: ReleaseAsset | null): asset is ReleaseAsset => asset?.state === "uploaded" && asset.name === base + "-update.zip");
-    const manual = release.assets.some((asset: ReleaseAsset | null) => asset?.state === "uploaded" && asset.name === base + ".zip");
-    const digest = typeof asset?.digest === "string" && /^sha256:([a-f0-9]{64})$/.exec(asset.digest);
-    const url = `${releasesPage}/download/v${version}/${base}-update.zip`;
-    const archive = asset && digest && asset.browser_download_url === url && typeof asset.size === "number" && Number.isSafeInteger(asset.size) &&
-      asset.size > 0 && asset.size <= maxArchiveBytes ? { url, size: asset.size, sha256: digest[1]! } : undefined;
-    // An installed release with automatic updates stays on the signed distribution.
-    if (canInstall ? !archive : !manual && !archive) continue;
+    const signed = verifiedArchive(release.assets, version, base + "-update.zip");
+    const archive = signed ?? (!canInstall ? verifiedArchive(release.assets, version, base + ".zip") : undefined);
+    if (!archive) continue;
     highest = parts;
-    chosen = { version, page: `${releasesPage}/tag/v${version}`, ...(canInstall && archive ? { archive } : {}) };
+    chosen = { version, manual: !canInstall, archive };
   }
   return chosen;
 }
@@ -70,7 +76,7 @@ export async function findUpdate(current: string, arch: string, canInstall: bool
   return selectUpdate(releases, current, arch, canInstall);
 }
 
-export async function downloadUpdate(archive: NonNullable<UpdateRelease["archive"]>, path: string, cancel: AbortSignal) {
+export async function downloadUpdate(archive: UpdateRelease["archive"], path: string, cancel: AbortSignal) {
   const signal = AbortSignal.any([cancel, AbortSignal.timeout(20 * 60_000)]);
   let url = new URL(archive.url);
   let response = await fetch(url, { redirect: "manual", signal });
