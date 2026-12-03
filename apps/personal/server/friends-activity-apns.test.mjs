@@ -19,6 +19,16 @@ async function appleEnvironment(t) {
     AGENTROOM_APNS_TEAM_ID: 'B012345678', AGENTROOM_APNS_ENV: 'sandbox', AGENTROOM_APNS_TOPIC: 'com.example.AgentRoom' };
 }
 
+test('a deployment that requires production push rejects missing and sandbox configuration', async t => {
+  const required = { AGENTROOM_APNS_REQUIRED_ENV: 'production' };
+  assert.equal(mobilePushFromEnv({}), undefined);
+  assert.throws(() => mobilePushFromEnv(required), /AGENTROOM_APNS_REQUIRED_ENV/);
+
+  const sandbox = await appleEnvironment(t);
+  assert.throws(() => mobilePushFromEnv({ ...sandbox, ...required }), /AGENTROOM_APNS_REQUIRED_ENV/);
+  assert.equal(typeof mobilePushFromEnv({ ...sandbox, ...required, AGENTROOM_APNS_ENV: 'production' }), 'function');
+});
+
 test('ActivityKit writes use their own APNs topic and expose only the current phase', async t => {
   const env = await appleEnvironment(t);
   assert.equal(liveActivityPushFromEnv(env), undefined);
