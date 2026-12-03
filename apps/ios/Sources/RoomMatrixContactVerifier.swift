@@ -26,10 +26,13 @@ struct RoomMatrixContactVerifier: Sendable {
     let token: String
 
     func historyScope(for room: Room) async throws -> RoomMatrixContactEvidence.State? {
+        if let legacy = try? await legacyHistoryScope(for: room) { return legacy }
+        return try await proof(for: room)?.state
+    }
+
+    private func legacyHistoryScope(for room: Room) async throws -> RoomMatrixContactEvidence.State? {
         let roomId = room.id()
-        guard let hint = try? await legacyPointer(roomId: roomId) else {
-            return try await proof(for: room)?.state
-        }
+        let hint = try await legacyPointer(roomId: roomId)
         guard Evidence.isEventId(hint.eventId),
               let state = try await currentState(roomId: roomId),
               let membership = try await Evidence.membership(state, fetch: { try await fetchMembership(roomId, eventId: $0) }),

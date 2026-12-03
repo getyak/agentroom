@@ -85,11 +85,17 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var needsRoomRefresh = false
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var selectedTimeline: MatrixOpenTimeline?
-    @ObservationIgnored private var contactScopes: [String: RoomMatrixContactEvidence.State] = [:]
+    @ObservationIgnored private var contactScopes: [String: ContactHistoryScope] = [:]
+    @ObservationIgnored private var contactScopeExpiry: Task<Void, Never>?
     @ObservationIgnored private var imagePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFilePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFileLeaseTask: Task<Void, Never>?
     @ObservationIgnored private let http = RoomHTTP()
+
+    private struct ContactHistoryScope {
+        let state: RoomMatrixContactEvidence.State
+        let expires: ContinuousClock.Instant
+    }
 
     private struct LoginReply: Decodable, Sendable {
         let userId: String
@@ -814,6 +820,8 @@ final class RoomMatrixTransport {
         clearTimeline()
         contactInspection = nil
         client = nil
+        contactScopeExpiry?.cancel()
+        contactScopeExpiry = nil
         contactScopes.removeAll()
         session = nil
         self.owner = owner
@@ -870,13 +878,31 @@ final class RoomMatrixTransport {
         return .init(http: http, homeserver: account.homeserver, owner: account.userId, token: session.accessToken)
     }
 
-    private func contactScope(for room: Room) async -> RoomMatrixContactEvidence.State? {
-        if let cached = contactScopes[room.id()],
-           (try? await RoomMatrixContactVerifier.localScope(room, matches: cached)) == true {
+    private func contactScope(for room: Room) async -> ContactHistoryScope? {
+        if let cached = contactScopes[room.id()], cached.expires > .now.advanced(by: .seconds(25)),
+           (try? await RoomMatrixContactVerifier.localScope(room, matches: cached.state)) == true {
             return cached
         }
-        guard let verifier = contactVerifier else { return nil }
-        return try? await verifier.historyScope(for: room)
+        guard let verifier = contactVerifier, let state = try? await verifier.historyScope(for: room) else { return nil }
+        return .init(state: state, expires: .now.advanced(by: .seconds(60)))
+    }
+
+    private func scheduleContactScopeExpiry(epoch currentEpoch: UUID) {
+        contactScopeExpiry?.cancel()
+        contactScopeExpiry = nil
+        guard let next = contactScopes.values.map(\.expires).min() else { return }
+        contactScopeExpiry = Task { [weak self] in
+            do { try await Task.sleep(until: next, clock: .continuous) } catch { return }
+            guard let self, self.epoch == currentEpoch, !Task.isCancelled else { return }
+            let expired = self.contactScopes.filter { $0.value.expires <= .now }.keys
+            for id in expired { self.contactScopes.removeValue(forKey: id) }
+            for index in self.rooms.indices where expired.contains(self.rooms[index].id) {
+                self.rooms[index].peer = nil
+                self.rooms[index].contactGeneration = []
+            }
+            if let active = self.selectedTimeline, expired.contains(active.roomId) { self.clearTimeline() }
+            self.scheduleRoomRefresh(epoch: currentEpoch)
+        }
     }
 
     private func refreshRooms(_ client: Client, epoch currentEpoch: UUID) async {
@@ -895,25 +921,26 @@ final class RoomMatrixTransport {
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return }
             rooms = Self.sortRooms(available)
-            var scopes: [String: RoomMatrixContactEvidence.State] = [:]
+            var scopes: [String: ContactHistoryScope] = [:]
             for (room, entry) in contacts {
                 guard epoch == currentEpoch, !Task.isCancelled else { return }
                 let scope = await contactScope(for: room)
                 guard epoch == currentEpoch, !Task.isCancelled else { return }
                 scopes[entry.id] = scope
                 if let index = available.firstIndex(where: { $0.id == entry.id }) {
-                    available[index].peer = account.flatMap { scope?.peer(for: $0.userId) }
-                    available[index].contactGeneration = scope.map { [$0.initiatorState.id, $0.recipientState.id] + $0.policyEventIds } ?? []
+                    available[index].peer = account.flatMap { scope?.state.peer(for: $0.userId) }
+                    available[index].contactGeneration = scope.map { [$0.state.initiatorState.id, $0.state.recipientState.id] + $0.state.policyEventIds } ?? []
                 }
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return }
             contactScopes = scopes
+            scheduleContactScopeExpiry(epoch: currentEpoch)
             rooms = Self.sortRooms(available)
             if let selectedTimeline, selectedTimeline.timeline != nil, !rooms.contains(where: { entry in
                 guard entry.id == selectedTimeline.roomId else { return false }
                 if entry.kind == .standard { return true }
                 guard let original = selectedTimeline.contactScope, let current = scopes[entry.id] else { return false }
-                return original.sameGeneration(as: current)
+                return original.sameGeneration(as: current.state)
             }) {
                 clearTimeline()
             } else if let preview = imagePreview, let generation = preview.generation,
