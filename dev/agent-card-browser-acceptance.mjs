@@ -122,6 +122,102 @@ try {
   if (evidence) await guest.screenshot({ path: join(evidence, 'approved-chat-390.png') });
   console.log('PASS anonymous profile, approval gated execution, reply, browser reload and mobile width');
 
+  const draftShare = await createCard('public');
+  const editing = await newPage({ viewport: { width: 390, height: 844 } });
+  await editing.goto(draftShare.url);
+  await editing.getByTestId('agent-share-nickname').fill('草稿测试访客');
+  await editing.getByTestId('agent-share-start').click();
+  const initialDraftMessage = '开启草稿测试会话';
+  await send(editing, initialDraftMessage);
+  await approve('once');
+  await reply(initialDraftMessage, '草稿测试会话已打开');
+  const editor = editing.getByTestId('agent-share-message-input');
+  const sendDraft = editing.getByTestId('agent-share-send');
+  const replyRows = editing.getByTestId('agent-share-message-agent');
+  await expect(replyRows.last()).toContainText('草稿测试会话已打开');
+  const repeatedText = '两次明确发送的同一段文字';
+  const releaseDraftReceipt = Promise.withResolvers();
+  const submitted = [];
+  let firstReceiptHeld = false;
+  const delayFirstReceipt = async route => {
+    const body = route.request().method() === 'POST' && route.request().postDataJSON();
+    if (body?.action !== 'card-send' || body?.text !== repeatedText) return route.continue();
+    submitted.push(body.clientId);
+    if (submitted.length !== 1) return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    firstReceiptHeld = true;
+    await releaseDraftReceipt.promise;
+    await route.fulfill({ response });
+  };
+  await editing.route(endpoint, delayFirstReceipt);
+  const draftedRows = editing.getByTestId('agent-share-message-visitor').filter({ hasText: repeatedText });
+  try {
+    await editor.fill(repeatedText);
+    await sendDraft.click();
+    await expect.poll(() => firstReceiptHeld).toBe(true);
+    await editor.fill('替换为另一段文字');
+    await editor.fill(repeatedText);
+    releaseDraftReceipt.resolve();
+    await expect(draftedRows).toHaveCount(1);
+    assert.equal(await editor.inputValue(), repeatedText, 'The accepted receipt erased a separately composed draft with identical text');
+    await reply(repeatedText, '收到第一次发送');
+    await expect(replyRows.last()).toContainText('收到第一次发送');
+    await sendDraft.click();
+    await expect(draftedRows).toHaveCount(2);
+    await expect(editor).toHaveValue('');
+    assert.equal(submitted.length, 2);
+    assert.notEqual(submitted[0], submitted[1]);
+    await reply(repeatedText, '收到第二次发送');
+    await expect(replyRows.last()).toContainText('收到第二次发送');
+  } finally {
+    releaseDraftReceipt.resolve();
+    await editing.unroute(endpoint, delayFirstReceipt);
+  }
+
+  const retryText = '回执丢失时重试同一份草稿';
+  const replayed = [];
+  const loseFirstReceipt = async route => {
+    const body = route.request().method() === 'POST' && route.request().postDataJSON();
+    if (body?.action !== 'card-send' || body?.text !== retryText) return route.continue();
+    replayed.push(body.clientId);
+    if (replayed.length !== 1) return route.continue();
+    const response = await route.fetch();
+    assert.equal(response.status(), 200);
+    await route.abort('failed');
+  };
+  await editing.route(endpoint, loseFirstReceipt);
+  try {
+    await editor.fill(retryText);
+    await sendDraft.click();
+    await expect.poll(() => replayed.length).toBe(1);
+    await expect(editor).toHaveValue(retryText);
+    await expect(sendDraft).toBeEnabled();
+    await sendDraft.click();
+    await expect(editing.getByTestId('agent-share-message-visitor').filter({ hasText: retryText })).toHaveCount(1);
+    await expect(editor).toHaveValue('');
+    assert.equal(replayed.length, 2);
+    assert.equal(replayed[0], replayed[1]);
+    await reply(retryText, '只执行了一次');
+    await expect(replyRows.last()).toContainText('只执行了一次');
+
+    const previousGuestDraft = '上一位访客的未发送草稿';
+    await editor.fill(previousGuestDraft);
+    await editing.context().clearCookies();
+    await editing.bringToFront();
+    await expect(editing.getByTestId('agent-share-start')).toBeVisible();
+    await editing.getByTestId('agent-share-nickname').fill('下一位访客');
+    await editing.getByTestId('agent-share-start').click();
+    await expect(editor).toBeVisible();
+    assert.equal(await editor.inputValue(), '', 'A replacement guest conversation received the previous guest draft');
+    await expect(editing.getByTestId('agent-share-message-visitor')).toHaveCount(0);
+  } finally {
+    await editing.unroute(endpoint, loseFirstReceipt);
+    await editing.close();
+  }
+  console.log('PASS the accepted Agent receipt preserves a new identical draft and a transport retry reuses the same client ID');
+  console.log('PASS a replacement guest conversation starts with no draft or history from the former visitor');
+
   await guest.getByTestId('agent-share-open-mac').click();
   await expect(guest.getByTestId('agent-share-retry-mac')).toBeVisible();
   const desktopLink = new URL(await guest.getByTestId('agent-share-retry-mac').getAttribute('href'));

@@ -28,6 +28,7 @@ type CardPreview = {
   authProviders?: FriendsProvider[];
   macDownloadUrl?: string;
 };
+type DraftAttempt = { conversationId: string; revision: number; text: string; clientId: string };
 const releaseUrl = "https://github.com/getyak/agentroom/releases";
 const errorCode = (error: unknown) => error instanceof RequestError ? error.code : "";
 const accessErrors = ["card_conversation_required", "card_login_required", "card_recipient_mismatch"];
@@ -53,6 +54,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const [view, setView] = useState<CardConversation | null>(null);
   const [nickname, setNickname] = useState("");
   const [draft, setDraft] = useState("");
+  const draftRevision = useRef(0);
+  const draftConversation = useRef<string | null>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const [problem, setProblem] = useState("");
   const [syncProblem, setSyncProblem] = useState("");
@@ -66,12 +69,29 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const nearBottom = useRef(true);
   const requestVersion = useRef(0);
   const action = useRef(false);
-  const pending = useRef<{ text: string; clientId: string }>(null);
+  const pending = useRef<DraftAttempt>(null);
   const list = useRef<HTMLDivElement>(null);
   const requests = useRef<AbortController | null>(null);
   const redeeming = useRef<{ handoff: string; result: Promise<CardConversation> } | null>(null);
   const appWindow = navigator.userAgent.includes("AgentRoomCardWindow/");
   const mac = !appWindow && /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints < 2;
+
+  const editDraft = useCallback((text: string) => {
+    draftRevision.current++;
+    setDraft(text);
+  }, []);
+
+  const clearDraft = useCallback(() => {
+    pending.current = null;
+    editDraft("");
+  }, [editDraft]);
+
+  const replaceView = useCallback((next: CardConversation | null) => {
+    const conversationId = next?.conversation.id ?? null;
+    if (draftConversation.current !== conversationId || next?.access === "denied") clearDraft();
+    draftConversation.current = conversationId;
+    setView(next);
+  }, [clearDraft]);
 
   const clearHandoff = useCallback(() => {
     const current = readFriendShareHash(location.hash);
@@ -84,13 +104,14 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   const handleFailure = useCallback((error: unknown) => {
     const code = errorCode(error);
     if (code === "card_share_expired") {
+      clearDraft();
       setView(current => current && { ...current, access: "denied", shareExpired: true, busy: false });
       return;
     }
-    if (code === "card_unavailable" || code === "card_conversation_changed") { setUnavailable(true); setView(null); setPreview(null); }
-    if (accessErrors.includes(code)) { setView(null); setPreview(null); setProfileOpen(false); }
+    if (code === "card_unavailable" || code === "card_conversation_changed") { setUnavailable(true); replaceView(null); setPreview(null); }
+    if (accessErrors.includes(code)) { replaceView(null); setPreview(null); setProfileOpen(false); }
     setProblem(friendError(error));
-  }, []);
+  }, [clearDraft, replaceView]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -116,7 +137,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
               const authorized = await cardAction<CardPreview>("card-preview", { token }, signal);
               if (!signal.aborted) {
                 setPreview(authorized);
-                if (authorized.eligible && authorized.canResume) setView(conversation);
+                if (authorized.eligible && authorized.canResume) replaceView(conversation);
               }
             }
           } catch (error) {
@@ -129,13 +150,13 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           }
         } else if (next?.canResume) {
           const conversation = await cardAction<CardConversation>("card-open", { token }, signal);
-          if (!signal.aborted) { setPreview(next); setView(conversation); }
+          if (!signal.aborted) { setPreview(next); replaceView(conversation); }
         } else setPreview(next);
       } catch (error) { if (!signal.aborted) handleFailure(error); }
     };
     void open();
     return () => controller.abort();
-  }, [token, handoff, retry, clearHandoff, handleFailure]);
+  }, [token, handoff, retry, clearHandoff, handleFailure, replaceView]);
 
   const conversationId = view?.conversation.id;
   useEffect(() => {
@@ -148,7 +169,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
         if (document.visibilityState === "visible" && !action.current) {
           const next = await cardAction<CardConversation>("card-view", { token, conversationId }, requests.current?.signal);
           if (!disposed && !action.current && version === requestVersion.current) {
-            setView(next);
+            replaceView(next);
             setSyncProblem("");
           }
         }
@@ -169,7 +190,7 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     };
     timer = window.setTimeout(() => void refresh(), 3000);
     return () => { disposed = true; window.clearTimeout(timer); };
-  }, [token, conversationId, handleFailure]);
+  }, [token, conversationId, handleFailure, replaceView]);
 
   useEffect(() => {
     const name = preview?.card.name;
@@ -208,13 +229,17 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
   };
 
   const open = () => run(async signal => {
-    setView(await cardAction<CardConversation>("card-open", { token, ...(nickname.trim() && { nickname: nickname.trim() }) }, signal));
+    const next = await cardAction<CardConversation>("card-open", { token, ...(nickname.trim() && { nickname: nickname.trim() }) }, signal);
+    if (!signal.aborted) replaceView(next);
   });
 
   const afterSignIn = () => void run(async signal => {
     const next = await cardAction<CardPreview>("card-preview", { token }, signal);
+    if (signal.aborted) return;
     setPreview(next);
-    if (next.eligible) setView(await cardAction<CardConversation>("card-open", { token }, signal));
+    if (!next.eligible) return;
+    const conversation = await cardAction<CardConversation>("card-open", { token }, signal);
+    if (!signal.aborted) replaceView(conversation);
   });
 
   const switchAccount = () => void run(async signal => {
@@ -226,15 +251,22 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     event.preventDefault();
     const text = draft.trim();
     if (!text || !view || busy || view.busy || view.access === "pending" || view.access === "denied") return;
+    const { id: conversationId } = view.conversation;
+    const revision = draftRevision.current;
     void run(async signal => {
-      if (pending.current?.text !== text) pending.current = { text, clientId: key() };
-      const next = await cardAction<CardConversation>("card-send", { token, conversationId: view.conversation.id, ...pending.current }, signal);
+      const previous = pending.current;
+      const attempt = previous?.conversationId === conversationId && previous.revision === revision && previous.text === text
+        ? previous : { conversationId, revision, text, clientId: key() };
+      pending.current = attempt;
+      const next = await cardAction<CardConversation>("card-send", { token, conversationId, text, clientId: attempt.clientId }, signal);
+      if (signal.aborted) return;
+      if (next.conversation.id !== conversationId) throw new RequestError("原 Agent 对话已改变。", "card_conversation_changed", 409);
       nearBottom.current = true;
       setNewMessages(false);
       setCopyNotice("");
-      setView(next);
+      replaceView(next);
       pending.current = null;
-      setDraft(current => current.trim() === text ? "" : current);
+      if (draftRevision.current === attempt.revision) editDraft("");
     });
   };
 
@@ -244,12 +276,12 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     void run(async signal => {
       try {
         const next = await cardAction<CardConversation>("card-withdraw", fields, signal);
-        if (!signal.aborted) setView(next);
+        if (!signal.aborted) replaceView(next);
       } catch (error) {
         if (errorCode(error) !== "card_request_changed") throw error;
         const next = await cardAction<CardConversation>("card-view", { token, conversationId: fields.conversationId }, signal);
         if (!signal.aborted) {
-          setView(next);
+          replaceView(next);
           setProblem(friendError(error));
         }
       }
@@ -261,7 +293,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
     let conversation = view;
     if (!conversation && preview?.card.audience !== "public" && preview?.eligible) {
       conversation = await cardAction<CardConversation>("card-open", { token }, signal);
-      setView(conversation);
+      if (signal.aborted) return;
+      replaceView(conversation);
     }
     const continuation = conversation
       ? await cardAction<{ handoff: string }>("card-handoff", { token, conversationId: conversation.conversation.id }, signal)
@@ -333,8 +366,8 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
       {!locked && <form className="im-composer-area" onSubmit={send}>
         <div className="im-composer">
           <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={1} maxLength={4000}
-            value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
-          <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={view.busy} />
+            value={draft} onChange={event => editDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          <ComposerEmojiButton input={composerInput} onChange={editDraft} disabled={view.busy} />
           <ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />
         </div>
       </form>}
