@@ -1911,6 +1911,7 @@ private struct RoomManageSharesView: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var shares: [RoomShare]?
+    @State private var sharesVerified = false
     @State private var review: Review?
     @State private var changing = false
     @State private var loading = false
@@ -1937,7 +1938,7 @@ private struct RoomManageSharesView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 RoomShareAccessRow(share: share, friends: store.friends)
                                     .accessibilityIdentifier("room-agent-share-active-\(share.resolvedAudience?.rawValue ?? "unknown")-\(share.id)")
-                                if share.resolvedAudience != nil && !share.isExpired {
+                                if sharesVerified, share.resolvedAudience != nil && !share.isExpired {
                                     ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
                                 }
                                 if store.hasPendingShareRenewal(share, agent: agent) {
@@ -1946,16 +1947,18 @@ private struct RoomManageSharesView: View {
                                     }
                                     .disabled(changing || loading)
                                     .accessibilityIdentifier("room-retry-share-renew-\(share.id)")
-                                } else if share.renewable == true, share.expiresAt != nil {
+                                } else if sharesVerified, share.renewable == true, share.expiresAt != nil {
                                     Button { review = .renew(share) } label: {
                                         Label("Extend link", systemImage: "calendar.badge.plus").frame(minHeight: 44)
                                     }
                                     .disabled(changing || loading)
                                     .accessibilityIdentifier("room-renew-share-\(share.id)")
                                 }
-                                Button("Revoke", role: .destructive) { review = .revoke(share) }
-                                    .disabled(changing || loading)
-                                    .accessibilityIdentifier("room-revoke-share-\(share.id)")
+                                if sharesVerified {
+                                    Button("Revoke", role: .destructive) { review = .revoke(share) }
+                                        .disabled(changing || loading)
+                                        .accessibilityIdentifier("room-revoke-share-\(share.id)")
+                                }
                             }
                             .buttonStyle(.borderless)
                             .listRowBackground(RoomTheme.surface)
@@ -1997,6 +2000,7 @@ private struct RoomManageSharesView: View {
             }
             .onChange(of: store.accountSessionID) { _, _ in
                 shares = nil
+                sharesVerified = false
                 review = nil
                 dismiss()
             }
@@ -2041,7 +2045,14 @@ private struct RoomManageSharesView: View {
             if store.accountSessionID == session && !Task.isCancelled { problem = error }
         })
         guard store.accountSessionID == session, !Task.isCancelled else { return }
-        if let current { shares = current }
+        sharesVerified = current != nil
+        if let current {
+            shares = current
+        } else {
+            let pending = shares?.filter { store.hasPendingShareRenewal($0, agent: agent) } ?? []
+            shares = pending.isEmpty ? nil : pending
+            review = nil
+        }
     }
 
     private func revoke(_ share: RoomShare) {

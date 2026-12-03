@@ -164,6 +164,7 @@ const runReads = new Map();
 let legacySource = false;
 let activityThreadId;
 let loseNextRenewalReply = false;
+let renewalReplayStatus;
 sourceGateway = createServer((request, response) => {
   const upstreamPort = workspace?.mobileCompanion.address()?.port;
   if (!upstreamPort) return responseJSON(response, {}, 503);
@@ -182,6 +183,7 @@ sourceGateway = createServer((request, response) => {
         await Array.fromAsync(reply);
         return responseJSON(response, { error: { code: 'lost_reply', message: 'Link extension receipt unavailable' } }, 502);
       }
+      if (renew) renewalReplayStatus = reply.statusCode;
       if (reply.statusCode !== 200 || (!runId && !legacyThread)) {
         response.writeHead(reply.statusCode, reply.headers);
         reply.on('error', error => response.destroy(error));
@@ -584,7 +586,11 @@ control = createServer(async (request, response) => {
     }
     if (command === 'lose-next-renewal-reply') {
       loseNextRenewalReply = true;
+      renewalReplayStatus = undefined;
       return responseJSON(response, { ok: true });
+    }
+    if (command === 'check-replayed-renewal') {
+      return responseJSON(response, { ok: renewalReplayStatus === 200 });
     }
     if (command === 'check-approval') {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });

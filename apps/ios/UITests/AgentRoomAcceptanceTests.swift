@@ -318,6 +318,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["room-manage-shares"])
         tap(retryExtension)
         XCTAssertTrue(retryExtension.waitForNonExistence(timeout: 25))
+        let replay: Status = try await read("check-replayed-renewal", at: endpoint)
+        XCTAssertTrue(replay.ok, "Retry returns the successful receipt for the original extension")
         let renewedShare: ShareExpiry = try await read("directed-share-expiry", at: endpoint)
         XCTAssertEqual(renewedShare.id, initialShare.id)
         XCTAssertEqual(renewedShare.expiresAt, initialShare.expiresAt + 86_400_000)
