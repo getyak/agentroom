@@ -102,9 +102,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     @MainActor
     func testFriendsAndSourceJourney() async throws {
         continueAfterFailure = false
-        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
-        let endpoint = try XCTUnwrap(URL(string: raw))
-        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
 
         let app = XCUIApplication()
@@ -112,7 +110,6 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
         app.launch()
         defer {
-            UIPasteboard.general.items = []
             app.terminate()
         }
 
@@ -376,11 +373,30 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendCodeSheetDismisses() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Friends", in: app))
+        tap(identified("room-my-qr", in: app))
+        let displayedFriendCode = identified("room-displayed-friend-code", in: app)
+        wait(displayedFriendCode)
+        tap(identified("room-friend-code-done", in: app))
+        XCTAssertTrue(displayedFriendCode.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(identified("room-add-friend", in: app).isHittable)
+    }
+
+    @MainActor
     func testExactRunLiveActivity() async throws {
         continueAfterFailure = false
-        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
-        let endpoint = try XCTUnwrap(URL(string: raw))
-        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
         guard let activity = fixture.liveActivity else {
             throw XCTSkip("Start the fixture with AGENTROOM_IOS_TEST_LIVE_ACTIVITY=1.")
@@ -393,7 +409,6 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let stop = app.buttons["room-stop-tracking-run"]
         defer {
             if app.state == .runningForeground, stop.exists, stop.isHittable { stop.tap() }
-            UIPasteboard.general.items = []
             app.terminate()
         }
         try await signIn(fixture, at: endpoint, in: app)
@@ -443,6 +458,13 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(message(activity.result, in: app))
     }
 
+    private func fixtureEndpoint() throws -> URL {
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        return endpoint
+    }
+
     @MainActor
     private func signIn(_ fixture: Contract, at endpoint: URL, in app: XCUIApplication) async throws {
         let email = app.textFields["room-login-email"]
@@ -489,6 +511,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(researchCards.count, 1)
         tapListItem(identified("room-received-agent-decline-" + received.repeated, in: app), in: app)
         let repeatedStatus = identified("room-received-agent-status-" + received.repeated, in: app)
+        reveal(repeatedStatus, in: app)
         XCTAssertTrue(repeatedStatus.wait(for: \.label, toEqual: "Declined", timeout: 25))
         reveal(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
@@ -505,6 +528,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(identified("room-contact-cancel", in: app))
         tapListItem(identified("room-received-agent-decline-" + received.declined, in: app), in: app)
         let declined = identified("room-received-agent-status-" + received.declined, in: app)
+        reveal(declined, in: app)
         XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
         tapListItem(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         let accessExpiry = identified("room-received-agent-expiry-" + received.accepted, in: app)
