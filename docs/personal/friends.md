@@ -179,6 +179,8 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 Friends 在 SQLite 仅保留最新待投递阶段。每个服务进程最多并行投递三个独立活动，同一活动每次只有一个请求在途。每次投递前再次核对手机会话、Mac 会话、来源和租约。服务最多保留活动 8 小时，待结束记录在一分钟内过期。注册终止后，服务仍按令牌首次登记时间保留摘要 8 小时，防止旧令牌绑定到新活动。会话撤销、来源移除或租约届满后，服务停止发起后续投递。已经交给 APNs 的请求仍可能送达，活动按设备上最后收到的过期时间显示等待更新。Apple 推送只含阶段和活动时序字段。运行、线程和配对标识由来源端保管，ActivityKit 令牌仅由 iPhone 和 Friends 持有。 [ActivityKit 活动有效期](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities#Plan-for-Live-Activity-duration-and-asset-constraints)
 
+等候投递的活动可以合并新的阶段。尚未取得投递槽的阶段会保留已经到期的排队时间。已发起投递的活动收到下一个阶段时，从该阶段首次提交的时间重新排队。释放并行槽后按可投递时间推进。
+
 在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。要向一位好友共享，可创建只邀请这位好友的群。等好友加入后，在 Agent 的来源 Mac 打开群成员栏，从「共享我的 Agent」选择已添加且可聊天的联系人。确认时会列出所有当前成员的姓名和好友码。至少需要一位接收者，且发起人及群内所有当前成员都需使用验证账号。浏览器可以入群、收发文字和点名已授权的 Agent。
 
 也可以从一位可共享 Agent 的设置选择「分享 Agent」，进入目标好友群确认接收账号。确认后复制「Agent 分享链接」，也可从群成员栏再次显示。接收方打开链接时可选网页版、Mac App 或下载；使用已经授权的账号后，直接进入群对话并选中该 Agent。分享链接使用 URL 片段携带群与 Agent 标识，调用权限由现有群成员身份和来源授权决定。匿名访客只看到通用入口，未获授权或已失效的分享无法通过链接打开。
@@ -186,6 +188,8 @@ Friends 在 SQLite 仅保留最新待投递阶段。每个服务进程最多并�
 使用「发送给」点名 Agent。发布授权的来源 Mac 领取任务，使用该 Agent 的原有执行配置和默认工具权限。其他对话专属的工具权限限于对应对话，具体工具操作沿用来源审批。支持本机助手、通用 A2A 和已配置聊天助手的 MCP 联系人。使用来源本人私人会话的原生服务连接只在其原工作区使用。服务器同步群文字、状态和回复。来源 Mac 离线时新任务短暂排队。已领取的任务在来源服务重启后可恢复原审批和结果投递，授权从任务提交起最长有效 24 小时。到期未完成会标记失败。普通群文字可随时收发。
 
 共享授权绑定来源账号、来源设备、Agent 和确认时列出的接收账号。未授权成员加入会暂停调用和取消未完成任务。要向新的成员名单共享，可停止原共享并再次确认。停止共享或来源账号退出该群会撤销授权并阻止新任务和未发布的结果。以前已共享的隔离 Codex 继续按旧授权运行，可在需要时停止并重新共享。
+
+已配对的 iPhone 可从 Agent 资料的「群分享」或群成员页的「分享我的 Agent」核对成员并提交授权。名单在提交前变化时，iPhone 重新显示当前成员并等待再次确认。群资料显示当前可用或暂停的 Agent。分享者可以从同一配对来源停止分享，停止后由服务取消未完成的群任务。
 
 `GET /api/friends` 增加账号 `revision` 和 `rooms`。公网 `watch {revision}` 只等待本账号状态。桌面经固定代理 `POST /api/friends/watch {revision}`。好友群公开操作为 `group-create {title,people,clientId}`、`group-answer {groupId,decision,actorCode?}`、`group-view {groupId}` 和 `group-send {groupId,text,clientId,targetAgentId?,actorCode?,replyTo?}`。`group-view` 返回本次可确认的 `shareRecipients`，来源 Agent 会标为 `access: "source"` 并带有 `canCall`。本地授权通过 `POST /api/friends/group-codex` 的 `list`、`add`、`remove` 操作，`add` 用确认过的 `recipients` 和联系人 ID 指定来源授权。任务领取和回复由授权来源设备的后台处理。
 

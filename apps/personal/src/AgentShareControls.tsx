@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowUpRight, Cable, Link2, RotateCw, ShieldCheck } from "lucide-react";
 import { api, key, RequestError } from "./api";
-import { Avatar } from "./ContactAvatar";
+import { AgentCardIdentity, ownedAgentCardPortrait } from "./SharedAgentProfile";
+import { contactDescription } from "./contact-presence";
 import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { ShareField } from "./FriendShare";
@@ -11,7 +12,7 @@ import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
 type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean; management?: AgentShareManagement; renewable?: true };
-type Account = { enabled: boolean; origin?: string; profile?: { code: string } | null; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; cardOwnedShares?: boolean; cardShareRenewal?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Account = { enabled: boolean; origin?: string; profile?: { code: string } | null; cardProfiles?: boolean; cardNameLimit?: number; cardShareExpiration?: boolean; cardShareApproval?: boolean; cardOwnedShares?: boolean; cardShareRenewal?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
 const renewalDays = { "1d": 1, "7d": 7, "30d": 30 } as const;
 type RenewalDraft = { cardId: string; expectedExpiresAt: number; shareDuration: keyof typeof renewalDays; clientId: string };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
@@ -42,8 +43,8 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const [audience, setAudience] = useState<Audience>("friend");
   const [friend, setFriend] = useState("");
   const [email, setEmail] = useState("");
-  const [name, setName] = useState(contact.name);
-  const [description, setDescription] = useState("");
+  const name = contact.name.trim();
+  const description = contact.card?.description ?? contactDescription(contact).trim();
   const [includeModel, setIncludeModel] = useState(false);
   const [shareDuration, setShareDuration] = useState("");
   const [requireApproval, setRequireApproval] = useState(false);
@@ -80,10 +81,8 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     setCards([]);
     setFriend("");
     setEmail("");
-    setName(contact.name);
-    setDescription("");
     setConnectionCheck(current => current + 1);
-  }, [contact.name]);
+  }, []);
 
   useEffect(() => {
     const unsubscribe = desktopBridge()?.onChanged(event => {
@@ -131,7 +130,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     event.preventDefault();
     void run(async live => {
       const recipient = audience === "friend" ? friend : audience === "email" ? email.trim() : undefined;
-      const fields = { localAgentId: contact.id, name: name.trim(), description: description.trim(), audience,
+      const fields = { localAgentId: contact.id, name, description, audience,
         ...(recipient && { recipient }), ...(account?.cardProfiles && { includeModel }),
         ...(account?.cardShareExpiration && shareDuration && { shareDuration }),
         ...(account?.cardShareApproval && audience !== "public" && requireApproval && { requireApproval: true }) };
@@ -185,12 +184,12 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     });
   };
   const ready = contact.availability === "ready" && contact.execution?.runtime?.protocol !== "acp";
+  const nameTooLong = name.length > (account?.cardNameLimit ?? 64);
   const friends = account?.relationships.filter(relationship => relationship.state === "accepted") || [];
   const connection = connectionError ? "failed" : !account ? "checking" : account.enabled ? "connected" : "unconfigured";
   return <div className="friends-panel im-agent-sharing" data-testid="im-agent-sharing">
     <div className="im-agent-sharing-lede">
-      <Avatar contact={contact} />
-      <div><strong>{contact.name}</strong><p>朋友可以在网页或 Mac 上和它对话。</p></div>
+      <AgentCardIdentity contact={ownedAgentCardPortrait(contact)} description={description} />
     </div>
     <div className="im-agent-sharing-service">
       <div className="im-agent-sharing-connection" role="status" data-testid="im-agent-sharing-connection" data-state={connection}>
@@ -224,8 +223,6 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
         {friends.map(({ person }) => <option key={person.code} value={person.code}>{person.name}</option>)}
       </select></label>}
       {audience === "email" && <label className="friends-field">朋友的邮箱<input type="email" value={email} required maxLength={254} onChange={event => setEmail(event.target.value)} data-testid="im-agent-sharing-email-input" /></label>}
-      <label className="friends-field">名片名称<input value={name} required maxLength={64} onChange={event => setName(event.target.value)} data-testid="im-agent-sharing-name" /></label>
-      <label className="friends-field">名片简介（选填）<textarea value={description} maxLength={300} rows={2} placeholder="朋友可以找它聊些什么？" onChange={event => setDescription(event.target.value)} data-testid="im-agent-sharing-description" /></label>
       {account.cardShareExpiration && <label className="friends-field">链接有效期
         <select value={shareDuration} onChange={event => setShareDuration(event.target.value)} data-testid="im-agent-share-duration">
           <option value="">不限</option><option value="1d">1 天</option><option value="7d">7 天</option><option value="30d">30 天</option>
@@ -241,7 +238,8 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <p className="friends-muted">{audience === "public" ? "访客无需登录。第一次发消息时，你会在「审批」里收到请求。"
         : account.cardShareApproval && requireApproval ? "受邀者可以打开对话。你批准首问后，Agent 才会开始处理。"
         : "朋友验证受邀账号后可以直接开始聊天。"}</p>
-      <button type="submit" className="im-primary" disabled={busy || linksPending || !name.trim() || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>
+      {nameTooLong && <p className="friends-muted">请更新好友服务，以使用这个 Agent 的完整名称。</p>}
+      <button type="submit" className="im-primary" disabled={busy || linksPending || !name || nameTooLong || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>
     </form>}
     {cards.length > 0 && <section className="im-agent-sharing-links">
       <div className="im-agent-sharing-links-heading"><h3>分享链接</h3>{notice && <p role="status">{notice}</p>}

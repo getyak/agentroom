@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { defaultAgentAvatar, normalizeAgentAvatar, agentAvatarActivity, avatarChoices } from './agent-avatar.mjs';
+import { agentCardAvatar, agentCardDetails } from './agent-card-profile.mjs';
 import { nodePresence } from './remote-nodes.mjs';
 import { validateConfiguration, resolveExecution } from './agent-profiles.mjs';
 import { APIError, connectionIdentity, digest, groupTaskMissingResult, id, now } from './store.mjs';
@@ -127,7 +128,10 @@ export class Messenger {
     const taskTeamIdentity = contact.kind === 'agent' && binding ? digest(JSON.stringify([
       contact.id, contact.version, binding, execution, connection ? connectionIdentity(connection) : null,
     ])) : undefined;
-    return { ...publicContact, ...appearance, taskTeamIdentity, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
+    const card = contact.kind === 'agent' && binding?.type === 'local' && ['codex', 'pi'].includes(binding.localAgentId) &&
+      !contact.systemRole && !contact.externalGuest && !contact.groupLegacy && contact.added !== false
+      ? { ...agentCardDetails(contact, binding.localAgentId), avatar: agentCardAvatar(contact) } : undefined;
+    return { ...publicContact, ...appearance, ...(card && { card }), taskTeamIdentity, agentInfo, agentOrigin, localCodexAccount, avatarActivity, presence,
       ...(a2aCard ? { a2aCard, ...(connection.avatarDataUrl ? { avatarDataUrl: connection.avatarDataUrl } : {}) } : {}), ...(native?.service ? { avatarService: native.service } : {}), ...(native?.avatarDataUrl ? { avatarDataUrl: native.avatarDataUrl } : {}), connectionType: connection?.type || null, profile, execution, configurationError, ...(contact.kind === 'human' ? { availability: contact.id === SELF ? 'self' : 'local_only' }
       : configurationError ? { availability: 'configuration_required', providerName: connection?.name || base?.providerName || '' }
       : chatBinding?.type === 'local' ? { availability: base?.availability || 'not_installed', providerName: connection?.name || base?.providerName || chatBinding.localAgentId }

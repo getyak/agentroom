@@ -1,5 +1,132 @@
 import SafariServices
 import SwiftUI
+import UIKit
+import WebKit
+
+struct RoomAgentCardIdentityView: View {
+    let name: String
+    let description: String
+    let profile: RoomAgentCardProfile?
+    var size: CGFloat = 72
+
+    var body: some View {
+        VStack(spacing: 8) {
+            portrait
+            Text(name)
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("room-agent-card-name")
+            if !description.isEmpty {
+                Text(description).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-agent-card-description")
+            }
+            if let harness = profile?.harness {
+                Text(harness == "codex" ? "Codex" : harness == "pi" ? "Pi" : harness)
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            if let model = profile?.model {
+                Text([model.name, model.provider, model.thinking].compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).foregroundStyle(.secondary)
+                    .accessibilityIdentifier("room-agent-card-model")
+            }
+        }
+        .multilineTextAlignment(.center)
+    }
+
+    @ViewBuilder
+    private var portrait: some View {
+        if let profile {
+            ZStack {
+                RoundedRectangle(cornerRadius: size * 0.24).fill(tint(profile.color).opacity(0.14))
+                if let encoded = profile.portraitPng, encoded.utf8.count <= 42_668,
+                   let bytes = Data(base64Encoded: encoded), let image = UIImage(data: bytes) {
+                    Image(uiImage: image).resizable().scaledToFit()
+                } else if let svg = profile.portraitSvg, svg.utf8.count <= 32_000, Data(base64Encoded: svg) != nil {
+                    LocalAgentPortrait(svg: svg).id(svg)
+                } else if profile.avatar == nil, profile.icon == "auto", let harness = profile.harness, ["codex", "pi"].contains(harness) {
+                    Image(harness == "codex" ? "AgentCardCodex" : "AgentCardPi")
+                        .resizable().scaledToFit().padding(size * 0.2)
+                } else {
+                    Image(systemName: icon(profile.icon))
+                        .font(.system(size: size * 0.43, weight: .medium))
+                        .foregroundStyle(tint(profile.color))
+                }
+            }
+            .frame(width: size, height: size).accessibilityHidden(true)
+        } else {
+            RoomAvatar(name: name, kind: .agent, size: size).accessibilityHidden(true)
+        }
+    }
+
+    private func icon(_ name: String?) -> String {
+        switch name {
+        case "spark": "sparkles"
+        case "code": "chevron.left.forwardslash.chevron.right"
+        case "research": "magnifyingglass"
+        case "write": "pencil"
+        case "compass": "location.north"
+        case "brain": "brain"
+        case "person": "person"
+        default: "terminal"
+        }
+    }
+
+    private func tint(_ color: String?) -> Color {
+        switch color {
+        case "blue": Color(red: 0.32, green: 0.50, blue: 0.81)
+        case "violet": Color(red: 0.57, green: 0.45, blue: 0.77)
+        case "orange": Color(red: 0.79, green: 0.51, blue: 0.24)
+        case "rose": Color(red: 0.75, green: 0.44, blue: 0.57)
+        default: RoomTheme.accent
+        }
+    }
+}
+
+private struct LocalAgentPortrait: UIViewRepresentable {
+    let svg: String
+
+    func makeUIView(context: Context) -> WKWebView {
+        let configuration = WKWebViewConfiguration()
+        configuration.defaultWebpagePreferences.allowsContentJavaScript = false
+        configuration.websiteDataStore = .nonPersistent()
+        let view = WKWebView(frame: .zero, configuration: configuration)
+        view.isOpaque = false
+        view.backgroundColor = .clear
+        view.scrollView.isScrollEnabled = false
+        view.isUserInteractionEnabled = false
+        view.loadHTMLString("""
+            <meta name="viewport" content="width=device-width, initial-scale=1">
+            <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'">
+            <style>body{margin:0;background:transparent}img{display:block;width:100vw;height:100vh;object-fit:contain}</style>
+            <img alt="" src="data:image/svg+xml;base64,\(svg)">
+            """, baseURL: nil)
+        return view
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+}
+
+private struct RoomReceivedAgentIdentity: View {
+    let store: RoomStore
+    let invitation: RoomReceivedAgentInvitation
+    @State private var portrait: String?
+
+    private var profile: RoomAgentCardProfile? {
+        var profile = invitation.agent.profile
+        profile?.portraitPng = portrait
+        return profile
+    }
+
+    var body: some View {
+        let agent = invitation.agent
+        RoomAgentCardIdentityView(name: agent.name, description: agent.description, profile: profile, size: 48)
+            .task(id: invitation.id) {
+                portrait = nil
+                let image = await store.receivedAgentPortrait(invitation)
+                if !Task.isCancelled { portrait = image }
+            }
+    }
+}
 
 struct RoomContactAgentsView: View {
     let store: RoomStore
@@ -80,7 +207,8 @@ struct RoomContactAgentsView: View {
                let latest = shares.max(by: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }) {
                 let shareNumbers = RoomReceivedAgentInvitation.matchingLabelNumbers(in: shares)
                 VStack(alignment: .leading, spacing: 8) {
-                    RoomIdentityRow(name: latest.agent.name, detail: latest.agent.description, kind: .agent)
+                    RoomReceivedAgentIdentity(store: store, invitation: latest)
+                        .frame(maxWidth: .infinity)
                         .accessibilityIdentifier("room-received-agent-card-\(key)")
                     ForEach(shares) { invitation in
                         if invitation.id != shares.first?.id { Divider() }
@@ -432,10 +560,8 @@ struct RoomSharedCardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let current = preview ?? initialPreview {
-                        RoomAvatar(name: current.name, kind: .agent, size: 64)
-                        Text(current.name).font(.title2.weight(.semibold))
+                        RoomAgentCardIdentityView(name: current.name, description: current.description, profile: current.profile)
                         if let owner = current.ownerName { Text(owner).foregroundStyle(.secondary) }
-                        if !current.description.isEmpty { Text(current.description).foregroundStyle(.secondary) }
                         if current.requiresApproval && !current.declined {
                             Label("First message requires owner approval", systemImage: "lock")
                                 .font(.subheadline)

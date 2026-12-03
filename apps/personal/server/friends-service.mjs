@@ -19,6 +19,7 @@ import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEn
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { FriendsManagedWebReservations } from './friends-managed-web-reservations.mjs';
 import { AgentCardSharing, agentCardActions, browserBoundAgentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
+import { nativeAgentCardPortrait } from './native-agent-card-portrait.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
@@ -1361,6 +1362,16 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       const accountIdentity = readAccountToken(request, cookieKey(accountCookieName));
       const session = accounts.session(accountIdentity);
+      const authorizeMobileWrite = scope => {
+        if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
+            Object.keys(scope).some(key => !['sourceId', 'sourceOrigin', 'proof'].includes(key)) ||
+            typeof scope.proof !== 'string' || !tokenPattern.test(scope.proof) ||
+            typeof scope.sourceOrigin !== 'string' || scope.sourceOrigin.length > 300) throw invalid();
+        let sourceOrigin;
+        try { sourceOrigin = friendsOrigin(scope.sourceOrigin); } catch { throw invalid(); }
+        if (!session || accountIdentity.browser) throw mustLogin();
+        return () => mobileSources.authorizeCardWrite(session, { ...scope, sourceOrigin });
+      };
       if (input && Object.hasOwn(ownedWorkspaceRelayActions, input.action)) {
         if (!session) throw mustLogin();
         if (ownedWorkspaceRelay.usesPreviewBudget(input, session, accountIdentity.browser, accountIdentity.token)) {
@@ -1442,6 +1453,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        cardNameLimit: 80,
         cardShareApproval: true,
         cardOwnedShares: true,
         cardAccessApprovals: true,
@@ -1467,6 +1479,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
+          mobileGroupAgentSharing: true,
           mobileCardWriteScope: true,
           ...(liveActivities.enabled && !accountIdentity.browser && { liveActivityRegistration: true }),
           ...(matrixWeb && accountIdentity.browser && { matrixWebOrigin: matrixWeb }),
@@ -1550,17 +1563,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           ? digest(accountIdentity.token) : null;
         const actor = browserSessionHash ?? (!accountIdentity.browser && session ? session.device : ip);
         if (!publicAgentCardActions.has(input.action)) checkRate(buckets, `${input.action}:${actor}`, limit);
-        let authorizeSource;
-        if (Object.hasOwn(input, 'mobileSource')) {
-          const scope = input.mobileSource;
-          if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
-              Object.keys(scope).some(key => !['sourceId', 'sourceOrigin', 'proof'].includes(key)) ||
-              typeof scope.proof !== 'string' || !tokenPattern.test(scope.proof) ||
-              typeof scope.sourceOrigin !== 'string' || scope.sourceOrigin.length > 300) throw invalid();
-          let sourceOrigin;
-          try { sourceOrigin = friendsOrigin(scope.sourceOrigin); } catch { throw invalid(); }
-          authorizeSource = () => mobileSources.authorizeCardWrite(session, { ...scope, sourceOrigin });
-        }
+        const authorizeSource = Object.hasOwn(input, 'mobileSource') ? authorizeMobileWrite(input.mobileSource) : undefined;
         const { headers, ...result } = agentCards.act(input, {
           request, session, browser: accountIdentity.browser, origin, cookie, cookieKey, macDownloadUrl: download?.href,
           authorizeSource,
@@ -1568,6 +1571,13 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           browserSessionHash,
           checkCardRate: id => checkRate(buckets, `${input.action}:${id}:${actor}`, limit),
         });
+        if (input.action === 'card-preview' && input.nativePortrait === true && result.card?.profile?.avatar) {
+          const portraitPng = await nativeAgentCardPortrait(result.card.profile.avatar);
+          if (portraitPng) result.card.profile.portraitPng = portraitPng;
+        }
+        if (input.action === 'card-received-portrait') {
+          return json(response, 200, { portraitPng: await nativeAgentCardPortrait(result.avatar) }, headers);
+        }
         return json(response, 200, result, headers);
       }
       if (emailDiscoveryAction) {
@@ -1680,7 +1690,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
           if (input.access === 'source' && !session) throw mustLogin();
-          result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove');
+          result = directory.groups.agent(code, device, input, input.action === 'group-agent-remove',
+            Object.hasOwn(input, 'mobileSource') ? authorizeMobileWrite(input.mobileSource) : undefined);
           break;
         case 'group-work':
         case 'group-claim':

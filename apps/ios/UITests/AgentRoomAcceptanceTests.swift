@@ -83,6 +83,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct ShareExpiry: Decodable { let id: String; let expiresAt: Int64 }
     private struct SourceIdentity: Decodable { let sourceId: String }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
+    private struct GroupSharingFixture: Decodable { let ok: Bool; let id: String }
+    private struct GroupSharingReceipt: Decodable { let ok: Bool; let agentId: String }
     private struct ReceivedAgents: Decodable {
         let ownerCode: String
         let accepted: String
@@ -230,6 +232,29 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         tap(tab("Agents", in: app))
         if !app.buttons["room-share-agent"].exists { tap(agent) }
+        if fixture.inference != nil {
+            let shared: GroupSharingFixture = try await read("prepare-phone-group-sharing", at: endpoint)
+            XCTAssertTrue(shared.ok)
+            tap(app.buttons["room-agent-group-sharing"])
+            tap(identified("room-group-sharing-select-" + shared.id, in: app))
+            let confirm = app.buttons["room-group-sharing-confirm"]
+            wait(confirm)
+            capture("Reviewing group Agent access", in: app)
+            tap(confirm)
+            let revoke = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-group-sharing-revoke-")).firstMatch
+            wait(revoke)
+            let called: GroupSharingReceipt = try await read("call-phone-shared-group", at: endpoint, timeout: 125)
+            XCTAssertTrue(called.ok)
+            XCTAssertEqual(revoke.identifier, "room-group-sharing-revoke-" + called.agentId)
+            let changed: Status = try await read("check-phone-group-audience", at: endpoint)
+            XCTAssertTrue(changed.ok)
+            tap(revoke)
+            tap(app.sheets.buttons["room-group-sharing-confirm-revoke"].firstMatch)
+            XCTAssertTrue(revoke.waitForNonExistence(timeout: 25))
+            let stopped: Status = try await read("check-phone-group-revoked", at: endpoint)
+            XCTAssertTrue(stopped.ok)
+            tap(app.buttons["Done"].firstMatch)
+        }
         tap(app.buttons["room-share-agent"])
         let createShare = app.buttons["room-create-agent-share"]
         wait(createShare)

@@ -11,6 +11,8 @@ import { maximumOwnedApprovalPreviews } from './owned-workspace-relay.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
 import { mobileThreadIndexBatchSize } from './friends-mobile-sources.mjs';
+import { robotPortrait } from './agent-card-portrait.mjs';
+import { friendGroupID } from './friends-groups.mjs';
 
 const prefix = '/api/mobile/v1';
 const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
@@ -233,7 +235,7 @@ function projectCardRequest(request) {
 }
 
 export function createMobileCompanion({
-  config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing,
+  config: input, store, messenger, decisions, verifyOwner, appendMessage, sharing, groupSharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
   guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
   publishThreadIndex, onThreadIndexChanged = () => {},
@@ -380,8 +382,9 @@ export function createMobileCompanion({
 
   const catalog = () => [...config.agentIds].map(availableAgent).filter(Boolean).map(contact => {
       const info = messenger.publicContact(contact);
-      return { id: info.id, name: info.name, description: info.description || '', status: info.availability || 'unknown',
-        canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId) };
+      return { id: info.id, name: info.name, description: info.card?.description ?? (info.description || ''), status: info.availability || 'unknown',
+        canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId),
+        ...(config.allowSharing && groupSharing?.canShareMobile(contact) && { canShareToGroup: true }) };
   });
 
   function threadIndex() {
@@ -516,6 +519,7 @@ export function createMobileCompanion({
     publish(agents);
     changed();
     return { ...sourceIdentity, explicitShareAudience: true, shareExpiration: true, shareApproval: true, textAttachments: true,
+      ...(config.allowSharing && groupSharing && { groupAgentSharing: true }),
       ...(activity && { liveActivityBinding: true }), ...(consentKey && { approvalConsentDigests: true, approvalConsentLegacyReplacement: true }),
       agents, threads, approvals,
       ...(lastThreadIndex && { indexedThreadIds: threads.filter(thread => indexedThreads.has(thread.id)).map(thread => thread.id) }) };
@@ -632,7 +636,7 @@ export function createMobileCompanion({
     } else if (audience !== 'public' || input.recipient !== undefined) {
       throw invalid();
     }
-    const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 64);
+    const name = input.name === undefined ? contact.name.slice(0, 64) : field(input.name, 80);
     const { shareDuration, requireApproval } = input;
     if (shareDuration !== undefined && !['1d', '7d', '30d'].includes(shareDuration)) throw invalid();
     if (requireApproval !== undefined && typeof requireApproval !== 'boolean') throw invalid();
@@ -671,6 +675,40 @@ export function createMobileCompanion({
     return result;
   }
 
+  async function groupShare(request, id, agentId, { current, revalidate }) {
+    if (!config.allowSharing || !groupSharing) throw missing();
+    requireAgent(id);
+    if (request.method === 'GET') {
+      await revalidate();
+      requireAgent(id);
+      const result = await groupSharing.listMobile(id);
+      authorize(current);
+      return result;
+    }
+    const input = await body(request, agentId ? ['groupId'] : ['groupId', 'audienceVersion', 'clientId']);
+    if (typeof input.groupId !== 'string' || !friendGroupID.test(input.groupId)) throw invalid();
+    if (agentId) {
+      const scope = await revalidate();
+      requireAgent(id);
+      if (!scope) throw forbidden();
+      const result = await groupSharing.revokeMobile(input.groupId, id, agentId, scope);
+      requireWriteReceipt(current);
+      return result;
+    }
+    const attempt = typeof input.clientId === 'string' ? input.clientId.toLowerCase() : '';
+    if (!registrationPattern.test(attempt) || typeof input.audienceVersion !== 'string' ||
+        !approvalConsentPattern.test(input.audienceVersion)) throw invalid();
+    await refreshAgents();
+    authorize(current);
+    const result = await groupSharing.shareMobile(input.groupId, id, { clientId: attempt, audienceVersion: input.audienceVersion }, async () => {
+      const scope = await revalidate();
+      requireAgent(id);
+      return scope;
+    });
+    requireWriteReceipt(current);
+    return { agentId: result.agentId };
+  }
+
   async function dispatch(request, path, token, deviceId, access) {
     const method = request.method;
     if (path === '/pair' && method === 'POST') return pair(request, token);
@@ -701,7 +739,17 @@ export function createMobileCompanion({
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
     if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access, deviceId);
     if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, access);
+    if (type === 'agents' && suffix === 'card' && method === 'GET') {
+      const info = messenger.publicContact(requireAgent(id));
+      if (!info.card) return { profile: null };
+      const { harness, color, icon, avatar } = info.card;
+      const portraitSvg = avatar ? Buffer.from(robotPortrait(avatar).toString()).toString('base64') : undefined;
+      return { profile: { harness, color, icon, ...(portraitSvg && { portraitSvg }) } };
+    }
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
+    if (type === 'agents' && suffix === 'group-shares' && ['GET', 'POST'].includes(method)) return groupShare(request, id, null, access);
+    const groupRevocation = type === 'agents' && suffix?.match(/^group-shares\/([a-f0-9-]{36})\/revoke$/);
+    if (groupRevocation && method === 'POST' && registrationPattern.test(groupRevocation[1])) return groupShare(request, id, groupRevocation[1], access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, access);
       return { shares: cards.map(({ id, url, name, audience, recipient, expiresAt, expired, requiresApproval, management, renewable }) => ({

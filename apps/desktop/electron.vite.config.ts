@@ -13,7 +13,8 @@ const buildInfo = (() => {
   catch { return { revision: "unknown-source", automation: 0, browserWorkspace: 0 }; }
 })();
 const sourceRevision = buildInfo.revision;
-const federatedRuntimeFiles = ["agent-call-permissions.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
+const federatedRuntimeFiles = ["agent-call-permissions.mjs", "agent-card-profile.mjs", "native-agent-card-portrait.mjs", "federated-agent-directory.mjs", "federated-agent-host.mjs", "federated-agent-utility.mjs", "caller-project-result.mjs", "pi-isolation.mjs", "federated-agent-artifacts.mjs", "federated-workspace-edits.mjs", "matrix-own-agent.mjs"];
+const bundledRuntimeFiles = ["integration-sdks.mjs", "agent-card-portrait.mjs"];
 
 const friendsRuntimeFiles = ["decisions.mjs", "decision-views.mjs", "friends-client.mjs", "friends-service.mjs", "friends-live-activities.mjs", "friends-managed-matrix.mjs", "friends-managed-web-reservations.mjs", "friends-groups.mjs", "friends-dining.mjs", "friends-agent-host.mjs", "friends-account.mjs", "friends-provider.mjs", "agent-card-host.mjs", "agent-card-sharing.mjs", "paired-runner-service.mjs", "mobile-companion.mjs", "mobile-run-live-activity.mjs", "workspace-agent-chats.mjs", "friends-mobile-sources.mjs", "owned-workspace-approval.mjs", "owned-workspace-relay.mjs", "owned-workspace-worker.mjs", "friends-mobile-push.mjs"];
 
@@ -40,7 +41,7 @@ export default defineConfig({
         this.addWatchFile(resolve(__dirname, "../personal/server/contact-labels.mjs"));
         this.addWatchFile(resolve(__dirname, "../personal/server/contact-label-name.mjs"));
         for (const file of ["index.mjs", "acp-client.mjs", "acp-runtime.mjs", "acp-launch.mjs", "a2a-transport.mjs", "a2a-presence.mjs", "mcp-sdk.mjs", "assistant-inventory.mjs", "assistant-manager.mjs", "assistant-install.mjs", "roomie.mjs", "roomie-executor.mjs", "roomie-context.mjs", "agent-binding-identity.mjs", "project-resources.mjs", "playrooms.mjs", "group-sharing.mjs", "group-tools.mjs", "group-artifacts.mjs", "play-executor.mjs", "play-network.mjs", "runtime.mjs", "im-participation.mjs", "store.mjs", "chat-attachments.mjs", "vault.mjs", "local-agents.mjs", "integrations.mjs", "messenger.mjs", "contact-names.mjs", "agent-avatar.mjs", "unread.mjs", "group-avatar.mjs", "agent-profiles.mjs", "agent-info.mjs", "agent-onboarding.mjs", "agent-scheduler.mjs", "host-discovery.mjs", "tool-sessions.mjs", "agentroom-tool-proxy.mjs", "agentroom-pi-tools.mjs", "conversation-sessions.mjs", "conversation-pi.mjs", "conversation-codex.mjs", "codex-isolation.mjs", "group-routing.mjs", "agentroom-pi-receipt.mjs", "artifact-store.mjs", "artifact-tools.mjs", "creation-service.mjs", "collaboration-runtime.mjs", "artifact-api.mjs", "provider-approvals.mjs", "native-services.mjs", "remote-nodes.mjs", "desktop-sharing.mjs", "peer-avatars.mjs", "device-network.mjs", "mcp-access.mjs", "chat-tools.mjs", "nango.mjs"]) this.addWatchFile(resolve(__dirname, "../personal/server", file));
-        this.addWatchFile(resolve(__dirname, "../personal/server/integration-sdks.mjs"));
+        for (const file of bundledRuntimeFiles) this.addWatchFile(resolve(__dirname, "../personal/server", file));
         this.addWatchFile(resolve(__dirname, "src/main/worker.mjs"));
       },
       async writeBundle({ dir }) {
@@ -58,7 +59,7 @@ export default defineConfig({
         copyFileSync(resolve(__dirname, "../personal/server/contact-label-name.mjs"), resolve(output, "contact-label-name.mjs"));
         for (const file of ["index.mjs", "acp-client.mjs", "acp-runtime.mjs", "acp-launch.mjs", "a2a-transport.mjs", "a2a-presence.mjs", "mcp-sdk.mjs", "assistant-inventory.mjs", "assistant-manager.mjs", "assistant-install.mjs", "roomie.mjs", "roomie-executor.mjs", "roomie-context.mjs", "agent-binding-identity.mjs", "project-resources.mjs", "playrooms.mjs", "group-sharing.mjs", "group-tools.mjs", "group-artifacts.mjs", "play-executor.mjs", "play-network.mjs", "runtime.mjs", "im-participation.mjs", "store.mjs", "chat-attachments.mjs", "vault.mjs", "local-agents.mjs", "integrations.mjs", "messenger.mjs", "contact-names.mjs", "agent-avatar.mjs", "unread.mjs", "group-avatar.mjs", "agent-profiles.mjs", "agent-info.mjs", "agent-onboarding.mjs", "agent-scheduler.mjs", "host-discovery.mjs", "tool-sessions.mjs", "agentroom-tool-proxy.mjs", "agentroom-pi-tools.mjs", "conversation-sessions.mjs", "conversation-pi.mjs", "conversation-codex.mjs", "codex-isolation.mjs", "group-routing.mjs", "agentroom-pi-receipt.mjs", "artifact-store.mjs", "artifact-tools.mjs", "creation-service.mjs", "collaboration-runtime.mjs", "artifact-api.mjs", "provider-approvals.mjs", "native-services.mjs", "remote-nodes.mjs", "desktop-sharing.mjs", "peer-avatars.mjs", "device-network.mjs", "mcp-access.mjs", "chat-tools.mjs", "nango.mjs"]) copyFileSync(resolve(__dirname, "../personal/server", file), resolve(output, file));
         copyFileSync(resolve(__dirname, "src/main/worker.mjs"), resolve(output, "worker.mjs"));
-        await buildVite({
+        for (const file of bundledRuntimeFiles) await buildVite({
           configFile: false,
           publicDir: false,
           logLevel: "warn",
@@ -68,9 +69,9 @@ export default defineConfig({
             emptyOutDir: false,
             target: "node22",
             lib: {
-              entry: resolve(__dirname, "../personal/server/integration-sdks.mjs"),
+              entry: resolve(__dirname, "../personal/server", file),
               formats: ["es"],
-              fileName: () => "integration-sdks.mjs",
+              fileName: () => file,
             },
             rollupOptions: { external: (name) => isBuiltin(name) },
           },

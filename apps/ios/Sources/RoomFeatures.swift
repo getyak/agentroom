@@ -229,7 +229,7 @@ struct RoomChatView: View {
             }
         }
         .sheet(isPresented: $showsGroupRoster) {
-            if let groupDetail { RoomGroupRoster(detail: groupDetail) }
+            if let groupDetail { RoomGroupRoster(detail: groupDetail, store: store) }
         }
         .sheet(isPresented: Binding(get: { viewingPhoto != nil }, set: { if !$0 { photoViewer = RoomChatPhotoViewer() } })) {
             RoomFriendPhotoPreview(photo: photoViewer.photo, image: photoViewer.image, error: photoViewer.error) {
@@ -1221,10 +1221,12 @@ struct RoomAgentDetailView: View {
 
     @State private var sheet: Sheet?
     @State private var opening = false
+    @State private var cardProfile: RoomAgentCardProfile?
 
     private enum Sheet: String, Identifiable {
         case share
         case manage
+        case group
 
         var id: String { rawValue }
     }
@@ -1232,17 +1234,7 @@ struct RoomAgentDetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 24) {
-                VStack(spacing: 10) {
-                    RoomAvatar(name: agent.name, kind: .agent, size: 78)
-                    Text(agent.name)
-                        .font(.title.weight(.semibold))
-                        .accessibilityAddTraits(.isHeader)
-                    if !agent.summary.isEmpty {
-                        Text(agent.summary)
-                            .multilineTextAlignment(.center)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                RoomAgentCardIdentityView(name: agent.name, description: agent.summary, profile: cardProfile)
                 if !agent.source.isEmpty || !agent.status.isEmpty {
                     VStack(spacing: 0) {
                         if !agent.source.isEmpty {
@@ -1271,6 +1263,11 @@ struct RoomAgentDetailView: View {
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("room-manage-shares")
                     }
+                    if store.canManageGroupShares(agent) {
+                        Button("Group sharing", systemImage: "person.3.sequence") { sheet = .group }
+                            .frame(minHeight: 44)
+                            .accessibilityIdentifier("room-agent-group-sharing")
+                    }
                 }
             }
             .padding(24)
@@ -1280,10 +1277,16 @@ struct RoomAgentDetailView: View {
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle("Agent")
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: agent) {
+            cardProfile = nil
+            let profile = await store.ownedAgentCard(agent)
+            if !Task.isCancelled { cardProfile = profile }
+        }
         .sheet(item: $sheet) { item in
             switch item {
             case .share: RoomShareAgentView(store: store, agent: agent)
             case .manage: RoomManageSharesView(store: store, agent: agent)
+            case .group: NavigationStack { RoomGroupSharingView(store: store, agent: agent, showsDone: true) }
             }
         }
     }
@@ -1504,19 +1507,14 @@ private struct RoomShareAgentView: View {
     @State private var audience = RoomShareAudience.friend
     @State private var friendID: String?
     @State private var email = ""
-    @State private var name: String
-    @State private var description = ""
+    @State private var legacyName = ""
+    @State private var legacyDescription = ""
+    @State private var retryEarlierShare = false
     @State private var shareDuration = ""
     @State private var requireApproval = false
     @State private var share: RoomShare?
     @State private var generating = false
     @State private var problem: String?
-
-    init(store: RoomStore, agent: RoomAgent) {
-        self.store = store
-        self.agent = agent
-        _name = State(initialValue: agent.name)
-    }
 
     private var selectedFriend: RoomFriend? {
         store.acceptedFriends.first { $0.id == friendID }
@@ -1530,12 +1528,22 @@ private struct RoomShareAgentView: View {
         }
     }
 
-    private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private var trimmedDescription: String { description.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var pendingDraft: RoomAgentShareDraft? { target.flatMap { store.pendingShareDraft(agent, target: $0) } }
+    private var canRetryEarlierShare: Bool { target.map { store.canRetryEarlierShare(agent, target: $0) } ?? false }
+    private var retryingEarlierShare: Bool { canRetryEarlierShare && retryEarlierShare }
+    private var needsLegacyDraft: Bool {
+        retryingEarlierShare || (target.map { store.needsLegacyShareDraft(agent, target: $0) } ?? false)
+    }
+    private var trimmedName: String {
+        (pendingDraft?.name ?? (needsLegacyDraft ? legacyName : agent.name)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+    private var trimmedDescription: String {
+        (pendingDraft?.description ?? (needsLegacyDraft ? legacyDescription : agent.summary)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var canCreate: Bool {
         !generating && !store.busy && store.canShareAgent(agent) && target != nil &&
-            (1...64).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
+            (1...80).contains(trimmedName.utf16.count) && trimmedDescription.utf16.count <= 400
     }
 
     var body: some View {
@@ -1547,7 +1555,18 @@ private struct RoomShareAgentView: View {
                     audienceSection
                     recipientSection
                     detailsSection
-                    if audience != .publicLink && store.supportsShareApproval(agent) {
+                    if let pendingDraft {
+                        Section {
+                            LabeledContent("Link expires",
+                                value: pendingDraft.duration.flatMap(RoomShareRenewalDuration.init(rawValue:))?.title ?? String(localized: "No deadline"))
+                            if audience != .publicLink {
+                                LabeledContent("First message",
+                                    value: pendingDraft.requireApproval ? String(localized: "Requires approval") : String(localized: "Can start immediately"))
+                            }
+                        }
+                        .listRowBackground(RoomTheme.surface)
+                    }
+                    if pendingDraft == nil && !retryingEarlierShare && audience != .publicLink && store.supportsShareApproval(agent) {
                         Section {
                             Toggle("Require approval for the first message", isOn: $requireApproval)
                                 .listRowBackground(RoomTheme.surface)
@@ -1557,7 +1576,7 @@ private struct RoomShareAgentView: View {
                         }
                         .disabled(generating)
                     }
-                    if store.supportsShareExpiration(agent) {
+                    if pendingDraft == nil && !retryingEarlierShare && store.supportsShareExpiration(agent) {
                         Section {
                             Picker("Link expires", selection: $shareDuration) {
                                 Text("No deadline").tag("")
@@ -1595,9 +1614,11 @@ private struct RoomShareAgentView: View {
                 }
                 if share == nil {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Create link", action: createLink)
-                            .disabled(!canCreate)
-                            .accessibilityIdentifier("room-create-agent-share")
+                        Button(action: createLink) {
+                            Text(pendingDraft != nil || needsLegacyDraft ? "Retry link" : "Create link")
+                        }
+                        .disabled(!canCreate)
+                        .accessibilityIdentifier("room-create-agent-share")
                     }
                 }
             }
@@ -1688,18 +1709,34 @@ private struct RoomShareAgentView: View {
 
     private var detailsSection: some View {
         Section {
-            TextField("Agent name", text: $name)
-                .accessibilityIdentifier("room-share-agent-name")
-                .listRowBackground(RoomTheme.surface)
-            TextField("Description (optional)", text: $description, axis: .vertical)
-                .lineLimit(2...6)
-                .accessibilityIdentifier("room-share-agent-description")
-                .listRowBackground(RoomTheme.surface)
+            if canRetryEarlierShare {
+                Toggle("Retry an earlier link", isOn: $retryEarlierShare)
+                    .listRowBackground(RoomTheme.surface)
+            }
+            if needsLegacyDraft {
+                TextField("Original Agent name", text: $legacyName)
+                    .accessibilityIdentifier("room-share-agent-name")
+                    .listRowBackground(RoomTheme.surface)
+                TextField("Original description", text: $legacyDescription, axis: .vertical)
+                    .accessibilityIdentifier("room-share-agent-description")
+                    .listRowBackground(RoomTheme.surface)
+            } else {
+                Text(trimmedName)
+                    .accessibilityIdentifier("room-share-agent-name")
+                    .listRowBackground(RoomTheme.surface)
+                if !trimmedDescription.isEmpty {
+                    Text(trimmedDescription)
+                        .accessibilityIdentifier("room-share-agent-description")
+                        .listRowBackground(RoomTheme.surface)
+                }
+            }
         } header: {
             Text("Card details")
         } footer: {
-            if trimmedName.utf16.count > 64 || trimmedDescription.utf16.count > 400 {
-                Text("Use up to 64 characters for the name and 400 for the description.")
+            if needsLegacyDraft {
+                Text("Enter the original card details to retry the unconfirmed link.")
+            } else if pendingDraft != nil {
+                Text("Retrying the previous link with its saved card details.")
             } else {
                 Text("Anyone with the link can see the Agent name, description, and your display name.")
             }
@@ -1713,7 +1750,7 @@ private struct RoomShareAgentView: View {
                 .accessibilityIdentifier("room-agent-share-receipt-\(share.audience ?? "")")
                 .listRowBackground(RoomTheme.surface)
             if !share.isExpired {
-                ShareLink(item: share.url, subject: Text(trimmedName)) {
+                ShareLink(item: share.url, subject: Text(share.name ?? trimmedName)) {
                     Label("Share link", systemImage: "square.and.arrow.up")
                 }
                 .accessibilityIdentifier("room-agent-share-link")
@@ -1732,13 +1769,14 @@ private struct RoomShareAgentView: View {
         guard canCreate, let target else { return }
         let displayName = trimmedName
         let displayDescription = trimmedDescription
-        let duration = shareDuration.isEmpty ? nil : shareDuration
-        let approval = audience != .publicLink && requireApproval
+        let retryEarlier = retryingEarlierShare
+        let duration = pendingDraft == nil && !retryEarlier ? (shareDuration.isEmpty ? nil : shareDuration) : pendingDraft?.duration
+        let approval = pendingDraft?.requireApproval ?? (!retryEarlier && audience != .publicLink && requireApproval)
         generating = true
         problem = nil
         Task {
             share = await store.shareAgent(agent, target: target, name: displayName, description: displayDescription,
-                shareDuration: duration, requireApproval: approval) {
+                shareDuration: duration, requireApproval: approval, retryEarlierShare: retryEarlier) {
                 problem = $0
             }
             generating = false

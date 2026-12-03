@@ -150,6 +150,8 @@ let matrixNativeReplyOriginalId;
 let directReplyTarget;
 let receivedCards;
 let visitorAccess;
+let phoneSharedGroupId;
+let phoneGroupGrantId;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
 
@@ -478,6 +480,60 @@ control = createServer(async (request, response) => {
       const replies = messages.filter(message => message.from === peer.profile.code && message.agentId === groupAgentId &&
         matchesReply(message.text, inference.group));
       return responseJSON(response, { ok: scope && Boolean(trigger) && replies.length === 1 });
+    }
+    if (command === 'prepare-phone-group-sharing') {
+      const phoneAuth = { bearer: phone.sessionToken };
+      for (const person of [peer, cardOwner]) {
+        const lookup = await friend({ action: 'lookup', code: person.profile.code }, phoneAuth);
+        if (lookup.relationship?.state !== 'accepted') {
+          const { relationship } = await friend({ action: 'request', code: person.profile.code, version: 0 }, phoneAuth);
+          await friend({ action: 'respond', code: phone.profile.code, version: relationship.version, decision: 'accept' },
+            { bearer: person.sessionToken });
+        }
+      }
+      if (!phoneSharedGroupId) {
+        const { room } = await friend({ action: 'group-create', title: 'Group shared from iPhone',
+          people: [peer.profile.code, cardOwner.profile.code], clientId: randomUUID() }, phoneAuth);
+        phoneSharedGroupId = room.id;
+        await friend({ action: 'group-answer', groupId: room.id, decision: 'join' }, peerAuth);
+      }
+      return responseJSON(response, { ok: true, id: phoneSharedGroupId });
+    }
+    if (command === 'call-phone-shared-group' && inference && phoneSharedGroupId) {
+      const detail = await friend({ action: 'group-view', groupId: phoneSharedGroupId }, peerAuth);
+      const agent = detail.agents.find(item => item.owner === phone.profile.code && item.access === 'source' && item.canCall === true);
+      if (!agent) return responseJSON(response, { ok: false }, 409);
+      phoneGroupGrantId = agent.id;
+      await friend({ action: 'group-send', groupId: phoneSharedGroupId, targetAgentId: agent.id,
+        clientId: randomUUID(), text: inference.group.prompt }, peerAuth);
+      const deadline = Date.now() + 120_000;
+      while (!response.destroyed && Date.now() < deadline) {
+        const current = await friend({ action: 'group-view', groupId: phoneSharedGroupId }, peerAuth);
+        const matching = current.messages.filter(message => message.agentId === agent.id && message.from === phone.profile.code &&
+          matchesReply(message.text, inference.group));
+        if (matching.length) return responseJSON(response, { ok: matching.length === 1, agentId: agent.id });
+        await delay(750);
+      }
+      if (!response.destroyed) return responseJSON(response, { ok: false }, 409);
+      return;
+    }
+    if (command === 'check-phone-group-audience' && phoneSharedGroupId && phoneGroupGrantId) {
+      const outsider = { bearer: cardOwner.sessionToken };
+      const waiting = 'Pause this new job when another group member joins.';
+      await friend({ action: 'group-send', groupId: phoneSharedGroupId, targetAgentId: phoneGroupGrantId,
+        clientId: randomUUID(), text: waiting }, peerAuth);
+      await friend({ action: 'group-answer', groupId: phoneSharedGroupId, decision: 'join' }, outsider);
+      const [newDetail, oldDetail] = await Promise.all([outsider, peerAuth].map(auth =>
+        friend({ action: 'group-view', groupId: phoneSharedGroupId }, auth)));
+      const privateForOutsider = !newDetail.agents.some(agent => agent.id === phoneGroupGrantId) &&
+        !newDetail.messages.some(message => message.agentId === phoneGroupGrantId);
+      const paused = oldDetail.agents.some(agent => agent.id === phoneGroupGrantId && agent.canCall === false);
+      const halted = oldDetail.messages.some(message => message.text === waiting && message.jobState === 'failed');
+      return responseJSON(response, { ok: privateForOutsider && paused && halted });
+    }
+    if (command === 'check-phone-group-revoked' && phoneSharedGroupId && phoneGroupGrantId) {
+      const detail = await friend({ action: 'group-view', groupId: phoneSharedGroupId }, peerAuth);
+      return responseJSON(response, { ok: !detail.agents.some(agent => agent.id === phoneGroupGrantId) });
     }
     if (command === 'check-group-audience-change' && inference && acceptedGroupId) {
       const outsider = { bearer: cardOwner.sessionToken };
