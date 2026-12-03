@@ -70,6 +70,7 @@ struct RoomPinnedStrip<Content: View>: View {
                 .padding(.vertical, 10)
         }
         .scrollIndicators(.hidden)
+        .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("Pinned")
         .background(RoomTheme.page)
     }
