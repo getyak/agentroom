@@ -1,3 +1,5 @@
+import { Avatar, friendPersonPortrait } from "./ContactAvatar";
+import { sharedAgentPortrait } from "./SharedAgentProfile";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Archive, ArrowLeft, ArrowRight, BellOff, Bot, Inbox, Laptop, MessageCircle, Pin, Search, Settings2, Users } from "lucide-react";
 import type { FriendsState } from "./Friends";
@@ -276,10 +278,10 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     { kind: "group", title: "好友群", rows: rooms.map(room => ({ id: room.id, name: room.title,
       preferenceKey: room.membership === "joined" ? `group/${room.id}` : undefined,
       description: room.membership === "invited" ? "待接受邀请" : undefined, status: room.membership,
-      unread: room.membership === "joined" && unreadGroups.has(room.id), symbol: <Users size={19} aria-hidden="true" /> })) },
+      unread: room.membership === "joined" && unreadGroups.has(room.id), symbol: room.avatarMembers?.length ? <Avatar group members={room.avatarMembers.map(code => friendPersonPortrait(code))} size="small" /> : <Users size={19} aria-hidden="true" /> })) },
     { kind: "person", title: "联系人", rows: people.map(person => ({ id: person.code, name: person.name,
       preferenceKey: `direct/${person.code}`,
-      unread: unreadPeople.has(person.code), symbol: Array.from(person.name)[0] })) },
+      unread: unreadPeople.has(person.code), symbol: <Avatar contact={friendPersonPortrait(person.code, person.name)} size="small" /> })) },
     { kind: "shared", title: "与我共享", rows: shared.chats.flatMap(item => {
       const link = readFriendShareUrl(item.url, location.origin);
       if (link?.kind !== "card") return [];
@@ -287,7 +289,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
       const href = receivedAgentResumeHref(item.conversationId, action, item.url, receivedAgentResume);
       if (!href) return [];
       return [{ id: item.conversationId, name: item.agent.name, description: item.owner.name, href,
-        preferenceKey: `shared/${item.conversationId}`, symbol: <Bot size={19} aria-hidden="true" /> }];
+        preferenceKey: `shared/${item.conversationId}`, symbol: <Avatar contact={sharedAgentPortrait(item.agent)} size="small" /> }];
     }) },
   ];
   const hasArchive = sections.some(section => section.rows.some(row => preferenceFor(row)?.archived)) ||

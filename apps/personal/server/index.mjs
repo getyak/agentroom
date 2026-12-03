@@ -39,6 +39,8 @@ import { FriendsAgentHost } from './friends-agent-host.mjs';
 import { AgentCardHost } from './agent-card-host.mjs';
 import { FederatedAgentHost } from './federated-agent-host.mjs';
 import { MatrixOwnAgentRuns } from './matrix-own-agent.mjs';
+import { nativeContactPhoto } from './native-agent-card-portrait.mjs';
+import { contactPhoto, sharedAppearance } from './peer-avatars.mjs';
 import { createMobileCompanion, readMobileCompanionConfig, verifyCompanionOwner } from './mobile-companion.mjs';
 import { GroupTools } from './group-tools.mjs';
 import { GroupArtifacts } from './group-artifacts.mjs';
@@ -314,10 +316,12 @@ export async function createPersonalServer(options = {}) {
         .filter(contact => /^[A-Za-z0-9_-]{1,128}$/.test(contact.id) && contact.name?.trim())
         .slice(0, 100)
         .map(contact => ({ id: contact.id, name: contact.name.trim().slice(0, 80), description: '',
-          status: (contact.availability || 'unknown').slice(0, 40) }));
-      await friends.act({ action: 'mobile-source-discover', actorCode, sourceId: source.sourceId,
+          status: (contact.availability || 'unknown').slice(0, 40),
+          ...(state.avatarAppearances === true && { appearance: sharedAppearance(contact) }) }));
+      const receipt = await friends.act({ action: 'mobile-source-discover', actorCode, sourceId: source.sourceId,
         sourceName, agents,
         ...(discoveryMatrix && { matrix: discoveryMatrix }) }, discoveryStop.signal);
+      publishWorkspacePortraits(source.sourceId, agents, receipt?.missingPhotoAgentIds, actorCode);
     })().catch(() => {}).finally(() => {
       discoveryTask = null;
       if (discoveryQueued || friends.session && friends.session.credentialRef !== session.credentialRef) {
@@ -493,6 +497,35 @@ export async function createPersonalServer(options = {}) {
     return { id: current.credentialRef,
       current: () => friends.session?.credentialRef === current.credentialRef && friends.session.profileCode === current.profileCode };
   };
+  const activePortraitPublications = new Set();
+  function publishWorkspacePortraits(sourceId, agents, missingIDs, ownerCode) {
+    const account = friends.session;
+    const key = JSON.stringify([account?.credentialRef, sourceId]);
+    if (!account || account.profileCode !== ownerCode || activePortraitPublications.has(key)) return;
+    const missing = new Set(Array.isArray(missingIDs) ? missingIDs : []);
+    const photos = agents.filter(agent => agent.appearance?.photo && missing.has(agent.id));
+    if (!photos.length) return;
+    activePortraitPublications.add(key);
+    void (async () => {
+      for (const agent of photos) {
+        if (shuttingDown || switchPrepared || friends.session?.credentialRef !== account.credentialRef) return;
+        const revision = agent.appearance.photo;
+        const contact = store.get('contact', agent.id);
+        if (!contact) continue;
+        const info = messenger.publicContact(contact);
+        if (sharedAppearance(info).photo !== revision) continue;
+        const portraitPng = await nativeContactPhoto(contactPhoto(info));
+        if (!portraitPng || shuttingDown || switchPrepared || friends.session?.credentialRef !== account.credentialRef) continue;
+        try {
+          await friends.act({ action: 'mobile-source-photo-publish', actorCode: ownerCode, sourceId, agentId: agent.id,
+            revision, portraitPng });
+        } catch {
+          // The next directory publication retries photos the service has not accepted.
+        }
+      }
+    })().catch(() => {}).finally(() => activePortraitPublications.delete(key));
+  }
+
   function makeMobileCompanion(config, accountWorkspace) {
     const { ownerCode } = config ?? accountWorkspace;
     const captureSession = () => captureCompanionSession(ownerCode);
@@ -509,7 +542,14 @@ export async function createPersonalServer(options = {}) {
       },
       beginMutation: () => { activeMutations++; return () => { activeMutations--; }; },
       canPublishCatalog: () => friends.session?.profileCode === ownerCode,
-      publishCatalog: (catalog, ownerCode) => friends.actForProfile({ action: 'mobile-source-publish', ...catalog }, ownerCode),
+      async publishCatalog(catalog, ownerCode) {
+        const result = await friends.actForProfile(state => ({
+          action: 'mobile-source-publish', ...catalog,
+          agents: state.avatarAppearances === true ? catalog.agents : catalog.agents.map(({ appearance, ...agent }) => agent),
+        }), ownerCode);
+        publishWorkspacePortraits(catalog.sourceId, catalog.agents, result?.missingPhotoAgentIds, ownerCode);
+        return result;
+      },
       publishThreadIndex: (index, ownerCode) => friends.actForProfile({ action: 'mobile-source-thread-index', actorCode: ownerCode, ...index }, ownerCode),
       onThreadIndexChanged: () => notify({ workspaceIndexChanged: true }),
       ownedWorkspaceRelay: {
@@ -635,7 +675,7 @@ export async function createPersonalServer(options = {}) {
                 ['send', 'auth-logout', 'invite', 'revoke', 'lookup', 'request', 'join', 'lookup-email', 'set-email-discovery', 'contact-preferences-set', 'card-list', 'card-revoke', 'card-renew']
                   .includes(body.action)))) invalid('无效的好友账号请求');
 
-          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
+          if (['watch', 'group-agent-add', 'group-agent-remove', 'group-agent-appearance', 'group-work', 'group-claim', 'group-finish', 'group-dining-search', 'group-share-excerpt'].includes(body.action)) invalid('请通过好友群的本机授权操作');
           if (body.action === 'group-answer' && body.decision === 'leave') friendsAgentHost.leaveGroup(body.groupId);
           if (String(body.action).startsWith('card-') && !['card-create', 'card-list', 'card-inbox', 'card-decide', 'card-revoke', 'card-renew',
             'card-received', 'card-received-answer', 'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw'].includes(body.action)) invalid('此操作只能在共享名片或来源后台使用');

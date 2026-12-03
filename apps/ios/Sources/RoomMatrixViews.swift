@@ -116,6 +116,39 @@ struct RoomMatrixAccountView: View {
     }
 }
 
+struct RoomMatrixAvatarView: View {
+    let matrix: RoomMatrixTransport
+    let owner: RoomMatrixOwner
+    let room: RoomMatrixRoom
+    var message: RoomMatrixMessage? = nil
+    var size: CGFloat = 26
+
+    @State private var loaded: (RoomMatrixAvatarRequest, UIImage)?
+
+    var body: some View {
+        let request = matrix.avatarRequest(roomID: room.id, owner: owner, message: message)
+        Group {
+            if let loaded, loaded.0 == request {
+                Image(uiImage: loaded.1).resizable().scaledToFill()
+            } else {
+                let person = message?.sender ?? room.peer
+                RoomAvatar(name: person ?? room.title, kind: person == nil && room.kind == .standard ? .group : .person,
+                           size: size, content: .init(personID: person))
+            }
+        }
+        .frame(width: size, height: size)
+        .clipShape(.circle)
+        .accessibilityHidden(true)
+        .task(id: request) {
+            guard let request else { loaded = nil; return }
+            if let image = await RoomPortraitImage.retry(while: { matrix.permitsAvatar(request) },
+                                                         load: { await matrix.avatarImage(request) }) {
+                loaded = (request, image)
+            }
+        }
+    }
+}
+
 struct RoomMatrixRoomList: View {
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
@@ -135,7 +168,7 @@ struct RoomMatrixRoomList: View {
                 NavigationLink {
                     RoomMatrixChatView(matrix: matrix, owner: owner, room: room, store: store)
                 } label: {
-                    Label(room.title, systemImage: "lock")
+                    HStack { RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room); Text(room.title) }
                 }
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("room-matrix-chat-\(room.id)")
@@ -147,7 +180,7 @@ struct RoomMatrixRoomList: View {
                         NavigationLink {
                             RoomMatrixContactView(matrix: matrix, owner: owner, room: room)
                         } label: {
-                            Label(room.title, systemImage: "person.crop.circle")
+                            HStack { RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room); Text(room.title) }
                         }
                         .listRowBackground(Color.clear)
                         .accessibilityIdentifier("room-matrix-contact-\(room.id)")
@@ -182,6 +215,14 @@ struct RoomMatrixContactView: View {
 
     var body: some View {
         Form {
+            if isAvailable {
+                Section {
+                    HStack {
+                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, size: 44)
+                        Text(room.title).font(.headline)
+                    }
+                }
+            }
             if isAvailable, room.peer != nil {
                 NavigationLink {
                     RoomMatrixContactHistoryView(matrix: matrix, owner: owner, room: room)
@@ -349,6 +390,14 @@ private struct RoomMatrixChatView: View {
         .toolbarVisibility(.hidden, for: .tabBar)
         .task(id: room.id) { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
         .refreshable { _ = await matrix.loadMessages(roomId: room.id, owner: owner) }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                HStack(spacing: 6) {
+                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room)
+                    Text(room.title).font(.headline).lineLimit(1)
+                }
+            }
+        }
         .onDisappear {
             composer = RoomMatrixComposerState()
             pendingQuoteFocus = nil
@@ -438,7 +487,10 @@ private struct RoomMatrixChatView: View {
                     let focusRequest = pending.flatMap { $0.targetID == message.id ? $0 : nil }
                     VStack(alignment: message.isMine ? .trailing : .leading, spacing: 4) {
                         if !message.isMine {
-                            Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
+                            HStack(spacing: 5) {
+                                RoomMatrixAvatarView(matrix: matrix, owner: owner, room: room, message: message, size: 20)
+                                Text(verbatim: message.sender).font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         VStack(alignment: .leading, spacing: 6) {
                             if message.replyTo != nil {

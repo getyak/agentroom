@@ -1018,6 +1018,36 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-group-roster", in: app))
     }
 
+    @MainActor
+    func testGroupAgentPortraitFollowsTheSharingAccount() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.groupTimeline == true else {
+            throw XCTSkip("Set AGENTROOM_IOS_GROUP_TIMELINE=1 and use a fresh fixture for this journey.")
+        }
+        let group: Group = try await read("prepare-group-avatar", at: endpoint)
+        XCTAssertTrue(group.ok)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(identified("room-chat-" + group.id, in: app))
+        tap(identified("room-group-roster-button", in: app))
+        wait(identified("room-group-roster", in: app))
+        let first: Status = try await read("wait-native-group-portrait", at: endpoint, queryItems: [.init(name: "count", value: "1")])
+        XCTAssertTrue(first.ok)
+        capture("Group roster with shared Agent portrait", in: app)
+        let updated: Group = try await read("update-group-avatar", at: endpoint)
+        XCTAssertEqual(updated.agentId, group.agentId)
+        let second: Status = try await read("wait-native-group-portrait", at: endpoint, queryItems: [.init(name: "count", value: "2")])
+        XCTAssertTrue(second.ok)
+        capture("Group roster after the owner changes the portrait", in: app)
+    }
+
     private func fixtureEndpoint() throws -> URL {
         let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
         let endpoint = try XCTUnwrap(URL(string: raw))

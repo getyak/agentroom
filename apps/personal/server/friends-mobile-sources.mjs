@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { readSharedAppearance } from './peer-avatars.mjs';
 import { APIError, digest } from './store.mjs';
 
 const proofLifetime = 60_000;
@@ -27,13 +28,16 @@ function agentCatalog(agents) {
   if (!Array.isArray(agents) || agents.length > 100) throw invalid();
   const ids = new Set();
   return agents.map(agent => {
-    if (!agent || typeof agent !== 'object' || Object.keys(agent).some(key => !['id', 'name', 'description', 'status'].includes(key)) ||
+    if (!agent || typeof agent !== 'object' || Object.keys(agent).some(key => !['id', 'name', 'description', 'status', 'appearance'].includes(key)) ||
         !indexedId(agent.id) || ids.has(agent.id) ||
         typeof agent.name !== 'string' || !agent.name.trim() || agent.name.length > 80 ||
         typeof agent.description !== 'string' || agent.description.length > 400 ||
         typeof agent.status !== 'string' || agent.status.length > 40) throw invalid();
+    const appearance = readSharedAppearance(agent.appearance);
+    if (agent.appearance !== undefined && !appearance) throw invalid();
     ids.add(agent.id);
-    return { id: agent.id, name: agent.name.trim(), description: agent.description, status: agent.status };
+    return { id: agent.id, name: agent.name.trim(), description: agent.description, status: agent.status,
+      ...(appearance && { appearance }) };
   });
 }
 
@@ -67,6 +71,11 @@ export class FriendsMobileSources {
         PRIMARY KEY(owner, source_id)
       );
       CREATE INDEX IF NOT EXISTS mobile_source_retired_origin ON mobile_source_retirements(owner,origin_hash);
+      CREATE TABLE IF NOT EXISTS mobile_source_portraits (
+        owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL,
+        agent_id TEXT NOT NULL, revision TEXT NOT NULL, png TEXT NOT NULL,
+        PRIMARY KEY(owner,source_id,agent_id)
+      );
       CREATE TABLE IF NOT EXISTS mobile_source_thread_indexes (
         owner TEXT NOT NULL, source_id TEXT NOT NULL, active TEXT, pending TEXT, next_batch INTEGER, pending_agents TEXT,
         PRIMARY KEY(owner,source_id), FOREIGN KEY(owner,source_id) REFERENCES mobile_sources(owner,source_id) ON DELETE CASCADE
@@ -157,9 +166,12 @@ export class FriendsMobileSources {
     const removed = this.db.prepare(`
       DELETE FROM mobile_source_threads WHERE owner=? AND source_id=? AND agent_id NOT IN (SELECT value FROM json_each(?))
     `).run(owner, sourceId, JSON.stringify([...identifiers]));
-    if (!present || agentsChanged || removed.changes) this.onChange?.(owner);
+    this.pruneAgentPortraits(owner, sourceId, projection);
+    const appearanceChanged = previousAgents && digest(JSON.stringify(previousAgents.map(({ id, appearance }) => [id, appearance]))) !==
+      digest(JSON.stringify(projection.map(({ id, appearance }) => [id, appearance])));
+    if (!present || agentsChanged || removed.changes || appearanceChanged) this.onChange?.(owner);
     const entry = this.db.prepare('SELECT active FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
-    return { ok: true, threadIndexGeneration: entry?.active ?? null };
+    return { ok: true, threadIndexGeneration: entry?.active ?? null, ...this.missingPortraits(owner, sourceId, projection) };
   }
 
   checkCatalogSource(owner, sourceId, sourceName) {
@@ -186,7 +198,8 @@ export class FriendsMobileSources {
       WHERE mobile_discovered_sources.publisher_device=excluded.publisher_device
     `).run(code, sourceId, sourceName.trim(), JSON.stringify(projection), this.clock(), device, matrixConnection(matrix));
     if (!changed.changes) throw new APIError(409, 'mobile_source_changed', '只能从原 Mac 更新这个工作区');
-    return { ok: true };
+    this.pruneAgentPortraits(code, sourceId, projection);
+    return { ok: true, ...this.missingPortraits(code, sourceId, projection) };
   }
 
   publishThreads(session, { sourceId, generation, previous, batch, threads, complete }) {
@@ -294,10 +307,61 @@ export class FriendsMobileSources {
     return result;
   }
 
+  pruneAgentPortraits(owner, sourceId, agents) {
+    this.db.prepare(`
+      DELETE FROM mobile_source_portraits WHERE owner=? AND source_id=? AND NOT EXISTS (
+        SELECT 1 FROM json_each(?) WHERE json_extract(value, '$.id')=agent_id
+          AND json_extract(value, '$.appearance.photo')=revision
+      )
+    `).run(owner, sourceId, JSON.stringify(agents));
+  }
+
+  missingPortraits(owner, sourceId, agents) {
+    const wanted = agents.filter(agent => agent.appearance?.photo);
+    if (!wanted.length) return {};
+    const ready = new Set(this.db.prepare('SELECT agent_id FROM mobile_source_portraits WHERE owner=? AND source_id=?')
+      .all(owner, sourceId).map(row => row.agent_id));
+    return { missingPhotoAgentIds: wanted.filter(agent => !ready.has(agent.id)).map(agent => agent.id) };
+  }
+
+  avatarAgent(owner, sourceId, agentId) {
+    if (!indexedId(sourceId) || !indexedId(agentId)) throw invalid();
+    const source = this.db.prepare('SELECT agents,publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId) ??
+      this.db.prepare('SELECT agents,publisher_device FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    const agent = source && JSON.parse(source.agents).find(agent => agent.id === agentId);
+    if (!agent || this.retired(owner, sourceId)) throw missingSource();
+    return { appearance: agent.appearance, device: source.publisher_device };
+  }
+
+  agentPortrait(owner, sourceId, agentId) {
+    const { appearance } = this.avatarAgent(owner, sourceId, agentId);
+    const portraitPng = appearance?.photo && this.db.prepare(
+      'SELECT png FROM mobile_source_portraits WHERE owner=? AND source_id=? AND agent_id=? AND revision=?'
+    ).get(owner, sourceId, agentId, appearance.photo)?.png;
+    return { appearance, portraitPng };
+  }
+
+  publishAgentPortrait(session, { sourceId, agentId, revision }, png) {
+    const { appearance, device } = this.avatarAgent(session.code, sourceId, agentId);
+    if (session.device !== device) throw missingSource();
+    if (!appearance?.photo || revision !== appearance.photo) throw changedIndex();
+    const previous = this.db.prepare('SELECT revision,png FROM mobile_source_portraits WHERE owner=? AND source_id=? AND agent_id=?')
+      .get(session.code, sourceId, agentId);
+    if (previous?.revision === revision && previous.png === png) return { ok: true };
+    this.db.prepare(`INSERT INTO mobile_source_portraits VALUES (?,?,?,?,?)
+      ON CONFLICT(owner,source_id,agent_id) DO UPDATE SET revision=excluded.revision,png=excluded.png`)
+      .run(session.code, sourceId, agentId, revision, png);
+    this.onChange?.(session.code);
+    return { ok: true };
+  }
+
   remove(owner, sourceId) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId)) throw invalid();
     const source = this.db.prepare('SELECT source_origin,publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
     if (source?.publisher_device) {
+      this.db.prepare(`DELETE FROM mobile_source_portraits WHERE owner=? AND source_id IN
+        (SELECT source_id FROM mobile_discovered_sources WHERE owner=? AND publisher_device=?)`)
+        .run(owner, owner, source.publisher_device);
       this.db.prepare('INSERT OR IGNORE INTO mobile_discovery_publisher_retirements VALUES (?,?)')
         .run(owner, source.publisher_device);
       this.db.prepare('DELETE FROM mobile_discovered_sources WHERE owner=? AND publisher_device=?')
@@ -309,6 +373,7 @@ export class FriendsMobileSources {
         .run(owner, sourceId, digest(source?.source_origin ?? ''));
       this.onChange?.(owner);
     }
+    this.db.prepare('DELETE FROM mobile_source_portraits WHERE owner=? AND source_id=?').run(owner, sourceId);
     this.db.prepare('DELETE FROM mobile_sources WHERE owner=? AND source_id=?').run(owner, sourceId);
     return { ok: true };
   }

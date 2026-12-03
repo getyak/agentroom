@@ -252,6 +252,13 @@ struct RoomChatView: View {
                     titleDisclosure(purpose: "View group members") { showsGroupRoster = true }
                         .accessibilityIdentifier("room-group-roster-button")
                 }
+            } else {
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 6) {
+                        RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 24, content: store.avatar(for: chat), store: store)
+                        Text(chat.title).font(.headline).lineLimit(1)
+                    }
+                }
             }
             if store.tracksAgentRun(in: chat) {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -358,6 +365,7 @@ struct RoomChatView: View {
     private func titleDisclosure(purpose: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
+                RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 24, content: store.avatar(for: chat), store: store)
                 Text(chat.title)
                     .font(.headline)
                     .lineLimit(1)
@@ -487,6 +495,8 @@ struct RoomChatView: View {
         }
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
         RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, showsTime: endsGroup, quote: quote,
+            avatar: startsGroup ? store.avatar(for: message, in: chat) : nil,
+            senderKind: message.isAgent || (chat.kind == .agent && !message.isMine) ? .agent : .person, store: store,
             usesMarkdownBlocks: message.isAgent || (chat.kind == .agent && !message.isMine),
             onJump: {
                 if let quote {
@@ -1152,6 +1162,9 @@ private struct RoomMessageBubble: View {
     let showsSender: Bool
     let showsTime: Bool
     let quote: RoomMessage?
+    let avatar: RoomAvatarContent?
+    let senderKind: RoomAvatar.Kind
+    let store: RoomStore
     let usesMarkdownBlocks: Bool
     let onJump: () -> Void
     let onReply: (() -> Void)?
@@ -1171,18 +1184,20 @@ private struct RoomMessageBubble: View {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
                 if showsSender, !message.sender.isEmpty {
-                    if message.isAgent {
-                        Label(message.sender, systemImage: "sparkle")
-                            .accessibilityLabel("\(message.sender), Agent")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(RoomTheme.accent)
-                            .padding(.leading, 3)
-                    } else {
-                        Text(message.sender)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                            .padding(.leading, 3)
+                    HStack(spacing: 5) {
+                        if let avatar {
+                            RoomAvatar(name: message.sender, kind: senderKind,
+                                       size: 22, content: avatar, store: store)
+                        }
+                        if senderKind == .agent {
+                            Text(message.sender).accessibilityLabel("\(message.sender), Agent")
+                                .foregroundStyle(RoomTheme.accent)
+                        } else {
+                            Text(message.sender).foregroundStyle(.secondary)
+                        }
                     }
+                    .font(.caption.weight(.medium))
+                    .padding(.leading, 3)
                 }
                 if let target = message.targetAgentName {
                     Label(target, systemImage: "at")
@@ -1409,7 +1424,8 @@ struct RoomAgentDetailView: View {
         let agent = current ?? self.agent
         ScrollView {
             VStack(spacing: 24) {
-                RoomAgentCardIdentityView(name: agent.name, description: agent.summary, profile: cardProfile)
+                RoomAgentCardIdentityView(name: agent.name, description: agent.summary, profile: cardProfile,
+                    avatar: agent.appearance.map { _ in store.agentAvatar(agent.id) }, store: store)
                 if !agent.source.isEmpty || !agent.status.isEmpty {
                     VStack(spacing: 0) {
                         if !agent.source.isEmpty {
@@ -1917,7 +1933,7 @@ private struct RoomShareAgentView: View {
                         RoomShareFriendPicker(store: store, friendID: $friendID)
                     } label: {
                         if let selectedFriend {
-                            RoomIdentityRow(name: selectedFriend.name, detail: selectedFriend.id, kind: .person)
+                            RoomIdentityRow(name: selectedFriend.name, detail: selectedFriend.id, kind: .person, avatar: .init(personID: selectedFriend.id))
                         } else {
                             Label("Choose a friend", systemImage: "person.crop.circle")
                         }
@@ -2054,7 +2070,7 @@ private struct RoomShareFriendPicker: View {
                     dismiss()
                 } label: {
                     HStack {
-                        RoomIdentityRow(name: friend.name, detail: friend.id, kind: .person)
+                        RoomIdentityRow(name: friend.name, detail: friend.id, kind: .person, avatar: .init(personID: friend.id))
                         if friendID == friend.id {
                             Image(systemName: "checkmark")
                                 .foregroundStyle(RoomTheme.accent)

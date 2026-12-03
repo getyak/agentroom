@@ -14,6 +14,9 @@
 .friends-contact-relationship { font-weight: 600; }
 .friends-field { min-width: 0; }
 .friends-dining-form { display: grid; gap: 9px; margin-block: 8px; }
+.friends-portrait-label { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.friends-portrait-label > .im-avatar { flex: none; }
+.friends-portrait-label > .im-avatar.tiny { width: 20px; height: 20px; }
 .friends-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-width: 0; }
 .friends-row > span, .friends-row > div { min-width: 0; }
 .friends-unread-dot { display: inline-block; flex: none; width: 7px; height: 7px; margin-inline-start: 6px; border-radius: 50%; background: var(--im-blue, #23634b); }

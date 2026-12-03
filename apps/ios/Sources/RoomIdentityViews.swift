@@ -412,7 +412,7 @@ struct RoomAccountView: View {
                 if let session = store.session {
                     Section {
                         HStack(spacing: 14) {
-                            RoomAvatar(name: session.name, kind: .person, size: 58)
+                            RoomAvatar(name: session.name, kind: .person, size: 58, content: .init(personID: session.code))
                             VStack(alignment: .leading, spacing: 5) {
                                 Text(session.name)
                                     .font(.title3.weight(.semibold))
@@ -1123,7 +1123,7 @@ struct RoomAddFriendView: View {
 
     private func previewSection(_ friend: RoomInvitePreview) -> some View {
         Section("Friend preview") {
-            RoomIdentityRow(name: friend.name, detail: friend.detail.isEmpty ? friend.code : friend.detail, kind: .person)
+            RoomIdentityRow(name: friend.name, detail: friend.detail.isEmpty ? friend.code : friend.detail, kind: .person, avatar: .init(personID: friend.code))
                 .accessibilityIdentifier("room-friend-preview")
             Button {
                 request()
@@ -1242,7 +1242,7 @@ struct RoomIncomingInviteView: View {
         NavigationStack {
             Form {
                 Section("Friend preview") {
-                    RoomIdentityRow(name: invite.name, detail: invite.detail, kind: .person)
+                    RoomIdentityRow(name: invite.name, detail: invite.detail, kind: .person, avatar: .init(personID: invite.code))
                         .accessibilityIdentifier("room-incoming-invite-preview")
                     Button {
                         submit()
@@ -1307,7 +1307,7 @@ struct RoomFriendCodeView: View {
         ScrollView {
             if let session = store.session {
                 VStack(spacing: 17) {
-                    RoomAvatar(name: session.name, kind: .person, size: 65)
+                    RoomAvatar(name: session.name, kind: .person, size: 65, content: .init(personID: session.code))
                     Text(session.name)
                         .font(.title2.weight(.semibold))
                     Text(session.code)

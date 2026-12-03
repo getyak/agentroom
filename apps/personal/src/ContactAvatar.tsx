@@ -22,6 +22,16 @@ const agentImages: Record<string, string> = { agentroom: roomIcon, codex: codexI
 export type AvatarContact = Pick<Contact, "name" | "color" | "kind"> & ContactPresenceInput &
   Partial<Pick<Contact, "systemRole" | "icon" | "avatarAgent" | "avatarDataUrl" | "id" | "handle" | "discovered" | "avatar">>;
 
+export type SyncedAgentAppearance = Pick<AvatarContact, "color" | "icon" | "avatar" | "avatarAgent" | "avatarService"> & { photo?: string };
+
+export function friendPersonPortrait(code: string, name = ""): AvatarContact {
+  return { id: code, name, kind: "human", color: "teal" };
+}
+
+export function syncedAgentPortrait(name: string, appearance?: SyncedAgentAppearance): AvatarContact {
+  return { ...appearance, name, kind: "agent", color: appearance?.color ?? "teal" };
+}
+
 export function groupAvatarMembers(ids: readonly string[] | undefined, contacts: readonly AvatarContact[]): AvatarContact[] {
   const people = new Map(contacts.map(contact => [contact.id, contact]));
   return [...new Set(ids)].slice(0, 9).map(id => people.get(id) || { id, name: id === "self" ? "我" : "成员", kind: "human", color: "teal" });

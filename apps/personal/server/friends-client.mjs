@@ -217,8 +217,9 @@ export class FriendsClient {
 
   async actForProfile(input, expectedProfileCode) {
     const sessionRef = this.session?.credentialRef;
-    const { profile } = await this.state();
-    if (profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) throw loginChanged();
+    const state = await this.state();
+    if (state.profile?.code !== expectedProfileCode || this.session?.credentialRef !== sessionRef) throw loginChanged();
+    if (typeof input === 'function') input = input(state);
     let expectedSessionRef = sessionRef;
     try {
       const result = await this.act(input);

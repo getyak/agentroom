@@ -32,7 +32,7 @@ struct RoomCreateGroupView: View {
                             }
                         } label: {
                             HStack(spacing: 12) {
-                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person, avatar: .init(personID: friend.id))
                                 Spacer(minLength: 0)
                                 Image(systemName: selected.contains(friend.id) ? "checkmark.circle.fill" : "circle")
                                     .font(.title3)
@@ -147,7 +147,8 @@ struct RoomGroupRoster: View {
                 Section("Members") {
                     ForEach(detail.people, id: \.code) { person in
                         RoomIdentityRow(name: person.name, detail: person.code, kind: .person,
-                                        status: person.code == detail.room.owner ? String(localized: "Group owner") : nil)
+                                        status: person.code == detail.room.owner ? String(localized: "Group owner") : nil,
+                                        avatar: .init(personID: person.code))
                             .listRowBackground(Color.clear)
                     }
                 }
@@ -155,7 +156,8 @@ struct RoomGroupRoster: View {
                     Section("Agents") {
                         ForEach(detail.agents) { agent in
                             RoomIdentityRow(name: agent.name, detail: ownerName(agent.owner), kind: .agent,
-                                            status: agent.canCall == false ? String(localized: "Sharing paused") : nil)
+                                            status: agent.canCall == false ? String(localized: "Sharing paused") : nil,
+                                            avatar: store.groupAgentAvatar(agent.id, groupID: detail.room.id), store: store)
                                 .listRowBackground(Color.clear)
                         }
                     }
@@ -167,7 +169,7 @@ struct RoomGroupRoster: View {
                             NavigationLink {
                                 RoomGroupSharingView(store: store, agent: agent, initialGroupId: detail.room.id)
                             } label: {
-                                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent)
+                                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent, avatar: store.agentAvatar(agent.id), store: store)
                                     .frame(minHeight: 44)
                             }
                             .accessibilityIdentifier("room-roster-share-agent-\(agent.id)")
@@ -217,7 +219,7 @@ struct RoomGroupSharingView: View {
     var body: some View {
         List {
             Section {
-                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent)
+                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent, avatar: store.agentAvatar(agent.id), store: store)
                     .listRowBackground(RoomTheme.surface)
             }
             if let selectedGroupId {
@@ -303,7 +305,7 @@ struct RoomGroupSharingView: View {
             let recipients = Set(detail.shareRecipients ?? [])
             let people = detail.people.filter { recipients.contains($0.code) }
             ForEach(people, id: \.code) { person in
-                RoomIdentityRow(name: person.name, detail: person.code, kind: .person)
+                RoomIdentityRow(name: person.name, detail: person.code, kind: .person, avatar: .init(personID: person.code))
                     .listRowBackground(RoomTheme.surface)
             }
             if people.isEmpty {

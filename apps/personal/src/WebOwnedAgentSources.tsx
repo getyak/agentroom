@@ -1,3 +1,4 @@
+import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
 import { useEffect, useRef, useState } from "react";
 import { useFriendsAccount } from "./FriendsAccount";
 import { readOwnedAgentSources, removeOwnedAgentSource, webSessionChanged, type OwnedAgentSource } from "./web-agent-api";
@@ -131,7 +132,10 @@ export function WebOwnedAgentSources({ actorCode, onSessionChanged, onOpenChat, 
       </div>}
       {source.agents.length === 0 ? <p>这个工作区暂无已发布的 Agent。</p> : <ul className="web-owned-agent-list">
         {source.agents.map(agent => <li key={agent.id} data-testid="web-owned-agent" data-agent-id={agent.id} data-status={agent.status}>
-          <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>
+          <span className="friends-portrait-label">
+            <SyncedAgentAvatar name={agent.name} appearance={agent.appearance} actorCode={actorCode} sourceId={source.id} agentId={agent.id} size="small" />
+            <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>
+          </span>
           {source.webChat ? <button type="button" className="web-button" data-testid="web-owned-agent-open"
             onClick={() => onOpenChat(source.id, agent.id, source.name)}>{source.webChat.online ? "打开对话" : "来源离线"}</button>
             : <small>{statusLabels.get(agent.status) ?? "状态未知"}</small>}

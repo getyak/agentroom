@@ -8,10 +8,13 @@ struct RoomAgentCardIdentityView: View {
     let description: String
     let profile: RoomAgentCardProfile?
     var size: CGFloat = 72
+    var avatar: RoomAvatarContent? = nil
+    var store: RoomStore? = nil
 
     var body: some View {
         VStack(spacing: 8) {
-            portrait
+            RoomAvatar(name: name, kind: .agent, size: size,
+                       content: avatar ?? .init(profile: profile), store: store)
             Text(name)
                 .font(.title2.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
@@ -33,29 +36,36 @@ struct RoomAgentCardIdentityView: View {
         .multilineTextAlignment(.center)
     }
 
-    @ViewBuilder
-    private var portrait: some View {
-        if let profile {
-            ZStack {
-                RoundedRectangle(cornerRadius: size * 0.24).fill(tint(profile.color).opacity(0.14))
-                if let encoded = profile.portraitPng, encoded.utf8.count <= 42_668,
-                   let bytes = Data(base64Encoded: encoded), let image = UIImage(data: bytes) {
-                    Image(uiImage: image).resizable().scaledToFit()
-                } else if let svg = profile.portraitSvg, svg.utf8.count <= 32_000, Data(base64Encoded: svg) != nil {
-                    LocalAgentPortrait(svg: svg).id(svg)
-                } else if profile.avatar == nil, profile.icon == "auto", let harness = profile.harness, ["codex", "pi"].contains(harness) {
-                    Image(harness == "codex" ? "AgentCardCodex" : "AgentCardPi")
-                        .resizable().scaledToFit().padding(size * 0.2)
-                } else {
-                    Image(systemName: icon(profile.icon))
-                        .font(.system(size: size * 0.43, weight: .medium))
-                        .foregroundStyle(tint(profile.color))
-                }
+}
+
+struct RoomAgentPortrait: View {
+    let profile: RoomAgentCardProfile
+    let size: CGFloat
+    var image: UIImage? = nil
+
+    private static let assets = [
+        "agentroom": "Roomie", "codex": "AgentCardCodex", "pi": "AgentCardPi", "claude": "AgentCardClaude",
+        "gemini": "AgentCardGemini", "opencode": "AgentCardOpenCode", "grokbot": "AgentCardGrok",
+        "muse": "AgentCardMuse", "dots": "AgentCardCodex", "cue": "AgentCardCue",
+    ]
+
+    var body: some View {
+        ZStack {
+            tint(profile.color).opacity(0.14)
+            if let image = image ?? RoomPortraitImage.decode(profile.portraitPng) {
+                Image(uiImage: image).resizable().scaledToFit()
+            } else if let svg = profile.portraitSvg, svg.utf8.count <= 32_000, Data(base64Encoded: svg) != nil {
+                LocalAgentPortrait(svg: svg).id(svg)
+            } else if profile.avatar == nil, profile.icon == "auto",
+                      let harness = profile.harness, let asset = Self.assets[harness] {
+                Image(asset).resizable().scaledToFit().padding(harness == "agentroom" ? 0 : size * 0.2)
+            } else {
+                Image(systemName: icon(profile.icon))
+                    .font(.system(size: size * 0.43, weight: .medium))
+                    .foregroundStyle(tint(profile.color))
             }
-            .frame(width: size, height: size).accessibilityHidden(true)
-        } else {
-            RoomAvatar(name: name, kind: .agent, size: size).accessibilityHidden(true)
         }
+        .frame(width: size, height: size)
     }
 
     private func icon(_ name: String?) -> String {
@@ -109,22 +119,10 @@ private struct LocalAgentPortrait: UIViewRepresentable {
 private struct RoomReceivedAgentIdentity: View {
     let store: RoomStore
     let invitation: RoomReceivedAgentInvitation
-    @State private var portrait: String?
-
-    private var profile: RoomAgentCardProfile? {
-        var profile = invitation.agent.profile
-        profile?.portraitPng = portrait
-        return profile
-    }
-
     var body: some View {
         let agent = invitation.agent
-        RoomAgentCardIdentityView(name: agent.name, description: agent.description, profile: profile, size: 48)
-            .task(id: invitation.id) {
-                portrait = nil
-                let image = await store.receivedAgentPortrait(invitation)
-                if !Task.isCancelled { portrait = image }
-            }
+        RoomAgentCardIdentityView(name: agent.name, description: agent.description, profile: agent.profile,
+                                  size: 48, avatar: store.invitationAvatar(invitation), store: store)
     }
 }
 
@@ -147,7 +145,7 @@ struct RoomContactAgentsView: View {
             if let profile {
                 Section {
                     RoomIdentityRow(name: profile.person.name, detail: "", kind: .person,
-                                    status: String(localized: profile.relationship.title))
+                                    status: String(localized: profile.relationship.title), avatar: .init(personID: profile.person.code))
                         .accessibilityIdentifier("room-contact-identity")
                     field("Friends code", profile.person.code, selectable: true)
                         .accessibilityIdentifier("room-contact-friend-code")

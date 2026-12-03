@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
+import { readSharedAppearance } from './peer-avatars.mjs';
 import { FriendsDining } from './friends-dining.mjs';
 
 export const friendGroupActions = {
@@ -10,6 +11,8 @@ export const friendGroupActions = {
   'group-share-excerpt': ['groupId', 'text', 'clientId', 'actorCode', 'audienceVersion'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
   'group-agent-add': ['groupId', 'agentId', 'name', 'access', 'recipients', 'audienceVersion', 'mobileSource', 'supersededLegacy'],
+  'group-agent-appearance': ['groupId', 'agentId', 'appearance', 'portraitPng'],
+  'group-agent-portrait': ['groupId', 'agentId', 'actorCode'],
   'group-agent-remove': ['groupId', 'agentId', 'mobileSource'],
   'group-work': [],
   'group-claim': ['jobId', 'claim'],
@@ -55,7 +58,7 @@ export class FriendGroups {
       CREATE INDEX IF NOT EXISTS friend_group_members_by_code ON friend_group_members(code,group_id);
       CREATE TABLE IF NOT EXISTS friend_group_agents (
         id TEXT PRIMARY KEY, group_id TEXT NOT NULL REFERENCES friend_groups(id), owner TEXT NOT NULL REFERENCES people(code),
-        name TEXT NOT NULL, visible_after INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0, device_key TEXT, recipients TEXT
+        name TEXT NOT NULL, visible_after INTEGER NOT NULL, removed INTEGER NOT NULL DEFAULT 0, device_key TEXT, recipients TEXT, appearance TEXT, portrait_png TEXT
       );
       CREATE INDEX IF NOT EXISTS friend_group_agents_by_group ON friend_group_agents(group_id,owner);
       CREATE TABLE IF NOT EXISTS friend_group_messages (
@@ -92,6 +95,8 @@ export class FriendGroups {
     if (!columns.includes('recipients')) {
       this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN recipients TEXT');
     }
+    if (!columns.includes('appearance')) this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN appearance TEXT');
+    if (!columns.includes('portrait_png')) this.db.exec('ALTER TABLE friend_group_agents ADD COLUMN portrait_png TEXT');
     this.dining = new FriendsDining(this, dataDir, diningCatalog);
   }
 
@@ -99,10 +104,17 @@ export class FriendGroups {
     return this.db.prepare(`
       SELECT g.id,g.title,g.owner,m.state FROM friend_group_members m JOIN friend_groups g ON g.id=m.group_id
       WHERE m.code=? AND m.state IN ('invited','joined') ORDER BY g.created_at DESC,g.id DESC LIMIT 128
-    `).all(code).map(group => this.summary(group, group.state));
+    `).all(code).map(group => this.avatarSummary(group, group.state));
   }
 
   summary(group, membership) { return { id: group.id, title: group.title, owner: group.owner, membership }; }
+
+  avatarSummary(group, membership) {
+    const summary = this.summary(group, membership);
+    return membership === 'joined'
+      ? { ...summary, avatarMembers: this.members(group.id).map(({ code }) => code).sort() }
+      : summary;
+  }
 
   unreadIds(code) {
     return this.db.prepare(`
@@ -216,7 +228,7 @@ export class FriendGroups {
         .run(state, this.latest(group.id), group.id, code);
       if (state === 'joined' || state === 'left') this.dining.invalidate(group.id);
       if (state === 'left') {
-        this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE group_id=? AND owner=?').run(group.id, code);
+        this.db.prepare('UPDATE friend_group_agents SET removed=1,appearance=NULL,portrait_png=NULL WHERE group_id=? AND owner=?').run(group.id, code);
         this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE group_id=? AND owner=? AND state IN ('queued','running')").run(group.id, code);
         this.db.prepare(`
           UPDATE friend_group_jobs SET state='failed' WHERE group_id=? AND state IN ('queued','running')
@@ -288,9 +300,35 @@ export class FriendGroups {
     });
   }
 
+  updateAgentAppearance(code, device, input, portraitPng) {
+    const agentId = id(input.agentId);
+    const appearance = readSharedAppearance(input.appearance);
+    if (!appearance || Boolean(appearance.photo) !== Boolean(portraitPng)) throw invalid();
+    return this.directory.transaction(() => {
+      const group = this.joined(code, input.groupId);
+      const agent = this.db.prepare('SELECT owner,device_key,appearance,portrait_png FROM friend_group_agents WHERE id=? AND group_id=? AND removed=0')
+        .get(agentId, group.id);
+      if (!agent || agent.owner !== code || (agent.device_key && agent.device_key !== device)) throw forbidden();
+      const encoded = JSON.stringify(appearance);
+      if (agent.appearance !== encoded || agent.portrait_png !== (portraitPng ?? null)) {
+        this.db.prepare('UPDATE friend_group_agents SET appearance=?,portrait_png=? WHERE id=?').run(encoded, portraitPng ?? null, agentId);
+        this.bump(group.id);
+      }
+      return { agentId };
+    });
+  }
+
+  agentPortrait(code, groupId, agentId) {
+    const group = this.joined(code, groupId);
+    const agent = this.db.prepare('SELECT owner,recipients,appearance,portrait_png FROM friend_group_agents WHERE id=? AND group_id=? AND removed=0')
+      .get(id(agentId), group.id);
+    if (!agent || (agent.recipients && !this.sourceAudience(group.id, agent.owner, JSON.parse(agent.recipients), code))) throw forbidden();
+    return { appearance: agent.appearance ? JSON.parse(agent.appearance) : undefined, portraitPng: agent.portrait_png };
+  }
+
   removeAgent(groupId, agentId) {
     this.dining.invalidate(groupId, agentId);
-    this.db.prepare('UPDATE friend_group_agents SET removed=1 WHERE id=?').run(agentId);
+    this.db.prepare('UPDATE friend_group_agents SET removed=1,appearance=NULL,portrait_png=NULL WHERE id=?').run(agentId);
     this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
   }
 
@@ -341,14 +379,16 @@ export class FriendGroups {
       const group = this.joined(code, groupId);
       const members = this.members(group.id);
       const people = members.map(({ code, name }) => ({ code, name }));
-      const agents = this.db.prepare('SELECT id,name,owner,recipients FROM friend_group_agents WHERE group_id=? AND removed=0 ORDER BY name,id').all(group.id)
-        .flatMap(({ id, name, owner, recipients: grant }) => {
-          if (!grant) return [{ id, name, owner }];
+      const agents = this.db.prepare('SELECT id,name,owner,recipients,appearance FROM friend_group_agents WHERE group_id=? AND removed=0 ORDER BY name,id').all(group.id)
+        .flatMap(({ id, name, owner, recipients: grant, appearance }) => {
+          const portrait = appearance ? { appearance: JSON.parse(appearance) } : {};
+          if (!grant) return [{ id, name, owner, ...portrait }];
           const recipients = JSON.parse(grant);
           if (code !== owner && !recipients.includes(code)) return [];
-          return [{ id, name, owner, access: 'source', canCall: Boolean(this.sourceAudience(group.id, owner, recipients, code)) }];
+          const canCall = Boolean(this.sourceAudience(group.id, owner, recipients, code));
+          return [{ id, name, owner, access: 'source', canCall, ...(canCall && portrait) }];
         });
-      return { room: this.summary(group, 'joined'), people, agents,
+      return { room: { ...this.summary(group, 'joined'), avatarMembers: people.map(({ code }) => code).sort() }, people, agents,
         shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified),
         ...(verified && { shareAudience: shareAudience(group.id, members), dining: this.dining.group(group, code),
           ...(group.owner === code && { diningAreas: this.dining.areas() }) }) };
