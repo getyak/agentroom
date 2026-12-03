@@ -30,9 +30,9 @@ export async function readPairedRunnerCatalog(actorCode?: string, signal?: Abort
 }
 
 const harnessName = { codex: "Codex", pi: "Pi" };
-const platformName = { darwin: "Mac", linux: "Linux", wsl2: "Windows (WSL 2)" };
+export const pairedRunnerPlatformName: Record<PairedRunner["platform"], string> = { darwin: "macOS", linux: "Linux", wsl2: "Windows（WSL 2）" };
 const runnerStatus = { waiting: "等待首次启动", ready: "在线 · 就绪", offline: "离线", stopped: "已停止",
   configuration_changed: "本机配置待检查", stop_unconfirmed: "本机进程停止未确认", revoked: "已撤销" };
 export const pairedRunnerStatusLabel = (runner: PairedRunner) => runnerStatus[runner.status];
 export const pairedRunnerSummary = (runner: PairedRunner) =>
-  `${platformName[runner.platform]} · ${harnessName[runner.harness]} · ${pairedRunnerStatusLabel(runner)}`;
+  `${pairedRunnerPlatformName[runner.platform]} · ${harnessName[runner.harness]} · ${pairedRunnerStatusLabel(runner)}`;

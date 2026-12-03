@@ -6,6 +6,8 @@ const RUNNER_ONLINE = 25_000;
 const QUEUE_LIFETIME = 90_000;
 const RUN_LEASE = 2 * 60_000;
 const VISIBLE_TURNS = 200;
+const runnerPlatforms = ['darwin', 'linux', 'wsl2'];
+const runnerHarnesses = ['codex', 'pi'];
 const runnerReports = ['configuration_changed', 'stopped', 'stop_unconfirmed'];
 const failureReasons = ['execution_failed', 'execution_timeout', 'runner_stopped', 'stop_unconfirmed'];
 const codePattern = /^[A-Za-z0-9_-]{16}$/;
@@ -17,7 +19,7 @@ const workerFields = {
   finish: ['jobId', 'claim', 'text', 'failed', 'reason'],
 };
 const browserFields = {
-  'start-pair': [], state: [], chat: ['runnerId', 'before', 'limit'], send: ['runnerId', 'clientId', 'text'],
+  'start-pair': ['platform', 'harness'], state: [], chat: ['runnerId', 'before', 'limit'], send: ['runnerId', 'clientId', 'text'],
   cancel: ['runnerId', 'jobId'], revoke: ['runnerId'],
 };
 const actions = { ...workerFields, ...browserFields, pair: ['code', 'name', 'harness', 'platform'] };
@@ -26,6 +28,8 @@ const unavailable = () => new APIError(404, 'runner_not_found', '找不到这个
 const unauthorized = () => new APIError(401, 'runner_unauthorized', '请登录 AgentRoom，或在本机重新配对');
 const conflict = () => new APIError(409, 'runner_conflict', '运行状态已改变，请刷新后重试');
 const loginChanged = () => new APIError(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
+// Scoped keys keep the existing table shape and are invisible to an older server's exact hash lookup.
+const pairTargetKey = (hash, platform, harness) => `${hash}.${platform}.${harness}`;
 const iso = value => value === null ? null : new Date(value).toISOString();
 
 function string(value, limit, pattern) {
@@ -140,12 +144,17 @@ export class PairedRunnerService {
   consumePair(input, now) {
     const code = string(input.code, 16, codePattern);
     const name = string(input.name, 64);
-    if (/[\r\n\t]/.test(name) || !['codex', 'pi'].includes(input.harness) || !['darwin', 'linux', 'wsl2'].includes(input.platform)) throw invalid();
-    const invite = this.db.prepare('SELECT owner FROM runner_pair_codes WHERE code_hash=? AND expires_at>?').get(digest(code), now);
+    if (/[\r\n\t]/.test(name) || !runnerHarnesses.includes(input.harness) || !runnerPlatforms.includes(input.platform)) throw invalid();
+    const codeHash = digest(code);
+    const invite = this.db.prepare('SELECT code_hash,owner FROM runner_pair_codes WHERE (code_hash=? OR code_hash GLOB ?) AND expires_at>?')
+      .get(codeHash, codeHash + '.*', now);
     if (!invite) throw unavailable();
+    if (invite.code_hash !== codeHash && invite.code_hash !== pairTargetKey(codeHash, input.platform, input.harness)) {
+      throw new APIError(409, 'runner_pair_target_mismatch', '配对码与当前系统或助手不一致，请核对网页上的选择');
+    }
     const token = randomBytes(32).toString('base64url');
     const id = randomUUID();
-    this.db.prepare('DELETE FROM runner_pair_codes WHERE code_hash=?').run(digest(code));
+    this.db.prepare('DELETE FROM runner_pair_codes WHERE code_hash=?').run(invite.code_hash);
     this.db.prepare(`INSERT INTO paired_runners (id,owner,token_hash,name,harness,platform,created_at,last_seen)
       VALUES (?,?,?,?,?,?,?,0)`).run(id, invite.owner, digest(token), name, input.harness, input.platform, now);
     return { runner: publicRunner(this.db.prepare('SELECT * FROM paired_runners WHERE id=?').get(id), now), token };
@@ -153,6 +162,8 @@ export class PairedRunnerService {
 
   browser(owner, input, now) {
     if (input.action === 'start-pair') {
+      const { platform, harness } = input;
+      if ((platform !== undefined || harness !== undefined) && (!runnerPlatforms.includes(platform) || !runnerHarnesses.includes(harness))) throw invalid();
       const active = this.db.prepare('SELECT COUNT(*) count FROM paired_runners WHERE owner=? AND revoked_at IS NULL').get(owner).count;
       const recent = this.db.prepare('SELECT COUNT(*) count FROM paired_runners WHERE owner=? AND created_at>?').get(owner, now - 86_400_000).count;
       if (active >= 10 || recent >= 20) {
@@ -160,7 +171,9 @@ export class PairedRunnerService {
       }
       const code = randomBytes(12).toString('base64url');
       this.db.prepare('DELETE FROM runner_pair_codes WHERE expires_at<=? OR owner=?').run(now, owner);
-      this.db.prepare('INSERT INTO runner_pair_codes VALUES (?,?,?)').run(digest(code), owner, now + PAIR_LIFETIME);
+      const codeHash = digest(code);
+      this.db.prepare('INSERT INTO runner_pair_codes (code_hash,owner,expires_at) VALUES (?,?,?)')
+        .run(platform === undefined ? codeHash : pairTargetKey(codeHash, platform, harness), owner, now + PAIR_LIFETIME);
       return { code, expiresAt: iso(now + PAIR_LIFETIME) };
     }
     if (input.action === 'state') return {

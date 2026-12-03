@@ -661,7 +661,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 好友服务通过 `cardSentRequests` 公布申请记录能力。`card-sent-requests` 要求当前已验证登录及其 `actorCode`，可选 `query` 匹配 Agent 或分享者、`status` 过滤待批、批准、拒绝、撤回或过期、`before` 续页。每条记录独立保留 `requestId`、`conversationId`、`requestedAt` 和已知决定时间或授权期限。同一会话后来发出的申请不会覆盖原回执。旧库恢复仍能识别的旧请求，缺少的历史决定时间保持为空。通过 `card-sent-request-open` 或 `card-sent-request-withdraw` 传入当前 `actorCode` 和准确 `requestId` 后复核原始会话权限，撤销或已移除的好友关系不再提供可打开的链接。匿名访客仍可在自己原会话中撤回。
 
-网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
+网页通过验证账号的 Cookie 调用同源 `POST /api/agent-runner`，并附当前页面的 `actorCode`。账号已切换时返回 `409 friend_login_changed`，旧客户端可以省略该字段。`start-pair` 可同时传入 `platform`（`darwin`、`linux`、`wsl2`）和 `harness`（`codex`、`pi`），将一次性码绑定到所选运行环境。两项均省略时兼容旧网页。CLI 上报的系统或助手与绑定不一致时返回 `409 runner_pair_target_mismatch`，保留配对码供正确的运行器使用。`chat` 接受 `runnerId`、可选的 `limit` 和 `before`，返回 `turns`、`runner` 和下一页的 `nextBefore`。`send` 接受 `runnerId`、`clientId` 和正文。`cancel` 接受 `runnerId` 和 `jobId`，正在运行的任务须等运行器回执才显示已取消。
 
 后台进程以一次性 `pair` 换取独立运行器凭据，之后用 `Runner` 授权和短期租约轮询、领取、发送心跳和提交结果。配对与诊断 `probe` 不改变在线状态。运行器发布状态使用固定枚举。独立运行包从同源 `GET /downloads/agentroom-runner.tar.gz` 下载。见[网页配对本机 Agent](personal/paired-runner.md)。
 

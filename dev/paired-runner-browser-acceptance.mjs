@@ -43,6 +43,18 @@ try {
   const panel = page.getByTestId('runner-panel');
   await expect(panel).toBeVisible();
   await panel.evaluate(details => { details.open = true; });
+  await panel.getByTestId('runner-setup-open').click();
+  await expect(panel.getByTestId('runner-pair-code')).toHaveCount(0);
+  await panel.getByTestId('runner-platform').selectOption('wsl2');
+  await expect(panel.getByTestId('runner-wsl-help')).toContainText('wsl --list --verbose');
+  await panel.getByTestId('runner-pair-start').click();
+  const windowsCode = await panel.getByTestId('runner-pair-code').inputValue();
+  await assert.rejects(createPairedRunnerClient(service.origin).act('pair', {
+    code: windowsCode, name: 'Wrong platform', harness: 'codex', platform: 'linux',
+  }), { status: 409, code: 'runner_pair_target_mismatch' });
+  await panel.getByTestId('runner-platform').selectOption('linux');
+  await expect(panel.getByTestId('runner-wsl-help')).toHaveCount(0);
+  await expect(panel.getByTestId('runner-pair-code')).toHaveCount(0);
   await panel.getByTestId('runner-pair-start').click();
   await expect(panel.getByTestId('runner-pair-code')).toBeVisible();
   await expect(panel.getByTestId('runner-pair-command')).toHaveValue(/runner\.mjs pair .* --harness codex$/);

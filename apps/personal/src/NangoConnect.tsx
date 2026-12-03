@@ -109,7 +109,7 @@ export function NangoConnect({ onConnected, refreshToken }: { onConnected: () =>
       <label>API key
         <input type="password" autoComplete="new-password" spellCheck={false} required maxLength={8000} data-testid="personal-nango-api-key" disabled={busy} value={apiKey} onChange={event => setApiKey(event.target.value)} />
       </label>
-      <p className="field-help">仅保存在这台 Mac 的加密凭据库，用于创建限定范围的会话，不交给 Agent。</p>
+      <p className="field-help">仅保存在此工作区的加密凭据库，用于创建限定范围的会话，不交给 Agent。</p>
       <label>Integration ID
         <input required maxLength={200} autoComplete="off" spellCheck={false} data-testid="personal-nango-integration-id" disabled={busy} value={integrationId} onChange={event => setIntegrationId(event.target.value)} />
       </label>

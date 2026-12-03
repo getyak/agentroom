@@ -103,7 +103,7 @@ export function collectHostDiscovery({ contacts = [], integrations = [], localAg
   const recommendations = candidates.slice(0, canPrepareRoles ? 2 : 3).map(contact => ({
     id: `open:${contact.contactId}`, kind: 'open_contact', contactId: contact.contactId, title: contact.name,
     reason: contact.statusLabel ? `${contact.statusLabel}；沿用已有会话。` : contact.source === 'existing_connection'
-      ? '沿用已连接助手的已有会话。' : '这台 Mac 已找到并读取了这个助手的登录配置；实际执行会在发送时核对。',
+      ? '沿用已连接助手的已有会话。' : '已读取运行设备上的助手登录配置；实际执行会在发送时核对。',
     source: contact.source,
   }));
   if (canPrepareRoles) recommendations.push({ id: 'prepare_roles', kind: 'prepare_roles', title: '准备合适的伙伴',

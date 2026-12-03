@@ -1237,7 +1237,7 @@ function Messenger() {
             </div>}
           </article>
           {contact.kind === "agent" && <details className="im-profile-info"><summary>连接与会话</summary><dl><div><dt>使用助手</dt><dd>{contact.providerName}</dd></div><div><dt>接下来使用</dt><dd>{contact.execution?.model || "助手默认模型"}{contact.execution?.thinking ? ` · ${contact.execution.thinking}` : ""}</dd></div><div><dt>私聊</dt><dd>每条消息都回应</dd></div><div><dt>群聊</dt><dd>根据自己的身份和上下文决定是否回复</dd></div></dl><button className="im-text-button" onClick={() => setPreferences(true)}>管理连接<ChevronRight size={15} /></button></details>}
-          {contact.kind === "human" && <p className="im-callout">还未接入跨设备消息网络。这里的对话仅保存在这台 Mac，对方收不到消息。</p>}
+          {contact.kind === "human" && <p className="im-callout">还未接入跨设备消息网络。这里的对话仅保存在此工作区，对方收不到消息。</p>}
         </div>
       </> : screen === "approvals" && selectedVisitor ? <>
         <header className="im-header"><IconButton label="返回审批列表" testId="im-back" onClick={backToApprovalList}><ArrowLeft size={21} /></IconButton>{focusControl}<strong>访客对话审批</strong></header>

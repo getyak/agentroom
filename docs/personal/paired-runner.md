@@ -4,7 +4,9 @@
 
 ## 安装、配对和启动
 
-1. 在要执行对话的设备上下载并解压运行器。可以使用网页的「下载运行器」，或复制网页给出的终端命令。Windows 用户在 WSL 2 的 Linux 终端执行，把 Node.js、助手和运行器都装在同一个发行版中。
+1. 在「连接运行设备」选择运行设备的系统。Linux 和 macOS 使用该设备的终端。Windows 用户先在 PowerShell 运行 `wsl --list --verbose` 核对发行版为版本 2，再用 `wsl --distribution <发行版>` 进入该环境，再运行 `cd ~`。Node.js、助手、运行器和私有状态目录都放在同一个发行版的 Linux 文件系统内。首次使用可参考 [Microsoft 的 WSL 安装指南](https://learn.microsoft.com/windows/wsl/install)。
+
+   在运行设备上使用「下载运行器」或复制网页命令，下载并解压：
 
    ```sh
    curl -fSLo agentroom-runner.tar.gz 'https://friends.example.org/downloads/agentroom-runner.tar.gz'
@@ -13,7 +15,7 @@
    node runner.mjs doctor
    ```
 
-2. 在网页点击「连接本机 Agent」，选择本机配置可用的助手。在解压目录运行网页的配对命令。将网页生成的一次性配对码粘贴到终端提示。配对码五分钟过期，只能使用一次。
+2. `doctor` 确认可用后，在网页选择对应助手并点击「生成配对码」。在解压目录运行网页的配对命令，按提示粘贴配对码。配对码绑定所选系统和助手，五分钟过期，只能使用一次。重新生成会使上一个未使用的码失效。
 
    ```sh
    node runner.mjs pair --origin 'https://friends.example.org' --harness codex
@@ -50,3 +52,12 @@
 程序回归位于 `apps/personal/server/paired-runner.test.mjs`。浏览器选择器见[客户端合约](../clients.md#agent-名片与运行器)。
 
 下载页提供同源 `/downloads/agentroom-runner.sha256`。在保存两个文件后，用 Linux 或 WSL 的 `sha256sum -c agentroom-runner.sha256`，或 Mac 的 `shasum -a 256 -c agentroom-runner.sha256` 核对压缩包。解压目录中的 `VERSION` 记录协议和源码摘要。升级时先停止自己启动的旧进程，验证并解压新包到独立目录，用新包运行 `doctor`，再用原有状态目录启动。若助手身份和配置仍匹配，配对继续有效。
+
+
+## 注册设计
+
+个人工作区的系统标签由工作区后端提供。浏览器只展示标签。Friends 页面由操作者明确选择待注册设备，CLI 从自身的执行环境报告系统。浏览器所在设备和运行设备可以不同。已有配对沿用原 ID 与凭据，配对码只用于新增运行器。
+
+这套接入借鉴 [GitHub 自托管 Runner 的平台选择与注册](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners) 和 [Kubernetes 使用独立租约判断节点可达性](https://kubernetes.io/docs/reference/node/node-status/#heartbeats)。[Raft](https://raft.github.io/raft.pdf) 的成员配置和短期联络状态分开。AgentRoom 的设备是由账号控制面授权的执行端，账号控制面使用现有事务持久化注册与撤销，并以轮询及任务租约确认运行状态。配对或诊断成功只表示凭据有效，首次成功轮询后才显示就绪。
+
+Windows 当前通过 WSL 2 执行。后续支持原生 Windows 需要在原生 NTFS 上验证当前用户独享的凭据和状态目录、固定的 CLI 启动方式，以及取消、断线、撤销和退出时整棵进程树的回收。Windows 原生验收需覆盖从下载、配对到真实模型回复及撤销，平台值应区别于 `wsl2`。进程树可评估 [Windows Job Objects](https://learn.microsoft.com/windows/win32/procthread/job-objects)。

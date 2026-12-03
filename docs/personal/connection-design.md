@@ -19,7 +19,7 @@ GET-479 · 2026-11-10。沿用现有 macOS 个人工作间，把协议、地址�
 
 ## 用户过程
 
-1. 打开“连接”，看到这台 Mac 上发现的助手及当前使用者。点击“使用”便可采用已有配置；安装、检测到登录配置、已启用与执行成功分别显示。不会为用户自动切换账号或模型提供方。
+1. 打开“连接”，看到运行此工作区的设备上发现的助手及当前默认助手。点击“使用”便可采用已有配置；安装、检测到登录配置、已启用与执行成功分别显示。不会为用户自动切换账号或模型提供方。
 2. 点个人服务的名称进入其登录流程，选择账号或已有 Agent。主进程完成连接登记，界面不接触凭据。之后直接在同一工作间派发事情；使用对方原有对话的范围要说清楚，不自动导入历史。
 3. 常用工具提供固定预设；连接成功前仍做实际握手。自己的服务只需要粘贴地址，系统尝试标准元信息识别并命名；无法可靠识别时才显示高级协议选择。
 4. 未安装、登录失效、网络离线和服务不可用各有对应动作；修改连接不会把结果未知的旧写入重新执行。移除入口不隐藏进行中的事情。
@@ -38,7 +38,7 @@ GET-479 · 2026-11-10。沿用现有 macOS 个人工作间，把协议、地址�
 
 ## 本轮实现范围
 
-**这台 Mac** 自动发现 Codex、Claude Code、Pi、Gemini CLI、OpenCode 五种固定 ID，仅 Codex/Claude 有执行 adapter。其余收进“其他助手”，提供官方安装入口或未支持说明。本轮机器快照为 Codex 0.163.0、Claude 2.1.273 installed/configured，Pi 0.85.1 installed/unsupported，Gemini/OpenCode 未找到；这不证明远端认证、额度或真实推理可用。
+**本机助手** 使用工作区后端报告的平台标签，自动发现 Codex、Claude Code、Pi、Gemini CLI、OpenCode 五种固定 ID，仅 Codex/Claude 有执行 adapter。其余收进“其他助手”，提供官方安装入口或未支持说明。本轮机器快照为 Codex 0.163.0、Claude 2.1.273 installed/configured，Pi 0.85.1 installed/unsupported，Gemini/OpenCode 未找到；这不证明远端认证、额度或真实推理可用。
 
 版本与认证分开：固定 `codex login status`，Claude 使用默认 JSON 的 `claude auth status`，只保留登录状态和白名单认证方式。默认探针 2.5 秒、并发 2、缓存 15 秒；原始 stdout/stderr 不送界面。发现不会触发登录或模型；未登录时明确按钮才启动固定 `codex login` / `claude auth login`。renderer 不能指定 executable、argv 或环境。显式 Codex 路径覆盖失效不暗中换候选。
 
