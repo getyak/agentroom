@@ -864,6 +864,14 @@ final class RoomMatrixTransport {
         }
     }
 
+    func refreshContacts(owner: RoomMatrixOwner) async {
+        guard self.owner == owner else { return }
+        if account == nil, hasSavedAccount { await restore(owner: owner) }
+        guard self.owner == owner else { return }
+        scheduleRoomRefresh(epoch: epoch)
+        await roomRefresh?.value
+    }
+
     private func scheduleRoomRefresh(epoch currentEpoch: UUID) {
         guard epoch == currentEpoch, let client else { return }
         needsRoomRefresh = true

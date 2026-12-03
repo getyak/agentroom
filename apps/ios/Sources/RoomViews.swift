@@ -65,6 +65,13 @@ struct RoomRootView: View {
                 clearExcerptDraft(route)
             } catch {}
         }
+        .onChange(of: store.incomingContact, initial: true) { _, route in
+            guard let route, store.accountSessionID == route.sessionID else { return }
+            store.clearIncomingContact()
+            sheet = nil
+            friendPath = [.contact(route)]
+            tab = .friends
+        }
         .onChange(of: store.incomingInvite, initial: true) { _, invite in
             if let invite { sheet = .incomingInvite(invite) }
         }
@@ -526,12 +533,23 @@ private struct RoomChatList: View {
                 if store.canMute(chat) { muteChat(chat, preference: preference) }
             }
         }
+        .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
         .contextMenu {
+            let sessionID = store.accountSessionID
+            if chat.unreadCount > 0 && store.canMarkRead(chat) {
+                Button("Mark as read", systemImage: "envelope.open") {
+                    Task { await store.markRead(chat, sessionID: sessionID) }
+                }
+                .accessibilityIdentifier("room-chat-mark-read")
+            }
             if let preference, !store.organizationPending(for: chat) {
                 pinChat(chat, preference: preference)
                 archiveChat(chat, preference: preference)
                 if store.canMute(chat) { muteChat(chat, preference: preference) }
             }
+        } preview: {
+            RoomChatRow(chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
+                .roomContextPreview()
         }
     }
 
@@ -651,6 +669,7 @@ private struct RoomAgentList: View {
 
     @State private var search = ""
     @State private var filter = RoomAgentDirectoryFilter()
+    @State private var agentToShare: RoomAgent?
 
     private var statuses: [String] {
         let available = store.agents.map(\.status).filter { !$0.isEmpty }
@@ -704,7 +723,9 @@ private struct RoomAgentList: View {
             ToolbarItem(placement: .topBarLeading) { filterMenu }
         }
         .refreshable { await store.refresh() }
+        .sheet(item: $agentToShare) { agent in RoomShareAgentView(store: store, agent: agent) }
         .onChange(of: store.accountSessionID) {
+            agentToShare = nil
             filter = RoomAgentDirectoryFilter()
             search = ""
         }
@@ -774,6 +795,16 @@ private struct RoomAgentList: View {
             }
             .roomDirectoryListRow()
             .accessibilityIdentifier("room-agent-\(agent.id)")
+            .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
+            .contextMenu {
+                if store.canShareAgent(agent) {
+                    Button("Share Agent", systemImage: "square.and.arrow.up") { agentToShare = agent }
+                        .accessibilityIdentifier("room-agent-row-share")
+                }
+            } preview: {
+                RoomDirectoryRow(name: agent.name, detail: agent.summary, kind: .agent, status: statusTitle(agent.status))
+                    .roomContextPreview()
+            }
         }
     }
 }
@@ -1019,11 +1050,31 @@ private struct RoomFriendsList: View {
 
     @State private var search = ""
     @State private var filter = RoomContactDirectoryFilter()
+    @State private var sheet: Sheet?
+    @State private var removing: Removal?
+
+    private enum Sheet: Identifiable {
+        case edit(RoomContactRoute, RoomContactPreference)
+        case share(String, URL, encrypted: Bool)
+
+        var id: String {
+            switch self {
+            case .edit(let route, _): "edit-\(route.code)"
+            case .share(_, let url, _): url.absoluteString
+            }
+        }
+    }
+
+    private struct Removal {
+        let route: RoomContactRoute
+        let version: Int
+    }
 
     private struct Contact: Identifiable {
         let id: String
         let name: String
         let friend: RoomFriend?
+        let canMessage: Bool
         let preference: RoomContactPreference?
         let agentNames: [String]
 
@@ -1035,14 +1086,15 @@ private struct RoomFriendsList: View {
     }
 
     private var contacts: [Contact] {
-        let friends = Dictionary((store.acceptedFriends + store.friends).map { ($0.id, $0) },
+        let friends = Dictionary((store.friends + store.socialDirectoryContacts).map { ($0.id, $0) },
                                  uniquingKeysWith: { current, _ in current })
+        let canMessage = Set(store.friends.map(\.id))
         let invitations = Dictionary(grouping: store.receivedAgentInvitations, by: \.owner.code)
         return Set(friends.keys).union(invitations.keys).compactMap { id in
             let friend = friends[id]
             let shares = invitations[id] ?? []
             guard let name = friend?.name ?? shares.first?.owner.name else { return nil }
-            return Contact(id: id, name: name, friend: friend, preference: store.contactPreferences?[id],
+            return Contact(id: id, name: name, friend: friend, canMessage: canMessage.contains(id), preference: store.contactPreferences?[id],
                            agentNames: shares.map(\.agent.name))
         }.sorted { lhs, rhs in
             let leftFavorite = lhs.preference?.favorite == true
@@ -1103,7 +1155,15 @@ private struct RoomFriendsList: View {
                 if !visible.isEmpty {
                     Section("Contacts") {
                         ForEach(visible) { contact in
-                            contactRow(contact).roomDirectoryListRow()
+                            contactRow(contact)
+                                .roomDirectoryListRow()
+                                .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
+                                .contextMenu {
+                                    contactMenu(contact)
+                                } preview: {
+                                    RoomDirectoryRow(name: contact.name, detail: contact.id, kind: .person)
+                                        .roomContextPreview()
+                                }
                         }
                     }
                 }
@@ -1117,11 +1177,23 @@ private struct RoomFriendsList: View {
                             }
                             .roomDirectoryListRow()
                             .accessibilityIdentifier("room-friend-matrix-\(contact.id)")
+                            .contentShape(.contextMenuPreview, .rect(cornerRadius: 14))
+                            .contextMenu {
+                                if let peer = contact.peer {
+                                    Button("Share contact", systemImage: "square.and.arrow.up") {
+                                        shareMatrixContact(contact, peer: peer, owner: owner)
+                                    }
+                                    .accessibilityIdentifier("room-matrix-contact-share-action")
+                                }
+                            } preview: {
+                                RoomDirectoryRow(name: contact.title, detail: contact.peer ?? "", kind: .person)
+                                    .roomContextPreview()
+                            }
                         }
                     }
                 }
             }
-            if filter.scope == .encrypted, let owner = setupOwner {
+            if filter.includesEncrypted, query.isEmpty, let owner = setupOwner {
                 Section {
                     NavigationLink {
                         RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
@@ -1144,10 +1216,38 @@ private struct RoomFriendsList: View {
             }
         }
         .refreshable {
-            await store.refreshReceivedAgents()
+            let owner = store.matrixOwner
+            let sessionID = store.accountSessionID
             await store.refresh()
+            guard store.accountSessionID == sessionID, !Task.isCancelled else { return }
+            if store.receivedAgentInvitationError != nil { await store.refreshReceivedAgents() }
+            if let owner, store.matrixOwner == owner { await matrix.refreshContacts(owner: owner) }
+        }
+        .sheet(item: $sheet) { item in
+            switch item {
+            case .edit(let route, let preference):
+                RoomContactPreferencesEditor(store: store, preference: preference, accountSessionID: route.sessionID)
+            case .share(let name, let url, let encrypted):
+                RoomContactSharingView(name: name, url: url, encrypted: encrypted)
+            }
+        }
+        .confirmationDialog("Remove friend?", isPresented: Binding(
+            get: { removing != nil },
+            set: { if !$0 { removing = nil } }
+        ), titleVisibility: .visible) {
+            if let removing {
+                Button("Remove friend", role: .destructive) {
+                    Task { await store.removeFriend(removing.route, version: removing.version) }
+                }
+                .accessibilityIdentifier("room-contact-confirm-remove")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This ends the friendship and its Agent access. You can send a new friend request later.")
         }
         .onChange(of: store.accountSessionID) {
+            sheet = nil
+            removing = nil
             filter = RoomContactDirectoryFilter()
             search = ""
         }
@@ -1206,7 +1306,7 @@ private struct RoomFriendsList: View {
         let caption = alias ?? contact.friend?.summary ?? contact.id
         let favorite = contact.preference?.favorite == true
         let hidden = contact.preference?.hidden == true ? String(localized: "Hidden contact") : ""
-        if let friend = contact.friend {
+        if contact.canMessage {
             HStack(spacing: 8) {
                 Button {
                     Task {
@@ -1218,7 +1318,7 @@ private struct RoomFriendsList: View {
                     RoomDirectoryRow(name: contact.name, detail: caption, kind: .person, status: hidden, favorite: favorite)
                 }
                 .buttonStyle(.plain)
-                .accessibilityIdentifier("room-friend-\(friend.id)")
+                .accessibilityIdentifier("room-friend-\(contact.id)")
                 Button { openContact(route) } label: {
                     Image(systemName: "info.circle")
                         .font(.body)
@@ -1233,9 +1333,109 @@ private struct RoomFriendsList: View {
         } else {
             NavigationLink(value: RoomWorkspaceDestination.contact(route)) {
                 RoomDirectoryRow(name: contact.name, detail: caption, kind: .person,
-                                 status: hidden.isEmpty ? String(localized: "Shared Agents") : hidden, favorite: favorite)
+                                 status: hidden.isEmpty && contact.friend == nil ? String(localized: "Shared Agents") : hidden,
+                                 favorite: favorite)
             }
             .accessibilityIdentifier("room-agent-owner-\(contact.id)")
+        }
+    }
+
+    @ViewBuilder
+    private func contactMenu(_ contact: Contact) -> some View {
+        let route = RoomContactRoute(code: contact.id, sessionID: store.accountSessionID)
+        let preference = store.contactPreferences?[contact.id] ?? RoomContactPreference(code: contact.id)
+        if let chat = store.chats.first(where: { $0.kind == .friend && $0.id == contact.id && $0.unreadCount > 0 }) {
+            Button("Mark as read", systemImage: "envelope.open") {
+                Task { await store.markRead(chat, sessionID: route.sessionID) }
+            }
+            .accessibilityIdentifier("room-contact-mark-read")
+        }
+        if store.contactPreferences != nil {
+            Button("Edit tags", systemImage: "tag") { sheet = .edit(route, preference) }
+                .accessibilityIdentifier("room-contact-tags-action")
+            Button {
+                var updated = preference
+                updated.favorite.toggle()
+                updatePreference(updated, route: route)
+            } label: {
+                Label(LocalizedStringKey(preference.favorite ? "Unpin contact" : "Pin contact"),
+                      systemImage: preference.favorite ? "pin.slash" : "pin")
+            }
+            .accessibilityIdentifier("room-contact-pin-action")
+            Button {
+                var updated = preference
+                updated.hidden.toggle()
+                updatePreference(updated, route: route)
+            } label: {
+                Label(LocalizedStringKey(preference.hidden ? "Restore contact" : "Archive contact"),
+                      systemImage: preference.hidden ? "tray.and.arrow.up" : "archivebox")
+            }
+            .accessibilityIdentifier("room-contact-archive-action")
+        }
+        if let url = store.contactShareURL(route) {
+            Button("Share contact", systemImage: "square.and.arrow.up") { sheet = .share(contact.name, url, encrypted: false) }
+                .accessibilityIdentifier("room-contact-share-action")
+        }
+        if let version = store.removableFriendVersion(route) {
+            Button("Remove friend", systemImage: "person.crop.circle.badge.minus", role: .destructive) {
+                removing = Removal(route: route, version: version)
+            }
+            .accessibilityIdentifier("room-contact-remove-action")
+        }
+    }
+
+    private func shareMatrixContact(_ contact: RoomMatrixRoom, peer: String, owner: RoomMatrixOwner) {
+        let componentCharacters = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
+        guard store.matrixOwner == owner, matrix.owner == owner,
+              matrix.rooms.contains(where: { $0.id == contact.id && $0.peer == peer && $0.contactGeneration == contact.contactGeneration }),
+              let encoded = peer.addingPercentEncoding(withAllowedCharacters: componentCharacters),
+              let url = URL(string: "https://matrix.to/#/" + encoded) else { return }
+        sheet = .share(contact.title, url, encrypted: true)
+    }
+
+    private func updatePreference(_ preference: RoomContactPreference, route: RoomContactRoute) {
+        Task {
+            do {
+                try await store.saveContactPreference(preference, expectedSessionID: route.sessionID)
+            } catch {
+                guard store.accountSessionID == route.sessionID, !Task.isCancelled else { return }
+                store.errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct RoomContactSharingView: View {
+    let name: String
+    let url: URL
+    let encrypted: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    RoomIdentityRow(name: name, detail: "", kind: .person)
+                        .listRowBackground(Color.clear)
+                }
+                Section {
+                    RoomLinkShareActions(url: url, name: name)
+                } footer: {
+                    if encrypted {
+                        Text("This link opens the Matrix profile. Your encrypted chats stay private.")
+                    } else {
+                        Text("People with the link can look up this contact and send their own friend request.")
+                    }
+                }
+            }
+            .roomList()
+            .navigationTitle("Share contact")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("room-contact-share-done")
+                }
+            }
         }
     }
 }
@@ -1567,6 +1767,12 @@ enum RoomTheme {
 }
 
 extension View {
+    fileprivate func roomContextPreview() -> some View {
+        padding(16)
+            .frame(width: 300, alignment: .leading)
+            .background(RoomTheme.surface, in: .rect(cornerRadius: 14))
+    }
+
     fileprivate func roomDirectoryListRow() -> some View {
         listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 2, trailing: 16))
             .listRowBackground(Color.clear)

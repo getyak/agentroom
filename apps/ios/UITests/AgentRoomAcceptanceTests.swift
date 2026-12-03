@@ -531,6 +531,61 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testFriendsDirectoryLongPressAndShare() async throws {
+        struct DirectoryContacts: Decodable { let favorite: String; let hidden: String; let other: String }
+        struct FollowedContact: Decodable { let code: String }
+
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Friends", in: app))
+        let friend = identified("room-friend-" + contacts.favorite, in: app)
+        wait(friend)
+        let following: FollowedContact = try await read("follow-directory-contact", at: endpoint)
+        let followed = identified("room-agent-owner-" + following.code, in: app)
+        tap(followed)
+        wait(identified("room-contact-identity", in: app))
+        XCTAssertFalse(identified("room-agent-owner-message", in: app).exists)
+        back(in: app)
+
+        wait(friend)
+        friend.press(forDuration: 1)
+        wait(identified("room-contact-tags-action", in: app))
+        wait(identified("room-contact-pin-action", in: app))
+        wait(identified("room-contact-remove-action", in: app))
+        capture("Friends lifted contact menu", in: app)
+        tap(identified("room-contact-share-action", in: app))
+        tap(identified("room-share-copy", in: app))
+        XCTAssertEqual(identified("room-share-copy", in: app).label, "Link copied")
+        tap(identified("room-share-qr", in: app))
+        wait(identified("room-share-qr-image", in: app))
+        capture("Friends contact QR code", in: app)
+        tap(identified("room-share-qr-done", in: app))
+        tap(identified("room-contact-share-done", in: app))
+
+        wait(friend)
+        friend.press(forDuration: 1)
+        tap(identified("room-contact-archive-action", in: app))
+        XCTAssertTrue(friend.waitForNonExistence(timeout: 15))
+        tap(identified("room-contact-filter", in: app))
+        tap(identified("room-show-hidden-contacts", in: app))
+        wait(friend)
+        friend.press(forDuration: 1)
+        tap(identified("room-contact-archive-action", in: app))
+        tap(identified("room-contact-filter", in: app))
+        tap(identified("room-contact-filter-reset", in: app))
+        wait(friend)
+    }
+
+    @MainActor
     func testCompactDirectoryFilters() async throws {
         struct DirectoryContacts: Decodable { let favorite: String; let hidden: String; let other: String }
 

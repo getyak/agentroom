@@ -1740,7 +1740,7 @@ private extension RoomShareAudience {
     }
 }
 
-private struct RoomShareAgentView: View {
+struct RoomShareAgentView: View {
     let store: RoomStore
     let agent: RoomAgent
 
@@ -1991,11 +1991,9 @@ private struct RoomShareAgentView: View {
                 .accessibilityIdentifier("room-agent-share-receipt-\(share.audience ?? "")")
                 .listRowBackground(RoomTheme.surface)
             if !share.isExpired {
-                ShareLink(item: share.url, subject: Text(share.name ?? trimmedName)) {
-                    Label("Share link", systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("room-agent-share-link")
-                .listRowBackground(RoomTheme.surface)
+                RoomLinkShareActions(url: share.url, name: share.name ?? trimmedName,
+                                     shareIdentifier: "room-agent-share-link")
+                    .id(share.id)
             }
         } header: {
             Text("Link created")
@@ -2218,7 +2216,8 @@ private struct RoomManageSharesView: View {
                                 RoomShareAccessRow(share: share, friends: store.friends)
                                     .accessibilityIdentifier("room-agent-share-active-\(share.resolvedAudience?.rawValue ?? "unknown")-\(share.id)")
                                 if sharesVerified, share.resolvedAudience != nil && !share.isExpired {
-                                    ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
+                                    RoomLinkShareActions(url: share.url, name: share.name ?? agent.name)
+                                        .id(share.id)
                                 }
                                 if store.hasPendingShareRenewal(share, agent: agent) {
                                     Button { renew(share) } label: {

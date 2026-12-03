@@ -1,4 +1,7 @@
+import CoreImage.CIFilterBuiltins
+import CoreTransferable
 import SafariServices
+import UniformTypeIdentifiers
 import SwiftUI
 import UIKit
 import WebKit
@@ -263,12 +266,14 @@ private extension RoomContactProfile.Relationship {
         switch self {
         case .acceptedFriend: "Friend"
         case .mutualContact: "Mutual follows"
+        case .following: "Following"
+        case .follower: "Follows you"
         case .shareOnly: "Agent invitations only"
         }
     }
 }
 
-private struct RoomContactPreferencesEditor: View {
+struct RoomContactPreferencesEditor: View {
     let store: RoomStore
     let accountSessionID: UUID
 
@@ -629,4 +634,107 @@ private struct RoomSharedWebsite: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> SFSafariViewController { SFSafariViewController(url: url) }
     func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+}
+
+
+struct RoomLinkShareActions: View {
+    let url: URL
+    let name: String
+    var shareIdentifier = "room-share-link"
+
+    private enum Sheet: String, Identifiable {
+        case qr, website
+        var id: Self { self }
+    }
+
+    @State private var sheet: Sheet?
+    @State private var copied = false
+
+    var body: some View {
+        Group {
+            ShareLink(item: url, subject: Text(name)) {
+                Label("Share link", systemImage: "square.and.arrow.up")
+            }
+            .accessibilityIdentifier(shareIdentifier)
+            .sheet(item: $sheet) { sheet in
+                switch sheet {
+                case .qr: RoomShareQRCode(url: url, name: name)
+                case .website: RoomSharedWebsite(url: url).ignoresSafeArea()
+                }
+            }
+            Button(copied ? "Link copied" : "Copy link", systemImage: copied ? "checkmark" : "link") {
+                UIPasteboard.general.url = url
+                copied = true
+                AccessibilityNotification.Announcement(String(localized: "Link copied")).post()
+            }
+            .accessibilityIdentifier("room-share-copy")
+            Button("Show QR code", systemImage: "qrcode") { sheet = .qr }
+                .accessibilityIdentifier("room-share-qr")
+            Button("Open in browser", systemImage: "safari") { sheet = .website }
+                .accessibilityIdentifier("room-share-browser")
+        }
+        .listRowBackground(RoomTheme.surface)
+    }
+}
+
+private struct RoomShareQRCode: View {
+    let url: URL
+    let name: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 20) {
+                    Text(name).font(.title2.weight(.semibold)).multilineTextAlignment(.center)
+                    if let png = Self.png(for: url), let qr = UIImage(data: png) {
+                        Image(uiImage: qr)
+                            .interpolation(.none)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: 228, maxHeight: 228)
+                            .accessibilityLabel("Share link QR code")
+                            .accessibilityIdentifier("room-share-qr-image")
+                        ShareLink(item: QRImage(png: png), preview: SharePreview(Text(name), image: Image(uiImage: qr))) {
+                            Label("Share QR image", systemImage: "square.and.arrow.up")
+                        }
+                        .roomProminentButtonStyle()
+                    } else {
+                        Text("Couldn’t create a QR code. Share the link instead.")
+                        ShareLink(item: url)
+                    }
+                }
+                .padding(24)
+                .frame(maxWidth: .infinity)
+            }
+            .background(RoomTheme.page.ignoresSafeArea())
+            .navigationTitle("QR code")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { dismiss() }.accessibilityIdentifier("room-share-qr-done")
+                }
+            }
+        }
+    }
+
+    private struct QRImage: Transferable {
+        let png: Data
+
+        static var transferRepresentation: some TransferRepresentation {
+            DataRepresentation(exportedContentType: .png) { $0.png }
+        }
+    }
+
+    private static func png(for url: URL) -> Data? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(url.absoluteString.utf8)
+        filter.correctionLevel = "M"
+        guard let code = filter.outputImage else { return nil }
+        let extent = code.extent.insetBy(dx: -4, dy: -4)
+        let padded = code.composited(over: CIImage(color: .white).cropped(to: extent))
+        let scaled = padded.transformed(by: CGAffineTransform(scaleX: 10, y: 10))
+        guard let image = CIContext().createCGImage(scaled, from: scaled.extent) else { return nil }
+        return UIImage(cgImage: image).pngData()
+    }
 }

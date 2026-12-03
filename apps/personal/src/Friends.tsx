@@ -554,7 +554,9 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     : openedRoom === undefined && shareTarget?.kind === "agent" ? shareTarget : openedRoom;
   const groupInvite = webWorkspace?.groupId && state?.rooms?.find(item => item.id === webWorkspace.groupId && item.membership === "invited");
   const inviteToken = shareTarget?.kind === "friend" ? shareTarget.token : undefined;
-  const showShareEntry = browser && Boolean(shareTarget) && !continueInBrowser;
+  const sharedContactCode = shareTarget?.kind === "contact" ? shareTarget.code : undefined;
+  const showShareEntry = browser && Boolean(shareTarget) && !sharedContactCode && !continueInBrowser;
+  const [sharedContactRetry, setSharedContactRetry] = useState(0);
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [showHiddenContacts, setShowHiddenContacts] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -667,6 +669,21 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     return () => { active = false; };
   }, [inviteToken]);
 
+  useEffect(() => {
+    if (!sharedContactCode || !profileCode) return;
+    let active = true;
+    const current = () => active && accountKey(getSnapshot().state) === activeAccountKey;
+    setError("");
+    setCandidate(null);
+    const fields = !browser && state?.auth?.signedIn ? { expectedProfileCode: profileCode } : {};
+    void act<Candidate>("lookup", { code: sharedContactCode, ...fields }).then(result => {
+      if (current()) setCandidate(result);
+    }, failure => {
+      if (current()) setError(errorText(failure));
+    });
+    return () => { active = false; };
+  }, [sharedContactCode, profileCode, activeAccountKey, getSnapshot, browser, state?.auth?.signedIn, sharedContactRetry]);
+
   const candidatePreviewToken = candidate?.socialProfile ? candidate.token : undefined;
   useEffect(() => {
     if (!candidatePreviewToken || !profileCode || showShareEntry) return;
@@ -770,6 +787,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         if (!target) throw new Error("请粘贴同一 AgentRoom 好友服务生成的分享链接");
         if (target.kind === "agent") { setOpenedRoom(target); return; }
         if (target.kind === "card") { setCardLink(friendShareUrl(origin, target)); return; }
+        if (target.kind === "contact") {
+          const result = await actAsProfile<Candidate>("lookup", { code: target.code });
+          if (currentSearch()) setCandidate(result);
+          return;
+        }
         const result = await act<Pick<Candidate, "person" | "socialProfile">>("preview", { token: target.token });
         if (currentSearch()) setCandidate({ ...result, token: target.token });
       } else if (supportsEmailDiscovery && profileCode && fullEmail.test(value)) {
@@ -1003,7 +1025,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
 
   return <><div className="friends-panel" data-testid="friends-panel">
     {(visibleError || friendsUnavailable) && <p role="alert" className="friends-error" data-testid={visibleError ? "friends-error" : "friends-unconfigured"}>
-      {visibleError || "暂时无法连接好友服务。"} <button type="button" className="friends-text" onClick={() => { setError(""); void refresh({ fresh: true }); }}>重试</button>
+      {visibleError || "暂时无法连接好友服务。"} <button type="button" className="friends-text" onClick={() => {
+        setError("");
+        if (sharedContactCode) setSharedContactRetry(attempt => attempt + 1);
+        void refresh({ fresh: true });
+      }}>重试</button>
     </p>}
     {notice && !profileFriend && <p role="status" className="friends-notice" data-testid="friends-notice">{notice}</p>}
     {matrixDirectory && <>
@@ -1016,6 +1042,10 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       {matrix.directory}
     </>}
     {!state && !visibleError && <p role="status" className="friends-muted">正在连接好友服务…</p>}
+    {sharedContactCode && state?.enabled && !state.profile && <section className="friends-card" data-testid="friends-contact-share">
+      <h2>打开联系人名片</h2>
+      <p>{state.auth?.required ? "登录后即可查看名片并发送好友申请。" : "创建名片后即可发送好友申请。"}</p>
+    </section>}
     {state?.enabled && !state.profile && <>
       {candidate && <div className="friends-invite-preview" data-testid="friends-invite-preview">
         {candidate.socialProfile ? <SocialProfileCard profile={candidate.socialProfile} origin={origin} /> :
@@ -1030,6 +1060,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
     </>}
     {accountOnly && state?.profile && (signedInAccount ? profileCard :
       <p className="friends-muted">当前好友服务尚未开通账号登录。</p>)}
+    {sharedContactCode && state?.profile && !candidate && !visibleError &&
+      <p role="status" data-testid="friends-contact-share-loading">正在查找联系人…</p>}
     {!accountOnly && state?.profile && (groupInvite ? <>
       <button type="button" className="friends-button" onClick={webWorkspace?.onCloseChat} data-testid="friends-group-back"><ArrowLeft size={16} />会话</button>
       <FriendRooms rooms={[groupInvite]} friends={[]} open={openGroup} refresh={refresh} inviteOnly onDecline={webWorkspace?.onCloseChat} />
@@ -1066,11 +1098,11 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         } : undefined}
         onBack={webWorkspace?.onCloseChat ?? (() => setSelected(null))} />}
       </> : <>
-      {!matrix && focusAddFriend && addFriend}
+      {!sharedContactCode && !matrix && focusAddFriend && addFriend}
       {agentToShare ? <SharedAgentIdentity name={agentToShare.name} owner={state.profile.name}>
         <p>选择或新建好友群，在群内确认可以使用这位 Agent 的账号。</p>
-      </SharedAgentIdentity> : !candidate?.token && profileCard}
-      {!matrix && !focusAddFriend && addFriend}
+      </SharedAgentIdentity> : !candidate?.token && !sharedContactCode && profileCard}
+      {!sharedContactCode && !matrix && !focusAddFriend && addFriend}
       {!browser && !agentToShare && !shareTarget && receivedInvitations()}
       {cardLink && <p className="friends-card"><a className="friends-button" href={cardLink} data-testid="friends-open-agent-card">打开 Agent 名片</a></p>}
       {emailUnavailable && <section className="friends-card" data-testid="friends-email-unavailable">
@@ -1103,11 +1135,12 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         </div>
       </div>}
       {!matrix && candidate?.token && !agentToShare && profileCard}
-      {!!incoming.length && <section className="friends-list" aria-label="收到的申请"><h3>收到的申请</h3>{incoming.map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-incoming-${item.person.code}`}>
+      {incoming.some(item => !sharedContactCode || item.person.code === sharedContactCode) && <section className="friends-list" aria-label="收到的申请"><h3>收到的申请</h3>{incoming.filter(item => !sharedContactCode || item.person.code === sharedContactCode).map(item => <div key={item.person.code} className="friends-row" data-testid={`friends-incoming-${item.person.code}`}>
         <span><strong>{item.person.name}</strong><small>{item.source === "invite" ? "通过你的邀请链接" : item.person.code}</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} onClick={() => void respond(item, "accept")} data-testid={`friends-accept-${item.person.code}`}>接受</button>
           <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "decline")} data-testid={`friends-decline-${item.person.code}`}>拒绝</button></div>
       </div>)}</section>}
+      {!sharedContactCode && <>
       {!!outgoing.length && <section className="friends-list" aria-label="发出的申请"><h3>等待接受</h3>{outgoing.map(item => <div key={item.person.code} className="friends-row">
         <span><strong>{item.person.name}</strong><small>{item.person.code}</small></span>
         <button type="button" className="friends-text" disabled={busy} onClick={() => void respond(item, "withdraw")} data-testid={`friends-withdraw-${item.person.code}`}>撤回</button>
@@ -1135,6 +1168,8 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
         </div>) : <p className="friends-muted">{matrix ? "还没有旧版好友。" : "还没有好友。"}</p>}
       </section>
       {browser && !webWorkspace && !shareTarget && state.auth?.signedIn && <PairedRunnerPanel key={state.profile.code} accountScope={state.profile.code} />}
+      </>}
     </>)}
+    {browser && sharedContactCode && <a className="friends-text" href="/friends">返回 AgentRoom 好友</a>}
   </div>{agentControls}</>;
 }
