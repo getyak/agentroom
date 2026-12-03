@@ -1998,7 +1998,7 @@ private struct RoomManageSharesView: View {
         let current = await store.listShares(agent, reportError: { error in
             if store.accountSessionID == session && !Task.isCancelled { problem = error }
         })
-        guard store.accountSessionID == session, !Task.isCancelled, let current else { return }
+        guard store.accountSessionID == session, !Task.isCancelled else { return }
         shares = current
     }
 
