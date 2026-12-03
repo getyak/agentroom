@@ -60,6 +60,7 @@ import { findUpdate } from "./update-release";
 declare const __APP_VERSION__: string;
 declare const __APP_REVISION__: string;
 declare const __AGENTROOM_FRIENDS_URL__: string;
+declare const __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__: string;
 
 protocol.registerSchemesAsPrivileged([
   { scheme: "agentroom-artifact", privileges: { standard: true, secure: true, supportFetchAPI: false, allowServiceWorkers: false } },
@@ -85,6 +86,8 @@ const personalMode = workspaceProfile.testMode || process.env.AGENTSTUDIO_WORKSP
 const appIcon = join(__dirname, "app-icon.png");
 const friendsServiceUrl = process.env.AGENTROOM_FRIENDS_URL?.trim() ||
   __AGENTROOM_FRIENDS_URL__ || defaultFriendsOrigin;
+const matrixDiscoveryOrigin = process.env.AGENTROOM_MATRIX_DISCOVERY_ORIGIN?.trim() ||
+  __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__;
 const devServerUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
 const rendererHtml = join(__dirname, personalMode ? "../renderer/personal/index.html" : "../renderer/index.html");
 const rendererFileUrl = pathToFileURL(rendererHtml).href;
@@ -930,7 +933,7 @@ if (!gotLock) {
           });
       }
       matrixHost = new MatrixHost(dir, devServerUrl, () => {
-        personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection());
+        personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection(matrixDiscoveryOrigin));
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
       }, snapshot => {
         if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
@@ -1035,7 +1038,7 @@ if (!gotLock) {
       try { restored = await personalServices!.restore(); }
       catch { personalStartupFailed = true; return; }
       await personalHost?.start();
-      personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection());
+      personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection(matrixDiscoveryOrigin));
       if (restored) for (const instance of await personalServices!.registrations()) await registerNativeInstance(instance);
       if (restored) await personalHost!.syncNativeServices(await personalServices!.snapshot());
     })().catch(() => { /* request() exposes runtime errors without exposing provider diagnostics */ });
@@ -1043,7 +1046,7 @@ if (!gotLock) {
     createWindow();
     if (waitingAgentCard) { openAgentCardWindow(waitingAgentCard); waitingAgentCard = null; }
     void matrixHost?.startSaved()
-      .then(() => personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection()))
+      .then(() => personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection(matrixDiscoveryOrigin)))
       .catch(() => { /* The Matrix view exposes restoration errors. */ });
     app.on("activate", () => {
       if (!automation.visible) return;
