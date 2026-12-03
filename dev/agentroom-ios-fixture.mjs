@@ -245,6 +245,7 @@ await new Promise((resolve, reject) => {
   sourceGateway.listen(0, '127.0.0.1', resolve);
 });
 const pairingCode = token();
+let pendingPairingPrompt;
 const sourceOrigin = 'http://127.0.0.1:' + sourceGateway.address().port;
 const execute = async ({ signal } = {}) => {
   if (heldRuns.size && workspace?.worker.current) {
@@ -284,7 +285,7 @@ async function waitForExactRead(runId, phase) {
 async function openWorkspace(folder, mobileCompanion) {
   const server = await createPersonalServer({
     dataDir: join(directory, folder), port: 0, friendsOrigin: friends.origin, assistantManager: false,
-    mobileCompanion,
+    mobileCompanion, onMobilePairingPrompt: mobileCompanion ? prompt => { pendingPairingPrompt = prompt; } : undefined,
     ...(!model && {
       discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true,
         auth: { status: 'configured' }, execution: { supported: true } }] }),
@@ -392,6 +393,10 @@ control = createServer(async (request, response) => {
     if (command === 'code') {
       const code = codes.get(emails.phone);
       return responseJSON(response, { code: code ?? null });
+    }
+    if (command === 'pairing-prompt') {
+      if (!pendingPairingPrompt || pendingPairingPrompt.expiresAt <= Date.now()) return responseJSON(response, {}, 404);
+      return responseJSON(response, { code: pendingPairingPrompt.code });
     }
     if (command === 'hold-account-state' && !accountStateGate) {
       advertiseSignInProviders = true;
@@ -672,7 +677,11 @@ control = createServer(async (request, response) => {
         failed: false, text: 'Confirmed on the Desktop Group Agent.' }, peerAuth);
       return responseJSON(response, { ok: state === 'finished' });
     }
-    if (command === 'visitor-request') {
+    if (command === 'visitor-request' || command === 'pairing-visitor-request') {
+      if (command === 'pairing-visitor-request') {
+        await desktop('/friends', { action: 'card-create', clientId: randomUUID(), localAgentId: agentId,
+          audience: 'public', name: 'Pairing test Agent', requireApproval: true });
+      }
       const { cards } = await desktop('/friends', { action: 'card-list' });
       const card = cards.find(item => item.audience === 'public');
       if (!card) return responseJSON(response, {}, 404);
@@ -739,15 +748,17 @@ control = createServer(async (request, response) => {
       if (!response.destroyed) return responseJSON(response, { ok: false }, 409);
       return;
     }
-    if (command === 'read-source') {
+    if (command === 'read-source' || command === 'read-paired-source') {
       const live = workspace.store.get('thread', thread.id);
       const prompts = live?.messages.filter(message => message.role === 'user' && message.text === ownedPrompt) ?? [];
       const ownedRun = model && live?.runs.find(item => item.messageId === prompts[0]?.id &&
         item.status === 'completed' && item.localAgentId === 'codex' && item.executionSnapshot?.model === model);
       const reply = ownedRun && live.messages.some(message => message.role === 'assistant' && message.runId === ownedRun.id &&
         matchesReply(message.text, inference.owned));
-      const pairingCount = accountWorkspaceEnabled ? workspace.store.list('mobile_companion_device').length : 0;
-      return responseJSON(response, { ok: prompts.length === 1 && (!inference || Boolean(reply)) && pairingCount === 0 });
+      const expectedPairingCount = command === 'read-paired-source' ? 1 : 0;
+      const pairingMatches = !accountWorkspaceEnabled ||
+        workspace.store.list('mobile_companion_device').length === expectedPairingCount;
+      return responseJSON(response, { ok: prompts.length === 1 && (!inference || Boolean(reply)) && pairingMatches });
     }
     if (command === 'source-identity' || command === 'check-source-retired') {
       const sourceId = workspace.store.get('setting', 'mobile-companion-source')?.sourceId;

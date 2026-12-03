@@ -284,6 +284,15 @@
 "Workspace" = "工作区";
 "Pair a workspace" = "配对工作区";
 "Pair workspace" = "配对工作区";
+"Request connection" = "请求连接";
+"Requesting connection…" = "正在请求连接…";
+"Request new code" = "请求新配对码";
+"Enter the six-digit code shown in AgentRoom on your Mac." = "输入 Mac 上 AgentRoom 显示的六位配对码。";
+"This code expired. Request a new one from your Mac." = "配对码已过期，请重新请求。";
+"Turn on Tailscale and open AgentRoom on your Mac to see the code." = "打开 Tailscale，并在 Mac 的 AgentRoom 中查看配对码。";
+"This workspace has changed. Refresh and try again." = "工作区已变化，请刷新后再试。";
+"Approvals" = "审批";
+"Workspace unavailable" = "工作区暂不可用";
 "Pairing code" = "配对码";
 "Friends service" = "好友服务";
 "Service address" = "服务地址";

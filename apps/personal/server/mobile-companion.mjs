@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { constants } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { createServer } from 'node:http';
@@ -25,6 +25,9 @@ const approvalConsentPattern = /^[a-f0-9]{64}$/;
 const profilePattern = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
 const accessKind = 'mobile_companion_device';
 const enrollmentKind = 'mobile_companion_enrollment';
+const pairingLifetime = 2 * 60_000;
+const pairingAttempts = 5;
+const shortCodePattern = /^\d{6}$/;
 const sourceKey = 'mobile-companion-source';
 const webEpochKey = 'owned-workspace-relay-epoch';
 const terminalRunPhases = new Set(['completed', 'failed', 'blocked', 'cancelled']);
@@ -43,6 +46,8 @@ const invalid = () => new APIError(400, 'mobile_invalid_input', '请检查填写
 const forbidden = () => new APIError(403, 'mobile_access_denied', '这个操作未获移动端授权');
 const missing = () => new APIError(404, 'mobile_not_found', '找不到这条记录');
 const expired = () => new APIError(409, 'mobile_enrollment_used', '配对码已经使用，请在来源 Mac 生成新配对码');
+const pairingExpired = () => new APIError(409, 'mobile_pairing_expired', '这次配对已失效，请重新请求连接');
+const pairingLimited = () => new APIError(429, 'mobile_pairing_limited', '配对请求过多，请稍后重试');
 const invalidDevice = () => new APIError(401, 'mobile_device_required', '请重新配对此设备');
 const invalidOwner = () => new APIError(401, 'mobile_owner_required', '请使用与来源 Mac 相同的 AgentRoom 账号');
 const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工作区的跨设备访问已撤回');
@@ -118,7 +123,8 @@ export async function verifyCompanionOwner(friends, proof, expectedCode, publicO
   if (!stillCurrent() || sourceState.auth?.signedIn !== true || sourceState.profile?.code !== expectedCode) throw invalidOwner();
   if (retired) throw retiredSource();
   if (phoneState?.profile?.code !== expectedCode) throw invalidOwner();
-  return { stillCurrent, cardScope: sourceState.mobileCardWriteScope && sourceId
+  const pairingSession = /^[a-f0-9]{64}$/.test(phoneState?.pairingSession ?? '') ? phoneState.pairingSession : undefined;
+  return { stillCurrent, pairingSession, cardScope: sourceState.mobileCardWriteScope && sourceId
     ? { sourceId, sourceOrigin: publicOrigin, proof } : undefined };
 }
 
@@ -238,10 +244,11 @@ export function createMobileCompanion({
   config: input, accountWorkspace, store, messenger, decisions, verifyOwner, appendMessage, sharing, groupSharing,
   refreshAgents = async () => {}, onThreadChanged = () => {}, afterDecision = () => {},
   guardRequest = () => {}, beginMutation = () => () => {}, canPublishCatalog = () => true, publishCatalog, publishNotice, ownedWorkspaceRelay, activityRelay,
-  publishThreadIndex, onThreadIndexChanged = () => {},
+  publishThreadIndex, onThreadIndexChanged = () => {}, onPairingPrompt = () => {},
 }) {
   const config = accountWorkspace ? { ...accountWorkspace, allowWebChats: true } : checkConfig(input, true);
   let approvalConsentKey;
+  let pendingPairing, pairingTimer;
   let closing = false;
   let catalogTask, catalogTimer, catalogQueued = false, lastPublished, publishedAt = 0;
   let indexTimer, lastThreadIndex;
@@ -364,14 +371,87 @@ export function createMobileCompanion({
     if (!stillCurrent()) throw invalidOwner();
   }
 
+  function clearPairing() {
+    clearTimeout(pairingTimer);
+    pairingTimer = undefined;
+    if (!pendingPairing) return;
+    pendingPairing = undefined;
+    onPairingPrompt(null);
+  }
+
+  function currentPairing() {
+    if (pendingPairing && (Date.now() >= pendingPairing.expiresAt || !pendingPairing.stillCurrent())) clearPairing();
+    return pendingPairing;
+  }
+
+  async function requestPairing(request, token) {
+    const input = await body(request, ['deviceName', 'clientId', 'sourceId']);
+    const identity = source();
+    if (input.sourceId !== undefined && input.sourceId !== identity.sourceId) throw missing();
+    const deviceName = field(input.deviceName, 80);
+    const attempt = clientId(input.clientId);
+    const { stillCurrent, pairingSession } = await verifyOwner(token, config.ownerCode, identity.sourceId);
+    authorize(stillCurrent);
+    if (!pairingSession) throw upstreamUnavailable();
+    const current = currentPairing();
+    if (current && (current.session !== pairingSession || current.deviceName !== deviceName || current.failures >= pairingAttempts)) {
+      throw pairingLimited();
+    }
+    if (!current || (current.receipt && current.attempt !== attempt)) {
+      clearPairing();
+      const code = String(randomInt(1_000_000)).padStart(6, '0');
+      const expiresAt = Date.now() + pairingLifetime;
+      pendingPairing = { id: randomBytes(32).toString('base64url'), code, expiresAt, deviceName, attempt,
+        session: pairingSession, stillCurrent, failures: 0 };
+      pairingTimer = setTimeout(clearPairing, pairingLifetime);
+      pairingTimer.unref();
+      onPairingPrompt({ code, deviceName, expiresAt });
+    } else if (!current.receipt && !current.shownAgain && current.attempt !== attempt) {
+      current.shownAgain = true;
+      onPairingPrompt({ code: current.code, deviceName, expiresAt: current.expiresAt });
+    }
+    return { requestId: pendingPairing.id, expiresAt: new Date(pendingPairing.expiresAt).toISOString(), ...identity };
+  }
+
+  function grantDevice(identity, name, deviceToken) {
+    const id = digest(deviceToken);
+    store.put(accessKind, { id, name, ownerCode: config.ownerCode, accessEpoch: config.accessEpoch, sourceId: identity.sourceId, pairedAt: now() });
+  }
+
   async function pair(request, token) {
-    const input = await body(request, ['pairingCode', 'deviceName', 'clientId']);
+    const input = await body(request, ['pairingCode', 'deviceName', 'clientId', 'requestId']);
     const pairingCode = input.pairingCode;
     const name = field(input.deviceName, 80);
     const attempt = input.clientId === undefined ? null : clientId(input.clientId);
+    const identity = source();
+    if (input.requestId !== undefined) {
+      if (!attempt || typeof input.requestId !== 'string' || !tokenPattern.test(input.requestId) ||
+          typeof pairingCode !== 'string' || !shortCodePattern.test(pairingCode)) throw invalid();
+      const { stillCurrent, pairingSession } = await verifyOwner(token, config.ownerCode, identity.sourceId);
+      authorize(stillCurrent);
+      const entry = currentPairing();
+      if (!entry || entry.id !== input.requestId || entry.session !== pairingSession || entry.deviceName !== name) throw pairingExpired();
+      if (entry.failures >= pairingAttempts) throw pairingLimited();
+      if (!timingSafeEqual(Buffer.from(entry.code), Buffer.from(pairingCode))) {
+        if (!entry.receipt && ++entry.failures >= pairingAttempts) {
+          onPairingPrompt(null);
+          throw pairingLimited();
+        }
+        throw new APIError(403, 'mobile_pairing_code_incorrect', '配对码不正确，请核对 Mac 上显示的数字');
+      }
+      if (entry.receipt) {
+        if (entry.receipt.attempt !== attempt || !sessionScope(store.get(accessKind, digest(entry.receipt.deviceToken)))) throw pairingExpired();
+        return { deviceToken: entry.receipt.deviceToken, ...identity };
+      }
+      const deviceToken = randomBytes(32).toString('base64url');
+      grantDevice(identity, name, deviceToken);
+      entry.receipt = { attempt, deviceToken };
+      onPairingPrompt(null);
+      return { deviceToken, ...identity };
+    }
     if (typeof pairingCode !== 'string' || !tokenPattern.test(pairingCode)
       || !timingSafeEqual(Buffer.from(config.pairingCodeHash, 'hex'), Buffer.from(digest(pairingCode), 'hex'))) throw forbidden();
-    const { stillCurrent } = await verifyOwner(token, config.ownerCode, source().sourceId);
+    const { stillCurrent } = await verifyOwner(token, config.ownerCode, identity.sourceId);
     authorize(stillCurrent);
     return store.transaction(() => {
       const key = config.pairingCodeHash;
@@ -381,10 +461,10 @@ export function createMobileCompanion({
       if (existing) {
         if (!attempt || existing.deviceHash !== id || !sessionScope(store.get(accessKind, id))) throw expired();
       } else {
-        store.put(accessKind, { id, name, ownerCode: config.ownerCode, accessEpoch: config.accessEpoch, sourceId: source().sourceId, pairedAt: now() });
+        grantDevice(identity, name, deviceToken);
         store.put(enrollmentKind, { id: key, deviceHash: id });
       }
-      return { deviceToken, ...source() };
+      return { deviceToken, ...identity };
     });
   }
 
@@ -721,6 +801,7 @@ export function createMobileCompanion({
 
   async function dispatch(request, path, token, deviceId, access) {
     const method = request.method;
+    if (path === '/pair/request' && method === 'POST') return requestPairing(request, token);
     if (path === '/pair' && method === 'POST') return pair(request, token);
     if (path === '/state' && method === 'GET') return snapshot(access, deviceId);
     if (path === '/device' && method === 'DELETE') {
@@ -784,7 +865,7 @@ export function createMobileCompanion({
       const token = request.headers.authorization?.startsWith('Bearer ') ? request.headers.authorization.slice(7) : null;
       if (!token || !tokenPattern.test(token)) throw invalidOwner();
       let access, deviceId;
-      if (!(path === '/pair' && request.method === 'POST')) {
+      if (!(request.method === 'POST' && (path === '/pair' || path === '/pair/request'))) {
         const credential = request.headers['x-agentroom-device'];
         if (typeof credential !== 'string' || !tokenPattern.test(credential)) throw invalidDevice();
         deviceId = digest(credential);
@@ -839,7 +920,7 @@ export function createMobileCompanion({
     conversationPreferenceKey: thread => canPublishCatalog() && threadAgent(thread)
       ? `workspace/${source().sourceId}/${thread.id}` : undefined,
     conversationPreferenceReady: threadId => indexedThreads.has(threadId),
-    publish, changed, scheduleThreadIndex,
+    publish, changed, scheduleThreadIndex, recheckPairingSession: () => { currentPairing(); },
     async listen() {
       if (accountWorkspace) {
         startPublication();
@@ -856,6 +937,7 @@ export function createMobileCompanion({
     },
     async close() {
       closing = true;
+      clearPairing();
       clearInterval(catalogTimer);
       clearTimeout(indexTimer);
       await webChats?.stop();
