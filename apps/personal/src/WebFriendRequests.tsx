@@ -5,6 +5,7 @@ import { friendAction, friendError } from "./friend-api";
 import { useFriendsAccount } from "./FriendsAccount";
 import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import { WebOwnedApprovalPreviews } from "./WebOwnedApprovalPreviews";
+import { WebAgentAccessRequests } from "./WebAgentAccessRequests";
 
 type Decision =
   | { action: "respond"; code: string; version: number; decision: "accept" | "decline" }
@@ -118,6 +119,8 @@ export function WebFriendRequests({ actorCode, onSessionChanged }: {
           })}
         </section>}
         <ReceivedAgentInvitations actorCode={actorCode} revision={state.revision} scope="pending" reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />
+        {state.cardAccessApprovals && <WebAgentAccessRequests key={`access:${actorCode}`} actorCode={actorCode}
+          revision={state.revision} reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />}
         {state.cardSentRequests && <SentAgentRequests key={`sent:${actorCode}`} actorCode={actorCode} revision={state.revision}
           reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />}
         <WebOwnedApprovalPreviews key={actorCode} actorCode={actorCode} reloadVersion={reloadVersion} onSessionChanged={onSessionChanged} />

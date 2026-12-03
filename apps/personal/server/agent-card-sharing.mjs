@@ -8,6 +8,8 @@ export const agentCardActions = {
   'card-list': ['management'], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
   'card-renew': ['cardId', 'localAgentId', 'expectedExpiresAt', 'shareDuration', 'clientId', 'mobileSource'],
   'card-owned-shares': ['actorCode', 'before'],
+  'card-access-requests': ['actorCode', 'before', 'status'],
+  'card-access-answer': ['actorCode', 'conversationId', 'requestId', 'decision', 'expectedShareExpiresAt'],
   'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-sent-requests': ['actorCode', 'before', 'query', 'status'],
   'card-sent-request-open': ['actorCode', 'requestId'],
@@ -31,11 +33,12 @@ export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'car
 export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
 export const browserBoundAgentCardActions = new Set([
-  'card-received-resume', 'card-received-excerpt-target', 'card-received-send-excerpt', 'card-received-excerpt-receipt',
+  'card-received-resume', 'card-received-excerpt-target', 'card-received-send-excerpt', 'card-received-excerpt-receipt', 'card-access-answer',
 ]);
 const accountAgentCardActions = new Set([
   'card-received', 'card-received-answer', 'card-received-handoff', ...browserBoundAgentCardActions,
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
+  'card-access-requests',
 ]);
 const sentRequestStatuses = new Set(['pending', 'approved', 'denied', 'withdrawn', 'expired']);
 
@@ -168,7 +171,7 @@ export class AgentCardSharing {
       CREATE TABLE IF NOT EXISTS agent_card_messages (
         seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
         client_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created_at INTEGER NOT NULL,
-        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER, web_excerpt_hash TEXT,
+        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER, approval_choice TEXT, web_excerpt_hash TEXT,
         UNIQUE(conversation_id,client_id)
       );
       CREATE INDEX IF NOT EXISTS agent_card_message_conversation ON agent_card_messages(conversation_id,seq);
@@ -187,7 +190,8 @@ export class AgentCardSharing {
       this.db.exec('ALTER TABLE agent_cards ADD COLUMN require_owner_approval INTEGER NOT NULL DEFAULT 0 CHECK(require_owner_approval IN (0,1))');
     }
     const messageColumns = new Set(this.db.prepare('PRAGMA table_info(agent_card_messages)').all().map(column => column.name));
-    for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'], ['approval_expires_at', 'INTEGER'], ['web_excerpt_hash', 'TEXT']]) {
+    for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'],
+      ['approval_expires_at', 'INTEGER'], ['approval_choice', 'TEXT'], ['web_excerpt_hash', 'TEXT']]) {
       if (!messageColumns.has(column)) this.db.exec(`ALTER TABLE agent_card_messages ADD COLUMN ${column} ${type}`);
     }
     // Old runtimes only retained the latest identifiable request on the conversation.
@@ -264,6 +268,8 @@ export class AgentCardSharing {
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
       if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
       if (action === 'card-owned-shares') return this.ownedShares(input, ctx.session);
+      if (action === 'card-access-requests') return this.accessRequests(input, ctx.session);
+      if (action === 'card-access-answer') return this.answerAccessRequest(input, ctx);
       if (action === 'card-received-answer') return this.answerReceived(input, ctx.session, ctx.origin);
       if (action === 'card-received-resume') return this.resumeReceived(input, ctx);
       if (action === 'card-received-excerpt-target') return this.directory.transaction(() => {
@@ -1042,7 +1048,7 @@ export class AgentCardSharing {
       const id = randomUUID();
       this.db.prepare(`INSERT INTO agent_card_messages(id,conversation_id,client_id,role,text,status,created_at,approval_status,web_excerpt_hash)
         VALUES (?,?,?,'visitor',?,'pending',?,?,?)`)
-        .run(id, conversation.id, receiptKey, message, now, access === 'unrequested' && current.account ? 'pending' : null, excerptHash);
+        .run(id, conversation.id, receiptKey, message, now, access === 'unrequested' ? 'pending' : null, excerptHash);
       if (access === 'allowed') {
         this.queue(current, id, now);
         this.db.prepare('UPDATE agent_card_conversations SET request_id=COALESCE(request_id,?),updated_at=? WHERE id=?')
@@ -1098,43 +1104,140 @@ export class AgentCardSharing {
       .all({ now, owner: session.code, device: session.device, pendingCutoff: now - pendingLifetime });
   }
 
+  accessRequests(input, session) {
+    const { before, status = 'pending' } = input;
+    if (!['pending', 'history'].includes(status)) throw invalid();
+    if (before !== undefined) {
+      if (!before || typeof before !== 'object' || Object.keys(before).length !== 2 ||
+          !Number.isSafeInteger(before.createdAt) || before.createdAt < 0) throw invalid();
+      validate(uuidPattern, before.id);
+    }
+    return this.directory.transaction(() => {
+      const now = this.clock();
+      const rows = this.db.prepare(`WITH requests AS (
+        SELECT m.id AS requestId,c.id AS conversationId,a.name AS agentName,a.audience,c.nickname AS requester,
+          substr(m.text,1,CASE WHEN :pending THEN 4000 ELSE 120 END) AS summary,
+          m.created_at AS requestedAt,a.share_open_until AS shareExpiresAt,
+          m.approval_choice AS decision,m.approval_at AS decidedAt,m.approval_expires_at AS expiresAt,
+          CASE
+            WHEN m.approval_status IN ('approved','denied','withdrawn') THEN m.approval_status
+            WHEN m.status='withdrawn' THEN 'withdrawn'
+            WHEN m.id=c.request_id AND c.decision='deny' THEN 'denied'
+            WHEN m.id=c.request_id AND c.decision IS NOT NULL THEN 'approved'
+            WHEN a.revoked OR a.share_open_until<=:now OR m.created_at<=:pendingCutoff
+              OR m.id IS NOT c.request_id OR c.access<>'pending' THEN 'expired'
+            WHEN a.audience<>'public' AND NOT EXISTS (
+              SELECT 1 FROM friend_accounts f WHERE f.code=c.account AND (
+                a.audience='email' AND f.email_key=a.recipient OR
+                a.audience='friend' AND f.code=a.recipient AND EXISTS (
+                  SELECT 1 FROM relationships r WHERE r.low=min(a.owner,a.recipient)
+                    AND r.high=max(a.owner,a.recipient) AND r.state='accepted'
+                )
+              )
+            ) THEN 'expired'
+            ELSE 'pending'
+          END AS status
+        FROM agent_cards a
+        JOIN agent_card_conversations c ON c.card_id=a.id
+        JOIN agent_card_messages m ON m.conversation_id=c.id
+        WHERE a.owner=:owner AND m.role='visitor'
+          AND (m.approval_status IS NOT NULL OR m.id=c.request_id AND (c.access='pending' OR c.decision IS NOT NULL))
+          AND (m.created_at,m.id)<(:beforeTime,:beforeId)
+      ) SELECT * FROM requests WHERE (status='pending')=:pending
+      ORDER BY requestedAt DESC,requestId DESC LIMIT :limit`).all({
+        owner: session.code, pending: Number(status === 'pending'), now, pendingCutoff: now - pendingLifetime,
+        beforeTime: before?.createdAt ?? Number.MAX_SAFE_INTEGER, beforeId: before?.id ?? '', limit: receivedPageSize + 1,
+      });
+      const page = rows.slice(0, receivedPageSize);
+      const last = page.at(-1);
+      return {
+        requests: page.map(({ decision, decidedAt, expiresAt, ...row }) => ({
+          ...row, ...(decision != null && { decision }), ...(decidedAt != null && { decidedAt }), ...(expiresAt != null && { expiresAt }),
+        })),
+        ...(rows.length > page.length && { nextCursor: { createdAt: last.requestedAt, id: last.requestId } }),
+      };
+    }, false);
+  }
+
+  answerAccessRequest(input, ctx) {
+    const { session, browser } = ctx;
+    const id = validate(uuidPattern, input.conversationId);
+    const requestId = validate(uuidPattern, input.requestId);
+    const { decision, expectedShareExpiresAt } = input;
+    if (typeof decision !== 'string' || decision !== 'deny' && !Object.hasOwn(scopes, decision) ||
+        expectedShareExpiresAt !== null && (!Number.isSafeInteger(expectedShareExpiresAt) || expectedShareExpiresAt <= 0)) throw invalid();
+    return this.directory.transaction(() => {
+      const now = this.clock();
+      const sessionHash = browser ? ctx.browserSessionHash : ctx.accountSessionHash;
+      if (!sessionHash || !this.db.prepare(`SELECT 1 FROM friend_login_sessions
+        WHERE token_hash=? AND code=? AND device_key=? AND browser=? AND expires_at>?`)
+        .get(sessionHash, session.code, session.device, Number(browser), now)) {
+        throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
+      }
+      const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
+        WHERE c.id=? AND a.owner=?`).get(id, session.code);
+      if (!card) throw unavailable();
+      const submitted = this.db.prepare(`SELECT approval_status,approval_choice,approval_at,approval_expires_at
+        FROM agent_card_messages WHERE id=? AND conversation_id=? AND role='visitor'`).get(requestId, id);
+      if (!submitted) throw stale();
+      if (submitted.approval_choice) {
+        if (submitted.approval_choice !== decision) throw stale();
+        return { receipt: { requestId, decision, decidedAt: submitted.approval_at,
+          ...(submitted.approval_expires_at != null && { expiresAt: submitted.approval_expires_at }) } };
+      }
+      if (card.revoked) throw unavailable();
+      if (card.share_open_until !== expectedShareExpiresAt) throw shareChanged();
+      const conversation = this.conversation(id);
+      if (conversation.request_id !== requestId || this.access(conversation, now) !== 'pending' ||
+          submitted.approval_status != null && submitted.approval_status !== 'pending') throw stale();
+      const expiresAt = this.applyDecision(card, conversation, requestId, decision, 'pending', now);
+      return { receipt: { requestId, decision, decidedAt: now, ...(expiresAt != null && { expiresAt }) } };
+    });
+  }
+
   decide(input, session, authorizeSource) {
     const id = validate(uuidPattern, input.conversationId);
     const requestId = validate(uuidPattern, input.requestId);
     const { decision, expectedStatus } = input;
-    if (decision !== 'deny' && !Object.hasOwn(scopes, decision) || expectedStatus !== undefined && expectedStatus !== 'pending') throw invalid();
+    if (typeof decision !== 'string' || decision !== 'deny' && !Object.hasOwn(scopes, decision) ||
+        expectedStatus !== undefined && expectedStatus !== 'pending') throw invalid();
     this.directory.transaction(() => {
       authorizeSource?.();
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=? AND a.device=? AND a.revoked=0`).get(id, session.code, session.device);
       if (!card) throw unavailable();
       const conversation = this.conversation(id);
-      const now = this.clock();
-      if (this.shareExpired(card, now)) throw shareEnded();
-      if (conversation.account && !this.eligible(card, { code: conversation.account })) throw denied();
-      if (conversation.request_id !== requestId) throw stale();
-      if (conversation.decision === decision) return;
-      const access = this.access(conversation, now);
-      if (expectedStatus !== undefined && access !== expectedStatus) throw stale();
-      if (access !== 'pending' && !(access === 'allowed' && decision === 'deny')) throw stale();
-      const expires = decision === 'deny' ? null : Math.min(now + scopes[decision], card.share_open_until ?? Infinity);
-      if (access === 'pending' && conversation.account) {
-        this.db.prepare('UPDATE agent_card_messages SET approval_status=?,approval_at=?,approval_expires_at=? WHERE id=?')
-          .run(decision === 'deny' ? 'denied' : 'approved', now, expires, requestId);
-      }
-      this.db.prepare('UPDATE agent_card_conversations SET access=?,decision=?,expires_at=?,updated_at=? WHERE id=?')
-        .run(decision === 'deny' ? 'denied' : 'allowed', decision, expires, now, id);
-      if (decision === 'deny') {
-        if (access === 'pending') this.setMessage(requestId, 'denied');
-        const cancelled = this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE conversation_id=?
-          AND status IN ('queued','running') RETURNING id`).all(id);
-        for (const job of cancelled) this.setMessage(job.id, 'denied');
-      } else {
-        this.queue({ ...conversation, expires_at: expires }, requestId, now);
-      }
-      this.directory.bump(card.owner, ...(conversation.account ? [conversation.account] : []));
+      this.applyDecision(card, conversation, requestId, decision, expectedStatus, this.clock());
     });
     return { requests: this.inbox(session) };
+  }
+
+  applyDecision(card, conversation, requestId, decision, expectedStatus, now) {
+    if (this.shareExpired(card, now)) throw shareEnded();
+    if (!this.eligible(card, conversation.account ? { code: conversation.account } : null)) throw denied();
+    if (conversation.request_id !== requestId) throw stale();
+    if (conversation.decision === decision) return;
+    const access = this.access(conversation, now);
+    if (expectedStatus !== undefined && access !== expectedStatus) throw stale();
+    if (access !== 'pending' && !(access === 'allowed' && decision === 'deny')) throw stale();
+    const allowed = decision !== 'deny';
+    const expiresAt = allowed ? Math.min(now + scopes[decision], card.share_open_until ?? Infinity) : null;
+    if (access === 'pending') {
+      this.db.prepare('UPDATE agent_card_messages SET approval_status=?,approval_at=?,approval_expires_at=?,approval_choice=? WHERE id=?')
+        .run(allowed ? 'approved' : 'denied', now, expiresAt, decision, requestId);
+    }
+    this.db.prepare('UPDATE agent_card_conversations SET access=?,decision=?,expires_at=?,updated_at=? WHERE id=?')
+      .run(allowed ? 'allowed' : 'denied', decision, expiresAt, now, conversation.id);
+    if (allowed) {
+      this.queue({ ...conversation, expires_at: expiresAt }, requestId, now);
+    } else {
+      if (access === 'pending') this.setMessage(requestId, 'denied');
+      const cancelled = this.db.prepare(`UPDATE agent_card_jobs SET status='cancelled' WHERE conversation_id=?
+        AND status IN ('queued','running') RETURNING id`).all(conversation.id);
+      for (const job of cancelled) this.setMessage(job.id, 'denied');
+    }
+    this.directory.bump(card.owner, ...(conversation.account ? [conversation.account] : []));
+    return expiresAt;
   }
 
   work(session) {

@@ -666,14 +666,47 @@ try {
   const originalRequest = waiting.find(item => item.id === original.conversation.id && item.status === 'pending');
   assert.ok(originalRequest, 'the inbox contains the exact original recipient conversation');
   if (evidence) await receivedChat.screenshot({ path: join(evidence, 'received-agent-first-message-pending.png') });
-  await creator.bringToFront();
-  const exactRequest = `visitor:${originalRequest.id}:${originalRequest.requestId}`;
-  await creator.getByTestId(`im-agent-visitor-request-${originalRequest.id}`)
-    .and(creator.locator(`[data-approval-key="${exactRequest}"]`)).click();
-  await expect(creator.getByTestId('im-agent-visitor-approval')).toContainText(question);
-  await creator.getByTestId('im-agent-visitor-7d').click();
+  timeOffset += 60_001;
+  const webApprover = await newPage({ viewport: { width: 390, height: 844 } });
+  await webApprover.goto(requestsURL);
+  await signIn(webApprover, 'workspace-owner@example.test');
+  const access = webApprover.getByTestId('web-agent-access');
+  const accessRow = access.getByTestId('web-agent-access-row')
+    .and(webApprover.locator(`[data-request-id="${originalRequest.requestId}"]`));
+  await expect(accessRow).toHaveAttribute('data-status', 'pending');
+  await accessRow.getByTestId('web-agent-access-review-open').click();
+  const reviewAccess = access.getByTestId('web-agent-access-review');
+  await expect(reviewAccess).toContainText(question);
+  await expect(reviewAccess).toContainText('分享链接截止');
+  assert.ok(await access.evaluate(node => node.scrollWidth <= node.clientWidth), 'Agent approval fits at 390px');
+  const approveAccess = reviewAccess.getByTestId('web-agent-access-confirm');
+  await reviewAccess.getByTestId('web-agent-access-choice').selectOption('7d');
+  assert.ok((await approveAccess.boundingBox()).height >= 44, 'the decision button has a full touch target');
+  if (evidence) await reviewAccess.screenshot({ path: join(evidence, 'web-agent-access-review-390.png') });
+  let originalApproval;
+  let replayedApproval;
+  await webApprover.route(endpoint, async route => {
+    const requestData = route.request().method() === 'POST' ? route.request().postDataJSON() : null;
+    if (requestData?.action !== 'card-access-answer') return route.continue();
+    if (originalApproval) {
+      replayedApproval = requestData;
+      return route.continue();
+    }
+    originalApproval = requestData;
+    const committed = await route.fetch();
+    assert.equal(committed.status(), 200, 'Friends records the original decision before the reply is lost');
+    await route.fulfill({ status: 502, json: { error: { code: 'lost_reply', message: '未收到决定回执' } } });
+  });
+  await approveAccess.click();
+  await expect(approveAccess).toHaveText('重试原决定');
+  await approveAccess.click();
+  await expect(access.getByTestId('web-agent-access-receipt')).toContainText('已批准申请');
+  assert.deepEqual(replayedApproval, originalApproval, 'retry uses the exact original request and choice');
   await expect.poll(async () => (await workspaceRequest('/friends', { action: 'card-inbox' })).requests
     .find(item => item.requestId === originalRequest.requestId)?.status).toBe('allowed');
+  await access.getByTestId('web-agent-access-history').click();
+  await expect(accessRow).toHaveAttribute('data-status', 'approved');
+  console.log('PASS a Web owner reviews the exact first message at 390px, retries the lost receipt, and the original Mac observes the same decision');
   await ownerWeb.bringToFront();
   await expect(ownerStatus()).toHaveAttribute('data-status', 'authorized');
   await expect(ownedRow(ownShare.id)).toContainText('授权截止');
