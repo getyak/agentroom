@@ -953,6 +953,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(messages[2], messages[3])
         XCTAssertNotEqual(messages[1], messages[2])
         capture("Same-minute Friends group messages and next-minute messages", in: app)
+        let groupTitle = identified("room-group-roster-button", in: app)
+        wait(groupTitle)
+        XCTAssertEqual(groupTitle.value as? String, "View group members")
+        tap(groupTitle)
+        wait(identified("room-group-roster", in: app))
     }
 
     private func fixtureEndpoint() throws -> URL {
