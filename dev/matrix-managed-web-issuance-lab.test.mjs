@@ -151,6 +151,44 @@ test('disable and session revocation clear resumable and delivered devices witho
   assert.deepEqual(sink.removals, [target(ready), target(delivered)]);
 });
 
+test('revocation fences delayed private acceptance across handles and reopen', t => {
+  const lab = fixture(t), first = lab.open(), second = lab.open();
+  const emptyScope = 'fixture-revoked-without-operation';
+  const accepted = reservation(), delayed = reservation('ARWEB_delayed');
+  const unseen = { ...reservation('ARWEB_unseen'), scope: emptyScope };
+  assert.equal(first.accept(accepted), true);
+
+  first.revoke(scope);
+  first.revoke(emptyScope);
+  assert.equal(second.lookup(accepted.id).phase, 'retired');
+  assert.equal(second.accept(accepted), false, 'a repeated command cannot revive an existing revoked operation');
+  assert.equal(second.accept(delayed), false, 'a delayed command on another handle must see the revocation');
+  assert.equal(second.lookup(delayed.id), undefined);
+  first.close();
+  second.close();
+
+  const restarted = lab.open();
+  assert.equal(restarted.accept(unseen), false, 'revocation without an existing operation survives reopen');
+  assert.equal(restarted.lookup(unseen.id), undefined);
+  assert.equal(restarted.claim(unseen.id, authorized(1000, { scope: emptyScope })), undefined);
+  const otherScope = { ...reservation('ARWEB_current'), scope: 'fixture-new-session' };
+  assert.equal(restarted.accept(otherScope), true);
+  assert.ok(restarted.claim(otherScope.id, authorized(1000, { scope: otherScope.scope })));
+});
+
+test('one exact Matrix device can belong to only one private operation', t => {
+  const lab = fixture(t), first = lab.open(), second = lab.open();
+  const original = reservation();
+  const duplicate = { ...reservation(), scope: 'fixture-new-session' };
+  assert.equal(first.accept(original), true);
+  assert.equal(second.accept(duplicate), false);
+  assert.equal(second.lookup(duplicate.id), undefined);
+  assert.equal(second.accept(original), true);
+
+  const otherUser = { ...duplicate, mxid: '@fixture-other:example.test' };
+  assert.equal(second.accept(otherUser), true, 'the same device ID is independent on another Matrix account');
+});
+
 function fixture(t) {
   const directory = mkdtempSync(join(tmpdir(), 'matrix-managed-issuance-lab-'));
   const path = join(directory, 'ledger.sqlite');
@@ -217,8 +255,10 @@ class Ledger {
     this.db.exec(`CREATE TABLE IF NOT EXISTS issuance (
       id TEXT PRIMARY KEY, reservationId TEXT NOT NULL UNIQUE, scope TEXT NOT NULL,
       home TEXT NOT NULL, mxid TEXT NOT NULL, device TEXT NOT NULL, expires INTEGER NOT NULL,
-      phase TEXT NOT NULL, dispatch TEXT, receipt TEXT
-    )`);
+      phase TEXT NOT NULL, dispatch TEXT, receipt TEXT,
+      UNIQUE(home, mxid, device)
+    );
+    CREATE TABLE IF NOT EXISTS revoked_scope (scope TEXT PRIMARY KEY NOT NULL)`);
   }
 
   close() { this.db.close(); this.onClose(); }
@@ -226,9 +266,11 @@ class Ledger {
 
   accept(row) {
     this.db.prepare(`INSERT INTO issuance (id,reservationId,scope,home,mxid,device,expires,phase)
-      VALUES (?,?,?,?,?,?,?,'accepted') ON CONFLICT(id) DO NOTHING`).run(row.id, row.reservationId, row.scope, ...target(row), row.expires);
-    const stored = this.lookup(row.id);
-    return Object.entries(row).every(([name, value]) => stored[name] === value);
+      SELECT ?,?,?,?,?,?,?,'accepted' WHERE NOT EXISTS (SELECT 1 FROM revoked_scope WHERE scope=?)
+      ON CONFLICT DO NOTHING`).run(row.id, row.reservationId, row.scope, ...target(row), row.expires, row.scope);
+    const stored = this.db.prepare(`SELECT * FROM issuance WHERE id=?
+      AND NOT EXISTS (SELECT 1 FROM revoked_scope WHERE scope=issuance.scope)`).get(row.id);
+    return Boolean(stored && Object.entries(row).every(([name, value]) => stored[name] === value));
   }
 
   claim(id, claim) {
@@ -280,8 +322,16 @@ class Ledger {
   }
 
   revoke(scope) {
-    this.db.prepare(`UPDATE issuance SET phase=CASE WHEN dispatch IS NULL THEN 'retired' ELSE 'retiring' END, receipt=NULL
-      WHERE scope=? AND phase<>'retired'`).run(scope);
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('INSERT OR IGNORE INTO revoked_scope (scope) VALUES (?)').run(scope);
+      this.db.prepare(`UPDATE issuance SET phase=CASE WHEN dispatch IS NULL THEN 'retired' ELSE 'retiring' END, receipt=NULL
+        WHERE scope=? AND phase<>'retired'`).run(scope);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   retire(id, authority) {
