@@ -13,6 +13,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let sourceOrigin: String
         let pairingCode: String
         let agentThreadID: String
+        let agentName: String?
         let inference: InferenceContract?
         let alternateEmail: String
         let liveActivity: LiveActivityContract?
@@ -409,7 +410,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(approval)
         let title = app.staticTexts["room-approval-title"]
         wait(title)
-        XCTAssertTrue(title.label.hasPrefix("Request to chat with "))
+        let agentName = try XCTUnwrap(fixture.agentName)
+        XCTAssertEqual(title.label, "Request to chat with \(agentName)")
         wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
         let allow = app.buttons["room-choice-once"]
         let decline = app.buttons["room-choice-deny"]
@@ -430,10 +432,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["room-approval-duration"])
         let day = app.buttons["room-choice-1d"]
         wait(day)
-        XCTAssertEqual(day.label, "Allow for 1 day")
+        XCTAssertEqual(day.label, "Allow for up to 1 day")
         tap(day)
         wait(confirmation)
-        XCTAssertEqual(confirmation.label, "Allow for 1 day")
+        XCTAssertEqual(confirmation.label, "Allow for up to 1 day")
         tap(confirmation)
         wait(identified("room-approval-resolved-state", in: app))
         let decided: Status = try await read("check-visitor-one-day-approval", at: endpoint)

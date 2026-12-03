@@ -187,9 +187,9 @@ extension RoomApproval {
         guard isCardAccessRequest else { return choice.title }
         switch choice.id {
         case "once": return String(localized: "Allow this conversation")
-        case "1d": return String(localized: "Allow for 1 day")
-        case "7d": return String(localized: "Allow for 7 days")
-        case "30d": return String(localized: "Allow for 30 days")
+        case "1d": return String(localized: "Allow for up to 1 day")
+        case "7d": return String(localized: "Allow for up to 7 days")
+        case "30d": return String(localized: "Allow for up to 30 days")
         case "deny": return String(localized: "Decline")
         default: return choice.title
         }

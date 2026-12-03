@@ -330,6 +330,7 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { run, email: emails.phone, peerCode: peer.profile.code, invitation,
         messageReplies: phone.messageReplies === true,
         friendsOrigin: friends.origin, sourceOrigin, pairingCode, agentThreadID: thread.id, alternateEmail: emails.alternate,
+        agentName: workspace.store.get('contact', agentId)?.name?.slice(0, 64),
         ...(inference && { inference }),
         ...(liveActivity && { liveActivity }),
         ...(matrix && { matrix: matrix.contract }) });

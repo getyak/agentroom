@@ -154,9 +154,9 @@
 "Request details" = "请求详情";
 "Request to chat with %@" = "申请与 %@ 对话";
 "Allow this conversation" = "允许本次对话";
-"Allow for 1 day" = "允许 1 天";
-"Allow for 7 days" = "允许 7 天";
-"Allow for 30 days" = "允许 30 天";
+"Allow for up to 1 day" = "最多允许 1 天";
+"Allow for up to 7 days" = "最多允许 7 天";
+"Allow for up to 30 days" = "最多允许 30 天";
 "Choose access duration" = "选择授权期限";
 "Confirm your decision" = "确认决定";
 "Continue in the original app" = "在原 App 中处理";
