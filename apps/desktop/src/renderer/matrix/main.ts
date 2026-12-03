@@ -830,7 +830,10 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
 function timeline(roomId: string): MatrixMessage[] {
   const room = client?.getRoom(roomId);
   if (!room || !roomSummary(room)?.encrypted || myMembership(room) !== KnownMembership.Join) return [];
-  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => memberName(room, sender), account?.mxid);
+  const creation = room.currentState.getStateEvents(EventType.RoomCreate, "");
+  const standardRoom = creation && !creation.isRedacted() && creation.getOriginalContent().type === undefined;
+  return readEncryptedMatrixMessages(room.getLiveTimeline().getEvents(), sender => memberName(room, sender), account?.mxid,
+    undefined, standardRoom ? roomId : undefined);
 }
 
 function memberName(room: Room, sender: string) {

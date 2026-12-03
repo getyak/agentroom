@@ -991,16 +991,23 @@ private final class MatrixTimelineListener: TimelineListener {
         var isRemoteOriginal = false
         switch content.kind {
         case .message(let message):
+            let shield = event.isRemote ? event.lazyProvider.getShields(strict: true) : nil
             // SDK marks successfully parsed remote plaintext posted to an encrypted room.
             if event.isRemote {
                 // The SDK shield describes the original event, not its aggregated edit.
                 guard !message.isEdited else { return nil }
-                if case .red(code: .sentInClear) = event.lazyProvider.getShields(strict: true) { return nil }
+                if shield == .red(code: .sentInClear) { return nil }
             }
             replyTo = content.inReplyTo?.eventId()
             if event.isRemote, case .eventId = event.eventOrTransactionId,
                event.editSendState == nil, event.redactionSendState == nil {
                 isRemoteOriginal = true
+            }
+            func unsupported(_ source: MediaSource) -> RoomMatrixMessageBody? {
+                guard isRemoteOriginal, id.hasPrefix("$"), event.localSendState == nil,
+                      shield != .red(code: .mismatchedSender),
+                      RoomMatrixEncryptedMedia.hasValidDescriptor(source.toJson()) else { return nil }
+                return .unsupportedAttachment
             }
             switch message.msgType {
             case .text:
@@ -1020,11 +1027,26 @@ private final class MatrixTimelineListener: TimelineListener {
                 let caption = displayText(image.caption, limit: 500, isReply: replyTo != nil)
                 body = .image(filename: filename, caption: caption == filename ? nil : caption)
             case .file(let file):
-                guard isRemoteOriginal, let attachment = RoomMatrixEncryptedTextFile(file) else { return nil }
-                textFileRevision = attachment.revision
-                body = .textFile(name: attachment.name)
+                guard isRemoteOriginal else { return nil }
+                if let attachment = RoomMatrixEncryptedTextFile(file) {
+                    textFileRevision = attachment.revision
+                    body = .textFile(name: attachment.name)
+                } else {
+                    guard let placeholder = unsupported(file.source) else { return nil }
+                    body = placeholder
+                }
+            case .audio(let audio):
+                guard let placeholder = unsupported(audio.source) else { return nil }
+                body = placeholder
+            case .video(let video):
+                guard let placeholder = unsupported(video.source) else { return nil }
+                body = placeholder
             default:
                 return nil
+            }
+            if body == .unsupportedAttachment {
+                replyTo = nil
+                isRemoteOriginal = false
             }
             switch event.localSendState {
             case .some(.notSentYet): state = .sending

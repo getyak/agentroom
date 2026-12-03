@@ -21,6 +21,7 @@ struct RoomMatrixRepliesTest {
         precondition(RoomMatrixReplyTargets([reply, image]).quote(for: reply)?.body == .image)
         let unsupportedImage = row("$original", .image(filename: "unsupported", caption: nil))
         precondition(RoomMatrixReplyTargets([reply, unsupportedImage]).quote(for: reply) == nil)
+        precondition(RoomMatrixReplyTargets([reply, row("$original", .unsupportedAttachment)]).quote(for: reply) == nil)
         let huge = row("$original", .text(String(repeating: "🐈", count: 300)))
         let quote = RoomMatrixReplyTargets([reply, huge]).quote(for: reply)
         precondition(quote?.body == .text(String(repeating: "🐈", count: 160) + "…"))
@@ -37,7 +38,7 @@ struct RoomMatrixRepliesTest {
         let anotherReply = row("$otherReply", .text("Another answer"), replyTo: original.id)
         let afterReplyRemoval = [anotherReply, original]
         precondition(!jump.isCurrent(timelineID: timeline, rows: afterReplyRemoval, replies: RoomMatrixReplyTargets(afterReplyRemoval)))
-        print("Matrix reply projection and jump scope passed 20 checks.")
+        print("Matrix reply, jump scope, and unsupported attachment projection passed.")
     }
 
     private static func row(_ id: String, _ body: RoomMatrixMessageBody?, replyTo: String? = nil,

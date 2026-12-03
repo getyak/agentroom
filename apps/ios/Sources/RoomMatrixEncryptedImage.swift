@@ -43,6 +43,10 @@ struct RoomMatrixEncryptedMedia: Equatable, Sendable {
     private let size: UInt64?
     let maximumBytes: Int
 
+    static func hasValidDescriptor(_ sourceJSON: String) -> Bool {
+        Self(sourceJSON: sourceJSON, size: nil, byteLimit: 0) != nil
+    }
+
     init?(sourceJSON: String, size: UInt64?, byteLimit: Int) {
         let mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/
         guard sourceJSON.utf8.count <= 4096,

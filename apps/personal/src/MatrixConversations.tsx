@@ -639,7 +639,9 @@ function MatrixChatMessage({ message, room, mxid, ownName, continued, failedAgen
   const cardLabel = agentCard ? matrixAgentCardBody(agentCard) : undefined;
   const caption = message.text === cardLabel ? undefined :
     cardLabel && message.text?.startsWith(`${cardLabel}\n\n`) ? message.text.slice(cardLabel.length + 2) : message.text;
-  const bubble = message.media ? <MatrixMediaMessage key={mediaScope?.expectedDeviceId ?? "unavailable"}
+  const bubble = message.unsupportedAttachment
+    ? <p className="matrix-chat-bubble" data-testid="matrix-unsupported-attachment">加密附件 · 无法预览</p>
+    : message.media ? <MatrixMediaMessage key={mediaScope?.expectedDeviceId ?? "unavailable"}
     media={message.media} eventId={message.id} scope={mediaScope} act={act} /> :
     agentCard ? <div className="matrix-agent-card-message">
       {caption && <p className="matrix-chat-bubble" dir="auto" data-testid="matrix-message-text">{caption}</p>}

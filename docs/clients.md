@@ -27,6 +27,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Matrix account and recovery | `room-matrix-account`, `room-matrix-connect-managed`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
 | Encrypted Matrix rooms | `room-matrix-chats`, `room-matrix-room-list`, `room-matrix-chat-<id>`, `room-matrix-message-composer`, `room-matrix-message-send`, `room-matrix-load-earlier` |
 | Matrix reply references | `room-matrix-reply-jump-<messageId>`, `room-matrix-reply-unavailable-<messageId>` |
+| Unsupported encrypted Matrix attachment | `room-matrix-unsupported-attachment-<messageId>` |
 | Matrix encrypted text file preview | `room-matrix-text-file-<messageId>`, `room-matrix-text-file-preview`, `room-matrix-text-file-content` |
 | Matrix acceptance notice | `room-matrix-contact-<roomId>`, `room-matrix-contact-checking`, `room-matrix-contact-unavailable`, `room-matrix-contact-retry`, `room-matrix-contact-checked` |
 
@@ -289,6 +290,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Matrix 资料卡身份 | `matrix-contact-server`, `matrix-contact-copy`, `matrix-contact-copy-status` |
 | Matrix 草稿和发送恢复 | `matrix-send-recovery`, `matrix-retry-send`, `matrix-discard-retry`, `matrix-discard-confirm`, `matrix-discard-back`, `matrix-recovery-success` |
 | 聊天附件与语音 | `matrix-attach`, `matrix-media-input`, `matrix-record`, `matrix-record-stop`, `matrix-record-cancel`, `matrix-media-draft`, `matrix-media-remove`, `matrix-media-send`, `matrix-message-media`, `matrix-media-preview`, `matrix-media-save`, `matrix-media-image`, `matrix-media-audio` |
+| 加密视频占位 | `matrix-unsupported-attachment` |
 | Matrix 引用与跳转 | `matrix-reply`, `matrix-composer-quote`, `matrix-cancel-reply`, `matrix-message-quote`, `matrix-message-quote-unavailable` |
 | 群聊发送人账号 | `matrix-group-message-sender-toggle`, `matrix-group-message-sender-id` |
 | 消息回应 | `matrix-react-<eventId>`, `matrix-react-picker-<eventId>`, `matrix-react-choice-<eventId>-<emoji>`, `matrix-reactions-<eventId>`, `matrix-reaction-<eventId>-<emoji>`, `matrix-reaction-error` |
@@ -721,6 +723,8 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 启用独立 Matrix Web 源站后，已验证的浏览器用户在「设置」使用 `web-matrix-open` 打开独立加密会话入口。
 
 独立入口的 `matrix-web-message` 使用 `data-message-id` 标识已加载的事件，仅在原始加密 JPEG 或 PNG 可查看时显示 `matrix-web-image-open`。用户点击后打开 `matrix-web-image-preview`，通过 `matrix-web-image-status` 查看核验进度，`matrix-web-image-content` 显示临时预览，`matrix-web-image-close` 关闭。切换会话、撤回消息或授权失效时预览自动关闭。
+
+标准加密会话中，已解密但无法打开的加密视频会显示「加密附件 · 无法预览」。Web 和 iPhone 的同一占位也用于加密音频和无法预览的加密文件。Web 标识是 `matrix-web-unsupported-attachment`。占位只保留发送者和消息位置。原消息撤回后，占位随之消失。
 
 启用图片发送构建后，`matrix-web-pick-image` 打开 `matrix-web-image-file` 选图器。选图后由 `matrix-web-image-draft` 展示本地预览 `matrix-web-image-draft-content`，用户按 `matrix-web-send-image` 才开始传送密文。进度、失败或回执状态由 `matrix-web-image-send-status` 读出。使用 `matrix-web-image-cancel` 取消或移除预览。
 

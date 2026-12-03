@@ -740,6 +740,22 @@ try {
   await expect(imageOpen).toHaveCount(0);
   console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction while SDK sync is held');
 
+  const beforeUnsupported = mediaRequests.length;
+  const unsupported = await fixture.sendUnsupportedAttachments();
+  const attachmentRow = id => timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${id}"]`));
+  for (const id of [unsupported.videoId, unsupported.audioId, unsupported.binaryId]) {
+    const row = attachmentRow(id);
+    await expect(row.getByTestId('matrix-web-unsupported-attachment')).toHaveText('加密附件 · 无法预览');
+    await expect(row.getByRole('button')).toHaveCount(0);
+  }
+  await expect(attachmentRow(unsupported.plaintextId)).toHaveCount(0);
+  await expect(attachmentRow(unsupported.clearId)).toHaveCount(0);
+  await expect(timeline).not.toContainText(/Private attachment caption|private-attachment/);
+  assert.equal(await fixture.redactUnsupportedVideo(), true);
+  await expect(attachmentRow(unsupported.videoId)).toHaveCount(0);
+  assert.equal(mediaRequests.length, beforeUnsupported);
+  console.log('PASS unsupported federated attachments retain a redaction-aware row without names, controls or media requests');
+
   const literalText = '# 联邦文件\n<script>fixture()</script>\n换行保留';
   const { eventId: textFileId, clearAttachmentId: clearTextFileId, plaintextFileId } = await fixture.sendTextFile('联邦示例.md', literalText, true);
   const fileOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${textFileId}"]`))

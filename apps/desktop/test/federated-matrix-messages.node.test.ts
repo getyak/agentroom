@@ -369,3 +369,42 @@ test("an uploaded attachment survives a lost message receipt without a second up
   await assert.rejects(sendMatrixMedia(client, room, { ...media, name: "changed.webm" }, "media-transaction", upload, () => {}), /发送标识/);
   assert.equal(upload.mock.calls.length, 1);
 });
+
+test("only an original encrypted video in the exact room becomes a noninteractive attachment row", () => {
+  const encryptedFile = { v: "v2", url: "mxc://beta.example/video_id",
+    key: { kty: "oct", alg: "A256CTR", k: "A".repeat(43) }, iv: "A".repeat(22), hashes: { sha256: "A".repeat(43) } };
+  const video = { msgtype: MsgType.Video, body: "Private caption", filename: "Private title.mp4",
+    file: encryptedFile };
+  const confirmed = encryptedEvent("$video", peer, video);
+  confirmed.getWireContent().algorithm = "m.megolm.v1.aes-sha2";
+  const plain = new MatrixEvent({ event_id: "$plain-video", sender: peer, room_id: roomId, type: EventType.RoomMessage, content: video });
+  const local = encryptedEvent("$local", peer, video);
+  local.getWireContent().algorithm = "m.megolm.v1.aes-sha2";
+  local.setStatus(EventStatus.SENDING);
+  const edited = encryptedEvent("$edit", peer, { ...video, "m.relates_to": { rel_type: RelationType.Replace, event_id: "$video" } });
+  edited.getWireContent().algorithm = "m.megolm.v1.aes-sha2";
+  delete edited.getWireContent()["m.relates_to"];
+  const clearSource = encryptedEvent("$video-with-clear-url", peer, { ...video, url: video.file.url });
+  clearSource.getWireContent().algorithm = "m.megolm.v1.aes-sha2";
+  const redaction = new MatrixEvent({ event_id: "$redaction", sender: peer, room_id: roomId,
+    type: EventType.RoomRedaction, content: { redacts: "$video" } });
+
+  const messages = (events: MatrixEvent[], expectedRoomID = roomId) =>
+    readEncryptedMatrixMessages(events, undefined, own, undefined, expectedRoomID);
+  assert.deepEqual(messages([confirmed, plain, local, edited, clearSource, reaction("$on-video", own, "❤️", "$video")]),
+    [{ id: "$video", sender: peer, senderName: "bob", sentAt: 42, text: null, unsupportedAttachment: true }]);
+  assert.deepEqual(messages([confirmed], "!other:alpha.example"), []);
+  assert.deepEqual(messages([confirmed, redaction]), []);
+  assert.deepEqual(readEncryptedMatrixMessages([confirmed]), []);
+  assert.equal(matrixMediaEvent(confirmed), undefined);
+
+  for (const file of [{ v: "v2" }, { ...encryptedFile, key: undefined }, { ...encryptedFile, hashes: undefined },
+    { ...encryptedFile, url: "https://beta.example/not-an-mxc" }]) {
+    const malformed = encryptedEvent("$malformed", peer, { ...video, file });
+    malformed.getWireContent().algorithm = "m.megolm.v1.aes-sha2";
+    assert.deepEqual(messages([malformed]), []);
+  }
+  const document = encryptedEvent("$document", peer, { msgtype: MsgType.File, body: "original.pdf", file: encryptedFile });
+  assert.equal(messages([document])[0]?.media?.kind, "file");
+  assert.equal(messages([document])[0]?.unsupportedAttachment, undefined);
+});

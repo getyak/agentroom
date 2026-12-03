@@ -8,6 +8,7 @@ enum RoomMatrixMessageBody: Equatable, Sendable {
     case text(String)
     case image(filename: String?, caption: String?)
     case textFile(name: String)
+    case unsupportedAttachment
 }
 
 struct RoomMatrixMessage: Identifiable, Equatable, Sendable {

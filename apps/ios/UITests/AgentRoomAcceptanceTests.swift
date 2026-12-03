@@ -53,6 +53,14 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let plaintextFileId: String
     }
 
+    private struct MatrixUnsupportedAttachmentEvents: Decodable {
+        let videoId: String
+        let audioId: String
+        let binaryId: String
+        let clearId: String
+        let plaintextId: String
+    }
+
     private struct LiveActivityContract: Decodable {
         let blockerPrompt: String
         let targetPrompt: String
@@ -701,6 +709,19 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(textContent.waitForNonExistence(timeout: 25))
         XCTAssertTrue(textPreview.waitForNonExistence(timeout: 25))
         XCTAssertTrue(fileButton.waitForNonExistence(timeout: 25))
+
+        let unsupported: MatrixUnsupportedAttachmentEvents = try await read("matrix-peer-send-unsupported", at: endpoint)
+        let video = identified("room-matrix-unsupported-attachment-" + unsupported.videoId, in: app)
+        wait(video)
+        wait(identified("room-matrix-unsupported-attachment-" + unsupported.audioId, in: app))
+        wait(identified("room-matrix-unsupported-attachment-" + unsupported.binaryId, in: app))
+        XCTAssertFalse(identified("room-matrix-message-" + unsupported.clearId, in: app).exists)
+        XCTAssertFalse(identified("room-matrix-message-" + unsupported.plaintextId, in: app).exists)
+        XCTAssertFalse(app.staticTexts["Private attachment caption"].exists)
+        XCTAssertFalse(app.staticTexts["private-attachment.mp4"].exists)
+        let removedVideo: Status = try await read("matrix-peer-redact-unsupported", at: endpoint)
+        XCTAssertTrue(removedVideo.ok)
+        XCTAssertTrue(video.waitForNonExistence(timeout: 25))
 
         let composer = app.textFields["room-matrix-message-composer"]
         tap(composer)
