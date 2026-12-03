@@ -78,12 +78,13 @@ final class RoomStore {
     }
 
     var matrixOwner: RoomMatrixOwner? {
-        guard let account, session?.code == account.profile.code else { return nil }
+        guard let account, session?.code == account.profile.code,
+              contactState?.auth?.signedIn == true, contactState?.profile?.code == account.profile.code else { return nil }
         return RoomMatrixOwner(origin: account.origin, code: account.profile.code)
     }
 
     var canConnectManagedMatrix: Bool {
-        matrixOwner != nil && contactState?.auth?.signedIn == true && contactState?.managedMatrix == true
+        matrixOwner != nil && contactState?.managedMatrix == true
     }
 
     func connectManagedMatrix(_ matrix: RoomMatrixTransport, owner: RoomMatrixOwner) async {

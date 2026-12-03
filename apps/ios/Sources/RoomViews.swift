@@ -1153,15 +1153,24 @@ struct RoomNewChatView: View {
                 if !agents.isEmpty {
                     Section("Agents") {
                         ForEach(agents, id: \.id) { agent in
-                            Button {
-                                Task {
-                                    if let chat = await store.openAgent(agent) { openChat(chat) }
+                            if agent.workspaceToPair != nil || agent.discoveredWithoutConnection {
+                                NavigationLink {
+                                    RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
+                                } label: {
+                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent, status: agent.status)
                                 }
-                            } label: {
-                                RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent)
+                                .listRowBackground(Color.clear)
+                            } else {
+                                Button {
+                                    Task {
+                                        if let chat = await store.openAgent(agent) { openChat(chat) }
+                                    }
+                                } label: {
+                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(Color.clear)
                             }
-                            .buttonStyle(.plain)
-                            .listRowBackground(Color.clear)
                         }
                     }
                 }
