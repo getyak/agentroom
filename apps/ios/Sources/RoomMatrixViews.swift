@@ -429,6 +429,10 @@ private struct RoomMatrixChatView: View {
             }
             .accessibilityHint("Preview encrypted text")
             .accessibilityIdentifier("room-matrix-text-file-\(message.id)")
+        case .unsupportedAttachment:
+            Text("Encrypted attachment · Preview unavailable")
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("room-matrix-unsupported-attachment-\(message.id)")
         case nil:
             Text("Waiting for a room key")
         }

@@ -5,6 +5,12 @@ struct RoomMatrixTextFileTest {
     static func main() async throws {
         let ciphertext = Data(base64Encoded: "Ql2dcKFbmJA9aqXstTd2ocvKXTArjeE5Q/cMqufkEvg5QXfn")!
         let descriptor = source("BaeNEKRtqueN6ZIJoMKd6zCPY5/B6/TtM5XV/n5HFjc")
+        precondition(RoomMatrixEncryptedMedia.hasValidDescriptor(descriptor))
+        for invalid in [#"{"file":{"v":"v2"}}"#, descriptor.replacingOccurrences(of: #""key""#, with: #""other""#),
+                        descriptor.replacingOccurrences(of: #""hashes""#, with: #""other""#),
+                        descriptor.replacingOccurrences(of: "mxc://", with: "https://")] {
+            precondition(!RoomMatrixEncryptedMedia.hasValidDescriptor(invalid))
+        }
         let file = RoomMatrixEncryptedTextFile(name: "联邦.md", sourceJSON: descriptor, size: UInt64(ciphertext.count),
                                                mimeType: "text/markdown; charset=utf-8")!
         precondition(file.path == ["_matrix", "client", "v1", "media", "download", "peer.example:8448", "media_id"])

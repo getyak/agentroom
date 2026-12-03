@@ -215,7 +215,8 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     setText(item.file, row.fileName ?? '');
     if (row.fileName) item.file.setAttribute('aria-label', '查看加密文本文件 ' + row.fileName);
     else item.file.removeAttribute('aria-label');
-    setText(item.body, item.body.hidden ? '' : row.text ?? '等待解密');
+    setText(item.body, item.body.hidden ? '' : row.unsupportedAttachment ? '加密附件 · 无法预览' : row.text ?? '等待解密');
+    item.body.dataset.testid = row.unsupportedAttachment ? 'matrix-web-unsupported-attachment' : 'matrix-web-message-body';
     item.body.classList.toggle('muted', row.text === undefined);
     item.time.hidden = row.time === undefined;
     if (row.time !== undefined) {

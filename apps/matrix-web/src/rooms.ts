@@ -1,12 +1,12 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
-import { parseEncryptedImage, type EncryptedEventAnchor, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
+import { parseEncryptedImage, parseEncryptedMedia, type EncryptedEventAnchor, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
 import { parseEncryptedTextFile, type EncryptedTextFile } from './encrypted-text-file.ts';
 import { matrixReply, replyExcerpt, type ReplyQuote } from './replies.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
-export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string;
+export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string; unsupportedAttachment?: true;
   original?: boolean; replyTo?: string; quote?: ReplyQuote };
 type TextFileAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedTextFile };
 export const timelineLimit = 150;
@@ -43,9 +43,15 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
   }
   if (content.msgtype === 'm.file') {
     const file = textFileEvent(event);
-    if (!file) return null;
-    const { replyTo } = matrixReply('', content, wire, id);
-    return { id, from, time, fileName: file.attachment.name, original: true, ...(replyTo && { replyTo }) };
+    if (file) {
+      const { replyTo } = matrixReply('', content, wire, id);
+      return { id, from, time, fileName: file.attachment.name, original: true, ...(replyTo && { replyTo }) };
+    }
+  }
+  if (content.msgtype === 'm.video' || content.msgtype === 'm.audio' || content.msgtype === 'm.file') {
+    const media = originalEncryptedAttachment(event);
+    if (!media || Object.hasOwn(media.original, 'url') || !parseEncryptedMedia({ file: media.original.file }, 0)) return null;
+    return { id, from, time, unsupportedAttachment: true };
   }
   if (event.getType() !== 'm.room.message' || content.msgtype !== 'm.text' ||
       typeof content.body !== 'string' || !content.body || (content['m.relates_to']?.rel_type === 'm.replace' || wire['m.relates_to']?.rel_type === 'm.replace')) return null;

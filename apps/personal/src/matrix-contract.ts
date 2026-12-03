@@ -140,6 +140,7 @@ export interface MatrixMessage {
   agentCard?: MatrixAgentCard;
   text: string | null;
   media?: MatrixMedia;
+  unsupportedAttachment?: true;
   sentAt: number;
   reactions?: { sender: string; senderName: string; emoji: MatrixReactionEmoji }[];
 }

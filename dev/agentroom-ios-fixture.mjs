@@ -592,6 +592,8 @@ control = createServer(async (request, response) => {
     }
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
     if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
+    if (command === 'matrix-peer-send-unsupported' && matrix) return responseJSON(response, await matrix.sendUnsupportedAttachments());
+    if (command === 'matrix-peer-redact-unsupported' && matrix) return responseJSON(response, { ok: await matrix.redactUnsupportedVideo() });
     if (command === 'matrix-peer-redact-image' && matrix) return responseJSON(response, { ok: await matrix.redactImage() });
     if (command === 'matrix-peer-send-text-file' && matrix) {
       const events = await matrix.sendTextFile('federated-notes.md', '# Encrypted notes\n<script>literalFixture()</script>\nEnd of notes', true);

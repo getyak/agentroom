@@ -454,7 +454,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       return { roomId, warmEventId, transactionId, eventId, sender: peerHome.serverName, receiver: phoneHome.serverName };
     }
 
-    let imageId;
+    let imageId, unsupportedVideoId;
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
         ...(federated && { federatedPeerUserId: desktop.userId }) },
@@ -589,6 +589,34 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         const { event_id: eventId } = await peer.sendMessage(roomId, content);
         await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
         return { eventId, clearAttachmentId, plaintextFileId };
+      },
+      async sendUnsupportedAttachments() {
+        const bytes = Buffer.from('attachment placeholder fixture');
+        const file = await uploadEncryptedFixture(bytes);
+        const video = { msgtype: MsgType.Video, body: 'Private attachment caption', filename: 'private-attachment.mp4',
+          info: { mimetype: 'video/mp4', size: bytes.length }, file };
+        const plaintextId = await sendPlainFixture(video);
+        const { event_id: clearId } = await peer.sendMessage(roomId, {
+          msgtype: MsgType.Video, body: 'Clear attachment fixture', url: file.url,
+        });
+        const { event_id: videoId } = await peer.sendMessage(roomId, video);
+        const { event_id: audioId } = await peer.sendMessage(roomId, {
+          msgtype: MsgType.Audio, body: 'private-attachment.ogg', info: { mimetype: 'audio/ogg', size: bytes.length }, file,
+        });
+        const { event_id: binaryId } = await peer.sendMessage(roomId, {
+          msgtype: MsgType.File, body: 'private-attachment.pdf', info: { mimetype: 'application/pdf', size: bytes.length }, file,
+        });
+        await assertOnBothHomeservers(plaintextId, EventType.RoomMessage, content =>
+          content?.msgtype === MsgType.Video && content?.file?.hashes?.sha256 === file.hashes.sha256);
+        for (const eventId of [clearId, videoId, audioId, binaryId]) {
+          await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content =>
+            typeof content?.ciphertext === 'string' && !content.file);
+        }
+        unsupportedVideoId = videoId;
+        return { videoId, audioId, binaryId, clearId, plaintextId };
+      },
+      async redactUnsupportedVideo() {
+        return Boolean(unsupportedVideoId && (await peer.redactEvent(roomId, unsupportedVideoId)).event_id);
       },
       async redactImage() {
         if (!imageId) return false;

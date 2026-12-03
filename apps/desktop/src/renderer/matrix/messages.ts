@@ -2,7 +2,7 @@ import { EventStatus, EventTimeline, EventType, KnownMembership, MsgType, Relati
 import { matrixAgentCardBody, matrixAgentCardKey, matrixReactionEmoji, readMatrixAgentCard, type MatrixAgentCard, type MatrixMessage, type MatrixOwnAgentPresentation, type MatrixReactionEmoji } from "../../../../personal/src/matrix-contract";
 import { MATRIX_CONTACT_AGENT_PREVIEW, isMatrixMessageId, type MatrixOwnAgentReceipt } from "../../shared/federated-matrix";
 
-import { readMatrixMedia } from "./media-crypto";
+import { readEncryptedMatrixFile, readMatrixMedia } from "./media-crypto";
 
 const agentReply = "com.agentstudio.own_agent.v1";
 const replyWithoutFallback = "com.agentstudio.reply_without_fallback.v1";
@@ -271,7 +271,7 @@ export async function setMatrixReaction(client: MatrixClient, room: Room, eventI
 }
 
 export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], profile?: (sender: string) => string | undefined, ownMxid?: string,
-  replacements?: ReadonlyMap<string, MatrixEvent>): MatrixMessage[] {
+  replacements?: ReadonlyMap<string, MatrixEvent>, placeholderRoomId?: string): MatrixMessage[] {
   const messages = new Map<string, MatrixMessage>();
   const redacted = matrixRedactedIds(events);
   for (const event of events) {
@@ -285,17 +285,31 @@ export function readEncryptedMatrixMessages(events: readonly MatrixEvent[], prof
       continue;
     }
     const original = event.getOriginalContent();
+    const previous = messages.get(id);
+    if (placeholderRoomId && original.msgtype === MsgType.Video) {
+      const wire = event.getWireContent();
+      if (event.getRoomId() === placeholderRoomId && isMatrixMessageId(id) && /^@[^:\s]+:[^\s]+$/.test(sender) &&
+          event.status === null && !event.isState() && !event.isRedacted() && !event.replacingEvent() &&
+          event.messageVisibility().visible && event.getType() === EventType.RoomMessage && event.getClearContent() &&
+          wire.algorithm === "m.megolm.v1.aes-sha2" && typeof wire.ciphertext === "string" &&
+          wire.ciphertext.length > 0 && wire.ciphertext.length <= 128 * 1024 &&
+          original["m.relates_to"]?.rel_type !== RelationType.Replace && wire["m.relates_to"]?.rel_type !== RelationType.Replace &&
+          !Object.hasOwn(original, "url") && readEncryptedMatrixFile(original.file) &&
+          (!previous || previous.text === null && !previous.unsupportedAttachment)) {
+        messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: null, unsupportedAttachment: true });
+      }
+      continue;
+    }
     const replacement = replacements?.get(JSON.stringify([id, sender]));
     const content = replacements ? replacement?.getOriginalContent()["m.new_content"] ?? original : event.getContent();
     if (event.getType() !== EventType.RoomMessage || typeof content.body !== "string") continue;
     const media = readMatrixMedia(original)?.media;
     if (media ? !acknowledgedEvent(event) : content.msgtype !== MsgType.Text) continue;
-    const previous = messages.get(id);
     const agent = media ? undefined : agentPresentation(original[agentReply]);
     const agentCard = media || Object.hasOwn(original, agentReply) ? undefined : readMatrixAgentCard(original[matrixAgentCardKey]);
     const replyTo = matrixReplyTarget(event);
     const transactionId = sender === ownMxid ? (event.getUnsigned().transaction_id ?? event.getTxnId()) : undefined;
-    if (!previous || previous.text === null) {
+    if (!previous || previous.text === null && !previous.unsupportedAttachment) {
       messages.set(id, { id, sender, senderName, sentAt: event.getTs(), text: media?.name ?? (replyTo && content[replyWithoutFallback] !== true ? removeRichReplyFallback(content.body) : content.body).slice(0, 32768), ...(media ? { media } : {}), ...(agent ? { agent } : {}), ...(agentCard ? { agentCard } : {}), ...(replyTo ? { replyTo } : {}), ...(typeof transactionId === "string" ? { ownTransactionId: transactionId } : {}) });
     }
   }

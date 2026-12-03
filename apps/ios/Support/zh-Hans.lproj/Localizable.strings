@@ -354,6 +354,7 @@
 "Opening text attachment" = "正在打开文本附件";
 "Text attachment unavailable" = "无法预览文本附件";
 "Text attachment" = "文本附件";
+"Encrypted attachment · Preview unavailable" = "加密附件 · 无法预览";
 "Attach text files" = "添加文本文件";
 "Choose nonempty UTF-8 files with valid names." = "请选择文件名有效且内容非空的 UTF-8 文件。";
 "Choose up to 3 text files, 8 KB per file and 16 KB total." = "最多添加 3 个文本文件，每个不超过 8 KB，合计不超过 16 KB。";

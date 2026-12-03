@@ -26,23 +26,29 @@ type FileKey = { kty: "oct"; alg: "A256CTR"; ext: true; key_ops: ["encrypt", "de
 type FileEncryption = { v: "v2"; key: FileKey; iv: string; hashes: { sha256: string } };
 type MatrixEncryptedFile = FileEncryption & { url: string };
 
-export function readMatrixMedia(content: Record<string, unknown>) {
-  const kind = content.msgtype === "m.image" ? "image" : content.msgtype === "m.audio" ? "audio" : content.msgtype === "m.file" ? "file" : undefined;
-  if (!kind || typeof content.body !== "string") return;
-  const file = content.file as Partial<MatrixEncryptedFile> | undefined;
+export function readEncryptedMatrixFile(value: unknown) {
+  const file = value as Partial<MatrixEncryptedFile> | undefined;
   const location = matrixMediaLocation(file?.url);
   if (!file || !location || file.v !== "v2" || file.key?.kty !== "oct" || file.key.alg !== "A256CTR" ||
       typeof file.key.k !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(file.key.k) ||
       typeof file.iv !== "string" || !/^[A-Za-z0-9+/]{22}$/.test(file.iv) ||
       typeof file.hashes?.sha256 !== "string" || !/^[A-Za-z0-9+/]{43}$/.test(file.hashes.sha256)) return;
+  return { location, file: { v: "v2", url: location.url, key: { kty: "oct", alg: "A256CTR", ext: true, key_ops: ["encrypt", "decrypt"], k: file.key.k },
+    iv: file.iv, hashes: { sha256: file.hashes.sha256 } } satisfies MatrixEncryptedFile };
+}
+
+export function readMatrixMedia(content: Record<string, unknown>) {
+  const kind = content.msgtype === "m.image" ? "image" : content.msgtype === "m.audio" ? "audio" : content.msgtype === "m.file" ? "file" : undefined;
+  if (!kind || typeof content.body !== "string") return;
+  const encrypted = readEncryptedMatrixFile(content.file);
+  if (!encrypted) return;
   const info = content.info as { mimetype?: unknown; size?: unknown; duration?: unknown } | undefined;
   const size = typeof info?.size === "number" && Number.isSafeInteger(info.size) && info.size >= 0 ? info.size : undefined;
   const duration = kind === "audio" && typeof info?.duration === "number" && Number.isSafeInteger(info.duration) && info.duration >= 0 ? info.duration : undefined;
   const name = matrixMediaName(typeof content.filename === "string" ? content.filename : content.body);
   const media: MatrixMedia = { kind, name, mime: matrixMediaMime(info?.mimetype, kind),
     ...(size === undefined ? {} : { size }), ...(duration === undefined ? {} : { duration }) };
-  return { media, location, file: { v: "v2", url: location.url, key: { kty: "oct", alg: "A256CTR", ext: true, key_ops: ["encrypt", "decrypt"], k: file.key.k },
-    iv: file.iv, hashes: { sha256: file.hashes.sha256 } } satisfies MatrixEncryptedFile };
+  return { media, ...encrypted };
 }
 
 export async function encryptMatrixMedia(input: ArrayBuffer) {
