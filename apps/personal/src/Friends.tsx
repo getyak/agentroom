@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
@@ -13,7 +13,7 @@ import { FriendShareEntry, ShareField, SharedAgentIdentity } from "./FriendShare
 import { SyncedFriendContactPreferences } from "./FriendContactPreferences";
 import type { FriendContactPreference } from "./friends-account-state";
 import { friendAction as act, friendError as errorText } from "./friend-api";
-import { friendDraftRecipients, friendDraftScope } from "./friend-draft-handoff";
+import { confirmFriendDraftTarget, friendDraftRecipients, friendDraftScope, friendDraftTargetKey, readFriendDraftTarget } from "./friend-draft-handoff";
 import { friendShareUrl, readFriendShareHash, readFriendShareUrl, type FriendShareTarget } from "./friend-share-links";
 import { desktopBridge } from "./native";
 import { ProfileHomeAccount } from "./ProfileHomeAccount";
@@ -176,7 +176,7 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-type FriendChatDraft = { text: string; canSend: () => boolean; clientId?: string; onDelivered?: () => void };
+type FriendChatDraft = { text: string; canSend: () => boolean; clientId?: string; consumeAutomaticSend?: () => boolean; onDelivered?: () => void };
 type FriendChatMedia = {
   relationshipVersion: number; canWrite: boolean; isCurrent: () => boolean;
   verifyAccess: (signal: AbortSignal) => Promise<boolean>;
@@ -203,7 +203,6 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const [error, setError] = useState("");
   const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string } | null>(null);
   const sending = useRef(false);
-  const handoffStarted = useRef(false);
   const handoffDelivered = useRef(false);
   const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
   const composerForm = useRef<HTMLFormElement>(null);
@@ -341,11 +340,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       if (active.current) setBusy(false);
     }
   };
+  const consumeAutomaticSend = handoff?.consumeAutomaticSend;
   useEffect(() => {
-    if (!handoff?.clientId || handoffStarted.current) return;
-    handoffStarted.current = true;
-    composerForm.current?.requestSubmit();
-  }, [handoff?.clientId]);
+    if (consumeAutomaticSend?.()) composerForm.current?.requestSubmit();
+  }, [consumeAutomaticSend]);
 
   return <section className="friends-chat" data-testid="friends-chat" hidden={contact?.hidden}>
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
@@ -353,6 +351,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       {contact && <button type="button" className="friends-button friends-chat-contact" ref={contact.buttonRef}
         data-testid="friends-chat-contact" onClick={() => { history.cancelOlder(); contact.open(); }}>查看名片</button>}
     </header>
+    {lockedDraft && <p className="friends-muted" data-testid="friends-draft-confirmed-recipient">本次发送：{friend.name} · {friend.code}</p>}
     <div className="friends-messages" role="log" aria-label="好友消息" ref={list} onScroll={event => {
       const node = event.currentTarget;
       follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 60;
@@ -412,38 +411,87 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   </section>;
 }
 
-export function FriendDraftHandoff({ scope, text, send, onClose, onDelivered }: {
-  scope: string; text: string; send?: { recipientName: string; clientId: string }; onClose: () => void;
+export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDelivered }: {
+  scope: string; threadId: string; text: string; send?: { recipientName: string; clientId: string }; onClose: () => void;
   onDelivered?: (name: string) => void;
 }) {
   const { state, error, getSnapshot } = useFriendsAccount();
-  const [recipientCode, setRecipientCode] = useState<string>();
+  const [selection, setSelection] = useState<{ code?: string; error?: string }>({});
+  const automaticRecipient = useRef<string | undefined>(undefined);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const profile = state?.profile;
   const current = !error && friendDraftScope(state) === scope;
-  const recipients = current ? friendDraftRecipients(state, send?.recipientName) : [];
+  const targetKey = current && send ? friendDraftTargetKey(scope, threadId, send.clientId) : undefined;
+  let confirmedCode: string | undefined;
+  let targetError: string | undefined;
+  try { if (targetKey) confirmedCode = readFriendDraftTarget(localStorage, targetKey); }
+  catch { targetError = "无法核查原收件人，本次未发送。"; }
+  const recipients = current ? friendDraftRecipients(state, confirmedCode ? undefined : send?.recipientName) : [];
+  const recipientCode = confirmedCode ?? selection.code;
   const recipient = recipients.find(person => person.code === recipientCode);
-  const canUseRecipient = (code: string) => {
+  useLayoutEffect(() => {
+    if (recipientCode && !recipient) automaticRecipient.current = undefined;
+  }, [recipientCode, recipient]);
+  const canUseRecipient = (code: string, recipientName?: string) => {
     const snapshot = getSnapshot();
     return !snapshot.error && friendDraftScope(snapshot.state) === scope &&
-      friendDraftRecipients(snapshot.state, send?.recipientName).some(person => person.code === code);
+      friendDraftRecipients(snapshot.state, recipientName).some(person => person.code === code);
+  };
+  const chooseRecipient = async (code: string) => {
+    if (!targetKey) {
+      if (canUseRecipient(code)) setSelection({ code });
+      return;
+    }
+    try {
+      await navigator.locks.request(targetKey, () => {
+        if (!mounted.current || !canUseRecipient(code, send?.recipientName)) return;
+        const existing = readFriendDraftTarget(localStorage, targetKey);
+        const original = existing ?? confirmFriendDraftTarget(localStorage, targetKey, code);
+        if (!existing) automaticRecipient.current = original;
+        setSelection({ code: original });
+      });
+    } catch {
+      if (mounted.current) setSelection({ error: "无法保存收件人确认，本次未发送。" });
+    }
+  };
+  const maySend = (code: string) => {
+    if (!canUseRecipient(code)) return false;
+    try { return !targetKey || readFriendDraftTarget(localStorage, targetKey) === code; }
+    catch { return false; }
+  };
+  const consumeInitialSend = (code: string) => {
+    const initial = automaticRecipient.current;
+    automaticRecipient.current = undefined;
+    return initial === code && maySend(code);
   };
 
-  const invalid = !current || Boolean(recipientCode && !recipient);
+  const invalid = !current || Boolean(!confirmedCode && recipientCode && !recipient);
   useEffect(() => {
     if (invalid) onClose();
   }, [invalid, onClose]);
 
   if (invalid || !profile) return null;
-  if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
+  if (targetError) return <p role="alert" className="friends-muted">{targetError}</p>;
+  if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code, send?.clientId])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
     revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
-    handoff={{ text, canSend: () => canUseRecipient(recipient.code), clientId: send?.clientId, onDelivered: () => onDelivered?.(recipient.name) }} />;
+    handoff={{ text, canSend: () => maySend(recipient.code), clientId: send?.clientId, consumeAutomaticSend: () => consumeInitialSend(recipient.code),
+      onDelivered: () => onDelivered?.(recipient.name) }} />;
+  if (confirmedCode) return <section className="friends-list" aria-label="原收件人">
+    <p className="friends-draft-preview">{text.trim()}</p>
+    <p role="status" className="friends-muted" data-testid="friends-draft-confirmed-recipient">原收件人 {confirmedCode} 目前无法收信。</p>
+  </section>;
   return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
+    {selection.error && <p role="alert" className="friends-muted">{selection.error}</p>}
     {send && <p className="friends-draft-preview" data-testid="friends-draft-preview">{text.trim()}</p>}
     {send && text.trim().length > 4000 && <p className="friends-muted">草稿超过好友消息的 4000 字上限，请缩短后再发送。</p>}
     {recipients.length ? recipients.map(person => <div className="friends-row" key={person.code}>
       <button type="button" className="friends-person" data-testid={`friends-draft-select-${person.code}`}
         disabled={Boolean(send && text.trim().length > 4000)} aria-label={send ? `发送给 ${person.name}，好友码 ${person.code}` : undefined}
-        onClick={() => { if (canUseRecipient(person.code)) setRecipientCode(person.code); }}>
+        onClick={() => void chooseRecipient(person.code)}>
         <strong>{person.name}</strong><small>{person.code}</small>
       </button>
     </div>) : <p className="friends-muted">{send ? `没有找到可发私信的「${send.recipientName}」。` : "当前没有可以发私信的好友。"}</p>}

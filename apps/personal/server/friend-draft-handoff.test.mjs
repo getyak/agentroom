@@ -78,6 +78,37 @@ test('an explicit send continuation binds the exact completed draft and keeps bo
   assert.deepEqual(draftHandoff.friendDraftSendIntent(draftThread, '就发给小林吧'), intent);
 });
 
+test('a confirmed Agent draft restores its first recipient instead of choosing another same-name friend', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const scope = friendDraftScope(state);
+  const intent = draftHandoff.friendDraftSendIntent(draftThread, '发送');
+  const target = draftHandoff.friendDraftTargetKey(scope, 'thread-a', intent.clientId);
+  assert.equal(draftHandoff.readFriendDraftTarget(storage, target), undefined);
+  assert.equal(draftHandoff.confirmFriendDraftTarget(storage, target, first.code), first.code);
+  assert.equal(draftHandoff.readFriendDraftTarget(storage, target), first.code);
+  assert.equal(draftHandoff.confirmFriendDraftTarget(storage, target, second.code), first.code);
+  assert.deepEqual([...data.values()], [first.code]);
+
+  const newThread = { ...draftThread, messages: [draftRequest, { ...draftReply, id: 'msg-new-draft-case18', text: '另一个草稿' }] };
+  const newIntent = draftHandoff.friendDraftSendIntent(newThread, '发送');
+  assert.notEqual(newIntent.clientId, intent.clientId);
+  const fresh = draftHandoff.friendDraftTargetKey(scope, 'thread-a', newIntent.clientId);
+  assert.equal(draftHandoff.confirmFriendDraftTarget(storage, fresh, second.code), second.code);
+  assert.equal(draftHandoff.readFriendDraftTarget(storage, target), first.code);
+  assert.equal(draftHandoff.readFriendDraftTarget(storage, draftHandoff.friendDraftTargetKey(scope, 'thread-b', intent.clientId)), undefined);
+  const anotherAccount = friendDraftScope({ ...state, profile: second });
+  assert.equal(draftHandoff.readFriendDraftTarget(storage, draftHandoff.friendDraftTargetKey(anotherAccount, 'thread-a', intent.clientId)), undefined);
+});
+
+test('an unreadable or unwritable recipient receipt cannot reauthorize a draft', () => {
+  const broken = { getItem: () => 'unexpected', setItem: () => assert.fail('Do not overwrite an invalid receipt') };
+  const denied = { getItem: () => null, setItem: () => { throw new Error('Storage unavailable'); } };
+  const key = draftHandoff.friendDraftTargetKey(friendDraftScope(state), 'thread-a', 'agent-draft-msg-example');
+  assert.throws(() => draftHandoff.confirmFriendDraftTarget(broken, key, second.code));
+  assert.throws(() => draftHandoff.confirmFriendDraftTarget(denied, key, first.code), /Storage unavailable/);
+});
+
 test('drafting, quoted send words, and unrelated replies cannot arm a direct send', () => {
   assert.equal(typeof draftHandoff.friendDraftSendIntent, 'function');
   for (const text of ['帮我写一段发给小林的介绍', '先别发送', '可以发送吗？', '“发送”', '再写一段发给小林吧']) {
