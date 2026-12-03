@@ -479,35 +479,35 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let ownerCode = identified("room-contact-friend-code", in: app)
         wait(ownerCode)
         XCTAssertTrue(ownerCode.label.contains(received.ownerCode))
-        wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        reveal(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         let researchCards = app.descendants(matching: .any).matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "room-received-agent-card-", "Research Agent"
         ))
         wait(researchCards.firstMatch)
         XCTAssertEqual(researchCards.count, 1)
-        tap(identified("room-received-agent-decline-" + received.repeated, in: app))
+        tapListItem(identified("room-received-agent-decline-" + received.repeated, in: app), in: app)
         let repeatedStatus = identified("room-received-agent-status-" + received.repeated, in: app)
         XCTAssertTrue(repeatedStatus.wait(for: \.label, toEqual: "Declined", timeout: 25))
-        wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        reveal(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
         capture("Received Agents under their owner", in: app)
-        tap(identified("room-edit-contact", in: app))
+        tapListItem(identified("room-edit-contact", in: app), in: app)
         enterFixtureText("Source collaborator", into: identified("room-contact-alias", in: app))
         enterFixtureText("Research partners", into: identified("room-contact-new-tag", in: app))
         tap(identified("room-contact-add-tag", in: app))
         tap(identified("room-contact-favorite", in: app))
         tap(identified("room-contact-save", in: app))
-        wait(identified("room-contact-private-alias", in: app))
-        tap(identified("room-edit-contact", in: app))
+        reveal(identified("room-contact-private-alias", in: app), in: app)
+        tapListItem(identified("room-edit-contact", in: app), in: app)
         XCTAssertEqual(identified("room-contact-alias", in: app).value as? String, "Source collaborator")
         tap(identified("room-contact-cancel", in: app))
-        tap(identified("room-received-agent-decline-" + received.declined, in: app))
+        tapListItem(identified("room-received-agent-decline-" + received.declined, in: app), in: app)
         let declined = identified("room-received-agent-status-" + received.declined, in: app)
         XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
-        tap(identified("room-received-agent-accept-" + received.accepted, in: app))
+        tapListItem(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         let accessExpiry = identified("room-received-agent-expiry-" + received.accepted, in: app)
         let open = identified("room-received-agent-open-" + received.accepted, in: app)
-        wait(open)
+        reveal(open, in: app)
         if inference != nil {
             let accepted = identified("room-received-agent-status-" + received.accepted, in: app)
             XCTAssertTrue(accepted.wait(for: \.label, toEqual: "Invitation accepted", timeout: 25))
@@ -517,7 +517,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
             wait(accessExpiry)
             XCTAssertTrue(accessExpiry.label.contains("Chat available until"))
         }
-        tap(open)
+        tapListItem(open, in: app)
         wait(identified("room-chat-detail", in: app))
         let first: SharedChat = try await read("check-received", at: endpoint)
         if inference != nil {
@@ -566,7 +566,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-chat-shared/" + first.conversationId, in: app))
 
         tap(tab("Friends", in: app))
-        tap(open)
+        tapListItem(open, in: app)
         wait(message(prompt, in: app))
         if let inference { wait(message(inference.reply, in: app)) }
         capture("Reopened shared Agent chat", in: app)
@@ -872,6 +872,19 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
+    }
+
+    @MainActor private func reveal(_ element: XCUIElement, in app: XCUIApplication,
+                                   file: StaticString = #filePath, line: UInt = #line) {
+        for _ in 0..<4 where !element.isHittable { app.swipeUp() }
+        for _ in 0..<4 where !element.isHittable { app.swipeDown() }
+        XCTAssertTrue(element.isHittable, "Expected the list item to become visible", file: file, line: line)
+    }
+
+    @MainActor private func tapListItem(_ element: XCUIElement, in app: XCUIApplication,
+                                        file: StaticString = #filePath, line: UInt = #line) {
+        reveal(element, in: app, file: file, line: line)
+        tap(element, file: file, line: line)
     }
 
     @MainActor private func enterFixtureText(_ value: String, into field: XCUIElement) {
