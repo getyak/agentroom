@@ -239,13 +239,14 @@ private struct RoomMatrixContactHistoryView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var loaded: Bool?
 
-    private var available: Bool {
-        matrix.owner == owner && matrix.rooms.contains { $0.id == room.id && $0.peer == room.peer }
+    private var generation: [String]? {
+        guard matrix.owner == owner, scenePhase == .active, let peer = room.peer else { return nil }
+        return matrix.rooms.first { $0.id == room.id && $0.peer == peer }?.contactGeneration
     }
 
     var body: some View {
         List {
-            if available, scenePhase == .active {
+            if generation != nil {
                 let messages = matrix.messages[room.id] ?? []
                 if loaded == true, !matrix.historyStartReached {
                     Button("Load earlier messages") {
@@ -289,8 +290,8 @@ private struct RoomMatrixContactHistoryView: View {
         .roomList()
         .navigationTitle(room.title)
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: scenePhase == .active && available) {
-            guard available, scenePhase == .active else { return }
+        .task(id: generation) {
+            guard generation != nil else { return }
             loaded = nil
             let result = await matrix.loadMessages(roomId: room.id, owner: owner)
             if !Task.isCancelled { loaded = result }

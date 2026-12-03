@@ -59,6 +59,9 @@ export class FriendsMobileSources {
         source_name TEXT NOT NULL, agents TEXT NOT NULL, updated_at INTEGER NOT NULL,
         publisher_device TEXT NOT NULL, matrix_connection TEXT, PRIMARY KEY(owner, source_id)
       );
+      CREATE TABLE IF NOT EXISTS mobile_discovery_publisher_retirements (
+        owner TEXT NOT NULL REFERENCES people(code), publisher_device TEXT NOT NULL, PRIMARY KEY(owner,publisher_device)
+      );
       CREATE TABLE IF NOT EXISTS mobile_source_retirements (
         owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL, origin_hash TEXT NOT NULL,
         PRIMARY KEY(owner, source_id)
@@ -166,6 +169,9 @@ export class FriendsMobileSources {
   publishDiscovery(session, { sourceId, sourceName, agents, matrix }) {
     const { code, device } = session;
     this.checkCatalogSource(code, sourceId, sourceName);
+    if (this.db.prepare('SELECT 1 FROM mobile_discovery_publisher_retirements WHERE owner=? AND publisher_device=?').get(code, device)) {
+      throw retiredSource();
+    }
     const projection = agentCatalog(agents);
     if (this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(code, sourceId)) {
       throw new APIError(409, 'mobile_source_changed', '此工作区已配置配对');
@@ -288,7 +294,13 @@ export class FriendsMobileSources {
 
   remove(owner, sourceId) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId)) throw invalid();
-    const source = this.db.prepare('SELECT source_origin FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    const source = this.db.prepare('SELECT source_origin,publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if (source?.publisher_device) {
+      this.db.prepare('INSERT OR IGNORE INTO mobile_discovery_publisher_retirements VALUES (?,?)')
+        .run(owner, source.publisher_device);
+      this.db.prepare('DELETE FROM mobile_discovered_sources WHERE owner=? AND publisher_device=?')
+        .run(owner, source.publisher_device);
+    }
     const discovery = this.db.prepare('DELETE FROM mobile_discovered_sources WHERE owner=? AND source_id=?').run(owner, sourceId);
     if (source || discovery.changes) {
       this.db.prepare('INSERT OR IGNORE INTO mobile_source_retirements(owner,source_id,origin_hash) VALUES (?,?,?)')

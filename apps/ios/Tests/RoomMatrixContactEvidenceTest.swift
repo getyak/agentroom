@@ -60,6 +60,11 @@ struct RoomMatrixContactEvidenceTest {
         let clear = event("$notice", "m.room.message", recipient, body: body)
         let wire = encrypted("$notice")
         let legacy = encrypted("$legacy")
+        let legacyPointer = Evidence.LegacyPointer(eventId: "$legacy")
+        precondition(Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: legacy, scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$legacy", sender: initiator), scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$other"), scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$legacy", redacted: true), scope: state))
         func accepts(_ n: RoomMatrixContactEvent = wire, _ l: RoomMatrixContactEvent = legacy,
                      _ c: RoomMatrixContactEvent = clear, _ p: Evidence.Pointer = pointer) -> Bool {
             Evidence.accepts(pointer: p, notice: n, legacy: l, decrypted: c, scope: state, membership: memberIds)

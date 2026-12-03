@@ -945,9 +945,11 @@ private struct RoomFriendsList: View {
 
     private var matrixContacts: [RoomMatrixRoom] {
         guard let owner = store.matrixOwner, matrix.owner == owner else { return [] }
+        var shown = Set<String>()
         return matrix.rooms.filter { room in
-            guard room.kind == .contact, let peer = room.peer else { return false }
-            return search.isEmpty || room.title.localizedStandardContains(search) || peer.localizedStandardContains(search)
+            guard room.kind == .contact, let peer = room.peer,
+                  search.isEmpty || room.title.localizedStandardContains(search) || peer.localizedStandardContains(search) else { return false }
+            return shown.insert(peer).inserted
         }
     }
 

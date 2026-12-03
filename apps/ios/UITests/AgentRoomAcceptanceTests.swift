@@ -41,6 +41,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let password: String
         let roomId: String
         let recoveryKey: String?
+        let legacyContactRoomId: String?
     }
 
     private struct MatrixImageEvents: Decodable {
@@ -1051,6 +1052,14 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         }
         back(in: app)
         tap(app.buttons["Done"].firstMatch)
+        if let legacyContactRoomId = matrix.legacyContactRoomId {
+            tap(tab("Friends", in: app))
+            tap(identified("room-friend-matrix-" + legacyContactRoomId, in: app))
+            tap(identified("room-matrix-contact-history", in: app))
+            wait(app.staticTexts["Recovered text from the existing encrypted contact."])
+            back(in: app)
+            back(in: app)
+        }
         tap(tab("Chats", in: app))
         tap(identified("room-matrix-chats", in: app))
         tap(identified("room-matrix-chat-" + matrix.roomId, in: app))

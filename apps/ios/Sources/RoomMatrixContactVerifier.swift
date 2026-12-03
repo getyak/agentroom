@@ -10,7 +10,10 @@ struct RoomMatrixContactProof: Sendable {
 }
 
 struct RoomMatrixContactVerifier: Sendable {
-    private struct Context: Decodable, Sendable { let event: RoomMatrixContactEvent }
+    private struct Context: Decodable, Sendable {
+        let event: RoomMatrixContactEvent
+        let state: [RoomMatrixContactEvent]?
+    }
     private struct Joined: Decodable, Sendable {
         struct Profile: Decodable, Sendable {}
         let joined: [String: Profile]
@@ -23,7 +26,20 @@ struct RoomMatrixContactVerifier: Sendable {
     let token: String
 
     func historyScope(for room: Room) async throws -> RoomMatrixContactEvidence.State? {
-        guard let state = try await currentState(roomId: room.id()),
+        let roomId = room.id()
+        guard let hint = try? await legacyPointer(roomId: roomId) else {
+            return try await proof(for: room)?.state
+        }
+        guard Evidence.isEventId(hint.eventId),
+              let state = try await currentState(roomId: roomId),
+              let membership = try await Evidence.membership(state, fetch: { try await fetchMembership(roomId, eventId: $0) }),
+              let wire = try? await fetch(roomId, eventId: hint.eventId),
+              Evidence.matchesLegacyHistoryPointer(hint, wire: wire, scope: state),
+              let context = try? await eventContext(roomId: roomId, eventId: hint.eventId),
+              context.event.id == wire.id, context.event.sender == wire.sender,
+              let historicState = Evidence.currentState(context.state ?? [], roomId: roomId, own: owner),
+              try await Evidence.membership(historicState, fetch: { try await fetchMembership(roomId, eventId: $0) }) == membership,
+              try await legacyPointer(roomId: roomId) == hint,
               try await Self.localScope(room, matches: state) else { return nil }
         return state
     }
@@ -77,6 +93,11 @@ struct RoomMatrixContactVerifier: Sendable {
             state.policyEventIds.map(Optional.some) && room.membership() == .joined && room.encryptionState() == .encrypted
     }
 
+    private func legacyPointer(roomId: String) async throws -> Evidence.LegacyPointer {
+        try await http.call(Evidence.LegacyPointer.self, origin: homeserver, path: "_matrix/client/v3/user", token: token,
+            maximumResponseBytes: 4096, pathComponents: [owner, "rooms", roomId, "account_data", Evidence.legacyReceiptPointer])
+    }
+
     private func pointer(roomId: String) async throws -> Evidence.Pointer {
         try await http.call(Evidence.Pointer.self, origin: homeserver, path: "_matrix/client/v3/user", token: token,
             maximumResponseBytes: 4096, pathComponents: [owner, "rooms", roomId, "account_data", Evidence.receiptPointer])
@@ -106,15 +127,19 @@ struct RoomMatrixContactVerifier: Sendable {
         guard wire.roomId == roomId, wire.id == eventId else { throw Evidence.HistoryError.invalidScope }
         guard wire.type == "m.room.member", wire.content.membership == "join",
               let predecessor = wire.unsigned?.replacesState, wire.unsigned?.previousMembership == nil else { return wire }
-        let context = try await http.call(
-            Context.self, origin: homeserver, path: "_matrix/client/v3/rooms", token: token, maximumResponseBytes: 1024 * 1024,
-            pathComponents: [roomId, "context", eventId], queryItems: [URLQueryItem(name: "limit", value: "0")]
-        ).event
+        let context = try await eventContext(roomId: roomId, eventId: eventId).event
         guard context.id == wire.id, context.sender == wire.sender, context.type == wire.type,
               context.stateKey == wire.stateKey, context.content.membership == "join",
               !context.isRedacted, !wire.isRedacted, context.roomId == nil || context.roomId == roomId,
               context.unsigned?.replacesState == predecessor else { return wire }
         return context
+    }
+
+    private func eventContext(roomId: String, eventId: String) async throws -> Context {
+        try await http.call(
+            Context.self, origin: homeserver, path: "_matrix/client/v3/rooms", token: token, maximumResponseBytes: 1024 * 1024,
+            pathComponents: [roomId, "context", eventId], queryItems: [URLQueryItem(name: "limit", value: "0")]
+        )
     }
 
     private func decryptReceipt(_ room: Room, eventId: String, recipient: String) async throws -> RoomMatrixContactEvent? {

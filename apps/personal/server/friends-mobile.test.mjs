@@ -1099,3 +1099,22 @@ test('same-account native devices discover Mac catalogs without getting a pairin
   assert.deepEqual((await discover(phone.token)).matrixConnections, []);
   assert.equal((await call('mobile-source-discover', mac.token, snapshot)).status, 403);
 });
+
+test('retiring a paired Mac removes its suppressed discovery catalog and Matrix hint', async t => {
+  const { call, login } = await fixture(t);
+  const mac = await login('retired-discovery');
+  const agents = [{ id: 'codex', name: 'Codex', description: '', status: 'ready' }];
+  const discovery = { actorCode: mac.code, sourceId: 'auto-discovery', sourceName: 'My Mac', agents,
+    matrix: { origin: 'https://matrix.example.test', userId: '@owner:matrix.example.test' } };
+  const active = { sourceId, sourceOrigin, sourceName: 'My Mac', agents };
+
+  assert.equal((await call('mobile-source-discover', mac.token, discovery)).status, 200);
+  assert.equal((await call('mobile-source-publish', mac.token, active)).status, 200);
+  const list = () => call('mobile-source-list', mac.token, { includeDiscovered: true });
+  assert.deepEqual((await list()).sources.map(row => row.id), [sourceId]);
+  assert.deepEqual((await list()).matrixConnections, [discovery.matrix]);
+  assert.equal((await call('mobile-source-remove', mac.token, { sourceId })).status, 200);
+  assert.deepEqual((await list()).sources, []);
+  assert.deepEqual((await list()).matrixConnections, []);
+  assert.equal((await call('mobile-source-discover', mac.token, discovery)).status, 403);
+});

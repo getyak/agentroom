@@ -22,6 +22,7 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
     let title: String
     let kind: RoomMatrixRoomKind
     var peer: String? = nil
+    var contactGeneration: [String] = []
 }
 
 struct RoomMatrixContactInspection {
@@ -882,21 +883,32 @@ final class RoomMatrixTransport {
         while epoch == currentEpoch, needsRoomRefresh, !Task.isCancelled {
             needsRoomRefresh = false
             var available: [RoomMatrixRoom] = []
-            var scopes: [String: RoomMatrixContactEvidence.State] = [:]
+            var contacts: [(Room, RoomMatrixRoom)] = []
             for room in client.rooms() {
                 guard epoch == currentEpoch, !Task.isCancelled else { return }
                 guard let kind = await Self.roomKind(room) else { continue }
-                let scope = kind == .contact ? await contactScope(for: room) : nil
-                let peer = account.flatMap { scope?.peer(for: $0.userId) }
-                scopes[room.id()] = scope
-                available.append(.init(id: room.id(), title: room.displayName() ?? peer ?? "Encrypted room", kind: kind, peer: peer))
+                let previous = rooms.first { $0.id == room.id() }
+                let entry = RoomMatrixRoom(id: room.id(), title: room.displayName() ?? previous?.peer ?? "Encrypted room",
+                                           kind: kind, peer: previous?.peer, contactGeneration: previous?.contactGeneration ?? [])
+                available.append(entry)
+                if kind == .contact { contacts.append((room, entry)) }
+            }
+            guard epoch == currentEpoch, !Task.isCancelled else { return }
+            rooms = Self.sortRooms(available)
+            var scopes: [String: RoomMatrixContactEvidence.State] = [:]
+            for (room, entry) in contacts {
+                guard epoch == currentEpoch, !Task.isCancelled else { return }
+                let scope = await contactScope(for: room)
+                guard epoch == currentEpoch, !Task.isCancelled else { return }
+                scopes[entry.id] = scope
+                if let index = available.firstIndex(where: { $0.id == entry.id }) {
+                    available[index].peer = account.flatMap { scope?.peer(for: $0.userId) }
+                    available[index].contactGeneration = scope.map { [$0.initiatorState.id, $0.recipientState.id] + $0.policyEventIds } ?? []
+                }
             }
             guard epoch == currentEpoch, !Task.isCancelled else { return }
             contactScopes = scopes
-            rooms = available.sorted {
-                let titleOrder = $0.title.localizedStandardCompare($1.title)
-                return titleOrder == .orderedSame ? $0.id < $1.id : titleOrder == .orderedAscending
-            }
+            rooms = Self.sortRooms(available)
             if let selectedTimeline, selectedTimeline.timeline != nil, !rooms.contains(where: { entry in
                 guard entry.id == selectedTimeline.roomId else { return false }
                 if entry.kind == .standard { return true }
@@ -930,6 +942,13 @@ final class RoomMatrixTransport {
             }
         }
         if epoch == currentEpoch { roomRefresh = nil }
+    }
+
+    private static func sortRooms(_ entries: [RoomMatrixRoom]) -> [RoomMatrixRoom] {
+        entries.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
     }
 
     private func clearTimeline() {

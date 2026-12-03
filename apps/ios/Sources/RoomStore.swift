@@ -728,12 +728,12 @@ final class RoomStore {
         if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token,
                                                       flags: flags, lists: lists),
            !Task.isCancelled, account?.token == current.token {
-            let removed = forgetRetiredSources(directory.retiredSourceIds ?? [])
+            _ = forgetRetiredSources(directory.retiredSourceIds ?? [])
             accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }
             discoveredMatrixConnections = (directory.matrixConnections ?? []).filter { connection in
                 connection.origin.scheme == "https" && RoomHTTP.origin(connection.origin.absoluteString) == connection.origin
             }
-            if removed { rebuild() }
+            rebuild()
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
