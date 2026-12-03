@@ -1,3 +1,4 @@
+import { Avatar, syncedAgentPortrait } from "./ContactAvatar";
 import { useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, Check, Copy, Download, LockKeyhole, MessageCircle, ShieldCheck, UserPlus } from "lucide-react";
 import "./friend-share.css";
@@ -36,9 +37,9 @@ export function ShareField({ label, value, testId, onCopied, copyOnClick = false
   </div></div>;
 }
 
-export function SharedAgentIdentity({ name, owner, children }: { name: string; owner?: string; children?: ReactNode }) {
+export function SharedAgentIdentity({ name, owner, portrait, children }: { name: string; owner?: string; portrait?: ReactNode; children?: ReactNode }) {
   return <div className="friends-agent-identity" data-testid="friends-agent-identity">
-    <span className="friends-share-mark" aria-hidden="true"><Bot size={25} strokeWidth={1.6} /></span>
+    {portrait ?? <Avatar contact={syncedAgentPortrait(name)} size="large" />}
     <div className="friends-agent-identity-copy">
       <strong>{name}</strong>
       {owner && <small>由 {owner} 分享</small>}

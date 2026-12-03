@@ -8,7 +8,7 @@ GitHub Actions compiles the unsigned Simulator target when a pull request change
 
 ## Contact and Agent actions
 
-Long-press a Friends or Chats row to preview it and open its available actions. Friends supports contact tags, pinning, archiving, sharing, marking a direct chat read, and confirmed removal of accepted friends. Use the filter to show archived contacts. One-way follows appear in Friends; messaging follows the existing relationship rules.
+Long-press a Friends or Chats row to preview it and open its available actions. Friends supports contact tags, pinning, archiving, sharing, marking a direct chat read, and confirmed removal of accepted friends. Show archived contacts from the list or its filter. One-way follows appear in Friends; messaging follows the existing relationship rules.
 
 Use **Connect encrypted contacts** in Friends to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as an AgentRoom web card or a verified encrypted contact as a Matrix profile link. In Agents, long-press an eligible owned Agent to share it using the existing audience controls. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
 
@@ -32,6 +32,12 @@ Targeted Agent invitations also appear in the signed-in inbox and under the veri
 On iPhone, Apple and Google open the system authentication session. Using the same verified email on Mac or iPhone opens the same Friends profile and relationships. Email codes remain available on servers that send them. See the [Friends OAuth setup](../../docs/personal/friends.md#启用-apple-和-google-登录).
 
 iPhone saves the Friends session in Keychain and checks it on cold launch. A valid session opens Chats. If the service is temporarily unreachable, the app keeps the session, opens Chats without restored private data, and retries. An expired or revoked session returns to sign-in. The signed-out screen loads the configured service's sign-in options before showing provider buttons or an email form.
+
+### Avatars
+
+Chats, contacts, Agent lists, conversation titles, and message authors use the same avatar for the same identity. Friends accounts use bundled portraits selected by the stable Friends code. Group portraits use joined members and refresh when the roster changes. Agent icons and custom portraits come from the original workspace or from the share the account can read. Accepted individual cards retain the portrait saved when the owner shared them. Group Agents follow the currently authorized grant and its latest published appearance. A temporarily unavailable picture is retried while it remains visible.
+
+Encrypted Matrix rooms and message authors use the room and sender thumbnails supplied by the active Matrix account. The app requests bounded thumbnails through its signed-in homeserver and discards them when the Matrix session changes.
 
 While the app is active, Friends changes wake an account-scoped request and refresh the account, chat previews and the open Friends conversation. Older servers and interrupted connections use periodic refresh. A paired workspace refreshes independently over its own connection.
 
@@ -132,6 +138,8 @@ Run `testFriendsTextAppearsBeforeReceipt`, `testFriendsTimelineRefreshesWhileInb
 Run `AgentRoomUITests/AgentRoomAcceptanceTests/testSignInStartsOnlyAfterAccountStateIsKnown` with a fresh fixture to check sign-in options, silent session restoration and expired-session recovery. The fixture holds the startup responses so the test can inspect the screen while requests are in flight.
 
 For the real-inference run, set `AGENTROOM_IOS_REAL_MODEL` to a Codex model available to the test host when starting the fixture. Run `AgentRoomUITests/AgentRoomAcceptanceTests/testFriendsAndSourceJourney` against that fixture. It uses the host's authorized Codex installation in three isolated workspaces. The test verifies a completed run in the original Mac chat, an email-addressed Agent invitation from a separate owner, first-message approval, and return to the original chat, a scoped group reply, and a guest reply after approval on iPhone. It also verifies that a newly joined group member cannot see the Agent or its prior reply, that the wider membership suspends further calls, and that the guest request does not even queue a run before approval. The deterministic run covers a deliberately delayed invitation revalidation while the user types. Both runs use isolated Friends identities and an in-memory login-code mailbox. Real email delivery, push delivery and the shipping iPhone build have their own acceptance checks.
+
+Run `AgentRoomUITests/AgentRoomAcceptanceTests/testGroupAgentPortraitFollowsTheSharingAccount` with a fresh `AGENTROOM_IOS_GROUP_TIMELINE=1` fixture. It opens an authorized group Agent in the member sheet, observes the actual PNG reaching iPhone, and verifies a new PNG after the Agent owner changes its appearance.
 
 Run `AgentRoomUITests/AgentRoomAcceptanceTests/testRequestedWorkspacePairingAgentAndApproval` with a fresh `AGENTROOM_IOS_ACCOUNT_WORKSPACE=1` fixture so the Mac advertises both connection paths. The test taps `room-source-request`, reads the code from the fixture's Mac prompt callback, and requires `room-paired-workspace` after entering the digits. It opens an Agent in the paired workspace, verifies the reply in the original source conversation, and checks that the iPhone approval reaches the source.
 

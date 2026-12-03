@@ -27,6 +27,8 @@ struct RoomChat: Identifiable, Hashable, Sendable {
     let kind: RoomChatKind
     let time: Date?
     let unreadCount: Int
+    var agentID: String? = nil
+    var avatarMembers: [String] = []
 
     var preferenceKey: String {
         switch kind {
@@ -63,6 +65,7 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var workspaceToPair: URL? = nil
     var discoveredWithoutConnection = false
     var accountWorkspaceOnline: Bool? = nil
+    var appearance: RoomAgentAppearance? = nil
 
     func directoryDetail(matching query: String) -> String {
         if summary.isEmpty || summary == source { return source }
@@ -856,6 +859,7 @@ struct FriendGroupSummary: Decodable, Sendable {
     let title: String
     let owner: String
     let membership: String
+    var avatarMembers: [String]? = nil
 }
 
 struct FriendGroupDetail: Decodable, Sendable {
@@ -864,6 +868,7 @@ struct FriendGroupDetail: Decodable, Sendable {
         let name: String
         let owner: String
         let canCall: Bool?
+        let appearance: RoomAgentAppearance?
     }
 
     let room: FriendGroupSummary
@@ -975,6 +980,7 @@ struct SourceState: Decodable, Sendable {
         let status: String
         let canShare: Bool?
         let canShareToGroup: Bool?
+        let appearance: RoomAgentAppearance?
     }
 
     struct Thread: Decodable, Sendable {
@@ -1163,9 +1169,30 @@ struct RoomAgentShareDraft: Codable, Sendable {
     let requireApproval: Bool
 }
 
+struct RoomAgentAppearance: Codable, Hashable, Sendable {
+    let color: String
+    let icon: String
+    let avatar: RoomAgentCardProfile.Avatar?
+    let avatarAgent: String?
+    let avatarService: String?
+    let photo: String?
+
+    var hasImage: Bool { avatar != nil || photo != nil }
+
+    var cardProfile: RoomAgentCardProfile {
+        RoomAgentCardProfile(harness: avatarAgent ?? avatarService, color: color, icon: icon,
+                             model: nil, avatar: avatar, portraitPng: nil, portraitSvg: nil)
+    }
+}
+
 struct RoomAgentCardProfile: Codable, Hashable, Sendable {
     struct Avatar: Codable, Hashable, Sendable {
         let style: String
+        let seed: String?
+        let palette: String?
+        let eyes: String?
+        let mouth: String?
+        let top: String?
     }
 
     struct Model: Codable, Hashable, Sendable {
@@ -1181,6 +1208,10 @@ struct RoomAgentCardProfile: Codable, Hashable, Sendable {
     let avatar: Avatar?
     var portraitPng: String?
     let portraitSvg: String?
+
+    var metadata: Self {
+        Self(harness: harness, color: color, icon: icon, model: nil, avatar: avatar, portraitPng: nil, portraitSvg: nil)
+    }
 }
 
 struct RoomSharedPreview: Hashable, Sendable {
@@ -1327,6 +1358,8 @@ struct RoomSharedCard: Codable, Sendable {
     let description: String
     let ownerName: String?
     var lastActivityAt: Date?
+    var avatarProfile: RoomAgentCardProfile? = nil
+    var invitationID: String? = nil
 }
 
 struct RoomSharedConversation: Decodable, Sendable {

@@ -20,7 +20,7 @@ import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEn
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { FriendsManagedWebReservations } from './friends-managed-web-reservations.mjs';
 import { AgentCardSharing, agentCardActions, browserBoundAgentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
-import { nativeAgentCardPortrait } from './native-agent-card-portrait.mjs';
+import { nativeAgentCardPortrait, nativeContactPhoto, nativePortraitBytes } from './native-agent-card-portrait.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
@@ -92,6 +92,8 @@ const actionFields = {
   'mobile-source-discover': ['actorCode', 'sourceId', 'sourceName', 'agents', 'matrix'],
   'mobile-source-publish': ['sourceId', 'sourceOrigin', 'sourceName', 'agents'],
   'mobile-source-thread-index': ['actorCode', 'sourceId', 'generation', 'previous', 'batch', 'threads', 'complete'],
+  'mobile-source-photo-publish': ['sourceId', 'agentId', 'revision', 'portraitPng', 'actorCode'],
+  'mobile-source-portrait': ['sourceId', 'agentId', 'actorCode'],
   'mobile-source-list': ['knownSourceIds', 'includeDiscovered'], 'mobile-source-remove': ['sourceId'], 'mobile-inbox': [],
   'owned-agent-sources': ['actorCode'],
   'owned-agent-thread-index': ['actorCode', 'before'],
@@ -1488,6 +1490,28 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         mobilePush.kick();
         return json(response, 200, result);
       }
+      if (input?.action === 'mobile-source-photo-publish') {
+        if (accountIdentity.browser || !session) throw mustLogin();
+        if (input.actorCode !== session.code) throw loginChanged();
+        checkRate(buckets, `mobile-photo-publish:${session.device}`, 180);
+        const bytes = nativePortraitBytes(input.portraitPng);
+        if (!bytes) throw invalid();
+        const png = await nativeContactPhoto(bytes);
+        if (!png) throw invalid();
+        if (!accounts.session(accountIdentity)) throw mustLogin();
+        return json(response, 200, directory.transaction(() => mobileSources.publishAgentPortrait(session, input, png)));
+      }
+      if (input?.action === 'mobile-source-portrait') {
+        if (!session) throw mustLogin();
+        if (input.actorCode !== undefined && input.actorCode !== session.code) throw loginChanged();
+        checkRate(buckets, `mobile-portrait:${session.device}`, 120);
+        const read = () => mobileSources.agentPortrait(session.code, input.sourceId, input.agentId);
+        const entry = read();
+        const portraitPng = entry.portraitPng ?? await nativeAgentCardPortrait(entry.appearance?.avatar);
+        const current = read();
+        if (!accounts.session(accountIdentity)) throw mustLogin();
+        return json(response, 200, { ...(JSON.stringify(current) === JSON.stringify(entry) && { portraitPng }) });
+      }
       if (input?.action === 'mobile-source-discover') {
         if (accountIdentity.browser || !session) throw mustLogin();
         if (input.actorCode !== session.code) throw loginChanged();
@@ -1527,6 +1551,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       const state = (person, currentSession) => ({
         ...directory.state(person, Boolean(currentSession)),
         cardProfiles: true,
+        avatarAppearances: true,
         cardNameLimit: 80,
         cardShareApproval: true,
         cardOwnedShares: true,
@@ -1660,7 +1685,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           if (portraitPng) result.card.profile.portraitPng = portraitPng;
         }
         if (input.action === 'card-received-portrait') {
-          return json(response, 200, { portraitPng: await nativeAgentCardPortrait(result.avatar) }, headers);
+          const portraitPng = await nativeAgentCardPortrait(result.avatar);
+          if (!accounts.session(accountIdentity)) throw mustLogin();
+          const current = agentCards.act(input, { session, origin });
+          return json(response, 200, { ...(JSON.stringify(current.avatar) === JSON.stringify(result.avatar) && { portraitPng }) }, headers);
         }
         return json(response, 200, result, headers);
       }
@@ -1778,6 +1806,24 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'dining-start': result = directory.groups.dining.start(code, input); break;
         case 'dining-submit': result = directory.groups.dining.submit(code, input); break;
         case 'dining-withdraw': result = directory.groups.dining.withdraw(code, input); break;
+        case 'group-agent-portrait': {
+          const read = () => directory.groups.agentPortrait(code, input.groupId, input.agentId);
+          const entry = read();
+          const portraitPng = entry.portraitPng ?? await nativeAgentCardPortrait(entry.appearance?.avatar);
+          const current = read();
+          if (session && !accounts.session(accountIdentity)) throw mustLogin();
+          result = { ...(JSON.stringify(current) === JSON.stringify(entry) && { portraitPng }) };
+          break;
+        }
+        case 'group-agent-appearance': {
+          if (identity.browser) throw forbidden();
+          const bytes = nativePortraitBytes(input.portraitPng);
+          const png = bytes && await nativeContactPhoto(bytes);
+          if (input.portraitPng !== undefined && !png) throw invalid();
+          if (session && !accounts.session(accountIdentity)) throw mustLogin();
+          result = directory.groups.updateAgentAppearance(code, device, input, png);
+          break;
+        }
         case 'group-agent-add':
         case 'group-agent-remove':
           if (identity.browser) throw forbidden();
@@ -1789,7 +1835,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         case 'group-claim':
         case 'group-finish':
           if (identity.browser) throw forbidden();
-          result = input.action === 'group-work' ? directory.groups.work(code, device) :
+          result = input.action === 'group-work' ? { ...directory.groups.work(code, device), avatarAppearances: true } :
             input.action === 'group-claim' ? directory.groups.claim(code, device, input) : directory.groups.finish(code, device, input);
           break;
         case 'group-dining-search':

@@ -6,6 +6,33 @@ import UniformTypeIdentifiers
 
 enum RoomMatrixPreviewError: Error { case unavailable }
 
+struct RoomMatrixMediaAddress: Hashable, Sendable {
+    let server: String
+    let id: String
+
+    init?(_ value: String) {
+        let mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/
+        guard let match = value.wholeMatch(of: mxc), match.1.utf8.count <= 255,
+              let url = URLComponents(string: value), url.url != nil,
+              let host = url.host, Self.validHost(host),
+              url.port.map({ (1...65535).contains($0) }) != false else { return nil }
+        server = String(match.1)
+        id = String(match.2)
+    }
+
+    func path(_ action: String) -> [String] {
+        ["_matrix", "client", "v1", "media", action, server, id]
+    }
+
+    private static func validHost(_ host: String) -> Bool {
+        if host.hasPrefix("[") { return host.hasSuffix("]") }
+        return host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
+            $0.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?/) != nil
+        }
+    }
+
+}
+
 struct RoomMatrixEncryptedMedia: Equatable, Sendable {
     private struct Source: Decodable {
         struct File: Decodable {
@@ -48,19 +75,15 @@ struct RoomMatrixEncryptedMedia: Equatable, Sendable {
     }
 
     init?(sourceJSON: String, size: UInt64?, byteLimit: Int) {
-        let mxc = /^mxc:\/\/(\[[0-9a-fA-F:.]+\](?::[0-9]{1,5})?|[a-zA-Z0-9.-]+(?::[0-9]{1,5})?)\/([A-Za-z0-9_-]{1,255})$/
         guard sourceJSON.utf8.count <= 4096,
               let file = try? JSONDecoder().decode(Source.self, from: Data(sourceJSON.utf8)).file,
               file.v == "v2", file.key.kty == "oct", file.key.alg == "A256CTR", file.key.keyOps.contains("decrypt"),
-              let match = file.url.wholeMatch(of: mxc), match.1.utf8.count <= 255,
-              let mxcURL = URLComponents(string: file.url), mxcURL.url != nil,
-              let host = mxcURL.host, Self.validHost(host),
-              mxcURL.port.map({ (1...65535).contains($0) }) != false,
+              let media = RoomMatrixMediaAddress(file.url),
               let key = Self.base64(file.key.k, count: 32, urlSafe: true),
               let iv = Self.base64(file.iv, count: 16), iv.suffix(8).allSatisfy({ $0 == 0 }),
               let sha256 = file.hashes["sha256"], let digest = Self.base64(sha256, count: 32),
               size.map({ (1...UInt64(byteLimit)).contains($0) }) != false else { return nil }
-        path = ["_matrix", "client", "v1", "media", "download", String(match.1), String(match.2)]
+        path = media.path("download")
         self.key = key
         self.iv = iv
         self.digest = digest
@@ -99,13 +122,6 @@ struct RoomMatrixEncryptedMedia: Equatable, Sendable {
         }
         guard status == kCCSuccess, written == ciphertext.count else { throw RoomMatrixPreviewError.unavailable }
         return output
-    }
-
-    private static func validHost(_ host: String) -> Bool {
-        if host.hasPrefix("[") { return host.hasSuffix("]") }
-        return host.split(separator: ".", omittingEmptySubsequences: false).allSatisfy {
-            $0.wholeMatch(of: /[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?/) != nil
-        }
     }
 
     private static func base64(_ value: String, count: Int, urlSafe: Bool = false) -> Data? {

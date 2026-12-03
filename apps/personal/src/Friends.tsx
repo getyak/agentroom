@@ -4,6 +4,7 @@ import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, UserPlus } from "lucide-
 import { api, key, RequestError } from "./api";
 import { FriendMessageReactions, FriendRoom, FriendRooms, type FriendReaction, type FriendRoomSummary, type SourceAgent } from "./FriendsGroups";
 import { FriendReplyButton, FriendReplyPreview, FriendReplyQuote, jumpToFriendMessage, type FriendReplyTarget } from "./FriendReply";
+import { Avatar, friendPersonPortrait } from "./ContactAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -354,7 +355,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
 
   return <section className="friends-chat" data-testid="friends-chat" hidden={contact?.hidden}>
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
-      <div><strong>{friend.name}</strong><small>{friend.code}</small></div>
+      <div className="friends-portrait-label"><Avatar contact={friendPersonPortrait(friend.code, friend.name)} size="small" /><span><strong>{friend.name}</strong><small>{friend.code}</small></span></div>
       {contact && <button type="button" className="friends-button friends-chat-contact" ref={contact.buttonRef}
         data-testid="friends-chat-contact" onClick={() => { history.cancelOlder(); contact.open(); }}>查看名片</button>}
     </header>
@@ -1161,7 +1162,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
       </section>}
       <section className="friends-list" aria-label="好友列表"><h3>{matrix ? "旧版好友" : "好友"}</h3>
         {listedFriends.length ? listedFriends.map(item => <div key={item.person.code} className="friends-row">
-          <button type="button" className="friends-person" onClick={() => openMessage(item.person)} data-testid={`friends-open-${item.person.code}`}><strong>{contactName(item.person)}</strong><small>{item.person.code}</small></button>
+          <button type="button" className="friends-person" onClick={() => openMessage(item.person)} data-testid={`friends-open-${item.person.code}`}><span className="friends-portrait-label"><Avatar contact={friendPersonPortrait(item.person.code, contactName(item.person))} size="small" /><span><strong>{contactName(item.person)}</strong><small>{item.person.code}</small></span></span></button>
           {confirmRemove === item.person.code ? <div className="friends-actions"><button type="button" className="friends-text" onClick={() => setConfirmRemove(null)}>取消</button><button type="button" className="friends-button" disabled={busy} onClick={() => void respond(item, "remove")}>确认移除</button></div> :
             <div className="friends-actions">
               {(socialEnabled || supportsAgentProfiles) && <button type="button" className="friends-text" data-testid={`friends-profile-open-${item.person.code}`} onClick={() => setViewedProfile(item.person)}>名片</button>}

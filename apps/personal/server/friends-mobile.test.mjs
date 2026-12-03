@@ -128,6 +128,78 @@ test('repeated publication of a source uses the original workspace device', asyn
   assert.equal(Object.hasOwn(sources[0], 'publisherDevice'), false);
 });
 
+const portraitAppearance = { color: 'violet', icon: 'auto', avatar: {
+  version: 1, style: 'bottts', seed: 'synthetic-portrait', palette: 'violet', eyes: 'happy',
+  mouth: 'smile01', top: 'antenna', motion: false,
+} };
+
+test('workspace avatar metadata and native portraits are scoped to the owning account', async t => {
+  const { call, login } = await fixture(t);
+  const owner = await login('avatar-owner'), outsider = await login('avatar-outsider');
+  const agentId = 'agent-with-avatar';
+  const agent = { id: agentId, name: 'Illustrated Agent', description: '', status: 'ready', appearance: portraitAppearance };
+  assert.equal((await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Private Mac', agents: [agent] })).status, 200);
+  assert.deepEqual((await call('mobile-source-list', owner.token)).sources[0].agents[0].appearance, portraitAppearance);
+  assert.match((await call('mobile-source-portrait', owner.token, { sourceId, agentId })).portraitPng, /^iVBORw0KGgo/);
+  assert.equal((await call('mobile-source-portrait', outsider.token, { sourceId, agentId })).status, 404);
+  assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
+  assert.equal((await call('mobile-source-portrait', owner.token, { sourceId, agentId })).status, 404);
+});
+
+test('native workspace photos follow the current revision and have a device-bound publisher', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const owner = await login('photo-owner');
+  const agentId = 'photo-agent';
+  const agent = { id: agentId, name: 'Photo Agent', description: '', status: 'ready', appearance: portraitAppearance };
+  const publish = (portrait, actor = owner) => call('mobile-source-publish', actor.token, {
+    sourceId, sourceOrigin, sourceName: 'Private Mac', agents: [{ ...agent, appearance: portrait }],
+  });
+  await publish(portraitAppearance);
+  const { portraitPng } = await call('mobile-source-portrait', owner.token, { sourceId, agentId });
+  assert.match(portraitPng, /^iVBORw0KGgo/);
+  const portrait = { color: 'teal', icon: 'auto', avatar: null, photo: '1'.repeat(64) };
+  assert.deepEqual((await publish(portrait)).missingPhotoAgentIds, [agentId]);
+  assert.equal((await call('mobile-source-portrait', owner.token, { sourceId, agentId })).portraitPng, undefined);
+  const photo = { actorCode: owner.code, sourceId, agentId, revision: portrait.photo, portraitPng };
+  addTime(61_000);
+  const second = await login('photo-owner');
+  assert.equal((await call('mobile-source-photo-publish', second.token, photo)).status, 404);
+  assert.equal((await call('mobile-source-photo-publish', owner.token, { ...photo, portraitPng: 'iVBORw0KGgo=' })).status, 400);
+  assert.equal((await call('mobile-source-photo-publish', owner.token, photo)).status, 200);
+  assert.match((await call('mobile-source-portrait', second.token, { sourceId, agentId })).portraitPng, /^iVBORw0KGgo/);
+  assert.deepEqual((await publish(portrait)).missingPhotoAgentIds, []);
+  assert.equal((await publish(portraitAppearance)).status, 200);
+  assert.deepEqual((await publish(portrait)).missingPhotoAgentIds, [agentId]);
+  assert.equal((await publish({ ...portrait, photo: '2'.repeat(64) })).status, 200);
+  assert.equal((await call('mobile-source-portrait', second.token, { sourceId, agentId })).portraitPng, undefined);
+  assert.equal((await call('mobile-source-photo-publish', owner.token, photo)).status, 409);
+});
+
+test('only current group members with the Agent grant can read its avatar and only the publishing device can update it', async t => {
+  const { call, login, addTime } = await fixture(t);
+  const owner = await login('group-owner'), peer = await login('group-peer'), outsider = await login('group-outsider');
+  const groupId = await joinedGroup(call, owner, peer);
+  const agentId = randomUUID();
+  assert.equal((await call('group-agent-add', owner.token, { groupId, agentId, name: 'Agent', access: 'source', recipients: [peer.code] })).status, 200);
+  assert.deepEqual((await call('group-view', peer.token, { groupId })).room.avatarMembers, [owner.code, peer.code].sort());
+  const fields = { groupId, agentId };
+  const update = { ...fields, appearance: portraitAppearance };
+  assert.equal((await call('group-agent-appearance', owner.token, update)).status, 200);
+  assert.deepEqual((await call('group-view', peer.token, { groupId })).agents[0].appearance, portraitAppearance);
+  const { portraitPng } = await call('group-agent-portrait', peer.token, fields);
+  assert.match(portraitPng, /^iVBORw0KGgo/);
+  const photo = { color: 'teal', icon: 'auto', avatar: null, photo: '1'.repeat(64) };
+  assert.equal((await call('group-agent-appearance', owner.token, { ...fields, appearance: photo, portraitPng })).status, 200);
+  assert.deepEqual((await call('group-view', peer.token, { groupId })).agents[0].appearance, photo);
+  assert.match((await call('group-agent-portrait', peer.token, fields)).portraitPng, /^iVBORw0KGgo/);
+  assert.equal((await call('group-agent-portrait', outsider.token, fields)).status, 403);
+  addTime(61_000);
+  const otherDevice = await login('group-owner');
+  assert.equal((await call('group-agent-appearance', otherDevice.token, update)).status, 403);
+  assert.equal((await call('group-agent-remove', owner.token, fields)).status, 200);
+  assert.equal((await call('group-agent-portrait', peer.token, fields)).status, 403);
+});
+
 test('only the pinned verified account can read the owned Agent catalog', async t => {
   const { call, login, now, addTime } = await fixture(t);
   const owner = await login('owner');

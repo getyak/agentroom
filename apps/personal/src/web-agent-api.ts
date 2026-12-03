@@ -1,12 +1,13 @@
 import { api, RequestError } from "./api";
 import { desktopBridge } from "./native";
+import type { SyncedAgentAppearance } from "./ContactAvatar";
 import type { OwnedSendReceipt } from "./owned-workspace-send-history";
 
 export type WebAgent = { id: string; name: string; description?: string; unreadCount?: number };
 export type OwnedAgentSource = {
   id: string;
   name: string;
-  agents: { id: string; name: string; description: string; status: string }[];
+  agents: { id: string; name: string; description: string; status: string; appearance?: SyncedAgentAppearance }[];
   updatedAt: string;
   webChat?: { online: boolean };
   webApprovalPreview?: { online: boolean };
