@@ -105,6 +105,49 @@ struct RoomContactPreference: Codable, Sendable {
     }
 }
 
+struct RoomContactDirectoryFilter: Equatable {
+    enum Scope: String, CaseIterable {
+        case all = "All contacts"
+        case favorites = "Favorites"
+        case encrypted = "Encrypted contacts"
+    }
+
+    var scope: Scope = .all
+    var label: String?
+    var showHidden = false
+
+    var includesEncrypted: Bool {
+        scope == .encrypted || (scope == .all && label == nil)
+    }
+
+    func includes(_ preference: RoomContactPreference?) -> Bool {
+        guard scope != .encrypted, showHidden || preference?.hidden != true,
+              scope != .favorites || preference?.favorite == true else { return false }
+        guard let label else { return true }
+        return preference?.labels.contains { RoomContactPreference.labelKey($0) == label } == true
+    }
+}
+
+struct RoomAgentDirectoryFilter: Equatable {
+    enum Scope: String, CaseIterable {
+        case all = "All Agents"
+        case mine = "My agents"
+        case shared = "Shared with me"
+    }
+
+    var scope: Scope = .all
+    var status: String?
+
+    func includes(_ agent: RoomAgent, matching search: String) -> Bool {
+        guard scope == .all || agent.isShared == (scope == .shared),
+              status == nil || agent.status == status else { return false }
+        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        return query.isEmpty || [agent.name, agent.source, agent.summary].contains {
+            $0.localizedStandardContains(query)
+        }
+    }
+}
+
 struct RoomApprovalChoice: Identifiable, Hashable, Sendable {
     let id: String
     let title: String
