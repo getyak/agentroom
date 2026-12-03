@@ -75,6 +75,8 @@ In Account → Matrix, choose **Connect AgentRoom Matrix** when the signed-in Fr
 
 If a connection becomes invalid after issuance, the iPhone checks the candidate account and device at its Matrix homeserver and attempts to remove only that device. Device management on the homeserver can show a registration when the response was lost or cleanup could not be confirmed. Signing out of Friends stops Matrix work on this iPhone. The saved Matrix session is available again under the same verified Friends account. Disconnect Matrix removes the saved session and requests removal of this Matrix device.
 
+In a standard encrypted room, **Queued** means the Matrix SDK accepted the message locally. If the app cannot confirm submission after calling the SDK, it keeps the draft and asks the user to check the conversation. Opening another room does not cancel messages already accepted by the SDK. [Send state and cancellation design](../../docs/personal/ios-matrix-send-design.md).
+
 Joined AgentRoom Matrix contact rooms appear in **Contact rooms**. Opening one uses the signed-in Matrix account's private pointer to find the recipient's original encrypted `m.notice`. The check binds the notice to the current two-person membership and original invitation. It checks the referenced event as unredacted ciphertext from the same recipient in the same room. The iPhone reads the SDK's strict shield for the historical notice. The legacy event's decrypted type and the sender's current device trust are outside this check. [Matrix room account data](https://spec.matrix.org/latest/client-server-api/#get_matrixclientv3useruseridroomsroomidaccount_datatype).
 
 **Acceptance notice checked** shows the peer Matrix ID in a read-only panel. Relationship, transcript, sending and Agent permissions each require their own authorization. Rooms without a pointer for the signed-in account show **Acceptance notice unavailable**. The app clears the result on access loss or leaving the screen. A successful check expires after 45 seconds, so a withdrawal after the last check may remain visible until expiry. **Check acceptance notice** runs the check again.
@@ -120,6 +122,8 @@ The same iPhone journey opens a federated encrypted `.md` attachment, checks the
 The standalone `Tests/RoomMatrixContactEvidenceTest.swift` check can be compiled on the host with `Sources/RoomMatrixContactEvidence.swift` using `swiftc -parse-as-library -swift-version 6`. It checks the membership, room policy and receipt data contract without requiring a simulator. End-to-end notice verification also needs the desktop publisher and a notice that meets the SDK's strict historical shield check on the receiving Matrix device.
 
 Compile `Tests/RoomMatrixRepliesTest.swift` with `Sources/RoomMatrixReplies.swift` using the same flags to check loaded and unavailable originals, duplicate IDs, bounded excerpts, and legacy image reply fallback removal.
+
+Compile `Tests/RoomMatrixSendStateTest.swift` with `Sources/RoomMatrixSendState.swift` in Swift 6 mode to check draft revision, one pending submission, unknown outcomes, and stale editor results.
 
 Compile `Tests/RoomMatrixTextFileTest.swift` with `Sources/RoomMatrixEncryptedTextFile.swift` and `Sources/RoomMatrixEncryptedImage.swift` using `swiftc -swift-version 6`. This checks exact encrypted event identity, bounded descriptors, checksum and UTF-8 failures, and proof expiry. A device acceptance run should also open a file from a federated peer and confirm that dropping the connection, redacting the event, or switching accounts clears the viewer.
 

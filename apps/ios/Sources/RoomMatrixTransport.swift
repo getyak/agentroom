@@ -308,9 +308,10 @@ final class RoomMatrixTransport {
         if self.owner == owner, selectedTimeline?.roomId == roomId { clearTimeline() }
     }
 
-    func replyTimelineID(roomID: String, owner: RoomMatrixOwner) -> UUID? {
+    func openTimelineID(roomID: String, owner: RoomMatrixOwner) -> UUID? {
         guard self.owner == owner, session?.owner == owner, let selection = selectedTimeline, selection.roomId == roomID,
-              let selectedRoom = selection.room, selectedRoom.membership() == .joined, selectedRoom.encryptionState() == .encrypted,
+              selection.timeline != nil, let selectedRoom = selection.room,
+              selectedRoom.membership() == .joined, selectedRoom.encryptionState() == .encrypted,
               rooms.contains(where: { $0.id == roomID && $0.kind == .standard }) else { return nil }
         return selection.id
     }
@@ -632,28 +633,34 @@ final class RoomMatrixTransport {
         }
     }
 
-    @discardableResult
-    func send(roomId: String, text: String, owner: RoomMatrixOwner) async -> Bool {
+    func send(roomId: String, text: String, owner: RoomMatrixOwner, timelineID: UUID,
+              isPending: @MainActor () -> Bool) async -> RoomMatrixSendOutcome {
         guard self.owner == owner, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              let client, let selection = selectedTimeline, selection.roomId == roomId,
-              let timeline = selection.timeline else { return false }
+              let client, let selection = selectedTimeline, selection.roomId == roomId, selection.id == timelineID,
+              let timeline = selection.timeline, !Task.isCancelled, isPending() else { return .notInvoked }
         let currentEpoch = epoch
+        let content: RoomMessageEventContentWithoutRelation
 
         do {
             guard let room = try client.getRoom(roomId: roomId),
                   try await room.latestEncryptionState() == .encrypted, await Self.isEligible(room),
-                  isCurrent(currentEpoch, selection: selection), !Task.isCancelled else {
+                  isCurrent(currentEpoch, selection: selection), !Task.isCancelled, isPending() else {
                 report("This room is no longer available for encrypted messages.",
                        epoch: currentEpoch, selection: selection)
-                return false
+                return .notInvoked
             }
-            // The Rust SDK send queue handles Megolm encryption and local echo.
-            let content = try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
-            _ = try await timeline.send(msg: content)
-            return isCurrent(currentEpoch, selection: selection) && !Task.isCancelled
+            content = try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
         } catch {
             report("Couldn’t queue the encrypted message.", epoch: currentEpoch, selection: selection)
-            return false
+            return .notInvoked
+        }
+
+        do {
+            // The stock handle acknowledges the local queue. The timeline owns the send receipt.
+            _ = try await timeline.send(msg: content)
+            return .queueAccepted
+        } catch {
+            return .unknown
         }
     }
 
