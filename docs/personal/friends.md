@@ -156,6 +156,8 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 
 启用 APNs 后，iPhone 可接收私信、群聊和来源审批提醒。消息、修订号和投递队列在同一事务提交。投递和重试前核对当前设备会话及私信关系、群参与资格或审批源。同一账号在任一端读到某条私信或群消息后，服务会跳过该会话已读范围内尚未发出的提醒，更新的未读消息仍可提醒。已交给 APNs 的请求仍可能送达，缺少消息标识的旧队列记录沿用原有投递检查。
 
+同一个事件发往同一设备时，首次投递和服务重启后的重试沿用同一个 `apns-collapse-id`。标识从持久投递记录与设备令牌派生，其他事件或其他设备各有自己的值。APNs 使用该头合并同一提醒的多次请求，客户端仍按服务端状态同步实际消息。 [APNs 请求头](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns?changes=_3_4)
+
 已登记发布设备的审批源由该设备上报提醒。推送只带通用提示、打开所需标识、接收账号和 Friends 源站摘要。升级前已入队的提醒在重试时补全范围。点开后 iPhone 核对已提供的范围，再从权威服务读取原会话或审批。群 Agent 的执行回执仍在群聊内查看。 [跨端 Messenger 设计](cross-platform-messenger-design.md) · [iPhone 推送配置](../../apps/ios/README.md#signed-links-and-push)
 
 ### 自有 Agent 运行活动的后台注册
