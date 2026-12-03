@@ -467,6 +467,9 @@
 .im-reply-state > div { flex: 1; min-width: 0; }
 .im-reply-state > .im-avatar.small { width: 25px; height: 25px; border-radius: 8px; }
 .im-reply-state > .im-avatar.small > svg { width: 15px; height: 15px; }
+.im-note-action-state { flex-wrap: wrap; }
+.im-note-action-state > [role="status"] { flex-basis: 100%; }
+.im-note-action-link { display: inline-flex; align-items: center; white-space: nowrap; }
 .im-reply-state > .im-text-button { flex-shrink: 0; min-height: 28px; padding-inline: 6px; border-radius: 6px; }
 .im-reply-label { display: flex; align-items: center; gap: 6px; line-height: 1.5; overflow-wrap: anywhere; }
 .im-reply-state.in-progress { width: fit-content; max-width: 100%; }

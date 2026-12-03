@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, Bell, BellOff, Check, FolderOpen, LockKeyhole, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
+import { Activity, Archive, ArchiveRestore, ArrowDown, ArrowUp, Bell, BellOff, Check, FolderOpen, LockKeyhole, MessageCircle, Pin, PinOff, Plus, RefreshCw, Search, Settings2, ShieldCheck, SlidersHorizontal, Users } from "lucide-react";
 import { Avatar, groupAvatarMembers, type AvatarContact } from "./ContactAvatar";
 import { movePin, normalizePins, togglePin } from "./conversation-pins";
 import { conversationTime } from "./conversation-time";
@@ -13,22 +13,41 @@ import type { ConversationOrganization } from "./conversation-preferences";
 
 export type MessengerScreen = "chats" | "contacts" | "approvals" | "library";
 
+const railPages = [
+  ["chats", MessageCircle, "聊天"],
+  ["agent-activity", Activity, "Agent 活动"],
+  ["contacts", Users, "联系人"],
+  ["approvals", ShieldCheck, "审批"],
+  ["library", FolderOpen, "作品"],
+] as const;
+
 function UnreadBadge({ count = 0, testId }: { count?: number; testId: string }) {
   return count > 0 ? <span className="im-unread-badge" data-testid={testId} aria-label={`${count} 条未读消息`}>{count > 99 ? "99+" : count}</span> : null;
 }
 
-export function NavigationRail({ screen, owner, ownerContact, pending, unread = 0, friendsUnread = false, onScreen, onProfile, onSettings, onRefresh, updateControl }: {
-  screen: MessengerScreen; owner: string; ownerContact?: Contact; pending: number; unread?: number; friendsUnread?: boolean;
+export function NavigationRail({ page, owner, ownerContact, pending, unread = 0, friendsUnread = false, onScreen, onAgentActivity, onProfile, onSettings, onRefresh, updateControl }: {
+  page: MessengerScreen | "agent-activity"; owner: string; ownerContact?: Contact; pending: number; unread?: number; friendsUnread?: boolean;
   onScreen: (screen: MessengerScreen) => void; onProfile: () => void; onSettings: () => void; onRefresh: () => void; updateControl?: ReactNode;
+  onAgentActivity?: () => void;
 }) {
   const chatsLabel = ["聊天", unread > 0 && `${unread} 条未读消息`, friendsUnread && "有好友未读消息"].filter(Boolean).join("，");
   return <nav className="im-rail" aria-label="主导航" data-testid="im-rail">
     <div className="im-rail-drag" />
     <button className="im-owner" aria-label="我" title={owner || "我"} data-testid="im-profile" onClick={onProfile}><Avatar contact={ownerContact || { id: "self", name: owner || "我", kind: "human", color: "blue" }} /><span className="im-owner-dot" /></button>
-    <div className="im-rail-pages">{([["chats", MessageCircle, "聊天"], ["contacts", Users, "联系人"], ["approvals", ShieldCheck, "审批"], ["library", FolderOpen, "作品"]] as const).map(([id, Icon, label]) => <button key={id} className={`im-nav-item ${screen === id ? "selected" : ""}`} aria-label={id === "chats" ? chatsLabel : id === "approvals" && pending > 0 ? `${label}，${pending} 项待决定` : label} title={label} aria-current={screen === id ? "page" : undefined} data-testid={`im-nav-${id}`} onClick={() => onScreen(id)}><span><Icon size={21} strokeWidth={1.7} />
-      {id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}
-      {id === "chats" && friendsUnread && unread === 0 && <i className="friends-unread-dot" data-testid="im-friends-unread-total" aria-hidden="true" />}
-      {id === "approvals" && pending > 0 && <b data-testid="im-approval-count" aria-hidden="true">{pending}</b>}</span></button>)}</div>
+    <div className="im-rail-pages">{railPages.map(([id, Icon, label]) => {
+      const onClick = id === "agent-activity" ? onAgentActivity : () => onScreen(id);
+      if (!onClick) return null;
+      const displayLabel = id === "chats" ? chatsLabel : id === "approvals" && pending > 0 ? `${label}，${pending} 项待决定` : label;
+      return <button key={id} type="button" className={`im-nav-item ${page === id ? "selected" : ""}`}
+        aria-label={displayLabel} title={displayLabel} aria-current={page === id ? "page" : undefined}
+        data-testid={`im-nav-${id}`} onClick={onClick}>
+        <span aria-hidden="true"><Icon size={21} strokeWidth={1.7} />
+          {id === "chats" && <UnreadBadge count={unread} testId="im-unread-total" />}
+          {id === "chats" && friendsUnread && unread === 0 && <i className="friends-unread-dot" data-testid="im-friends-unread-total" />}
+          {id === "approvals" && pending > 0 && <b data-testid="im-approval-count">{pending}</b>}
+        </span>
+      </button>;
+    })}</div>
     <div className="im-rail-bottom">{updateControl}<button className="im-icon" aria-label="刷新联系人和会话" title="刷新联系人和会话" data-testid="im-refresh" onClick={onRefresh}><RefreshCw size={18} /></button><button className="im-icon" aria-label="连接与设置" title="连接与设置" data-testid="im-settings" onClick={onSettings}><Settings2 size={21} strokeWidth={1.7} /></button></div>
   </nav>;
 }

@@ -1120,10 +1120,15 @@ export async function createPersonalServer(options = {}) {
             ? thread.runs.find((item) => ['running', 'verifying'].includes(item.status)) || thread.runs.find((item) => item.status === 'needs_input') || thread.runs.find((item) => item.status === 'queued') || thread.runs.find((item) => store.unresolved(item)) || thread.runs.at(-1)
             : thread.runs.find((item) => store.unresolved(item)) || thread.runs.at(-1);
           if (!run) invalid('没有可以处理的运行记录');
+          if (action !== 'cancel' && run.status === 'completed' &&
+              thread.messages.some(message => message.runId === run.id && message.tormieNoteSaved)) {
+            return { thread, runId: run.id };
+          }
           if (thread.taskTeam?.finishedAt) throw new APIError(409, 'task_team_finished', '这次任务已经结束');
           if (thread.taskTeam && action === 'reconcile' && !store.unresolved(run) && !run.requiresReconciliation) {
             throw new APIError(409, 'task_team_run_resolved', '此步骤没有需要核查的远端结果');
           }
+          if (action === 'retry' && run.tormieNoteDismissedAt) return { thread, runId: run.id };
           if (action === 'retry' && (run.sharedGroup || playrooms.current(threadId)?.state === 'published')) throw new APIError(409, 'shared_retry_message', '公开群聊请重新发一条消息，按当前公开范围和次数执行');
           if (action === 'retry' && thread.taskTeam && run.groupTask) {
             if (!body.runId) invalid('请选择要继续的原步骤');
@@ -1137,14 +1142,21 @@ export async function createPersonalServer(options = {}) {
               thread.summary = '原执行结果或停止状态尚未确认；不会通过取消重新开放派工';
               store.refreshThread(thread); store.put('thread', thread); return { thread, runId: run.id };
             }
-            if (terminal.includes(run.status) && run.status !== 'unknown' && run.status !== 'blocked') return { thread, runId: run.id };
+            const dismissNote = run.tormieNoteAction && run.externalTaskId && terminal.includes(run.status) && store.unresolved(run);
+            if (!dismissNote && terminal.includes(run.status) && run.status !== 'unknown' && run.status !== 'blocked') return { thread, runId: run.id };
             const localStopping = run.mode === 'codex' && ['running', 'verifying'].includes(run.status);
             const uncertain = run.mode === 'connection' && ['sending', 'delivered', 'unknown'].includes(run.deliveryState);
             run.status = 'cancelled'; run.finishedAt = now(); thread.status = 'cancelled';
             thread.summary = uncertain ? '已停止本机等待；远端执行未获取消确认，请在远端核查' : '任务已取消';
-            run.requiresReconciliation = uncertain;
+            run.requiresReconciliation = !dismissNote && uncertain;
+            if (dismissNote) {
+              run.tormieNoteDismissedAt = run.finishedAt;
+              run.verificationState = 'not_provided';
+              delete run.tormieNoteReview;
+              thread.summary = '已结束等待；Tormie 原任务的保存结果仍未确认。';
+            }
             if (localStopping) { run.cancelPending = true; thread.summary = '已请求停止，正在确认本机助手退出'; }
-            if (uncertain) run.error = thread.summary;
+            if (uncertain || dismissNote) run.error = thread.summary;
             for (const decision of thread.decisions.filter((item) => item.runId === run.id && item.state === 'pending')) {
               decision.state = 'cancelled'; decision.version += 1;
             }

@@ -14,12 +14,15 @@ struct RoomLoginView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var email = ""
     @State private var code = ""
-    @State private var codeRequested = false
+    @State private var challenge: RoomStore.ChallengeReply?
+    @FocusState private var focusedField: Field?
     @State private var showEmail = false
     @State private var providerNeedsEmail = false
     @State private var submitting = false
     @State private var showServiceSettings = false
     @State private var signInRetry = 0
+
+    private enum Field { case email, code }
 
     private struct SignInLoad: Equatable {
         let phase: ScenePhase
@@ -30,31 +33,20 @@ struct RoomLoginView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 26) {
-                    VStack(spacing: 12) {
-                        RoomAvatar(name: "Roo", kind: .agent, size: 80)
-                        Text("AgentRoom")
-                            .font(.largeTitle.weight(.semibold))
-                            .accessibilityAddTraits(.isHeader)
-                        Text("Chat with your friends and Agents.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                    }
+                VStack(spacing: 16) {
+                    signInHeader
                     if RoomHTTP.origin(store.serviceAddress) == nil {
                         Button("Set up your AgentRoom service") { showServiceSettings = true }
-                            .font(.subheadline)
+                            .frame(minHeight: 44)
                             .accessibilityIdentifier("room-login-configure-service")
                     } else {
-                        VStack(alignment: .leading, spacing: 15) {
-                            signInOptions
-                            if submitting { ProgressView().frame(maxWidth: .infinity) }
-                        }
-                        .padding(20)
-                        .frame(maxWidth: 430)
-                        .background(RoomTheme.surface, in: .rect(cornerRadius: 26))
+                        signInOptions
+                        if submitting { ProgressView().frame(maxWidth: .infinity) }
                     }
                 }
+                .padding(24)
+                .frame(maxWidth: 430)
+                .background(RoomTheme.surface, in: .rect(cornerRadius: 24))
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 24)
                 .padding(.top, 48)
@@ -77,101 +69,219 @@ struct RoomLoginView: View {
             guard scenePhase == .active else { return }
             await store.loadSignInMethods()
         }
+        .onChange(of: store.serviceAddress) {
+            email = ""
+            code = ""
+            challenge = nil
+            showEmail = false
+            providerNeedsEmail = false
+            focusedField = nil
+        }
         .accessibilityIdentifier("room-login")
+    }
+
+    private var signInHeader: some View {
+        let title: LocalizedStringKey = challenge != nil ? "Enter your code" : showEmail ? "Sign in with email" : "Sign in to AgentRoom"
+        return VStack(spacing: 10) {
+            Image("Roomie")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 58, height: 58)
+                .clipShape(.rect(cornerRadius: 14))
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.title2.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+            Group {
+                if let challenge {
+                    if let expiresAt = challenge.expiresAt {
+                        Text("Code sent to \(email). Valid until \(expiresAt.formatted(date: .omitted, time: .shortened)).")
+                    } else {
+                        Text("Enter the code sent to \(email).")
+                    }
+                } else {
+                    let hint: LocalizedStringKey = store.signInMethods.allowsEmail && (showEmail || providers.isEmpty)
+                        ? (providerNeedsEmail ? "Confirm the email used with your provider." : "We’ll send a one-time code to this address.")
+                        : "Use the same email to find your friends and profile on any device."
+                    Text(hint)
+                }
+            }
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+        .multilineTextAlignment(.center)
+        .accessibilityElement(children: .contain)
+    }
+
+    private var providers: [RoomSignInProvider] {
+        guard case .loaded(let auth) = store.signInMethods,
+              let available = auth?.providers, available.contains(RoomSignInProvider.apple.rawValue) else { return [] }
+        return RoomSignInProvider.allCases.filter { available.contains($0.rawValue) }
     }
 
     @ViewBuilder
     private var signInOptions: some View {
-        if codeRequested {
-            emailFields
+        if let challenge {
+            emailCodeFields(challenge)
         } else {
             switch store.signInMethods {
             case .loading:
                 ProgressView("Loading sign-in options…").frame(maxWidth: .infinity)
             case .failed:
                 Text("Couldn’t load sign-in options.").foregroundStyle(.secondary)
-                Button("Try again") { signInRetry += 1 }
-                    .frame(minHeight: 44)
+                retryButton
             case .loaded(let auth):
-                let available = auth?.providers ?? []
-                let providers = available.contains(RoomSignInProvider.apple.rawValue)
-                    ? RoomSignInProvider.allCases.filter { available.contains($0.rawValue) } : []
-                ForEach(providers, id: \.rawValue) { provider in
-                    providerButton(provider)
-                }
-                if !providers.isEmpty {
-                    Text("Use the same email on your iPhone and Mac to find your friends.")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if auth?.available == true {
-                    if showEmail || providers.isEmpty {
-                        emailFields
-                    } else {
-                        Button {
-                            showEmail = true
-                        } label: {
-                            Label("Use an email code", systemImage: "envelope")
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(submitting)
-                        .accessibilityIdentifier("room-login-email-option")
-                    }
-                    if providerNeedsEmail {
-                        Text("Confirm the email used with your provider.")
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                        Button("Continue with email only") {
-                            store.useEmailWithoutLinking()
-                            providerNeedsEmail = false
-                        }
-                        .frame(minHeight: 44)
-                        .disabled(submitting)
-                    }
+                if auth?.available == true && (showEmail || providers.isEmpty) {
+                    emailFields
                 } else if providers.isEmpty {
                     Text("No sign-in methods are available.").foregroundStyle(.secondary)
-                    Button("Try again") { signInRetry += 1 }
-                        .frame(minHeight: 44)
+                    retryButton
+                } else {
+                    VStack(spacing: 9) {
+                        ForEach(providers, id: \.rawValue) { provider in
+                            providerButton(provider)
+                        }
+                        if auth?.available == true {
+                            Button {
+                                showEmail = true
+                                focusedField = .email
+                            } label: {
+                                Label("Use an email code", systemImage: "envelope")
+                                    .font(.subheadline.weight(.medium))
+                                    .frame(maxWidth: .infinity, minHeight: 46)
+                                    .background(RoomTheme.secondarySurface, in: .rect(cornerRadius: 10))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(submitting)
+                            .accessibilityIdentifier("room-login-email-option")
+                        }
+                        Text("Already have an account? Choose its email when signing in with Apple.")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
             }
         }
     }
 
-    @ViewBuilder
-    private var emailFields: some View {
-        if codeRequested {
-            Text("Enter the code sent to \(email).")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-            TextField("Verification code", text: $code)
-                .textContentType(.oneTimeCode)
-                .keyboardType(.numberPad)
-                .roomField()
-                .accessibilityIdentifier("room-login-code")
-        } else {
-            TextField("Email address", text: $email)
-                .textContentType(.emailAddress)
-                .keyboardType(.emailAddress)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .submitLabel(.continue)
-                .onSubmit(submit)
-                .roomField()
-                .accessibilityIdentifier("room-login-email")
-        }
-        RoomPrimaryButton(title: codeRequested ? "Sign in" : "Send code", action: submit)
-            .disabled(submitting || (codeRequested ? code.isEmpty : email.isEmpty))
-            .accessibilityIdentifier("room-login-submit")
-        if codeRequested {
-            Button("Use a different email") {
-                code = ""
-                codeRequested = false
-            }
+    private var retryButton: some View {
+        Button("Try again") { signInRetry += 1 }
             .frame(minHeight: 44)
-            .disabled(submitting)
+    }
+
+    private var emailFields: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Email address").font(.subheadline)
+                TextField("Email address", text: $email)
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.continue)
+                    .focused($focusedField, equals: .email)
+                    .onSubmit { sendCode() }
+                    .roomField()
+                    .disabled(submitting)
+                    .accessibilityIdentifier("room-login-email")
+            }
+            signInButton("Send code", disabled: email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+                sendCode()
+            }
+            if !providers.isEmpty {
+                Button("Other sign-in options", systemImage: "arrow.left") {
+                    store.useEmailWithoutLinking()
+                    showEmail = false
+                    providerNeedsEmail = false
+                    focusedField = nil
+                }
+                .frame(minHeight: 44)
+                .disabled(submitting)
+                .accessibilityIdentifier("room-login-methods")
+            }
+            if providerNeedsEmail {
+                Button("Continue with email only") {
+                    store.useEmailWithoutLinking()
+                    providerNeedsEmail = false
+                }
+                .frame(minHeight: 44)
+                .disabled(submitting)
+            }
         }
+    }
+
+    private func emailCodeFields(_ challenge: RoomStore.ChallengeReply) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Text("Verification code").font(.subheadline)
+                TextField("Verification code", text: $code)
+                    .textContentType(.oneTimeCode)
+                    .keyboardType(.numberPad)
+                    .focused($focusedField, equals: .code)
+                    .onChange(of: code) {
+                        code = String(code.filter { $0.isASCII && $0.isNumber }.prefix(6))
+                    }
+                    .roomField()
+                    .disabled(submitting)
+                    .accessibilityIdentifier("room-login-code")
+            }
+            signInButton("Sign in", disabled: code.count != 6, action: verifyCode)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    resendButton(retryAt: challenge.retryAt)
+                    Spacer()
+                    changeEmailButton
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    resendButton(retryAt: challenge.retryAt)
+                    changeEmailButton
+                }
+            }
+            .font(.subheadline)
+        }
+    }
+
+    private var changeEmailButton: some View {
+        Button("Use a different email") {
+            challenge = nil
+            code = ""
+            showEmail = true
+            focusedField = .email
+        }
+        .frame(minHeight: 44)
+        .disabled(submitting)
+        .accessibilityIdentifier("room-login-change-email")
+    }
+
+    private func resendButton(retryAt: Date?) -> some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let remaining = retryAt.map { max(0, Int(ceil($0.timeIntervalSince(timeline.date)))) } ?? 0
+            let title: LocalizedStringKey = remaining > 0 ? "Resend in \(remaining)s" : "Resend code"
+            Button {
+                sendCode()
+            } label: {
+                Text(title).frame(minHeight: 44)
+            }
+            .disabled(submitting || !store.signInMethods.allowsEmail || remaining > 0)
+            .accessibilityIdentifier("room-login-resend")
+        }
+    }
+
+    private func signInButton(_ title: LocalizedStringResource, disabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.vertical, 2)
+        }
+        .buttonStyle(.borderedProminent)
+        .tint(RoomTheme.primaryButtonTint)
+        .disabled(submitting || disabled)
+        .accessibilityIdentifier("room-login-submit")
     }
 
     private func providerButton(_ provider: RoomSignInProvider) -> some View {
@@ -219,28 +329,38 @@ struct RoomLoginView: View {
                 }
                 showEmail = true
                 providerNeedsEmail = true
-                codeRequested = false
+                challenge = nil
                 code = ""
+                focusedField = .email
             }
         }
     }
 
-    private func submit() {
-        guard !submitting else { return }
+    private func sendCode() {
+        let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !submitting, !address.isEmpty, store.signInMethods.allowsEmail,
+              (challenge?.retryAt ?? .distantPast) <= Date() else { return }
         submitting = true
         Task {
-            if codeRequested {
-                _ = await store.verifyLogin(code: code.trimmingCharacters(in: .whitespacesAndNewlines))
-            } else {
-                let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-                if await store.startLogin(email: address) {
-                    email = address
-                    codeRequested = true
-                }
+            defer { submitting = false }
+            if let result = await store.startLogin(email: address) {
+                email = address
+                code = ""
+                challenge = result
+                focusedField = .code
             }
-            submitting = false
         }
     }
+
+    private func verifyCode() {
+        guard !submitting, code.count == 6 else { return }
+        submitting = true
+        Task {
+            defer { submitting = false }
+            _ = await store.verifyLogin(code: code)
+        }
+    }
+
 }
 
 struct RoomAccountView: View {

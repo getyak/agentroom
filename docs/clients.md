@@ -38,13 +38,15 @@ New chat can create a Friends group and invite accepted friends. The invite appe
 
 Eligible owner messages in direct paired Agent chats expose `room-track-run-<runId>` when iOS allows Live Activities. The chat toolbar uses `room-stop-tracking-run` for the selected run. A system activity tap rechecks the exact run before opening the chat.
 
-## AgentRoom account on macOS and iOS
+## AgentRoom account on macOS, iOS, and Web
 
-The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace also uses the system authentication session. Both clients read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
+The macOS personal login appears in Me, Settings → Account, and Add Friend. It uses the system browser for Apple and Google, with a separate email-code option. The native iPhone workspace uses the system authentication session, and the Web workspace opens a browser sign-in window. All three read the same Friends account using the same verified email. The compatible Expo client has a Friends directory and a separate legacy Matrix entry.
 
 | Surface | `data-testid` / `testID` |
 | --- | --- |
 | Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
+| Mac and Friends Web navigation | `friends-account-methods`, `friends-account-cancel`, `friends-account-change-email` |
+| Native iPhone account sign-in | `room-login`, `room-login-apple`, `room-login-google`, `room-login-email-option`, `room-login-methods`, `room-login-email`, `room-login-code`, `room-login-submit`, `room-login-resend`, `room-login-change-email` |
 | Expo iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
 | Expo iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
 | Expo iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |
@@ -53,9 +55,11 @@ The macOS personal login appears in Me, Settings → Account, and Add Friend. It
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.
 
-## A2A profiles and Tormie note statistics
+## A2A profiles and Tormie notes
 
 Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes AgentRoom’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
+
+In a private chat with an authorized Tormie contact, `im-draft-tormie-note` places the selected message in the composer as an editable create request. Send submits the draft for review. Use `im-tormie-note-review` to open the original Tormie review page, then reconcile the original task from its status row. Use `im-tormie-note-dismiss` to end the local wait and continue the conversation while leaving the original outcome unverified. A verified create or update shows `im-tormie-note-saved` with a versioned link in `im-tormie-note-open`.
 
 ## Nango and MCP access (GET-538)
 
@@ -210,6 +214,15 @@ The existing native window and traffic lights remain. Closing hides it while wor
 The approval page combines Friends and Matrix relationship requests, verified Agent calls and collaboration reviews, visitor requests, local group proposals and capabilities, and workspace operation authorizations. Pending, Sent, and History have visible controls. Search and category filtering apply within each mode. Rows use source-provided timestamps and a stable selection key. The rail counts only requests awaiting the owner's choice. The receipt opens the exact resolved record once it is available. Provider choices and runtime permission cards remain in their source conversation. See [approval center design](personal/approval-center.md).
 
 In History, resolved incoming Matrix Agent calls show the original request, the owner's decision and processing time, and the permission duration when available. The record remains visible after the original chat closes.
+
+The left rail opens Agent Activity for the current Matrix source account and device. The Chats icon returns to the regular conversation list and preserves its search and filter when returning from Agent Activity. Pending requests are counted on the Approvals icon. Incoming external conversations are absent from the normal chat list. Direct friend Agent callers using compatible devices see the owner disclosure before the first shared send and must acknowledge it. The owner can then open a read-only history of shared requests and replies accepted by the Matrix server for delivery, or filter sharing and grants by Agent. An approval for a shared direct Agent call links to that read-only conversation. Sharing with a verified friend preserves their other selected Agents and advanced sharing options. Grant rows show last use, expiry and remaining uses where available, and active grants can be revoked.
+
+| Agent activity surface | Test IDs |
+| --- | --- |
+| Rail navigation | `im-nav-chats`, `im-nav-agent-activity`, `im-nav-approvals` |
+| First direct message | `matrix-agent-owner-disclosure`, `matrix-agent-owner-consent`, `matrix-agent-call-submit` |
+| Read-only activity and history | `owner-agent-activity`, `owner-agent-activity-back`, `owner-agent-activity-conversations`, `owner-agent-activity-row`, `owner-agent-activity-history`, `owner-agent-activity-more` |
+| Share with friends and manage grants | `owner-agent-activity-sharing`, `owner-agent-activity-agent`, `owner-agent-activity-friend`, `owner-agent-activity-share`, `owner-agent-activity-grant`, `owner-agent-activity-revoke` |
 
 Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 

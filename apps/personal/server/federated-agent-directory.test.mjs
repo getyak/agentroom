@@ -150,6 +150,8 @@ test('new invitations can choose callable Agents while defaulting to all visible
   const shared = f.directory.applyInvitation(alice, [invitationSelection('writer')], true);
   assert.deepEqual(shared.cards.map(card => card.agentId), ['writer']);
   assert.equal(f.directory.profileSelection(alice), null);
+  f.directory.setShared(alice, { expectedVersion: shared.revision, agentId: 'reader', enabled: true });
+  assert.equal(f.directory.profileSelection(alice), null);
   const legacy = f.directory.applyInvitation(cory, [invitationSelection('reader')]);
   assert.deepEqual(f.directory.profileSelection(cory), new Set(['reader']));
   assert.deepEqual(f.directory.applyInvitation(cory, [], true), legacy);
@@ -274,4 +276,25 @@ test('remote directory decoder rejects malformed skill names, extra payloads, an
   for (const cards of [[{ ...card, instructions: 'private' }], [{ ...card, skills: ['/private/tools.md'] }], [card, { ...card, agentId: 'other-agent' }]]) {
     assert.throws(() => readFederatedAgentDirectory({ ...payload, cards }), { code: 'federated_agent_directory_invalid' });
   }
+});
+
+test('changing one share preserves a dormant second Agent and its publication and options', t => {
+  const f = fixture(t);
+  const file = { path: 'IDENTITY.md', revision: 1, text: 'Selected role' };
+  const writer = { ...f.agents.get('writer'), identityFiles: [file] };
+  f.agents.set('writer', writer);
+  const saved = f.directory.save(alice, { expectedVersion: 0,
+    selections: [{ ...selection('writer', ['good']), identityFiles: [{ path: file.path, revision: file.revision }], allowTemplateImport: true }] });
+  f.agents.delete('writer');
+  const paused = f.directory.view(alice);
+  assert.deepEqual(paused.cards, []);
+  const expanded = f.directory.setShared(alice, { expectedVersion: paused.revision, agentId: 'reader', enabled: true });
+  assert.deepEqual(expanded.cards.map(card => card.agentId), ['reader']);
+  assert.throws(() => f.directory.setShared(alice, { expectedVersion: paused.revision, agentId: 'reader', enabled: false }),
+    { code: 'federated_agent_directory_conflict' });
+  f.agents.set('writer', writer);
+  const restored = f.directory.view(alice);
+  assert.deepEqual(restored.cards.find(card => card.agentId === 'writer'), saved.cards[0]);
+  f.directory.setShared(alice, { expectedVersion: restored.revision, agentId: 'reader', enabled: false });
+  assert.deepEqual(f.directory.view(alice).cards, saved.cards);
 });

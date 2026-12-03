@@ -1,5 +1,5 @@
 import { publicAgentInfo } from './agent-info.mjs';
-import { readA2AJSON, selectA2AInterface } from './a2a-transport.mjs';
+import { advertisesTormieNoteActions, readA2AJSON, selectA2AInterface } from './a2a-transport.mjs';
 import { APIError } from './store.mjs';
 import { validateGroupAvatar } from './group-avatar.mjs';
 
@@ -124,6 +124,7 @@ export async function inspectAgentCard(value, { token, fetch: fetcher = fetch, t
     const extended = useExtended ? await extendedCard(endpoint, a2aTransport, request) : null;
     const authorizedProfile = cardProfile(extended, token);
     const a2aCard = authorizedProfile || publicProfile;
+    if (authorizedProfile && advertisesTormieNoteActions(endpoint, extended)) a2aCard.noteActions = true;
     const avatarDataUrl = authorizedProfile ? await cardAvatar(extended.iconUrl, endpoint, token, request) : null;
     return { type: 'a2a', name: a2aCard.name, url: safeEndpoint, a2aTransport, a2aCard, avatarDataUrl,
       agentInfo: publicAgentInfo(authorizedProfile && extended.agentInfo || card.agentInfo, { checkedAt }),

@@ -24,7 +24,13 @@ const deferred = new Set(['agent_call_access_changed', 'agent_call_concurrency_l
 const unconfirmed = new Set(['aborted', 'output_limit', 'timeout', 'stop_unconfirmed']);
 const receiptKey = (key, version) => digest(JSON.stringify([key, version]));
 const unresolvedCall = run => Boolean(run.federatedCallId && (run.stopUnconfirmed || run.status === 'unknown'));
-const threadScope = (request, run) => run.workspaceFiles?.length ? digest(JSON.stringify([request.scopeId, run.grantId])) : request.scopeId;
+const threadScope = (record, run) => run.workspaceFiles?.length ? digest(JSON.stringify([record.scopeId, run.grantId])) : record.scopeId;
+
+// Match the text a recipient can decode from an encrypted Agent receipt.
+function federatedAgentResult(result) {
+  const text = result?.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/gu, '').trim();
+  return text && (text.length > 8192 ? `${text.slice(0, 8188).trimEnd()}\n…` : text) || undefined;
+}
 
 function originalProcessAbsent(processId) {
   if (!Number.isSafeInteger(processId) || processId < 2) return false;
@@ -299,6 +305,12 @@ export class FederatedAgentHost {
     this.#receipt(record);
   }
 
+  activityReplies(requests) {
+    const keys = new Set(requests.filter(record => record.request.ownerReadable).map(record => record.id));
+    return new Map(this.store.list(receipts).flatMap(row => keys.has(row.requestKey) && row.delivery === 'sent' && row.sharedResult
+      ? [[row.requestKey, row.sharedResult]] : []));
+  }
+
   #history(thread, run, job) {
     const runIndex = thread.runs.findIndex(item => item.id === run.id);
     const history = [];
@@ -482,7 +494,9 @@ export class FederatedAgentHost {
       if (row.state === 'succeeded') {
         try {
           const job = this.#assertJob(record.runId, 'publish');
-          event.result = this.store.require('thread', job.threadId).messages.find(message => message.runId === job.runId && message.role === 'assistant')?.text;
+          const original = this.store.require('thread', job.threadId).messages
+            .find(message => message.runId === job.runId && message.role === 'assistant')?.text;
+          event.result = federatedAgentResult(original);
           if (!event.result) throw accessChanged();
         } catch (error) {
           if (error?.code === 'agent_call_authority_paused') { failed.add(row.requestKey); continue; }
@@ -512,7 +526,9 @@ export class FederatedAgentHost {
           channelGeneration: scope.channelGeneration, membershipGeneration: scope.membershipGeneration,
           publicationVersion: scope.publicationVersion, createdAt, recipientDevice, event, signal });
         signal.throwIfAborted();
-        this.store.put(receipts, { ...row, delivery: 'sent' });
+        const sharedResult = request.ownerReadable && event.result;
+        this.store.put(receipts, { ...row, delivery: 'sent', ...(sharedResult ? { sharedResult } : {}) });
+        if (sharedResult) this.options.onChange?.({ kind: 'federated_agent_activity' });
       } catch { failed.add(row.requestKey); }
       finally { this.sendingResult = null; }
     }

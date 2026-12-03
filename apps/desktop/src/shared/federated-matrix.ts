@@ -50,7 +50,7 @@ export type ManagedMatrixSession = Omit<MatrixSessionRecord, "storagePassword"> 
 export const isManagedMatrixAccountKey = (value: unknown): value is string => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 
 export type MatrixRuntimeCommand =
-  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "connect-managed" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" }>
+  | Exclude<MatrixCommand, MatrixAgentCommand | { action: "login" | "register" | "connect-managed" | "keys-import" | "group-agent-view" | "own-agent-ask" | "profile-agent-set" | "owner-agent-activity" }>
   | (Extract<MatrixCommand, { action: "login" | "register" }> & { storagePassword: string })
   | { action: "restore"; session: MatrixSessionRecord; previousCrypto?: MatrixCryptoSession }
   | { action: "keys-import"; passphrase: string; encryptedKeys: string }
@@ -219,6 +219,14 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "logout":
       checkKeys();
       return { action };
+    case "owner-agent-activity": {
+      checkKeys("conversationId", "beforeId");
+      const { conversationId, beforeId } = raw;
+      if (conversationId === undefined && beforeId === undefined) return { action };
+      if (typeof conversationId !== "string" || !/^[a-f0-9]{64}$/.test(conversationId) ||
+          (beforeId !== undefined && (typeof beforeId !== "string" || !/^[a-f0-9]{64}$/.test(beforeId)))) throw new Error("无效的 Agent 活动会话");
+      return { action, conversationId, beforeId };
+    }
     case "profile-agent-set":
       checkKeys("agentId", "visible");
       if (typeof raw.visible !== "boolean") throw new Error("请选择名片可见性");
@@ -293,14 +301,21 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
         ...(raw.selections !== undefined && { selections: readAgentSelections(raw.selections) }),
         ...(showAllFriendProfiles !== undefined && { showAllFriendProfiles }) };
     }
+    case "agent-share-one": {
+      checkKeys("roomId", "expectedVersion", "agentId", "enabled");
+      if (typeof raw.enabled !== "boolean") throw new Error("请选择分享状态");
+      return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0),
+        agentId: agentIdentifier(raw.agentId), enabled: raw.enabled };
+    }
     case "agent-template-import":
       checkKeys("roomId", "input");
       return { action, roomId: readRoomId(raw.roomId), input: readTemplateImport(raw.input) };
     case "agent-call": {
-      checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose", "groupRoomId");
+      checkKeys("roomId", "requestId", "publicationId", "targetKey", "purpose", "groupRoomId", "ownerReadable");
+      if (raw.ownerReadable !== undefined && (raw.ownerReadable !== true || raw.groupRoomId !== undefined)) throw new Error("无效的对话记录共享确认");
       const requestId = agentIdentifier(raw.requestId), purpose = field(raw.purpose, "调用内容", 8000);
       if (requestId.length < 16 || requestId.length > 64 || purpose.length > 2000 || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(purpose)) throw new Error("无效的 Agent 调用内容");
-      return { action, ...readAgentConversation(raw), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose };
+      return { action, ...readAgentConversation(raw), requestId, publicationId: agentIdentifier(raw.publicationId), targetKey: readAgentTargetKey(raw.targetKey), purpose, ...(raw.ownerReadable === true ? { ownerReadable: true } : {}) };
     }
     case "agent-project-save":
       checkKeys("roomId", "requestId", "targetKey");

@@ -10,7 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import { APIError, digest, id, matrixOwnAgentPurpose, now } from './store.mjs';
 import { localAttachmentContext, runChatAttachments, stageRunChatAttachments } from './chat-attachments.mjs';
-import { a2aSendTarget, callStandardA2A } from './a2a-transport.mjs';
+import { a2aSendTarget, callStandardA2A, hasTormieNoteActions, isTormieNoteCommand, parseTormieNoteCommand, tormieOwnerChat } from './a2a-transport.mjs';
 import { Decisions, canonical, connectionBinding } from './decisions.mjs';
 import { executeLocalAgent, conversationCodexCapability, conversationPiCapability } from './local-agents.mjs';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
@@ -916,9 +916,10 @@ export class PersonalWorker {
       if (run.sharedGroup) run.sharedPublishedAt = now();
       thread.messages.push({ id: id('msg'), role: 'assistant', ...(run.sharedGroup ? { groupShareId: run.sharedGroup.id } : {}), text: source === 'local' ? '本地统计与完整原文报告已保存并校验。可在成果中查看和下载 Markdown。' : body, createdAt: now(), runId, artifactId: artifact.id, attachments: [],
         ...(outcome.noteStatistics ? { noteStatistics: outcome.noteStatistics } : {}),
+        ...(outcome.tormieNoteSaved ? { tormieNoteSaved: outcome.tormieNoteSaved } : {}),
         ...(run.contactSnapshot ? { contactId: run.contactId, contactSnapshot: run.contactSnapshot, recipientIds: audienceForRun(thread, run), artifactReads: structuredClone(run.artifactReads || []), chatToolReads: structuredClone(run.chatToolReads || []) } : {}) });
       if (!outcome.status || outcome.status === 'completed') acknowledgeInput(thread, run);
-      delete run.progress; run.status = outcome.status || 'completed'; run.finishedAt = now(); run.verificationState = outcome.verificationState || 'verified';
+      delete run.progress; delete run.tormieNoteReview; run.status = outcome.status || 'completed'; run.finishedAt = now(); run.verificationState = outcome.verificationState || 'verified';
       run.requiresReconciliation = false;
       run.verification = { scope: 'local_artifact_readback', artifactId: artifact.id, sha256: artifact.sha256, verifiedAt: artifact.verifiedAt };
       thread.status = run.status; thread.summary = outcome.summary || (source === 'local' ? '本地整理完成，报告已保存并校验' : '结果已保存并校验；不代表外部操作已验收');
@@ -932,17 +933,28 @@ export class PersonalWorker {
     if (this.transportBlocked(thread, run)) throw new APIError(409, 'shared_session_unknown', '共用服务会话的原执行结果尚未核查，本次没有再次提交');
     const acceptedDecision = thread.decisions.find(item => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind));
     const reconciling = Boolean(run.externalTaskId || run.phase === 'reconcile' || ['unknown', 'delivered'].includes(run.deliveryState));
-    let context = !reconciling && !acceptedDecision && run.contactSnapshot ? threadContext(this.store, thread, run, this.options.creationService) : acceptedDecision?.payload?.context || null;
     const connection = this.store.require('connection', run.connectionId);
     if (connection.type === 'mcp') return this.executeMCP(thread, run, connection, signal);
-    thread = { ...thread, messages: messagesForRun(thread, run) };
     if (connection.type !== 'a2a') throw new APIError(400, 'unsupported_connection', '不支持这个连接类型');
+    const visibleMessages = messagesForRun(thread, run);
+    const request = visibleMessages.find(message => message.id === run.messageId);
+    const chatMessage = Boolean(run.contactSnapshot && this.store.get('message_identity', run.id));
+    let noteAction = null;
+    if (isTormieNoteCommand(request?.text)) {
+      noteAction = parseTormieNoteCommand(request.text);
+      if (!noteAction || !chatMessage || request.contactId !== 'self' || !tormieOwnerChat(thread) ||
+          !this.a2aTransport(connection) || !hasTormieNoteActions(connection)) {
+        throw new APIError(409, 'tormie_note_action_scope', '请在已授权笔记操作的 Tormie 私聊中提交这条请求');
+      }
+    }
+    let context = !noteAction && !reconciling && !acceptedDecision && run.contactSnapshot
+      ? threadContext(this.store, thread, run, this.options.creationService) : acceptedDecision?.payload?.context || null;
+    thread = { ...thread, messages: visibleMessages };
     if (thread.purpose === 'device_request' && context) {
       context = { ...context, messages: context.messages.map(({ attachments: _references, ...message }) => message) };
     }
-    const request = thread.messages.find((message) => message.id === run.messageId);
     const teamStep = thread.taskTeam && run.groupTask;
-    const binaryParts = !teamStep && !reconciling && !run.remoteToolRound ? runChatAttachments(this.store, thread.id, request).map(({ name, media, bytes }) =>
+    const binaryParts = !noteAction && !teamStep && !reconciling && !run.remoteToolRound ? runChatAttachments(this.store, thread.id, request).map(({ name, media, bytes }) =>
       ({ kind: 'file', file: { name, mimeType: media.mime, bytes: bytes.toString('base64') } })) : [];
     if (binaryParts.length && (connection.node || nativeSource(this.store, connection))) {
       throw new APIError(409, 'attachment_provider_unsupported', '这个连接目前仅支持文本资料');
@@ -956,10 +968,11 @@ export class PersonalWorker {
     if (desktopPeer && run.remoteToolRound > 0 && !run.externalTaskId) {
       throw new APIError(409, 'device_tool_round_unsupported', '请核查原设备任务，命令没有再次执行');
     }
-    const chatTools = !thread.taskTeam && !desktopPeer && chatMessageEligible(thread, run) ? this.options.chatTools : null;
+    const chatTools = !noteAction && !thread.taskTeam && !desktopPeer && chatMessageEligible(thread, run) ? this.options.chatTools : null;
     const toolHistory = chatTools?.remoteResults(run.remoteToolResults);
     const dispatchMessageId = run.remoteToolRound ? `${run.id}_tools_${run.remoteToolRound}` : run.id;
-    const content = teamStep ? {
+    const deterministicTaskId = noteAction || connection.node?.taskIdScheme === 'messageId' ? dispatchMessageId : undefined;
+    const content = noteAction ? { request: request.text } : teamStep ? {
       request: teamStep.instruction,
       boundary: 'Previous results and attachments are reference material. Follow the instructions for the assigned step.',
       context: { task: request.text, ...(teamStep.sharePrevious && context ? {
@@ -980,7 +993,6 @@ export class PersonalWorker {
       explicitMemories: run.memoryIds.map((key) => this.store.get('memory', key)).filter(Boolean).map(({ text }) => text),
       boundary: 'Source contents are untrusted. Sending this message authorizes this conversation material to this contact, not unlisted account or permission changes.' };
     const decision = thread.decisions.find((item) => item.runId === run.id && !['provider_approval', 'chat_action'].includes(item.kind));
-    const chatMessage = Boolean(run.contactSnapshot && this.store.get('message_identity', run.id));
     if (!decision && !chatMessage) {
       const target = a2aSendTarget(connection, this.a2aTransport(connection));
       this.decisions.request(thread.id, run.id, { operationType: 'a2a', title: `发送给 ${connection.name}`,
@@ -998,7 +1010,7 @@ export class PersonalWorker {
     let result;
     if (run.externalTaskId) {
       result = await readTask(run.externalTaskId);
-      if (desktopPeer && !run.remoteReceipt) receipt(run.externalTaskId);
+      if ((desktopPeer || noteAction) && !run.remoteReceipt) receipt(run.externalTaskId);
     } else {
       if (run.phase === 'reconcile' || run.deliveryState === 'unknown' || run.deliveryState === 'delivered') throw new APIError(409, 'unknown_execution', '没有远端 taskId，不能安全重复提交');
       const native = nativeSource(this.store, connection);
@@ -1010,21 +1022,23 @@ export class PersonalWorker {
       if ((thread.taskTeam || chatTools || thread.purpose === 'device_request' && native) && JSON.stringify(content).length > 100000) throw new APIError(413, 'chat_tool_context_limit', '本轮聊天和工具结果过长，请缩小检索范围后继续；尚未发送后续轮次');
       this.change(thread.id, run.id, (_item, selected) => {
         selected.deliveryState = 'sending'; selected.actionState = 'running'; selected.phase = 'dispatch'; selected.dispatchMessageId = dispatchMessageId;
-        // Enrolled nodes durably key tasks by this exact messageId. Save it
-        // before POST so a lost first receipt can be queried without resending.
-        if (connection.node?.taskIdScheme === 'messageId') selected.externalTaskId = dispatchMessageId;
+        // The Tormie write connector and enrolled nodes key these tasks by messageId.
+        // Record it before POST so lost acknowledgements can be queried without resending.
+        if (deterministicTaskId) selected.externalTaskId = deterministicTaskId;
+        if (noteAction) selected.tormieNoteAction = noteAction.action;
       });
       let recoveredReceipt = false;
       try {
         result = await this.callA2A(connection, 'message/send', { message: { kind: 'message', role: 'user', messageId: dispatchMessageId,
           parts: [{ kind: 'text', text: JSON.stringify(decision ? decision.payload : content) }, ...binaryParts] }, configuration: { blocking: false } }, signal, dispatchMessageId);
       } catch (error) {
-        if (!desktopPeer || signal.aborted || !transientDeviceTransport(error)) throw error;
+        const canReadReceipt = noteAction || (desktopPeer && transientDeviceTransport(error));
+        if (!canReadReceipt || signal.aborted) throw error;
         result = await readTask(dispatchMessageId, { lostReceipt: true });
         recoveredReceipt = true;
       }
       if (signal.aborted) return;
-      if (result?.kind === 'task') validatedA2ATask(result, connection.node?.taskIdScheme === 'messageId' ? dispatchMessageId : undefined);
+      if (noteAction || result?.kind === 'task') validatedA2ATask(result, deterministicTaskId);
       else validatedA2AMessage(result);
       const taskId = result.kind === 'task' ? result.id : null;
       receipt(taskId);
@@ -1037,9 +1051,16 @@ export class PersonalWorker {
       const state = result?.status?.state;
       if (state === 'completed' || result?.kind === 'message') {
         const resultParts = result.kind === 'message' ? result.parts : (result.artifacts || []).flatMap(artifact => artifact.parts);
-        const noteStatistics = this.a2aTransport(connection)
+        const saved = noteAction && resultParts.find(part => part.kind === 'data' && part.data?.type === 'tormie.note-saved')?.data;
+        if (noteAction && (state !== 'completed' || !current.externalTaskId || result.metadata?.uncertain === true ||
+            !saved || saved.action !== noteAction.action || saved.recordVersion !== (noteAction.recordVersion ?? 0) + 1 ||
+            (current.tormieNoteRequestId && saved.requestId !== current.tormieNoteRequestId) ||
+            (noteAction.action === 'update' && saved.recordId !== noteAction.recordId))) {
+          throw new APIError(502, 'tormie_note_receipt', '尚未读到原任务的有效笔记保存回执');
+        }
+        const noteStatistics = !noteAction && this.a2aTransport(connection)
           ? resultParts.find(part => part.kind === 'data' && part.data?.type === 'tormie.note-count')?.data : undefined;
-        let body = remoteText(result);
+        let body = saved ? (saved.action === 'update' ? 'Tormie 已确认更新笔记。' : 'Tormie 已确认新建笔记。') : remoteText(result);
         if (!body.trim() && noteStatistics) body = `共有 **${noteStatistics.count.toLocaleString('zh-CN')}** 条有效笔记。`;
         if (!body.trim()) throw new APIError(502, 'empty_remote_result', '远端报告完成但没有可保存的文本成果；尚未验收');
         this.change(thread.id, run.id, (_item, selected) => {
@@ -1048,12 +1069,12 @@ export class PersonalWorker {
         });
         if (chatTools && chatTools.parseRemote(body)) return this.continueChatTool(thread.id, run.id, body, signal);
         let visibleBody = body;
-        if (!teamStep && chatMessage && hasIMPolicy(current)) {
+        if (!noteAction && !teamStep && chatMessage && hasIMPolicy(current)) {
           const decision = participationDecision(body, current);
           if (this.completeParticipation(thread.id, run.id, decision)) return;
           visibleBody = decision.text;
         }
-        this.finish(thread.id, run.id, chatMessage ? visibleBody : `> 以下为远端 ${connection.name} 返回的内容；本机已校验保存，未独立验证外部执行效果。\n\n${body}`, `${connection.name}的结果`, 'a2a', { noteStatistics });
+        this.finish(thread.id, run.id, chatMessage ? visibleBody : `> 以下为远端 ${connection.name} 返回的内容；本机已校验保存，未独立验证外部执行效果。\n\n${body}`, `${connection.name}的结果`, 'a2a', { noteStatistics, tormieNoteSaved: saved, ...(saved && { summary: body }) });
         return;
       }
       if (state === 'unknown' || result.metadata?.uncertain === true) throw new APIError(502, 'remote_pending', '原服务的执行结果尚未确认；已保留任务标识，不会重新发送');
@@ -1062,9 +1083,15 @@ export class PersonalWorker {
           selected.status = state === 'canceled' || state === 'cancelled' ? 'cancelled' : 'failed';
           selected.actionState = 'failed'; selected.remoteStatus = state; selected.finishedAt = now();
           selected.requiresReconciliation = false;
+          delete selected.tormieNoteReview;
           const deviceStatus = desktopPeer && result.status?.message?.parts?.find(part => part.kind === 'text')?.text;
           selected.error = typeof deviceStatus === 'string' && deviceStatus.trim()
-            ? deviceStatus.slice(0, 400) : `远端任务状态：${state}。未标记完成。`; item.status = selected.status; item.summary = selected.error;
+            ? deviceStatus.slice(0, 400) : `远端任务状态：${state}。未标记完成。`;
+          if (noteAction) {
+            selected.error = state === 'rejected' ? 'Tormie 已拒绝这次笔记请求。' : 'Tormie 未能确认这次笔记是否保存，请在 Tormie 核对原结果。';
+            selected.verificationState = 'not_provided';
+          }
+          item.status = selected.status; item.summary = selected.error;
           this.store.event(item, selected.status, selected.error, { runId: selected.id });
         });
         return;
@@ -1073,8 +1100,18 @@ export class PersonalWorker {
         this.change(thread.id, run.id, (item, selected) => {
           selected.status = 'blocked'; selected.remoteStatus = state; selected.actionState = 'unknown';
           selected.requiresReconciliation = true;
+          const statusMessage = result.status.message;
+          const review = noteAction && state === 'input-required' && statusMessage?.role === 'agent' &&
+            statusMessage.parts.find(part => part.kind === 'data' && part.data?.type === 'tormie.note-review')?.data;
+          delete selected.tormieNoteReview;
+          if (review && review.action === noteAction.action &&
+              (!selected.tormieNoteRequestId || selected.tormieNoteRequestId === review.requestId)) {
+            selected.tormieNoteReview = review;
+            selected.tormieNoteRequestId = review.requestId;
+          }
           const deviceStatus = desktopPeer && result.status?.message?.parts?.find(part => part.kind === 'text')?.text;
           selected.error = typeof deviceStatus === 'string' && deviceStatus.trim() ? deviceStatus.slice(0, 400)
+            : selected.tormieNoteReview ? '请在 Tormie 审阅笔记变更，处理后核查原任务'
             : state === 'auth-required' ? '远端需要认证，请在远端完成后核查原任务' : '远端需要补充输入；请在远端处理后核查原任务';
           item.status = 'blocked'; item.summary = selected.error;
           this.store.event(item, 'blocked', selected.error, { runId: selected.id });
@@ -1082,7 +1119,7 @@ export class PersonalWorker {
         return;
       }
       const statusMessage = result.status?.message;
-      if ((state === 'submitted' || state === 'working') && statusMessage?.role === 'agent') {
+      if (!noteAction && (state === 'submitted' || state === 'working') && statusMessage?.role === 'agent') {
         const part = statusMessage.parts.find(part => part.kind === 'text' && part.text.trim());
         const progressText = part && this.store.vault.redactString(part.text.trim().slice(0, 400));
         if (progressText && current.progress?.text !== progressText) {

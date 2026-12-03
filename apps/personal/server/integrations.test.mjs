@@ -211,6 +211,220 @@ test('v1 A2A note statistics preserve a validated structured result in the final
   }
 });
 
+const tormieNoteActionId = '8a2cfb6b-d683-4664-b3dc-a7838a0a5763';
+const tormieRecordId = '069143c2-095b-4ea5-8ad7-f02f2012dc46';
+
+async function noteActionFixture(t, { authorized = true, host, dropAcknowledgement = false } = {}) {
+  const token = 'synthetic-note-action-token';
+  const sends = [], reads = [];
+  let result, taskId;
+  const base = await provider(t, async (req, res) => {
+    if (req.url === '/.well-known/agent-card.json') return sendJSON(res, {
+      name: 'Synthetic note assistant', capabilities: { extendedAgentCard: true },
+      supportedInterfaces: [{ url: '/a2a', protocolBinding: 'HTTP+JSON', protocolVersion: '1.0' }],
+    });
+    if (req.headers.authorization !== 'Bearer ' + token) return res.writeHead(401).end();
+    if (req.url === '/a2a/extendedAgentCard') return sendJSON(res, {
+      name: 'Tormie', skills: authorized ? [{ id: 'tormie_note_actions', name: 'Request note writes', description: 'Ask the owner to review one note.' }] : [],
+    });
+    if (req.url === '/a2a/message:send') {
+      let raw = '';
+      for await (const chunk of req) raw += chunk;
+      const payload = JSON.parse(raw);
+      sends.push(payload);
+      taskId = payload.message.messageId;
+      if (dropAcknowledgement) return req.socket.destroy();
+      return sendJSON(res, { task: { id: taskId, contextId: 'note-actions', status: { state: 'TASK_STATE_WORKING' } } });
+    }
+    if (req.url.startsWith('/a2a/tasks/')) {
+      reads.push(req.url);
+      return sendJSON(res, { id: taskId, ...result });
+    }
+    return res.writeHead(404).end();
+  });
+  const { app, request } = await fixture(t, host ? {
+    integrationFetch: (url, options) => fetch(url.replace(host, base), options),
+  } : {});
+  const connection = (await request('/integrations/connect', { url: host || base, token })).body;
+  const contact = (await request('/contacts')).body.contacts.find(c => c.binding?.connectionId === connection.id);
+  const opened = await request('/chats', { kind: 'direct', memberIds: [contact.id], clientId: 'note-action-chat' });
+  assert.equal(opened.status, 201, JSON.stringify(opened.body));
+  const chat = opened.body;
+  const read = async () => (await request(`/threads/${chat.id}`)).body;
+  const send = (text, clientId = 'note-action-send') => request(`/threads/${chat.id}/messages`, { text, clientId });
+  const cancel = (runId) => request(`/threads/${chat.id}/cancel`, { runId, clientId: 'note-action-end-wait' });
+  const reconcile = (runId, clientId) => request(`/threads/${chat.id}/reconcile`, { runId, clientId });
+  const wait = async (status, numberOfReads = 1, runIndex = 0) => {
+    await until(() => app.store.require('thread', chat.id).runs[runIndex]?.status === status && reads.length >= numberOfReads);
+    return read();
+  };
+  return { base, contact, request, sends, reads, send, cancel, reconcile, wait, setResult(value) { result = value; } };
+}
+
+function noteActionTask(state, part, text, id) {
+  const parts = [{ text }, { mediaType: 'application/json', data: part }];
+  return {
+    ...(id && { id }), contextId: 'note-actions',
+    status: { state, ...(state === 'TASK_STATE_INPUT_REQUIRED' && { message: { role: 'ROLE_AGENT', messageId: 'remote-review', parts } }) },
+    ...(state === 'TASK_STATE_COMPLETED' && { artifacts: [{ artifactId: 'saved-note', parts }] }),
+  };
+}
+
+test('Tormie note update waits for owner review and verifies the exact saved version on the original task', async t => {
+  const f = await noteActionFixture(t);
+  const draft = 'SYNTHETIC exact replacement with @someone';
+  const command = `/tormie update ${tormieRecordId} 3\n${draft}`;
+  const review = { type: 'tormie.note-review', version: 1, action: 'update', requestId: tormieNoteActionId,
+    url: f.base + '/api/v1/note-action-requests/' + tormieNoteActionId + '/review' };
+  f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', { ...review, draft }, draft));
+  assert.equal(f.contact.a2aCard.noteActions, true);
+  assert.equal((await f.send(command)).status, 200);
+  const pending = await f.wait('blocked');
+  const run = pending.runs[0];
+  assert.equal(run.externalTaskId, run.id);
+  assert.deepEqual(run.tormieNoteReview, review);
+  assert.equal(run.requiresReconciliation, true);
+  assert.ok(!JSON.stringify([run, pending.events]).includes(draft));
+  assert.deepEqual(JSON.parse(f.sends[0].message.parts[0].text), { request: command });
+
+  const saved = { type: 'tormie.note-saved', version: 1, action: 'update', requestId: tormieNoteActionId, recordId: tormieRecordId, recordVersion: 4,
+    url: f.base + `/?record=${tormieRecordId}&version=4` };
+  f.setResult(noteActionTask('TASK_STATE_COMPLETED', { ...saved, recordVersion: 5, url: f.base + `/?record=${tormieRecordId}&version=5` }, draft));
+  assert.equal((await f.reconcile(run.id, 'verify-wrong-version')).status, 200);
+  const mismatch = await f.wait('unknown', 2);
+  assert.equal(mismatch.messages.length, 1);
+
+  f.setResult(noteActionTask('TASK_STATE_COMPLETED', { ...saved, requestId: tormieRecordId }, draft));
+  assert.equal((await f.reconcile(run.id, 'verify-wrong-request')).status, 200);
+  const wrongReview = await f.wait('unknown', 3);
+  assert.equal(wrongReview.messages.length, 1);
+
+  f.setResult(noteActionTask('TASK_STATE_COMPLETED', { ...saved, draft }, draft));
+  assert.equal((await f.reconcile(run.id, 'verify-note')).status, 200);
+  const finished = await f.wait('completed', 4);
+  assert.equal(finished.runs[0].id, run.id);
+  assert.equal(finished.runs[0].tormieNoteReview, undefined);
+  assert.deepEqual(finished.messages.at(-1).tormieNoteSaved, saved);
+  assert.ok(!JSON.stringify(finished.messages.at(-1)).includes(draft));
+  const repeated = await f.reconcile(run.id, 'verify-saved-note-again');
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.body.runs[0].status, 'completed');
+  assert.equal(repeated.body.messages.filter(message => message.tormieNoteSaved).length, 1);
+  assert.equal(f.sends.length, 1);
+  assert.deepEqual(f.reads, Array(4).fill('/a2a/tasks/' + run.id));
+});
+
+test('Tormie note mutation rejects a switched task and untrusted review or saved receipt URLs', async t => {
+  const f = await noteActionFixture(t);
+  const reviewPath = '/api/v1/note-action-requests/' + tormieNoteActionId + '/review';
+  const review = { type: 'tormie.note-review', version: 1, action: 'create', requestId: tormieNoteActionId, url: f.base + reviewPath };
+  f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', review, 'This task ID was switched.', 'another-note-task'));
+  assert.equal((await f.send('/tormie create\nSynthetic note')).status, 200);
+  const pending = await f.wait('unknown');
+  const run = pending.runs[0];
+  assert.equal(run.tormieNoteReview, undefined);
+  assert.equal(run.externalTaskId, run.id);
+
+  const unsafeLinks = [
+    'https://elsewhere.example' + reviewPath,
+    f.base.replace('://', '://username@') + reviewPath,
+    f.base + reviewPath + '?redirect=elsewhere',
+    f.base + reviewPath + '#',
+    f.base + reviewPath.replace('/review', '/other/../review'),
+    f.base + reviewPath.replace(tormieNoteActionId, tormieRecordId),
+  ];
+  for (const [index, url] of unsafeLinks.entries()) {
+    f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', { ...review, url }, 'Do not display raw review content.'));
+    assert.equal((await f.reconcile(run.id, `check-review-${index}`)).status, 200);
+    const checked = await f.wait('blocked', index + 2);
+    assert.equal(checked.runs[0].tormieNoteReview, undefined);
+    assert.ok(!JSON.stringify(checked.events).includes('Do not display raw review content.'));
+  }
+  const officialReview = { ...review, url: 'https://api.tormie.com' + reviewPath };
+  f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', officialReview, 'The upstream Tormie account owns this review.'));
+  assert.equal((await f.reconcile(run.id, 'check-official-review')).status, 200);
+  const waiting = await f.wait('blocked', unsafeLinks.length + 2);
+  assert.deepEqual(waiting.runs[0].tormieNoteReview, officialReview);
+
+  const saved = { type: 'tormie.note-saved', version: 1, action: 'create', requestId: tormieNoteActionId, recordId: tormieRecordId, recordVersion: 1,
+    url: 'https://app.tormie.com' + `/?record=${tormieRecordId}&version=1&extra=invalid` };
+  f.setResult(noteActionTask('TASK_STATE_COMPLETED', saved, 'A spoofed saved receipt.'));
+  assert.equal((await f.reconcile(run.id, 'check-invalid-completion')).status, 200);
+  const invalid = await f.wait('unknown', unsafeLinks.length + 3);
+  assert.equal(invalid.messages.length, 1);
+  assert.equal(invalid.runs[0].requiresReconciliation, true);
+
+  const officialRecordUrl = `https://app.tormie.com/?record=${tormieRecordId}&version=1`;
+  f.setResult(noteActionTask('TASK_STATE_COMPLETED', { ...saved, url: officialRecordUrl }, 'One note confirmed.'));
+  assert.equal((await f.reconcile(run.id, 'check-valid-completion')).status, 200);
+  const done = await f.wait('completed', unsafeLinks.length + 4);
+  assert.equal(done.messages.at(-1).tormieNoteSaved.url, officialRecordUrl);
+  assert.equal(f.sends.length, 1);
+  assert.ok(f.reads.every(path => path === '/a2a/tasks/' + run.id));
+});
+
+test('a lost Tormie note POST acknowledgement resumes by the original message ID', async t => {
+  const f = await noteActionFixture(t, { dropAcknowledgement: true });
+  const review = { type: 'tormie.note-review', version: 1, action: 'create', requestId: tormieNoteActionId,
+    url: f.base + '/api/v1/note-action-requests/' + tormieNoteActionId + '/review' };
+  f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', review, 'Review this request in Tormie.'));
+  assert.equal((await f.send('/tormie create\nOriginal draft')).status, 200);
+  const pending = await f.wait('blocked');
+  const run = pending.runs[0];
+  assert.equal(run.externalTaskId, f.sends[0].message.messageId);
+  assert.equal(run.remoteReceipt.taskId, run.externalTaskId);
+  assert.deepEqual(run.tormieNoteReview, review);
+  assert.deepEqual(f.reads, ['/a2a/tasks/' + run.externalTaskId]);
+  assert.equal(f.sends.length, 1);
+});
+
+test('ending the wait for a Tormie note preserves uncertainty and allows a new private turn', async t => {
+  const f = await noteActionFixture(t);
+  const review = { type: 'tormie.note-review', version: 1, action: 'create', requestId: tormieNoteActionId,
+    url: 'https://app.tormie.com/api/v1/note-action-requests/' + tormieNoteActionId + '/review' };
+  f.setResult(noteActionTask('TASK_STATE_INPUT_REQUIRED', review, 'Owner review required.'));
+  assert.equal((await f.send('/tormie create\nIndependent note')).status, 200);
+  const pending = await f.wait('blocked');
+  const prior = pending.runs[0];
+  assert.deepEqual(prior.tormieNoteReview, review);
+  const dismissed = await f.cancel(prior.id);
+  assert.equal(dismissed.status, 200);
+  assert.equal(dismissed.body.runs[0].requiresReconciliation, false);
+  assert.equal(dismissed.body.runs[0].tormieNoteReview, undefined);
+  assert.equal(dismissed.body.runs[0].externalTaskId, prior.id);
+  assert.equal(dismissed.body.runs[0].verificationState, 'not_provided');
+  assert.equal(dismissed.body.messages.length, 1);
+
+  f.setResult({ contextId: 'another-thread-turn', status: { state: 'TASK_STATE_COMPLETED' },
+    artifacts: [{ artifactId: 'read-result', parts: [{ text: 'A new turn has been handled.' }] }] });
+  assert.equal((await f.send('How many notes?', 'note-action-new-read')).status, 200);
+  const next = await f.wait('completed', 2, 1);
+  assert.equal(next.runs[0].status, 'cancelled');
+  assert.equal(f.sends.length, 2);
+  assert.notEqual(f.sends[1].message.messageId, prior.id);
+});
+
+test('the Tormie command stays in a private chat with the authenticated, recognized integration', async t => {
+  const readOnly = await noteActionFixture(t, { authorized: false });
+  assert.equal((await readOnly.send('/tormie create\nRead-only draft')).status, 409);
+  assert.equal(readOnly.sends.length, 0);
+  const foreign = await noteActionFixture(t, { host: 'https://elsewhere.example' });
+  assert.equal(foreign.contact.a2aCard.noteActions, undefined);
+  assert.equal((await foreign.send('/tormie create\nForeign endpoint draft')).status, 409);
+  assert.equal(foreign.sends.length, 0);
+
+  const f = await noteActionFixture(t);
+  const group = (await f.request('/chats', {
+    kind: 'group', title: 'Synthetic privacy test', memberIds: [f.contact.id, 'agent_codex'], clientId: 'note-action-group',
+  })).body;
+  assert.ok(group.id);
+  const rejected = await f.request(`/threads/${group.id}/messages`, { text: '/tormie create\nPrivate group draft', clientId: 'reject-group-note-draft' });
+  assert.equal(rejected.status, 409);
+  const groupRead = await f.request(`/threads/${group.id}`);
+  assert.ok(!JSON.stringify(groupRead).includes('Private group draft'));
+  assert.equal(f.sends.length, 0);
+});
+
 test('standard v1 A2A discovery pins the binding and reconciles only the original task', async t => {
   const events = [];
   let complete = false, advertisedBinding = 'JSONRPC';

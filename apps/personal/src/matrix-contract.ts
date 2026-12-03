@@ -1,4 +1,4 @@
-import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent } from "./federated-agent-contract";
+import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent, OwnerAgentActivity, OwnerAgentActivityHistory } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
 
 export const MATRIX_REACTION_EMOJI = ["👍", "❤️", "😂", "🎉", "🤔", "👀", "✅"] as const;
@@ -11,8 +11,9 @@ export function matrixReactionEmoji(value: unknown): MatrixReactionEmoji | undef
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
   | { action: "agent-share"; roomId: string; expectedVersion: number; selections?: FederatedAgentSelection[]; showAllFriendProfiles?: boolean }
+  | { action: "agent-share-one"; roomId: string; expectedVersion: number; agentId: string; enabled: boolean }
   | { action: "agent-template-import"; roomId: string; input: AgentTemplateImport }
-  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
+  | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string; ownerReadable?: true }
   | { action: "agent-project-save"; roomId: string; requestId: string; targetKey: string }
   | { action: "agent-identity-propose"; roomId: string; targetKey: string; proposal: AgentIdentityProposalInput }
   | { action: "agent-identity-review"; roomId: string; proposalId: string; version: number; choice: "approve" | "reject" }
@@ -58,6 +59,7 @@ export function matrixAgentCardBody(card: MatrixAgentCard, caption = "") {
 export type MatrixCommand = (MatrixAgentCommand
   | { action: "connect-managed" }
   | { action: "status" | "logout" }
+  | { action: "owner-agent-activity"; conversationId?: string; beforeId?: string }
   | { action: "profile-agent-set"; agentId: string; visible: boolean }
   | { action: "profile-name-set"; name: string }
   | { action: "presence-share-set"; enabled: boolean }
@@ -163,6 +165,8 @@ export interface MatrixSnapshot {
   importedAgent?: ImportedAgent;
   agentConversations?: FederatedAgentConversation[];
   agentApprovals?: FederatedApproval[];
+  ownerAgentActivity?: OwnerAgentActivity;
+  ownerAgentActivityHistory?: OwnerAgentActivityHistory;
   notice?: string;
   mediaData?: MatrixMediaData;
 }

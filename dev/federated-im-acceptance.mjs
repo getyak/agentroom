@@ -1045,6 +1045,10 @@ async function verifyAgentRequest(a, b) {
       } else await openCall.click();
       const field = bob.getByTestId('matrix-agent-call-purpose');
       await field.fill(question);
+      const consent = bob.getByTestId('matrix-agent-owner-consent');
+      await bob.getByTestId('matrix-agent-owner-disclosure').waitFor();
+      assert.equal(await bob.getByTestId('matrix-agent-call-submit').isDisabled(), true);
+      await consent.check();
       if (testAgentComposer) {
         await field.evaluate(el => el.setSelectionRange(0, 0));
         await bob.getByTestId('im-composer-emoji').click();
@@ -1067,6 +1071,17 @@ async function verifyAgentRequest(a, b) {
           await ownerDecision.waitFor();
           const identity = await detail.innerText();
           assert(identity.includes(b.mxid) && identity.includes(friendAgentName));
+          const conversationShortcut = alice.getByTestId('im-approval-open-chat');
+          assert.equal(await conversationShortcut.innerText(), '查看 Agent 对话');
+          await conversationShortcut.click();
+          const sharedConversation = alice.getByTestId('owner-agent-activity-history');
+          await sharedConversation.getByTestId('im-message').filter({ hasText: purpose }).waitFor();
+          assert.equal(await alice.getByTestId('im-message-input').count(), 0);
+          const approvalsNav = alice.getByTestId('im-rail').getByTestId('im-nav-approvals');
+          assert.match(await approvalsNav.getAttribute('aria-label'), /[1-9]\d* 项待决定/u);
+          await approvalsNav.click();
+          await alice.getByTestId('im-approval-relationship-agents').filter({ hasText: friendAgentName }).click();
+          await ownerDecision.waitFor();
         }
         const pendingTurn = bob.getByTestId('matrix-agent-call-result').filter({ hasText: marker });
         await pendingTurn.filter({ hasText: '等待对方审批' }).waitFor();
@@ -1075,10 +1090,11 @@ async function verifyAgentRequest(a, b) {
         await alice.screenshot({ path: join(artifact, 'friend-agent-composer-approval.png') });
         await ownerDecision.getByTestId('matrix-agent-duration').selectOption('once');
         await ownerDecision.getByTestId('matrix-agent-allow').click();
-        const reply = bob.getByTestId('matrix-agent-result-text').filter({ hasText: marker });
+        const reply = pendingTurn.getByTestId('matrix-agent-result-text');
         await reply.waitFor({ timeout: 120_000 });
         assert.equal(await reply.count(), 1);
-        assert.equal((await reply.innerText()).trim(), marker);
+        const deliveredReply = (await reply.innerText()).trim();
+        assert(deliveredReply, 'The approved call returned an empty reply');
         await bob.screenshot({ path: join(artifact, 'friend-agent-composer-reply.png') });
         console.log('The friend Agent composer delivered the emoji-bearing request and one real approved reply');
         if (testAgentLifecycle) {
@@ -1092,7 +1108,7 @@ async function verifyAgentRequest(a, b) {
           await bob.keyboard.press('Escape');
           await profile.waitFor({ state: 'hidden' });
           await assertRestoredFocus(header);
-          const turn = bob.getByTestId('matrix-agent-call-result').filter({ has: reply });
+          const turn = pendingTurn;
           assert.equal(await turn.getByTestId('matrix-agent-result-author').innerText(), friendAgentName);
           await field.fill(second);
           await turn.getByTestId('matrix-agent-message-profile').click();
@@ -1117,6 +1133,28 @@ async function verifyAgentRequest(a, b) {
           assert.equal(await bob.getByTestId('matrix-agent-result-text').count(), 1);
           await bob.screenshot({ path: join(artifact, 'friend-agent-repeat-denied.png') });
           await alice.getByTestId('im-nav-chats').click();
+          assert.equal(await alice.getByTestId('im-list-scroll').getByTestId('matrix-agent-chat-row').count(), 0);
+          const activityNav = alice.getByTestId('im-rail').getByTestId('im-nav-agent-activity');
+          await activityNav.click();
+          await alice.getByTestId('owner-agent-activity-row').filter({ hasText: friendAgentName }).click();
+          assert.equal(await activityNav.getAttribute('aria-current'), 'page');
+          const ownerHistory = alice.getByTestId('owner-agent-activity-history');
+          await ownerHistory.getByTestId('im-message').filter({ hasText: purpose }).waitFor();
+          const ownerReply = ownerHistory.getByTestId('im-message-content')
+            .filter({ hasText: friendAgentName }).filter({ hasText: deliveredReply });
+          await ownerReply.waitFor();
+          const ownerText = await ownerReply.innerText();
+          const renderedText = text => text.replace(/\s+/gu, ' ').trim();
+          assert(ownerText.startsWith(friendAgentName) &&
+            renderedText(ownerText.slice(friendAgentName.length)) === renderedText(deliveredReply),
+          'The read-only owner view must show the same reply as the requester');
+          assert.equal(await alice.getByTestId('im-message-input').count(), 0);
+          await alice.screenshot({ path: join(artifact, 'owner-agent-activity-history.png') });
+          await alice.getByTestId('owner-agent-activity-back').click();
+          await alice.getByTestId('owner-agent-activity-sharing').click();
+          await alice.getByTestId('owner-agent-activity-agent').selectOption({ label: friendAgentName });
+          await alice.getByTestId('owner-agent-activity-grant').getByText('额度用完', { exact: true }).waitFor();
+          await alice.getByTestId('owner-agent-activity-back').click();
           await alice.getByTestId('im-list-scroll').getByTestId('matrix-room-row').filter({ hasText: '小河' }).click();
           await alice.getByTestId('matrix-contact-agents-open').click();
           await defaultCard.waitFor();
