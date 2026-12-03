@@ -94,14 +94,15 @@ struct RoomCreateGroupView: View {
 
 struct RoomGroupAgentPicker: View {
     let detail: FriendGroupDetail
+    let store: RoomStore
     @Binding var target: String?
 
     private var availableAgents: [FriendGroupDetail.Agent] {
         detail.agents.filter { $0.canCall != false }
     }
 
-    private var targetName: String? {
-        detail.agents.first { $0.id == target }?.name
+    private var selectedAgent: FriendGroupDetail.Agent? {
+        detail.agents.first { $0.id == target }
     }
 
     var body: some View {
@@ -119,8 +120,17 @@ struct RoomGroupAgentPicker: View {
                         .accessibilityIdentifier("room-group-agent-\(agent.id)")
                     }
                 } label: {
-                    Label(target == nil ? String(localized: "Everyone") : targetName ?? String(localized: "Agent unavailable"),
-                          systemImage: target == nil ? "person.2" : "sparkle")
+                    HStack(spacing: 6) {
+                        if let selectedAgent {
+                            RoomAvatar(name: selectedAgent.name, kind: .agent, size: 22,
+                                       content: store.groupAgentAvatar(selectedAgent.id, groupID: detail.room.id), store: store)
+                            Text(selectedAgent.name)
+                        } else if target == nil {
+                            Label("Everyone", systemImage: "person.2")
+                        } else {
+                            Label("Agent unavailable", systemImage: "sparkle")
+                        }
+                    }
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(RoomTheme.accent)
                         .padding(.horizontal, 13)

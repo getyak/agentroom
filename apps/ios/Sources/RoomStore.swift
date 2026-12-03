@@ -2631,15 +2631,6 @@ final class RoomStore {
         return result.profile
     }
 
-    func receivedAgentPortrait(_ invitation: RoomReceivedAgentInvitation) async -> String? {
-        guard invitation.agent.profile?.avatar != nil, let current = account else { return nil }
-        let service = FriendsTransport(http: http, origin: current.origin)
-        let result = try? await service.action(AgentCardPortraitReply.self, "card-received-portrait",
-            token: current.token, fields: ["actorCode": current.profile.code, "cardId": invitation.id])
-        guard account?.token == current.token, !Task.isCancelled else { return nil }
-        return result?.portraitPng
-    }
-
     func avatar(for chat: RoomChat) -> RoomAvatarContent {
         switch chat.kind {
         case .friend: return .init(personID: chat.id)

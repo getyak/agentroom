@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ArrowLeft, Eye, Link2, Pencil, Settings2, UserPlus } from "lucide-react";
-import { Avatar } from "./ContactAvatar";
+import { Avatar, friendPersonPortrait } from "./ContactAvatar";
 import type { FriendsState } from "./Friends";
 import { ShareField } from "./FriendShare";
 import { getProfileAccountStatus, previewSocialProfile } from "./profile-home";
@@ -88,7 +88,7 @@ export function ProfileHomeAccount({ owner, state, offline, startSignIn, hasMatr
         </div></> : <button type="button" className="friends-button" disabled={busy} data-testid="friends-account-logout" onClick={() => setConfirmSignOut(true)}>退出此设备的登录</button>}
     </section> : <>
       <section className="im-my-owner" aria-label="个人资料" data-testid="im-me-identity">
-        <Avatar contact={{ ...owner, name: displayName }} size="large" />
+        <Avatar contact={signedIn ? friendPersonPortrait(person.code, displayName) : { ...owner, name: displayName }} size="large" />
         <div><h3>{displayName}</h3><small>{signedIn ? profile?.bio || "我的个人名片" : "本机工作区"}</small></div>
       </section>
       <section className="friends-card im-my-account-status" data-testid={signedIn ? "friends-account-signed-in" : undefined}>

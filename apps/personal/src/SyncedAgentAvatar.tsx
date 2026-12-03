@@ -2,6 +2,21 @@ import { useEffect, useState } from "react";
 import { api } from "./api";
 import { Avatar, syncedAgentPortrait, type SyncedAgentAppearance } from "./ContactAvatar";
 
+const pendingPhotos = new Map<string, Promise<string | undefined>>();
+
+function readPhoto(identity: string, actorCode: string, agentId: string, sourceId?: string, groupId?: string) {
+  const pending = pendingPhotos.get(identity);
+  if (pending) return pending;
+  const scope = sourceId ? { sourceId } : { groupId };
+  const action = sourceId ? "mobile-source-portrait" : "group-agent-portrait";
+  const request = api<{ portraitPng?: string }>("/friends", { action, actorCode, agentId, ...scope })
+    .then(({ portraitPng }) => portraitPng && portraitPng.length <= 42_668 &&
+      /^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(portraitPng) ? "data:image/png;base64," + portraitPng : undefined)
+    .catch(() => undefined).finally(() => pendingPhotos.delete(identity));
+  pendingPhotos.set(identity, request);
+  return request;
+}
+
 export function SyncedAgentAvatar({ name, appearance, actorCode, agentId, sourceId, groupId, size }: {
   name: string;
   appearance?: SyncedAgentAppearance;
@@ -16,16 +31,11 @@ export function SyncedAgentAvatar({ name, appearance, actorCode, agentId, source
   const [loaded, setLoaded] = useState<{ identity: string; url: string }>();
   useEffect(() => {
     if (!identity || (!sourceId && !groupId)) return;
-    const cancellation = new AbortController();
-    const scope = sourceId ? { sourceId } : { groupId };
-    const action = sourceId ? "mobile-source-portrait" : "group-agent-portrait";
-    void api<{ portraitPng?: string }>("/friends", { action, actorCode, agentId, ...scope }, "POST", cancellation.signal)
-      .then(({ portraitPng }) => {
-        if (cancellation.signal.aborted || !portraitPng || portraitPng.length > 42_668 ||
-            !/^iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(portraitPng)) return;
-        setLoaded({ identity, url: "data:image/png;base64," + portraitPng });
-      }).catch(() => {});
-    return () => cancellation.abort();
+    let current = true;
+    void readPhoto(identity, actorCode, agentId, sourceId, groupId).then(url => {
+      if (current && url) setLoaded({ identity, url });
+    });
+    return () => { current = false; };
   }, [actorCode, agentId, groupId, identity, sourceId]);
 
   const contact = syncedAgentPortrait(name, appearance);

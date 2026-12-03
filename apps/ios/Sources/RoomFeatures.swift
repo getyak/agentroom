@@ -566,7 +566,7 @@ struct RoomChatView: View {
                 .accessibilityIdentifier("room-agent-excerpt-draft")
             }
             if let groupDetail {
-                RoomGroupAgentPicker(detail: groupDetail, target: $groupTarget)
+                RoomGroupAgentPicker(detail: groupDetail, store: store, target: $groupTarget)
                     .disabled(sending)
             }
             if let replyTarget {
@@ -1250,7 +1250,15 @@ private struct RoomMessageBubble: View {
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
             }
-            if !message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
+            if message.isMine {
+                if let avatar {
+                    RoomAvatar(name: message.sender, kind: .person, size: 22, content: avatar)
+                } else {
+                    Color.clear.frame(width: 22, height: 1).accessibilityHidden(true)
+                }
+            } else {
+                Spacer(minLength: min(oppositeInset, 76))
+            }
         }
         .frame(maxWidth: .infinity)
     }
