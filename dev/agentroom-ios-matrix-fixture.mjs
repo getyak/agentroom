@@ -526,7 +526,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         });
         await assertOnBothHomeservers(originalId);
         await assertOnBothHomeservers(replyId);
-        return { originalId };
+        return { originalId, replyId };
       },
       async redactOriginal(originalId) {
         const redacted = Boolean((await peer.redactEvent(roomId, originalId)).event_id);
@@ -650,16 +650,23 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       async hasPreviewDevice(deviceId) {
         return (await phone.client.getDevices()).devices.some(device => device.device_id === deviceId);
       },
-      async verify(expectedText = 'Encrypted message from iPhone.', replyTo) {
+      async verify(expectedText = 'Encrypted message from iPhone.', replyTo, { nativeReply = false } = {}) {
         const eventId = await until(async () => {
           const events = peer.getRoom(roomId)?.getLiveTimeline().getEvents() || [];
           for (const event of events) {
             if (event.getSender() !== phone.userId || event.getWireType() !== EventType.RoomMessageEncrypted) continue;
             await peer.decryptEventIfNeeded(event);
             const content = event.getContent();
-            if (content.body !== expectedText) continue;
-            if (replyTo && (event.getWireContent()['m.relates_to']?.['m.in_reply_to']?.event_id !== replyTo ||
-                content.formatted_body || content['com.agentstudio.reply_without_fallback.v1'] !== true)) continue;
+            if (typeof content.body !== 'string') continue;
+            const body = nativeReply ? content.body.replace(/^(?:> [^\n]*\n)+\n/u, '') : content.body;
+            if (body !== expectedText) continue;
+            const relation = event.getWireContent()['m.relates_to'];
+            if (!replyTo && relation !== undefined) continue;
+            if (replyTo) {
+              if (relation?.['m.in_reply_to']?.event_id !== replyTo) continue;
+              if (nativeReply ? Object.keys(relation).length !== 1 :
+                (content.formatted_body || content['com.agentstudio.reply_without_fallback.v1'] !== true)) continue;
+            }
             return event.getId();
           }
           return false;

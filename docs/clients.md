@@ -27,6 +27,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Matrix account and recovery | `room-matrix-account`, `room-matrix-connect-managed`, `room-matrix-homeserver`, `room-matrix-user`, `room-matrix-password`, `room-matrix-login`, `room-matrix-recovery-key`, `room-matrix-recover` |
 | Encrypted Matrix rooms | `room-matrix-chats`, `room-matrix-room-list`, `room-matrix-chat-<id>`, `room-matrix-message-composer`, `room-matrix-message-send`, `room-matrix-send-unknown`, `room-matrix-load-earlier` |
 | Matrix reply references | `room-matrix-reply-jump-<messageId>`, `room-matrix-reply-unavailable-<messageId>` |
+| iPhone Matrix reply draft | `room-matrix-reply-to-<eventId>`, `room-matrix-reply-draft`, `room-matrix-reply-draft-remove`, `room-matrix-reply-draft-unavailable` |
 | Unsupported encrypted Matrix attachment | `room-matrix-unsupported-attachment-<messageId>` |
 | Matrix encrypted text file preview | `room-matrix-text-file-<messageId>`, `room-matrix-text-file-preview`, `room-matrix-text-file-content` |
 | Matrix acceptance notice | `room-matrix-contact-<roomId>`, `room-matrix-contact-checking`, `room-matrix-contact-unavailable`, `room-matrix-contact-retry`, `room-matrix-contact-checked` |

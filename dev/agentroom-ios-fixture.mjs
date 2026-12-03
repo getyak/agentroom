@@ -146,6 +146,7 @@ const peerAuth = { bearer: peer.sessionToken };
 let groupAgentId = randomUUID();
 let acceptedGroupId;
 let matrixTextFileEventId;
+let matrixNativeReplyOriginalId;
 let directReplyTarget;
 let receivedCards;
 let visitorAccess;
@@ -611,6 +612,17 @@ control = createServer(async (request, response) => {
       return;
     }
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
+    if (command === 'matrix-peer-prepare-native-reply' && matrix) {
+      const targets = await matrix.sendReply('Original for iPhone reply.', 'A reply from the Matrix peer.', 'Fixture quote');
+      matrixNativeReplyOriginalId = targets.originalId;
+      return responseJSON(response, targets);
+    }
+    if (command === 'matrix-peer-verify-native-reply' && matrix && matrixNativeReplyOriginalId) {
+      return responseJSON(response, { ok: await matrix.verify('Exact iPhone reply.', matrixNativeReplyOriginalId, { nativeReply: true }) });
+    }
+    if (command === 'matrix-peer-redact-native-reply-original' && matrix && matrixNativeReplyOriginalId) {
+      return responseJSON(response, { ok: await matrix.redactOriginal(matrixNativeReplyOriginalId) });
+    }
     if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
     if (command === 'matrix-peer-send-unsupported' && matrix) return responseJSON(response, await matrix.sendUnsupportedAttachments());
     if (command === 'matrix-peer-redact-unsupported' && matrix) return responseJSON(response, { ok: await matrix.redactUnsupportedVideo() });

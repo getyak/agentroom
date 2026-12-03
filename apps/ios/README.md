@@ -123,7 +123,9 @@ The standalone `Tests/RoomMatrixContactEvidenceTest.swift` check can be compiled
 
 Compile `Tests/RoomMatrixRepliesTest.swift` with `Sources/RoomMatrixReplies.swift` using the same flags to check loaded and unavailable originals, duplicate IDs, bounded excerpts, and legacy image reply fallback removal.
 
-Compile `Tests/RoomMatrixSendStateTest.swift` with `Sources/RoomMatrixSendState.swift` in Swift 6 mode to check draft revision, one pending submission, unknown outcomes, and stale editor results.
+Compile `Tests/RoomMatrixSendStateTest.swift` with `Sources/RoomMatrixSendState.swift` and `Sources/RoomMatrixReplies.swift` in Swift 6 mode. The model checks draft revisions, unknown outcomes, exact original reply targets, and explicit removal after an unavailable reply.
+
+The federated iPhone journey verifies a reply to one exact plain-text event against both homeservers and an independent peer decryption. It also checks that an incoming reply cannot be selected as a target, and that a draft stays editable after the original is redacted. Tap **Remove reply** before choosing to send that draft as a separate ordinary message.
 
 Compile `Tests/RoomMatrixTextFileTest.swift` with `Sources/RoomMatrixEncryptedTextFile.swift` and `Sources/RoomMatrixEncryptedImage.swift` using `swiftc -swift-version 6`. This checks exact encrypted event identity, bounded descriptors, checksum and UTF-8 failures, and proof expiry. A device acceptance run should also open a file from a federated peer and confirm that dropping the connection, redacting the event, or switching accounts clears the viewer.
 

@@ -51,6 +51,7 @@ struct RoomMatrixTextFileTest {
         let sender = "@sender:peer.example"
         let positive = try wire(room: room, event: event, sender: sender)
         precondition(positive.matchesOriginal(room: room, event: event, sender: sender))
+        precondition(positive.matchesReplyTarget(room: room, event: event, sender: sender))
         for invalid in [
             try wire(room: nil, event: event, sender: sender),
             try wire(room: "!other:matrix.example", event: event, sender: sender),
@@ -66,7 +67,21 @@ struct RoomMatrixTextFileTest {
             ]),
         ] {
             precondition(!invalid.matchesOriginal(room: room, event: event, sender: sender))
+            precondition(!invalid.matchesReplyTarget(room: room, event: event, sender: sender))
         }
+        let relations: [Any] = [["rel_type": "m.thread"], ["m.in_reply_to": ["event_id": "$other"]], [:], NSNull()]
+        for relation in relations {
+            let related = try wire(room: room, event: event, sender: sender, fields: [
+                "content": ["algorithm": "m.megolm.v1.aes-sha2", "ciphertext": "fixture-ciphertext", "m.relates_to": relation],
+            ])
+            precondition(related.matchesOriginal(room: room, event: event, sender: sender))
+            precondition(!related.matchesReplyTarget(room: room, event: event, sender: sender))
+        }
+        let threadRoot = try wire(room: room, event: event, sender: sender,
+                                  fields: ["unsigned": ["m.relations": ["m.thread": ["count": 1]]]])
+        precondition(threadRoot.matchesOriginal(room: room, event: event, sender: sender))
+        precondition(!threadRoot.matchesReplyTarget(room: room, event: event, sender: sender),
+                     "A wire thread root must block Reply even before the SDK sees the thread")
         let start = ContinuousClock.now
         let lease = RoomMatrixTextFileLease(start: start)
         precondition(lease.expiry == start.advanced(by: .seconds(16)))

@@ -3,6 +3,28 @@ import Foundation
 @main
 struct RoomMatrixRepliesTest {
     static func main() {
+        let raw = #"{"event_id":"$original","sender":"@peer:example.test","type":"m.room.message","content":{"msgtype":"m.text","body":"Original"}}"#
+        func accepts(_ json: String?) -> Bool {
+            RoomMatrixReplyTarget.isOriginalDecryptedText(json, eventID: "$original", sender: "@peer:example.test")
+        }
+        precondition(accepts(raw))
+        precondition(!accepts(nil))
+        for invalid in [
+            raw.replacingOccurrences(of: "$original", with: "$other"),
+            raw.replacingOccurrences(of: "@peer:", with: "@other:"),
+            raw.replacingOccurrences(of: "m.text", with: "m.notice"),
+            raw.replacingOccurrences(of: "m.room.message", with: "m.room.encrypted"),
+            raw.replacingOccurrences(of: #""body""#, with: #""invalid""#),
+            raw.replacingOccurrences(of: #""content":"#, with: #""unsigned":{"redacted_because":null},"content":"#),
+            raw.replacingOccurrences(of: #""content":"#, with: #""unsigned":{"m.relations":{"m.replace":{}}},"content":"#),
+            raw.replacingOccurrences(of: #""msgtype":"#, with: #""m.relates_to":{"rel_type":"m.thread"},"msgtype":"#),
+            raw.replacingOccurrences(of: #""msgtype":"#, with: #""m.new_content":null,"msgtype":"#),
+            raw.replacingOccurrences(of: #""event_id":"#, with: #""state_key":null,"event_id":"#),
+        ] { precondition(!accepts(invalid)) }
+        let threadRoot = raw.replacingOccurrences(of: #""content":"#,
+            with: #""unsigned":{"m.relations":{"m.thread":{}}},"content":"#)
+        precondition(!accepts(threadRoot), "An SDK thread root must not offer Reply")
+
         let reply = row("$reply", .text("My answer"), replyTo: "$original")
         let original = row("$original", .text("Actual\n\noriginal"))
         let expected = RoomMatrixReplyTargets.Quote(eventID: "$original", body: .text("Actual original"))

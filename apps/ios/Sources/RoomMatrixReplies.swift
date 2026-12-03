@@ -22,6 +22,42 @@ struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
     let replyTo: String?
     let isRemoteOriginal: Bool
     var textFileRevision: Data? = nil
+    var supportsTextReply = false
+}
+
+struct RoomMatrixReplyTarget: Equatable, Sendable {
+    let eventID: String
+    let sender: String
+    let timelineID: UUID
+
+    init?(_ row: RoomMatrixMessage, timelineID: UUID) {
+        guard row.supportsTextReply, row.isRemoteOriginal, row.state == .sent,
+              row.id.hasPrefix("$"), row.replyTo == nil, case .text = row.body else { return nil }
+        eventID = row.id
+        sender = row.sender
+        self.timelineID = timelineID
+    }
+
+    func original(in rows: [RoomMatrixMessage], timelineID: UUID?) -> RoomMatrixMessage? {
+        guard self.timelineID == timelineID else { return nil }
+        let matchingRows = rows.filter { $0.id == eventID }
+        guard matchingRows.count == 1, let row = matchingRows.first,
+              Self(row, timelineID: self.timelineID) == self else { return nil }
+        return row
+    }
+
+    static func isOriginalDecryptedText(_ raw: String?, eventID: String, sender: String) -> Bool {
+        guard let raw, raw.utf8.count <= 128 * 1024,
+              let event = try? JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any],
+              event["event_id"] as? String == eventID, event["sender"] as? String == sender,
+              event["type"] as? String == "m.room.message", event["state_key"] == nil,
+              let content = event["content"] as? [String: Any], content["msgtype"] as? String == "m.text",
+              content["body"] is String,
+              content["m.relates_to"] == nil, content["m.new_content"] == nil else { return false }
+        let unsigned = event["unsigned"] as? [String: Any]
+        let relations = unsigned?["m.relations"] as? [String: Any]
+        return unsigned?["redacted_because"] == nil && relations?["m.replace"] == nil && relations?["m.thread"] == nil
+    }
 }
 
 struct RoomMatrixReplyTargets {
@@ -64,7 +100,7 @@ struct RoomMatrixReplyTargets {
         return Quote(eventID: id, body: body)
     }
 
-    private static func excerpt(_ body: String) -> String? {
+    static func excerpt(_ body: String) -> String? {
         let limit = 160
         let prefix = body.unicodeScalars.prefix(limit + 1)
         let separators = CharacterSet.whitespacesAndNewlines.union(.controlCharacters)

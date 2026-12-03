@@ -238,10 +238,19 @@ struct RoomMatrixPreviewWireEvent: Decodable, Equatable, Sendable {
         let algorithm: String?
         let ciphertext: String?
         let relation: Relation?
+        let hasRelation: Bool
 
         private enum CodingKeys: String, CodingKey {
             case algorithm, ciphertext
             case relation = "m.relates_to"
+        }
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            algorithm = try fields.decodeIfPresent(String.self, forKey: .algorithm)
+            ciphertext = try fields.decodeIfPresent(String.self, forKey: .ciphertext)
+            relation = try fields.decodeIfPresent(Relation.self, forKey: .relation)
+            hasRelation = fields.contains(.relation)
         }
 
         struct Relation: Decodable, Equatable, Sendable {
@@ -253,17 +262,22 @@ struct RoomMatrixPreviewWireEvent: Decodable, Equatable, Sendable {
     struct Unsigned: Decodable, Equatable, Sendable {
         let redacted: Bool
         let replaced: Bool
+        let threadRoot: Bool
         private enum CodingKeys: String, CodingKey {
             case redacted = "redacted_because"
             case relations = "m.relations"
         }
-        private enum RelationKeys: String, CodingKey { case replace = "m.replace" }
+        private enum RelationKeys: String, CodingKey {
+            case replace = "m.replace"
+            case thread = "m.thread"
+        }
 
         init(from decoder: any Decoder) throws {
             let fields = try decoder.container(keyedBy: CodingKeys.self)
             redacted = fields.contains(.redacted)
             let relations = try? fields.nestedContainer(keyedBy: RelationKeys.self, forKey: .relations)
             replaced = relations?.contains(.replace) ?? fields.contains(.relations)
+            threadRoot = relations?.contains(.thread) == true
         }
     }
 
@@ -293,6 +307,10 @@ struct RoomMatrixPreviewWireEvent: Decodable, Equatable, Sendable {
     func matchesOriginal(room: String, event: String, sender expectedSender: String) -> Bool {
         roomID == room && !hasStateKey && unsigned?.replaced != true && content.relation?.type != "m.replace"
             && matches(room: room, event: event, sender: expectedSender)
+    }
+
+    func matchesReplyTarget(room: String, event: String, sender: String) -> Bool {
+        !content.hasRelation && unsigned?.threadRoot != true && matchesOriginal(room: room, event: event, sender: sender)
     }
 }
 

@@ -105,6 +105,7 @@ struct RoomMatrixAccountView: View {
 struct RoomMatrixRoomList: View {
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
+    let store: RoomStore
 
     private var rooms: [RoomMatrixRoom] { matrix.owner == owner ? matrix.rooms : [] }
 
@@ -118,7 +119,7 @@ struct RoomMatrixRoomList: View {
             }
             ForEach(rooms.filter { $0.kind == .standard }) { room in
                 NavigationLink {
-                    RoomMatrixChatView(matrix: matrix, owner: owner, room: room)
+                    RoomMatrixChatView(matrix: matrix, owner: owner, room: room, store: store)
                 } label: {
                     Label(room.title, systemImage: "lock")
                 }
@@ -211,14 +212,35 @@ private struct RoomMatrixChatView: View {
     let matrix: RoomMatrixTransport
     let owner: RoomMatrixOwner
     let room: RoomMatrixRoom
+    let store: RoomStore
 
     @State private var composer = RoomMatrixComposerState()
+    @State private var friendsSessionID: UUID
+    @State private var replyForegroundGeneration = UUID()
+    @FocusState private var composerFocused: Bool
     @Environment(\.scenePhase) private var scenePhase
     @AccessibilityFocusState private var quoteFocus: String?
     @State private var pendingQuoteFocus: RoomMatrixReplyJump?
 
+    init(matrix: RoomMatrixTransport, owner: RoomMatrixOwner, room: RoomMatrixRoom, store: RoomStore) {
+        self.matrix = matrix
+        self.owner = owner
+        self.room = room
+        self.store = store
+        _friendsSessionID = State(initialValue: store.accountSessionID)
+    }
+
+    private var hasCurrentReplyOwner: Bool {
+        store.accountSessionID == friendsSessionID && store.matrixOwner == owner
+    }
+
     private var messages: [RoomMatrixMessage] {
         matrix.owner == owner ? (matrix.messages[room.id] ?? []) : []
+    }
+
+    private var replyOriginal: RoomMatrixMessage? {
+        guard hasCurrentReplyOwner, !composer.replyIsUnavailable else { return nil }
+        return composer.replyTarget?.original(in: messages, timelineID: matrix.openTimelineID(roomID: room.id, owner: owner))
     }
 
     var body: some View {
@@ -239,8 +261,13 @@ private struct RoomMatrixChatView: View {
         }
         .onChange(of: matrix.account) { _, _ in composer = RoomMatrixComposerState() }
         .onChange(of: matrix.owner) { _, _ in composer = RoomMatrixComposerState() }
+        .onChange(of: store.accountSessionID) { _, current in
+            if composer.replyTarget != nil { composer = RoomMatrixComposerState() }
+            friendsSessionID = current
+        }
         .onChange(of: scenePhase) { _, phase in
             if phase != .active {
+                replyForegroundGeneration = UUID()
                 pendingQuoteFocus = nil
                 quoteFocus = nil
                 if matrix.imagePreview?.roomID == room.id { matrix.closeImagePreview() }
@@ -273,15 +300,18 @@ private struct RoomMatrixChatView: View {
                             .font(.footnote).foregroundStyle(.secondary)
                             .accessibilityIdentifier("room-matrix-send-unknown")
                     }
+                    if composer.replyTarget != nil { replyDraft }
                     HStack(spacing: 12) {
                         TextField("Message", text: Binding(get: { composer.text }, set: { composer.replaceText($0) }), axis: .vertical)
                             .lineLimit(1...5)
+                            .focused($composerFocused)
                             .accessibilityIdentifier("room-matrix-message-composer")
                         Button("Send", systemImage: "arrow.up.circle.fill", action: send)
                             .labelStyle(.iconOnly)
                             .font(.title2)
                             .frame(minWidth: 44, minHeight: 44)
-                            .disabled(scenePhase != .active || !composer.canSend)
+                            .disabled(scenePhase != .active || !composer.canSend ||
+                                      (composer.replyTarget != nil && replyOriginal == nil))
                             .accessibilityIdentifier("room-matrix-message-send")
                     }
                 }
@@ -323,8 +353,23 @@ private struct RoomMatrixChatView: View {
                         .padding(12)
                         .background(message.isMine ? RoomTheme.accent.opacity(0.16) : RoomTheme.surface,
                                     in: .rect(cornerRadius: 18))
-                        if let time = message.time {
-                            Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
+                        if message.time != nil || (timelineID != nil && message.supportsTextReply) {
+                            HStack(spacing: 4) {
+                                if let time = message.time {
+                                    Text(time, style: .time).font(.caption2).foregroundStyle(.secondary)
+                                }
+                                if timelineID != nil, message.supportsTextReply {
+                                    Button("Reply", systemImage: "arrowshape.turn.up.left") { selectReply(message) }
+                                        .labelStyle(.iconOnly)
+                                        .font(.footnote)
+                                        .frame(minWidth: 44, minHeight: 44)
+                                        .contentShape(Rectangle())
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(.secondary)
+                                        .disabled(scenePhase != .active || !hasCurrentReplyOwner || composer.isSending)
+                                        .accessibilityIdentifier("room-matrix-reply-to-\(message.id)")
+                                }
+                            }
                         }
                         if message.state == .sending {
                             Text("Queued").font(.caption).foregroundStyle(.secondary)
@@ -451,15 +496,59 @@ private struct RoomMatrixChatView: View {
         }
     }
 
+    private var replyDraft: some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                if let original = replyOriginal, case .text(let text) = original.body {
+                    Label("Replying to message", systemImage: "arrowshape.turn.up.left")
+                        .font(.caption.weight(.semibold))
+                    if let excerpt = RoomMatrixReplyTargets.excerpt(text) {
+                        Text(verbatim: excerpt).font(.footnote).lineLimit(2)
+                    }
+                } else {
+                    Text("Reply unavailable. Select the original again or remove the reply.")
+                        .font(.footnote)
+                        .accessibilityIdentifier("room-matrix-reply-draft-unavailable")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button("Remove reply", systemImage: "xmark.circle") { composer.removeReply() }
+                .labelStyle(.iconOnly)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+                .disabled(composer.isSending)
+                .accessibilityIdentifier("room-matrix-reply-draft-remove")
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("room-matrix-reply-draft")
+    }
+
+    private func selectReply(_ message: RoomMatrixMessage) {
+        guard scenePhase == .active, hasCurrentReplyOwner, !composer.isSending,
+              let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner),
+              let target = RoomMatrixReplyTarget(message, timelineID: timelineID),
+              target.original(in: messages, timelineID: timelineID) != nil else { return }
+        composer.selectReply(target)
+        composerFocused = true
+    }
+
     private func send() {
         guard scenePhase == .active, let account = matrix.account,
               let timelineID = matrix.openTimelineID(roomID: room.id, owner: owner),
+              composer.replyTarget == nil || replyOriginal != nil,
               let submission = composer.begin() else { return }
+        let foreground = replyForegroundGeneration
+        let friendsSession = friendsSessionID
+        func isSameReplyOwner() -> Bool {
+            submission.replyTarget == nil || (store.accountSessionID == friendsSession && store.matrixOwner == owner)
+        }
         Task {
-            let outcome = await matrix.send(roomId: room.id, text: submission.text, owner: owner, timelineID: timelineID) {
-                composer.isPending(submission)
+            let outcome = await matrix.send(roomId: room.id, submission: submission, owner: owner, timelineID: timelineID) {
+                composer.isPending(submission) && isSameReplyOwner()
+                    && (submission.replyTarget == nil || replyForegroundGeneration == foreground)
             }
-            guard matrix.owner == owner, matrix.account == account else { return }
+            guard matrix.owner == owner, matrix.account == account, isSameReplyOwner() else { return }
             composer.complete(submission, outcome: outcome)
         }
     }

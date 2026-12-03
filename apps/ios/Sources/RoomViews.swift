@@ -408,7 +408,7 @@ private struct RoomChatList: View {
         List {
             if let owner = store.matrixOwner, matrix.owner == owner, matrix.account != nil {
                 NavigationLink {
-                    RoomMatrixRoomList(matrix: matrix, owner: owner)
+                    RoomMatrixRoomList(matrix: matrix, owner: owner, store: store)
                 } label: {
                     Label("Encrypted chats", systemImage: "lock")
                 }
