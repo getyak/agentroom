@@ -262,11 +262,15 @@ export class FriendsAgentHost {
       this.kick();
       throw new APIError(409, 'group_state_changed', '已有更新的群授权，请重新确认');
     }
-    this.store.put(bindings, { ...binding, active: true });
-    for (const old of siblings) {
-      if ((old.shareOrder ?? 0) <= order) this.disable(old);
-    }
-    for (const old of this.legacyShares(binding.groupId, binding.contactId)) this.disable(old);
+    const superseded = [
+      ...siblings.filter(item => (item.shareOrder ?? 0) <= order),
+      ...this.legacyShares(binding.groupId, binding.contactId),
+    ];
+    this.store.transaction(() => {
+      this.store.put(bindings, { ...binding, active: true });
+      for (const old of superseded) this.markDisabled(old);
+    });
+    for (const old of superseded) this.stopShareRuns(old);
     this.kick();
   }
 
@@ -378,10 +382,18 @@ export class FriendsAgentHost {
   }
 
   disable(binding) {
+    this.markDisabled(binding);
+    this.stopShareRuns(binding);
+  }
+
+  markDisabled(binding) {
     this.store.put(bindings, { ...binding, active: false, pendingRemove: true });
+    for (const work of this.store.list(sourceWork)) if (work.agentId === binding.id) this.store.delete(sourceWork, work.id);
+  }
+
+  stopShareRuns(binding) {
     if (this.legacyRun?.agentId === binding.id) this.legacyRun.controller.abort();
     for (const job of this.sourceJobs.values()) if (job.agentId === binding.id) job.controller.abort();
-    for (const work of this.store.list(sourceWork)) if (work.agentId === binding.id) this.store.delete(sourceWork, work.id);
     this.worker?.kick();
   }
 
