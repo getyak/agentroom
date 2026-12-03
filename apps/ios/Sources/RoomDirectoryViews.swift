@@ -63,17 +63,17 @@ extension View {
 struct RoomPinnedStrip<Content: View>: View {
     @ViewBuilder let content: Content
 
+    @ScaledMetric(relativeTo: .caption) private var captionHeight: CGFloat = 18
+
     var body: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 12) { content }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
         }
+        .frame(height: 81 + captionHeight)
         .scrollIndicators(.hidden)
-        .fixedSize(horizontal: false, vertical: true)
         .accessibilityLabel("Pinned")
-        .background(RoomTheme.page)
-        .zIndex(1)
     }
 }
 
@@ -98,8 +98,7 @@ struct RoomPinnedIdentity<Avatar: View>: View {
                 }
             Text(name)
                 .font(.caption.weight(.medium))
-                .multilineTextAlignment(.center)
-                .lineLimit(2)
+                .lineLimit(1)
         }
         .frame(width: width)
         .foregroundStyle(.primary)

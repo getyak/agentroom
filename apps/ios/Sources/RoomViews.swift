@@ -520,8 +520,10 @@ private struct RoomChatList: View {
                     .accessibilityIdentifier("room-shared-chats-more")
                 }
             }
-            .roomList()
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
+        .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : ""))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search chats")
@@ -795,8 +797,10 @@ private struct RoomAgentList: View {
                     if !shared.isEmpty { Section("Shared with me") { agentRows(shared, matching: query) } }
                 }
             }
-            .roomList()
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
+        .background(RoomTheme.page.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search Agents")
         .searchToolbarBehavior(.minimize)
@@ -1413,8 +1417,10 @@ private struct RoomFriendsList: View {
                 }
                 RoomReceivedAgentListControls(store: store)
             }
-            .roomList()
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
+        .background(RoomTheme.page.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search contacts or Agents")
         .searchToolbarBehavior(.minimize)
