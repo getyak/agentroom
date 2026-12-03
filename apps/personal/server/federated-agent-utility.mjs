@@ -4,8 +4,7 @@ import { readCallGroup } from './agent-call-permissions.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { canonical } from './decisions.mjs';
-import { agentCardAvatar } from './agent-card-profile.mjs';
-import { compactFriendAgentRoster, friendAgentDisplayName, friendAgentPresence, friendAgentProfileLifetime, friendAgentRosterFreshness, friendConversationCard, maxFriendAgentRoster, readFriendAgentRoster } from './friend-agent-roster.mjs';
+import { friendAgentDisplayName, friendAgentProfileLifetime, friendConversationCard, maxFriendAgentRoster, readFriendAgentRoster } from './friend-agent-roster.mjs';
 import { FederatedAgentDirectory, readFederatedAgentDirectory, shareableIdentityPaths, validIdentityText } from './federated-agent-directory.mjs';
 import { APIError, digest } from './store.mjs';
 import { callerProjectReceipt, registerCallerProjectOwner, saveCallerProjectResult, selectedCallerProject } from './caller-project-result.mjs';
@@ -41,7 +40,7 @@ const validProposal = proposal => localRequestId(proposal?.id) && token(proposal
   Number.isSafeInteger(proposal.expectedRevision) && proposal.expectedRevision > 0 && validIdentityText(proposal.text);
 const profileContact = contact => contact?.kind === 'agent' && contact.added !== false && !contact.systemRole &&
   !contact.externalGuest && !contact.groupLegacy && purposeText(contact.name) && contact.name.length <= 80;
-const rosterId = id => digest(id).slice(0, 32);
+const profileNames = profile => profile.names ?? profile.agents.map(({ name }) => name);
 const identityStates = ['pending', 'approved', 'rejected', 'conflict'];
 const retryableCallStates = ['pending', 'allowed', 'running', 'unknown'];
 const templateRuntimes = { codex: 'Codex', claude: 'Claude Code', pi: 'Pi' };
@@ -334,17 +333,16 @@ export class FederatedAgentUtility {
       const { profileEpoch: epoch, profileRevision: revision, createdAt } = envelope;
       if (!Number.isSafeInteger(revision) || revision < 1 || !localRequestId(epoch) || this.clock() - createdAt >= friendAgentProfileLifetime) throw invalid();
       const roster = envelope.kind === 'profile-roster';
-      const values = roster ? readFriendAgentRoster(envelope.agents) : envelope.names;
-      if (!values || (!roster && (!Array.isArray(values) || values.length > 128 ||
-          values.some(name => !purposeText(name) || name.length > 80) || Buffer.byteLength(JSON.stringify(values)) > 24_000))) throw invalid();
+      const names = roster ? readFriendAgentRoster(envelope.agents)?.map(({ name }) => name) : envelope.names;
+      if (!names || (!roster && (!Array.isArray(names) || names.length > 128 ||
+          names.some(name => !purposeText(name) || name.length > 80) || Buffer.byteLength(JSON.stringify(names)) > 24_000))) throw invalid();
       const kind = roster ? peerRosters : peerProfiles;
-      const field = roster ? 'agents' : 'names';
       const id = digest(canonical([scopeKey, device]));
       const stored = this.store.get(kind, id);
       if (!stored || (stored.epoch !== epoch ? createdAt > stored.createdAt :
         createdAt >= stored.createdAt && (revision > stored.revision ||
-          revision === stored.revision && canonical(values) === canonical(stored[field]) && createdAt > stored.createdAt))) {
-        this.store.put(kind, { id, scopeKey, device, epoch, revision, [field]: values, createdAt });
+          revision === stored.revision && canonical(names) === canonical(profileNames(stored)) && createdAt > stored.createdAt))) {
+        this.store.put(kind, { id, scopeKey, device, epoch, revision, names, createdAt });
         this.host.options.onChange?.({});
       }
       return { accepted: true };
@@ -497,29 +495,20 @@ export class FederatedAgentUtility {
       .flatMap(({ device, directory }) => directory.cards.map(card => ({ device, card: channel.friendshipOnly ? friendConversationCard(card) : card })));
   }
 
-  #friendProfiles(channel, scopeKey, deviceCards) {
+  #friendProfiles(channel, scopeKey) {
+    const belongs = item => item.scopeKey === scopeKey && sameDevice(channel, item.device);
+    const profiles = new Map(this.store.list(peerRosters).filter(belongs).map(item => [item.device.deviceId, item]));
+    for (const item of this.store.list(peerProfiles).filter(belongs)) {
+      const oldRoster = profiles.get(item.device.deviceId);
+      // Prefer the names packet at the same revision, including an empty withdrawal.
+      if (!oldRoster || (item.epoch === oldRoster.epoch ? item.revision >= oldRoster.revision : item.createdAt >= oldRoster.createdAt)) {
+        profiles.set(item.device.deviceId, item);
+      }
+    }
+    if (!profiles.size) return {};
     const now = this.clock();
-    const belongs = item => item.scopeKey === scopeKey && sameDevice(channel, item.device) && now - item.createdAt < friendAgentProfileLifetime;
-    const legacyProfiles = new Map(this.store.list(peerProfiles).filter(belongs).map(item => [item.device.deviceId, item]));
-    const rosters = this.store.list(peerRosters).filter(roster => {
-      if (!belongs(roster)) return false;
-      const legacy = legacyProfiles.get(roster.device.deviceId);
-      return !legacy || (legacy.epoch === roster.epoch ? legacy.revision <= roster.revision : legacy.createdAt <= roster.createdAt);
-    });
-    const advertisedDevices = new Set(rosters.map(item => item.device.deviceId));
-    const profileNames = [...new Set([...legacyProfiles.values()].filter(item => !advertisedDevices.has(item.device.deviceId)).flatMap(item => item.names))];
-    if (!rosters.length) return { profileNames };
-    const profileKey = (id, deviceId) => digest(canonical([id, deviceId]));
-    const targets = new Map(deviceCards.map(({ card, device }) => [
-      profileKey(rosterId(card.agentId), device.deviceId), targetKey(card.publicationId, device),
-    ]));
-    const friendAgentProfiles = rosters.flatMap(({ device, createdAt, agents }) => agents.map(({ id, name, avatar, status }) => {
-      const key = profileKey(id, device.deviceId);
-      const target = targets.get(key);
-      return { key, name, avatar, status: now - createdAt < friendAgentRosterFreshness ? status : 'unknown',
-        ...(target && { targetKey: target }) };
-    }));
-    return { profileNames, friendAgentProfiles };
+    const names = [...profiles.values()].filter(item => now - item.createdAt < friendAgentProfileLifetime).flatMap(profileNames);
+    return { profileNames: [...new Set(names)] };
   }
 
   #templateRuntimes() {
@@ -738,7 +727,7 @@ export class FederatedAgentUtility {
     return { ready: true, cards, candidates: this.directory.candidates(owner.ownerMxid), shared: groupRoomId ? null : this.directory.view(scope), ...templateOptions,
       ...(channel.friendshipOnly && { friendshipOnly: true }),
       ...(groupRoomId ? {} : { sharedSelections: this.directory.selections(scope), showAllFriendProfiles: this.directory.profileSelection(scope) === null }),
-      ...(groupRoomId ? {} : this.#friendProfiles(channel, scopeKey, deviceCards)),
+      ...(groupRoomId ? {} : this.#friendProfiles(channel, scopeKey)),
       requests, grants, artifacts, workspaceEdits, outgoing, identityOutbox, identityRequests };
   }
 
@@ -920,14 +909,11 @@ export class FederatedAgentUtility {
         (!Object.hasOwn(preferences, contact.id) || preferences[contact.id].visible)).slice(0, maxFriendAgentRoster);
       const cards = visible.map(({ id, name }) => ({ id, name: friendAgentDisplayName(name) }));
       while (Buffer.byteLength(JSON.stringify(cards.map(card => card.name))) > 24_000) cards.pop();
-      const roster = compactFriendAgentRoster(visible.map(contact => {
-        const observed = this.host.options.messenger.publicContact(contact);
-        return { id: rosterId(contact.id), name: friendAgentDisplayName(contact.name), avatar: agentCardAvatar(contact), status: friendAgentPresence(observed) };
-      }));
-      if (!changedVisibility && !migrated && canonical([cards, roster]) === canonical([current.cards, current.roster])) {
+      // Advance once when dropping a stored roster so an older recipient replaces it.
+      if (!changedVisibility && !migrated && current.roster === undefined && canonical(cards) === canonical(current.cards)) {
         return { epoch: current.epoch, revision: current.revision, cards };
       }
-      const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards, roster, preferences });
+      const saved = this.store.put(ownProfiles, { id, epoch: current.epoch || randomUUID(), revision: current.revision + 1, cards, preferences });
       if (changedVisibility || migrated) this.host.authorityChanged();
       return { epoch: saved.epoch, revision: saved.revision, cards };
     }
@@ -940,10 +926,8 @@ export class FederatedAgentUtility {
       if (!profile) return { revision: 0, cards: [] };
       const directory = this.directory.view(command.scope);
       const selected = this.directory.profileSelection(command.scope);
-      const rosterIds = selected && new Set([...selected].map(rosterId));
       return { epoch: profile.epoch, revision: profile.revision + (directory?.revision ?? 0),
-        cards: selected ? profile.cards.filter(card => selected.has(card.id)) : profile.cards,
-        roster: rosterIds ? profile.roster?.filter(agent => rosterIds.has(agent.id)) : profile.roster };
+        cards: selected ? profile.cards.filter(card => selected.has(card.id)) : profile.cards };
     }
     if (action === 'approval-inbox') return this.#approvalInbox(owner);
     if (action === 'device-conversations') return this.#deviceConversations(owner);

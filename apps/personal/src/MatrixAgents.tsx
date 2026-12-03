@@ -85,8 +85,7 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
   const [identity, setIdentity] = useState<string>();
   const { view, perform, pending, error } = useRoomAgents({ roomId, act, bridge }, true);
   const readyView = view?.ready ? view : undefined;
-  const names = readyView?.friendAgentProfiles === undefined
-    ? [...(readyView?.profileNames ?? []), ...legacyPreviewNames] : readyView.profileNames;
+  const names = readyView?.profileNames ?? (readyView?.friendAgentProfiles === undefined ? legacyPreviewNames : []);
 
   function edit() {
     if (!view) return;
@@ -101,6 +100,7 @@ export function MatrixAgents({ roomId, act, bridge, onOpenAgent, onImported, dir
 
   return <div className="matrix-agent-panel" data-testid="matrix-agent-panel">
     <FederatedAgentCards cards={readyView?.cards} profiles={readyView?.friendAgentProfiles} names={names}
+      profilesSynced={readyView?.profileNames !== undefined || readyView?.friendAgentProfiles !== undefined}
       outgoing={readyView?.outgoing} waiting={readyView ? undefined : "正在同步好友的 Agent…"}
       onCall={onOpenAgent} onIdentity={readyView?.friendshipOnly ? undefined : card => setIdentity(card.targetKey)} />
     {view?.ready && <>
@@ -163,10 +163,11 @@ export function MatrixFriendAgentProfile({ roomId, act, bridge, legacyPreviewNam
   const [open, setOpen] = useState(false);
   const { view } = useRoomAgents({ roomId, act, bridge }, open);
   const ready = view?.ready ? view : undefined;
-  const names = ready?.friendAgentProfiles === undefined ? [...(ready?.profileNames ?? []), ...(legacyPreviewNames ?? [])] : ready.profileNames;
+  const names = ready?.profileNames ?? (ready?.friendAgentProfiles === undefined ? legacyPreviewNames : []);
   return <details className="friends-card" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary data-testid="matrix-friend-profile-open">名片</summary>
-    {open && <FederatedAgentCards cards={ready?.cards} profiles={ready?.friendAgentProfiles} names={names} />}
+    {open && <FederatedAgentCards cards={ready?.cards} profiles={ready?.friendAgentProfiles} names={names}
+      profilesSynced={ready?.profileNames !== undefined || ready?.friendAgentProfiles !== undefined} />}
   </details>;
 }
 
