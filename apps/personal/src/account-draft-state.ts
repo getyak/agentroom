@@ -1,4 +1,5 @@
 export type AccountDraftValue = { version: number; text: string };
+export type AccountDraftReceipt = { identity: string; actorCode: string; key: string; version?: number; editId?: string };
 
 export type AccountDraftState = {
   text: string;

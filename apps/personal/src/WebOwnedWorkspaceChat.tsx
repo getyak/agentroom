@@ -1,4 +1,4 @@
-import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowUp, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
@@ -30,7 +30,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   const organization = useConversationPreferences(actorCode);
   const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
   const { text: draft, edit: setDraft, clearSent } = draftSync;
-  const submittedDraft = useRef<{ clientId: string; generation: number } | undefined>(undefined);
+  const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
     const saved = readOwnedSendReceipt(history.state, { actorCode, sourceId, agentId, threadId: initialThreadId });
     return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
@@ -65,7 +65,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     const previous = pendingRef.current;
     if (previous) clearOwnedSendReceipt(history, previous.receipt.clientId);
     const submitted = submittedDraft.current;
-    if (confirmed && submitted && previous?.receipt.clientId === submitted.clientId) clearSent(submitted.generation);
+    if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
+      ? submitted.delivery : { receipt: previous.receipt.draft });
     submittedDraft.current = undefined;
     updatePending();
   }, [clearSent, updatePending]);
@@ -163,11 +164,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     const signal = lifecycle.current?.signal;
     const text = draft.trim();
     if (!thread || !signal || busy.current || pendingRef.current || !text) return;
-    const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now() };
+    const delivery = draftSync.captureDelivery();
+    const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now(), draft: delivery.receipt };
     busy.current = true;
     mutation.current++;
     setSending(true);
-    submittedDraft.current = { clientId: attempt.clientId, generation: draftSync.generation() };
+    submittedDraft.current = { clientId: attempt.clientId, delivery };
     storeOwnedSendReceipt(history, attempt);
     updatePending({ receipt: attempt, state: "checking" });
     setError("");

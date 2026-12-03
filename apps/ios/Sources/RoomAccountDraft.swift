@@ -35,6 +35,7 @@ struct RoomAccountDraft: Equatable, Sendable {
             version = remote.version
             conflict = nil
         } else {
+            if conflict?.version != remote.version { editNumber += 1 }
             conflict = remote
         }
     }
@@ -48,6 +49,7 @@ struct RoomAccountDraft: Equatable, Sendable {
 
     mutating func keepLocal() {
         guard let conflict else { return }
+        editNumber += 1
         version = conflict.version
         isDirty = true
         self.conflict = nil
@@ -58,6 +60,7 @@ struct RoomAccountDraft: Equatable, Sendable {
     }
 
     private mutating func accept(_ remote: RoomAccountDraftValue) {
+        if text == remote.text, let version, version != remote.version { editNumber += 1 }
         changeText(remote.text)
         version = remote.version
         isDirty = false

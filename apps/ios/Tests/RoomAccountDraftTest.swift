@@ -26,6 +26,13 @@ struct RoomAccountDraftTest {
         offline.edit("Saved while disconnected")
         offline.receive(.init(version: 0, text: ""))
         precondition(offline.pending == .init(version: 0, text: "Saved while disconnected"))
+
+        var echoed = RoomAccountDraft()
+        echoed.receive(.init(version: 1, text: "Same words"))
+        let submitted = echoed.editNumber
+        echoed.receive(.init(version: 3, text: "Same words"))
+        precondition(echoed.editNumber != submitted)
+        precondition(echoed.text == "Same words" && echoed.version == 3)
         print("iPhone account draft conflict, late receipt and offline reconciliation passed.")
     }
 }

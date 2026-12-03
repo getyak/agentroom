@@ -5,10 +5,11 @@ import { friendDraftScope } from "./friend-draft-handoff";
 import { useFriendsAccount } from "./FriendsAccount";
 import { desktopBridge } from "./native";
 import { editAccountDraft, keepLocalAccountDraft, observeAccountDraft, pendingAccountDraft, saveAccountDraft,
-  useOtherAccountDraft, type AccountDraftState, type AccountDraftValue } from "./account-draft-state";
+  useOtherAccountDraft, type AccountDraftReceipt, type AccountDraftState, type AccountDraftValue } from "./account-draft-state";
 
 type DraftReply = { draft: AccountDraftValue & { key: string } };
 type LocalDraft = { text: string; release: () => void };
+export type AccountDraftDelivery = { generation: number; receipt?: AccountDraftReceipt };
 const storageKey = (scope: string) => `agentroom.conversation-draft.${scope}`;
 const draftStorage = () => desktopBridge() ? localStorage : sessionStorage;
 
@@ -21,18 +22,23 @@ function ownDraftScope(state: ReturnType<typeof useFriendsAccount>["state"]) {
 function readLocalDraft(scope: string) {
   try {
     const value = JSON.parse(draftStorage().getItem(storageKey(scope)) ?? "null");
-    if (typeof value?.text === "string") return { text: value.text, version: typeof value.version === "number" ? value.version : undefined, dirty: true };
+    if (typeof value?.text === "string") return {
+      text: value.text as string, version: typeof value.version === "number" ? value.version as number : undefined,
+      dirty: true, editId: typeof value.editId === "string" ? value.editId as string : undefined,
+    };
   } catch { /* The in-memory draft remains usable when tab storage is unavailable. */ }
 }
 
-function storeLocalDraft(scope: string, draft: AccountDraftState) {
+function storeLocalDraft(scope: string, draft: AccountDraftState, editId?: string) {
   try {
-    if (draft.dirty) draftStorage().setItem(storageKey(scope), JSON.stringify({ text: draft.text, version: draft.version }));
+    if (draft.dirty) draftStorage().setItem(storageKey(scope), JSON.stringify({ text: draft.text, version: draft.version, editId }));
     else draftStorage().removeItem(storageKey(scope));
     return true;
   } catch { /* The in-memory draft remains usable when tab storage is unavailable. */ }
   return false;
 }
+
+function receiptScope(receipt: AccountDraftReceipt) { return JSON.stringify([receipt.identity, receipt.key]); }
 
 export function useAccountConversationDraft(actorCode: string | undefined, key: string | undefined, initialText = "",
   migrateLocalDraft?: () => LocalDraft | undefined) {
@@ -42,10 +48,11 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
     ? JSON.stringify([identity, key])
     : undefined;
   const session = account.browserAuthEpoch;
-  const name = account.getSnapshot;
+  const getSnapshot = account.getSnapshot;
   const [frame, render] = useState<AccountDraftState>({ text: initialText, dirty: Boolean(initialText) });
   const model = useRef(frame);
   const edits = useRef(0);
+  const editId = useRef<string | undefined>(undefined);
   const worker = useRef<{ scope: string; schedule: (read?: boolean) => void }>(undefined);
   const activeScope = useRef<string | undefined>(undefined);
   const requestedScope = useRef(scope);
@@ -53,25 +60,32 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
   const localDraft = useRef(migrateLocalDraft);
   localDraft.current = migrateLocalDraft;
 
-  const apply = useCallback((update: (draft: AccountDraftState) => AccountDraftState) => {
-    const next = update(model.current);
-    if (next === model.current) return;
-    if (model.current.text !== next.text) edits.current++;
+  const apply = useCallback((update: (draft: AccountDraftState) => AccountDraftState, observed = false, restoredEditId?: string) => {
+    const previous = model.current;
+    const next = update(previous);
+    if (next === previous) return;
+    if (previous.text !== next.text || observed && (
+      previous.version !== undefined && previous.version !== next.version || previous.conflict?.version !== next.conflict?.version)) {
+      edits.current++;
+      editId.current = restoredEditId ?? crypto.randomUUID();
+    }
     model.current = next;
-    if (activeScope.current) storeLocalDraft(activeScope.current, next);
+    if (activeScope.current) storeLocalDraft(activeScope.current, next, editId.current);
     render(next);
   }, []);
 
   useEffect(() => {
     const previousScope = activeScope.current;
-    activeScope.current = scope;
     if (previousScope !== scope) edits.current++;
     if (previousScope && previousScope !== scope) {
+      activeScope.current = undefined;
       apply(() => ({ text: "", dirty: false }));
+      editId.current = undefined;
     }
+    activeScope.current = scope;
     if (!scope || !key) return;
     const cached = readLocalDraft(scope);
-    if (cached && !model.current.dirty) apply(() => cached);
+    if (cached && !model.current.dirty) apply(() => cached, true, cached.editId);
     const local = !cached && !model.current.dirty ? localDraft.current?.() : undefined;
     if (local) {
       const moved = editAccountDraft(model.current, local.text);
@@ -82,7 +96,11 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
     }
     let alive = true, inFlight = false, readRequested = true;
     let timer: number | undefined;
-    const active = () => alive && name().browserAuthEpoch === session && ownDraftScope(name().state) === identity;
+    const active = () => {
+      const current = getSnapshot();
+      return alive && requestedScope.current === scope && current.browserAuthEpoch === session &&
+        ownDraftScope(current.state) === identity;
+    };
     const schedule = (read = false, delay = read ? 0 : 450) => {
       readRequested ||= read;
       window.clearTimeout(timer);
@@ -97,7 +115,7 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
           readRequested = false;
           const { draft } = await friendAction<DraftReply>("conversation-draft", { actorCode, key });
           if (!active() || draft.key !== key) return;
-          apply(current => observeAccountDraft(current, { text: draft.text, version: draft.version }));
+          apply(current => observeAccountDraft(current, { text: draft.text, version: draft.version }), true);
         }
         const pending = pendingAccountDraft(model.current);
         if (!pending) return;
@@ -138,7 +156,7 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
       window.removeEventListener("focus", refresh);
       if (worker.current?.scope === scope) worker.current = undefined;
     };
-  }, [scope, identity, key, session, name, actorCode, apply]);
+  }, [scope, identity, key, session, getSnapshot, actorCode, apply]);
 
   useEffect(() => { worker.current?.schedule(true); }, [account.state?.revision]);
 
@@ -146,15 +164,43 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
     apply(current => editAccountDraft(current, typeof value === "function" ? value(current.text) : value));
     worker.current?.schedule();
   }, [apply]);
-  const generation = useCallback(() => edits.current, []);
-  const clearSent = useCallback((sentGeneration: number) => {
-    if (scope === requestedScope.current && session === name().browserAuthEpoch &&
-        sentGeneration === edits.current) edit("");
-  }, [edit, name, scope, session]);
-  const useRemote = () => apply(useOtherAccountDraft);
-  const keepLocal = () => { apply(keepLocalAccountDraft); worker.current?.schedule(); };
+  const captureDelivery = (): AccountDraftDelivery => ({
+    generation: edits.current,
+    ...(scope && scope === activeScope.current && identity && actorCode && key && {
+      receipt: { identity, actorCode, key, version: model.current.version, editId: editId.current },
+    }),
+  });
+  const clearSent = useCallback((delivery: { generation?: number; receipt?: AccountDraftReceipt }) => {
+    const { receipt } = delivery;
+    if (!receipt) {
+      if (!requestedScope.current && delivery.generation === edits.current) edit("");
+      return;
+    }
+    const account = getSnapshot().state;
+    if (ownDraftScope(account) !== receipt.identity || account?.profile?.code !== receipt.actorCode) return;
+    const savedScope = receiptScope(receipt);
+    if (worker.current?.scope === savedScope && requestedScope.current === savedScope && delivery.generation !== undefined) {
+      if (delivery.generation === edits.current) edit("");
+      return;
+    }
 
-  return { enabled: Boolean(scope), text: activeScope.current === scope ? frame.text : "", edit, generation, clearSent,
+    // A receipt can arrive after leaving the composer, or can be recovered after a relaunch.
+    // Use the original draft version so a newer edit from any device survives the clear.
+    const local = readLocalDraft(savedScope);
+    if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
+    if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
+    if (receipt.version !== undefined) {
+      void friendAction<DraftReply>("conversation-draft-set", {
+        actorCode: receipt.actorCode, key: receipt.key, version: receipt.version, text: "",
+      }).then(() => {
+        if (worker.current?.scope === savedScope) worker.current.schedule(true);
+      }).catch(() => {});
+    }
+  }, [edit, getSnapshot]);
+  const useRemote = () => apply(useOtherAccountDraft, true);
+  const keepLocal = () => { apply(keepLocalAccountDraft, true); worker.current?.schedule(); };
+
+  return { enabled: Boolean(scope), text: activeScope.current === scope ? frame.text : "", edit, captureDelivery, clearSent,
     changedOnAnotherDevice: activeScope.current === scope && Boolean(frame.conflict), useRemote, keepLocal };
 }
 

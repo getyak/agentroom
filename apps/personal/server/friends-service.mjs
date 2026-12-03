@@ -945,7 +945,7 @@ class FriendDirectory {
         !text.isWellFormed() || text.includes('\0') || text.length > 30_000) throw invalid();
     return this.transaction(() => {
       const current = this.conversationDraft(owner, key);
-      if (current.text === text) return { draft: current };
+      if (current.text === text && (version === current.version || version + 1 === current.version)) return { draft: current };
       if (current.version !== version) throw conflict();
       const draft = { key, version: current.version + 1, text };
       this.db.prepare(`

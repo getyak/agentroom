@@ -40,7 +40,7 @@ import { FriendDraftHandoff, Friends } from "./Friends";
 import { friendDraftScope, friendDraftSendIntent } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { useConversationPreferences } from "./conversation-preferences";
-import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useReceivedConversations } from "./use-received-conversations";
 import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
@@ -302,14 +302,19 @@ function Messenger() {
     return { text: local.text, release: () => persistDraft(selected, { ...local, text: "" }) };
   });
   const composerText = accountDraft.enabled ? accountDraft.text : draft.text;
-  const syncedSubmission = useRef<{ clientId: unknown; clear: () => void } | undefined>(undefined);
+  const syncedSubmission = useRef<{ clientId: unknown; delivery: AccountDraftDelivery } | undefined>(undefined);
   useEffect(() => {
     if (!confirmedText || !selected || !draft.pending || sending || sendingRef.current ||
         currentId.current !== selected || draftRef.current !== draft) return;
+    const recordedDraft = draft.pending.accountDraft;
+    if (recordedDraft && !friendsState && !friendsError) return;
+    if (typeof recordedDraft?.key === "string" && recordedDraft.key.endsWith(`/${selected}`)) {
+      accountDraft.clearSent({ receipt: recordedDraft });
+    }
     persistDraft(selected, draft.revision === draft.pending.revision
       ? { ...emptyDraft(), mode: draft.mode, connectionId: draft.connectionId }
       : { ...draft, pending: undefined });
-  }, [confirmedText, draft, selected, sending]);
+  }, [confirmedText, draft, selected, sending, friendsState, friendsError, accountDraft.clearSent]);
   const editDraft = (patch: Partial<Draft>) => {
     if (!currentId.current) return;
     const { text, ...metadata } = patch;
@@ -600,13 +605,14 @@ function Messenger() {
       }
     }
     const task = id === "new" || !thread?.kind;
-    const request = snapshot.pending || { body: task
+    const delivery = !snapshot.pending && accountDraft.enabled && text ? accountDraft.captureDelivery() : undefined;
+    const request: NonNullable<Draft["pending"]> = snapshot.pending || { body: task
       ? { text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
       : { text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
-        ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision, ...(id === "new" ? { create: true } : {}) };
-    if (!snapshot.pending && accountDraft.enabled && text) {
-      const generation = accountDraft.generation();
-      syncedSubmission.current = { clientId: request.body.clientId, clear: () => accountDraft.clearSent(generation) };
+        ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision,
+      ...(id === "new" ? { create: true } : {}), ...(delivery?.receipt && { accountDraft: delivery.receipt }) };
+    if (delivery?.receipt) {
+      syncedSubmission.current = { clientId: request.body.clientId, delivery };
     }
     const isLocalText = Boolean((!snapshot.pending || snapshot.pending.localTextPreview) && localPendingText(thread, directContact, id, request));
     persistDraft(id, { ...snapshot, pending: isLocalText ? { ...request, localTextPreview: true } : request });
@@ -615,8 +621,10 @@ function Messenger() {
       const result = await api<Thread>(request.create ? "/threads" : `/threads/${id}/messages`, request.body);
       const submitted = syncedSubmission.current;
       if (submitted && submitted.clientId === request.body.clientId) {
-        if (currentId.current === id) submitted.clear();
+        accountDraft.clearSent(submitted.delivery);
         syncedSubmission.current = undefined;
+      } else if (request.accountDraft) {
+        accountDraft.clearSent({ receipt: request.accountDraft });
       }
       const current = currentId.current === id ? draftRef.current : savedDraft(id);
       const sentMedia = new Set((request.body.attachments as { mediaId?: string }[] | undefined)?.map(item => item.mediaId).filter(Boolean) || []);

@@ -1,4 +1,4 @@
-import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import { ArrowLeft, Check, ImagePlus, Link2, RefreshCw, Send, UserPlus } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -204,7 +204,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const imageUnavailable = Boolean(image && !canSendImage);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string } | null>(null);
+  const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string; draft: AccountDraftDelivery } | null>(null);
   const sending = useRef(false);
   const handoffDelivered = useRef(false);
   const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
@@ -296,10 +296,9 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     }
     const replyTo = messageReplies ? replyTarget?.id : undefined;
     if (pending.current?.text !== text || pending.current.replyTo !== replyTo || pending.current.image !== image) {
-      pending.current = { text, clientId: handoffId ?? key(), replyTo, image };
+      pending.current = { text, clientId: handoffId ?? key(), replyTo, image, draft: draftSync.captureDelivery() };
     }
-    const clientId = pending.current.clientId;
-    const draftGeneration = draftSync.generation();
+    const { clientId, draft: submittedDraft } = pending.current;
     sending.current = true;
     setBusy(true);
     setError("");
@@ -319,13 +318,14 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
           ...target, text, ...(actorCode && { actorCode }), ...(handoff && { expectedProfileCode: profile.code }),
         });
       }
+      if (submittedDraft.receipt) draftSync.clearSent(submittedDraft);
       if (!active.current || (handoff && !handoff.canSend())) return;
       const { message } = result;
       generation.current++;
       follow.current = true;
       if (list.current) list.current.scrollTop = list.current.scrollHeight;
       history.append(message);
-      draftSync.clearSent(draftGeneration);
+      if (!submittedDraft.receipt) draftSync.clearSent(submittedDraft);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       if (image) setImage(undefined);
       pending.current = null;

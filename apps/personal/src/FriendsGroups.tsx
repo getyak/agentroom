@@ -1,4 +1,4 @@
-import { AccountDraftConflict, useAccountConversationDraft } from "./account-conversation-draft";
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -126,7 +126,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const epoch = useRef(0);
-  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string }>(null);
+  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string; draft: AccountDraftDelivery }>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -202,15 +202,14 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     const destination = target;
     const replyTo = messageReplies ? replyTarget?.id : undefined;
     if (pending.current?.text !== text || pending.current.target !== destination || pending.current.replyTo !== replyTo) {
-      pending.current = { text, target: destination, clientId: key(), replyTo };
+      pending.current = { text, target: destination, clientId: key(), replyTo, draft: draftSync.captureDelivery() };
     }
-    const clientId = pending.current.clientId;
-    const draftGeneration = draftSync.generation();
+    const { clientId, draft: submittedDraft } = pending.current;
     void run(async () => {
       await friendAction("group-send", { groupId, text, clientId,
         ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo, actorCode: profile.code }) });
       pending.current = null;
-      draftSync.clearSent(draftGeneration);
+      draftSync.clearSent(submittedDraft);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       follow.current = true;
       await refresh();

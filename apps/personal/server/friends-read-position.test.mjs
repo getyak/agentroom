@@ -224,10 +224,13 @@ test('conversation drafts sync privately across devices and reject stale writes 
   assert.equal((await write(phone, 3, null)).status, 400);
   const longDraft = '中'.repeat(30_000);
   assert.equal((await write(phone, 3, longDraft)).body.draft.text, longDraft);
+  assert.equal((await write(phone, 4, first.text)).body.draft.version, 5);
+  assert.equal((await write(mac, 0, first.text)).status, 409);
+  assert.equal((await write(mac, 1, '')).status, 409);
 
   await phone.act('respond', { code: peer.code, version: relation.version, decision: 'remove' });
   assert.equal((await read(web)).status, 403);
-  assert.equal((await write(mac, 4, 'No access')).status, 403);
+  assert.equal((await write(mac, 5, 'No access')).status, 403);
 });
 
 test('conversation preferences disappear when group, received Agent or owned workspace access is removed', async t => {
