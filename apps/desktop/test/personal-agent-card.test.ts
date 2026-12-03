@@ -10,7 +10,7 @@ it("describes an MCP contact's explicit local chat backend separately from its t
     chatBackend: { type: "local", localAgentId: "codex" }, configuration: { modelMode: "fixed", thinking: "high" },
     execution: { agentId: "codex", provider: "synthetic", model: "synthetic-model", thinking: "high", configurationVersion: "1", modelPolicy: "fixed", thinkingPolicy: "fixed" } };
   const html = renderToStaticMarkup(createElement(AgentCard, { contact }));
-  expect(html).toContain("<dt>运行位置</dt><dd>本机</dd>");
+  expect(html).toContain(">本机</span>");
   expect(html).toContain("固定模型");
   expect(html).toContain("Tool Service");
   expect(html).toContain("文字对话");
