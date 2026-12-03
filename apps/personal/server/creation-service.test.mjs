@@ -9,11 +9,11 @@ import { CreationService } from './creation-service.mjs';
 import { ArtifactAPI } from './artifact-api.mjs';
 import { PersonalWorker, threadContext } from './runtime.mjs';
 
-function fixture(t) {
+function fixture(t, options) {
   const directory = mkdtempSync(join(tmpdir(), 'creation-service-')), store = new PersonalStore(directory), messenger = new Messenger(store);
   const profile = agentId => ({ agentId, defaults: { provider: 'synthetic', model: 'fixture-model', thinking: 'off' }, providers: ['synthetic'], models: [{ provider: 'synthetic', id: 'fixture-model', reasoning: false }], thinkingLevels: ['off'], version: 'fixture' });
   messenger.sync({ agents: ['codex', 'pi'].map(id => ({ id, name: id, installed: true, auth: { status: 'configured' }, execution: { supported: true }, profile: profile(id) })) });
-  const service = new CreationService(store);
+  const service = new CreationService(store, options);
   t.after(async () => { await service.close(); store.close(); rmSync(directory, { recursive: true, force: true }); });
   const group = messenger.createChat({ kind: 'group', title: '合成共创群', memberIds: ['agent_codex', 'agent_pi'] });
   const send = (threadId = group.id) => {
@@ -154,6 +154,103 @@ test('delegation queues immediately and a yielded parent resumes after its child
   const resumed = f.begin(collaboration.id); assert.equal(resumed.stepId, parent.stepId); assert.notEqual(resumed.runId, parent.runId);
   assert.equal(f.call(resumed, 'artifact_read', { paths: ['shared.md'] }).files[0].text, 'Shared input');
   f.contribute(resumed, 'parent.md', 'Parent finished');
+});
+
+test('case 36 stops after three identical tool failures and rejects late calls', t => {
+  let elapsed = 0;
+  const f = fixture(t, { clock: () => 100_000 + elapsed }), proposal = f.prepare();
+  const { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'case36-tool-failures' });
+  const initial = f.begin(collaboration.id);
+  f.contribute(initial, 'verified.md', 'Confirmed fixture finding');
+  const active = f.begin(collaboration.id);
+  const grant = f.store.require('capability_grant', collaboration.grantId), priorCalls = grant.calls;
+  grant.expiresAt = f.service.clock() + 30_000;
+  f.store.put('capability_grant', grant);
+  for (let i = 0; i < 3; i++) {
+    elapsed += 1_000;
+    assert.throws(() => f.call(active, 'task_complete', { summary: 'Report unverified work' }), errorCode('contribution_required'));
+  }
+  f.finish(active);
+  const stopped = f.store.require('collaboration', collaboration.id);
+  assert.equal(stopped.status, 'blocked');
+  assert.equal(stopped.haltReason, 'repeated_tool_failure');
+  assert.match(stopped.steps.find(step => step.id === active.stepId).error, /连续三次返回相同错误/);
+  assert.equal(f.service.runtime.enqueueNext(collaboration.id), null);
+  elapsed += 1_000;
+  assert.throws(() => f.call(active, 'task_complete', { summary: 'Late claim' }), errorCode('grant_revoked'));
+  assert.equal(f.store.require('capability_grant', grant.id).calls - priorCalls, 3);
+  assert.ok(elapsed <= 30_000);
+  const verified = f.store.list('artifact_contribution').find(contribution => contribution.runId === initial.runId);
+  assert.equal(verified.state, 'integrated');
+  assert.ok(f.service.artifacts.revision(stopped.artifactId, verified.revisionId).files['verified.md']);
+  assert.equal(stopped.finalRevisionId, undefined);
+  const [card] = f.service.forThread(f.group.id).collaborations;
+  assert.match(card.error, /已停止重试/);
+  assert.equal(card.artifactId, null);
+  assert.equal(card.steps.filter(step => step.submittedRevisionId === 'saved').length, 1);
+});
+
+test('case 36 stops when a child sends the same task back to an ancestor Agent', t => {
+  let elapsed = 0;
+  const f = fixture(t, { clock: () => 100_000 + elapsed }), proposal = f.prepare();
+  const { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'case36-delegation-cycle' });
+  const parent = f.begin(collaboration.id), task = 'Gather verified source facts';
+  const grant = f.store.require('capability_grant', collaboration.grantId), priorCalls = grant.calls;
+  grant.expiresAt = f.service.clock() + 30_000;
+  f.store.put('capability_grant', grant);
+  elapsed += 1_000;
+  const child = f.call(parent, 'task_delegate', { contactId: 'agent_codex', task });
+  elapsed += 1_000;
+  f.call(parent, 'task_yield', { waitForStepIds: [child.stepId], checkpoint: 'Waiting for verified source facts' });
+  f.finish(parent);
+  const childContext = f.begin(collaboration.id);
+  assert.equal(childContext.stepId, child.stepId);
+  elapsed += 1_000;
+  assert.throws(() => f.call(childContext, 'task_delegate', { contactId: parent.contactId, task: ' Gather  verified source facts ' }), errorCode('delegation_cycle'));
+  f.finish(childContext);
+  const stopped = f.store.require('collaboration', collaboration.id);
+  assert.equal(stopped.status, 'blocked');
+  assert.equal(stopped.haltReason, 'delegation_cycle');
+  assert.match(stopped.steps.find(step => step.id === child.stepId).error, /循环/);
+  assert.equal(stopped.steps.length, collaboration.steps.length + 1);
+  assert.equal(f.service.runtime.enqueueNext(collaboration.id), null);
+  elapsed += 1_000;
+  assert.throws(() => f.call(childContext, 'task_delegate', { contactId: parent.contactId, task }), errorCode('grant_revoked'));
+  assert.equal(f.store.require('capability_grant', grant.id).calls - priorCalls, 3);
+  assert.ok(elapsed <= 30_000);
+  assert.equal(stopped.finalRevisionId, undefined);
+  assert.match(f.service.forThread(f.group.id).collaborations[0].error, /停止循环转交/);
+});
+
+test('a repeated failure aborts only its active executor after persisting the third receipt', async t => {
+  let observedSignal, session;
+  const call = callId => fetch(session.endpoint, {
+    method: 'POST', headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+    body: JSON.stringify({ name: 'task_complete', arguments: { summary: 'Partial work' }, callId }),
+  });
+  const f = fixture(t, { executeLocalAgent: async ({ signal, toolSession }) => {
+    observedSignal = signal; session = toolSession;
+    for (const callId of ['one', 'one', 'two', 'three']) {
+      const response = await call(callId);
+      assert.equal((await response.json()).error.code, 'contribution_required');
+      assert.equal(signal.aborted, callId === 'three');
+    }
+    signal.throwIfAborted();
+    assert.fail('executor did not detect the host stop');
+  } });
+  const proposal = f.prepare();
+  const { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'case36-executor-stop' });
+  const thread = f.store.require('thread', f.group.id);
+  const run = thread.runs.findLast(item => item.collaboration?.workId === collaboration.id && item.status === 'queued');
+  const owner = new AbortController();
+  f.store.updateThread(thread.id, current => { current.runs.find(item => item.id === run.id).status = 'running'; });
+  await f.service.runtime.execute(thread, run, owner.signal);
+  assert.equal(observedSignal?.aborted, true);
+  assert.equal(owner.signal.aborted, false);
+  assert.equal(f.store.require('capability_grant', collaboration.grantId).calls, 3);
+  assert.equal(f.store.require('thread', thread.id).runs.find(item => item.id === run.id).status, 'blocked');
+  assert.equal(f.store.require('collaboration', collaboration.id).haltReason, 'repeated_tool_failure');
+  assert.equal((await call('late')).status, 401);
 });
 
 test('the broker acknowledges a durable yield while rejecting subsequent work calls from that attempt', async t => {

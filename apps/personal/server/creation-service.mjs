@@ -1,7 +1,7 @@
 import { APIError, id, now, digest } from './store.mjs';
 import { ArtifactStore } from './artifact-store.mjs';
 import { artifactTools, validateArtifactInput } from './artifact-tools.mjs';
-import { CollaborationRuntime } from './collaboration-runtime.mjs';
+import { CollaborationRuntime, collaborationHaltMessage } from './collaboration-runtime.mjs';
 import { resolveExecution } from './agent-profiles.mjs';
 import { projectTools } from './project-resources.mjs';
 
@@ -172,13 +172,20 @@ export class CreationService {
       else result = this.runtime.tool(context, name, args);
       if (name === 'artifact_read' && result.files.reduce((size, file) => size + Buffer.byteLength(file.text || ''), 0) > 1_500_000) result = { ...result, contentOmitted: true, notice: '内容超过单次工具返回预算；请按 files 中的路径分批 artifact_read。' };
       const saved = name === 'artifact_read' ? this.artifacts.captureRead(result) : result;
-      const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: true, result: saved,
-        ...(name === 'artifact_read' ? { artifactId: result.artifactId, revisionId: result.revisionId } : {}), finishedAt: now() }); this.receipt(operation);
+      this.store.transaction(() => {
+        const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: true, result: saved,
+          ...(name === 'artifact_read' ? { artifactId: result.artifactId, revisionId: result.revisionId } : {}), finishedAt: now() }); this.receipt(operation);
+        this.runtime.recordToolOutcome(context, operation);
+      });
       if (name === 'artifact_read' && result.contentOmitted) result = saved;
       this.notify({ threadId: context.threadId }); return result;
     } catch (error) {
       const safe = { status: error.status || 500, code: error.code || 'tool_failed', message: error.status ? error.message : '工具未完成，请核对执行记录' };
-      const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: false, error: safe, finishedAt: now() }); this.receipt(operation);
+      const stop = this.store.transaction(() => {
+        const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: false, error: safe, finishedAt: now() }); this.receipt(operation);
+        return this.runtime.recordToolOutcome(context, operation, safe);
+      });
+      if (stop) this.runtime.stopExecution(context.runId);
       this.notify({ threadId: context.threadId }); throw new APIError(safe.status, safe.code, safe.message);
     }
   }
@@ -471,7 +478,16 @@ export class CreationService {
 
   forThread(threadId) {
     const thread = this.store.require('thread', threadId);
-    return { proposals: this.store.listForThread('creation_proposal', threadId).map(proposal => this.#proposalCard(thread, proposal)), collaborations: this.store.listForThread('collaboration', threadId).map(work => { const visible = work.status === 'completed' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, work.artifactId, work.finalRevisionId); return ({ id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '共同作品', artifactId: visible ? work.artifactId : null, status: work.status, finalRevisionId: visible ? work.finalRevisionId : undefined, steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '共创步骤' })), finalChecks: work.finalChecks ? { passed: work.finalChecks.passed, errors: [], scope: work.finalChecks.scope } : undefined, previewChecks: work.previewChecks ? { passed: work.previewChecks.passed, errors: [] } : undefined }); }),
+    return { proposals: this.store.listForThread('creation_proposal', threadId).map(proposal => this.#proposalCard(thread, proposal)),
+      collaborations: this.store.listForThread('collaboration', threadId).map(work => {
+        const visible = work.status === 'completed' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, work.artifactId, work.finalRevisionId);
+        return { id: work.id, threadId, title: visible ? this.store.require('workspace_artifact', work.artifactId).title : '共同作品', artifactId: visible ? work.artifactId : null,
+          status: work.status, error: work.status === 'blocked' ? collaborationHaltMessage(work.haltReason) : undefined,
+          finalRevisionId: visible ? work.finalRevisionId : undefined,
+          steps: work.steps.map(step => ({ id: step.id, contactId: step.contactId, status: step.status, submittedRevisionId: step.submittedRevisionId ? 'saved' : undefined, task: '共创步骤' })),
+          finalChecks: work.finalChecks ? { passed: work.finalChecks.passed, errors: [], scope: work.finalChecks.scope } : undefined,
+          previewChecks: work.previewChecks ? { passed: work.previewChecks.passed, errors: [] } : undefined };
+      }),
       links: this.store.listForThread('artifact_link', threadId).filter(item => item.state === 'active' && this.canRead({ mode: 'conversation', threadId, audienceIds: thread.memberIds }, item.artifactId, item.revisionId)),
       permissionRequests: this.store.listForThread('capability_request', threadId).map(({ id, capability, state, version, requestedBy, contactId, workId }) => ({ id, capability, state, version, requestedBy, contactId, workId, reason: '', paths: [], audienceIds: [] })),
       toolActivity: this.store.listForThread('artifact_tool_receipt', threadId, 100) };
