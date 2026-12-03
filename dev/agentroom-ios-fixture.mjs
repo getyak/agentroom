@@ -426,7 +426,7 @@ control = createServer(async (request, response) => {
         const favorite = index === 0 || index === 1;
         const hidden = index === 1;
         if (favorite) {
-          await friend({ action: 'contact-preferences-set', code, version: 0, labels: ['Design team'],
+          await friend({ action: 'contact-preferences-set', actorCode: phone.profile.code, code, version: 0, labels: ['Design team'],
             labelsSet: true, favorite, hidden, alias: '', note: '' }, auth);
         }
         contacts.push(code);
