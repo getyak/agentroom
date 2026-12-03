@@ -249,7 +249,7 @@ struct RoomAccountView: View {
                         }
                         .padding(.vertical, 7)
                         NavigationLink {
-                            RoomFriendCodeView(store: store, isPresentedInsideNavigation: true)
+                            RoomFriendCodeView(store: store)
                         } label: {
                             Label("My friend code", systemImage: "qrcode")
                         }
@@ -942,25 +942,26 @@ struct RoomIncomingInviteView: View {
 
 struct RoomFriendCodeView: View {
     let store: RoomStore
+    var onDone: (() -> Void)?
 
-    @Environment(\.dismiss) private var dismiss
     @State private var inviteURL: URL?
     @State private var codeImage: UIImage?
     @State private var generating = false
 
     var body: some View {
-        if isPresentedInsideNavigation {
-            content
-        } else {
+        if let onDone {
             NavigationStack {
                 content.toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Done", role: .cancel) { dismiss() } }
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Done", role: .cancel, action: onDone)
+                            .accessibilityIdentifier("room-close-friend-code")
+                    }
                 }
             }
+        } else {
+            content
         }
     }
-
-    var isPresentedInsideNavigation = false
 
     private var content: some View {
         ScrollView {

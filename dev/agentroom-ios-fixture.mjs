@@ -166,6 +166,8 @@ const heldRuns = new Map(liveActivity ? [liveActivity.blockerPrompt, liveActivit
 const runReads = new Map();
 let legacySource = false;
 let activityThreadId;
+let loseNextShareReply = false;
+let withheldShareId;
 let loseNextRenewalReply = false;
 let renewalReplayStatus;
 sourceGateway = createServer((request, response) => {
@@ -177,10 +179,17 @@ sourceGateway = createServer((request, response) => {
   const runId = liveActivity && activityThreadId && get && request.url.startsWith(runPrefix) ? request.url.slice(runPrefix.length) : null;
   const legacyThread = activityThreadId && get && legacySource && request.url === threadPath;
   const legacyRun = legacySource && runId;
-  const renew = request.method === 'POST' && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
+  const post = request.method === 'POST';
+  const share = post && /^\/api\/mobile\/v1\/agents\/[^/]+\/share$/.test(request.url);
+  const renew = post && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
   const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
     method: request.method, headers: request.headers }, async reply => {
     try {
+      if (share && loseNextShareReply && reply.statusCode === 200) {
+        loseNextShareReply = false;
+        ({ cardId: withheldShareId } = JSON.parse(Buffer.concat(await Array.fromAsync(reply))));
+        return responseJSON(response, { error: { code: 'lost_reply', message: 'Share receipt unavailable' } }, 502);
+      }
       if (renew && loseNextRenewalReply && reply.statusCode === 200) {
         loseNextRenewalReply = false;
         await Array.fromAsync(reply);
@@ -427,6 +436,12 @@ control = createServer(async (request, response) => {
       directReplyTarget = message.id;
       return responseJSON(response, { ok: true });
     }
+    if (command === 'prepare-share-peer') {
+      const { relationship } = await friend({ action: 'request', code: peer.profile.code, version: 0 },
+        { bearer: phone.sessionToken });
+      await friend({ action: 'respond', code: phone.profile.code, version: relationship.version, decision: 'accept' }, peerAuth);
+      return responseJSON(response, { ok: true });
+    }
     if (command === 'read-friend') {
       const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
       return responseJSON(response, { ok: messages.some(message => message.text === 'Hello from the iPhone account.') });
@@ -631,13 +646,17 @@ control = createServer(async (request, response) => {
       heldRuns.get(liveActivity.targetPrompt).resolve();
       return responseJSON(response, { ok: true });
     }
-    if (command === 'check-directed-share') {
-      const { cards } = await desktop('/friends', { action: 'card-list' });
-      return responseJSON(response, { ok: cards.some(card => card.audience === 'email' && card.requiresApproval === true) });
+    if (command === 'lose-next-share-reply') {
+      loseNextShareReply = true;
+      withheldShareId = undefined;
+      return responseJSON(response, { ok: true });
     }
-    if (command === 'directed-share-expiry') {
+    if (command === 'check-directed-share' || command === 'directed-share-expiry') {
       const { cards } = await desktop('/friends', { action: 'card-list' });
-      const share = cards.find(card => card.audience === 'email' && card.requiresApproval);
+      const directed = cards.filter(card => card.audience === 'email');
+      const share = directed.length === 1 && directed[0].id === withheldShareId && directed[0].requiresApproval === true
+        ? directed[0] : null;
+      if (command === 'check-directed-share') return responseJSON(response, { ok: Boolean(share?.expiresAt) });
       if (!share?.expiresAt) return responseJSON(response, {}, 404);
       return responseJSON(response, { id: share.id, expiresAt: share.expiresAt });
     }
