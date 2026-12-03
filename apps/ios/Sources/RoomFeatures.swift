@@ -1940,7 +1940,13 @@ private struct RoomManageSharesView: View {
                                 if share.resolvedAudience != nil && !share.isExpired {
                                     ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
                                 }
-                                if share.renewable == true, share.expiresAt != nil {
+                                if store.hasPendingShareRenewal(share, agent: agent) {
+                                    Button { renew(share) } label: {
+                                        Label("Retry link extension", systemImage: "arrow.clockwise").frame(minHeight: 44)
+                                    }
+                                    .disabled(changing || loading)
+                                    .accessibilityIdentifier("room-retry-share-renew-\(share.id)")
+                                } else if share.renewable == true, share.expiresAt != nil {
                                     Button { review = .renew(share) } label: {
                                         Label("Extend link", systemImage: "calendar.badge.plus").frame(minHeight: 44)
                                     }
@@ -2035,7 +2041,7 @@ private struct RoomManageSharesView: View {
             if store.accountSessionID == session && !Task.isCancelled { problem = error }
         })
         guard store.accountSessionID == session, !Task.isCancelled else { return }
-        shares = current
+        if let current { shares = current }
     }
 
     private func revoke(_ share: RoomShare) {
@@ -2050,7 +2056,7 @@ private struct RoomManageSharesView: View {
         }
     }
 
-    private func renew(_ share: RoomShare, duration: RoomShareRenewalDuration) {
+    private func renew(_ share: RoomShare, duration: RoomShareRenewalDuration? = nil) {
         guard !loading, !changing else { return }
         let session = store.accountSessionID
         changing = true

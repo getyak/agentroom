@@ -307,9 +307,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let renewedShareRow = identified(shareIdentifier, in: app)
         let priorShareLabel = renewedShareRow.label
         tap(app.buttons["room-renew-share-" + initialShare.id])
+        let intercept: Status = try await read("lose-next-renewal-reply", at: endpoint)
+        XCTAssertTrue(intercept.ok)
         tap(app.sheets.buttons["room-confirm-share-renew-1d"].firstMatch)
+        let retryExtension = app.buttons["room-retry-share-renew-" + initialShare.id]
         wait(app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@ AND label != %@", shareIdentifier, priorShareLabel)).firstMatch)
+        wait(retryExtension)
+        tap(app.buttons["Done"].firstMatch)
+        tap(app.buttons["room-manage-shares"])
+        tap(retryExtension)
+        XCTAssertTrue(retryExtension.waitForNonExistence(timeout: 25))
         let renewedShare: ShareExpiry = try await read("directed-share-expiry", at: endpoint)
         XCTAssertEqual(renewedShare.id, initialShare.id)
         XCTAssertEqual(renewedShare.expiresAt, initialShare.expiresAt + 86_400_000)

@@ -473,7 +473,7 @@ struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
     }
 }
 
-enum RoomShareRenewalDuration: String, CaseIterable {
+enum RoomShareRenewalDuration: String, CaseIterable, Codable {
     case day = "1d"
     case week = "7d"
     case month = "30d"
