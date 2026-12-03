@@ -95,7 +95,7 @@ jobs:
 
   signed-package:
     needs: validate-tag
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 65
     environment: macos-release
     env:
