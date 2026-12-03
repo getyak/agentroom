@@ -10,7 +10,7 @@ export function matrixReactionEmoji(value: unknown): MatrixReactionEmoji | undef
 
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
-  | { action: "agent-share"; roomId: string; expectedVersion: number; selections?: FederatedAgentSelection[]; showAllFriendProfiles?: boolean }
+  | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
   | { action: "agent-template-import"; roomId: string; input: AgentTemplateImport }
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
   | { action: "agent-project-save"; roomId: string; requestId: string; targetKey: string }

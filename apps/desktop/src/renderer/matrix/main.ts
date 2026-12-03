@@ -1366,7 +1366,6 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
           if (client !== active || readContactRemoval(invited.initiator)?.generation !== generation ||
               contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
           const draft: MatrixShareDraft = { roomId: command.roomId, peerMxid: invited.initiator, selections: command.agentSelections,
-            showAllFriendProfiles: true,
             ...(inviteEvent?.startsWith("$") ? { invitationId: inviteEvent } : {}) };
           localStorage.setItem(shareDraftKey(command.roomId), JSON.stringify(draft));
         }
@@ -1576,7 +1575,7 @@ port.listen((id, command) => {
   const controller = new AbortController();
   activeCommands.set(id, controller);
   if (command.action === "contact-preview-share" ||
-      (command.action === "agent-device-send" && ["directory", "profile-card", "profile-roster"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
+      (command.action === "agent-device-send" && ["directory", "profile-card"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError || error instanceof MatrixMediaError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"

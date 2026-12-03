@@ -315,7 +315,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 
 Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation.
 
-好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，`federated-agent-status` 的 `data-status` 是最近同步的状态。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
+好友档案在聊天标题、消息头像和通讯录展示同一份已同步的 Agent 列表。`federated-agent-card` 对应一行。已授权目录条目用 `federated-agent-status` 显示最近同步的可用性，`data-status` 为 `ready`、`unavailable` 或 `unknown`。仅公开名称的条目只显示名称和「仅展示」。`matrix-agents-waiting` 表示尚在同步或等待核验。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。
 
 加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
 

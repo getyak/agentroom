@@ -1,6 +1,5 @@
 import type { FederatedSourceOwner } from "./matrix-agent-authority";
-import type { AgentCallReason, AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, FederatedAgentRosterEntry, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
-import { friendAgentProfileLifetime, readFriendAgentRoster } from "../../../personal/server/friend-agent-roster.mjs";
+import type { AgentCallReason, AgentCallState, AgentIdentityPath, AgentIdentityProposalInput, AgentIdentityState, FederatedAgentDirectorySnapshot, SharedAgentIdentityFile } from "../../../personal/src/federated-agent-contract";
 
 export const AGENT_DEVICE_EVENT = "com.agentstudio.agent.call.v1";
 
@@ -21,7 +20,6 @@ export type AgentDeviceEnvelope = AgentDeviceScope & {
   | { kind: "receipt"; event: AgentCallEvent }
   | { kind: "directory"; directory: FederatedAgentDirectorySnapshot; identityFiles?: (SharedAgentIdentityFile[] | null)[]; templateImports?: boolean[] }
   | { kind: "profile-card"; profileEpoch: string; profileRevision: number; names: string[] }
-  | { kind: "profile-roster"; profileEpoch: string; profileRevision: number; agents: FederatedAgentRosterEntry[] }
   | { kind: "identity-proposal"; proposal: AgentIdentityProposalInput }
   | { kind: "identity-receipt"; event: AgentIdentityEvent }
 );
@@ -78,16 +76,8 @@ export function readAgentDeviceEnvelope(value: unknown, now = Date.now()): Agent
     const { names, profileEpoch, profileRevision } = frame;
     if (Object.keys(frame).length !== 11 || typeof profileRevision !== "number" || !Number.isSafeInteger(profileRevision) ||
         profileRevision < 1 || !id(profileEpoch) || !Array.isArray(names) || names.length > 128 || !names.every(name => text(name, 80)) ||
-        now - createdAt >= friendAgentProfileLifetime || new TextEncoder().encode(JSON.stringify(names)).length > 24_000) return;
+        new TextEncoder().encode(JSON.stringify(names)).length > 24_000) return;
     return { ...base, kind: "profile-card", profileEpoch, profileRevision, names };
-  }
-  if (frame.kind === "profile-roster") {
-    const { profileEpoch, profileRevision } = frame;
-    if (Object.keys(frame).length !== 11 || typeof profileRevision !== "number" || !Number.isSafeInteger(profileRevision) ||
-        profileRevision < 1 || !id(profileEpoch) || now - createdAt >= friendAgentProfileLifetime) return;
-    const agents = readFriendAgentRoster(frame.agents);
-    if (agents) return { ...base, kind: "profile-roster", profileEpoch, profileRevision, agents };
-    return;
   }
   if (frame.kind === "directory" && frame.directory && typeof frame.directory === "object" && !Array.isArray(frame.directory) &&
       new TextEncoder().encode(JSON.stringify(frame.directory)).length <= 25_000) {
