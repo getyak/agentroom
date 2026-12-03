@@ -241,6 +241,13 @@ struct FriendsTransport: Sendable {
         return result.sessions
     }
 
+    func revokeAccountSession(_ attempt: RoomAccountSessionRevocation, account: AccountCredentials) async throws -> [RoomAccountLoginSession] {
+        let result = try await http.call(RoomAccountSessionsReply.self, origin: origin, path: "api/friends", token: account.token,
+            body: ["action": "auth-revoke-session", "actorCode": attempt.route.actorCode, "sessionId": attempt.targetID], includeOrigin: true,
+            maximumResponseBytes: RoomAccountSessionsReply.maximumResponseBytes)
+        return result.sessions
+    }
+
     func react(_ intent: RoomFriendReactionIntent, account: AccountCredentials, clientID: String) async throws {
         struct Reply: Decodable { let ok: Bool }
         let result = try await http.call(Reply.self, origin: origin, path: "api/friends", token: account.token,

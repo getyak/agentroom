@@ -99,7 +99,7 @@ Compile `dev/agentroom-ios-friends-reaction-test.swift` with the same model sour
 
 Compile `apps/ios/Tests/RoomContactProfileModelsTest.swift` with the same sources and flags to verify Friends name precedence over invitation metadata, relationship and messaging eligibility, hostname-only display, and account-bound contact routes.
 
-Account → Sign-in devices reads the current Friends account’s session list. It identifies this iPhone, lists browsers separately, and labels other Mac and iPhone sessions as AgentRoom app sessions. The list is read-only and refreshes when the screen returns to the foreground. Compile `apps/ios/Sources/RoomAccountSessions.swift` and `apps/ios/Tests/RoomAccountSessionsTest.swift` together in Swift 6 mode to check row validation and account route identity.
+Account → Sign-in devices reads the current Friends account’s session list. It identifies this iPhone, lists browsers separately, and labels other Mac and iPhone sessions as AgentRoom app sessions. Select **Sign out device** and confirm to end another listed Friends session. Returning to the foreground refreshes the list. If the service cannot confirm the result, iPhone reads the current list before reporting its status. Compile `apps/ios/Sources/RoomAccountSessions.swift` and `apps/ios/Tests/RoomAccountSessionsTest.swift` together in Swift 6 mode to check row validation and removal confirmation.
 
 For approval consent, compile `apps/ios/Tests/RoomApprovalConsentTest.swift` with the same model sources and add `apps/ios/Sources/RoomApprovalConsent.swift`. It covers same-version changes to the source request and digest, pairing and session changes, original-app-only requests, independent outcome facts, and exact retry fields across receipt encoding.
 
