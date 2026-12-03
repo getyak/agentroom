@@ -355,7 +355,14 @@ try {
   await expect.poll(async () => (await request(`/threads/${groupId}`)).messages.length).toBe(1);
   expect((await request(`/threads/${groupId}`)).runs.length).toBe(0);
   check('explicit mention policy saves ambient messages without waking agents');
-  await page.getByTestId('im-message-input').fill('@');
+  await page.getByTestId('im-mention-open').click();
+  await expect(page.getByTestId('im-mention-list')).toBeVisible();
+  await expect(page.getByTestId('im-message-input')).toHaveValue('');
+  await expect(page.getByTestId('im-message-input')).toBeFocused();
+  await page.getByTestId('im-message-input').press('Escape');
+  await expect(page.getByTestId('im-mention-list')).toHaveCount(0);
+  await expect(page.getByTestId('im-message-input')).toHaveValue('');
+  await page.getByTestId('im-mention-open').click();
   await page.getByTestId(`im-mention-${researcher.id}`).click();
   await expect(page.getByTestId('im-message-input')).toHaveValue('@research ');
   await page.getByTestId('im-message-input').fill('@research 帮我整理这些想法。'); await page.getByTestId('im-send').click();

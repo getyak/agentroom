@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { ArrowLeft, Bot, LockKeyhole } from "lucide-react";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { Avatar } from "./ContactAvatar";
+import { ChatComposer } from "./ChatComposer";
 import { ChatBubble, ChatSendButton, CopyMessageButton } from "./ChatMessage";
 import { RichText } from "./Markdown";
 import { Modal } from "./ConversationPanels";
@@ -535,18 +536,20 @@ export function MatrixAgentChat({ target, groupTitle, owner, callerAccount, call
           <pre>{checklist.text}</pre>
           <small>正文会随消息发给对方。需要审批时，对方可以在审批中看到正文。</small>
         </section>}
-        <form className="im-composer" data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
-          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? calls.length ? "写下要再次申请的问题…" : "写下第一个问题…" : "发送消息…"}
-            data-testid="matrix-agent-call-purpose" value={purpose} maxLength={matrixAgentRequestLimit} rows={1} disabled={Boolean(waiting)}
-            onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
-          {canPickChecklist && <>
-            <input hidden type="file" accept=".txt,.md" ref={checklistPicker} data-testid="matrix-agent-checklist-file"
-              onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void selectChecklist(file); }} />
-            <button type="button" className="im-text-button" data-testid="matrix-agent-checklist-open"
-              disabled={Boolean(waiting) || pending || readingChecklist} onClick={() => checklistPicker.current?.click()}>加入清单</button>
-          </>}
-          <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />
-          <ChatSendButton testId="matrix-agent-call-submit" label={application ? "发送对话申请" : "发送消息"} disabled={!canSend} sending={pending} />
+        <form data-testid="matrix-agent-call-form" onSubmit={event => { event.preventDefault(); void send(); }}>
+          <ChatComposer tools={<>
+            {canPickChecklist && <>
+              <input hidden type="file" accept=".txt,.md" ref={checklistPicker} data-testid="matrix-agent-checklist-file"
+                onChange={event => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ""; void selectChecklist(file); }} />
+              <button type="button" className="im-text-button" data-testid="matrix-agent-checklist-open"
+                disabled={Boolean(waiting) || pending || readingChecklist} onClick={() => checklistPicker.current?.click()}>加入清单</button>
+            </>}
+            <ComposerEmojiButton input={composerInput} onChange={setPurpose} disabled={Boolean(waiting)} />
+          </>} send={<ChatSendButton testId="matrix-agent-call-submit" label={application ? "发送对话申请" : "发送消息"} disabled={!canSend} sending={pending} />}>
+            <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} placeholder={waiting ? "对方同意后可以继续对话" : application ? calls.length ? "写下要再次申请的问题…" : "写下第一个问题…" : "发送消息…"}
+              data-testid="matrix-agent-call-purpose" value={purpose} maxLength={matrixAgentRequestLimit} rows={1} disabled={Boolean(waiting)}
+              onChange={event => setPurpose(event.target.value)} onKeyDown={submitComposerOnEnter} />
+          </ChatComposer>
         </form>
       </> : <p className="im-composer-hint">{view?.ready ? "这个 Agent 当前不可用。" : "正在同步好友设备与 Agent 权限…"}</p>}
     </div>

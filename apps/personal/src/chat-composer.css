@@ -1,0 +1,150 @@
+.chat-composer {
+  --composer-paper: var(--im-bg, var(--web-panel, #fff));
+  --composer-ink: var(--im-ink, var(--web-ink, #27343e));
+  --composer-muted: var(--im-muted, var(--web-muted, #5d6b77));
+  --composer-line: var(--im-line, var(--web-line, #e3e8ec));
+  --composer-accent: var(--im-blue, var(--web-accent, #35627b));
+  --composer-send: var(--im-outgoing, var(--web-accent, #294f68));
+  --composer-hover: color-mix(in srgb, var(--composer-accent) 9%, transparent);
+  position: relative;
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--composer-line);
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--composer-ink) 3%, var(--composer-paper));
+  transition: background-color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.chat-composer:focus-within {
+  border-color: var(--composer-accent);
+  background: var(--composer-paper);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--composer-accent) 16%, transparent),
+    0 6px 18px color-mix(in srgb, var(--composer-ink) 7%, transparent);
+}
+
+.chat-composer-editor {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-composer .chat-composer-editor textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  max-height: min(160px, 28dvh);
+  margin: 0;
+  padding: 6px 6px 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--composer-ink);
+  caret-color: var(--composer-accent);
+  font-size: 15px;
+  line-height: 24px;
+  overflow: auto;
+  resize: vertical;
+}
+
+@supports (field-sizing: content) {
+  .chat-composer .chat-composer-editor textarea {
+    field-sizing: content;
+    resize: none;
+  }
+}
+
+.chat-composer .chat-composer-editor textarea:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.chat-composer-editor textarea::placeholder { color: var(--composer-muted); }
+
+.chat-composer-actions, .chat-composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chat-composer-actions { justify-content: space-between; }
+.chat-composer-tools { flex: 1 1 auto; flex-wrap: wrap; }
+
+.chat-composer .im-icon {
+  display: inline-grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--composer-muted);
+}
+
+.chat-composer .im-icon:is(:not(:disabled):hover, [aria-expanded="true"]) {
+  background: var(--composer-hover);
+  color: var(--composer-accent);
+}
+
+.chat-composer .im-send {
+  display: grid;
+  place-items: center;
+  flex: none;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--composer-send);
+  color: #fff;
+}
+
+.chat-composer .im-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--composer-send) 86%, #000);
+}
+
+.chat-composer .im-send:disabled {
+  background: color-mix(in srgb, var(--composer-muted) 9%, transparent);
+  color: var(--composer-muted);
+  opacity: 1;
+}
+
+.chat-composer .im-file-button { position: relative; cursor: pointer; }
+.chat-composer .im-file-button input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: inherit;
+}
+.chat-composer .im-file-button:focus-within { outline: 2px solid var(--composer-accent); }
+.chat-composer .im-file-button:has(input:disabled) { opacity: .45; cursor: default; }
+
+.chat-composer .composer-emoji { position: static; }
+.chat-composer .composer-emoji-popover {
+  inset-inline: 8px auto;
+  inset-block-end: calc(100% + 5px);
+  border-color: var(--composer-line);
+  background: var(--composer-paper);
+}
+
+@media (pointer: coarse) {
+  .chat-composer .chat-composer-editor textarea { font-size: 16px; }
+  .chat-composer .im-icon, .chat-composer .im-send { min-width: 40px; min-height: 40px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-composer { transition: none; }
+}
+
+@media (forced-colors: active) {
+  .chat-composer:focus-within { outline: 2px solid Highlight; }
+  .chat-composer .im-send { border: 1px solid ButtonText; }
+  .chat-composer .im-send:disabled { border-color: GrayText; color: GrayText; }
+}
