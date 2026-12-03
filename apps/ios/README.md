@@ -113,6 +113,8 @@ For the real-inference run, set `AGENTROOM_IOS_REAL_MODEL` to a Codex model avai
 
 Keep the `.xcresult` bundle in the managed artifact. The test attaches screenshots of chat, the Agent owner's profile, sharing and the approval receipt for visual review.
 
+Run `AgentRoomUITests/AgentRoomAcceptanceTests/testOwnedChatVisuals` with the real model fixture for a focused review of the iPhone timeline. It captures a verified reply from the paired Mac Agent and a Markdown reply. Review message alignment, the timestamp at each message group’s end, and the Markdown layout with the everyday text size and with larger text in dark mode.
+
 Set `AGENTROOM_MATRIX_TEST_BACKUP=1` to create a historical encrypted message and backup before the iPhone connects, then verify recovery as part of the same test.
 
 Set `AGENTROOM_MATRIX_TEST_FEDERATION=1` to place the JavaScript SDK peer on a second loopback Synapse authority. Each fixture server allows federation with its exact peer and trusts only that peer's ephemeral TLS certificate. The fixture joins the iPhone's account to the peer's standard encrypted room and checks the event type on both servers. The UI test checks the image filename and caption, explicitly previews the image, and confirms redaction removes both the attachment and its open preview. A second image renders before the fixture revokes only the iPhone's Matrix device, which closes the active preview. The test also checks that a clear attachment and a plaintext event with an encrypted file descriptor stay hidden. Desktop UI federation has its own `dev/federated-im-acceptance.mjs` journey.
