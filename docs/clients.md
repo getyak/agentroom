@@ -352,9 +352,11 @@ Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天�
 
 ## Agent cards in encrypted friend chats
 
-In an accepted Matrix friend chat, type `@` or use `matrix-mention-open` to search saved Agent contacts by name, including names with spaces. Choosing a contact attaches a removable preview (`matrix-agent-card-draft`, `matrix-agent-card-remove`). Send the card on its own or add a caption. Agents whose owner has turned off friend sharing stay out of the picker. The independent `matrix-ask-agent` control lets the sender ask a local Agent to answer in the conversation.
+在已建立的 Matrix 好友私聊和加密群聊里，输入 `@` 或点击 `matrix-mention-open` 可以搜索已保存、可分享的 Agent 与已添加的 Matrix 或 AgentRoom 好友。搜索支持名称、备注和账号标识。选中后可在 `matrix-agent-card-draft` 或 `matrix-contact-card-draft` 预览并移除名片。名片可以单独发送，也可以附言。`matrix-ask-agent` 仍用于在好友私聊中请本机 Agent 回答。
 
-The chat timeline shows the received card in `matrix-agent-card`. If the sender already shared that Agent with the recipient, `matrix-agent-card-open` opens its conversation through the existing friend Agent permission flow. Older clients receive a readable text fallback.
+聊天中的 `matrix-agent-card` 显示头像、简介和已知的来源、配置模型、提供商与技能。头像使用分享的快照或内置头像。私聊中现有的 Agent 分享授权仍可通过 `matrix-agent-card-open` 打开原对话。
+
+收到 `matrix-shared-contact-card` 后，可通过 `matrix-shared-contact-add` 核对账号并用 `matrix-shared-contact-confirm` 发送好友申请。已添加的好友可打开原聊天，已发送或收到的申请会显示对应状态。带好友码的 AgentRoom 名片会打开已保存的联系人档案，或在添加好友页填入好友码。好友码由收件人使用的同一 Friends 服务解析。
 
 ## Retained Matrix clients
 

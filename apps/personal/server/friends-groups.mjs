@@ -5,7 +5,7 @@ import { FriendsDining } from './friends-dining.mjs';
 export const friendGroupActions = {
   'group-create': ['title', 'people', 'clientId'],
   'group-answer': ['groupId', 'decision', 'actorCode'],
-  'group-view': ['groupId', 'actorCode'],
+  'group-view': ['groupId', 'actorCode', 'includeOutgoingReceipts'],
   'group-send': ['groupId', 'text', 'clientId', 'targetAgentId', 'actorCode', 'replyTo'],
   'group-share-excerpt': ['groupId', 'text', 'clientId', 'actorCode', 'audienceVersion'],
   'group-react': ['groupId', 'actorCode', 'messageId', 'emoji', 'clientId'],
@@ -294,18 +294,19 @@ export class FriendGroups {
     this.db.prepare("UPDATE friend_group_jobs SET state='failed' WHERE agent_id=? AND state IN ('queued','running')").run(agentId);
   }
 
-  rowMessage(row) {
+  rowMessage(row, outgoingFor) {
     const now = this.directory.clock();
     const expired = row.job_state === 'queued' && row.created_at + MAX_WAIT <= now ||
       row.job_state === 'running' && leaseEnds(row.created_at, row.claimed_at, row.source_job) <= now;
     return { id: row.id, from: row.sender, name: row.author_name, text: row.text, createdAt: format(row.created_at),
       ...(row.agent_id && { agentId: row.agent_id }),
+      ...(outgoingFor === row.sender && !row.agent_id && { outgoingClientId: row.client_id }),
       ...(row.target_agent_id && { targetAgentId: row.target_agent_id }),
       ...(row.visible_reply_to && { replyTo: row.visible_reply_to }),
       ...(row.job_state && { jobState: expired ? 'failed' : row.job_state }) };
   }
 
-  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER) {
+  history(groupId, after, limit, through = Number.MAX_SAFE_INTEGER, outgoingFor) {
     return this.db.prepare(`
       SELECT m.*,COALESCE(a.name,p.name) AS author_name,j.state AS job_state,j.claimed_at,
         target.recipients IS NOT NULL AS source_job,parent.id AS visible_reply_to
@@ -316,11 +317,11 @@ export class FriendGroups {
       LEFT JOIN friend_group_messages parent ON parent.id=m.reply_to AND parent.group_id=m.group_id
         AND parent.seq>? AND (parent.source_seq IS NULL OR parent.source_seq>?)
       WHERE m.group_id=? AND m.seq>? AND (m.source_seq IS NULL OR m.source_seq>?) AND m.seq<=? ORDER BY m.seq DESC LIMIT ?
-    `).all(after, after, groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row));
+    `).all(after, after, groupId, after, after, through, limit).reverse().map(row => this.rowMessage(row, outgoingFor));
   }
 
-  messagePage(group, verified, through) {
-    const messages = this.history(group.id, group.joined_after, verified ? 101 : 100, through);
+  messagePage(group, verified, through, outgoingFor) {
+    const messages = this.history(group.id, group.joined_after, verified ? 101 : 100, through, outgoingFor);
     const hasMore = messages.length > 100;
     if (hasMore) messages.shift();
     if (verified) this.directory.attachReactions('group', messages);
@@ -336,7 +337,7 @@ export class FriendGroups {
     }, false);
   }
 
-  view(code, groupId, verified) {
+  view(code, groupId, verified, includeOutgoingReceipts = false) {
     return this.directory.transaction(() => {
       const group = this.joined(code, groupId);
       const members = this.members(group.id);
@@ -349,7 +350,7 @@ export class FriendGroups {
           return [{ id, name, owner, access: 'source', canCall: Boolean(this.sourceAudience(group.id, owner, recipients, code)) }];
         });
       return { room: this.summary(group, 'joined'), people, agents,
-        shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified),
+        shareRecipients: verified ? this.shareRecipients(group.id, code) : null, ...this.messagePage(group, verified, undefined, verified && includeOutgoingReceipts ? code : undefined),
         ...(verified && { shareAudience: shareAudience(group.id, members), dining: this.dining.group(group, code),
           ...(group.owner === code && { diningAreas: this.dining.areas() }) }) };
     }, false);

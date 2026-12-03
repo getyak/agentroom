@@ -563,3 +563,14 @@
 "Workspace unavailable" = "工作区暂不可用";
 "offline" = "离线";
 "online" = "在线";
+
+"Sending…" = "正在发送…";
+"Delivery unconfirmed" = "发送结果待确认";
+"Retry sending" = "重试发送";
+"Restore to draft" = "恢复到草稿";
+"Queued to send" = "等待发送";
+"Review before sending" = "发送前请确认";
+"Send now" = "立即发送";
+"Remove from queue" = "从队列移除";
+"Remove this pending message?" = "移除这条待确认的消息？";
+"The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy." = "这条消息可能已送达会话。移除只会清除这台 iPhone 上的待确认副本。";

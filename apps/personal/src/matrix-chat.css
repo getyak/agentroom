@@ -96,10 +96,11 @@
 }
 .matrix-agent-card-draft { margin-block-end: 7px; }
 .matrix-agent-card-heading { display: flex; align-items: center; gap: 9px; min-width: 0; }
-.matrix-agent-card-icon {
-  display: grid; place-items: center; flex: 0 0 36px; height: 36px;
-  border-radius: 10px; background: var(--im-blue-soft); color: var(--im-blue);
-}
+.matrix-agent-card-heading > .im-avatar { flex: 0 0 38px; width: 38px; height: 38px; }
+.matrix-agent-card-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; overflow-wrap: anywhere; }
+.matrix-agent-card-skills { display: flex; flex-wrap: wrap; gap: 4px 7px; margin: 0; padding: 0; list-style: none; }
+.matrix-agent-card-skills li { overflow-wrap: anywhere; min-width: 0; font-size: 11px; color: var(--im-muted); padding: 2px 5px; border: 1px solid var(--im-line); border-radius: 4px; }
+.matrix-card-account { unicode-bidi: isolate; overflow-wrap: anywhere; user-select: text; }
 .matrix-agent-card-name { display: grid; gap: 2px; flex: 1; min-width: 0; }
 .matrix-agent-card-name strong { font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
 .matrix-agent-card small, .matrix-agent-card p { color: var(--im-muted); }
