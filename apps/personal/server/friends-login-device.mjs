@@ -17,10 +17,12 @@ export function readFriendsLoginDevice(headers, browser) {
     ].find(([pattern]) => pattern.test(agent))?.[1];
     if (!name) return;
     const system = [
-      [/iPhone|iPad|iPod/, 'iOS'], [/Android/, 'Android'], [/CrOS/, 'ChromeOS'],
+      [/iPad/, 'iPadOS'], [/iPhone|iPod/, 'iOS'], [/Android/, 'Android'], [/CrOS/, 'ChromeOS'],
       [/Windows/, 'Windows'], [/Macintosh|Mac OS X/, 'macOS'], [/Linux/, 'Linux'],
     ].find(([pattern]) => pattern.test(agent))?.[1];
-    return { kind: 'browser', name: system ? [name, system].join(' · ') : name };
+    // Safari on iPad can send the same Macintosh User-Agent as Safari on a Mac.
+    const identifiableSystem = system && !(name === 'Safari' && system === 'macOS');
+    return { kind: 'browser', name: identifiableSystem ? [name, system].join(' · ') : name };
   }
   const value = headers[friendsLoginDeviceHeader];
   if (typeof value !== 'string' || value.length > 300) return;

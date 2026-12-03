@@ -4,6 +4,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { readFriendsLoginDevice } from './friends-login-device.mjs';
 import { openFriendsService } from './friends-service.mjs';
 import { accountSessionDevice, confirmsSessionRevocation, readAccountSessions, selectSessionRevocation } from '../src/web-account-sessions.ts';
 
@@ -36,6 +37,14 @@ test('Web device receipt only confirms a complete bound readback for the exact s
   assert.ok(legacy);
   assert.equal(confirmsSessionRevocation([current], legacy, false), false);
   assert.equal(confirmsSessionRevocation([current], legacy, true), true);
+});
+
+test('Safari device labels avoid treating iPad desktop browsing as a Mac', () => {
+  const safari = platform => readFriendsLoginDevice({
+    'user-agent': `Mozilla/5.0 (${platform}) AppleWebKit/605.1.15 Version/26.0 Safari/605.1.15`,
+  }, true);
+  assert.deepEqual(safari('Macintosh; Intel Mac OS X 10_15_7'), { kind: 'browser', name: 'Safari' });
+  assert.deepEqual(safari('iPad; CPU OS 26_0 like Mac OS X'), { kind: 'browser', name: 'Safari · iPadOS' });
 });
 
 test('sign-in device details and remote sign-out stay bound to the exact account and session', async t => {
