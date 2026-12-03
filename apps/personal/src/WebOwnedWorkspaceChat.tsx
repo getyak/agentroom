@@ -1,3 +1,4 @@
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ArrowUp, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
@@ -27,7 +28,9 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
 }) {
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const organization = useConversationPreferences(actorCode);
-  const [draft, setDraft] = useState("");
+  const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
+  const { text: draft, edit: setDraft, clearSent } = draftSync;
+  const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
     const saved = readOwnedSendReceipt(history.state, { actorCode, sourceId, agentId, threadId: initialThreadId });
     return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
@@ -58,12 +61,15 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     setPending(next);
   }, []);
 
-  const clearPending = useCallback(() => {
+  const clearPending = useCallback((confirmed = false) => {
     const previous = pendingRef.current;
     if (previous) clearOwnedSendReceipt(history, previous.receipt.clientId);
+    const submitted = submittedDraft.current;
+    if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
+      ? submitted.delivery : { receipt: previous.receipt.draft });
+    submittedDraft.current = undefined;
     updatePending();
-    setDraft("");
-  }, [updatePending]);
+  }, [clearSent, updatePending]);
 
   const report = useCallback((error: unknown) => {
     if (webSessionChanged(error)) {
@@ -125,7 +131,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         if (!current()) return;
         if (confirmed && next.id !== confirmed.threadId) throw new RequestError("来源 Mac 返回了另一条会话。", "owned_workspace_changed", 409);
         replace(next);
-        if (confirmed) clearPending();
+        if (confirmed) clearPending(true);
         setError("");
       } catch (failure) {
         if (current()) report(failure);
@@ -158,10 +164,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     const signal = lifecycle.current?.signal;
     const text = draft.trim();
     if (!thread || !signal || busy.current || pendingRef.current || !text) return;
-    const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now() };
+    const delivery = draftSync.captureDelivery();
+    const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now(), draft: delivery.receipt };
     busy.current = true;
     mutation.current++;
     setSending(true);
+    submittedDraft.current = { clientId: attempt.clientId, delivery };
     storeOwnedSendReceipt(history, attempt);
     updatePending({ receipt: attempt, state: "checking" });
     setError("");
@@ -170,7 +178,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         { operation: "send", threadId: attempt.threadId, clientId: attempt.clientId, text }, signal);
       if (signal.aborted) return;
       replace(result);
-      clearPending();
+      clearPending(true);
     } catch (failure) {
       if (!signal.aborted) report(failure);
     } finally {
@@ -186,6 +194,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     if (pendingRef.current?.state !== "unknown" || busy.current) return;
     mutation.current++;
     clearPending();
+    setDraft("");
     setError("");
     setRetry(value => value + 1);
   }
@@ -253,8 +262,9 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
           <p>无法确认上一条消息是否已发送。可在原会话中核对。</p>
           <button className="web-button" type="button" onClick={startNewDraft} data-testid="web-owned-chat-new-draft">开始新草稿</button>
         </div>)}
+      <AccountDraftConflict draft={draftSync} />
       <div className="web-composer-box">
-        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={draft}
+        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={pending && !sending ? "" : draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
           data-testid="web-owned-chat-input" placeholder="输入消息" />
         <button type="submit" className="web-send" aria-label="发送"

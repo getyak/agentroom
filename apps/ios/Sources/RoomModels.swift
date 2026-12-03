@@ -713,6 +713,7 @@ struct FriendState: Decodable, Sendable {
     let friendInbox: FriendUnreadInbox?
     let conversationPreferences: [RoomConversationPreference]?
     let conversationMute: Bool?
+    let conversationDrafts: Bool?
     let receivedConversations: RoomReceivedAgentPage?
     let rooms: [FriendGroupSummary]?
     let revision: Int?

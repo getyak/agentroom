@@ -183,6 +183,69 @@ test('conversation preferences sync across verified sessions without exposing or
   assert.equal((await update(web, { version: 3, field: 'archived', value: true })).status, 403);
 });
 
+test('conversation drafts sync privately across devices and reject stale writes and clears', async t => {
+  const login = await fixture(t);
+  const phone = await login('drafter'), web = await login('drafter', true), mac = await login('drafter');
+  const peer = await login('peer'), stranger = await login('stranger');
+  const relation = await befriend(phone, peer);
+  const key = 'direct/' + peer.code;
+  const read = (device, fields = {}) => device.call('conversation-draft', { actorCode: device.code, key, ...fields });
+  const write = (device, version, text) => device.call('conversation-draft-set', { actorCode: device.code, key, version, text });
+
+  const empty = { key, version: 0, text: '' };
+  const first = { key, version: 1, text: '  An unsent idea\n' };
+  const next = { key, version: 2, text: 'Editing on the Mac' };
+  const cleared = { key, version: 3, text: '' };
+  assert.deepEqual((await read(phone)).body.draft, empty);
+  assert.equal((await read(stranger)).status, 403);
+  assert.equal((await read(peer, { actorCode: phone.code })).status, 409);
+  assert.deepEqual((await read(peer, { key: 'direct/' + phone.code })).body.draft,
+    { key: 'direct/' + phone.code, version: 0, text: '' });
+
+  const revision = await web.revision(), peerRevision = await peer.revision();
+  const watch = web.act('watch', { revision });
+  assert.deepEqual((await write(phone, 0, first.text)).body.draft, first);
+  assert.deepEqual(await watch, { revision: revision + 1 });
+  assert.deepEqual((await read(web)).body.draft, first);
+  assert.deepEqual((await read(mac)).body.draft, first);
+  assert.equal(await peer.revision(), peerRevision);
+  assert.equal(JSON.stringify(await web.act()).includes('An unsent idea'), false);
+  assert.deepEqual((await write(web, 0, first.text)).body.draft, first);
+  assert.equal(await web.revision(), revision + 1);
+
+  assert.deepEqual((await write(mac, 1, next.text)).body.draft, next);
+  assert.equal((await write(phone, 1, 'The phone edits this independently')).status, 409);
+  assert.equal((await write(phone, 1, '')).status, 409);
+  assert.deepEqual((await read(web)).body.draft, next);
+  assert.deepEqual((await write(web, 2, '')).body.draft, cleared);
+  assert.equal((await write(mac, 0, first.text)).status, 409);
+  assert.deepEqual((await read(phone)).body.draft, cleared);
+  assert.equal((await write(phone, 3, 'x'.repeat(30_001))).status, 400);
+  assert.equal((await write(phone, 3, null)).status, 400);
+  const longDraft = '中'.repeat(30_000);
+  assert.equal((await write(phone, 3, longDraft)).body.draft.text, longDraft);
+  assert.equal((await write(phone, 4, first.text)).body.draft.version, 5);
+  assert.equal((await write(mac, 0, first.text)).status, 409);
+  assert.equal((await write(mac, 1, '')).status, 409);
+
+  const editId = randomUUID();
+  const delivered = { actorCode: mac.code, key, version: 5, editId };
+  await mac.act('conversation-draft-set', { ...delivered, text: 'An edit still in flight when sending' });
+  const clear = (device, fields) => device.call('conversation-draft-clear', { actorCode: device.code, key, ...fields });
+  assert.equal((await clear(mac, { version: 5, editId: randomUUID() })).status, 409);
+  assert.deepEqual((await clear(mac, delivered)).body.draft, { key, version: 7, text: '' });
+  assert.equal((await write(mac, 5, 'The older write cannot reappear')).status, 409);
+  assert.equal((await clear(peer, delivered)).status, 409);
+  const nextEdit = randomUUID();
+  assert.equal((await clear(web, { version: 7, editId: nextEdit })).body.draft.version, 8);
+  assert.equal((await mac.call('conversation-draft-set', { actorCode: mac.code, key, version: 7,
+    text: 'The write that was still in transit', editId: nextEdit })).status, 409);
+
+  await phone.act('respond', { code: peer.code, version: relation.version, decision: 'remove' });
+  assert.equal((await read(web)).status, 403);
+  assert.equal((await write(mac, 8, 'No access')).status, 403);
+});
+
 test('conversation preferences disappear when group, received Agent or owned workspace access is removed', async t => {
   const login = await fixture(t);
   const mac = await login('mac'), phone = await login('phone'), web = await login('phone', true);

@@ -19,6 +19,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let liveActivity: LiveActivityContract?
         let matrix: MatrixContract?
         let groupTimeline: Bool?
+        let draftSync: Bool?
     }
 
     private struct InferenceContract: Decodable {
@@ -686,6 +687,65 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let released: Status = try await read("live-activity-release-target", at: endpoint)
         XCTAssertTrue(released.ok)
         wait(message(activity.result, in: app))
+    }
+
+    @MainActor
+    func testOwnedAgentDraftSync() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.draftSync == true, let inference = fixture.inference else {
+            throw XCTSkip("Use a fresh draft-sync fixture with real Codex.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        tap(prefix("room-agent-", ending: "/" + inference.agentId, in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        let composer = identified("room-message-composer", in: app)
+        wait(composer)
+        let prepared: Status = try await read("seed-browser-draft", at: endpoint, timeout: 20)
+        XCTAssertTrue(prepared.ok)
+
+        let prefix = String(inference.owned.prompt.dropLast())
+        let restored = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", prefix), object: composer)
+        await fulfillment(of: [restored], timeout: 25)
+        let pause: Status = try await read("pause-native-draft-writes", at: endpoint)
+        XCTAssertTrue(pause.ok)
+        composer.tap()
+        composer.typeKey(.downArrow, modifierFlags: .command)
+        composer.typeText(String(inference.owned.prompt.suffix(1)))
+        XCTAssertEqual(composer.value as? String, inference.owned.prompt)
+        let attempted: Status = try await read("wait-native-draft-write", at: endpoint, timeout: 15)
+        XCTAssertTrue(attempted.ok)
+        app.terminate()
+        app.launch()
+        wait(tab("Agents", in: app))
+        tap(tab("Agents", in: app))
+        tap(self.prefix("room-agent-", ending: "/" + inference.agentId, in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        let offline = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", inference.owned.prompt), object: composer)
+        await fulfillment(of: [offline], timeout: 25)
+        let unchanged: Status = try await read("read-seeded-browser-draft", at: endpoint)
+        XCTAssertTrue(unchanged.ok)
+        let resume: Status = try await read("resume-native-draft-writes", at: endpoint)
+        XCTAssertTrue(resume.ok)
+        let phoneDraft: Status = try await read("read-browser-draft", at: endpoint, timeout: 20)
+        XCTAssertTrue(phoneDraft.ok)
+
+        tap(app.buttons["room-message-send"])
+        wait(message(inference.owned.reply, in: app), timeout: 125)
+        let source: Status = try await read("read-source", at: endpoint)
+        XCTAssertTrue(source.ok)
+        let cleared: Status = try await read("read-cleared-browser-draft", at: endpoint, timeout: 20)
+        XCTAssertTrue(cleared.ok)
+        capture("Owned Agent conversation resumed from a synchronized draft", in: app)
     }
 
     @MainActor

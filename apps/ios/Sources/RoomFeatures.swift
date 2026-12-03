@@ -12,6 +12,7 @@ struct RoomChatView: View {
     let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
     let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
     let clearExcerpt: (RoomAgentExcerptRoute) -> Void
+    let draftActions: RoomDraftActions
     @Binding var draft: String
 
     @Environment(\.scenePhase) private var scenePhase
@@ -206,7 +207,12 @@ struct RoomChatView: View {
                     .padding(16)
                     .background(.bar)
                 } else {
-                    composer(scroll: scroll)
+                    VStack(spacing: 0) {
+                        if draftActions.hasConflict {
+                            draftConflict
+                        }
+                        composer(scroll: scroll)
+                    }
                 }
             }
             .task(id: RoomChatPhotoTaskKey(scope: photoScope, attempt: photoSend.attempt)) { await sendPhoto(scroll: scroll) }
@@ -647,6 +653,28 @@ struct RoomChatView: View {
         .accessibilityIdentifier("room-friend-photo-draft")
     }
 
+    private var draftConflict: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("The draft changed on another device.").font(.footnote).foregroundStyle(.secondary)
+            ViewThatFits(in: .horizontal) {
+                HStack { draftConflictActions }
+                VStack(alignment: .leading, spacing: 0) { draftConflictActions }
+            }
+        }
+        .padding(.horizontal, 18)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.bar)
+        .accessibilityIdentifier("room-account-draft-conflict")
+    }
+
+    @ViewBuilder
+    private var draftConflictActions: some View {
+        Button(action: draftActions.keepLocal) { Text("Keep this draft").frame(minHeight: 44) }
+            .accessibilityIdentifier("room-account-draft-keep-local")
+        Button(action: draftActions.useRemote) { Text("Use the other draft").frame(minHeight: 44) }
+            .accessibilityIdentifier("room-account-draft-use-remote")
+    }
+
     private func messageComposer(scroll: ScrollViewProxy) -> some View {
         HStack(alignment: .bottom, spacing: 10) {
             let preparing = photoSelection != nil
@@ -767,12 +795,13 @@ struct RoomChatView: View {
             return
         }
         let outgoing = draft
+        let outgoingRevision = draftActions.editNumber()
         let target = groupTarget
         let quote = replyTarget?.id
         Task {
             let sent = await store.sendMessage(chat: chat, text: outgoing, targetGroupAgentId: target, replyTo: quote)
             if sent {
-                if draft == outgoing { draft = "" }
+                if draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
                 if groupTarget == target { groupTarget = nil }
                 if replyTarget?.id == quote { replyTarget = nil }
                 if chat.kind != .agent, !Task.isCancelled {
@@ -833,6 +862,7 @@ struct RoomChatView: View {
         guard let attempt = textAttachmentSendAttempt, let request = textAttachmentDraft.pending,
               let scope = textAttachmentDraftScope, textAttachmentScope == scope else { return }
         let submittedDraft = draft
+        let submittedRevision = draftActions.editNumber()
         defer {
             if textAttachmentSendAttempt == attempt {
                 textAttachmentSendAttempt = nil
@@ -842,7 +872,7 @@ struct RoomChatView: View {
         do {
             try await store.sendOwnedTextAttachments(request, chat: chat, scope: scope)
             guard !Task.isCancelled, textAttachmentScope == scope, textAttachmentSendAttempt == attempt else { return }
-            if draft == submittedDraft, request.matchesDraft(submittedDraft) {
+            if draft == submittedDraft, draftActions.editNumber() == submittedRevision, request.matchesDraft(submittedDraft) {
                 draft = ""
             }
             clearTextAttachmentDraft()

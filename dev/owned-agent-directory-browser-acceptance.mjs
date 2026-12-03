@@ -187,9 +187,11 @@ try {
     const scope = { actorCode: owner.profile.code, sourceId: source.id, agentId, threadId: original.id, clientId };
     const saved = await page.evaluate(() => history.state);
     assert.equal(saved.fixtureNeighbor, 'preserved');
-    const { recordedAt: savedAt, ...savedScope } = saved.agentroomOwnedSendReceipt;
+    const { recordedAt: savedAt, draft: draftMarker, ...savedScope } = saved.agentroomOwnedSendReceipt;
     assert.ok(savedAt >= recordedAt && savedAt <= Date.now());
-    assert.deepEqual(savedScope, scope, 'history keeps only opaque send identifiers and a timestamp');
+    assert.deepEqual(savedScope, scope, 'history keeps the exact send identifiers');
+    assert.equal(draftMarker?.actorCode, scope.actorCode);
+    assert.equal(draftMarker?.key, `workspace/${scope.sourceId}/${scope.threadId}`);
     assert.equal(JSON.stringify(saved).includes(question(webMarker)), false);
     // The browser must make its own first recovery request after the reload.
     compactLookups.length = 0;

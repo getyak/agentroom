@@ -1,4 +1,5 @@
 import type { Attachment, Contact, Mode, Thread } from "./types";
+import type { AccountDraftReceipt } from "./account-draft-state";
 
 export type WorkspaceReference = { path: string; revision: number };
 
@@ -11,7 +12,7 @@ export type ConversationDraft = {
   connectionId?: string;
   recoveryError?: string;
   revision: number;
-  pending?: { body: Record<string, unknown>; revision: number; create?: boolean; localTextPreview?: true };
+  pending?: { body: Record<string, unknown>; revision: number; create?: boolean; localTextPreview?: true; accountDraft?: AccountDraftReceipt };
 };
 export const emptyDraft = (): ConversationDraft => ({ text: "", attachments: [], revision: 0 });
 

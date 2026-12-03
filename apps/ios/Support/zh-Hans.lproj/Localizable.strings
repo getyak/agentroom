@@ -472,6 +472,9 @@
 "Chat access until %@" = "对话授权至 %@";
 "Visitor requests waiting: %lld" = "%lld 条访客申请待处理";
 "Jump to latest message" = "回到最新消息";
+"The draft changed on another device." = "另一台设备也编辑了草稿。";
+"Keep this draft" = "保留这里的草稿";
+"Use the other draft" = "使用另一台设备的草稿";
 "Connect encrypted contacts" = "连接加密联系人";
 "Matrix accounts from your Macs" = "Mac 上的 Matrix 账号";
 "Set up iPhone access in AgentRoom on this Mac to message its Agents." = "在这台 Mac 的 AgentRoom 中设置 iPhone 访问权限，即可与其 Agent 对话。";

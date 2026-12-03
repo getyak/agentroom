@@ -9,7 +9,8 @@ const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
 const verifiedActorActions = new Set([
   'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history',
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
-  'conversation-preferences-set', 'group-share-excerpt', 'owned-workspace-authorize-answer',
+  'conversation-preferences-set', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt',
+  'owned-workspace-authorize-answer',
 ]);
 
 const notConnected = () => new APIError(503, 'friends_not_configured', '此工作区尚未配置好友服务');

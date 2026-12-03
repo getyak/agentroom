@@ -40,6 +40,7 @@ import { FriendDraftHandoff, Friends } from "./Friends";
 import { friendDraftScope, friendDraftSendIntent } from "./friend-draft-handoff";
 import { FriendsAccountProvider, useFriendsAccount } from "./FriendsAccount";
 import { useConversationPreferences } from "./conversation-preferences";
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useReceivedConversations } from "./use-received-conversations";
 import { hasSyncedContactLabels } from "./friends-account-state";
 import { isEstablishedMatrixContact, MatrixChat, MatrixConnectionSettings, MatrixContactCard, MatrixFriends, MatrixRoomRow, matrixPeer, matrixRoomName, useManagedMatrix, useMatrix } from "./MatrixConversations";
@@ -292,16 +293,34 @@ function Messenger() {
     if (!write(`draft.${id}`, value)) setDraftWarning(true);
     if (currentId.current === id) { draftRef.current = value; setDraftState(value); }
   };
+  const sourceChat = thread?.id === selected ? data?.threads.find(item => item.id === selected) : undefined;
+  const sourceDraftKey = sourceChat?.conversationPreferenceReady && !draft.recoveryError && !(draft.pending && draft.text)
+    && conversationOrganization.available(sourceChat.conversationPreferenceKey) ? sourceChat.conversationPreferenceKey : undefined;
+  const accountDraft = useAccountConversationDraft(friendsState?.profile?.code, sourceDraftKey, "", () => {
+    const local = draftRef.current;
+    if (!selected || selected !== currentId.current || !local.text || local.pending || local.recoveryError) return;
+    return { text: local.text, release: () => persistDraft(selected, { ...local, text: "" }) };
+  });
+  const composerText = accountDraft.enabled ? accountDraft.text : draft.text;
+  const syncedSubmission = useRef<{ clientId: unknown; delivery: AccountDraftDelivery } | undefined>(undefined);
   useEffect(() => {
     if (!confirmedText || !selected || !draft.pending || sending || sendingRef.current ||
         currentId.current !== selected || draftRef.current !== draft) return;
+    const recordedDraft = draft.pending.accountDraft;
+    if (recordedDraft && !friendsState && !friendsError) return;
+    if (typeof recordedDraft?.key === "string" && recordedDraft.key.endsWith(`/${selected}`)) {
+      accountDraft.clearSent({ receipt: recordedDraft });
+    }
     persistDraft(selected, draft.revision === draft.pending.revision
       ? { ...emptyDraft(), mode: draft.mode, connectionId: draft.connectionId }
       : { ...draft, pending: undefined });
-  }, [confirmedText, draft, selected, sending]);
+  }, [confirmedText, draft, selected, sending, friendsState, friendsError, accountDraft.clearSent]);
   const editDraft = (patch: Partial<Draft>) => {
     if (!currentId.current) return;
-    persistDraft(currentId.current, { ...draftRef.current, ...patch, revision: draftRef.current.revision + 1 });
+    const { text, ...metadata } = patch;
+    if (accountDraft.enabled && text !== undefined) accountDraft.edit(text);
+    persistDraft(currentId.current, { ...draftRef.current, ...metadata,
+      ...(!accountDraft.enabled && text !== undefined && { text }), revision: draftRef.current.revision + 1 });
   };
   const loadThread = useCallback(async (id: string) => {
     const sequence = ++threadFetch.current;
@@ -552,7 +571,7 @@ function Messenger() {
     if (nearBottom.current) node.scrollTop = node.scrollHeight;
     else setNewMessages(true);
   }, [thread?.id, thread?.messages.length, thread?.runs.map(r => `${r.status}:${r.progress?.updatedAt || ""}`).join(","), screen, mobileDetail, visiblePendingText?.clientId]);
-  useEffect(() => { const node = input.current; if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 160)}px`; } }, [draft.text, selected]);
+  useEffect(() => { const node = input.current; if (node) { node.style.height = "auto"; node.style.height = `${Math.min(node.scrollHeight, 160)}px`; } }, [composerText, selected]);
 
   const startChat = async (person: Contact, propagateError = false) => {
     setBusy(person.id); setError("");
@@ -569,11 +588,12 @@ function Messenger() {
     const id = currentId.current;
     if (!id || attachmentUploads.current.has(id) || sendingRef.current || !connected || (id !== "new" && !thread)) return;
     const snapshot = draftRef.current;
+    const text = accountDraft.enabled ? composerText : snapshot.text;
     const sendingView = viewEpoch.current;
     if (snapshot.recoveryError) { setError(snapshot.recoveryError); return; }
-    if (!snapshot.pending && !snapshot.text.trim() && !snapshot.attachments.length) return;
+    if (!snapshot.pending && !text.trim() && !snapshot.attachments.length) return;
     if (thread?.id === id && !snapshot.pending && !snapshot.attachments.length && !snapshot.workspaceFiles?.length) {
-      const intent = friendDraftSendIntent(thread, snapshot.text, snapshot.replyTo);
+      const intent = friendDraftSendIntent(thread, text, snapshot.replyTo);
       if (intent) {
         const friends = getFriendsSnapshot();
         const scope = friends.error ? undefined : friendDraftScope(friends.state);
@@ -585,15 +605,27 @@ function Messenger() {
       }
     }
     const task = id === "new" || !thread?.kind;
-    const request = snapshot.pending || { body: task
-      ? { text: snapshot.text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
-      : { text: snapshot.text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
-        ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision, ...(id === "new" ? { create: true } : {}) };
+    const delivery = !snapshot.pending && accountDraft.enabled && text ? accountDraft.captureDelivery() : undefined;
+    const request: NonNullable<Draft["pending"]> = snapshot.pending || { body: task
+      ? { text, clientId: key(), attachments: snapshot.attachments.map(({ name, text }) => ({ name, text })), mode: snapshot.mode ?? (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) ?? "local", connectionId: (snapshot.connectionId ?? thread?.runs.at(-1)?.connectionId) || undefined, memoryIds: data?.memories.map(m => m.id) || [] }
+      : { text, attachments: snapshot.attachments.map(attachment => attachment.media ? { mediaId: attachment.media.id } : attachment), replyTo: snapshot.replyTo, memoryIds: data?.memories.map(m => m.id) || [], clientId: key(),
+        ...(workspaceContact && snapshot.workspaceFiles?.length ? { workspaceFiles: snapshot.workspaceFiles } : {}) }, revision: snapshot.revision,
+      ...(id === "new" ? { create: true } : {}), ...(delivery?.receipt && { accountDraft: delivery.receipt }) };
+    if (delivery?.receipt) {
+      syncedSubmission.current = { clientId: request.body.clientId, delivery };
+    }
     const isLocalText = Boolean((!snapshot.pending || snapshot.pending.localTextPreview) && localPendingText(thread, directContact, id, request));
     persistDraft(id, { ...snapshot, pending: isLocalText ? { ...request, localTextPreview: true } : request });
     sendingRef.current = true; setSendingScope({ threadId: id, clientId: request.body.clientId }); setError("");
     try {
       const result = await api<Thread>(request.create ? "/threads" : `/threads/${id}/messages`, request.body);
+      const submitted = syncedSubmission.current;
+      if (submitted && submitted.clientId === request.body.clientId) {
+        accountDraft.clearSent(submitted.delivery);
+        syncedSubmission.current = undefined;
+      } else if (request.accountDraft) {
+        accountDraft.clearSent({ receipt: request.accountDraft });
+      }
       const current = currentId.current === id ? draftRef.current : savedDraft(id);
       const sentMedia = new Set((request.body.attachments as { mediaId?: string }[] | undefined)?.map(item => item.mediaId).filter(Boolean) || []);
       const remaining = current.revision === request.revision ? { ...emptyDraft(), mode: current.mode || (task ? request.body.mode as Draft["mode"] : undefined), connectionId: current.connectionId || (task ? request.body.connectionId as string : undefined) } : { ...current, attachments: current.attachments.filter(attachment => !attachment.media || !sentMedia.has(attachment.media.id)), pending: undefined };
@@ -609,6 +641,7 @@ function Messenger() {
     } catch (e) {
       const rejected = e instanceof RequestError && e.status >= 400 && e.status < 500 && e.status !== 408 && e.code !== "idempotency_conflict";
       if (rejected) {
+        if (syncedSubmission.current?.clientId === request.body.clientId) syncedSubmission.current = undefined;
         const current = currentId.current === id ? draftRef.current : savedDraft(id);
         persistDraft(id, { ...current, pending: undefined });
       }
@@ -1000,14 +1033,14 @@ function Messenger() {
   const canOpenRelationshipRoom = selectedRelationshipRoomId && (selectedRelationship?.state !== "history" ||
     matrix.snapshot?.rooms.some(room => room.id === selectedRelationshipRoomId && room.membership === "join"));
   const replyMessage = thread?.messages.find(m => m.id === draft.replyTo);
-  const mentionMatch = draft.text.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
-  const mentionKey = `${selected}:${draft.text}`;
-  const mentionCandidates = thread?.kind === "group" && mentionMatch && mentionMatch.index !== undefined && mentionMatch.index + mentionMatch[0].length === draft.text.length && mentionCaretAtEnd && dismissedMention !== mentionKey
+  const mentionMatch = composerText.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
+  const mentionKey = `${selected}:${composerText}`;
+  const mentionCandidates = thread?.kind === "group" && mentionMatch && mentionMatch.index !== undefined && mentionMatch.index + mentionMatch[0].length === composerText.length && mentionCaretAtEnd && dismissedMention !== mentionKey
     ? contacts.filter(c => c.kind === "agent" && thread.memberIds?.includes(c.id) && c.handle.startsWith((mentionMatch[1] || "").toLowerCase())).sort(compareDirectoryContacts) : [];
   const activeMention = Math.min(mentionIndex, mentionCandidates.length - 1);
   const activeMentionContact = mentionCandidates[activeMention];
   useEffect(() => { setMentionIndex(0); }, [selected, mentionMatch?.[1], mentionCandidates.length]);
-  const selectMention = (person: Contact) => { editDraft({ text: draftRef.current.text.replace(/@[a-z0-9_-]*$/i, `@${person.handle} `) }); input.current?.focus(); };
+  const selectMention = (person: Contact) => { editDraft({ text: composerText.replace(/@[a-z0-9_-]*$/i, `@${person.handle} `) }); input.current?.focus(); };
   const composerKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     if (mentionCandidates.length && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey) {
@@ -1233,6 +1266,7 @@ function Messenger() {
         }}><ArrowDown size={16} />查看新消息</button>}
         {!thread?.taskTeam?.finishedAt && <div className="im-composer-area">
           <>
+          <AccountDraftConflict draft={accountDraft} />
           {replyMessage && <div className="im-composer-reply"><Reply size={17} /><span><strong>回复 {replyMessage.role === "user" ? "你" : replyMessage.contactSnapshot?.name || "助手"}</strong><small>{replyMessage.text.slice(0, 90)}</small></span><IconButton label="取消回复" onClick={() => editDraft({ replyTo: undefined })}><X size={16} /></IconButton></div>}
           {draft.attachments.length > 0 && <DraftAttachments attachments={draft.attachments} onPreview={setSource} onRemove={removeAttachment} />}
           {workspaceContact && <WorkspaceFilePicker key={thread?.id} contactId={workspaceContact.id} selected={draft.workspaceFiles || []}
@@ -1242,8 +1276,8 @@ function Messenger() {
             activeIndex={activeMention} onHighlight={setMentionIndex} onChoose={selectMention} optionTestId={contact => `im-mention-${contact.id}`}
             hint="↑↓ 选择 · Enter 采用 · Esc 收起" />}
           <form className="im-composer" onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); void addFiles(e.dataTransfer.files); }} onSubmit={e => { e.preventDefault(); void send(); }} data-testid="im-composer"><label className="im-icon im-file-button" title={mediaEnabled ? "添加图片或文件" : "添加文本资料"}><Paperclip size={22} /><input type="file" multiple accept={mediaEnabled ? undefined : ".txt,.md,.markdown,.csv,.json,.log,.yaml,.yml,.js,.ts,.tsx,.jsx,.py,.html,.css,.xml"} aria-label={mediaEnabled ? "添加图片或文件" : "添加文本资料"} data-testid="im-attach" onChange={e => { void addFiles(e.target.files); e.target.value = ""; }} /></label>{mediaEnabled && <VoiceRecording key={selected} testId="im-record"
-            disabled={!connected || sending || uploadingAttachments.includes(selected || "")} onFile={file => { if (currentId.current === selected) void addFiles([file]); }} onError={setError} />}<textarea ref={input} rows={1} maxLength={30000} value={draft.text} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
-            onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !draft.text.trim() && !draft.attachments.length)} /></form>
+            disabled={!connected || sending || uploadingAttachments.includes(selected || "")} onFile={file => { if (currentId.current === selected) void addFiles([file]); }} onError={setError} />}<textarea ref={input} rows={1} maxLength={30000} value={composerText} onChange={e => { setMentionCaretAtEnd(e.target.selectionStart === e.target.value.length && e.target.selectionEnd === e.target.value.length); editDraft({ text: e.target.value }); }} onSelect={e => setMentionCaretAtEnd(e.currentTarget.selectionStart === e.currentTarget.value.length && e.currentTarget.selectionEnd === e.currentTarget.value.length)} onKeyDown={composerKeyDown} aria-autocomplete={thread?.kind === "group" ? "list" : undefined} aria-controls={mentionCandidates.length ? "im-mention-list" : undefined} aria-activedescendant={activeMentionContact ? `im-mention-list-${activeMentionContact.id}` : undefined} aria-label="消息" placeholder={thread?.kind === "group" ? "发送消息，@ 提及 Agent" : directContact?.kind === "human" ? "仅保存在本机…" : "发送消息…"} data-testid="im-message-input" /><ComposerEmojiButton input={input} disabled={!connected || Boolean(draft.recoveryError)}
+            onChange={text => { setMentionCaretAtEnd(false); editDraft({ text }); }} /><ChatSendButton label={draft.pending ? "重试发送原消息" : "发送消息"} sending={sending} disabled={sending || uploadingAttachments.includes(selected || "") || !connected || Boolean(draft.recoveryError) || (selected !== "new" && !thread) || (!draft.pending && !composerText.trim() && !draft.attachments.length)} /></form>
           {(selected === "new" || (thread && !thread.kind)) && <details className="im-send-options"><summary data-testid="im-send-options-toggle">{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local") === "local" ? "本地整理" : (draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" ? data?.connections.find(c => c.id === (draft.connectionId ?? thread?.runs.at(-1)?.connectionId))?.name || "原连接已移除" : "本机助手"}<ChevronRight size={13} /></summary><div><label>发送方式<select data-testid="im-task-mode" value={draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode) || "local"} onChange={e => editDraft({ mode: e.target.value as Draft["mode"], connectionId: e.target.value === "connection" ? draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? "" : "" })}><option value="local">本地整理资料</option><option value="codex">本机助手</option><option value="connection">已连接服务</option></select></label>{(draft.mode || (thread?.runs.at(-1)?.requestedMode || thread?.runs.at(-1)?.mode)) === "connection" && <label>选择连接<select data-testid="im-task-connection" value={draft.connectionId ?? thread?.runs.at(-1)?.connectionId ?? ""} onChange={e => editDraft({ connectionId: e.target.value })}><option value="">请选择原连接</option>{data?.connections.map(c => <option value={c.id} key={c.id}>{c.name}</option>)}{Boolean(draft.connectionId) && !data?.connections.some(c => c.id === draft.connectionId) && <option value={draft.connectionId}>原连接已移除</option>}</select></label>}</div></details>}
           {uploadingAttachments.includes(selected || "") && <p className="im-composer-hint" role="status">正在添加附件…</p>}
           {draft.recoveryError && <p className="im-error" role="alert">{draft.recoveryError}</p>}

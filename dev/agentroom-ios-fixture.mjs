@@ -12,6 +12,7 @@ import { digest } from '../apps/personal/server/store.mjs';
 const model = process.env.AGENTROOM_IOS_REAL_MODEL;
 const liveActivityEnabled = process.env.AGENTROOM_IOS_TEST_LIVE_ACTIVITY === '1';
 const groupTimelineEnabled = process.env.AGENTROOM_IOS_GROUP_TIMELINE === '1';
+const draftSyncEnabled = process.env.AGENTROOM_IOS_DRAFT_SYNC === '1';
 if (model !== undefined && !model.trim()) throw new Error('Set a Codex model for real iOS inference');
 if (model && liveActivityEnabled) throw new Error('Use separate fixtures for Codex inference and held Live Activity runs');
 
@@ -80,6 +81,8 @@ friends = await openFriendsService({
 });
 let sharedValidationGate;
 let accountStateGate;
+let nativeDraftWritesPaused = false;
+let rejectedNativeDraftWrites = 0;
 let advertiseSignInProviders = false;
 const activeFriendWatches = new Set();
 const watchWaiters = new Set();
@@ -132,6 +135,10 @@ const gateway = createServer(async (request, response) => {
     }
     if (request.method === 'POST' && request.url === '/api/friends') {
       const input = JSON.parse(body);
+      if (nativeDraftWritesPaused && request.headers.authorization && input.action === 'conversation-draft-set') {
+        rejectedNativeDraftWrites++;
+        return responseJSON(response, { error: { code: 'friends_unreachable', message: 'Acceptance connection interrupted' } }, 503);
+      }
       const gate = sharedValidationGate;
       if (input.action === 'watch') {
         activeFriendWatches.add(response);
@@ -177,6 +184,7 @@ let receivedCards;
 let visitorAccess;
 let phoneSharedGroupId;
 let phoneGroupGrantId;
+let draftBrowserAuth;
 const invitation = (await friend({ action: 'invite', clientId: randomUUID(), actorCode: peer.profile.code }, peerAuth)).link.url;
 timeOffset += 60_000;
 
@@ -375,6 +383,7 @@ control = createServer(async (request, response) => {
         ...(inference && { inference }),
         ...(liveActivity && { liveActivity }),
         ...(groupTimelineEnabled && { groupTimeline: true }),
+        ...(draftSyncEnabled && { draftSync: true }),
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
@@ -658,6 +667,53 @@ control = createServer(async (request, response) => {
         return responseJSON(response, { ok: access === 'pending' && !busy && count === 0 && messages.length === 1 &&
           messages[0].role === 'visitor' && messages[0].text === visitorPrompt });
       } finally { db.close(); }
+    }
+    if (draftSyncEnabled && ['pause-native-draft-writes', 'resume-native-draft-writes', 'wait-native-draft-write'].includes(command)) {
+      if (command === 'wait-native-draft-write') {
+        const deadline = Date.now() + 10_000;
+        while (!rejectedNativeDraftWrites && !response.destroyed && Date.now() < deadline) await delay(100);
+        if (!response.destroyed) return responseJSON(response, { ok: rejectedNativeDraftWrites > 0 });
+        return;
+      }
+      nativeDraftWritesPaused = command === 'pause-native-draft-writes';
+      if (nativeDraftWritesPaused) rejectedNativeDraftWrites = 0;
+      return responseJSON(response, { ok: true });
+    }
+    if (draftSyncEnabled && inference && ['seed-browser-draft', 'read-seeded-browser-draft', 'read-browser-draft', 'read-cleared-browser-draft'].includes(command)) {
+      const sourceId = workspace.store.get('setting', 'mobile-companion-source')?.sourceId;
+      if (!sourceId) return responseJSON(response, { ok: false }, 404);
+      if (!draftBrowserAuth) {
+        timeOffset += 60_001;
+        const { challengeId } = await friend({ action: 'auth-start', email: emails.phone }, { originHeader: true });
+        const browser = await friend({ action: 'auth-verify', challengeId, code: codes.get(emails.phone), name: 'Mobile Tester' },
+          { originHeader: true });
+        if (!browser.cookie || browser.profile.code !== phone.profile.code) throw new Error('Unexpected draft browser account');
+        draftBrowserAuth = { originHeader: true, cookie: browser.cookie };
+      }
+      const key = `workspace/${sourceId}/${thread.id}`, actorCode = phone.profile.code;
+      const deadline = Date.now() + 16_000;
+      while (!response.destroyed && Date.now() < deadline) {
+        try {
+          const { draft } = await friend({ action: 'conversation-draft', actorCode, key }, draftBrowserAuth);
+          if (command === 'seed-browser-draft' && draft.text === '') {
+            const saved = await friend({ action: 'conversation-draft-set', actorCode, key, version: draft.version,
+              text: ownedPrompt.slice(0, -1) }, draftBrowserAuth);
+            return responseJSON(response, { ok: saved.draft.text === ownedPrompt.slice(0, -1) });
+          }
+          if (command === 'read-browser-draft' && draft.text === ownedPrompt) return responseJSON(response, { ok: true });
+          if (command === 'read-seeded-browser-draft' && draft.text === ownedPrompt.slice(0, -1)) {
+            return responseJSON(response, { ok: true });
+          }
+          if (command === 'read-cleared-browser-draft' && draft.text === '' && draft.version >= 2) {
+            return responseJSON(response, { ok: true });
+          }
+        } catch (error) {
+          if (error.code !== 'friend_access_denied') throw error;
+        }
+        await delay(500);
+      }
+      if (!response.destroyed) return responseJSON(response, { ok: false }, 409);
+      return;
     }
     if (command === 'read-source') {
       const live = workspace.store.get('thread', thread.id);

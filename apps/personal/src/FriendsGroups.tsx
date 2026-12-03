@@ -1,3 +1,4 @@
+import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, Bot, Link2, Plus, Send, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
@@ -117,14 +118,15 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const [shareLinkAgent, setShareLinkAgent] = useState("");
   const [copyNotice, setCopyNotice] = useState("");
   const [bindings, setBindings] = useState<{ contactId: string; agentId: string; pendingRemove: boolean }[]>([]);
-  const [draft, setDraft] = useState("");
+  const draftSync = useAccountConversationDraft(profile.code, `group/${groupId}`);
+  const { text: draft, edit: setDraft } = draftSync;
   const [replyTarget, setReplyTarget] = useState<FriendReplyTarget | null>(null);
   const [target, setTarget] = useState(requestedAgent || "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [leaving, setLeaving] = useState(false);
   const epoch = useRef(0);
-  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string }>(null);
+  const pending = useRef<{ text: string; target: string; clientId: string; replyTo?: string; draft: AccountDraftDelivery }>(null);
   const timeline = useRef<HTMLDivElement>(null);
   const composerInput = useRef<HTMLTextAreaElement>(null);
   const follow = useRef(true);
@@ -200,14 +202,14 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
     const destination = target;
     const replyTo = messageReplies ? replyTarget?.id : undefined;
     if (pending.current?.text !== text || pending.current.target !== destination || pending.current.replyTo !== replyTo) {
-      pending.current = { text, target: destination, clientId: key(), replyTo };
+      pending.current = { text, target: destination, clientId: key(), replyTo, draft: draftSync.captureDelivery() };
     }
-    const clientId = pending.current.clientId;
+    const { clientId, draft: submittedDraft } = pending.current;
     void run(async () => {
       await friendAction("group-send", { groupId, text, clientId,
         ...(destination && { targetAgentId: destination }), ...(replyTo && { replyTo, actorCode: profile.code }) });
       pending.current = null;
-      setDraft(current => current.trim() === text ? "" : current);
+      draftSync.clearSent(submittedDraft);
       setReplyTarget(current => current?.id === replyTo ? null : current);
       follow.current = true;
       await refresh();
@@ -312,6 +314,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
           </div>
         </div>) : <p className="friends-muted">还没有消息。</p>}
       </div>
+      <AccountDraftConflict draft={draftSync} />
       <form className="friends-field" onSubmit={send}>
         {linkedAgent && <small>消息和 Agent 回复将显示在「{view.room.title}」群聊。</small>}
         <label className="friends-field">发送给<select value={target} onChange={e => setTarget(e.target.value)} data-testid="friends-group-target">
