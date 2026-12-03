@@ -1,3 +1,4 @@
+import { avatarChoices, normalizeAgentAvatar, type AgentAvatar } from "../server/agent-avatar.mjs";
 import type { AgentCallDuration, AgentIdentityProposalInput, AgentTemplateImport, FederatedAgentConversation, FederatedApproval, FederatedAgentSelection, FederatedGroupAgents, FederatedInvitationSelection, FederatedRoomAgents, FederatedWorkspaceEdit, ImportedAgent, OwnerAgentActivity, OwnerAgentActivityHistory } from "./federated-agent-contract";
 import type { WorkspaceReference } from "./conversation-state";
 
@@ -37,23 +38,100 @@ export interface MatrixMedia {
 export type MatrixMediaInput = Omit<MatrixMedia, "size"> & { bytes: ArrayBuffer };
 export type MatrixMediaData = { info: MatrixMedia; bytes: ArrayBuffer };
 
-export type MatrixAgentCard = { name: string; description?: string; publicationId?: string };
+const matrixCardBrands = ["agentroom", "codex", "claude", "pi", "gemini", "opencode", "grokbot", "muse", "dots", "cue"] as const;
+const matrixCardIcons = ["auto", "spark", "code", "research", "write", "compass", "brain", "person"] as const;
+const matrixCardOrigins = ["local", "remote-device", "friend", "service"] as const;
+export type MatrixAgentCardDetails = {
+  portrait?: { brand?: typeof matrixCardBrands[number]; icon?: typeof matrixCardIcons[number];
+    color?: AgentAvatar["palette"]; avatar?: AgentAvatar; image?: string };
+  origin?: typeof matrixCardOrigins[number]; model?: string; provider?: string; skills?: string[];
+};
+export type MatrixAgentCard = { name: string; description?: string; publicationId?: string; details?: MatrixAgentCardDetails };
+export type MatrixContactCard = { name: string } & ({ mxid: string; friendCode?: never } | { friendCode: string; mxid?: never });
+export const matrixContactCardId = (card: MatrixContactCard) => card.mxid ?? card.friendCode;
 export const matrixAgentCardKey = "com.agentstudio.agent_card.v1";
+export const matrixAgentCardDetailsKey = "com.agentstudio.agent_card_details.v1";
+export const matrixContactCardKey = "com.agentstudio.contact_card.v1";
+
+const cardControls = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
+const record = (value: unknown): Record<string, unknown> | undefined =>
+  value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
+function isCardText(value: unknown, limit: number): value is string {
+  return typeof value === "string" && value.length <= limit * 2 && [...value].length <= limit && !cardControls.test(value);
+}
+function cardChoice<T extends string>(options: readonly T[], value: unknown) {
+  return options.find(option => option === value);
+}
+export function matrixCardImage(value: unknown) {
+  const prefix = "data:image/png;base64,";
+  if (typeof value !== "string" || value.length < prefix.length + 32 || value.length > 6_000 ||
+      !/^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]+={0,2}$/.test(value)) return;
+  const header = atob(value.slice(prefix.length, prefix.length + 32));
+  if (header.slice(12, 16) !== "IHDR" || header.length !== 24) return;
+  const dimensions = new DataView(Uint8Array.from(header, char => char.charCodeAt(0)).buffer);
+  const width = dimensions.getUint32(16);
+  const height = dimensions.getUint32(20);
+  return Math.max(width, height) >= 16 && width > 0 && height > 0 && width <= 256 && height <= 256 ? value : undefined;
+}
+
+export function readMatrixAgentCardDetails(value: unknown): MatrixAgentCardDetails | undefined {
+  const details = record(value);
+  if (!details) return;
+  const portrait = record(details.portrait);
+  const brand = cardChoice(matrixCardBrands, portrait?.brand);
+  const icon = cardChoice(matrixCardIcons, portrait?.icon);
+  const color = cardChoice(avatarChoices.palette, portrait?.color);
+  const image = matrixCardImage(portrait?.image);
+  let avatar: AgentAvatar | undefined;
+  if (portrait?.avatar) {
+    try { avatar = { ...normalizeAgentAvatar(portrait.avatar), motion: false }; }
+    catch { /* Invalid art falls back to the local portrait. */ }
+  }
+  const origin = cardChoice(matrixCardOrigins, details.origin);
+  const model = typeof details.model === "string" && /^[a-z0-9][a-z0-9_.:/@+ -]{0,159}$/i.test(details.model) ? details.model : undefined;
+  const provider = typeof details.provider === "string" && /^[a-z0-9][a-z0-9_. -]{0,47}$/i.test(details.provider) ? details.provider : undefined;
+  const skills = Array.isArray(details.skills) ? [...new Set(details.skills.slice(0, 3).flatMap(value => {
+    return isCardText(value, 40) && value.trim() ? [value.trim()] : [];
+  }))] : [];
+  const result = { ...(brand || icon || color || avatar || image ? { portrait: {
+    ...(brand && { brand }), ...(icon && { icon }), ...(color && { color }), ...(avatar && { avatar }), ...(image && { image }),
+  } } : {}), ...(origin && { origin }), ...(model && { model }), ...(provider && { provider }), ...(skills.length && { skills }) };
+  return Object.keys(result).length ? result : undefined;
+}
 
 export function readMatrixAgentCard(value: unknown): MatrixAgentCard | undefined {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return;
-  const { name, description, publicationId, ...extra } = value as Record<string, unknown>;
-  if (Object.keys(extra).length || typeof name !== "string" || !name.trim() || [...name].length > 80 ||
-      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(name)) return;
-  if (description !== undefined && (typeof description !== "string" || [...description].length > 240 ||
-      /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u.test(description))) return;
+  const card = record(value);
+  if (!card) return;
+  const { name: rawName, description: rawDescription, publicationId, details: rawDetails, ...extra } = card;
+  if (Object.keys(extra).length || !isCardText(rawName, 80) || !rawName.trim() ||
+      (rawDescription !== undefined && !isCardText(rawDescription, 240))) return;
+  const name = rawName.trim();
+  const description = rawDescription?.trim();
   if (publicationId !== undefined && (typeof publicationId !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(publicationId))) return;
-  return { name: name.trim(), ...(description?.trim() && { description: description.trim() }), ...(publicationId && { publicationId }) };
+  const details = readMatrixAgentCardDetails(rawDetails);
+  return { name, ...(description && { description }), ...(publicationId && { publicationId }), ...(details && { details }) };
+}
+
+export function readMatrixContactCard(value: unknown): MatrixContactCard | undefined {
+  const card = record(value);
+  if (!card) return;
+  const { name: rawName, mxid, friendCode, ...extra } = card;
+  if (Object.keys(extra).length || !isCardText(rawName, 80) || !rawName.trim()) return;
+  const name = rawName.trim();
+  if (mxid === undefined && typeof friendCode === "string" && /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/.test(friendCode)) return { name, friendCode };
+  if (friendCode === undefined && typeof mxid === "string" && mxid.length <= 255 &&
+      !cardControls.test(mxid) && /^@[^:\s/?#]+:[^\s/?#]+$/u.test(mxid)) return { name, mxid };
 }
 
 export function matrixAgentCardBody(card: MatrixAgentCard, caption = "") {
-  const label = `分享了 Agent 名片 · ${card.name}`;
-  return caption.trim() ? `${label}\n\n${caption}` : label;
+  return matrixCardBody("分享了 Agent 名片", card.name, caption);
+}
+export function matrixContactCardBody(card: MatrixContactCard, caption = "") {
+  return matrixCardBody("分享了联系人名片", card.name, caption);
+}
+function matrixCardBody(label: string, name: string, caption: string) {
+  const fallback = `${label} · ${name}`;
+  return caption.trim() ? `${fallback}\n\n${caption}` : fallback;
 }
 
 export type MatrixCommand = (MatrixAgentCommand
@@ -81,7 +159,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "verify-start" | "verify-setup"; roomId: string }
   | { action: "verify-accept" | "verify-cancel"; roomId: string; flowId: string }
   | { action: "verify-reply"; roomId: string; flowId: string; comparisonId: string; matches: boolean }
-  | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string; agentCard?: MatrixAgentCard }
+  | { action: "send"; roomId: string; text: string; transactionId: string; replyTo?: string; agentCard?: MatrixAgentCard; contactCard?: MatrixContactCard }
   | { action: "media-send"; roomId: string; media: MatrixMediaInput; transactionId: string }
   | { action: "media-preview" | "media-save"; roomId: string; eventId: string }
   | { action: "react"; roomId: string; eventId: string; emoji: MatrixReactionEmoji | null }
@@ -143,6 +221,7 @@ export interface MatrixMessage {
   replyTo?: string;
   agent?: MatrixOwnAgentPresentation;
   agentCard?: MatrixAgentCard;
+  contactCard?: MatrixContactCard;
   text: string | null;
   media?: MatrixMedia;
   unsupportedAttachment?: true;

@@ -50,6 +50,45 @@ test("foreign or malformed card metadata falls back to readable text without a c
   assert.deepEqual(readEncryptedMatrixMessages([malformed, plain]).map(row => [row.text, row.agentCard]), [[text, undefined]]);
 });
 
+test("rich Agent metadata preserves the legacy card and round-trips through an encrypted event", async () => {
+  const key = "com.agentstudio.agent_card.v1";
+  const detailsKey = "com.agentstudio.agent_card_details.v1";
+  const details = { portrait: { brand: "codex" }, origin: "local", model: "gpt-5", provider: "openai" } as const;
+  const card = { name: "Research", details };
+  const { client, room } = fixture();
+  const send = vi.spyOn(client, "sendMessage").mockResolvedValue({ event_id: "$rich-card" });
+  await sendMatrixText(client, room, "", transactionId, undefined, undefined, card);
+  const content: unknown = send.mock.calls[0]?.[1];
+  assert(content && typeof content === "object");
+  const fields = content as Record<string, unknown>;
+  assert.deepEqual(fields[key], { name: "Research" });
+  assert.deepEqual(fields[detailsKey], details);
+  assert.deepEqual(readEncryptedMatrixMessages([encryptedEvent("$rich-card", peer, fields)])[0]?.agentCard, card);
+  const broken = encryptedEvent("$broken-details", peer, { ...fields, [detailsKey]: { portrait: { image: "https://example.com/avatar.png" } } });
+  assert.deepEqual(readEncryptedMatrixMessages([broken])[0]?.agentCard, { name: "Research" });
+});
+
+test("contact cards round-trip through encrypted history, preserve caption and bind the retry to the same account", async () => {
+  const key = "com.agentstudio.contact_card.v1";
+  const { client, room } = fixture();
+  const card = { name: "Chen", mxid: "@chen:example.org" };
+  const send = vi.spyOn(client, "sendMessage").mockResolvedValue({ event_id: "$contact" });
+  await sendMatrixText(client, room, "认识一下", transactionId, undefined, undefined, undefined, card);
+  const body = "分享了联系人名片 · Chen\n\n认识一下";
+  assert.deepEqual(send.mock.calls[0]?.[1], { msgtype: MsgType.Text, body, [key]: card });
+  const confirmed = encryptedEvent("$contact", own, { [key]: card, body });
+  vi.spyOn(room.getLiveTimeline(), "getEvents").mockReturnValue([confirmed]);
+  const row = readEncryptedMatrixMessages([confirmed])[0];
+  assert.deepEqual(row?.contactCard, card);
+  assert.equal(row?.text, body);
+  assert.equal(acknowledgedMatrixText(room, own, transactionId), undefined);
+  await sendMatrixText(client, room, "认识一下", transactionId, undefined, undefined, undefined, card);
+  await assert.rejects(sendMatrixText(client, room, "认识一下", transactionId, undefined, undefined, undefined, { ...card, mxid: peer }), /发送标识/);
+  assert.equal(send.mock.calls.length, 1);
+  const invalid = encryptedEvent("$invalid-contact", peer, { [key]: { ...card, mxid: "https://example.org/contact" }, body });
+  assert.equal(readEncryptedMatrixMessages([invalid])[0]?.contactCard, undefined);
+});
+
 function reaction(id: string, sender: string, key: string, target = "$message") {
   return new MatrixEvent({ event_id: id, sender, room_id: roomId, type: EventType.Reaction,
     content: { "m.relates_to": { rel_type: RelationType.Annotation, event_id: target, key } } });
