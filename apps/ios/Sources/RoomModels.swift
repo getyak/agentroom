@@ -455,11 +455,13 @@ enum RoomShareTarget {
 struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
     let id: String
     let url: URL
+    let name: String?
     let recipient: String?
     let audience: String?
     let expiresAt: Date?
     let expired: Bool?
     let requiresApproval: Bool?
+    let management: RoomShareManagement?
 
     var isExpired: Bool { expired == true }
 
@@ -468,6 +470,15 @@ struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
         // Older Macs return friend codes but omit the scope of public and email cards.
         return recipient == nil ? nil : .friend
     }
+}
+
+struct RoomShareManagement: Decodable, Hashable, Sendable {
+    let status: String
+    let acceptedAt: Date?
+    let authorizedUntil: Date?
+    let pendingRequests: Int?
+    let recipientName: String?
+    let recipientHint: String?
 }
 
 struct AccountCredentials: Codable, Sendable {
@@ -644,6 +655,7 @@ struct FriendState: Decodable, Sendable {
     let cardShareExpiration: Bool?
     let cardShareApproval: Bool?
     let cardSentRequests: Bool?
+    let cardOwnedShares: Bool?
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?

@@ -61,6 +61,87 @@ async function fixture(t) {
   } };
 }
 
+test('an owner can read the same share history across signed-in devices without gaining link or decision credentials', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('owner-history@example.test');
+  const recipient = await f.login('researcher@example.test', true);
+  const other = await f.login('another@example.test', true);
+  f.advance(60_001);
+  const ownerBrowser = await f.login('owner-history@example.test', true);
+  const history = async (account = ownerBrowser, before) => (await f.ok('card-owned-shares', {
+    actorCode: account.profile.code, ...(before && { before }),
+  }, account.auth));
+  const lookup = async id => (await history()).shares.find(item => item.id === id);
+  const { card } = await f.create(owner.auth, {
+    name: 'Private lifecycle', audience: 'email', recipient: 'Researcher@EXAMPLE.test', requireApproval: true,
+  });
+  const { card: declined } = await f.create(owner.auth, { audience: 'email', recipient: 'researcher@example.test' });
+  const { card: visitor } = await f.create(owner.auth, { shareDuration: '1d' });
+  assert.equal((await f.raw('card-owned-shares', { actorCode: owner.profile.code })).status, 401);
+  assert.equal((await f.raw('card-owned-shares', { actorCode: owner.profile.code }, other.auth)).status, 409);
+  assert.deepEqual((await history(other)).shares, []);
+  assert.deepEqual(await lookup(card.id), {
+    id: card.id, name: 'Private lifecycle', audience: 'email', createdAt: card.createdAt,
+    requiresApproval: true, status: 'awaiting_recipient', recipientHint: 'r•••@e•••.test',
+  });
+  assert.equal((await f.ok('card-list', {}, owner.auth)).cards[0].management, undefined);
+  await f.ok('card-received-answer', { actorCode: recipient.profile.code, cardId: declined.id, decision: 'decline' }, recipient.auth);
+  assert.equal((await lookup(declined.id)).status, 'declined');
+  const acceptedAt = f.now;
+  const opened = await f.open(card, {}, recipient.auth);
+  assert.equal((await lookup(card.id)).status, 'accepted');
+  assert.equal((await lookup(card.id)).acceptedAt, acceptedAt);
+  await f.ok('card-send', { token: card.token, clientId: randomUUID(), text: 'private message excluded from history' }, opened.auth);
+  assert.equal((await lookup(card.id)).status, 'awaiting_approval');
+  const request = (await f.ok('card-inbox', {}, owner.auth)).requests.find(item => item.cardId === card.id);
+  await f.ok('card-decide', { conversationId: request.id, requestId: request.requestId, decision: 'once' }, owner.auth);
+  assert.deepEqual(await lookup(card.id), {
+    id: card.id, name: 'Private lifecycle', audience: 'email', createdAt: card.createdAt,
+    requiresApproval: true, status: 'authorized', recipientHint: 'r•••@e•••.test', acceptedAt,
+    authorizedUntil: f.now + 3_600_000,
+  });
+  const source = (await f.ok('card-list', { management: true }, owner.auth)).cards.find(item => item.id === card.id);
+  assert.equal(source.management.status, 'authorized');
+  assert.equal(source.url, card.url);
+  const guest = await f.open(visitor);
+  await f.ok('card-send', { token: visitor.token, clientId: randomUUID(), text: 'guest question' }, guest.auth);
+  assert.equal((await lookup(visitor.id)).pendingRequests, 1);
+  f.advance(86_400_001);
+  assert.equal((await lookup(visitor.id)).status, 'link_expired');
+  assert.equal((await lookup(card.id)).status, 'access_expired');
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  await f.restart();
+  assert.equal((await lookup(card.id)).status, 'revoked');
+  assert.equal((await lookup(card.id)).acceptedAt, acceptedAt);
+  assert.equal((await f.ok('card-list', { management: true }, owner.auth)).cards.some(item => item.id === card.id), false);
+  assert.equal((await f.raw('card-view', { token: card.token, conversationId: opened.conversation.id }, recipient.auth)).status, 404);
+});
+
+test('owned share history pages at a shared timestamp without including another owner', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('paged-shares@example.test');
+  const other = await f.login('different-shares@example.test');
+  await f.create(other.auth);
+  const { card } = await f.create(owner.auth);
+  const db = new DatabaseSync(f.databasePath);
+  const legacyIds = Array.from({ length: 40 }, () => randomUUID());
+  try {
+    const insert = db.prepare(`INSERT INTO agent_cards
+      (id, token_hash, owner, device, local_agent_id, name, description, audience, recipient, client_id, created_at, revoked)
+      SELECT ?, ?, owner, device, local_agent_id, name, description, audience, recipient, ?, created_at, 1
+      FROM agent_cards WHERE id=?`);
+    for (const id of legacyIds) insert.run(id, id, id, card.id);
+  } finally { db.close(); }
+  const page = before => f.ok('card-owned-shares', { actorCode: owner.profile.code, before }, owner.auth);
+  const first = await page();
+  assert.equal(first.shares.length, 40);
+  assert.deepEqual(first.nextCursor, { createdAt: card.createdAt, id: first.shares.at(-1).id });
+  const final = await page(first.nextCursor);
+  assert.equal(final.nextCursor, undefined);
+  assert.equal(final.shares.length, 1);
+  assert.deepEqual([...first.shares, ...final.shares].map(item => item.id), [...legacyIds, card.id].sort().reverse());
+});
+
 test('expired approvals cannot hide an active visitor authorization from the owner inbox', async t => {
   const f = await fixture(t);
   const owner = await f.login('retention-owner@example.test');

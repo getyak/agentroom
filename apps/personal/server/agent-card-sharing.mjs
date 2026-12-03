@@ -1,10 +1,12 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
+import { normalizeEmail } from './friends-account.mjs';
 
 export const agentCardActions = {
   'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration', 'requireApproval', 'profile', 'mobileSource'],
-  'card-list': [], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
+  'card-list': ['management'], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
+  'card-owned-shares': ['actorCode', 'before'],
   'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-sent-requests': ['actorCode', 'before', 'query', 'status'],
   'card-sent-request-open': ['actorCode', 'requestId'],
@@ -25,7 +27,7 @@ export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
 const accountAgentCardActions = new Set([
   'card-received', 'card-received-answer', 'card-received-handoff', 'card-received-resume',
-  'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw',
+  'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
 ]);
 const sentRequestStatuses = new Set(['pending', 'approved', 'denied', 'withdrawn', 'expired']);
 
@@ -64,6 +66,11 @@ function validate(pattern, value) {
 function field(value, limit, optional = false) {
   if (typeof value !== 'string' || value.length > limit || !optional && !value.trim()) throw invalid();
   return value.trim();
+}
+
+function emailHint(email) {
+  const [address, domain] = email.split('@');
+  return `${address[0]}•••@${domain[0]}•••.${domain.split('.').at(-1)}`;
 }
 
 function profileSnapshot(value) {
@@ -115,6 +122,7 @@ export class AgentCardSharing {
       );
       CREATE INDEX IF NOT EXISTS agent_card_active_recipient
         ON agent_cards(audience,recipient,created_at DESC,id DESC) WHERE revoked=0;
+      CREATE INDEX IF NOT EXISTS agent_card_owner_history ON agent_cards(owner,created_at DESC,id DESC);
       CREATE TABLE IF NOT EXISTS agent_card_declines (
         card_id TEXT NOT NULL REFERENCES agent_cards(id) ON DELETE CASCADE,
         account TEXT NOT NULL REFERENCES people(code),
@@ -155,6 +163,7 @@ export class AgentCardSharing {
       CREATE INDEX IF NOT EXISTS agent_card_active_jobs ON agent_card_jobs(conversation_id,status,deadline);
     `);
     const cardColumns = new Set(this.db.prepare('PRAGMA table_info(agent_cards)').all().map(column => column.name));
+    if (!cardColumns.has('recipient_hint')) this.db.exec('ALTER TABLE agent_cards ADD COLUMN recipient_hint TEXT');
     if (!cardColumns.has('share_open_until')) {
       this.db.exec('ALTER TABLE agent_cards ADD COLUMN share_open_until INTEGER');
     }
@@ -235,6 +244,7 @@ export class AgentCardSharing {
       if (!ctx.session) throw error(401, 'friend_login_required', '请先登录 AgentRoom 账号');
       if (input.actorCode !== ctx.session.code) throw error(409, 'friend_login_changed', '登录状态已改变，请刷新后重试');
       if (action === 'card-received') return this.received(input, ctx.session, ctx.origin);
+      if (action === 'card-owned-shares') return this.ownedShares(input, ctx.session);
       if (action === 'card-received-answer') return this.answerReceived(input, ctx.session, ctx.origin);
       if (action === 'card-received-resume') return this.resumeReceived(input, ctx);
       if (action === 'card-sent-requests') return this.sentRequests(input, ctx.session);
@@ -262,7 +272,9 @@ export class AgentCardSharing {
     const { session } = ctx;
     switch (action) {
       case 'card-create': return this.create(input, session, ctx.origin, ctx.authorizeSource);
-      case 'card-list': return { cards: this.cards(session, ctx.origin) };
+      case 'card-list':
+        if (input.management !== undefined && typeof input.management !== 'boolean') throw invalid();
+        return { cards: this.cards(session, ctx.origin, input.management) };
       case 'card-inbox': return { requests: this.inbox(session) };
       case 'card-revoke': return this.revoke(input, session, ctx.authorizeSource);
       case 'card-decide': return this.decide(input, session, ctx.authorizeSource);
@@ -322,10 +334,64 @@ export class AgentCardSharing {
       ...(card.share_open_until != null && { expiresAt: card.share_open_until, expired: this.shareExpired(card) }) };
   }
 
-  cards(session, origin) {
-    return this.db.prepare(`SELECT * FROM agent_cards WHERE owner=? AND device=? AND revoked=0
-      ORDER BY (share_open_until IS NULL OR share_open_until>?) DESC,created_at DESC,id DESC`)
-      .all(session.code, session.device, this.clock()).map(card => this.ownerCard(card, origin));
+  cards(session, origin, management) {
+    return this.directory.transaction(() => {
+      const now = this.clock();
+      return this.db.prepare(`SELECT * FROM agent_cards WHERE owner=? AND device=? AND revoked=0
+        ORDER BY (share_open_until IS NULL OR share_open_until>?) DESC,created_at DESC,id DESC`)
+        .all(session.code, session.device, now).map(card => ({
+          ...this.ownerCard(card, origin), ...(management && { management: this.ownerManagement(card, now) }),
+        }));
+    }, false);
+  }
+
+  ownerManagement(card, now) {
+    const targeted = card.audience !== 'public';
+    const opened = targeted ? this.db.prepare(`SELECT account,access,created_at,updated_at,expires_at
+      FROM agent_card_conversations WHERE card_id=? AND account IS NOT NULL
+      ORDER BY created_at,id LIMIT 1`).get(card.id) : null;
+    const access = opened && this.access(opened, now);
+    const recipientName = card.audience === 'friend' ? this.directory.person(card.recipient)?.name : undefined;
+    let status;
+    const terminal = card.revoked ? 'revoked' : this.shareExpired(card, now) ? 'link_expired' : null;
+    if (terminal) status = terminal;
+    else if (!targeted) status = 'public_link';
+    else if (card.audience === 'friend' && !this.verifiedFriend(card.owner, card.recipient)) status = 'relationship_ended';
+    else if (opened && card.audience === 'email' && !this.eligible(card, { code: opened.account })) status = 'recipient_unavailable';
+    else if (access === 'pending') status = 'awaiting_approval';
+    else if (access === 'denied') status = 'denied';
+    else if (access === 'allowed') status = 'authorized';
+    else if (opened?.access === 'allowed') status = 'access_expired';
+    else if (opened) status = 'accepted';
+    else if (this.db.prepare('SELECT 1 FROM agent_card_declines WHERE card_id=?').get(card.id)) status = 'declined';
+    else status = 'awaiting_recipient';
+    const pendingRequests = status === 'public_link' ? this.db.prepare(`SELECT COUNT(*) AS n
+      FROM agent_card_conversations WHERE card_id=? AND access='pending' AND updated_at>?`)
+      .get(card.id, now - pendingLifetime).n : 0;
+    return { status, ...(opened && { acceptedAt: opened.created_at }),
+      ...(opened?.expires_at != null && { authorizedUntil: opened.expires_at }),
+      ...(pendingRequests && { pendingRequests }), ...(recipientName && { recipientName }),
+      ...(card.recipient_hint && { recipientHint: card.recipient_hint }) };
+  }
+
+  ownedShares({ before }, session) {
+    if (before !== undefined && (!before || typeof before !== 'object' || Array.isArray(before) ||
+        Object.keys(before).length !== 2 || !Number.isSafeInteger(before.createdAt) || before.createdAt < 0)) throw invalid();
+    if (before) validate(uuidPattern, before.id);
+    return this.directory.transaction(() => {
+      const now = this.clock();
+      const rows = this.db.prepare(`SELECT * FROM agent_cards WHERE owner=? AND (created_at,id)<(?,?)
+        ORDER BY created_at DESC,id DESC LIMIT ?`).all(session.code, before?.createdAt ?? Number.MAX_SAFE_INTEGER,
+        before?.id ?? '', receivedPageSize + 1);
+      const page = rows.slice(0, receivedPageSize);
+      const last = page.at(-1);
+      return { shares: page.map(card => ({
+        id: card.id, name: card.name, audience: card.audience, createdAt: card.created_at,
+        ...(card.require_owner_approval && { requiresApproval: true }),
+        ...(card.share_open_until != null && { expiresAt: card.share_open_until }),
+        ...this.ownerManagement(card, now),
+      })), ...(rows.length > page.length && { nextCursor: { createdAt: last.created_at, id: last.id } }) };
+    }, false);
   }
 
   receivedRows(account, { before, cardId = null, scope } = {}) {
@@ -555,6 +621,7 @@ export class AgentCardSharing {
       (audience === 'public' && !input.requireApproval))) throw invalid();
     const requireApproval = Number(audience !== 'public' && input.requireApproval === true);
     let recipient = '';
+    let recipientHint = null;
     switch (audience) {
       case 'public':
         if (input.recipient !== undefined && input.recipient !== '') throw invalid();
@@ -563,9 +630,12 @@ export class AgentCardSharing {
         recipient = validate(friendPattern, input.recipient);
         if (!this.verifiedFriend(session.code, recipient)) throw mismatch();
         break;
-      case 'email':
-        recipient = this.accounts.emailKey(input.recipient);
+      case 'email': {
+        const address = normalizeEmail(input.recipient);
+        recipientHint = emailHint(address);
+        recipient = this.accounts.emailKey(address);
         break;
+      }
       default: throw invalid();
     }
     const card = this.directory.transaction(() => {
@@ -586,9 +656,9 @@ export class AgentCardSharing {
       const created = { id: randomUUID(), owner: session.code, device: session.device, local_agent_id: localAgentId,
         name, description, audience, recipient, client_id: clientId, created_at: now, share_open_until: duration == null ? null : now + duration,
         require_owner_approval: requireApproval };
-      this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at,share_open_until,require_owner_approval)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
-        localAgentId, name, description, audience, recipient, clientId, created.created_at, created.share_open_until, requireApproval);
+      this.db.prepare(`INSERT INTO agent_cards(id,token_hash,owner,device,local_agent_id,name,description,audience,recipient,client_id,created_at,share_open_until,require_owner_approval,recipient_hint)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(created.id, digest(this.token(created)), created.owner, created.device,
+        localAgentId, name, description, audience, recipient, clientId, created.created_at, created.share_open_until, requireApproval, recipientHint);
       if (snapshot) this.db.prepare('INSERT INTO agent_card_profiles VALUES (?,?)').run(created.id, snapshot);
       this.bumpInvitation(created);
       return created;

@@ -1802,6 +1802,7 @@ private struct RoomShareAccessRow: View {
     let friends: [RoomFriend]
 
     private var recipient: String? {
+        if let label = share.management?.recipientName ?? share.management?.recipientHint { return label }
         guard let recipient = share.recipient else { return nil }
         switch share.resolvedAudience {
         case .friend:
@@ -1814,12 +1815,33 @@ private struct RoomShareAccessRow: View {
         }
     }
 
+    private var shareStatus: LocalizedStringKey? {
+        switch share.management?.status {
+        case "awaiting_recipient": "Invitation unclaimed"
+        case "accepted": "Invitation claimed"
+        case "awaiting_approval": "Awaiting first message approval"
+        case "authorized": "Conversation access granted"
+        case "denied": "Conversation access refused"
+        case "declined": "Invitation declined"
+        case "access_expired": "Conversation access expired"
+        case "link_expired": "Sharing link expired"
+        case "revoked": "Sharing link revoked"
+        case "public_link": "Link ready to share"
+        case "relationship_ended": "Friendship ended"
+        case "recipient_unavailable": "Recipient no longer has access"
+        default: nil
+        }
+    }
+
     var body: some View {
         let audience = share.resolvedAudience
         Label {
             VStack(alignment: .leading, spacing: 4) {
+                if let name = share.name, !name.isEmpty {
+                    Text(name).font(.headline)
+                }
                 Text(audience?.title ?? "Share audience unavailable")
-                    .font(.headline)
+                    .font(share.name == nil ? .headline : .subheadline)
                 if let recipient {
                     Text(recipient)
                         .font(.subheadline)
@@ -1831,6 +1853,26 @@ private struct RoomShareAccessRow: View {
                 }
                 if share.requiresApproval == true {
                     Text("First message requires owner approval")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if let shareStatus {
+                    Text(shareStatus)
+                        .font(.footnote.weight(.medium))
+                        .accessibilityIdentifier("room-agent-share-management-status")
+                }
+                if let acceptedAt = share.management?.acceptedAt {
+                    Text("Claimed \(acceptedAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if let authorizedUntil = share.management?.authorizedUntil {
+                    Text("Chat access until \(authorizedUntil.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if let count = share.management?.pendingRequests {
+                    Text("Visitor requests waiting: \(count)")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -1907,9 +1949,32 @@ private struct RoomManageSharesView: View {
                     Button("Done", role: .cancel) { dismiss() }
                         .disabled(revoking)
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Label("Refresh shares", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(loading || revoking)
+                    .accessibilityIdentifier("room-refresh-agent-shares")
+                }
             }
-            .task { await reload() }
+            .task {
+                await reload()
+                while store.ownedShareStatusesRevision != nil && !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    await reload()
+                }
+            }
             .refreshable { await reload() }
+            .onChange(of: store.ownedShareStatusesRevision) { _, _ in
+                Task { await reload() }
+            }
+            .onChange(of: store.accountSessionID) { _, _ in
+                shares = nil
+                toRevoke = nil
+                dismiss()
+            }
             .confirmationDialog("Revoke this share?", isPresented: Binding(
                 get: { toRevoke != nil },
                 set: { if !$0 { toRevoke = nil } }
@@ -1925,13 +1990,16 @@ private struct RoomManageSharesView: View {
     }
 
     private func reload() async {
-        guard !loading, !revoking else { return }
+        guard !loading, !revoking, !Task.isCancelled else { return }
+        let session = store.accountSessionID
         loading = true
+        defer { loading = false }
         problem = nil
-        if let current = await store.listShares(agent, reportError: { problem = $0 }) {
-            shares = current
-        }
-        loading = false
+        let current = await store.listShares(agent, reportError: { error in
+            if store.accountSessionID == session && !Task.isCancelled { problem = error }
+        })
+        guard store.accountSessionID == session, !Task.isCancelled else { return }
+        shares = current
     }
 
     private func revoke(_ share: RoomShare) {

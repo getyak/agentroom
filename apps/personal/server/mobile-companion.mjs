@@ -695,9 +695,9 @@ export function createMobileCompanion({
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, access);
-      return { shares: cards.map(({ id, url, audience, recipient, expiresAt, expired, requiresApproval }) => ({
+      return { shares: cards.map(({ id, url, name, audience, recipient, expiresAt, expired, requiresApproval, management }) => ({
         id, url, ...(audience && { audience }), ...(recipient && { recipient }), ...(expiresAt != null && { expiresAt, expired }),
-        ...(requiresApproval && { requiresApproval: true }),
+        ...(name && { name }), ...(requiresApproval && { requiresApproval: true }), ...(management && { management }),
       })) };
     }
     const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);

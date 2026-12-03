@@ -402,3 +402,19 @@
 "Access until %@" = "授权至 %@";
 "Open original conversation" = "打开原会话";
 "Conversation access ended" = "原会话的访问已结束";
+
+"Invitation unclaimed" = "邀请未领取";
+"Invitation claimed" = "邀请已领取";
+"Awaiting first message approval" = "等待首问审批";
+"Conversation access granted" = "对话已开放";
+"Conversation access refused" = "已拒绝对话访问";
+"Invitation declined" = "邀请已拒绝";
+"Conversation access expired" = "对话授权已到期";
+"Sharing link revoked" = "分享链接已撤销";
+"Link ready to share" = "链接可分享";
+"Refresh shares" = "刷新分享";
+"Friendship ended" = "好友关系已结束";
+"Recipient no longer has access" = "原收件账号已失去访问权限";
+"Claimed %@" = "领取于 %@";
+"Chat access until %@" = "对话授权至 %@";
+"Visitor requests waiting: %lld" = "%lld 条访客申请待处理";

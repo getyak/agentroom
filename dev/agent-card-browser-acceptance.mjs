@@ -465,6 +465,8 @@ try {
   const { cards } = await workspaceRequest('/friends', { action: 'card-list' });
   const ownShare = cards.find(card => card.name === gatedName);
   assert.equal(ownShare?.requiresApproval, true);
+  const sourceStatus = creator.getByTestId('im-agent-sharing-management').filter({ hasText: 'a•••@e•••.test' });
+  await expect(sourceStatus.getByTestId('agent-share-management-status')).toHaveAttribute('data-status', 'awaiting_recipient');
   const { card: secondShare } = await workspaceRequest('/friends', {
     action: 'card-create', clientId: randomUUID(), localAgentId: ownShare.localAgentId, name: 'Independent trial access',
     audience: 'email', recipient: gatedEmail,
@@ -472,6 +474,16 @@ try {
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-directed-approval-receipt.png') });
   await creator.getByTestId('personal-modal-close').click();
   await creator.getByTestId('im-nav-approvals').click();
+  timeOffset += 60_001;
+  const ownerWeb = await newPage({ viewport: { width: 390, height: 844 } });
+  await ownerWeb.goto(`${service.origin}/app?view=agents`);
+  await signIn(ownerWeb, 'workspace-owner@example.test');
+  const ownerShares = ownerWeb.getByTestId('web-owned-share-list');
+  await ownerShares.getByTestId('web-owned-shares-toggle').click();
+  const ownedRow = id => ownerShares.getByTestId('web-owned-share').and(ownerWeb.locator(`[data-share-id="${id}"]`));
+  const ownerStatus = (id = ownShare.id) => ownedRow(id).getByTestId('agent-share-management-status');
+  await expect(ownerStatus()).toHaveAttribute('data-status', 'awaiting_recipient');
+  await expect(ownedRow(ownShare.id)).toContainText('a•••@e•••.test');
   const verifiedContext = await browser.newContext();
   const verifiedRecipient = await verifiedContext.newPage();
   verifiedRecipient.on('pageerror', error => pageErrors.push(error.message));
@@ -488,6 +500,10 @@ try {
   await expect(row.getByTestId('received-agent-approval-policy')).toBeVisible();
   await row.getByTestId('received-agent-accept').click();
   await expect(row).toHaveAttribute('data-status', 'accepted');
+  await ownerWeb.bringToFront();
+  await expect(ownerStatus()).toHaveAttribute('data-status', 'accepted');
+  await expect(ownerStatus(secondShare.id)).toHaveAttribute('data-status', 'declined');
+  await verifiedRecipient.bringToFront();
   await row.getByTestId('received-agent-open').click();
   const receivedChat = verifiedRecipient.getByTestId('agent-share-conversation');
   await expect(receivedChat).toHaveAttribute('data-access', 'unrequested');
@@ -540,6 +556,8 @@ try {
   const expectedReply = realCodex ? marker : '已通过本机工作区回复。';
   await send(verifiedRecipient, question);
   await expect(receivedChat).toHaveAttribute('data-access', 'pending');
+  await ownerWeb.bringToFront();
+  await expect(ownerStatus()).toHaveAttribute('data-status', 'awaiting_approval');
   const directory = new DatabaseSync(join(dataDir, 'friends.sqlite'), { readOnly: true });
   try {
     const work = directory.prepare('SELECT 1 FROM agent_card_jobs WHERE conversation_id = ?').get(original.conversation.id);
@@ -559,6 +577,10 @@ try {
   await creator.getByTestId('im-agent-visitor-7d').click();
   await expect.poll(async () => (await workspaceRequest('/friends', { action: 'card-inbox' })).requests
     .find(item => item.requestId === originalRequest.requestId)?.status).toBe('allowed');
+  await ownerWeb.bringToFront();
+  await expect(ownerStatus()).toHaveAttribute('data-status', 'authorized');
+  await expect(ownedRow(ownShare.id)).toContainText('授权截止');
+  if (evidence) await ownerShares.screenshot({ path: join(evidence, 'owned-shares-390.png') });
   await verifiedRecipient.bringToFront();
   await expect(verifiedRecipient.getByTestId('agent-share-message-agent')).toContainText(expectedReply, { timeout: realCodex ? 120_000 : 15_000 });
   await verifiedRecipient.goto(contactsURL);
@@ -597,6 +619,10 @@ try {
   console.log('PASS signing out in a second browser tab removes the outgoing receipts before logout returns');
   console.log('PASS sent Agent requests retain withdrawn and approved records, and open the original conversation');
   console.log('PASS recipient withdraws the pending turn, reloads the receipt and gets an approved reply in the same conversation' + (realCodex ? ' from actual Codex' : ''));
+  await workspaceRequest('/friends', { action: 'card-revoke', cardId: ownShare.id });
+  await ownerWeb.bringToFront();
+  await expect(ownerStatus()).toHaveAttribute('data-status', 'revoked');
+  console.log('PASS another device on the publisher account sees claim, approval and revocation without receiving the share link');
   await workspaceRequest('/friends', { action: 'auth-logout' });
   await expect(creator.getByTestId(`im-agent-visitor-request-${requests[0].id}`)).toHaveCount(0);
 

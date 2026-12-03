@@ -6,11 +6,12 @@ import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { ShareField } from "./FriendShare";
 import { desktopBridge } from "./native";
+import { AgentShareStatusDetails, type AgentShareManagement } from "./AgentShareStatus";
 import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
-type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean };
-type Account = { enabled: boolean; origin?: string; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean; management?: AgentShareManagement };
+type Account = { enabled: boolean; origin?: string; profile?: { code: string } | null; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; cardOwnedShares?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
@@ -52,53 +53,79 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const createdLink = useRef<HTMLDivElement>(null);
   const pending = useRef<{ fingerprint: string; clientId: string }>(null);
   const busyRef = useRef(false);
-  const loadCards = useCallback(async () => {
-    const result = await action<{ cards: Card[] }>("card-list");
+  const accountGeneration = useRef(0);
+  const loadCards = useCallback(async (current: Account) => {
+    const result = await action<{ cards: Card[] }>("card-list", current.cardOwnedShares ? {
+      management: true, ...(current.profile?.code && { expectedProfileCode: current.profile.code }),
+    } : {});
     return result.cards.filter(card => card.localAgentId === contact.id);
   }, [contact.id]);
 
+  const recheck = useCallback(() => {
+    accountGeneration.current++;
+    pending.current = null;
+    busyRef.current = false;
+    setBusy(false);
+    setLinksPending(false);
+    setConnectionError("");
+    setError("");
+    setNotice("");
+    setConfirmation(undefined);
+    setCreatedId(undefined);
+    setAccount(undefined);
+    setCards([]);
+    setFriend("");
+    setEmail("");
+    setName(contact.name);
+    setDescription("");
+    setConnectionCheck(current => current + 1);
+  }, [contact.name]);
+
   useEffect(() => {
-    let live = true;
+    const unsubscribe = desktopBridge()?.onChanged(event => {
+      if (event?.friendsAccountChanged) recheck();
+    });
+    return () => { accountGeneration.current++; unsubscribe?.(); };
+  }, [recheck]);
+
+  useEffect(() => {
+    const generation = accountGeneration.current;
+    let mounted = true;
+    const live = () => mounted && generation === accountGeneration.current;
     void api<Account>("/friends").then(async result => {
-      if (!live) return;
+      if (!live()) return;
       setAccount(result);
       if (result.auth?.signedIn) {
         setLinksPending(true);
         try {
-          const saved = await loadCards();
-          if (live) setCards(saved);
-        } catch (error) { if (live) setError(describe(error)); }
-        finally { if (live) setLinksPending(false); }
+          const saved = await loadCards(result);
+          if (live()) setCards(saved);
+        } catch (error) { if (live()) setError(describe(error)); }
+        finally { if (live()) setLinksPending(false); }
       }
-    }, error => { if (live) setConnectionError(describe(error)); });
-    return () => { live = false; };
-  }, [connectionCheck, loadCards]);
+    }, error => { if (live()) setConnectionError(describe(error)); });
+    return () => { mounted = false; };
+  }, [connectionCheck, loadCards, recheck]);
 
   useEffect(() => {
     if (createdId) createdLink.current?.scrollIntoView({ block: "nearest" });
   }, [createdId]);
 
-  const recheck = () => {
-    setConnectionError("");
-    setError("");
-    setAccount(undefined);
-    setCards([]);
-    setConnectionCheck(current => current + 1);
-  };
-
-  const run = async (perform: () => Promise<void>) => {
+  const run = async (perform: (live: () => boolean) => Promise<void>) => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
     setError("");
     setNotice("");
-    try { await perform(); }
-    catch (error) { setError(describe(error)); }
-    finally { busyRef.current = false; setBusy(false); }
+    const generation = accountGeneration.current;
+    const live = () => generation === accountGeneration.current;
+    try { await perform(live); }
+    catch (error) { if (live()) setError(describe(error)); }
+    finally { if (live()) { busyRef.current = false; setBusy(false); } }
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void run(async () => {
+    void run(async live => {
       const recipient = audience === "friend" ? friend : audience === "email" ? email.trim() : undefined;
       const fields = { localAgentId: contact.id, name: name.trim(), description: description.trim(), audience,
         ...(recipient && { recipient }), ...(account?.cardProfiles && { includeModel }),
@@ -107,11 +134,16 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       const fingerprint = JSON.stringify(fields);
       if (pending.current?.fingerprint !== fingerprint) pending.current = { fingerprint, clientId: key() };
       const { card, url } = await action<{ card: Card; url: string }>("card-create", { ...fields, clientId: pending.current.clientId });
+      if (!live()) return;
       if (fields.requireApproval && !card.requiresApproval) throw new Error("暂时无法确认这条分享的审批规则，请重试。");
       pending.current = null;
       setCards(current => [{ ...card, url }, ...current.filter(item => item.id !== card.id)]);
       setCreatedId(card.id);
       setNotice("链接已创建");
+      if (account?.cardOwnedShares) {
+        const saved = await loadCards(account).catch(() => undefined);
+        if (saved && live()) setCards(saved);
+      }
     });
   };
   const ready = contact.availability === "ready" && contact.execution?.runtime?.protocol !== "acp";
@@ -141,11 +173,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <p>{contact.configurationError || "请先在本机配置可用于分享对话的模型。"}</p>
       <button type="button" className="im-secondary" onClick={openConfiguration}>打开模型设置</button>
     </div>}
-    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} providers={account.auth?.providers} origin={account.origin} onSignedIn={state => {
-      setLinksPending(true);
-      setAccount(current => ({ ...state, origin: state.origin ?? current?.origin }));
-      void loadCards().then(setCards, error => setError(describe(error))).finally(() => setLinksPending(false));
-    }} />}
+    {account?.enabled && !account.auth?.signedIn && <FriendsSignIn<Account> ownerName="" available={Boolean(account.auth?.available)} providers={account.auth?.providers} origin={account.origin} onSignedIn={recheck} />}
     {account?.enabled && account.auth?.signedIn && ready && <form className="friends-form im-agent-sharing-form" onSubmit={submit}>
       <fieldset className="im-agent-sharing-audience"><legend>谁可以打开</legend>
         {(Object.keys(audiences) as Audience[]).map(value => <label key={value} data-selected={audience === value}>
@@ -178,7 +206,13 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       <button type="submit" className="im-primary" disabled={busy || linksPending || !name.trim() || audience === "friend" && !friend || audience === "email" && !email.trim()} data-testid="im-agent-sharing-create"><Link2 size={15} aria-hidden="true" />创建分享链接</button>
     </form>}
     {cards.length > 0 && <section className="im-agent-sharing-links">
-      <div className="im-agent-sharing-links-heading"><h3>分享链接</h3>{notice && <p role="status">{notice}</p>}</div>
+      <div className="im-agent-sharing-links-heading"><h3>分享链接</h3>{notice && <p role="status">{notice}</p>}
+        {account?.cardOwnedShares && <button type="button" className="friends-text" disabled={busy} data-testid="im-agent-sharing-refresh"
+          onClick={() => void run(async live => {
+            const saved = await loadCards(account);
+            if (live()) setCards(saved);
+          })}>刷新状态</button>}
+      </div>
       {cards.map(card => <div key={card.id} className="friends-card" ref={card.id === createdId ? createdLink : undefined} data-recent={card.id === createdId}>
         {card.expired ? <strong>{card.name} · {audiences[card.audience]}</strong>
           : <ShareField label={`${card.name} · ${audiences[card.audience]}`} value={card.url} testId={`im-agent-sharing-link-${card.id}`} onCopied={setNotice} />}
@@ -186,9 +220,16 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
           {card.expired ? "已到期" : "到期时间"} · {new Date(card.expiresAt).toLocaleString("zh-CN", { dateStyle: "medium", timeStyle: "short" })}
         </p>}
         {card.requiresApproval && <p className="friends-muted" data-testid="im-agent-share-approval-policy">首问需要审批</p>}
+        {card.management && <div data-testid="im-agent-sharing-management">
+          {(card.management.recipientName || card.management.recipientHint) &&
+            <small>{card.management.recipientName || card.management.recipientHint}</small>}
+          <AgentShareStatusDetails management={card.management} />
+        </div>}
         {confirmation === card.id ? <div className="friends-actions"><p>撤销后，访客无法继续通过这条链接聊天。</p>
-          <button type="button" className="friends-button" disabled={busy} onClick={() => void run(async () => {
-            await action("card-revoke", { cardId: card.id });
+          <button type="button" className="friends-button" disabled={busy} onClick={() => void run(async live => {
+            await action("card-revoke", { cardId: card.id, ...(account?.cardOwnedShares && account.profile?.code &&
+              { expectedProfileCode: account.profile.code }) });
+            if (!live()) return;
             setCards(current => current.filter(item => item.id !== card.id));
             setConfirmation(undefined);
           })} data-testid="im-agent-sharing-revoke-confirm">确认撤销</button>

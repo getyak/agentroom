@@ -185,7 +185,8 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const { cards: [restrictedCard] } = await ok(desktop('/friends', { action: 'card-list' }));
   assert.equal(restricted.cardId, restrictedCard.id);
   assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares,
-    [{ id: restricted.cardId, url: restricted.url, audience: 'email', expiresAt: restricted.expiresAt, expired: false, requiresApproval: true }]);
+    [{ id: restricted.cardId, url: restricted.url, name: restrictedCard.name, audience: 'email', expiresAt: restricted.expiresAt,
+      expired: false, requiresApproval: true, management: { status: 'awaiting_recipient', recipientHint: 'm•••@e•••.test' } }]);
   assert.equal((await friendsAction('card-open', { token: restrictedCard.token }, phone.sessionToken)).status, 403);
   const recipientChat = await ok(friendsAction('card-open', { token: restrictedCard.token }, recipient.sessionToken));
   assert.equal(recipientChat.access, 'unrequested');
@@ -194,6 +195,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const pendingRecipient = await ok(friendsAction('card-send', { token: restrictedCard.token,
     conversationId: recipientChat.conversation.id, clientId: randomUUID(), text: directedQuestion }, recipient.sessionToken));
   assert.equal(pendingRecipient.access, 'pending');
+  assert.equal((await ok(mobile('/agents/agent_pi/shares'))).shares[0].management.status, 'awaiting_approval');
   const directedApproval = (await ok(mobile('/state'))).approvals.find(record => record.preview === directedQuestion);
   assert.ok(directedApproval);
   await ok(mobile('/decisions/' + directedApproval.id, { choice: '7d', version: directedApproval.version, clientId: randomUUID() }));
@@ -201,6 +203,9 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal(allowedRecipient.conversation.id, recipientChat.conversation.id);
   assert.equal(allowedRecipient.access, 'allowed');
   assert.equal(allowedRecipient.expiresAt, restricted.expiresAt);
+  assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares[0].management, {
+    status: 'authorized', acceptedAt: clock, authorizedUntil: restricted.expiresAt, recipientHint: 'm•••@e•••.test',
+  });
 
   await ok(mobile('/agents/agent_pi/shares/' + restricted.cardId + '/revoke', {}));
   const replay = await mobile('/agents/agent_pi/share', input);

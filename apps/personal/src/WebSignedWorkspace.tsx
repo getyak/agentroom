@@ -7,6 +7,7 @@ import { WebAccountSessions } from "./WebAccountSessions";
 import { Brand } from "./WebBrand";
 import { ReceivedAgentInvitations } from "./ReceivedAgentInvitations";
 import { WebOwnedAgentSources } from "./WebOwnedAgentSources";
+import { WebOwnedShares } from "./WebOwnedShares";
 import { WebFriendRequests } from "./WebFriendRequests";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
@@ -200,6 +201,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
         <header className="web-page-header"><h1>Agent</h1></header>
         <WebOwnedAgentSources actorCode={code} onSessionChanged={onSessionChanged}
           onOpenChat={(sourceId, agentId) => go({ view: "chats", workspace: `${sourceId}.${agentId}` })} />
+        {state.cardOwnedShares && <WebOwnedShares actorCode={code} revision={state.revision} onSessionChanged={onSessionChanged} />}
         <section className="web-agent-catalog" aria-label="远程 Agent">
           <header><h2>远程 Agent</h2><button type="button" className="web-button" onClick={reload}>刷新</button></header>
           {error && <p className="web-action-error" role="alert">{error}</p>}
