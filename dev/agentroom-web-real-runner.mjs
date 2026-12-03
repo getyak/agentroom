@@ -157,6 +157,8 @@ async function runCLI(args, input) {
 async function verifyRunner(page, origin) {
   await page.getByTestId('web-nav-agents').click();
   const panel = page.getByTestId('runner-panel');
+  await panel.getByTestId('runner-setup-open').click();
+  await panel.getByTestId(`runner-platform-${expectedPlatform}`).check();
   const download = page.waitForEvent('download');
   await panel.getByTestId('runner-download').click();
   const archive = join(work, 'agentroom-runner.tar.gz');
@@ -167,8 +169,6 @@ async function verifyRunner(page, origin) {
   assert.deepEqual(doctor.harnesses, [{ id: 'pi', requiredVersion: '0.85.1', status: 'ready' }]);
   assert.equal(doctor.pairing.status, 'unpaired');
 
-  await panel.getByTestId('runner-setup-open').click();
-  await panel.getByTestId('runner-platform').selectOption(expectedPlatform);
   await panel.getByTestId('runner-harness').selectOption('pi');
   await panel.getByTestId('runner-pair-start').click();
   const pairCode = await panel.getByTestId('runner-pair-code').inputValue();

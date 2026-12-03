@@ -1,10 +1,10 @@
 # 在 AgentRoom 网页使用本机 Agent
 
-在 AgentRoom 网页登录已验证的账号，从「Agents」打开「本机 Agent」。旧的好友页也保留这个入口。运行器支持 Linux、Windows WSL 2 和 macOS。一份安装包可在这些系统上运行，需要 Node.js 22.13 或更新版本及已经配置的 Codex 或 Pi。
+在 AgentRoom 网页登录已验证的账号，从「Agent → 本机 Agent」点击「接入主机」。个人工作区的「设置 → 连接」也可直接打开这个流程。旧的好友页也保留这个入口。运行器支持 Linux、Windows WSL 2 和 macOS。一份安装包可在这些系统上运行，需要 Node.js 22.13 或更新版本及已经配置的 Codex 或 Pi。
 
 ## 安装、配对和启动
 
-1. 在「连接运行设备」选择运行设备的系统。Linux 和 macOS 使用该设备的终端。Windows 用户先在 PowerShell 运行 `wsl --list --verbose` 核对发行版为版本 2，再用 `wsl --distribution <发行版>` 进入该环境，再运行 `cd ~`。Node.js、助手、运行器和私有状态目录都放在同一个发行版的 Linux 文件系统内。首次使用可参考 [Microsoft 的 WSL 安装指南](https://learn.microsoft.com/windows/wsl/install)。
+1. 选择实际执行 Agent 的主机系统。Linux 和 macOS 使用该设备的终端。Windows 用户先在 PowerShell 运行 `wsl --list --verbose` 核对发行版为版本 2，再用 `wsl --distribution <发行版>` 进入该环境，再运行 `cd ~`。Node.js、助手、运行器和私有状态目录都放在同一个发行版的 Linux 文件系统内。首次使用可参考 [Microsoft 的 WSL 安装指南](https://learn.microsoft.com/windows/wsl/install)。
 
    在运行设备上使用「下载运行器」或复制网页命令，下载并解压：
 
