@@ -190,6 +190,13 @@
 .web-owned-approval-review dl { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .web-owned-approval-review dt { color: var(--web-muted); font-size: 13px; }
 .web-owned-approval-review .web-button-primary { color: #fff; background: var(--web-accent); border-color: var(--web-accent); }
+.web-agent-access > p, .web-agent-access h3 { margin: 0; }
+.web-agent-access .friends-row { flex-wrap: wrap; gap: 8px; }
+.web-agent-access .friends-row > span { flex: 1 1 12rem; min-width: 0; }
+.web-agent-access .web-button[aria-pressed="true"] { background: var(--web-tint); color: var(--web-accent); }
+.web-agent-access-summary { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.web-agent-access .web-owned-approval-review dd { white-space: pre-wrap; }
+.web-agent-access select { min-height: 44px; }
 .web-page .friends-panel, .web-conversation-pane .friends-panel { --friends-accent: var(--web-accent); --friends-border: var(--web-line); }
 .web-page .friends-panel > :is(.friends-card, .friends-list), .web-page .friends-panel > .friends-field { background: var(--web-panel); }
 .web-page .friends-panel > .friends-field { border: 1px solid var(--web-line); border-radius: 13px; padding: 12px; }

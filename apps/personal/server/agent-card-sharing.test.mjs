@@ -61,6 +61,175 @@ async function fixture(t) {
   } };
 }
 
+test('a signed-in Web owner decides the exact Agent access request and only the publisher executes it', async t => {
+  const f = await fixture(t);
+  const source = await f.login('access-owner@example.test');
+  const recipient = await f.login('access-reader@example.test', true);
+  const outsider = await f.login('access-other@example.test', true);
+  f.advance(60_001);
+  const browser = await f.login('access-owner@example.test', true);
+  f.advance(60_001);
+  const secondSource = await f.login('access-owner@example.test');
+  const { card } = await f.create(source.auth, {
+    audience: 'email', recipient: 'access-reader@example.test', requireApproval: true, shareDuration: '1d',
+  });
+  const { card: publicCard } = await f.create(secondSource.auth);
+  const guest = await f.open(publicCard, { nickname: 'Separate visitor' });
+  const publicRequest = await f.ok('card-send', {
+    token: publicCard.token, conversationId: guest.conversation.id, clientId: randomUUID(), text: 'A public request',
+  }, guest.auth);
+  const opened = await f.open(card, {}, recipient.auth);
+  const fields = { token: card.token, conversationId: opened.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'A private first question' }, opened.auth);
+  const actorCode = browser.profile.code;
+  const list = (status = 'pending') => f.ok('card-access-requests', { actorCode, status }, browser.auth);
+  assert.equal((await f.raw('card-access-requests', { actorCode })).status, 401);
+  assert.equal((await f.raw('card-access-requests', { actorCode }, outsider.auth)).status, 409);
+  assert.deepEqual((await f.ok('card-access-requests', { actorCode: outsider.profile.code }, outsider.auth)).requests, []);
+  assert.deepEqual(new Set((await list()).requests.map(row => row.requestId)), new Set([sent.pendingRequestId, publicRequest.pendingRequestId]));
+  const request = (await list()).requests.find(row => row.requestId === sent.pendingRequestId);
+  assert.deepEqual(request, {
+    requestId: sent.pendingRequestId, conversationId: opened.conversation.id, agentName: card.name,
+    audience: 'email', requester: opened.conversation.nickname, summary: 'A private first question',
+    requestedAt: f.now, status: 'pending', shareExpiresAt: card.expiresAt,
+  });
+  const proof = { conversationId: request.conversationId, requestId: request.requestId, expectedShareExpiresAt: card.expiresAt };
+  const choice = { ...proof, actorCode, decision: '7d' };
+  assert.equal((await f.raw('card-access-answer', { ...choice, actorCode: recipient.profile.code }, recipient.auth)).status, 404);
+  assert.equal((await f.raw('card-access-answer', { ...choice, expectedShareExpiresAt: null }, browser.auth)).body.error.code, 'card_share_changed');
+  assert.equal((await f.ok('card-work', {}, source.auth)).jobs.length, 0);
+  const { receipt } = await f.ok('card-access-answer', choice, browser.auth);
+  assert.deepEqual(receipt, { requestId: request.requestId, decision: '7d', decidedAt: f.now, expiresAt: card.expiresAt });
+  assert.equal((await f.raw('card-decide', { conversationId: request.conversationId, requestId: request.requestId,
+    decision: 'deny', expectedStatus: 'pending' }, source.auth)).body.error.code, 'card_request_changed');
+  assert.deepEqual((await f.ok('card-access-answer', choice, browser.auth)).receipt, receipt);
+  assert.equal((await f.raw('card-access-answer', { ...choice, decision: '1d' }, browser.auth)).body.error.code, 'card_request_changed');
+  assert.deepEqual((await list()).requests.map(row => row.requestId), [publicRequest.pendingRequestId]);
+  assert.deepEqual((await list('history')).requests.map(row => [row.requestId, row.status, row.decision]), [[request.requestId, 'approved', '7d']]);
+  assert.deepEqual((await f.ok('card-work', {}, secondSource.auth)).jobs, []);
+  const { jobs } = await f.ok('card-work', {}, source.auth);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].id, request.requestId);
+  const claim = randomBytes(32).toString('base64url');
+  await f.ok('card-claim', { jobId: jobs[0].id, claim }, source.auth);
+  await f.ok('card-finish', { jobId: jobs[0].id, claim, text: 'The source reply' }, source.auth);
+  const reply = await f.ok('card-view', fields, opened.auth);
+  assert.equal(reply.conversation.id, request.conversationId);
+  assert.equal(reply.messages.at(-1).text, 'The source reply');
+  assert.doesNotMatch(JSON.stringify(await list('history')), /The source reply|#card=|token|device/i);
+  await f.restart();
+  assert.deepEqual((await f.ok('card-access-answer', choice, browser.auth)).receipt, receipt);
+});
+
+test('concurrent Web and native answers create one receipt, and withdrawn or expired requests cannot run', async t => {
+  const f = await fixture(t);
+  const source = await f.login('access-race-owner@example.test');
+  f.advance(60_001);
+  const web = await f.login('access-race-owner@example.test', true);
+  const { card } = await f.create(source.auth);
+  const publicRequest = async name => {
+    const guest = await f.open(card, { nickname: name });
+    const fields = { token: card.token, conversationId: guest.conversation.id };
+    const sent = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: name }, guest.auth);
+    return { ...fields, requestId: sent.pendingRequestId, auth: guest.auth };
+  };
+  const fields = request => ({ conversationId: request.conversationId, requestId: request.requestId });
+  const webAnswer = (request, decision) => f.raw('card-access-answer', {
+    ...fields(request), actorCode: web.profile.code, expectedShareExpiresAt: null, decision,
+  }, web.auth);
+  const contender = await publicRequest('Contender');
+  const results = await Promise.all([
+    webAnswer(contender, '1d'),
+    f.raw('card-decide', { ...fields(contender), decision: 'deny', expectedStatus: 'pending' }, source.auth),
+  ]);
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const choice = results[0].status === 200 ? '1d' : 'deny';
+  const replay = await webAnswer(contender, choice);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.body.receipt.decision, choice);
+  assert.equal((await f.ok('card-work', {}, source.auth)).jobs.length, choice === 'deny' ? 0 : 1);
+  const withdrawn = await publicRequest('Withdrawn');
+  await f.ok('card-withdraw', { token: card.token, ...fields(withdrawn) }, withdrawn.auth);
+  assert.equal((await webAnswer(withdrawn, 'once')).body.error.code, 'card_request_changed');
+  const expired = await publicRequest('Expired');
+  f.advance(86_400_001);
+  assert.equal((await webAnswer(expired, 'once')).body.error.code, 'card_request_changed');
+  const list = status => f.ok('card-access-requests', { actorCode: web.profile.code, status }, web.auth);
+  assert.deepEqual((await list('pending')).requests, []);
+  const history = (await list('history')).requests;
+  assert.equal(history.find(row => row.requestId === withdrawn.requestId)?.status, 'withdrawn');
+  assert.equal(history.find(row => row.requestId === expired.requestId)?.status, 'expired');
+  assert.deepEqual((await f.ok('card-work', {}, source.auth)).jobs, []);
+});
+
+test('an identical decision can only replay the same reviewed sharing deadline', async t => {
+  const f = await fixture(t);
+  const source = await f.login('access-deadline-owner@example.test');
+  f.advance(60_001);
+  const browser = await f.login('access-deadline-owner@example.test', true);
+  const { card } = await f.create(source.auth, { shareDuration: '1d' });
+  const guest = await f.open(card, { nickname: 'Visitor' });
+  const fields = { token: card.token, conversationId: guest.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'Please review' }, guest.auth);
+  const { renewal } = await f.ok('card-renew', {
+    cardId: card.id, localAgentId: card.localAgentId, expectedExpiresAt: card.expiresAt, shareDuration: '7d', clientId: randomUUID(),
+  }, source.auth);
+  const approval = { conversationId: guest.conversation.id, requestId: sent.pendingRequestId, decision: '7d' };
+  await f.ok('card-decide', { ...approval, expectedStatus: 'pending' }, source.auth);
+  const request = { ...approval, actorCode: browser.profile.code, expectedShareExpiresAt: card.expiresAt };
+  const staleDeadline = await f.raw('card-access-answer', request, browser.auth);
+  assert.equal(staleDeadline.status, 409);
+  assert.equal(staleDeadline.body.error.code, 'card_share_changed');
+  const { receipt } = await f.ok('card-access-answer', { ...request, expectedShareExpiresAt: renewal.expiresAt }, browser.auth);
+  assert.equal(receipt.requestId, sent.pendingRequestId);
+});
+
+test('owner history recovers prior requests from rollback records and excludes direct-share revocations', async t => {
+  const f = await fixture(t);
+  const source = await f.login('legacy-approval-owner@example.test');
+  const recipient = await f.login('legacy-direct-reader@example.test', true);
+  f.advance(60_001);
+  const browser = await f.login('legacy-approval-owner@example.test', true);
+  const { card: direct } = await f.create(source.auth, { audience: 'email', recipient: 'legacy-direct-reader@example.test' });
+  const directChat = await f.open(direct, {}, recipient.auth);
+  const directSent = await f.ok('card-send', { token: direct.token, conversationId: directChat.conversation.id,
+    text: 'Direct access never needed approval', clientId: randomUUID() }, directChat.auth);
+  const directMessage = directSent.messages[0].id;
+  await f.ok('card-decide', { conversationId: directChat.conversation.id, requestId: directMessage, decision: 'deny' }, source.auth);
+  const { card: gated } = await f.create(source.auth, {
+    audience: 'email', recipient: 'legacy-direct-reader@example.test', requireApproval: true,
+  });
+  const gatedChat = await f.open(gated, {}, recipient.auth);
+  const gatedSent = await f.ok('card-send', { token: gated.token, conversationId: gatedChat.conversation.id,
+    text: 'A prior gated request', clientId: randomUUID() }, gatedChat.auth);
+  const gatedRequest = { conversationId: gatedChat.conversation.id, requestId: gatedSent.pendingRequestId };
+  await f.ok('card-decide', { ...gatedRequest, decision: '1d', expectedStatus: 'pending' }, source.auth);
+  await f.ok('card-decide', { ...gatedRequest, decision: 'deny' }, source.auth);
+  const { card: shared } = await f.create(source.auth);
+  const guest = await f.open(shared, { nickname: 'Historical visitor' });
+  const fields = { token: shared.token, conversationId: guest.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, text: 'The old request was approved', clientId: randomUUID() }, guest.auth);
+  await f.ok('card-decide', { conversationId: guest.conversation.id, requestId: sent.pendingRequestId,
+    decision: 'once', expectedStatus: 'pending' }, source.auth);
+  f.advance(3600_001);
+  const next = await f.ok('card-send', { ...fields, text: 'The old runtime did not persist a pending marker', clientId: randomUUID() }, guest.auth);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    db.prepare("UPDATE agent_card_messages SET approval_status='pending',approval_choice=NULL,approval_at=NULL WHERE id=?")
+      .run(sent.pendingRequestId);
+    db.prepare("UPDATE agent_card_messages SET approval_status='denied',approval_choice=NULL,approval_at=NULL WHERE id=?")
+      .run(gatedRequest.requestId);
+    db.prepare("UPDATE agent_card_messages SET approval_status=NULL WHERE id=?").run(next.pendingRequestId);
+  } finally { db.close(); }
+  f.advance(86_400_001);
+  await f.ok('card-view', fields, guest.auth);
+  await f.restart();
+  const { requests } = await f.ok('card-access-requests', { actorCode: browser.profile.code, status: 'history' }, browser.auth);
+  assert.deepEqual(new Map(requests.map(row => [row.requestId, row.status])), new Map([
+    [next.pendingRequestId, 'expired'], [sent.pendingRequestId, 'approved'], [gatedRequest.requestId, 'approved'],
+  ]));
+});
+
 test('the publishing source can extend a live share once without changing its conversation grant', async t => {
   const f = await fixture(t);
   const owner = await f.login('renew-owner@example.test');

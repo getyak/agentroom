@@ -626,9 +626,18 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 | `card-received-send-excerpt` | `targetBinding, sourceId, agentId, threadId, messageId, reviewedReadId, freshReadId, start, end, clientId` | `{accepted:true}`。两枚读取凭据来自同一来源的 `owned-workspace-submit` 精确 `read` 操作。`start` 与 `end` 为 UTF-16 下标，区间包括起点。服务复核两份完整回复、较新的读取须在最近 25 秒内发起、当前来源和目的地权限，以及最多 2000 个 UTF-16 单元 |
 | `card-received-excerpt-receipt` | `clientId` | `{accepted:boolean}`。只读查询当前登录的同一原会话，无正文或任务结果。结果缺失时客户端仍将提交状态视为未知 |
 
-`cardOwnedShares: true` 表示当前账号可调用 `card-owned-shares {actorCode,before?}` 查看自己在各来源设备发出的分享。每页最多 40 条，使用返回的 `nextCursor {createdAt,id}` 续页。条目含名称、受众、创建时间、状态，以及适用的领取时间、授权期限、公开待审数量、好友名或邮箱掩码。新邮箱邀请仅补存掩码，既有邀请仍可查状态。账号列表不返回链接、设备凭据、收件地址摘要、会话标识或消息。来源设备的 `card-list {management:true}` 为原列表加上 `management` 状态，并将其投影到已配对 iPhone 的 `/agents/:id/shares`。没有传入参数时沿用原列表。审批和撤销通过原来源规则处理。
+`cardOwnedShares: true` 表示当前账号可调用 `card-owned-shares {actorCode,before?}` 查看自己在各来源设备发出的分享。每页最多 40 条，使用返回的 `nextCursor {createdAt,id}` 续页。条目含名称、受众、创建时间、状态，以及适用的领取时间、授权期限、公开待审数量、好友名或邮箱掩码。新邮箱邀请仅补存掩码，既有邀请仍可查状态。账号列表不返回链接、设备凭据、收件地址摘要、会话标识或消息。来源设备的 `card-list {management:true}` 为原列表加上 `management` 状态，并将其投影到已配对 iPhone 的 `/agents/:id/shares`。没有传入参数时沿用原列表。分享撤销由原来源处理。
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。
+
+`cardAccessApprovals: true` 表示经过验证的分享者可在 Web「请求」读写 Friends 托管的 Agent 访问申请。它使用与 Mac 和配对 iPhone 相同的会话授权和任务记录。申请详情只含首问，历史提供首问摘要和已知的决定、时间、原授权期限。已分享的源工作区、本机审批和提供方审批继续由各自来源管理。
+
+| 动作 | 参数与结果 |
+| --- | --- |
+| `card-access-requests` | `{actorCode,status?,before?}`。默认 `pending`，也可传 `history`。返回最多 40 条 `requests` 和可选的 `nextCursor {createdAt,id}`。每项提供 `requestId`、`conversationId`、`agentName`、`audience`、`requester`、`summary`、`requestedAt`、`status` 和 `shareExpiresAt` |
+| `card-access-answer` | `{actorCode,conversationId,requestId,decision,expectedShareExpiresAt}`。不限期的链接使用 `null`。同一申请、决定和所审阅的链接期限可重放原 `{receipt:{requestId,decision,decidedAt,expiresAt?}}`。所审阅的期限与新申请或原回执不符时返回 `409 card_share_changed` |
+
+决定在同一事务核验当前登录、申请状态、分享期限和目标身份。授权最迟随链接到期。网页批准只向原发布设备的执行队列添加一个作业。历史的同一回执可重放，既有会话的授权变更仍由原来源处理。旧记录缺少的决定时间和具体选择保持为空。
 
 `cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。
 
