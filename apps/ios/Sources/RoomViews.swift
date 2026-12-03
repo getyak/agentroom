@@ -143,7 +143,9 @@ struct RoomRootView: View {
             .badge(store.approvals.filter(\.isRoomPending).count + store.pendingReceivedAgentCount(at: now))
             Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
                 NavigationStack(path: $friendPath) {
-                    RoomFriendsList(store: store, matrix: matrix, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
+                    RoomFriendsList(store: store, matrix: matrix, openChat: showChat,
+                                    openContact: { friendPath.append(.contact($0)) },
+                                    addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
                         .toolbar {
                             RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
                         }
@@ -989,9 +991,11 @@ private struct RoomFriendsList: View {
     let store: RoomStore
     let matrix: RoomMatrixTransport
     let openChat: (RoomChat) -> Void
+    let openContact: (RoomContactRoute) -> Void
     let addFriend: () -> Void
     let showQR: () -> Void
 
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var search = ""
     @State private var filter = RoomContactDirectoryFilter()
 
@@ -1135,41 +1139,38 @@ private struct RoomFriendsList: View {
     }
 
     private var contactActions: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack {
-                addContactButton.fixedSize(horizontal: true, vertical: false)
-                Spacer(minLength: 12)
-                friendCodeButton.fixedSize(horizontal: true, vertical: false)
-            }
-            VStack(alignment: .leading, spacing: 0) {
-                addContactButton
-                friendCodeButton
+        Group {
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(alignment: .leading, spacing: 0) {
+                    contactAction("Add a friend", symbol: "person.badge.plus", id: "room-add-friend", action: addFriend)
+                    contactAction("My friend code", symbol: "qrcode", id: "room-my-qr", action: showQR)
+                }
+            } else {
+                HStack {
+                    contactAction("Add a friend", symbol: "person.badge.plus", id: "room-add-friend", action: addFriend)
+                    Spacer(minLength: 12)
+                    contactAction("My friend code", symbol: "qrcode", id: "room-my-qr", action: showQR)
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(RoomTheme.accent)
-        .buttonStyle(.borderless)
         .roomDirectoryListRow()
-        .listRowBackground(RoomTheme.surface)
+        .listRowSeparator(.hidden)
     }
 
-    private var addContactButton: some View {
-        Button(action: addFriend) {
-            Label("Add a friend", systemImage: "person.badge.plus")
-                .frame(minHeight: 44)
-                .contentShape(.rect)
+    private func contactAction(_ title: LocalizedStringKey, symbol: String, id: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 6) {
+                Image(systemName: symbol).accessibilityHidden(true)
+                Text(title)
+            }
+            .frame(minHeight: 44)
+            .contentShape(.rect)
         }
-        .accessibilityIdentifier("room-add-friend")
-    }
-
-    private var friendCodeButton: some View {
-        Button(action: showQR) {
-            Label("My friend code", systemImage: "qrcode")
-                .frame(minHeight: 44)
-                .contentShape(.rect)
-        }
-        .accessibilityIdentifier("room-my-qr")
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(id)
     }
 
     private func filterMenu(labels: [String: String], hasHidden: Bool) -> some View {
@@ -1231,7 +1232,7 @@ private struct RoomFriendsList: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("room-friend-\(friend.id)")
-                NavigationLink(value: RoomWorkspaceDestination.contact(route)) {
+                Button { openContact(route) } label: {
                     Image(systemName: "info.circle")
                         .font(.body)
                         .foregroundStyle(RoomTheme.accent)
