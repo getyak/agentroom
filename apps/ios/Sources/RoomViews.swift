@@ -734,7 +734,7 @@ private struct RoomApprovalList: View {
         ForEach(approvals, id: \.id) { approval in
             NavigationLink(value: approval) {
                 RoomIdentityRow(
-                    name: approval.title,
+                    name: approval.displayTitle,
                     detail: approval.summary,
                     kind: .inbox,
                     status: approval.isRoomPending ? nil : approval.roomStateTitle

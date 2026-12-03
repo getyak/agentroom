@@ -159,7 +159,8 @@ extension SourceState {
                      state: approval.state, threadId: approval.threadId.isEmpty ? nil : "workspace/" + sourceId + "/" + approval.threadId,
                      version: approval.version, preview: approval.preview, originalAppOnly: approval.originalAppOnly ?? false,
                      responseState: approval.facts?.response, executionState: approval.facts?.execution,
-                     verificationState: approval.facts?.verification, sourceConsent: consentEvidence(approval))
+                     verificationState: approval.facts?.verification, sourceConsent: consentEvidence(approval),
+                     cardAgentName: Approval.isGuestCardRequest(approval.id) ? approval.cardAgentName : nil)
     }
 
     private func consentEvidence(_ approval: Approval) -> RoomSourceApprovalConsentEvidence? {
@@ -172,6 +173,28 @@ extension SourceState {
 }
 
 extension RoomApproval {
+    var isCardAccessRequest: Bool {
+        let parts = id.split(separator: "/", maxSplits: 1)
+        return threadId == nil && parts.count == 2 && SourceState.Approval.isGuestCardRequest(String(parts[1]))
+    }
+
+    var displayTitle: String {
+        guard isCardAccessRequest, let cardAgentName, !cardAgentName.isEmpty else { return title }
+        return String(localized: "Request to chat with \(cardAgentName)")
+    }
+
+    func displayTitle(for choice: RoomApprovalChoice) -> String {
+        guard isCardAccessRequest else { return choice.title }
+        switch choice.id {
+        case "once": return String(localized: "Allow this conversation")
+        case "1d": return String(localized: "Allow for up to 1 day")
+        case "7d": return String(localized: "Allow for up to 7 days")
+        case "30d": return String(localized: "Allow for up to 30 days")
+        case "deny": return String(localized: "Decline")
+        default: return choice.title
+        }
+    }
+
     var isRoomPending: Bool { state == "pending" }
 
     var roomStateTitle: String {
