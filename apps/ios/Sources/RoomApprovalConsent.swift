@@ -28,7 +28,7 @@ struct RoomApprovalConsent: Identifiable {
 
     func matchesSourceSnapshot(_ source: SourceState) -> Bool {
         guard case .source(let id, _, _, let requestID) = scope, source.sourceId == id,
-              let current = source.approvals.first(where: { $0.id == requestID }) else { return false }
+              let current = source.phoneApprovals.first(where: { $0.id == requestID }) else { return false }
         return approval == source.roomApproval(current)
     }
 
@@ -153,6 +153,14 @@ struct RoomSourceApprovalSubmission: Codable, Equatable {
 }
 
 extension SourceState {
+    var phoneApprovals: [Approval] {
+        approvals.filter { approval in
+            // Older Macs do not send a decision kind. The provider adapter owns this ID namespace.
+            approval.originalAppOnly != true && approval.id.wholeMatch(of: /pdec_[0-9a-f]{40}/) == nil
+                && (approval.state != "pending" || !approval.choices.isEmpty)
+        }
+    }
+
     func roomApproval(_ approval: Approval) -> RoomApproval {
         RoomApproval(id: sourceId + "/" + approval.id, title: approval.title, summary: approval.summary, source: sourceName,
                      choices: approval.choices.map { .init(id: $0.key, title: $0.label) },

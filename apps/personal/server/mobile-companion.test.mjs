@@ -14,7 +14,7 @@ const publicOrigin = 'https://source.example';
 const friendCode = 'AR-3210-7654-BA98';
 const key = () => randomBytes(32).toString('base64url');
 
-async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } = {}) {
+async function fixture(t, configChanges = {}, { refreshAgents, activityRelay, publishNotice } = {}) {
   const path = await mkdtemp(join(tmpdir(), 'agentroom-companion-'));
   let store = new PersonalStore(path);
   let messenger = new Messenger(store);
@@ -54,6 +54,7 @@ async function fixture(t, configChanges = {}, { refreshAgents, activityRelay } =
     sharing,
     refreshAgents,
     activityRelay,
+    publishNotice,
     async verifyOwner(token, expected) {
       if (token !== checkedToken || expected !== ownerCode || !ownerActive) throw new APIError(401, 'mobile_owner_required', 'Test account unavailable');
       if (sourceRetired) throw new APIError(403, 'mobile_source_retired', 'Test source retired');
@@ -445,29 +446,44 @@ test('thread reads and writes stay inside the selected Agent and append once to 
   assert.equal((await f.api(path, { text: 'blocked', clientId: randomUUID() })).status, 401);
 });
 
-test('mobile decisions reject stale versions and original-app-only choices and reuse their source receipt', async t => {
-  const f = await fixture(t);
+test('phone state, alerts and writes include owner requests but exclude provider and original-app approvals', { timeout: 8000 }, async t => {
+  const notices = [];
+  const notified = Promise.withResolvers();
+  const f = await fixture(t, {}, { publishNotice: async ({ noticeId }) => {
+    notices.push(noticeId);
+    if (noticeId === 'dec_a') notified.resolve();
+  } });
   const thread = f.store.get('thread', f.visible.id);
   const createdAt = new Date().toISOString();
   thread.runs.push({ id: 'run_a', status: 'needs_input', messageId: 'none', mode: 'connection' });
   thread.decisions.push(
+    ...[
+      { id: 'dec_original', authority: 'original_app_only', state: 'pending' },
+      { id: 'pdec_pending', kind: 'provider_approval', authority: 'provider', state: 'pending' },
+      { id: 'pdec_history', kind: 'provider_approval', authority: 'provider', state: 'decided' },
+    ].map(fields => ({ ...fields, runId: 'run_a', version: 1, title: 'Source only', createdAt,
+      choices: [{ key: 'aware', label: 'Continue' }] })),
+    { id: 'dec_no_choices', runId: 'run_a', version: 1, state: 'pending', title: 'Waiting', createdAt, choices: [] },
     { id: 'dec_a', runId: 'run_a', version: 2, state: 'pending', title: 'Confirm', summary: 'Approve this invocation',
       preview: '{"target":"fixture"}', createdAt, choices: [{ key: 'reject', label: 'Decline' }] },
-    { id: 'dec_original', runId: 'run_a', version: 1, kind: 'provider_approval', authority: 'original_app_only',
-      state: 'pending', title: 'Source only', summary: 'Answer at source', createdAt, choices: [{ key: 'aware', label: 'Continue' }] },
   );
   f.store.put('thread', thread);
   await f.pair();
   const approvals = (await f.api('/state')).value.approvals;
   assert.equal(approvals.find(item => item.id === 'dec_a').preview, '{"target":"fixture"}');
-  assert.deepEqual(approvals.find(item => item.id === 'dec_original').choices, []);
-  assert.equal(approvals.find(item => item.id === 'dec_original').consentDigest, undefined);
-  assert.equal((await f.api('/decisions/dec_original', { choice: 'aware', version: 1, clientId: randomUUID() })).status, 403);
+  assert.deepEqual(approvals.map(item => item.id).sort(), ['card_' + f.requestId, 'dec_a']);
+  await notified.promise;
+  assert.deepEqual(notices.filter(id => !id.startsWith('card_')), ['dec_a']);
+  for (const id of ['dec_original', 'pdec_pending', 'pdec_history', 'dec_no_choices']) {
+    assert.equal((await f.api('/decisions/' + id, { choice: 'aware', version: 1, clientId: randomUUID() })).status, 403);
+  }
   assert.equal((await f.api('/decisions/dec_a', { choice: 'reject', version: 1, clientId: randomUUID() })).status, 409);
   const decision = { choice: 'reject', version: 2, clientId: randomUUID() };
   assert.equal((await f.api('/decisions/dec_a', decision)).status, 200);
   assert.equal((await f.api('/decisions/dec_a', decision)).status, 200);
-  assert.equal(f.store.get('thread', f.visible.id).decisions[0].version, 3);
+  assert.equal((await f.api('/state')).value.approvals.find(item => item.id === 'dec_a').state, 'decided');
+  assert.deepEqual(f.store.get('thread', f.visible.id).decisions.map(({ id, version }) => [id, version]),
+    [['dec_original', 1], ['pdec_pending', 1], ['pdec_history', 1], ['dec_no_choices', 1], ['dec_a', 3]]);
 });
 
 test('paired consent rejects same-version drift and replays its exact accepted request after a source restart', async t => {

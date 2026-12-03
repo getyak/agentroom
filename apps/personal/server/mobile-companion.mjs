@@ -224,13 +224,17 @@ function approvalCategory(decision) {
   }
 }
 
+function isPhoneDecision(decision) {
+  return decision.kind !== 'provider_approval' && !originalOnly(decision)
+    && (decision.state !== 'pending' || decision.choices?.length > 0);
+}
+
 function projectDecision(decision, thread) {
   const { id, version, state } = decision;
-  const restricted = originalOnly(decision);
   return { id, threadId: thread.id, title: decision.title || thread.title, summary: decision.summary || '',
     ...(typeof decision.preview === 'string' && { preview: decision.preview }),
-    version, state, originalAppOnly: restricted,
-    choices: restricted ? [] : (decision.choices || []).map(({ key, label }) => ({ key, label })),
+    version, state, originalAppOnly: false,
+    choices: (decision.choices || []).map(({ key, label }) => ({ key, label })),
     ...(decision.facts && { facts: { response: decision.facts.response, execution: decision.facts.execution, verification: decision.facts.verification } }) };
 }
 
@@ -564,7 +568,7 @@ export function createMobileCompanion({
   async function notifyPending(readCards) {
     guardRequest();
     const notices = store.list('thread').filter(threadAgent).flatMap(thread => thread.decisions
-      .filter(decision => decision.state === 'pending' && !originalOnly(decision)).map(decision => decision.id));
+      .filter(decision => decision.state === 'pending' && isPhoneDecision(decision)).map(decision => decision.id));
     if (readCards && config.allowSharing && sharing) {
       const { requests } = await sharing.inbox().catch(() => ({ requests: [] }));
       notices.push(...requests.filter(request => request.status === 'pending' && availableAgent(request.localAgentId))
@@ -591,7 +595,7 @@ export function createMobileCompanion({
     const allowedThreads = new Map(threads.map(thread => [thread.id, thread]));
     const sourceIdentity = source();
     const consentKey = config.allowApprovals && consentSigningKey(sourceIdentity);
-    const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId))
+    const approvals = config.allowApprovals ? decisions.read().filter(record => allowedThreads.has(record.threadId) && isPhoneDecision(record))
       .map(record => {
         const approval = projectDecision(record, allowedThreads.get(record.threadId));
         const review = consentKey && consentDigest(approval, sourceIdentity, deviceId, consentKey);
@@ -674,10 +678,11 @@ export function createMobileCompanion({
     await access.revalidate();
     const thread = store.list('thread').find(row => row.decisions?.some(decision => decision.id === id) && threadAgent(row));
     if (!thread) throw missing();
-    if (originalOnly(thread.decisions.find(record => record.id === id))) throw forbidden();
-    decisions.respond(id, command, { type: 'owner' }, review ? (currentThread, decision) => {
+    if (!isPhoneDecision(thread.decisions.find(record => record.id === id))) throw forbidden();
+    decisions.respond(id, command, { type: 'owner' }, (currentThread, decision) => {
       authorize(access.current);
-      if (!threadAgent(currentThread) || originalOnly(decision)) throw forbidden();
+      if (!threadAgent(currentThread) || !isPhoneDecision(decision)) throw forbidden();
+      if (!review) return;
       const approval = projectDecision(decision, currentThread);
       const sourceIdentity = source();
       const consentKey = consentSigningKey(sourceIdentity);
@@ -694,7 +699,7 @@ export function createMobileCompanion({
         // A different fingerprint under the old key blocks its delayed write in the same SQLite transaction.
         store.idempotent(route, legacy.clientId, { retiredMobileApproval: legacy }, () => ({ retired: true }));
       }
-    } : undefined);
+    });
     afterDecision();
     return mobileThreadDetail(requireThread(thread.id));
   }

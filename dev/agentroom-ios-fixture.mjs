@@ -199,6 +199,14 @@ const heldRuns = new Map(liveActivity ? [liveActivity.blockerPrompt, liveActivit
   .map(prompt => [prompt, Promise.withResolvers()]) : []);
 const runReads = new Map();
 let legacySource = false;
+const legacyInbox = process.env.AGENTROOM_IOS_TEST_LEGACY_INBOX === '1';
+const legacyInboxApprovals = [
+  { id: 'pdec_' + 'a'.repeat(40), state: 'pending', originalAppOnly: true, choices: [] },
+  { id: 'pdec_' + 'b'.repeat(40), state: 'pending', originalAppOnly: false, choices: [{ key: 'allow', label: 'Allow' }] },
+  { id: 'legacy_original_only', state: 'pending', originalAppOnly: true, choices: [] },
+  { id: 'pdec_' + 'c'.repeat(40), state: 'decided', originalAppOnly: false, choices: [] },
+  { id: 'legacy_empty_choices', state: 'pending', choices: [] },
+].map((approval, index) => ({ ...approval, title: 'Legacy internal card ' + (index + 1), summary: '', version: 1 }));
 let activityThreadId;
 let loseNextRenewalReply = false;
 let renewalReplayStatus;
@@ -211,6 +219,7 @@ sourceGateway = createServer((request, response) => {
   const runId = liveActivity && activityThreadId && get && request.url.startsWith(runPrefix) ? request.url.slice(runPrefix.length) : null;
   const legacyThread = activityThreadId && get && legacySource && request.url === threadPath;
   const legacyRun = legacySource && runId;
+  const legacyState = legacyInbox && get && request.url === '/api/mobile/v1/state';
   const renew = request.method === 'POST' && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
   const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
     method: request.method, headers: request.headers }, async reply => {
@@ -221,7 +230,7 @@ sourceGateway = createServer((request, response) => {
         return responseJSON(response, { error: { code: 'lost_reply', message: 'Link extension receipt unavailable' } }, 502);
       }
       if (renew) renewalReplayStatus = reply.statusCode;
-      if (reply.statusCode !== 200 || (!runId && !legacyThread)) {
+      if (reply.statusCode !== 200 || (!runId && !legacyThread && !legacyState)) {
         response.writeHead(reply.statusCode, reply.headers);
         reply.on('error', error => response.destroy(error));
         reply.pipe(response);
@@ -230,6 +239,11 @@ sourceGateway = createServer((request, response) => {
       const result = JSON.parse(Buffer.concat(await Array.fromAsync(reply)));
       if (legacyRun) return responseJSON(response, { error: { code: 'mobile_not_found', message: 'Unavailable' } }, 404);
       if (legacyThread) delete result.thread.trackedRuns;
+      if (legacyState) {
+        delete result.approvalConsentDigests;
+        delete result.approvalConsentLegacyReplacement;
+        result.approvals.unshift(...legacyInboxApprovals.map(approval => ({ ...approval, threadId: activityThreadId })));
+      }
       responseJSON(response, result);
       if (result.runId === runId && ['queued', 'running'].includes(result.phase)) exactRead(runId, result.phase).resolve();
     } catch (error) {
@@ -388,7 +402,7 @@ control = createServer(async (request, response) => {
         ...(groupTimelineEnabled && { groupTimeline: true }),
         ...(draftSyncEnabled && { draftSync: true }),
         ...(accountWorkspaceEnabled && { accountWorkspace: true }),
-        ...(matrix && { matrix: matrix.contract }) });
+        ...(legacyInbox && { legacyInbox: true }), ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
       const code = codes.get(emails.phone);

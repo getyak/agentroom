@@ -3759,8 +3759,10 @@ final class RoomStore {
             } else if relationship.state == "pending", relationship.direction == "incoming" {
                 let id = "request/" + person.code
                 friendRequests[id] = relationship
-                todo.append(RoomApproval(id: id, title: "Friend request", summary: person.name, source: "Friends",
-                                         choices: [.init(id: "accept", title: "Accept"), .init(id: "decline", title: "Decline")],
+                todo.append(RoomApproval(id: id, title: String(localized: "Friend request"), summary: person.name,
+                                         source: String(localized: "Friends"),
+                                         choices: [.init(id: "accept", title: String(localized: "Accept")),
+                                                   .init(id: "decline", title: String(localized: "Decline"))],
                                          state: "pending", version: relationship.version))
             }
         }
@@ -3841,7 +3843,7 @@ final class RoomStore {
                     return chat
                 }
                 if online {
-                    todo += state.approvals.map { approval in
+                    todo += state.phoneApprovals.map { approval in
                         let id = state.sourceId + "/" + approval.id
                         decisionRoutes[id] = DecisionRoute(source: SourceRoute(sourceId: state.sourceId, value: approval.id),
                                                            version: approval.version)
