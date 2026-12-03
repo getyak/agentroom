@@ -32,6 +32,7 @@
 .friends-panel .friends-person { text-align: start; min-width: 0; color: inherit; }
 .friends-panel small { display: block; color: inherit; opacity: .76; font-size: .79rem; overflow-wrap: anywhere; }
 .friends-list > .friends-row { border-top: 1px solid var(--friends-border); padding-top: 8px; }
+.friends-draft-preview { margin: 0; max-block-size: 40vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .friends-muted { opacity: .72; }
 .friends-profile-agents { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .friends-email-person { display: flex; align-items: center; gap: 8px; }
