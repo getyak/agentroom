@@ -12,7 +12,7 @@ import { PairedRunnerService } from './paired-runner-service.mjs';
 import { createPairedRunnerClient, pairedRunnerPlatform, runPairedRunner } from './paired-runner-worker.mjs';
 import { pairedRunnerArchive } from './paired-runner-distribution.mjs';
 import { openFriendsService } from './friends-service.mjs';
-import { PersonalStore } from './store.mjs';
+import { PersonalStore, digest } from './store.mjs';
 
 const owner = { code: 'AR-0000-0000-0001' };
 const other = { code: 'AR-0000-0000-0002' };
@@ -27,7 +27,7 @@ const setup = t => {
   const web = (action, data = {}, session = owner) => service.act({ action, ...data }, { session });
   const cli = (action, data, token) => service.act({ action, ...data }, { authorization: token && 'Runner ' + token });
   const pair = (code = web('start-pair').code, platform = 'linux') => cli('pair', { code, name: 'Workshop', harness: 'codex', platform });
-  return { web, cli, pair, advance: ms => { time += ms; }, restart: () => { service = new PairedRunnerService(db, () => time); } };
+  return { db, web, cli, pair, advance: ms => { time += ms; }, restart: () => { service = new PairedRunnerService(db, () => time); } };
 };
 
 test('pairing is verified-account owned, expiring, role-bound, and single use', t => {
@@ -46,6 +46,38 @@ test('pairing is verified-account owned, expiring, role-bound, and single use', 
   const expired = web('start-pair').code;
   advance(10 * 60_000);
   rejected(404, () => pair(expired));
+});
+
+test('targeted pairing survives restart and accepts only the selected runtime and harness', t => {
+  const { web, cli, pair, restart } = setup(t);
+  assert.throws(() => web('start-pair', { platform: 'wsl2' }), { status: 400 });
+  assert.throws(() => web('start-pair', { platform: 'win32', harness: 'pi' }), { status: 400 });
+  const { code } = web('start-pair', { platform: 'wsl2', harness: 'pi' });
+  restart();
+  assert.throws(() => cli('pair', { code, name: 'Windows', platform: 'linux', harness: 'pi' }),
+    { status: 409, code: 'runner_pair_target_mismatch' });
+  assert.throws(() => pair(code, 'wsl2'), { status: 409, code: 'runner_pair_target_mismatch' });
+  assert.deepEqual(web('state').runners, []);
+  const { runner } = cli('pair', { code, name: 'Windows', platform: 'wsl2', harness: 'pi' });
+  assert.equal(runner.platform, 'wsl2');
+  assert.equal(runner.harness, 'pi');
+  assert.equal(runner.status, 'waiting');
+  rejected(404, () => cli('pair', { code, name: 'Windows', platform: 'wsl2', harness: 'pi' }));
+});
+
+test('an older server can still issue legacy codes but cannot consume a scoped code', t => {
+  const { db, web, pair } = setup(t);
+  const { code } = web('start-pair', { platform: 'wsl2', harness: 'codex' });
+  const legacyLookup = db.prepare('SELECT owner FROM runner_pair_codes WHERE code_hash=? AND expires_at>?');
+  assert.equal(legacyLookup.get(digest(code), Date.now()), undefined);
+
+  // The previous release uses a positional INSERT into the three-column table.
+  const legacyCode = randomBytes(12).toString('base64url');
+  db.prepare('DELETE FROM runner_pair_codes WHERE owner=?').run(owner.code);
+  db.prepare('INSERT INTO runner_pair_codes VALUES (?,?,?)').run(digest(legacyCode), owner.code, Date.now() + 60_000);
+  assert.equal(legacyLookup.get(digest(legacyCode), Date.now()).owner, owner.code);
+  rejected(404, () => pair(code, 'wsl2'));
+  assert.equal(pair(legacyCode).runner.platform, 'linux');
 });
 
 test('stale browser account pins cannot replace a pairing code or operate the active account’s runners', t => {

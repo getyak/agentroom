@@ -16,7 +16,8 @@ const inventory = () => ({ status, profiles: status === 'available' ? 1 : null, 
   { id: 'codex', name: 'Codex', providers: { total: 3, selected: 1 }, mcp: { enabled: count, names: ['Synthetic MCP'], truncated: false }, skills: { enabled: 1, names: ['Synthetic-skill-' + 'x'.repeat(80)], truncated: false }, prompts: 1 },
   { id: 'pi', name: 'Pi', providers: { total: 0, selected: 0 }, mcp: null, skills: null, prompts: 0 },
 ] : [] });
-const server = await createPersonalServer({ dataDir: join(state, 'data'), port: 0, staticDir: resolve('apps/personal/dist'),
+const server = await createPersonalServer({ dataDir: join(state, 'data'), port: 0, staticDir: resolve(process.env.AGENTROOM_AGENT_CARD_STATIC_DIR || 'apps/personal/dist'),
+  friendsOrigin: 'http://127.0.0.1:1',
   codexCommand: '/missing-synthetic', discoverLocalAgents: async () => ({ agents: [] }), discoverCcSwitch: async () => inventory() });
 let browser;
 const errors = [], checks = [];
@@ -29,6 +30,10 @@ try {
   page.on('console', event => { if (event.type() === 'error') errors.push(event.text()); });
   await page.goto(`http://127.0.0.1:${server.address().port}`);
   await page.getByTestId('im-settings').click(); await page.getByTestId('personal-tab-connections').click();
+  await expect(page.getByTestId('personal-local-runtime-heading')).toHaveText('本机助手');
+  const platform = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform];
+  await expect(page.getByTestId('personal-local-runtime-platform')).toHaveText(platform);
+  await expect(page.getByTestId('personal-connect-runner')).toHaveAttribute('href', 'http://127.0.0.1:1/app?view=agents');
   const panel = page.getByTestId('personal-cc-switch');
   await expect(panel).toBeVisible();
   assert.equal(await panel.getAttribute('open'), null);

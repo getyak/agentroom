@@ -15,6 +15,7 @@ import { hasTormieNoteActions, isTormieNoteCommand, parseTormieNoteCommand, torm
 import { directGroupRecipient, explicitGroupPlan, followupGroupReply, mentionedHandles } from './group-routing.mjs';
 
 const SELF = 'self';
+const currentDevice = process.platform === 'darwin' ? '这台 Mac' : '本机';
 const policies = ['auto', 'mention', 'always', 'manual'];
 const fail = (message, status = 400, code = 'bad_request') => { throw new APIError(status, code, message); };
 const text = (value, max, fallback = '') => {
@@ -32,7 +33,7 @@ export class Messenger {
     this.store = store; this.options = options;
     this.workspaces = new AgentWorkspaces(store, options.workspaceOptions);
     if (!store.get('contact', SELF)) store.put('contact', { id: SELF, kind: 'human', name: '你', handle: 'you',
-      description: '这台 Mac 的使用者', instructions: '', color: 'blue', version: 1, availability: 'self', createdAt: now() });
+      description: currentDevice + '的使用者', instructions: '', color: 'blue', version: 1, availability: 'self', createdAt: now() });
   }
 
   sync(detected) {
@@ -41,7 +42,7 @@ export class Messenger {
       const handle = agent.id.length <= 32 ? agent.id : `acp-${digest(agent.id).slice(0, 24)}`;
       const naming = discoveredContactName(previous, agent.name, agent.name, handle);
       this.putDiscovered({ id: contactId, kind: 'agent', name: agent.name, handle,
-        description: '这台 Mac 上的助手', instructions: '', color: agent.id === 'codex' ? 'blue' : 'violet',
+        description: currentDevice + '上的助手', instructions: '', color: agent.id === 'codex' ? 'blue' : 'violet',
         createdAt: now(), ...previous, ...naming, version: (previous?.version || 1) + (previous && previous.name !== naming.name ? 1 : 0), added: previous ? previous.added !== false : false, discovered: true, binding: { type: 'local', localAgentId: agent.id },
         availability: !agent.installed ? 'not_installed' : !agent.execution.supported ? 'unsupported' : agent.auth.status === 'configured' || agent.execution.protocol === 'acp' && agent.auth.status === 'unknown' ? 'ready' : 'login_required',
         profile: agent.profile || null, quota: agent.quota || null, profileCheckedAt: detected.checkedAt || now(), availabilityReason: agent.execution.reason || '', providerName: agent.name });
@@ -95,11 +96,11 @@ export class Messenger {
     const threads = this.store.list('thread').filter(thread => thread.purpose !== 'matrix_dm_agent');
     const runs = threads.flatMap(thread => thread.runs).filter(run => run.contactId === contact.id);
     let presence = contact.kind !== 'agent' ? null : node ? { ...nodePresence(node), ...(observed?.activity || {}), deviceAccess: observed?.deviceAccess }
-      : chatBinding?.type === 'local' ? { state: !configurationError && (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: '这台 Mac',
+      : chatBinding?.type === 'local' ? { state: !configurationError && (base?.availability || contact.availability) === 'ready' ? 'online' : 'attention', deviceName: currentDevice,
         ...(configurationError ? { reason: configurationError } : {}),
         running: runs.filter(run => ['running', 'verifying'].includes(run.status)).length, waiting: runs.filter(run => run.status === 'needs_input').length, lastSeenAt: null }
       : native ? { state: native.status === 'ready' ? 'online' : native.status === 'reconnecting' ? 'reconnecting' : native.status === 'starting' ? 'unknown' : 'attention',
-        deviceName: '这台 Mac', reason: native.status === 'starting' ? '正在连接原服务' : native.status === 'ready' ? '' : '原服务连接未恢复', lastSeenAt: null }
+        deviceName: currentDevice, reason: native.status === 'starting' ? '正在连接原服务' : native.status === 'ready' ? '' : '原服务连接未恢复', lastSeenAt: null }
       : { state: connection ? this.options.a2aPresence?.(connection) || 'unknown' : 'offline', deviceName: '', lastSeenAt: null };
     let remoteAvailability = null;
     if (node) {

@@ -39,8 +39,8 @@ export function DeviceSharing({ onRefresh }: { onRefresh: () => Promise<void> })
     setRecipient(grant.recipientAddress); setSelected(grant.contactIds.filter(id => contacts.some(contact => contact.id === id))); setInvite(null);
   };
   return <section className="integration-section device-sharing" data-testid="device-sharing" aria-labelledby="device-sharing-title">
-    <div className="integration-section-heading"><h3 id="device-sharing-title"><Monitor size={17} />共享这台 Mac</h3><span className={`device-state ${data?.state === "online" ? "online" : ""}`} data-testid="device-sharing-state">{data?.state === "online" ? "共享中" : data?.enabled ? "等待连接" : "未开启"}</span></div>
-    <p className="integration-intro">选定 Agent 和接收设备即可共享。Agent 在这台 Mac 上用来源账号运行，沿用自己的工具权限和审批流程。</p>
+    <div className="integration-section-heading"><h3 id="device-sharing-title"><Monitor size={17} />共享此设备</h3><span className={`device-state ${data?.state === "online" ? "online" : ""}`} data-testid="device-sharing-state">{data?.state === "online" ? "共享中" : data?.enabled ? "等待连接" : "未开启"}</span></div>
+    <p className="integration-intro">选定 Agent 和接收设备即可共享。Agent 在此设备上用来源账号运行，沿用自己的工具权限和审批流程。</p>
     {data && <form className="connection-form" data-testid="device-sharing-form" onSubmit={event => { event.preventDefault(); void perform(async () => {
       setInvite(null);
       if (data.state !== "online" || name.trim() !== data.name || host !== data.host) await saveListener();
@@ -64,6 +64,6 @@ export function DeviceSharing({ onRefresh }: { onRefresh: () => Promise<void> })
     {data?.requests?.length ? <details className="device-sharing-requests"><summary>来自其他设备的请求 · {data.requests.length}</summary>{data.requests.map(request => <div className="integration-instance" key={request.id}><span>{request.contactName}<small>{({ completed: "已回复", working: "正在处理", submitted: "等待处理", unknown: "需要核查", failed: "未完成", "input-required": "等待处理" } as Record<string, string>)[request.state] || request.state}</small></span><button className="text-button" data-testid="device-sharing-open-request" onClick={() => window.dispatchEvent(new CustomEvent("agentroom:open-device-request", { detail: request.threadId }))}>查看请求</button></div>)}</details> : null}
     {(error || data?.error) && <p className="error-text" role="alert" data-testid="device-sharing-error">{error || data?.error}</p>}
     {notice && <p className="integration-notice" role="status">{notice}</p>}
-    <p className="integration-note">关闭窗口后仍可共享。退出 AgentRoom 或 Mac 休眠后，对方会看到离线。</p>
+    <p className="integration-note">关闭窗口后仍可共享。退出 AgentRoom 或 设备休眠后，对方会看到离线。</p>
   </section>;
 }

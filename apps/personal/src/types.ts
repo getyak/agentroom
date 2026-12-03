@@ -34,6 +34,8 @@ export type LocalAgent = {
 };
 export type Integrations = {
   checkedAt: string;
+  hostPlatform?: string;
+  runnerSetupUrl?: string | null;
   agents: LocalAgent[];
   selectedLocalAgentId: LocalAgentId;
   presets: { id: string; name: string; description: string; account: string; connectionId: string | null }[];

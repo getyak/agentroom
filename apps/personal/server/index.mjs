@@ -949,7 +949,8 @@ export async function createPersonalServer(options = {}) {
         const detected = await localAgents(method === 'POST');
         const agents = detected.agents.map(({ quota, ...agent }) => ({ ...agent,
           ...(quota ? { quota: publicAgentInfo({ quota }).quota } : {}) }));
-        return json(response, 200, { ...detected, agents, ccSwitch: await ccSwitch(), nodes: remoteNodes.list(), selectedLocalAgentId: store.get('setting', 'local-agent')?.agentId || 'codex',
+        return json(response, 200, { ...detected, agents, hostPlatform: process.platform,
+          runnerSetupUrl: friends.origin && new URL('/app?view=agents', friends.origin).href, ccSwitch: await ccSwitch(), nodes: remoteNodes.list(), selectedLocalAgentId: store.get('setting', 'local-agent')?.agentId || 'codex',
           presets: presets.map(({ id: presetId, name, description, account, url: endpoint }) => ({ id: presetId, name, description, account,
             connectionId: store.list('connection').find(item => item.type === 'mcp' && item.url === endpoint)?.id || null })) });
       }

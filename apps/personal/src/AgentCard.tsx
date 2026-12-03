@@ -31,7 +31,7 @@ export function AgentCard({ contact }: { contact: Contact }) {
   const account = (fresh || contact).localCodexAccount;
   const planLabel: Record<string, string> = { free: "Free", go: "Go", plus: "Plus", pro: "Pro", team: "Team", business: "Business", enterprise: "Enterprise", edu: "Edu" };
   const plan = account?.plan && planLabel[account.plan];
-  const location = (fresh || contact).presence?.deviceName || (local ? "这台 Mac" : binding ? "服务接入" : "接入待配置");
+  const location = (fresh || contact).presence?.deviceName || (local ? "本机" : binding ? "服务接入" : "接入待配置");
   const LocationIcon = local ? Laptop : (fresh || contact).presence?.deviceName ? Monitor : Globe;
   const deviceAccess = (fresh || contact).presence?.deviceAccess;
   const deviceCapability = deviceAccess && { tools: "可聊天和使用工具", chat: "仅聊天", source: "需在来源设备或受信任的设备使用" }[deviceAccess];

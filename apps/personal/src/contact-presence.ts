@@ -68,7 +68,7 @@ export function contactStatus(contact: ContactPresenceInput): ContactStatus {
     detail = p?.reason || (contact.availability === "ready" ? statusLabels.configured : undefined);
   }
   const lastSeenAt = p?.lastSeenAt && p.state !== "online" && Number.isFinite(Date.parse(p.lastSeenAt)) ? p.lastSeenAt : undefined;
-  const deviceName = p?.deviceName || (local || native ? "这台 Mac" : contact.availability !== "disconnected" ? contact.providerName : undefined);
+  const deviceName = p?.deviceName || (local || native ? "本机" : contact.availability !== "disconnected" ? contact.providerName : undefined);
   return { kind, label: label ?? statusLabels[kind], detail, deviceName, lastSeenAt };
 }
 
@@ -82,7 +82,7 @@ export function presenceText(contact: ContactPresenceInput): string {
 
 export function contactDescription(contact: Contact): string {
   const description = contact.description;
-  if (contact.discovered && description === "这台 Mac 上的助手" && contact.agentOrigin === "local") return "";
+  if (contact.discovered && ["这台 Mac 上的助手", "本机上的助手"].includes(description ?? "") && contact.agentOrigin === "local") return "";
   if (contact.discovered && description === `${contact.presence?.deviceName} 上的助手` && contact.agentOrigin === "remote-device") return "";
-  return description || (contact.kind === "human" ? "保存在这台 Mac 的联系人" : "");
+  return description || (contact.kind === "human" ? "保存在此工作区的联系人" : "");
 }

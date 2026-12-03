@@ -56,7 +56,7 @@ export function WorkspaceWelcome({ data, contacts, friends, friendsOffline, onCo
       <button disabled={busy} data-testid="workspace-welcome-connect" onClick={() => void complete("connect")}><Settings2 size={17} />先连接助手</button>
     </div>
     {quickContacts.length > 0 && <div className="workspace-quick"><span>也可以直接找已连接的伙伴</span><div>{quickContacts.map(contact => <button disabled={busy} key={contact.id} data-testid={`im-quick-${contact.id}`} onClick={() => void complete("chat", contact)}><Avatar contact={contact} size="small" />{contactDisplayName(contact)}</button>)}</div></div>}
-    <small>聊天保存在这台 Mac。连接助手后，选定的对话会交给相应模型处理。</small>
+    <small>聊天保存在此工作区。连接助手后，选定的对话会交给相应模型处理。</small>
     {error && <p className="im-error" role="alert">{error}</p>}
   </section>;
 }

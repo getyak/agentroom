@@ -664,7 +664,7 @@ Global personal workspace operation errors use `im-error`.
 
 ### CC Switch configuration inventory
 
-Connections → 这台 Mac includes collapsed `personal-cc-switch` details. Client summaries use `personal-cc-switch-<codex|claude|pi|gemini|opencode>`. Read failure renders `personal-cc-switch-unavailable`, with retry through existing `personal-integrations-refresh`; an absent database renders nothing. MCP/Skills names expand progressively. Unknown schema values say 未识别. Configuration does not grant execution or import extensions into contacts.
+Connections → 本机助手（`personal-local-runtime-heading`，已知系统显示于 `personal-local-runtime-platform`） includes collapsed `personal-cc-switch` details. Client summaries use `personal-cc-switch-<codex|claude|pi|gemini|opencode>`. Read failure renders `personal-cc-switch-unavailable`, with retry through existing `personal-integrations-refresh`; an absent database renders nothing. MCP/Skills names expand progressively. Unknown schema values say 未识别. Configuration does not grant execution or import extensions into contacts.
 
 ## Roo setup and shared groups (GET-547)
 
@@ -735,7 +735,7 @@ Mac 在支持的服务上通过 `im-agent-share-duration` 选择分享链接期�
 - iPhone 的待处理分享入口为 `room-received-agent-inbox`，在联系人中使用 `room-agent-owner-<ownerCode>` 打开 `room-agent-owner-detail`。每个 Agent 卡的标题为 `room-received-agent-card-<agentId>`。接受、拒绝、已开放聊天和状态分别为 `room-received-agent-accept-<id>`、`room-received-agent-decline-<id>`、`room-received-agent-open-<id>` 和 `room-received-agent-status-<id>`。到期时间为 `room-received-agent-expiry-<id>`，查看访问权限为 `room-received-agent-access-<id>`。分页和重试使用 `room-received-agent-more` 与 `room-received-agent-retry`。
 - iPhone 的 Friends 私聊可通过 `room-chat-contact` 打开同一联系人详情。详情优先显示好友服务中的当前名称，并显示好友代码、当前服务的主机名及关系状态。私人备注名和笔记独立显示。收到定向 Agent 邀请的联系人可以查看和处理邀请。好友和互相关注的人还可打开私聊。通过详情打开会话后，返回键回到详情。
 - iPhone 联系人页通过 `room-edit-contact` 调整分类。编辑控件使用 `room-contact-alias`、`room-contact-note`、`room-contact-new-tag`、`room-contact-add-tag`、`room-contact-favorite`、`room-contact-hide`、`room-contact-save` 和 `room-contact-cancel`。列表使用 `room-contact-tag-filter` 和 `room-show-hidden-contacts`。
-- 运行器配对 `runner-panel`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 、`runner-ask-revoke` 和 `runner-revoke`。
+- 运行器配对 `runner-panel`、`runner-setup-open`、`runner-platform`、`runner-wsl-help`、`runner-harness`、`runner-download`、`runner-install-command`、`runner-pair-start`、`runner-pair-code`、`runner-pair-command`。对话 `runner-open-<id>`、`runner-chat`、`runner-messages`、`runner-message`、`runner-reply-<jobId>`、`runner-send`、`runner-load-older`、`runner-cancel-<jobId>` 、`runner-ask-revoke` 和 `runner-revoke`。
 
 ## 浏览器工作区
 

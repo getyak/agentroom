@@ -4,7 +4,7 @@ import { avatarChoices, defaultAgentAvatar, normalizeAgentAvatar } from './agent
 export const agentCardIcons = ['auto', 'spark', 'code', 'research', 'write', 'compass', 'brain', 'person'];
 
 export function agentCardDetails(contact, harness) {
-  const description = contact?.discovered && contact.description === '这台 Mac 上的助手' ? '' : contact?.description;
+  const description = contact?.discovered && ['这台 Mac 上的助手', '本机上的助手'].includes(contact.description) ? '' : contact?.description;
   return {
     description: (typeof description === 'string' ? description : '')
       .replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/gu, '').trim().slice(0, 300),
