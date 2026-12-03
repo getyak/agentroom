@@ -304,6 +304,10 @@
 "Refresh" = "刷新";
 
 "Continue with Apple" = "通过 Apple 继续";
+"Restoring your session…" = "正在恢复登录状态…";
+"Loading sign-in options…" = "正在加载登录方式…";
+"Couldn’t load sign-in options." = "暂时无法加载登录方式。";
+"No sign-in methods are available." = "当前服务没有可用的登录方式。";
 "Continue with Google" = "通过 Google 继续";
 "Use the same email on your iPhone and Mac to find your friends." = "用同一邮箱登录 iPhone 和 Mac，即可找回好友。";
 "Use an email code" = "使用邮箱验证码";

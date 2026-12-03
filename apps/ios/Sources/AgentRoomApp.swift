@@ -38,6 +38,9 @@ struct AgentRoomApp: App {
                     accountSession: store.accountSessionID, signedInCode: store.session?.code)) {
                     await store.observeAgentRunActivity()
                 }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+                    store.restoreAgentRunActivityContext()
+                }
                 .onReceive(NotificationCenter.default.publisher(for: .agentRoomDeviceToken)) { notice in
                     guard let token = notice.object as? String else { return }
                     Task { await store.updatePushToken(token) }
