@@ -25,5 +25,7 @@ SDK 的 Swift `SendHandle` 暴露取消与重试方法，事务在房间队列�
 ## 可交付范围
 
 1. 纯文本先交付精确修订和三种提交结果。宿主回归覆盖未调用、相同文本的新修订、未知状态和旧路由迟到的回调。后续原生验收可用现有发送入口压住最终 HTTP，验证一次点击只入队一次，换房间和恢复后不会重复投递或自动撤回。
-2. 精确文本回复可沿用标准 SDK `sendReply`，从当前账号、选中时间线中已载入的可见原事件发起。先只支持可解密且未撤回、未编辑的标准文本目标。点击时记录目标事件 ID，在调用前重验房间、成员、加密和同一原事件。目标失效时保留可编辑文本供用户查看，发送普通消息需要新的明确操作。合成验收核对两个服务上的密文、准确引用和对端解密，覆盖等待期间撤回、切换或目标离开当前范围。SDK 会自行生成回复关系并可继承线程关系，首版需要验证目标分类和实际线上的关系，尤其避免将旧引用内容带入不符合范围的回复。 [固定 SDK 回复实现](https://github.com/matrix-org/matrix-rust-sdk/blob/f4a94ad6141846f9ddaa8be5117260d1311196b9/crates/matrix-sdk-ui/src/timeline/mod.rs#L473-L484) · [Matrix 事件关系](https://spec.matrix.org/latest/client-server-api/#forming-relationships-between-events)
+2. 精确文本回复使用标准 SDK `sendReply`。首版仅支持当前标准房间中已载入、已解密、未经编辑或撤回的 `m.text` 原事件，排除已有回复关系、线程成员和线程根。选中时只保存事件 ID、发送者和时间线标识，摘要从当前可见事件取。调用 SDK 前核对设备身份，核对服务端房间创建、Megolm 和当前成员状态与 SDK 的事件 ID 一致，再核对当前 SDK 原事件。最后通过相同设备令牌读取指定房间的原始事件，要求准确的房间、事件、发送者和 Megolm 密文，且外层没有关系、撤回或替换。设备或时间线变化时拒绝提交。无法验证原消息时保留草稿，用户可以重新选择，或明确移除引用后再按发送。 [固定 SDK 回复实现](https://github.com/matrix-org/matrix-rust-sdk/blob/f4a94ad6141846f9ddaa8be5117260d1311196b9/crates/matrix-sdk-ui/src/timeline/mod.rs#L473-L484) · [Matrix 事件关系](https://spec.matrix.org/latest/client-server-api/#forming-relationships-between-events)
 3. 如果将来要求在最后一个 HTTP 请求发出前再次应用当前页面授权，固定 Swift 接口还缺这层公有钩子。先以 SDK 自身房间队列和 Matrix 授权为边界，收窄对用户的承诺。保持附件发送、自定义联系人房写入、重启后的应用层恢复和显式撤回各自有独立的验收。
+
+发送前身份确认到交付 SDK 最多接受 10 秒，最后一次原事件读取最多接受 4 秒。Friends 会话变更（包括同账号重新登录）、离开前台或切换时间线会使旧预检失效。原事件仍可能在最后一次响应之后被撤回，SDK 队列得以继续处理已提交的用户操作。两服 iPhone 夹具覆盖原事件精确引用、对端解密、已有引用不可选，以及发送前撤回后保留输入。压住最终 HTTP 与切换账号的设备验收需要单独运行。

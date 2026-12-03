@@ -53,6 +53,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let plaintextFileId: String
     }
 
+    private struct MatrixReplyEvents: Decodable {
+        let originalId: String
+        let replyId: String
+    }
+
     private struct MatrixUnsupportedAttachmentEvents: Decodable {
         let videoId: String
         let audioId: String
@@ -694,6 +699,35 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let peerSent: Status = try await read("matrix-peer-send", at: endpoint)
         XCTAssertTrue(peerSent.ok)
         wait(app.staticTexts["Encrypted message from desktop."])
+        let replyEvents: MatrixReplyEvents = try await read("matrix-peer-prepare-native-reply", at: endpoint)
+        wait(identified("room-matrix-message-" + replyEvents.replyId, in: app))
+        XCTAssertFalse(app.buttons["room-matrix-reply-to-" + replyEvents.replyId].exists)
+        let replyButton = app.buttons["room-matrix-reply-to-" + replyEvents.originalId]
+        let composer = app.textFields["room-matrix-message-composer"]
+        let send = app.buttons["room-matrix-message-send"]
+        tap(replyButton)
+        wait(identified("room-matrix-reply-draft", in: app))
+        tap(composer)
+        composer.typeText("Exact iPhone reply.")
+        tap(send)
+        let verifiedReply: Status = try await read("matrix-peer-verify-native-reply", at: endpoint)
+        XCTAssertTrue(verifiedReply.ok)
+        XCTAssertTrue(identified("room-matrix-reply-draft", in: app).waitForNonExistence(timeout: 15))
+
+        tap(replyButton)
+        tap(composer)
+        composer.typeText("Encrypted message from iPhone.")
+        let removedOriginal: Status = try await read("matrix-peer-redact-native-reply-original", at: endpoint)
+        XCTAssertTrue(removedOriginal.ok)
+        wait(identified("room-matrix-reply-draft-unavailable", in: app))
+        XCTAssertEqual(composer.value as? String, "Encrypted message from iPhone.")
+        XCTAssertFalse(send.isEnabled)
+        tap(app.buttons["room-matrix-reply-draft-remove"])
+        XCTAssertTrue(send.isEnabled)
+        tap(send)
+        let verified: Status = try await read("matrix-peer-verify", at: endpoint)
+        XCTAssertTrue(verified.ok)
+
         let images: MatrixImageEvents = try await read("matrix-peer-send-images", at: endpoint)
         let receivedImage = identified("room-matrix-message-" + images.encryptedImageId, in: app)
         wait(receivedImage)
@@ -747,13 +781,6 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let removedVideo: Status = try await read("matrix-peer-redact-unsupported", at: endpoint)
         XCTAssertTrue(removedVideo.ok)
         XCTAssertTrue(video.waitForNonExistence(timeout: 25))
-
-        let composer = app.textFields["room-matrix-message-composer"]
-        tap(composer)
-        composer.typeText("Encrypted message from iPhone.")
-        tap(app.buttons["room-matrix-message-send"])
-        let verified: Status = try await read("matrix-peer-verify", at: endpoint)
-        XCTAssertTrue(verified.ok)
 
         let afterRedaction: MatrixImageEvents = try await read("matrix-peer-send-images", at: endpoint)
         tap(app.buttons["room-matrix-preview-" + afterRedaction.encryptedImageId])

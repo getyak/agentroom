@@ -73,6 +73,9 @@
 "Message failed to send" = "消息发送失败";
 "Reply" = "回复";
 "Replying" = "正在回复";
+"Replying to message" = "正在回复消息";
+"Remove reply" = "移除引用";
+"Reply unavailable. Select the original again or remove the reply." = "无法回复这条消息。请重新选择原消息，或移除引用。";
 "Message reactions" = "消息回应";
 "Reaction unconfirmed" = "回应尚未确认";
 "Retry reaction" = "重试回应";

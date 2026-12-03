@@ -509,14 +509,7 @@ final class RoomMatrixTransport {
               case .file(let contentFile) = message.msgType, let file = RoomMatrixEncryptedTextFile(contentFile),
               file.revision == preview.revision, previous.map({ $0.file == file }) != false
         else { throw RoomMatrixPreviewError.unavailable }
-        let creation = try await room.stateEvents(eventType: .roomCreate)
-        let encryption = try await room.stateEvents(eventType: .roomEncryption)
-        let membership = try await room.stateEvents(eventType: .roomMember)
-        guard let createID = creation.first(where: { $0.stateKey.isEmpty })?.eventId,
-              let encryptionID = encryption.first(where: { $0.stateKey.isEmpty })?.eventId,
-              let memberID = membership.first(where: { $0.stateKey == session.account.userId })?.eventId
-        else { throw RoomMatrixPreviewError.unavailable }
-        let sdkGeneration = RoomMatrixPreviewStateEvent.Generation(creationID: createID, encryptionID: encryptionID, membershipID: memberID)
+        let sdkGeneration = try await Self.sdkRoomGeneration(room, userID: session.account.userId)
         try Task.checkCancellation()
         let wireStart = ContinuousClock.now
         let proof = try await attachmentProof(roomID: preview.roomID, messageID: preview.messageID,
@@ -569,21 +562,44 @@ final class RoomMatrixTransport {
 
     private func attachmentProof(roomID: String, messageID: String, sender: String, session: MatrixSavedSession,
                                  requireOriginal: Bool = false) async throws -> AttachmentProof {
-        let home = session.account.homeserver
-        let path = "_matrix/client/v3/rooms"
-        async let state = http.call([RoomMatrixPreviewStateEvent].self, origin: home, path: path, token: session.accessToken,
-                                    maximumResponseBytes: 1024 * 1024, pathComponents: [roomID, "state"])
-        async let wire = http.call(RoomMatrixPreviewWireEvent.self, origin: home, path: path, token: session.accessToken,
-                                   maximumResponseBytes: 128 * 1024, pathComponents: [roomID, "event", messageID])
-        let (events, event) = try await (state, wire)
+        async let state = roomStateGeneration(roomID: roomID, session: session, requireOriginal: requireOriginal)
+        async let wire = rawRoomEvent(roomID: roomID, eventID: messageID, session: session)
+        let (generation, event) = try await (state, wire)
         let matches = requireOriginal
             ? event.matchesOriginal(room: roomID, event: messageID, sender: sender)
             : event.matches(room: roomID, event: messageID, sender: sender)
+        guard matches else { throw RoomMatrixPreviewError.unavailable }
+        return (generation, event)
+    }
+
+    private func rawRoomEvent(roomID: String, eventID: String, session: MatrixSavedSession) async throws -> RoomMatrixPreviewWireEvent {
+        try await http.call(RoomMatrixPreviewWireEvent.self, origin: session.account.homeserver,
+            path: "_matrix/client/v3/rooms", token: session.accessToken,
+            maximumResponseBytes: 128 * 1024, pathComponents: [roomID, "event", eventID])
+    }
+
+    private func roomStateGeneration(roomID: String, session: MatrixSavedSession, requireOriginal: Bool) async throws
+        -> RoomMatrixPreviewStateEvent.Generation {
+        let events = try await http.call([RoomMatrixPreviewStateEvent].self, origin: session.account.homeserver,
+            path: "_matrix/client/v3/rooms", token: session.accessToken,
+            maximumResponseBytes: 1024 * 1024, pathComponents: [roomID, "state"])
         guard let generation = RoomMatrixPreviewStateEvent.generation(in: events, userID: session.account.userId,
-            requireOriginal: requireOriginal), matches else {
+                                                                    requireOriginal: requireOriginal) else {
             throw RoomMatrixPreviewError.unavailable
         }
-        return (generation, event)
+        return generation
+    }
+
+    private static func sdkRoomGeneration(_ room: Room, userID: String) async throws -> RoomMatrixPreviewStateEvent.Generation {
+        let creation = try await room.stateEvents(eventType: .roomCreate)
+        let encryption = try await room.stateEvents(eventType: .roomEncryption)
+        let membership = try await room.stateEvents(eventType: .roomMember)
+        guard let createID = creation.first(where: { $0.stateKey.isEmpty })?.eventId,
+              let encryptionID = encryption.first(where: { $0.stateKey.isEmpty })?.eventId,
+              let memberID = membership.first(where: { $0.stateKey == userID })?.eventId else {
+            throw RoomMatrixPreviewError.unavailable
+        }
+        return .init(creationID: createID, encryptionID: encryptionID, membershipID: memberID)
     }
 
     private static func attachment(for preview: RoomMatrixImagePreview, sender: String, timeline: Timeline) async throws -> RoomMatrixEncryptedImage {
@@ -633,31 +649,69 @@ final class RoomMatrixTransport {
         }
     }
 
-    func send(roomId: String, text: String, owner: RoomMatrixOwner, timelineID: UUID,
+    func send(roomId: String, submission: RoomMatrixComposerState.Submission, owner: RoomMatrixOwner, timelineID: UUID,
               isPending: @MainActor () -> Bool) async -> RoomMatrixSendOutcome {
-        guard self.owner == owner, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard self.owner == owner, !submission.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               let client, let selection = selectedTimeline, selection.roomId == roomId, selection.id == timelineID,
               let timeline = selection.timeline, !Task.isCancelled, isPending() else { return .notInvoked }
         let currentEpoch = epoch
         let content: RoomMessageEventContentWithoutRelation
+        let reply = submission.replyTarget
+
+        func isCurrentReply(_ target: RoomMatrixReplyTarget, saved: MatrixSavedSession) -> Bool {
+            !Task.isCancelled && isPending() && self.owner == owner && account == saved.account
+                && session?.owner == owner && session?.accessToken == saved.accessToken
+                && isCurrent(currentEpoch, selection: selection)
+                && target.original(in: messages[roomId] ?? [], timelineID: openTimelineID(roomID: roomId, owner: owner)) != nil
+        }
 
         do {
             guard let room = try client.getRoom(roomId: roomId),
                   try await room.latestEncryptionState() == .encrypted, await Self.isEligible(room),
                   isCurrent(currentEpoch, selection: selection), !Task.isCancelled, isPending() else {
-                report("This room is no longer available for encrypted messages.",
-                       epoch: currentEpoch, selection: selection)
+                if reply == nil {
+                    report("This room is no longer available for encrypted messages.", epoch: currentEpoch, selection: selection)
+                }
                 return .notInvoked
             }
-            content = try messageEventContentNew(msgtype: .text(content: .init(body: text, formatted: nil)))
+            content = try messageEventContentNew(msgtype: .text(content: .init(body: submission.text, formatted: nil)))
+            if let reply {
+                guard let saved = session, isCurrentReply(reply, saved: saved) else { return .notInvoked }
+                let start = ContinuousClock.now
+                let identity = try await http.call(RoomMatrixPreviewIdentity.self, origin: saved.account.homeserver,
+                    path: "_matrix/client/v3/account/whoami", token: saved.accessToken, maximumResponseBytes: 4096)
+                guard identity.userID == saved.account.userId, identity.deviceID == saved.account.deviceId,
+                      isCurrentReply(reply, saved: saved) else { return .notInvoked }
+                let generation = try await roomStateGeneration(roomID: roomId, session: saved, requireOriginal: true)
+                guard try await Self.sdkRoomGeneration(room, userID: saved.account.userId) == generation,
+                      isCurrentReply(reply, saved: saved) else { return .notInvoked }
+                let original = try await timeline.getEventTimelineItemByEventId(eventId: reply.eventID)
+                guard let row = MatrixTimelineListener.message(original),
+                      RoomMatrixReplyTarget(row, timelineID: timelineID) == reply,
+                      isCurrentReply(reply, saved: saved) else { return .notInvoked }
+
+                // Keep this as the final asynchronous proof before handing the reply to the SDK.
+                let wireStart = ContinuousClock.now
+                let wire = try await rawRoomEvent(roomID: roomId, eventID: reply.eventID, session: saved)
+                let now = ContinuousClock.now
+                guard now < start.advanced(by: .seconds(10)), now < wireStart.advanced(by: .seconds(4)),
+                      wire.matchesReplyTarget(room: roomId, event: reply.eventID, sender: reply.sender),
+                      isCurrentReply(reply, saved: saved) else { return .notInvoked }
+            }
         } catch {
-            report("Couldn’t queue the encrypted message.", epoch: currentEpoch, selection: selection)
+            if reply == nil {
+                report("Couldn’t queue the encrypted message.", epoch: currentEpoch, selection: selection)
+            }
             return .notInvoked
         }
 
         do {
             // The stock handle acknowledges the local queue. The timeline owns the send receipt.
-            _ = try await timeline.send(msg: content)
+            if let reply {
+                _ = try await timeline.sendReply(msg: content, eventId: reply.eventID)
+            } else {
+                _ = try await timeline.send(msg: content)
+            }
             return .queueAccepted
         } catch {
             return .unknown
@@ -983,7 +1037,11 @@ private final class MatrixTimelineListener: TimelineListener {
     }
 
     private static func message(_ source: TimelineItem) -> RoomMatrixMessage? {
-        guard let event = source.asEvent(), case .msgLike(let content) = event.content else { return nil }
+        source.asEvent().flatMap(message)
+    }
+
+    static func message(_ event: EventTimelineItem) -> RoomMatrixMessage? {
+        guard case .msgLike(let content) = event.content else { return nil }
         let id: String
         switch event.eventOrTransactionId {
         case .eventId(let eventId): id = eventId
@@ -996,6 +1054,7 @@ private final class MatrixTimelineListener: TimelineListener {
         var textFileRevision: Data?
         var replyTo: String?
         var isRemoteOriginal = false
+        var supportsTextReply = false
         switch content.kind {
         case .message(let message):
             let shield = event.isRemote ? event.lazyProvider.getShields(strict: true) : nil
@@ -1019,6 +1078,10 @@ private final class MatrixTimelineListener: TimelineListener {
             switch message.msgType {
             case .text:
                 body = .text(message.body)
+                supportsTextReply = isRemoteOriginal && event.localSendState == nil && event.canBeRepliedTo
+                    && event.forwarder == nil && shield != .red(code: .mismatchedSender)
+                    && content.inReplyTo == nil && content.threadRoot == nil && content.threadSummary == nil
+                    && RoomMatrixReplyTarget.isOriginalDecryptedText(event.lazyProvider.latestJson(), eventID: id, sender: event.sender)
             case .image(let image):
                 // The SDK serializes a MediaSource as "file" for encrypted media or "url" for clear media.
                 // Keep the attachment keys and MXC locator out of the timeline projection.
@@ -1069,7 +1132,7 @@ private final class MatrixTimelineListener: TimelineListener {
         return RoomMatrixMessage(id: id, body: body, sender: event.sender, isMine: event.isOwn,
                                  time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state,
                                  imageRevision: imageRevision, replyTo: replyTo, isRemoteOriginal: isRemoteOriginal,
-                                 textFileRevision: textFileRevision)
+                                 textFileRevision: textFileRevision, supportsTextReply: supportsTextReply)
     }
 
     private static func displayText(_ value: String?, limit: Int, isReply: Bool) -> String? {

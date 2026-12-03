@@ -71,6 +71,57 @@ struct RoomMatrixSendStateTest {
         precondition(composer.text == oldRoom.text && composer.isPending(newRoom) && !composer.hasUnknownOutcome)
         composer.complete(newRoom, outcome: .notInvoked)
         precondition(composer.canSend && composer.text == oldRoom.text)
-        print("Matrix composer covers exact draft settlement, known refusal, unknown submission, and stale route completion.")
+
+        tryReplyDrafts()
+        print("Matrix composer covers exact drafts, original reply scope, refusal, unknown outcomes and stale results.")
+    }
+
+    private static func tryReplyDrafts() {
+        let timeline = UUID()
+        let original = RoomMatrixMessage(id: "$original", body: .text("Original"),
+            sender: "@peer:example.test", isMine: false, time: nil, state: .sent,
+            imageRevision: nil, replyTo: nil, isRemoteOriginal: true, supportsTextReply: true)
+        let reply = RoomMatrixReplyTarget(original, timelineID: timeline)!
+        precondition(reply.original(in: [original], timelineID: timeline) == original)
+        precondition(reply.original(in: [original], timelineID: UUID()) == nil)
+        precondition(reply.original(in: [], timelineID: timeline) == nil)
+        precondition(reply.original(in: [original, original], timelineID: timeline) == nil)
+        var ineligible = original
+        ineligible.supportsTextReply = false
+        precondition(reply.original(in: [ineligible], timelineID: timeline) == nil)
+
+        var editor = RoomMatrixComposerState()
+        editor.replaceText("My reply")
+        editor.selectReply(reply)
+        let refused = editor.begin()!
+        precondition(refused.replyTarget == reply)
+        editor.removeReply()
+        precondition(editor.replyTarget == reply, "An in-progress reply keeps its selected target")
+        editor.complete(refused, outcome: .notInvoked)
+        precondition(editor.text == "My reply" && editor.replyIsUnavailable && editor.begin() == nil)
+        editor.removeReply()
+        let plain = editor.begin()!
+        precondition(plain.text == refused.text && plain.replyTarget == nil)
+        editor.complete(plain, outcome: .notInvoked)
+
+        editor.selectReply(reply)
+        let queued = editor.begin()!
+        editor.replaceText("New edit")
+        editor.complete(queued, outcome: .queueAccepted)
+        precondition(editor.text == "New edit" && editor.replyTarget == reply && editor.canSend)
+        let unchanged = editor.begin()!
+        editor.complete(unchanged, outcome: .queueAccepted)
+        precondition(editor.text.isEmpty && editor.replyTarget == nil)
+
+        editor.replaceText("Unknown reply")
+        editor.selectReply(reply)
+        let unknown = editor.begin()!
+        editor.complete(unknown, outcome: .unknown)
+        editor.removeReply()
+        precondition(editor.text == unknown.text && editor.hasUnknownOutcome && editor.begin() == nil)
+        editor = RoomMatrixComposerState()
+        editor.selectReply(reply)
+        editor.complete(unknown, outcome: .notInvoked)
+        precondition(editor.replyTarget == reply && !editor.replyIsUnavailable && !editor.hasUnknownOutcome)
     }
 }
