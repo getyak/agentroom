@@ -518,10 +518,14 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         capture("Received Agents under their owner", in: app)
         tapListItem(identified("room-edit-contact", in: app), in: app)
         enterFixtureText("Source collaborator", into: identified("room-contact-alias", in: app))
-        enterFixtureText("Research partners", into: identified("room-contact-new-tag", in: app))
-        tap(identified("room-contact-add-tag", in: app))
+        let newTag = app.textFields["room-contact-new-tag"]
+        enterFixtureText("Research partners", into: newTag)
+        newTag.typeText("\n")
+        wait(app.staticTexts["Research partners"])
         tap(identified("room-contact-favorite", in: app))
-        tap(identified("room-contact-save", in: app))
+        let save = app.buttons["room-contact-save"]
+        XCTAssertTrue(save.wait(for: \.isEnabled, toEqual: true, timeout: 8))
+        tap(save)
         reveal(identified("room-contact-private-alias", in: app), in: app)
         tapListItem(identified("room-edit-contact", in: app), in: app)
         XCTAssertEqual(identified("room-contact-alias", in: app).value as? String, "Source collaborator")
