@@ -10,6 +10,7 @@ import { digest } from './store.mjs';
 
 const sourceOrigin = 'https://workspace.example';
 const sourceId = 'sample-source';
+const appleServerRetryMinimum = 15 * 60_000;
 const randomToken = () => randomBytes(32).toString('base64url');
 
 async function fixture(t, push = null) {
@@ -853,7 +854,7 @@ test('Friends alerts waiting for transport skip exact messages already read on a
 });
 
 test('a same-account read cancels exact DM and group alert retries after service restart', { timeout: 5000 }, async t => {
-  const { call, login, notices, restart, addTime } = await fixture(t, attempt => attempt <= 2 ? 503 : 200);
+  const { call, login, notices, restart, databasePath, addTime } = await fixture(t, attempt => attempt <= 2 ? 503 : 200);
   const sender = await login('sender'), recipient = await login('recipient');
   addTime(60_001);
   const web = await login('recipient', true);
@@ -870,9 +871,14 @@ test('a same-account read cancels exact DM and group alert retries after service
     { cookie: web.cookie })).messageId, direct.message.id);
   assert.equal((await call('read-position', recipient.token, { ...cursor, groupId, messageId: group.message.id })).messageId, group.message.id);
 
-  addTime(1001);
+  addTime(appleServerRetryMinimum);
   await restart();
   assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group']);
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    assert.equal(db.prepare(`SELECT
+      (SELECT count(*) FROM mobile_push_delivery) + (SELECT count(*) FROM mobile_push_group_delivery) AS count`).get().count, 0);
+  } finally { db.close(); }
   assert.equal((await send('send', { code: recipient.code })).status, 200);
   assert.equal((await send('group-send', { groupId })).status, 200);
   assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group', 'friend', 'group']);
@@ -900,7 +906,7 @@ test('queued legacy DM and group alerts keep retrying when their exact message i
   try { db.exec('DROP TABLE mobile_push_message_events'); }
   finally { db.close(); }
 
-  addTime(1001);
+  addTime(appleServerRetryMinimum);
   await restart();
   assert.deepEqual(notices.slice(2).sort((a, b) => a.payload.kind.localeCompare(b.payload.kind)),
     notices.slice(0, 2).sort((a, b) => a.payload.kind.localeCompare(b.payload.kind)));
@@ -931,10 +937,12 @@ test('leaving a Friends group discards queued group pushes before transport deli
   assert.deepEqual(notices.map(({ payload }) => payload.kind), ['group', 'friend']);
 });
 
-test('a transient group push stays queued across a Friends service restart', { timeout: 5000 }, async t => {
+test('an APNs 5xx group alert waits a full 15 minutes after the response across Friends restarts', { timeout: 5000 }, async t => {
+  const firstResponse = Promise.withResolvers();
   const retried = Promise.withResolvers();
-  const { call, login, notices, restart, addTime } = await fixture(t, attempt => {
-    if (attempt === 1) return 503;
+  t.after(() => firstResponse.resolve(503));
+  const { call, login, notices, restart, databasePath, now, addTime } = await fixture(t, attempt => {
+    if (attempt === 1) return firstResponse.promise;
     retried.resolve();
     return 200;
   });
@@ -944,7 +952,20 @@ test('a transient group push stays queued across a Friends service restart', { t
   const input = { groupId, text: 'Retry after restart', clientId: randomUUID() };
   assert.equal((await call('group-send', sender.token, input)).status, 200);
   assert.equal(notices.length, 1);
-  addTime(1001);
+  addTime(4_000);
+  firstResponse.resolve(503);
+  assert.equal((await call('group-view', recipient.token, { groupId })).status, 200);
+  const db = new DatabaseSync(databasePath, { readOnly: true });
+  try {
+    const delivery = db.prepare('SELECT next_at,attempt FROM mobile_push_group_delivery').get();
+    assert.equal(delivery.attempt, 1);
+    assert.equal(delivery.next_at, now() + appleServerRetryMinimum);
+  } finally { db.close(); }
+
+  addTime(appleServerRetryMinimum - 1);
+  await restart();
+  assert.equal(notices.length, 1, 'no transport attempt one millisecond before the persisted floor');
+  addTime(1);
   await restart();
   await retried.promise;
   assert.equal((await call('group-send', sender.token, input)).status, 200);
@@ -953,26 +974,27 @@ test('a transient group push stays queued across a Friends service restart', { t
   assert.match(notices[0].collapseId, /^[a-f0-9]{64}$/);
 });
 
-test('transient APNs errors retry an existing delivery without duplicating a successful event', async t => {
-  let resolveRetried;
-  const retried = new Promise(resolve => { resolveRetried = resolve; });
-  const { call, login, notices, addTime } = await fixture(t, attempt => {
-    if (attempt === 1) return 503;
-    resolveRetried();
-    return 200;
-  });
-  const owner = await login('owner');
-  await call('mobile-push-register', owner.token, { token: 'aa'.repeat(32) });
-  await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
-  const event = { sourceId, noticeId: 'durable-retry', kind: 'approval' };
-  assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
-  assert.equal(notices.length, 1);
-  addTime(1001);
-  await call('mobile-push-event', owner.token, event);
-  await retried;
-  await call('mobile-push-event', owner.token, event);
-  assert.equal(notices.length, 2);
-  assert.deepEqual(notices[0], notices[1]);
+test('APNs throttling and an unknown network outcome keep the short alert retry', async t => {
+  for (const outcome of ['throttled', 'network']) {
+    await t.test(outcome, async t => {
+      const { call, login, notices, restart, addTime } = await fixture(t, attempt => {
+        if (attempt > 1) return 200;
+        if (outcome === 'throttled') return 429;
+        throw new Error('Synthetic APNs connection loss');
+      });
+      const owner = await login('owner');
+      await call('mobile-push-register', owner.token, { token: 'aa'.repeat(32) });
+      await call('mobile-source-publish', owner.token, { sourceId, sourceOrigin, sourceName: 'Workspace', agents: [] });
+      const event = { sourceId, noticeId: 'durable-retry', kind: 'approval' };
+      assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
+      assert.equal(notices.length, 1);
+      addTime(1_000);
+      await restart();
+      assert.equal((await call('mobile-push-event', owner.token, event)).status, 200);
+      assert.equal(notices.length, 2);
+      assert.deepEqual(notices[0], notices[1]);
+    });
+  }
 });
 
 test('an eligible queued legacy notification receives the account and service scope before replay', async t => {
@@ -986,7 +1008,7 @@ test('an eligible queued legacy notification receives the account and service sc
   const db = new DatabaseSync(databasePath);
   try { db.exec("UPDATE mobile_push_delivery SET payload=json_remove(payload, '$.recipientCode', '$.recipientService')"); }
   finally { db.close(); }
-  addTime(1001);
+  addTime(appleServerRetryMinimum);
   await restart();
   assert.equal(notices.length, 2);
   assert.equal(notices[1].payload.recipientCode, owner.code);
@@ -1006,7 +1028,7 @@ test('a queued direct notification is dropped when the pair loses messaging acce
   assert.equal(notices.length, 1);
   assert.equal((await call('respond', friend.token, { code: owner.code, version: relationship.version, decision: 'remove' })).status, 200);
   assert.equal((await call('messages', friend.token, { code: owner.code })).status, 403);
-  addTime(1001);
+  addTime(appleServerRetryMinimum);
   await restart();
   const db = new DatabaseSync(databasePath, { readOnly: true });
   try { assert.equal(db.prepare('SELECT count(*) AS count FROM mobile_push_delivery').get().count, 0); }
@@ -1029,7 +1051,7 @@ test('a queued approval notification is dropped when its source is retired', asy
   };
   assert.equal(deliveryCount(), 1);
   assert.equal((await call('mobile-source-remove', owner.token, { sourceId })).status, 200);
-  addTime(1001);
+  addTime(appleServerRetryMinimum);
   await restart();
   assert.equal(deliveryCount(), 0);
   assert.equal((await call('mobile-push-event', owner.token, event)).status, 400);
