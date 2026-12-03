@@ -50,6 +50,21 @@ try {
   await expect(panel.getByTestId('runner-install-command')).toHaveCount(0);
   await page.screenshot({ path: join(evidence, 'runner-platforms.png') });
 
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.getByTestId('runner-platform-wsl2').check();
+  await expect(panel.getByTestId('runner-wsl-help')).toContainText('wsl --list --verbose');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await panel.getByTestId('runner-setup').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidence, 'runner-platform-windows-narrow.png') });
+  await panel.getByTestId('runner-harness').selectOption('pi');
+  await panel.getByTestId('runner-pair-start').click();
+  const pairCommand = panel.getByTestId('runner-pair-command');
+  await expect(pairCommand).toHaveValue(/--harness pi$/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: service.origin });
+  await panel.getByTestId('runner-pair-command-copy').click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await pairCommand.inputValue());
+  await page.setViewportSize({ width: 820, height: 920 });
+
   await page.goto(service.origin + '/friends');
   await expect(panel).toBeVisible();
   await panel.evaluate(details => { details.open = true; });
@@ -62,11 +77,6 @@ try {
   await mac.press('ArrowRight');
   await expect(panel.getByTestId('runner-platform-wsl2')).toBeChecked();
   await expect(panel.getByTestId('runner-wsl-help')).toContainText('wsl --list --verbose');
-  await page.setViewportSize({ width: 390, height: 844 });
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  await panel.getByTestId('runner-setup').scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(evidence, 'runner-platform-windows-narrow.png') });
-  await page.setViewportSize({ width: 820, height: 920 });
   await panel.getByTestId('runner-pair-start').click();
   const windowsCode = await panel.getByTestId('runner-pair-code').inputValue();
   await assert.rejects(createPairedRunnerClient(service.origin).act('pair', {
