@@ -548,7 +548,7 @@ private struct RoomChatList: View {
                 if store.canMute(chat) { muteChat(chat, preference: preference) }
             }
         } preview: {
-            RoomChatRow(chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
+            RoomChatRow(store: store, chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
                 .roomContextPreview()
         }
     }
@@ -1204,7 +1204,8 @@ private struct RoomFriendsList: View {
                     }
                 }
             }
-            if filter.scope == .all && query.isEmpty && (hasArchived || filter.showHidden) {
+            if filter.scope == .all && query.isEmpty && (hasArchived || filter.showHidden)
+                && (!visible.isEmpty || !encryptedContacts.isEmpty) {
                 Button {
                     filter.showHidden.toggle()
                 } label: {
