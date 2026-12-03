@@ -54,8 +54,27 @@ struct RoomFriendsHistoryModelsTest {
         history.replaceLatest([row("12"), row("14"), row("15")], cursor: "12", generation: 7)
         precondition(history.messages.map(\.id) == ["12", "14", "15"] && history.cursor == "12")
 
+        verifyMessageTimeGroups()
         verifyPaginationSurvivesUnrelatedRefresh()
         verifyGroupAccessAfterDenial()
+    }
+
+    private static func verifyMessageTimeGroups() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let minute = Date(timeIntervalSince1970: 1_765_929_600)
+        func row(_ id: String, _ time: Date?, senderID: String = "friend", isAgent: Bool = false) -> RoomMessage {
+            RoomMessage(id: id, text: id, sender: "Shared name", isMine: false, time: time, isAgent: isAgent, senderId: senderID)
+        }
+        let first = row("one", minute)
+        precondition(first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(59)), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(60)), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: row("two", minute.addingTimeInterval(-1)), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: row("two", minute, senderID: "other-friend"), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: row("two", minute, isAgent: true), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: row("two", nil), calendar: calendar))
+        precondition(row("untimed", nil).sharesTimeGroup(with: row("also-untimed", nil), calendar: calendar))
+        precondition(!first.sharesTimeGroup(with: nil, calendar: calendar))
     }
 
     private static func verifyPaginationSurvivesUnrelatedRefresh() {
