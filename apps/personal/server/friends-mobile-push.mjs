@@ -298,6 +298,10 @@ function applePushTransport(env, { openSession = connect, clock = Date.now } = {
 
 export function mobilePushFromEnv(env, options) {
   const transport = applePushTransport(env, options);
+  const requiredEnvironment = env.AGENTROOM_APNS_REQUIRED_ENV;
+  if (requiredEnvironment && transport?.environment !== requiredEnvironment) {
+    throw new Error('AgentRoom APNs configuration is missing or does not match AGENTROOM_APNS_REQUIRED_ENV');
+  }
   if (!transport) return;
   const clock = options?.clock ?? Date.now;
   return (token, payload, collapseId) => transport.send(token, payload, {
