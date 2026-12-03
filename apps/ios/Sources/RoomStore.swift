@@ -258,6 +258,9 @@ final class RoomStore {
 
     private struct SourceThread: Decodable { let thread: SourceState.Thread? }
     private struct OwnedAgentCardReply: Decodable { let profile: RoomAgentCardProfile? }
+    @ObservationIgnored private var portraitCache: [RoomPortraitRequest: UIImage] = [:]
+    @ObservationIgnored private var portraitLoads: [RoomPortraitRequest: Task<UIImage?, Never>] = [:]
+
     private struct AgentCardPortraitReply: Decodable { let portraitPng: String? }
     private struct SharedPreviewReply: Decodable {
         struct Card: Decodable {
@@ -2796,13 +2799,107 @@ final class RoomStore {
         return result.profile
     }
 
-    func receivedAgentPortrait(_ invitation: RoomReceivedAgentInvitation) async -> String? {
-        guard invitation.agent.profile?.avatar != nil, let current = account else { return nil }
+    func avatar(for chat: RoomChat) -> RoomAvatarContent {
+        switch chat.kind {
+        case .friend: return .init(personID: chat.id)
+        case .group: return .init(members: (chats.first { $0.id == chat.id } ?? chat).avatarMembers)
+        case .agent: return chat.agentID.map { agentAvatar($0) } ?? .init()
+        }
+    }
+
+    func agentAvatar(_ id: String) -> RoomAvatarContent {
+        if let cached = sharedCards[id], cached.canRead, let profile = cached.card.avatarProfile {
+            return .init(profile: profile, request: profile.avatar.map { avatar in
+                .init(sessionID: accountSessionID, route: .shared(id, cached.card.invitationID), avatar: avatar)
+            })
+        }
+        guard let appearance = agents.first(where: { $0.id == id })?.appearance else { return .init() }
+        return .init(profile: appearance.cardProfile, request: appearance.hasImage
+            ? .init(sessionID: accountSessionID, route: .workspace(id), avatar: appearance.avatar, revision: appearance.photo)
+            : nil)
+    }
+
+    func groupAgentAvatar(_ id: String, groupID: String) -> RoomAvatarContent {
+        guard let appearance = groupDetails[groupID]?.agents.first(where: { $0.id == id })?.appearance else { return .init() }
+        return .init(profile: appearance.cardProfile, request: appearance.hasImage
+            ? .init(sessionID: accountSessionID, route: .group(groupID, id), avatar: appearance.avatar, revision: appearance.photo)
+            : nil)
+    }
+
+    func invitationAvatar(_ invitation: RoomReceivedAgentInvitation) -> RoomAvatarContent {
+        let profile = invitation.agent.profile
+        return .init(profile: profile, request: profile?.avatar.map { avatar in
+            .init(sessionID: accountSessionID, route: .received(invitation.id), avatar: avatar)
+        })
+    }
+
+    func avatar(for message: RoomMessage, in chat: RoomChat) -> RoomAvatarContent {
+        if message.isMine { return .init(personID: session?.code) }
+        if chat.kind == .agent { return avatar(for: chat) }
+        if chat.kind == .group, message.isAgent, let id = message.senderId {
+            return groupAgentAvatar(id, groupID: chat.id)
+        }
+        return .init(personID: message.senderId ?? (chat.kind == .friend ? chat.id : nil))
+    }
+
+    func canLoadPortrait(_ request: RoomPortraitRequest) -> Bool {
+        guard account != nil, request.sessionID == accountSessionID else { return false }
+        switch request.route {
+        case .workspace(let id): return agentAvatar(id).request == request
+        case .group(let groupID, let id): return groupAgentAvatar(id, groupID: groupID).request == request
+        case .shared(let id, _): return agentAvatar(id).request == request
+        case .received(let id):
+            return receivedAgentInvitations.first(where: { $0.id == id }).map { invitationAvatar($0).request == request } == true
+        }
+    }
+
+    func loadPortrait(_ request: RoomPortraitRequest) async -> UIImage? {
+        guard canLoadPortrait(request) else { return nil }
+        if let image = portraitCache[request] { return image }
+        if let loading = portraitLoads[request] {
+            let image = await loading.value
+            return canLoadPortrait(request) ? image : nil
+        }
+        let loading = Task { await fetchPortrait(request) }
+        portraitLoads[request] = loading
+        let image = await loading.value
+        portraitLoads.removeValue(forKey: request)
+        guard canLoadPortrait(request), let image else { return nil }
+        if portraitCache.count >= 96, let first = portraitCache.keys.first { portraitCache.removeValue(forKey: first) }
+        portraitCache[request] = image
+        return image
+    }
+
+    private func fetchPortrait(_ request: RoomPortraitRequest) async -> UIImage? {
+        guard let current = account, canLoadPortrait(request) else { return nil }
         let service = FriendsTransport(http: http, origin: current.origin)
-        let result = try? await service.action(AgentCardPortraitReply.self, "card-received-portrait",
-            token: current.token, fields: ["actorCode": current.profile.code, "cardId": invitation.id])
-        guard account?.token == current.token, !Task.isCancelled else { return nil }
-        return result?.portraitPng
+        let actor = current.profile.code
+        let reply: AgentCardPortraitReply?
+        switch request.route {
+        case .workspace(let id):
+            let parts = id.split(separator: "/", maxSplits: 1).map(String.init)
+            guard parts.count == 2, parts.allSatisfy({ $0.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil }) else { return nil }
+            let paired = source(parts[0])
+            if let paired, onlineSources.contains(parts[0]),
+               let result = try? await paired.call(AgentCardPortraitReply.self, "agents/\(parts[1])/portrait", maximumResponseBytes: 44_000),
+               isCurrentSource(paired), let image = RoomPortraitImage.decode(result.portraitPng) {
+                return image
+            }
+            reply = try? await service.action(AgentCardPortraitReply.self, "mobile-source-portrait", token: current.token,
+                fields: ["actorCode": actor, "sourceId": parts[0], "agentId": parts[1]], maximumResponseBytes: 44_000)
+        case .group(let groupID, let id):
+            reply = try? await service.action(AgentCardPortraitReply.self, "group-agent-portrait", token: current.token,
+                fields: ["actorCode": actor, "groupId": groupID, "agentId": id], maximumResponseBytes: 44_000)
+        case .received(let id), .shared(_, .some(let id)):
+            reply = try? await service.action(AgentCardPortraitReply.self, "card-received-portrait", token: current.token,
+                fields: ["actorCode": actor, "cardId": id], maximumResponseBytes: 44_000)
+        case .shared(let id, nil):
+            guard let card = sharedCards[id]?.card else { return nil }
+            let result = try? await service.action(SharedPreviewReply.self, "card-preview", token: current.token,
+                fields: ["token": card.token], flags: ["nativePortrait": true], maximumResponseBytes: 48_000)
+            return RoomPortraitImage.decode(result?.card.profile?.portraitPng)
+        }
+        return RoomPortraitImage.decode(reply?.portraitPng)
     }
 
     func approvalConsent(for approval: RoomApproval, choice: RoomApprovalChoice) -> RoomApprovalConsent? {
@@ -2957,7 +3054,7 @@ final class RoomStore {
                 token: current.token, fields: ["token": token])
             guard self.account?.token == current.token else { return nil }
             let entry = RoomSharedCard(conversationId: result.conversation.id, token: token, name: preview.name,
-                                      description: preview.description, ownerName: preview.ownerName)
+                                      description: preview.description, ownerName: preview.ownerName, avatarProfile: preview.profile?.metadata)
             return try await self.retainOpenedSharedCard(result, card: entry, account: current,
                 previousVersion: previousVersion, revision: revision)
         }
@@ -3257,7 +3354,8 @@ final class RoomStore {
                   }) else { return nil }
             guard result.conversation.id == conversationId else { throw Self.receivedAgentChanged() }
             let card = RoomSharedCard(conversationId: conversationId, token: token, name: invitation.agent.name,
-                description: invitation.agent.description, ownerName: contactProfile(for: route)?.person.name ?? invitation.owner.name)
+                description: invitation.agent.description, ownerName: contactProfile(for: route)?.person.name ?? invitation.owner.name,
+                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id)
             return try await retainOpenedSharedCard(result, card: card, account: current,
                 previousVersion: previousVersion, revision: revision)
         } catch {
@@ -3453,6 +3551,9 @@ final class RoomStore {
     }
 
     private func clearAccount() {
+        for load in portraitLoads.values { load.cancel() }
+        portraitLoads.removeAll()
+        portraitCache.removeAll()
         startingAgentRunActivity = nil
         stopAgentRunActivity()
         account = nil
@@ -3627,7 +3728,7 @@ final class RoomStore {
     private func friendMessage(_ message: FriendMessage, chat: RoomChat, account: AccountCredentials) -> RoomMessage {
         let mine = message.from == account.profile.code
         return RoomMessage(id: message.id, text: message.text, sender: mine ? account.profile.name : chat.title,
-                           isMine: mine, time: message.createdAt, replyTo: message.replyTo,
+                           isMine: mine, time: message.createdAt, senderId: message.from, replyTo: message.replyTo,
                            friendImage: message.image?.isSupported == true ? message.image : nil,
                            friendReactions: message.reactions ?? [])
     }
@@ -3636,7 +3737,7 @@ final class RoomStore {
         let id = "shared/" + card.conversationId
         let last = messages[id]?.last
         return RoomChat(id: id, title: card.name, summary: last?.text ?? card.description,
-                        kind: .agent, time: last?.time ?? card.lastActivityAt, unreadCount: 0)
+                        kind: .agent, time: last?.time ?? card.lastActivityAt, unreadCount: 0, agentID: id)
     }
 
     private func hydrateReceivedConversations(
@@ -3648,15 +3749,25 @@ final class RoomStore {
             guard let id = invitation.conversationId, let url = invitation.url,
                   let token = Self.serviceLink(url, origin: current.origin, field: "card") else { continue }
             let key = "shared/" + id
-            guard cards[key] == nil else { continue }
+            if let existing = cards[key] {
+                guard existing.card.invitationID == nil || existing.card.avatarProfile == nil else { continue }
+                var card = existing.card
+                card.avatarProfile = invitation.agent.profile?.metadata ?? card.avatarProfile
+                card.invitationID = invitation.id
+                if card.avatarProfile != existing.card.avatarProfile || card.invitationID != existing.card.invitationID {
+                    cards[key] = CachedSharedCard(card: card, verification: existing.verification)
+                }
+                continue
+            }
             if let denial = sharedCardDenials[key],
                observedDenials < denial.generation || revision <= denial.revision { continue }
             sharedCardDenials.removeValue(forKey: key)
             let card = RoomSharedCard(conversationId: id, token: token, name: invitation.agent.name,
-                description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt)
+                description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt,
+                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id)
             cards[key] = CachedSharedCard(card: card, verification: .verified)
         }
-        if cards.count != sharedCards.count {
+        if cards.count != sharedCards.count || cards.contains(where: { sharedCards[$0.key]?.version != $0.value.version }) {
             sharedCards = cards
             try? saveSharedCards(cards, account: current)
         }
@@ -3874,13 +3985,13 @@ final class RoomStore {
         let relayAvailable = accountWorkspaceRoutes[sourceId + "/" + thread.agentId] != nil && accountWorkspaceOnline(sourceId)
         let summary = onlineSources.contains(sourceId) || relayAvailable ? thread.summary ?? "" : "Workspace unavailable"
         return RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title, summary: summary,
-                        kind: .agent, time: thread.updatedAt, unreadCount: 0)
+                        kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: sourceId + "/" + thread.agentId)
     }
 
     private func relayChat(_ thread: AccountWorkspaceThread) -> RoomChat {
         RoomChat(id: thread.chatID, title: thread.title,
                  summary: accountWorkspaceOnline(thread.sourceId) ? "" : String(localized: "Workspace unavailable"),
-                 kind: .agent, time: thread.updatedAt, unreadCount: 0)
+                 kind: .agent, time: thread.updatedAt, unreadCount: 0, agentID: thread.sourceId + "/" + thread.agentId)
     }
 
     private func retainAccountWorkspaceThread(_ thread: SourceState.Thread, route: AccountWorkspaceAgentRoute) -> RoomChat {
@@ -3979,7 +4090,8 @@ final class RoomStore {
             case "joined":
                 let last = messages[group.id]?.last
                 rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? "",
-                                     kind: .group, time: last?.time, unreadCount: unreadGroups.contains(group.id) ? 1 : 0))
+                                     kind: .group, time: last?.time, unreadCount: unreadGroups.contains(group.id) ? 1 : 0,
+                                     avatarMembers: group.avatarMembers ?? groupDetails[group.id]?.people.map(\.code) ?? []))
             case "invited":
                 let inviter = contactState?.relationships?.first { $0.person.code == group.owner }?.person.name ?? group.owner
                 todo.append(RoomApproval(id: "group-invite/" + group.id, title: group.title,
@@ -4007,7 +4119,8 @@ final class RoomStore {
                                      explicitShareAudience: state.explicitShareAudience == true,
                                      shareExpiration: state.shareExpiration == true, shareApproval: state.shareApproval == true,
                                      groupSharing: online && state.groupAgentSharing == true,
-                                     canShareToGroup: online && agent.canShareToGroup == true)
+                                     canShareToGroup: online && agent.canShareToGroup == true,
+                                     appearance: agent.appearance)
                 }
                 rows += state.threads.map { thread in
                     let chat = roomChat(thread, sourceId: state.sourceId)
@@ -4042,7 +4155,7 @@ final class RoomStore {
                 let row = RoomAgent(id: id, name: agent.name, summary: agent.description, source: published.name,
                                     status: published.connectionStatus, workspaceToPair: relay == nil ? pairingOrigin : nil,
                                     discoveredWithoutConnection: relay == nil && pairingOrigin == nil,
-                                    accountWorkspaceOnline: relay?.online)
+                                    accountWorkspaceOnline: relay?.online, appearance: agent.appearance)
                 if listedAgents.insert(id).inserted {
                     agents.append(row)
                 } else if relay?.online == true, !onlineSources.contains(published.id),

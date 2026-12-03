@@ -5,6 +5,7 @@ import MatrixRustSDK
 import Observation
 import Security
 import Synchronization
+import UIKit
 
 struct RoomMatrixOwner: Codable, Hashable, Sendable {
     let origin: URL
@@ -23,6 +24,14 @@ struct RoomMatrixRoom: Identifiable, Equatable, Sendable {
     let kind: RoomMatrixRoomKind
     var peer: String? = nil
     var contactGeneration: [String] = []
+    var avatarURL: String? = nil
+}
+
+struct RoomMatrixAvatarRequest: Hashable {
+    let epoch: UUID
+    let roomID: String
+    let sender: String?
+    let url: String
 }
 
 struct RoomMatrixContactInspection {
@@ -91,6 +100,47 @@ final class RoomMatrixTransport {
     @ObservationIgnored private var textFilePreviewTask: Task<Void, Never>?
     @ObservationIgnored private var textFileLeaseTask: Task<Void, Never>?
     @ObservationIgnored private let http = RoomHTTP()
+    @ObservationIgnored private var avatarCache: [RoomMatrixAvatarRequest: UIImage] = [:]
+    @ObservationIgnored private var avatarLoads: [RoomMatrixAvatarRequest: Task<UIImage?, Never>] = [:]
+
+    func avatarRequest(roomID: String, owner: RoomMatrixOwner, message: RoomMatrixMessage? = nil) -> RoomMatrixAvatarRequest? {
+        guard self.owner == owner, let room = rooms.first(where: { $0.id == roomID }),
+              room.kind == .standard || !room.contactGeneration.isEmpty,
+              let url = message == nil ? room.avatarURL : message?.avatarURL,
+              url.utf8.count <= 520, RoomMatrixMediaAddress(url) != nil else { return nil }
+        return .init(epoch: epoch, roomID: roomID, sender: message?.sender, url: url)
+    }
+
+    func permitsAvatar(_ request: RoomMatrixAvatarRequest) -> Bool {
+        guard request.epoch == epoch, let owner else { return false }
+        if let sender = request.sender {
+            guard let message = messages[request.roomID]?.first(where: { $0.sender == sender && $0.avatarURL == request.url }) else { return false }
+            return avatarRequest(roomID: request.roomID, owner: owner, message: message) == request
+        }
+        return avatarRequest(roomID: request.roomID, owner: owner) == request
+    }
+
+    func avatarImage(_ request: RoomMatrixAvatarRequest) async -> UIImage? {
+        guard let session, permitsAvatar(request), let media = RoomMatrixMediaAddress(request.url) else { return nil }
+        if let image = avatarCache[request] { return image }
+        if let loading = avatarLoads[request] {
+            let image = await loading.value
+            return permitsAvatar(request) ? image : nil
+        }
+        let loading = Task { [http] in
+            let bytes = try? await http.downloadMatrixMedia(origin: session.account.homeserver, path: media.path("thumbnail"),
+                token: session.accessToken, maximum: 128_000,
+                queryItems: [.init(name: "width", value: "96"), .init(name: "height", value: "96"), .init(name: "method", value: "crop")])
+            return bytes.flatMap(RoomPortraitImage.decode)
+        }
+        avatarLoads[request] = loading
+        let image = await loading.value
+        avatarLoads.removeValue(forKey: request)
+        guard permitsAvatar(request), let image else { return nil }
+        if avatarCache.count >= 64, let first = avatarCache.keys.first { avatarCache.removeValue(forKey: first) }
+        avatarCache[request] = image
+        return image
+    }
 
     private struct ContactHistoryScope {
         let state: RoomMatrixContactEvidence.State
@@ -812,6 +862,9 @@ final class RoomMatrixTransport {
 
     private func detach(owner: RoomMatrixOwner?) {
         epoch = UUID()
+        for loading in avatarLoads.values { loading.cancel() }
+        avatarLoads.removeAll()
+        avatarCache.removeAll()
         syncTask?.cancel()
         syncTask = nil
         roomRefresh?.cancel()
@@ -915,7 +968,8 @@ final class RoomMatrixTransport {
                 guard let kind = await Self.roomKind(room) else { continue }
                 let previous = rooms.first { $0.id == room.id() }
                 let entry = RoomMatrixRoom(id: room.id(), title: room.displayName() ?? previous?.peer ?? "Encrypted room",
-                                           kind: kind, peer: previous?.peer, contactGeneration: previous?.contactGeneration ?? [])
+                                           kind: kind, peer: previous?.peer, contactGeneration: previous?.contactGeneration ?? [],
+                                           avatarURL: room.avatarUrl())
                 available.append(entry)
                 if kind == .contact { contacts.append((room, entry)) }
             }
@@ -1217,10 +1271,11 @@ private final class MatrixTimelineListener: TimelineListener {
         default:
             return nil
         }
+        let avatarURL = if case .ready(_, _, let avatarURL, _, _) = event.senderProfile { avatarURL } else { nil as String? }
         return RoomMatrixMessage(id: id, body: body, sender: event.sender, isMine: event.isOwn,
                                  time: Date(timeIntervalSince1970: Double(event.timestamp) / 1_000), state: state,
                                  imageRevision: imageRevision, replyTo: replyTo, isRemoteOriginal: isRemoteOriginal,
-                                 textFileRevision: textFileRevision, supportsTextReply: supportsTextReply)
+                                 textFileRevision: textFileRevision, supportsTextReply: supportsTextReply, avatarURL: avatarURL)
     }
 
     private static func displayText(_ value: String?, limit: Int, isReply: Bool) -> String? {

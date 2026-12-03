@@ -513,7 +513,7 @@ private struct RoomChatList: View {
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
         return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-            RoomChatRow(chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
+            RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         }
         .listRowBackground(Color.clear)
         .accessibilityIdentifier("room-chat-\(chat.id)")
@@ -590,12 +590,13 @@ private struct RoomChatList: View {
 
 private struct RoomChatRow: View {
     let chat: RoomChat
+    let store: RoomStore
     var pinned = false
     var muted = false
 
     var body: some View {
         HStack(alignment: .center, spacing: 13) {
-            RoomAvatar(name: chat.title, kind: chat.avatarKind)
+            RoomAvatar(name: chat.title, kind: chat.avatarKind, content: store.avatar(for: chat), store: store)
             VStack(alignment: .leading, spacing: 5) {
                 Text(chat.title)
                     .font(.headline)
@@ -770,7 +771,7 @@ private struct RoomAgentList: View {
                 RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
             } label: {
                 RoomDirectoryRow(name: agent.name, detail: agent.directoryDetail(matching: query),
-                                 kind: .agent, status: statusTitle(agent.status))
+                                 kind: .agent, status: statusTitle(agent.status), avatar: store.agentAvatar(agent.id), store: store)
             }
             .roomDirectoryListRow()
             .accessibilityIdentifier("room-agent-\(agent.id)")
@@ -1113,7 +1114,15 @@ private struct RoomFriendsList: View {
                             NavigationLink {
                                 RoomMatrixContactView(matrix: matrix, owner: owner, room: contact)
                             } label: {
-                                RoomDirectoryRow(name: contact.title, detail: contact.peer ?? "", kind: .person)
+                                HStack(spacing: 10) {
+                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 32)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(contact.title).font(.subheadline.weight(.semibold))
+                                        if let peer = contact.peer {
+                                            Text(peer).font(.caption).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
                             }
                             .roomDirectoryListRow()
                             .accessibilityIdentifier("room-friend-matrix-\(contact.id)")
@@ -1215,7 +1224,7 @@ private struct RoomFriendsList: View {
                         }
                     }
                 } label: {
-                    RoomDirectoryRow(name: contact.name, detail: caption, kind: .person, status: hidden, favorite: favorite)
+                    RoomDirectoryRow(name: contact.name, detail: caption, kind: .person, status: hidden, favorite: favorite, avatar: .init(personID: contact.id))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("room-friend-\(friend.id)")
@@ -1233,7 +1242,8 @@ private struct RoomFriendsList: View {
         } else {
             NavigationLink(value: RoomWorkspaceDestination.contact(route)) {
                 RoomDirectoryRow(name: contact.name, detail: caption, kind: .person,
-                                 status: hidden.isEmpty ? String(localized: "Shared Agents") : hidden, favorite: favorite)
+                                 status: hidden.isEmpty ? String(localized: "Shared Agents") : hidden, favorite: favorite,
+                                 avatar: .init(personID: contact.id))
             }
             .accessibilityIdentifier("room-agent-owner-\(contact.id)")
         }
@@ -1286,7 +1296,7 @@ struct RoomNewChatView: View {
                                     if let chat = await store.openFriend(friend) { openChat(chat) }
                                 }
                             } label: {
-                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person)
+                                RoomIdentityRow(name: friend.name, detail: friend.summary, kind: .person, avatar: .init(personID: friend.id))
                             }
                             .buttonStyle(.plain)
                             .listRowBackground(Color.clear)
@@ -1300,7 +1310,7 @@ struct RoomNewChatView: View {
                                 NavigationLink {
                                     RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
                                 } label: {
-                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent, status: agent.status)
+                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent, status: agent.status, avatar: store.agentAvatar(agent.id), store: store)
                                 }
                                 .listRowBackground(Color.clear)
                             } else {
@@ -1357,12 +1367,14 @@ private struct RoomDirectoryRow: View {
     let kind: RoomAvatar.Kind
     var status = ""
     var favorite = false
+    var avatar = RoomAvatarContent()
+    var store: RoomStore? = nil
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         HStack(spacing: 10) {
-            RoomAvatar(name: name, kind: kind, size: 32)
+            RoomAvatar(name: name, kind: kind, size: 32, content: avatar, store: store)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 5) {
                     Text(name)
@@ -1409,10 +1421,12 @@ struct RoomIdentityRow: View {
     let detail: String
     let kind: RoomAvatar.Kind
     var status: String? = nil
+    var avatar = RoomAvatarContent()
+    var store: RoomStore? = nil
 
     var body: some View {
         HStack(spacing: 13) {
-            RoomAvatar(name: name, kind: kind)
+            RoomAvatar(name: name, kind: kind, content: avatar, store: store)
             VStack(alignment: .leading, spacing: 4) {
                 Text(name)
                     .font(.headline)
@@ -1438,55 +1452,7 @@ struct RoomIdentityRow: View {
     }
 }
 
-struct RoomAvatar: View {
-    enum Kind { case person, agent, group, inbox }
 
-    let name: String
-    let kind: Kind
-    var size: CGFloat = 47
-
-    var body: some View {
-        ZStack {
-            Circle().fill(kind == .inbox ? RoomTheme.secondarySurface : RoomTheme.avatarSurface)
-            switch kind {
-            case .person:
-                Text(initials)
-                    .font(.system(size: size * 0.35, weight: .semibold, design: .rounded))
-                    .foregroundStyle(RoomTheme.accent)
-            case .agent:
-                if name.localizedStandardContains("Roo"), let image = UIImage(named: "Roomie") {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    Image(systemName: "sparkle")
-                        .font(.system(size: size * 0.42, weight: .medium))
-                        .foregroundStyle(RoomTheme.accent)
-                }
-            case .group:
-                Image(systemName: "person.2.fill")
-                    .font(.system(size: size * 0.34, weight: .medium))
-                    .foregroundStyle(RoomTheme.accent)
-            case .inbox:
-                Image(systemName: "tray")
-                    .font(.system(size: size * 0.38, weight: .medium))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .frame(width: size, height: size)
-        .clipShape(.circle)
-        .accessibilityHidden(true)
-    }
-
-    private var initials: String {
-        let words = name.split(whereSeparator: \.isWhitespace)
-        if words.count > 1 {
-            return words.prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
-        }
-        let letters = String(name.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2))
-        return letters.isEmpty ? "?" : letters.uppercased()
-    }
-}
 
 struct RoomEmptyView: View {
     let title: LocalizedStringKey

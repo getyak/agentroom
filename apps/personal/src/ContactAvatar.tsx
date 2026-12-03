@@ -1,6 +1,7 @@
 import { humanAvatarUrl } from "./human-avatar";
 import { useState, type CSSProperties } from "react";
 import { robotAvatarUrl, defaultAgentAvatar, avatarPalettes, activityLabels, observeAvatar } from "./agent-avatar";
+import "./contact-avatar.css";
 import "./agent-avatar.css";
 import { Brain, Code2, Compass, FileText, PenLine, Search, Sparkles, SquareTerminal, UserRound } from "lucide-react";
 import codexIcon from "@agentstudio/brand/assets/chatgpt.png";
@@ -21,6 +22,16 @@ export const avatarLabels: Record<string, string> = { auto: "助手头像", spar
 const agentImages: Record<string, string> = { agentroom: roomIcon, codex: codexIcon, claude: claudeIcon, pi: piIcon, gemini: geminiIcon, opencode: opencodeIcon, grokbot: grokIcon, muse: museIcon, dots: codexIcon, cue: cueIcon };
 export type AvatarContact = Pick<Contact, "name" | "color" | "kind"> & ContactPresenceInput &
   Partial<Pick<Contact, "systemRole" | "icon" | "avatarAgent" | "avatarDataUrl" | "id" | "handle" | "discovered" | "avatar">>;
+
+export type SyncedAgentAppearance = Pick<AvatarContact, "color" | "icon" | "avatar" | "avatarAgent" | "avatarService"> & { photo?: string };
+
+export function friendPersonPortrait(code: string, name = ""): AvatarContact {
+  return { id: code, name, kind: "human", color: "teal" };
+}
+
+export function syncedAgentPortrait(name: string, appearance?: SyncedAgentAppearance): AvatarContact {
+  return { ...appearance, name, kind: "agent", color: appearance?.color ?? "teal" };
+}
 
 export function groupAvatarMembers(ids: readonly string[] | undefined, contacts: readonly AvatarContact[]): AvatarContact[] {
   const people = new Map(contacts.map(contact => [contact.id, contact]));

@@ -1,7 +1,9 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, AtSign, Bot, Link2, Plus, Users } from "lucide-react";
+import { ArrowLeft, AtSign, Link2, Plus, Users } from "lucide-react";
 import { api, key, RequestError } from "./api";
+import { SyncedAgentAvatar } from "./SyncedAgentAvatar";
+import { Avatar, friendPersonPortrait, type SyncedAgentAppearance } from "./ContactAvatar";
 import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
@@ -15,8 +17,8 @@ import { useFriendReadPosition } from "./use-friend-read-position";
 import { FriendHistoryControl, useFriendHistory, type FriendHistoryPage } from "./FriendHistory";
 
 export type FriendPerson = { code: string; name: string };
-export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited" };
-type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean };
+export type FriendRoomSummary = { id: string; title: string; owner: string; membership: "joined" | "invited"; avatarMembers?: string[] };
+type RoomAgent = { id: string; name: string; owner: string; access?: "source"; canCall?: boolean; appearance?: SyncedAgentAppearance };
 export type FriendReaction = { from: string; emoji: string };
 type RoomMessage = { id: string; name: string; from: string; text: string; createdAt: string; agentId?: string; jobState?: "queued" | "running" | "finished" | "failed"; reactions?: FriendReaction[]; replyTo?: string };
 type RoomDetail = { room: FriendRoomSummary; people: FriendPerson[]; agents: RoomAgent[]; shareRecipients?: string[] | null;
@@ -98,7 +100,7 @@ export function FriendRooms({ rooms, friends, open, refresh, legacy = false, inv
     {rooms.map(room => <div key={room.id} className="friends-row" data-testid={`friends-group-${room.id}`}>
       {room.membership === "joined" ? <button type="button" className="friends-person" onClick={() => open(room.id)} data-testid={`friends-group-open-${room.id}`}
         aria-label={unreadGroups?.includes(room.id) ? `${room.title}，未读消息` : undefined}>
-        <strong>{room.title}</strong>{unreadGroups?.includes(room.id) && <span className="friends-unread-dot" data-testid="friends-group-unread" aria-hidden="true" />}</button> : <>
+        <span className="friends-portrait-label"><Avatar group members={room.avatarMembers?.map(code => friendPersonPortrait(code))} size="small" /><strong>{room.title}</strong></span>{unreadGroups?.includes(room.id) && <span className="friends-unread-dot" data-testid="friends-group-unread" aria-hidden="true" />}</button> : <>
         <span><strong>{room.title}</strong><small>好友邀请你加入</small></span>
         <div className="friends-actions"><button type="button" className="friends-button primary" disabled={busy} data-testid={`friends-group-join-${room.id}`}
           onClick={() => void run(async () => { await friendAction("group-answer", { groupId: room.id, decision: "join" }); open(room.id); })}>加入</button>
@@ -241,8 +243,8 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
   const linkPreview = origin && view?.agents.find(agent => agent.id === shareLinkAgent && agent.owner === profile.code && agent.access === "source" && agent.canCall);
   return <section className="friends-chat" data-testid="friends-group-chat">
     <header className="friends-row"><button type="button" className="friends-button" disabled={busy} onClick={back} data-testid="friends-group-back"><ArrowLeft size={16} />好友群</button>
-      {showRoom && <strong>{view.room.title}</strong>}</header>
-    {linkedAgent && <SharedAgentIdentity name={linkedAgent.name} owner={agentOwners.get(linkedAgent.owner)} />}
+      {showRoom && <span className="friends-portrait-label"><Avatar group members={view.people.map(person => friendPersonPortrait(person.code, person.name))} size="small" /><strong>{view.room.title}</strong></span>}</header>
+    {linkedAgent && <SharedAgentIdentity name={linkedAgent.name} owner={agentOwners.get(linkedAgent.owner)} portrait={<SyncedAgentAvatar name={linkedAgent.name} appearance={linkedAgent.appearance} actorCode={profile.code} groupId={groupId} agentId={linkedAgent.id} size="large" />} />}
     {error && <p className="friends-error" role="alert" data-testid="friends-group-error">{error}</p>}
     {requestedAgent && !showRoom && <div data-testid="friends-shared-agent-status">
       {!error && <p className="friends-muted" role="status">{view ? "此 Agent 分享已暂停、撤销，或当前账号未获授权。" : "正在打开共享 Agent…"}</p>}
@@ -256,10 +258,10 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         <summary data-testid="friends-group-roster-toggle"><Users size={15} /> {view.people.length} 位好友 · {view.agents.length} 位 Agent</summary>
         <p className="friends-muted">{view.people.map(person => person.name).join("、")}</p>
         {roster.map(agent => <div className="friends-row" key={agent.id} data-testid={`friends-group-agent-${agent.id}`}>
-          <span><Bot size={14} /> {agent.name}<small>{agentOwners.get(agent.owner)} 的 Agent
+          <span className="friends-portrait-label"><SyncedAgentAvatar name={agent.name} appearance={agent.appearance} actorCode={profile.code} groupId={groupId} agentId={agent.id} size="small" /><span>{agent.name}<small>{agentOwners.get(agent.owner)} 的 Agent
             {agent.access !== "source" && " · 隔离 Codex"}
             {agent.canCall === false && " · 成员已变化，共享暂停"}
-          </small></span>
+          </small></span></span>
           <div className="friends-actions">
             {origin && agent.owner === profile.code && agent.access === "source" && agent.canCall &&
               <button type="button" className="friends-button" aria-expanded={shareLinkAgent === agent.id} data-testid={`friends-agent-share-link-${agent.id}`}
@@ -269,7 +271,7 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         </div>)}
         {origin && linkPreview &&
           <div className="friends-share-preview">
-            <SharedAgentIdentity name={linkPreview.name} owner={agentOwners.get(linkPreview.owner)} />
+            <SharedAgentIdentity name={linkPreview.name} owner={agentOwners.get(linkPreview.owner)} portrait={<SyncedAgentAvatar name={linkPreview.name} appearance={linkPreview.appearance} actorCode={profile.code} groupId={groupId} agentId={linkPreview.id} size="large" />} />
             <ShareField label="Agent 分享链接" value={friendShareUrl(origin, { kind: "agent", groupId, agentId: linkPreview.id })} testId="friends-agent-share-url" onCopied={setCopyNotice} />
             <small>发给刚才授权的好友。他们可用网页版或 AgentRoom Mac 客户端打开。</small>
             {copyNotice && <small role="status">{copyNotice}</small>}
@@ -297,7 +299,12 @@ export function FriendRoom({ groupId, requestedAgent, revision, refreshCount, li
         {messages.length ? messages.map(message => <div className={`friends-message ${message.from === profile.code && !message.agentId ? "mine" : ""}`}
           key={message.id} data-testid="friends-group-message" data-agent-id={message.agentId}
           data-friend-message-id={message.id} tabIndex={-1}>
-          <small>{message.name}{message.agentId && " · Agent"}</small>
+          <small className="friends-portrait-label">
+            {message.agentId ? <SyncedAgentAvatar name={message.name} appearance={view.agents.find(agent => agent.id === message.agentId)?.appearance}
+              actorCode={profile.code} groupId={groupId} agentId={message.agentId} size="tiny" />
+              : <Avatar contact={friendPersonPortrait(message.from, message.name)} size="tiny" />}
+            {message.name}{message.agentId && " · Agent"}
+          </small>
           {message.replyTo && <FriendReplyQuote target={byMessageId.get(message.replyTo)}
             onJump={id => jumpToFriendMessage(timeline.current, id)} />}
           <span data-friend-message-body={message.text ? true : undefined}>{message.text}</span>

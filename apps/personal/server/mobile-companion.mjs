@@ -11,6 +11,8 @@ import { maximumOwnedApprovalPreviews } from './owned-workspace-relay.mjs';
 import { normalizeEmail } from './friends-account.mjs';
 import { createMobileRunActivityRelay } from './mobile-run-live-activity.mjs';
 import { mobileThreadIndexBatchSize } from './friends-mobile-sources.mjs';
+import { contactPhoto, sharedAppearance } from './peer-avatars.mjs';
+import { nativeAgentCardPortrait, nativeContactPhoto } from './native-agent-card-portrait.mjs';
 import { robotPortrait } from './agent-card-portrait.mjs';
 import { friendGroupID } from './friends-groups.mjs';
 
@@ -472,6 +474,7 @@ export function createMobileCompanion({
     .map(availableAgent).filter(Boolean).slice(0, 100).map(contact => {
       const info = messenger.publicContact(contact);
       return { id: info.id, name: info.name, description: info.card?.description ?? (info.description || ''), status: info.availability || 'unknown',
+        appearance: sharedAppearance(info),
         canShare: config.allowSharing && info.binding?.type === 'local' && ['codex', 'pi'].includes(info.binding.localAgentId),
         ...(config.allowSharing && groupSharing?.canShareMobile(contact) && { canShareToGroup: true }) };
     });
@@ -523,7 +526,8 @@ export function createMobileCompanion({
       if (closing) return;
       guardRequest();
       const input = { ...source(), sourceOrigin: config.publicOrigin,
-        agents: (agents || catalog()).map(({ id, name, description, status }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400), status: status.slice(0, 40) })) };
+        agents: (agents || catalog()).map(({ id, name, description, status, appearance }) => ({ id, name: name.slice(0, 80), description: description.slice(0, 400),
+          status: status.slice(0, 40), appearance })) };
       const threads = publishThreadIndex ? threadIndex(input.agents) : [];
       const indexFingerprint = digest(JSON.stringify(threads));
       const fingerprint = digest(JSON.stringify([input, indexFingerprint]));
@@ -830,6 +834,16 @@ export function createMobileCompanion({
     if (type === 'threads' && suffix === 'messages' && method === 'POST') return sendMessage(request, id, access);
     if (type === 'decisions' && !suffix && method === 'POST') return answerDecision(request, id, access, deviceId);
     if (type === 'agents' && suffix === 'open' && method === 'POST') return openAgent(request, id, access);
+    if (type === 'agents' && suffix === 'portrait' && method === 'GET') {
+      const info = messenger.publicContact(requireAgent(id));
+      const appearance = sharedAppearance(info);
+      const portraitPng = appearance.photo ? await nativeContactPhoto(contactPhoto(info))
+        : await nativeAgentCardPortrait(appearance.avatar);
+      if (portraitPng) await access.revalidate();
+      authorize(access.current);
+      const current = sharedAppearance(messenger.publicContact(requireAgent(id)));
+      return { ...(JSON.stringify(current) === JSON.stringify(appearance) && { portraitPng }) };
+    }
     if (type === 'agents' && suffix === 'card' && method === 'GET') {
       const info = messenger.publicContact(requireAgent(id));
       if (!info.card) return { profile: null };

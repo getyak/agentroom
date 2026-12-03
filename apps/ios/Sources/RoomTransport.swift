@@ -124,8 +124,10 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return try decoder.decode(type, from: data)
     }
 
-    func downloadMatrixMedia(origin: URL, path: [String], token: String, maximum: Int) async throws -> Data {
-        let url = path.reduce(origin) { $0.appending(component: $1) }
+    func downloadMatrixMedia(origin: URL, path: [String], token: String, maximum: Int,
+                             queryItems: [URLQueryItem] = []) async throws -> Data {
+        let endpoint = path.reduce(origin) { $0.appending(component: $1) }
+        let url = queryItems.isEmpty ? endpoint : endpoint.appending(queryItems: queryItems)
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData)
         request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
         request.setValue("application/octet-stream", forHTTPHeaderField: "Accept")
@@ -230,14 +232,14 @@ struct FriendsTransport: Sendable {
     func action<Response: Decodable & Sendable>(
         _ type: Response.Type, _ action: String, token: String? = nil,
         fields: [String: String] = [:], numbers: [String: Int] = [:], flags: [String: Bool] = [:], lists: [String: [String]] = [:],
-        objects: [String: [String: any Sendable]] = [:]
+        objects: [String: [String: any Sendable]] = [:], maximumResponseBytes: Int? = nil
     ) async throws -> Response {
         var body = fields
         body["action"] = action
         let device = ["auth-verify", "auth-provider-finish"].contains(action) ? await Self.loginDevice : nil
         return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body,
                                    numberFields: numbers, flagFields: flags, listFields: lists, objectFields: objects,
-                                   includeOrigin: true, loginDevice: device)
+                                   includeOrigin: true, maximumResponseBytes: maximumResponseBytes, loginDevice: device)
     }
 
     @MainActor
@@ -359,10 +361,11 @@ struct SourceTransport: Sendable {
 
     func call<Value: Decodable & Sendable>(
         _ type: Value.Type, _ path: String, body: [String: String]? = nil, numbers: [String: Int] = [:], flags: [String: Bool] = [:],
-        method: String? = nil
+        method: String? = nil, maximumResponseBytes: Int? = nil
     ) async throws -> Value {
         let proof = try await proof()
         return try await http.call(type, origin: source.url, path: "api/mobile/v1/" + path, token: proof.proof,
-                                   deviceToken: source.deviceToken, body: body, numberFields: numbers, flagFields: flags, method: method)
+                                   deviceToken: source.deviceToken, body: body, numberFields: numbers, flagFields: flags, method: method,
+                                   maximumResponseBytes: maximumResponseBytes)
     }
 }

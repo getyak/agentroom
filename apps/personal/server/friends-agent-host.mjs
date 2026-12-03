@@ -4,6 +4,9 @@ import { APIError, connectionIdentity, id, now } from './store.mjs';
 import { friendGroupID, SOURCE_WORK_LIFETIME } from './friends-groups.mjs';
 import { createPlayExecutor } from './play-executor.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
+import { nativeContactPhoto } from './native-agent-card-portrait.mjs';
+import { contactPhoto, sharedAppearance } from './peer-avatars.mjs';
+import { agentCardAvatar } from './agent-card-profile.mjs';
 import { nativeSource } from './native-services.mjs';
 
 const bindings = 'friend_group_binding';
@@ -25,6 +28,8 @@ export class FriendsAgentHost {
     this.stop = new AbortController();
     this.sourceJobs = new Map();
     this.sourceShares = new Map();
+    this.publishedAppearances = new Map();
+    this.nextAppearanceSync = 0;
     this.executor = createPlayExecutor(store, {
       deps, folder: 'friends-group-work', directoryPattern: friendGroupID,
       authorize: job => this.authorize(job.roomId, job.agentId),
@@ -48,6 +53,8 @@ export class FriendsAgentHost {
   }
 
   accountChanged() {
+    this.publishedAppearances.clear();
+    this.nextAppearanceSync = 0;
     this.legacyRun?.controller.abort();
     for (const job of this.sourceJobs.values()) job.controller.abort();
     this.migrateLegacyBindings();
@@ -435,8 +442,9 @@ export class FriendsAgentHost {
     for (const binding of this.rows().filter(binding => binding.pendingRemove)) await this.notifyRemoval(binding);
     if (!this.rows().some(binding => binding.active)) return;
     const sessionRef = this.friends.session?.credentialRef;
-    const { jobs } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
+    const { jobs, avatarAppearances } = await this.friends.call({ action: 'group-work' }, this.stop.signal);
     if (!Array.isArray(jobs) || this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
+    if (avatarAppearances === true) this.syncAppearances(sessionRef);
     const available = new Set(this.rows().filter(row => row.active).map(row => row.id));
     const resumes = this.store.list(sourceWork).filter(record => this.owns(record) && available.has(record.agentId));
     const job = [...resumes, ...jobs].find(item => item && available.has(item.agentId) && !this.sourceJobs.has(item.id) &&
@@ -449,6 +457,38 @@ export class FriendsAgentHost {
       if (job.access === 'source') this.sourceJobs.delete(job.id);
       else this.legacyRun = null;
     });
+  }
+
+  syncAppearances(sessionRef) {
+    if (this.appearanceTask || Date.now() < this.nextAppearanceSync) return;
+    this.nextAppearanceSync = Date.now() + 15_000;
+    this.appearanceTask = (async () => {
+      const rows = this.rows().filter(row => row.active && !row.pendingRemove);
+      const active = new Set(rows.map(row => row.id));
+      for (const id of this.publishedAppearances.keys()) {
+        if (!active.has(id)) this.publishedAppearances.delete(id);
+      }
+      for (const { id, groupId } of rows) {
+        if (this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
+        try {
+          const contact = this.authorize(groupId, id, { requireReady: false });
+          const appearance = sharedAppearance(contact);
+          // Use the same portable, privacy-safe portrait as the targeted share card.
+          if (appearance.avatar) appearance.avatar = agentCardAvatar(contact);
+          const revision = JSON.stringify(appearance);
+          if (this.publishedAppearances.get(id) === revision) continue;
+          const portraitPng = appearance.photo ? await nativeContactPhoto(contactPhoto(contact)) : undefined;
+          if (appearance.photo && !portraitPng) continue;
+          if (this.suspended || this.stop.signal.aborted || this.friends.session?.credentialRef !== sessionRef) return;
+          if (!this.store.get(bindings, id)?.active) continue;
+          await this.friends.act({ action: 'group-agent-appearance', groupId, agentId: id, appearance,
+            ...(portraitPng && { portraitPng }) }, this.stop.signal);
+          if (this.friends.session?.credentialRef === sessionRef) this.publishedAppearances.set(id, revision);
+        } catch {
+          // A revoked grant or temporary outage cannot block other group work.
+        }
+      }
+    })().finally(() => { this.appearanceTask = null; });
   }
 
   get running() { return this.legacyRun || this.sourceJobs.values().next().value; }
@@ -517,7 +557,7 @@ export class FriendsAgentHost {
   async close() {
     clearInterval(this.timer);
     this.stop.abort();
-    await this.task;
+    await Promise.all([this.task, this.appearanceTask]);
     await Promise.allSettled(this.sourceShares.values());
     await Promise.all([this.legacyRun?.task, ...[...this.sourceJobs.values()].map(job => job.task)]);
     await this.executor.close();

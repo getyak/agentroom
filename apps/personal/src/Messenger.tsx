@@ -1,6 +1,7 @@
 import { ComposerEmojiButton } from "./ComposerEmojiButton";
 import { isComposerSendKey } from "./composer-emoji";
-import { groupAvatarMembers } from "./ContactAvatar";
+import { friendPersonPortrait, groupAvatarMembers } from "./ContactAvatar";
+import { sharedAgentPortrait } from "./SharedAgentProfile";
 import { useConversationRead } from "./use-conversation-read";
 import { contactDescription, contactPresenceBadge, contactStatus } from "./contact-presence";
 import { agentDirectoryGroup, compareDirectoryContacts, contactDisplayName, directoryContacts, isPriorityAgent, savedContacts, canStartContactChat } from "./contact-directory.mjs";
@@ -952,6 +953,7 @@ function Messenger() {
     return [{ id: JSON.stringify(["friends-social", friendsActorCode, code]), testId: `friends-social-chat-${code}`,
       preferenceKey: `direct/${code}`,
       title: person.name, searchTerms: code, kind: "human", updatedAt: lastMessageAt, unread,
+      contact: friendPersonPortrait(code, person.name),
       fallback: "私信", selected: friendsChat?.actorCode === friendsActorCode && friendsChat.person.code === code,
       onOpen: () => { setAgentActivity(undefined); cancelNotificationRouting(); setFriendsContact(undefined); setFriendsGroup(undefined); setFriendsChat({ actorCode: friendsActorCode, person }); setFriendsOpen(true); },
     }];
@@ -959,7 +961,7 @@ function Messenger() {
   const receivedConversations: ConversationEntry[] = desktop && friendsActorCode && screen === "chats" ? receivedIndex.chats.map(item => ({
     id: JSON.stringify(["received-agent", friendsActorCode, item.conversationId]), testId: `im-received-chat-${item.conversationId}`,
     preferenceKey: `shared/${item.conversationId}`, title: item.agent.name, searchTerms: item.owner.name, kind: "agent",
-    fallback: item.owner.name, updatedAt: item.conversationUpdatedAt ?? item.createdAt, selected: false,
+    contact: sharedAgentPortrait(item.agent), fallback: item.owner.name, updatedAt: item.conversationUpdatedAt ?? item.createdAt, selected: false,
     onOpen: () => {
       cancelNotificationRouting();
       void desktop.openReceivedAgentCard?.({ actorCode: friendsActorCode, conversationId: item.conversationId, url: item.url })
@@ -986,6 +988,7 @@ function Messenger() {
     return [{ id: JSON.stringify(["friends-group", friendsActorCode, room.id]), testId: `im-friends-group-${room.id}`,
       preferenceKey: `group/${room.id}`, title: room.title, kind: "group", updatedAt: 0, fallback: "好友群",
       unread: friendsState?.friendInbox?.groupUnread.includes(room.id),
+      members: room.avatarMembers?.map(code => friendPersonPortrait(code)),
       selected: friendsGroup?.actorCode === friendsActorCode && friendsGroup.id === room.id,
       onOpen: () => {
         setAgentActivity(undefined);
@@ -1226,7 +1229,7 @@ function Messenger() {
             setFriendsContact({ actorCode: friendsActorCode, person });
             setFriendsOpen(true);
           }}>
-          <Avatar contact={{ name: person.name, kind: "human", color: "teal" }} />
+          <Avatar contact={friendPersonPortrait(person.code, person.name)} />
           <span className="im-row-copy"><strong dir="auto">{person.name}</strong></span>
           <ChevronRight size={13} className="im-muted" aria-hidden="true" />
         </button>)}

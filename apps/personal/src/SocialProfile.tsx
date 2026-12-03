@@ -1,7 +1,7 @@
 import { contactPresenceBadge } from "./contact-presence";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { ArrowUpRight, Bot, MessageCircle, UserPlus } from "lucide-react";
-import { Avatar } from "./ContactAvatar";
+import { Avatar, friendPersonPortrait } from "./ContactAvatar";
 import { friendShareUrl, readFriendShareUrl } from "./friend-share-links";
 import { sharedAgentPortrait, type SharedAgentCard } from "./SharedAgentProfile";
 import "./social-profile.css";
@@ -73,10 +73,9 @@ export function SocialProfileCard({ profile, origin, actions, labels, identity, 
     document.addEventListener("visibilitychange", recheck);
     return () => { window.clearTimeout(timer); document.removeEventListener("visibilitychange", recheck); };
   }, [profile]);
-  const initials = Array.from(person.name.trim()).slice(0, 2).join("");
   return <article className="social-profile profile-card-surface" data-testid="friends-social-profile">
     <header className="social-profile-header profile-card-header">
-      <span className="social-person-avatar" aria-hidden="true">{initials}</span>
+      <span className="social-person-avatar" aria-hidden="true"><Avatar contact={friendPersonPortrait(person.code, person.name)} size="large" /></span>
       <div className="social-person-copy">
         <h2>{person.name}</h2>
         {identity}

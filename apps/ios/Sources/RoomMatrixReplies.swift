@@ -23,6 +23,7 @@ struct RoomMatrixMessage: Identifiable, Equatable, Sendable {
     let isRemoteOriginal: Bool
     var textFileRevision: Data? = nil
     var supportsTextReply = false
+    var avatarURL: String? = nil
 }
 
 struct RoomMatrixReplyTarget: Equatable, Sendable {

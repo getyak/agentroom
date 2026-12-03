@@ -86,6 +86,9 @@ const imGates = new Map();
 let nativeDraftWritesPaused = false;
 let rejectedNativeDraftWrites = 0;
 let advertiseSignInProviders = false;
+let avatarGroupId;
+let avatarGroupAgentId;
+const deliveredGroupPortraits = new Set();
 const activeFriendWatches = new Set();
 const watchWaiters = new Set();
 
@@ -131,6 +134,7 @@ function releaseIM(action) {
 const gateway = createServer(async (request, response) => {
   try {
     const body = Buffer.concat(await Array.fromAsync(request));
+    let tracksGroupPortrait = false;
     let imGate;
     if (request.method === 'GET' && request.url === '/api/friends') {
       const gate = accountStateGate;
@@ -146,6 +150,8 @@ const gateway = createServer(async (request, response) => {
     }
     if (request.method === 'POST' && request.url === '/api/friends') {
       const input = JSON.parse(body);
+      tracksGroupPortrait = input.action === 'group-agent-portrait' && input.groupId === avatarGroupId &&
+        input.agentId === avatarGroupAgentId;
       if (nativeDraftWritesPaused && request.headers.authorization && input.action === 'conversation-draft-set') {
         rejectedNativeDraftWrites++;
         return responseJSON(response, { error: { code: 'friends_unreachable', message: 'Acceptance connection interrupted' } }, 503);
@@ -176,6 +182,14 @@ const gateway = createServer(async (request, response) => {
       }
       if (response.destroyed) { reply.resume(); return; }
       response.writeHead(reply.statusCode, reply.headers);
+      if (tracksGroupPortrait && reply.statusCode === 200) {
+        const chunks = [];
+        reply.on('data', chunk => chunks.push(chunk));
+        reply.once('end', () => {
+          const { portraitPng } = JSON.parse(Buffer.concat(chunks));
+          if (portraitPng?.startsWith('iVBORw0KGgo')) deliveredGroupPortraits.add(digest(portraitPng));
+        });
+      }
       reply.pipe(response);
     });
     response.once('close', () => upstream.destroy());
@@ -640,6 +654,26 @@ control = createServer(async (request, response) => {
     if (command === 'prepare-phone-group-sharing') {
       if (!phoneSharedGroupId) phoneSharedGroupId = await createPhoneGroup('Group shared from iPhone');
       return responseJSON(response, { ok: true, id: phoneSharedGroupId });
+    }
+    if (groupTimelineEnabled && ['prepare-group-avatar', 'update-group-avatar'].includes(command)) {
+      if (!avatarGroupId) {
+        avatarGroupId = await createPhoneGroup('Friends avatar acceptance');
+        avatarGroupAgentId = randomUUID();
+        await friend({ action: 'group-agent-add', groupId: avatarGroupId, agentId: avatarGroupAgentId,
+          name: 'Desktop Portrait Agent', access: 'source', recipients: [phone.profile.code] }, peerAuth);
+      }
+      const color = command === 'prepare-group-avatar' ? 'violet' : 'orange';
+      await friend({ action: 'group-agent-appearance', groupId: avatarGroupId, agentId: avatarGroupAgentId,
+        appearance: { color, icon: 'auto', avatar: { version: 1, style: 'bottts', seed: 'fixture-' + color,
+          palette: color, eyes: 'happy', mouth: 'smile01', top: 'antenna', motion: false } } }, peerAuth);
+      return responseJSON(response, { ok: true, id: avatarGroupId, agentId: avatarGroupAgentId });
+    }
+    if (groupTimelineEnabled && command === 'wait-native-group-portrait') {
+      const count = Number(url.searchParams.get('count'));
+      const deadline = Date.now() + 14_000;
+      while (deliveredGroupPortraits.size < count && !response.destroyed && Date.now() < deadline) await delay(100);
+      if (!response.destroyed) return responseJSON(response, { ok: deliveredGroupPortraits.size >= count });
+      return;
     }
     if (command === 'send-group-timeline-messages' && groupTimelineEnabled) {
       const groupId = await createPhoneGroup('Island weekend');

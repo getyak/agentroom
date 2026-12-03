@@ -547,6 +547,12 @@ The Electron main process reads `GET /api/workspace/notification-snapshot` on ow
 
 First upgrade baselines existing transcripts as read once; subsequent incoming messages and read cursors survive utility restarts. The renderer acknowledges only a visible, focused conversation at the latest messages with no covering modal. These are local owner read states, not receipts sent to external agents.
 
+### Cross-device portraits
+
+Friends publishes the optional `avatarAppearances` capability. The private workspace catalog can include a compact Agent `appearance` descriptor using the same brand, icon, color, robot configuration, and photo revision fields as peer devices. A catalog from an older publisher may omit it. The publishing Mac submits a bounded PNG thumbnail only for each Agent listed in `missingPhotoAgentIds`, using `mobile-source-photo-publish`. A current source identifier, Agent identifier, photo revision and original publishing device are required. A changed or removed catalog entry discards the old thumbnail. `mobile-source-portrait` returns the current image for a signed-in member of that same account. Paired iPhone clients can also read `GET /agents/{id}/portrait` under the existing mobile companion prefix with a verified pairing and fresh account proof.
+
+Joined Friends groups expose only their joined member codes in `avatarMembers`. The original sharing device publishes the appearance of an active Agent through `group-agent-appearance`. A photo-bearing descriptor requires a bounded PNG in that write. The roster and `group-agent-portrait` obey the group and Agent grant that the caller can currently use. Targeted individual cards continue to use the portrait snapshot saved at sharing time and the existing `card-received-portrait` access check. Thumbnail responses contain no source URLs, connection credentials, or filesystem paths.
+
 ### Personal Agent avatar descriptor
 
 Agent contacts accept optional `avatar`: null selects original provider presentation; otherwise `{ version: 1, style: "bottts", seed, palette, eyes, mouth, top, motion }`. Seed is 1–128 characters. Palette: blue/violet/orange/teal/rose. Eyes: round/happy/eva/robocop. Mouth: smile01/smile02/grill01/diagram. Top: antenna/radar/pyramid/glowingBulb01. Motion is boolean (defaults true). Unknown fields, invalid values and non-Agent descriptors are rejected. Existing contact version/idempotency checks apply; omission preserves the descriptor. Creation supplies a deterministic default. Accepted run identities snapshot the config; discovery does not replace it.
