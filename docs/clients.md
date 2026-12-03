@@ -2,6 +2,10 @@
 
 ## Native iPhone client
 
+Signed-in users can open and continue their own Mac Agent conversations from Agents and Chats. The source workspace shows whether it is online. Manual private pairing remains available in Account → Workspaces for a configured direct source.
+
+On the Mac, Contacts → My Workspaces (我的工作区) opens `im-owned-workspace-catalog` from `im-owned-workspaces-open`. It lists other sources by workspace ID. The original remote chat opens in `im-owned-workspace-chat`, and recent Chat rows use `im-owned-chat-<sourceId>-<threadId>` with `im-owned-conversations-more` for pagination. The Web workspace continues to open the same original chat from its Agents workspace directory.
+
 Native acceptance uses SwiftUI accessibility identifiers and the actual target simulator. The Friends service is the account authority. The paired Mac workspaces use the [companion API](api.md#iphone-companion).
 
 | Flow | Stable identifiers |

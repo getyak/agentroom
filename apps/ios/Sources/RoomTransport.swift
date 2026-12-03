@@ -240,6 +240,44 @@ struct FriendsTransport: Sendable {
                                    includeOrigin: true, loginDevice: device)
     }
 
+    @MainActor
+    func accountWorkspaceThread(
+        account: AccountCredentials, sourceID: String, agentID: String,
+        command: RoomAccountWorkspaceCommand, isCurrent: () -> Bool
+    ) async throws -> SourceState.Thread {
+        struct Submission: Decodable, Sendable { let requestId: String }
+
+        guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+        var fields = command.fields
+        fields["actorCode"] = account.profile.code
+        fields["sourceId"] = sourceID
+        fields["agentId"] = agentID
+        let submission = try await action(Submission.self, "owned-workspace-submit", token: account.token, fields: fields)
+        let query = ["actorCode": account.profile.code, "sourceId": sourceID, "requestId": submission.requestId]
+        let unconfirmed = RoomServerError(status: 503, message: String(localized: "The Mac has not confirmed the request. Try again."),
+                                          code: "owned_workspace_timeout")
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(18)
+        repeat {
+            guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+            let result: RoomAccountWorkspaceResult
+            do {
+                result = try await action(RoomAccountWorkspaceResult.self, "owned-workspace-result", token: account.token, fields: query)
+            } catch let error as RoomServerError where command.isSend && error.status == 404 {
+                // The relay may have discarded the response after the Mac accepted the send.
+                throw unconfirmed
+            }
+            guard !Task.isCancelled, isCurrent() else { throw CancellationError() }
+            if result.state == .complete {
+                if let thread = result.confirmedThread(command: command, agentID: agentID) { return thread }
+                if command.isSend { throw unconfirmed }
+                throw RoomServerError(status: 404, message: String(localized: "This workspace conversation is unavailable."))
+            }
+            try await clock.sleep(until: min(deadline, clock.now + .milliseconds(750)))
+        } while clock.now < deadline
+        throw unconfirmed
+    }
+
     func directImage<Response: Decodable & Sendable>(
         _ type: Response.Type, _ action: String, account: AccountCredentials, peer: String, fields: [String: String]
     ) async throws -> Response {

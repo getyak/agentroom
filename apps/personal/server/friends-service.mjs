@@ -1491,7 +1491,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (accountIdentity.browser || input.action !== 'mobile-proof-check' && !session) throw mustLogin();
         checkRate(buckets, session ? `mobile:${session.device}` : `mobile-proof-check:${ip}`, session ? 240 : 1000);
         let sourceOrigin;
-        if (['mobile-proof', 'mobile-proof-check', 'mobile-source-publish'].includes(input.action)) {
+        if (input.action === 'mobile-source-publish' && input.sourceOrigin === undefined) {
+          // An account workspace uses only the outgoing relay. An empty database origin has no direct access route.
+          sourceOrigin = '';
+        } else if (['mobile-proof', 'mobile-proof-check', 'mobile-source-publish'].includes(input.action)) {
           try {
             if (typeof input.sourceOrigin !== 'string' || input.sourceOrigin.length > 300) throw invalid();
             sourceOrigin = friendsOrigin(input.sourceOrigin);
@@ -1505,7 +1508,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         if (input.action === 'mobile-source-remove') {
           return json(response, 200, directory.transaction(() => mobileSources.remove(session.code, input.sourceId)));
         }
-        return json(response, 200, mobileSources.list(session.code, { includeOrigin: true, includeDiscovered: input.includeDiscovered, knownSourceIds: input.knownSourceIds }));
+        const result = mobileSources.list(session.code, { includeOrigin: true, includeDiscovered: input.includeDiscovered, knownSourceIds: input.knownSourceIds });
+        return json(response, 200, { ...result, sources: ownedWorkspaceRelay.browserSources(session.code, result.sources) });
       }
 
       if (input && !publicAgentCardActions.has(input.action)) {
@@ -1535,14 +1539,14 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true, conversationDrafts: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
-          ...(accountIdentity.browser && {
-            boundSessionRevocation: true, receivedAgentResume: true, receivedAgentExcerpt: true,
-            ownedAgentThreads: mobileSources.readThreadIndex(person.code,
-            ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),
+          ...(accountIdentity.browser && { boundSessionRevocation: true, receivedAgentResume: true, receivedAgentExcerpt: true }),
+          ownedAgentThreads: mobileSources.readThreadIndex(person.code,
+            ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
           mobileSourceRetirement: true,
           mobileSourceDiscovery: true,
+          accountWorkspaceAccess: true,
           mobileGroupAgentSharing: true,
           mobileCardWriteScope: true,
           ...(liveActivities.enabled && !accountIdentity.browser && { liveActivityRegistration: true }),
