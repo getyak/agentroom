@@ -2078,8 +2078,8 @@ final class RoomStore {
         contactState?.cardShareApproval == true && agents.first { $0.id == agent.id }?.shareApproval == true
     }
 
-    var groupShareOptions: [FriendGroupSummary] {
-        groupSummaries.values.filter { $0.membership == "joined" }.sorted {
+    var groupShareOptions: [RoomChat] {
+        chats.filter { $0.kind == .group && groupSummaries[$0.id]?.membership == "joined" }.sorted {
             let order = $0.title.localizedStandardCompare($1.title)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }

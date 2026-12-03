@@ -126,6 +126,7 @@
 "This group loses access, including any results still waiting to be delivered." = "此群将失去访问权限，尚未送达的结果也会停止投递。";
 "Could not confirm group sharing. Retry the same request." = "暂时无法确认群分享，请重试同一请求。";
 "This Agent is not ready for group sharing on its source." = "来源上的这个 Agent 暂时无法分享到群。";
+"Group sharing is temporarily unavailable." = "暂时无法读取群分享。";
 "Group owner" = "群主";
 "Group invitation" = "群聊邀请";
 "%@ invited you to a group" = "%@ 邀请你加入群聊";

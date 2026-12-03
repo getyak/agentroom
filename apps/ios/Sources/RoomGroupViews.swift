@@ -369,7 +369,11 @@ struct RoomGroupSharingView: View {
             if store.accountSessionID == session && !Task.isCancelled { error = message }
         }
         guard store.accountSessionID == session, !Task.isCancelled, selectedGroupId == groupId else { return }
-        if let result { (detail, shares) = result }
+        if let result {
+            (detail, shares) = result
+        } else if error == nil {
+            error = String(localized: "Group sharing is temporarily unavailable.")
+        }
     }
 
     private func share(_ groupId: String, audience: String) {
