@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { macRelease, verifyReleaseFiles, verifyGitHubAssets } from './publish-mac.mjs';
+import { macRelease, verifyReleaseFiles, verifyGitHubAssets, waitForCreatedRelease } from './publish-mac.mjs';
 
 const revision = 'a'.repeat(40);
 const version = '0.2.0-alpha.7';
@@ -58,4 +58,13 @@ test('GitHub must report all uploaded assets and the public update must be selec
   for (const change of [{ size: 124 }, { digest: null }, { browser_download_url: 'https://example.invalid/file' }, { state: 'new' }]) {
     assert.throws(() => verifyGitHubAssets({ ...release, assets: [{ ...assets[0], ...change }, ...assets.slice(1)] }, target, files, false), /assets/);
   }
+});
+
+test('waits for the authenticated release listing to expose a just-created draft', async () => {
+  const draft = { id: 42, draft: true, tag_name: tag };
+  const responses = [undefined, undefined, draft];
+  const waits = [];
+  const actual = await waitForCreatedRelease(() => responses.shift(), async ms => { waits.push(ms); });
+  assert.equal(actual, draft);
+  assert.deepEqual(waits, [2000, 2000]);
 });
