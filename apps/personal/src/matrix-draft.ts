@@ -119,6 +119,11 @@ export function finishMatrixSend(key: string, attempt: MatrixSendAttempt) {
       replyTo: current.replyTo === attempt.replyTo ? undefined : current.replyTo }, false);
 }
 
+export function rejectMatrixSend(key: string, attempt: MatrixSendAttempt) {
+  const current = read(key);
+  if (current.attempt?.transactionId !== attempt.transactionId) return true;
+  return persist(key, { ...current, attempt: undefined }, false);
+}
 
 export function discardMatrixAttempt(key: string) {
   const current = read(key);

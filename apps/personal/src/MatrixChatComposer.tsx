@@ -8,7 +8,7 @@ import { MatrixAgentCard } from "./MatrixAgentCard";
 import { Modal } from "./ConversationPanels";
 import type { MatrixAction } from "./MatrixConversations";
 import { matrixAgentCardBody, readMatrixAgentCard, type MatrixMessage, type MatrixSnapshot } from "./matrix-contract";
-import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, matrixAgentMentionAt, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
+import { beginMatrixSend, discardMatrixAttempt, finishMatrixSend, matrixAgentMentionAt, rejectMatrixSend, updateMatrixDraft, type MatrixDraft } from "./matrix-draft";
 import type { Contact } from "./types";
 
 type MentionMode = "share" | "ask";
@@ -115,6 +115,11 @@ export function MatrixChatComposer({ inputRef: input, roomId, mxid, deviceId, ag
       const result = await act(agentId ? { action: "own-agent-ask", roomId, agentId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId, ...(request.includeHistory && { includeHistory: true }) } :
         { action: "send", roomId, text, transactionId, expectedAccount: mxid, expectedDeviceId: deviceId,
           ...(request.replyTo ? { replyTo: request.replyTo } : {}), ...(agentCard ? { agentCard } : {}) });
+      if (result.ownAgentSendRejection === "unavailable") {
+        setStorageWarning(!rejectMatrixSend(draftKey, request));
+        setError("所选 Agent 当前不可用，消息未发送。");
+        return;
+      }
       setStorageWarning(!finishMatrixSend(draftKey, request));
       onSent(result);
       if (retry) setRecovered(true);
