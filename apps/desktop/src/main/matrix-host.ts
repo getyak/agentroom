@@ -297,12 +297,18 @@ export class MatrixHost {
     return result;
   }
 
-  workspaceMatrixConnection() {
+  workspaceMatrixConnection(publicOrigin?: string) {
     try {
       const session = this.savedSession();
       if (!session || session.managedAccountKey || this.agentAccount?.userId !== session.userId ||
           this.agentAccount?.deviceId !== session.deviceId || this.activeOrigin !== session.homeserver) return undefined;
       const url = new URL(session.homeserver);
+      if (publicOrigin && ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)) {
+        const publicUrl = new URL(readMatrixHome(publicOrigin));
+        const serverName = session.userId.slice(session.userId.indexOf(":") + 1);
+        if (publicUrl.protocol !== "https:" || publicUrl.host !== serverName) return undefined;
+        return { origin: publicUrl.origin, userId: session.userId };
+      }
       if (url.protocol !== "https:" || url.origin !== session.homeserver) return undefined;
       return { origin: url.origin, userId: session.userId };
     } catch { return undefined; }

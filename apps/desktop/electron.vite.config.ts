@@ -28,6 +28,7 @@ export default defineConfig({
       __APP_VERSION__: JSON.stringify(pkg.version),
       __APP_REVISION__: JSON.stringify(sourceRevision),
       __AGENTROOM_FRIENDS_URL__: JSON.stringify(process.env.AGENTROOM_FRIENDS_URL?.trim() || ""),
+      __AGENTROOM_MATRIX_DISCOVERY_ORIGIN__: JSON.stringify(process.env.AGENTROOM_MATRIX_DISCOVERY_ORIGIN?.trim() || ""),
     },
     plugins: [{
       name: "agentstudio-personal-runtime",

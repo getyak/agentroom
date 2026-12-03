@@ -78,6 +78,19 @@ function managedCredentials(accountKey: string, deviceId: string) {
   return { accountKey, homeserver: "https://matrix.fixture.test", userId: "@managed:fixture.test", deviceId, accessToken: "fixture-secret" };
 }
 
+it("advertises only the configured HTTPS address of the active loopback Matrix account", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agentroom-matrix-discovery-host-"));
+  const host = new MatrixHost(directory, undefined, () => {});
+  cleanups.push(async () => { host.stop(); await rm(directory, { recursive: true, force: true }); });
+  const publicOrigin = "https://fixture.test";
+  expect(host.workspaceMatrixConnection(publicOrigin)).toBeUndefined();
+  await host.request({ action: "register", homeserver: "http://127.0.0.1:18768", username: "owner", password: "synthetic" });
+  expect(host.workspaceMatrixConnection()).toBeUndefined();
+  expect(host.workspaceMatrixConnection("https://other.fixture.test")).toBeUndefined();
+  expect(host.workspaceMatrixConnection("https://fixture.test/path")).toBeUndefined();
+  expect(host.workspaceMatrixConnection(publicOrigin)).toEqual({ origin: publicOrigin, userId: owner.ownerMxid });
+});
+
 async function managedFixture() {
   let key: string | null = "a".repeat(64);
   const account = vi.fn(async () => ({ accountKey: key }));
