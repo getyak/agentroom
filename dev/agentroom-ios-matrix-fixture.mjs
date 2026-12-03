@@ -290,6 +290,36 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       return eventId;
     }
 
+    async function readWebMedia(eventId, messageType, expectedMimeType) {
+      const local = await phone.client.fetchRoomEvent(roomId, eventId);
+      await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content =>
+        typeof content?.ciphertext === 'string' && content.ciphertext === local.content.ciphertext &&
+        !content.file && !content.body && !content.filename && !content.info);
+      const content = await until(async () => {
+        const event = peer.getRoom(roomId)?.getLiveTimeline().getEvents().find(item => item.getId() === eventId);
+        if (!event || event.getSender() !== phone.userId || event.getWireType() !== EventType.RoomMessageEncrypted) return;
+        await peer.decryptEventIfNeeded(event);
+        const result = event.getContent();
+        if (result?.msgtype === messageType) return result;
+      }, 'The federated recipient did not decrypt the Web attachment event.');
+      const { file, info } = content;
+      if (content.url || file?.v !== 'v2' || file?.key?.alg !== 'A256CTR' || info?.mimetype !== expectedMimeType ||
+          typeof file?.url !== 'string' || !file.url.startsWith('mxc://') || typeof file?.hashes?.sha256 !== 'string') return undefined;
+      const target = file.url.slice('mxc://'.length).split('/');
+      if (target.length !== 2) return undefined;
+      const path = target.map(encodeURIComponent).join('/');
+      const response = await fetch(`${peerHome.homeserver}/_matrix/client/v1/media/download/${path}`, {
+        headers: { Authorization: 'Bearer ' + peer.getAccessToken() },
+        redirect: 'error', signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream') return undefined;
+      const ciphertext = Buffer.from(await response.arrayBuffer());
+      if (ciphertext.length !== info.size || !createHash('sha256').update(ciphertext).digest().equals(Buffer.from(file.hashes.sha256, 'base64'))) return undefined;
+      const decoder = createDecipheriv('aes-256-ctr', Buffer.from(file.key.k, 'base64url'), Buffer.from(file.iv, 'base64'));
+      const plain = Buffer.concat([decoder.update(ciphertext), decoder.final()]);
+      return { content, plain };
+    }
+
     let imageId;
     return {
       contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
@@ -467,34 +497,15 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         return true;
       },
       async verifyWebImage(eventId, expectedDigest, expectedMimeType, strippedMarker) {
-        const local = await phone.client.fetchRoomEvent(roomId, eventId);
-        await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content =>
-          typeof content?.ciphertext === 'string' && content.ciphertext === local.content.ciphertext &&
-          !content.file && !content.body && !content.info);
-        const content = await until(async () => {
-          const event = peer.getRoom(roomId)?.getLiveTimeline().getEvents().find(item => item.getId() === eventId);
-          if (!event || event.getSender() !== phone.userId || event.getWireType() !== EventType.RoomMessageEncrypted) return;
-          await peer.decryptEventIfNeeded(event);
-          const result = event.getContent();
-          if (result?.msgtype === MsgType.Image) return result;
-        }, 'The federated recipient did not decrypt the Web image event.');
-        const { file, info } = content;
-        if (content.url || file?.v !== 'v2' || file?.key?.alg !== 'A256CTR' || info?.mimetype !== expectedMimeType ||
-            typeof file?.url !== 'string' || !file.url.startsWith('mxc://') || typeof file?.hashes?.sha256 !== 'string') return false;
-        const target = file.url.slice('mxc://'.length).split('/');
-        if (target.length !== 2) return false;
-        const path = target.map(encodeURIComponent).join('/');
-        const response = await fetch(`${peerHome.homeserver}/_matrix/client/v1/media/download/${path}`, {
-          headers: { Authorization: 'Bearer ' + peer.getAccessToken() },
-          redirect: 'error', signal: AbortSignal.timeout(15_000),
-        });
-        if (!response.ok || response.headers.get('content-type') !== 'application/octet-stream') return false;
-        const ciphertext = Buffer.from(await response.arrayBuffer());
-        if (ciphertext.length !== info.size || !createHash('sha256').update(ciphertext).digest().equals(Buffer.from(file.hashes.sha256, 'base64'))) return false;
-        const decoder = createDecipheriv('aes-256-ctr', Buffer.from(file.key.k, 'base64url'), Buffer.from(file.iv, 'base64'));
-        const plain = Buffer.concat([decoder.update(ciphertext), decoder.final()]);
-        return (!strippedMarker || !plain.includes(strippedMarker)) &&
-          createHash('sha256').update(plain).digest('hex') === expectedDigest;
+        const item = await readWebMedia(eventId, MsgType.Image, expectedMimeType);
+        return Boolean(item && (!strippedMarker || !item.plain.includes(strippedMarker)) &&
+          createHash('sha256').update(item.plain).digest('hex') === expectedDigest);
+      },
+      async verifyWebTextFile(eventId, expectedName, expectedBytes) {
+        const expectedMime = /\.md$/i.test(expectedName) ? 'text/markdown' : 'text/plain';
+        const item = await readWebMedia(eventId, MsgType.File, expectedMime);
+        return Boolean(item && item.content.filename === expectedName && item.content.body === expectedName &&
+          item.plain.equals(expectedBytes));
       },
       close,
     };

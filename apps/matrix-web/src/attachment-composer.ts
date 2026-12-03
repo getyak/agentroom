@@ -1,24 +1,32 @@
-import { prepareMatrixImage, type MatrixImageUpload } from './image-send.ts';
 import { RoomSendUnconfirmed } from './outbound.ts';
 
-type ImageTarget = {
+type AttachmentTarget<Upload> = {
   name: string;
   current(): boolean;
-  send(upload: MatrixImageUpload, draftId: string, draftStillActive: () => boolean): Promise<boolean>;
+  send(upload: Upload, draftId: string, draftStillActive: () => boolean): Promise<boolean>;
   discard(draftId: string): void;
 };
 
-export function bindImageComposer(findTarget: () => ImageTarget | undefined, announce: (message: string) => void) {
-  const pick = document.getElementById('pick-image') as HTMLButtonElement;
-  const fileInput = document.getElementById('image-file') as HTMLInputElement;
-  const dialog = document.getElementById('send-image-preview') as HTMLDialogElement;
-  const room = document.getElementById('send-image-room')!;
-  const preview = document.getElementById('send-image-content') as HTMLImageElement;
-  const status = document.getElementById('send-image-status')!;
-  const send = document.getElementById('send-image') as HTMLButtonElement;
-  const cancel = document.getElementById('cancel-image') as HTMLButtonElement;
-  let pickedFor: ImageTarget | undefined;
-  type Draft = { target: ImageTarget; id: string; lifetime: AbortController; url?: string; upload?: MatrixImageUpload; sending: boolean };
+const labels = {
+  image: { type: '图片', inputId: 'image-file', chosen: '同一张图片', unsupported: '无法打开这张图片。请选择不超过 8 MiB 的静态 PNG 或 JPEG。' },
+  'text-file': { type: '文本文件', inputId: 'text-file-input', chosen: '同一份文本文件', unsupported: '请选择不超过 64 KiB 的 UTF-8 格式 .txt 或 .md 文件。' },
+};
+
+export function bindAttachmentComposer<Upload>(kind: keyof typeof labels,
+  prepare: (file: File, signal: AbortSignal) => Promise<{ upload: Upload; preview: Blob | string; label?: string }>,
+  findTarget: () => AttachmentTarget<Upload> | undefined, announce: (message: string) => void) {
+  const { type, inputId, chosen, unsupported } = labels[kind];
+  const pick = document.getElementById(`pick-${kind}`) as HTMLButtonElement;
+  const fileInput = document.getElementById(inputId) as HTMLInputElement;
+  const dialog = document.getElementById(`send-${kind}-preview`) as HTMLDialogElement;
+  const room = document.getElementById(`send-${kind}-room`)!;
+  const preview = document.getElementById(`send-${kind}-content`)!;
+  const name = document.getElementById(`send-${kind}-name`);
+  const status = document.getElementById(`send-${kind}-status`)!;
+  const send = document.getElementById(`send-${kind}`) as HTMLButtonElement;
+  const cancel = document.getElementById(`cancel-${kind}`) as HTMLButtonElement;
+  let pickedFor: AttachmentTarget<Upload> | undefined;
+  type Draft = { target: AttachmentTarget<Upload>; id: string; lifetime: AbortController; url?: string; upload?: Upload; sending: boolean };
   let draft: Draft | undefined;
 
   function clear(restore = false) {
@@ -27,14 +35,16 @@ export function bindImageComposer(findTarget: () => ImageTarget | undefined, ann
     draft = undefined;
     previous?.lifetime.abort();
     if (previous) previous.target.discard(previous.id);
-    preview.removeAttribute('src');
+    if (preview instanceof HTMLImageElement) preview.removeAttribute('src');
+    else preview.textContent = '';
+    if (name) name.textContent = '';
     preview.hidden = true;
     if (previous?.url) URL.revokeObjectURL(previous.url);
     fileInput.value = '';
     status.textContent = '';
     room.textContent = '';
     send.disabled = true;
-    send.textContent = '发送图片';
+    send.textContent = `发送${type}`;
     if (dialog.open) dialog.close();
     if (restore && findTarget()) pick.focus();
   }
@@ -55,19 +65,23 @@ export function bindImageComposer(findTarget: () => ImageTarget | undefined, ann
     status.textContent = '正在准备预览…';
     dialog.showModal();
     try {
-      const prepared = await prepareMatrixImage(selected, next.lifetime.signal);
+      const prepared = await prepare(selected, next.lifetime.signal);
       if (draft !== next || next.lifetime.signal.aborted) return;
       if (!target.current()) { clear(); return; }
+      if (preview instanceof HTMLImageElement && prepared.preview instanceof Blob) {
+        next.url = URL.createObjectURL(prepared.preview);
+        preview.src = next.url;
+      } else if (typeof prepared.preview === 'string') preview.textContent = prepared.preview;
+      else throw new TypeError('Unexpected attachment preview');
+      if (name) name.textContent = prepared.label ?? '';
       next.upload = prepared.upload;
-      next.url = URL.createObjectURL(prepared.preview);
-      preview.src = next.url;
       preview.hidden = false;
       send.disabled = false;
-      status.textContent = '图片已准备好。';
+      status.textContent = `${type}已准备好。`;
     } catch {
       if (draft !== next || next.lifetime.signal.aborted) return;
       if (!target.current()) { clear(); return; }
-      status.textContent = '无法打开这张图片。请选择不超过 8 MiB 的静态 PNG 或 JPEG。';
+      status.textContent = unsupported;
     }
   });
   send.addEventListener('click', async () => {
@@ -75,25 +89,25 @@ export function bindImageComposer(findTarget: () => ImageTarget | undefined, ann
     if (!item?.upload || item.sending || !item.target.current()) return;
     item.sending = true;
     send.disabled = true;
-    status.textContent = '正在上传并发送加密图片…';
+    status.textContent = `正在上传并发送加密${type}…`;
     try {
       const sent = await item.target.send(item.upload, item.id, () => draft === item && !item.lifetime.signal.aborted);
       if (draft !== item) return;
       if (!item.target.current()) { clear(); return; }
       if (sent) {
         clear(true);
-        announce('图片已发送。');
+        announce(`${type}已发送。`);
       } else {
-        status.textContent = '暂时无法发送图片。';
+        status.textContent = `暂时无法发送${type}。`;
         send.disabled = false;
       }
     } catch (error) {
       if (draft !== item) return;
       if (!item.target.current()) { clear(); return; }
       status.textContent = error instanceof RoomSendUnconfirmed
-        ? error.canRetry ? '发送结果尚未确认。重试会核对同一张图片。' : '原发送结果尚未确认。'
-        : '图片暂未发送，可以重试。';
-      send.textContent = '重试发送图片';
+        ? error.canRetry ? `发送结果尚未确认。重试会核对${chosen}。` : '原发送结果尚未确认。'
+        : `${type}暂未发送，可以重试。`;
+      send.textContent = `重试发送${type}`;
       send.disabled = error instanceof RoomSendUnconfirmed && !error.canRetry;
     } finally { item.sending = false; }
   });

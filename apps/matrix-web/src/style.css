@@ -53,23 +53,27 @@ input, select, textarea { width: 100%; color: inherit; background: var(--surface
 .message-reply { min-height: 44px; border: 0; background: transparent; color: var(--muted); font-size: .83rem; }
 .message p { white-space: pre-wrap; }
 .message button { margin-top: 4px; }
-#image-preview, #text-file-preview, .send-image-preview { width: fit-content; min-width: min(300px, 92vw); max-width: min(92vw, 980px); max-height: 92dvh; color: inherit;
+#image-preview, #text-file-preview, .send-attachment-preview { width: fit-content; min-width: min(300px, 92vw); max-width: min(92vw, 980px); max-height: 92dvh; color: inherit;
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-#image-preview::backdrop, #text-file-preview::backdrop, .send-image-preview::backdrop { background: rgb(12 28 22 / 68%); }
-#image-preview header, #text-file-preview header, .send-image-preview header { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
-#image-preview h2, #text-file-preview h2, .send-image-preview h2 { font-size: 1rem; overflow-wrap: anywhere; }
-#text-file-preview { width: min(740px, 92vw); }
-#text-file-content { max-height: 62dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+#image-preview::backdrop, #text-file-preview::backdrop, .send-attachment-preview::backdrop { background: rgb(12 28 22 / 68%); }
+#image-preview header, #text-file-preview header, .send-attachment-preview header { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+#image-preview h2, #text-file-preview h2, .send-attachment-preview h2 { font-size: 1rem; overflow-wrap: anywhere; }
+#text-file-preview, #send-text-file-preview { width: min(740px, 92vw); }
+#text-file-content, #send-text-file-content { max-height: 54dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+#text-file-content { max-height: 62dvh; }
+#send-text-file-name { overflow-wrap: anywhere; }
 .message-file { max-width: 100%; text-align: start; overflow-wrap: anywhere; }
-#image-preview img, .send-image-preview img { display: block; max-width: 100%; max-height: 72dvh; object-fit: contain; margin: 10px auto 0; }
-.send-image-preview img { max-height: 54dvh; }
-#send-image-status { margin-block: 10px; }
+#image-preview img, .send-attachment-preview img { display: block; max-width: 100%; max-height: 72dvh; object-fit: contain; margin: 10px auto 0; }
+.send-attachment-preview img { max-height: 54dvh; }
+.send-attachment-preview [role="status"] { margin-block: 10px; }
 #image-status { color: var(--muted); margin-top: 10px; }
 .chat-note { min-height: 0; padding-block: 0; color: var(--muted); }
 .chat-note:not(:empty) { padding-block: 7px; }
 .composer { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 14px max(10px, env(safe-area-inset-bottom)); border-top: 1px solid var(--line); }
 .composer textarea { flex: 1; min-width: 0; width: auto; resize: vertical; }
 .composer button { flex: none; align-self: end; white-space: nowrap; }
+.attachment-actions { display: flex; flex-wrap: wrap; gap: 8px; align-self: end; }
+.attachment-actions:not(:has(button:not([hidden]))) { display: none; }
 .reply-draft { display: flex; flex: 1 0 100%; align-items: center; gap: 8px; min-width: 0; }
 .reply-draft span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 #back { display: none; }
@@ -83,4 +87,5 @@ input, select, textarea { width: 100%; color: inherit; background: var(--surface
   .workspace > * { flex: 1; border-inline-end: none; }
   #back { display: inline-block; flex: none; }
   .panel-heading { padding-inline: 12px; }
+  .attachment-actions:has(#pick-text-file:not([hidden])) { flex-basis: 100%; }
 }

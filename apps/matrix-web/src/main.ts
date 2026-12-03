@@ -1,14 +1,19 @@
 import './style.css';
-import { bindImageComposer } from './image-composer.ts';
+import { bindAttachmentComposer } from './attachment-composer.ts';
+import { prepareMatrixImage } from './image-send.ts';
+import { prepareMatrixTextFile } from './text-file-send.ts';
+import type { MatrixMediaUpload } from './media-send.ts';
 import { RoomSendUnconfirmed } from './outbound.ts';
 import { replyExcerpt } from './replies.ts';
-import { MatrixWorkspace, type WorkspaceView } from './workspace.ts';
+import { MatrixWorkspace, type AttachmentKind, type MatrixAttachmentContent, type WorkspaceView } from './workspace.ts';
 import type { MessageRow, RoomRow } from './rooms.ts';
 import type { Policy } from './transport.ts';
 
 declare const __MATRIX_WEB_POLICY__: Policy;
 declare const __MATRIX_WEB_IMAGE_SEND__: boolean;
+declare const __MATRIX_WEB_TEXT_FILE_SEND__: boolean;
 const policy = __MATRIX_WEB_POLICY__;
+const attachmentSending = { image: __MATRIX_WEB_IMAGE_SEND__, 'text-file': __MATRIX_WEB_TEXT_FILE_SEND__ };
 function element<T extends HTMLElement>(id: string) { return document.getElementById(id) as T; }
 function setText(node: HTMLElement, value: string) { if (node.textContent !== value) node.textContent = value; }
 
@@ -50,16 +55,22 @@ let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
 let fileOpener: HTMLButtonElement | undefined;
 
-const imageComposer = __MATRIX_WEB_IMAGE_SEND__ ? bindImageComposer(() => {
+function attachmentTarget(kind: AttachmentKind) {
   const client = controller, room = activeRoom;
   if (!client || !room) return;
-  const selected = client.imageSelectionScope(room);
+  const selected = client.attachmentSelectionScope(room, kind);
   if (!selected) return;
   const current = () => controller === client && activeRoom === room && selected();
   return { name: heading.textContent || '当前会话', current,
-    send: (upload, draftId, draftCurrent) => client.sendImage(room, upload, draftId, () => current() && draftCurrent()),
-    discard: draftId => client.discardSendDraft(draftId) };
-}, status => setText(note, status)) : undefined;
+    send: (upload: MatrixMediaUpload<MatrixAttachmentContent>, draftId: string, draftCurrent: () => boolean) =>
+      client.sendAttachment(room, kind, upload, draftId, () => current() && draftCurrent()),
+    discard: (draftId: string) => client.discardSendDraft(draftId) };
+}
+const announceAttachment = (status: string) => setText(note, status);
+const attachmentComposers = [
+  __MATRIX_WEB_IMAGE_SEND__ && bindAttachmentComposer('image', prepareMatrixImage, () => attachmentTarget('image'), announceAttachment),
+  __MATRIX_WEB_TEXT_FILE_SEND__ && bindAttachmentComposer('text-file', prepareMatrixTextFile, () => attachmentTarget('text-file'), announceAttachment),
+];
 
 for (const origin of policy.homes) home.add(new Option(new URL(origin).host, origin));
 friends.href = `${policy.friendsOrigin}/app`;
@@ -317,7 +328,7 @@ function render(view: WorkspaceView) {
   workspace.hidden = !live;
   access.hidden = Boolean(live);
   if (!live) {
-    imageComposer?.sync();
+    for (const attachment of attachmentComposers) if (attachment) attachment.sync();
     showHistory(undefined);
     showImage(undefined, false);
     showTextFile(undefined, false);
@@ -361,7 +372,7 @@ function render(view: WorkspaceView) {
   showImage(view.image, !changedRoom);
   showTextFile(view.textFile, !changedRoom);
   composer.hidden = !activeRoom;
-  imageComposer?.sync();
+  for (const attachment of attachmentComposers) if (attachment) attachment.sync();
   refreshComposer();
   if (view.note || changedRoom) setText(note, view.note ?? '');
 }
@@ -380,7 +391,7 @@ function open() {
     return;
   }
   friends.hidden = false;
-  const next = new MatrixWorkspace(policy, render, __MATRIX_WEB_IMAGE_SEND__);
+  const next = new MatrixWorkspace(policy, render, attachmentSending);
   controller = next;
   running = next.run().catch(() => render({ state: 'ended', note: '浏览器无法使用独立的加密存储。' })).finally(() => {
     if (controller === next) { controller = undefined; running = undefined; }
@@ -447,6 +458,9 @@ composer.addEventListener('submit', async event => {
     if (pendingSend === attempt) { pendingSend = undefined; refreshComposer(); }
   }
 });
-window.addEventListener('pagehide', () => { imageComposer?.clear(); controller?.stop(); });
+window.addEventListener('pagehide', () => {
+  for (const attachment of attachmentComposers) if (attachment) attachment.clear();
+  controller?.stop();
+});
 window.addEventListener('pageshow', event => { if (event.persisted) void (running ?? Promise.resolve()).then(open); });
 open();
