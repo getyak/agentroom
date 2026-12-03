@@ -467,3 +467,4 @@
 "Claimed %@" = "领取于 %@";
 "Chat access until %@" = "对话授权至 %@";
 "Visitor requests waiting: %lld" = "%lld 条访客申请待处理";
+"Jump to latest message" = "回到最新消息";

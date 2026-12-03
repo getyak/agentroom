@@ -516,6 +516,51 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testOwnedAgentMarkdownBlocks() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard let inference = fixture.inference else {
+            throw XCTSkip("Set AGENTROOM_IOS_REAL_MODEL and use a fresh fixture for this journey.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        tap(prefix("room-agent-", ending: "/" + inference.agentId, in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+        send("Reply in Markdown with four blocks. Give a level-two heading with the words Orbit and Relay joined by a space, one bullet item, one Markdown block quote, and one fenced sh code block with 20 lines, each printing its line number with printf. Return only these four blocks.", in: app)
+
+        let heading = identified("room-agent-markdown-heading", in: app)
+        wait(heading, timeout: 125)
+        XCTAssertTrue(heading.label.contains("Orbit Relay"))
+        wait(identified("room-agent-markdown-list-item", in: app))
+        wait(identified("room-agent-markdown-quote", in: app))
+        let code = identified("room-agent-markdown-code", in: app)
+        wait(code)
+        XCTAssertTrue(code.label.contains("printf"))
+        let timeline = identified("room-chat-detail", in: app)
+        let latest = app.buttons["room-chat-latest"]
+        for _ in 0..<4 where !latest.isHittable || !heading.isHittable {
+            timeline.swipeDown()
+        }
+        XCTAssertTrue(heading.isHittable)
+        XCTAssertTrue(latest.isHittable)
+        capture("Agent reply with heading, list, quote and code", in: app)
+        tap(latest)
+        XCTAssertTrue(latest.waitForNonExistence(timeout: 10))
+        capture("End of the Agent reply after jumping to latest", in: app)
+    }
+
+    @MainActor
     func testExactRunLiveActivity() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
@@ -610,7 +655,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         capture("Own Agent conversation with message times", in: app)
 
         send("Write a brief Markdown status update. Begin with a heading combining Orbit and Relay using a space. Include a bullet list, a short shell code block, and a block quote. End with the words Evidence, ready, and today, joined by spaces.", in: app)
-        wait(message("Evidence ready today", in: app), timeout: 125)
+        let ending = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@) AND label CONTAINS %@",
+            "room-message-", "room-agent-markdown-", "Evidence ready today")).firstMatch
+        wait(ending, timeout: 125)
         capture("Markdown reply and surrounding conversation", in: app)
     }
 
