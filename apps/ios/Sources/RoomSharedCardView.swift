@@ -206,17 +206,16 @@ struct RoomContactAgentsView: View {
             if let shares = grants[key],
                let latest = shares.max(by: { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }) {
                 let shareNumbers = RoomReceivedAgentInvitation.matchingLabelNumbers(in: shares)
-                VStack(alignment: .leading, spacing: 8) {
-                    RoomReceivedAgentIdentity(store: store, invitation: latest)
-                        .frame(maxWidth: .infinity)
-                        .accessibilityIdentifier("room-received-agent-card-\(key)")
-                    ForEach(shares) { invitation in
-                        if invitation.id != shares.first?.id { Divider() }
-                        RoomReceivedAgentRow(store: store, route: route, invitation: invitation,
-                                             headingAgent: latest.agent, shareNumber: shareNumbers[invitation.id], openChat: openChat)
-                    }
+                RoomReceivedAgentIdentity(store: store, invitation: latest)
+                    .frame(maxWidth: .infinity)
+                    .listRowBackground(Color.clear)
+                    .listRowSeparator(.hidden, edges: .bottom)
+                    .accessibilityIdentifier("room-received-agent-card-\(key)")
+                ForEach(shares) { invitation in
+                    RoomReceivedAgentRow(store: store, route: route, invitation: invitation,
+                                         headingAgent: latest.agent, shareNumber: shareNumbers[invitation.id], openChat: openChat)
+                        .listRowBackground(Color.clear)
                 }
-                .listRowBackground(Color.clear)
             }
         }
     }
