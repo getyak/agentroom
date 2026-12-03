@@ -253,6 +253,24 @@ test('a repeated failure aborts only its active executor after persisting the th
   assert.equal((await call('late')).status, 401);
 });
 
+test('a coauthoring executor stops at the remaining grant deadline', async t => {
+  const f = fixture(t, { clock: () => 100_000, executeLocalAgent: async ({ signal }) => {
+    await new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+  } });
+  const proposal = f.prepare();
+  const { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'case36-time-budget' });
+  const grant = f.store.require('capability_grant', collaboration.grantId);
+  grant.expiresAt = f.service.clock() + 20;
+  f.store.put('capability_grant', grant);
+  const thread = f.store.require('thread', f.group.id);
+  const run = thread.runs.findLast(item => item.collaboration?.workId === collaboration.id && item.status === 'queued');
+  f.store.updateThread(thread.id, current => { current.runs.find(item => item.id === run.id).status = 'running'; });
+  await f.service.runtime.execute(thread, run, new AbortController().signal);
+  assert.equal(f.store.require('collaboration', collaboration.id).haltReason, 'time_budget_exhausted');
+  assert.equal(f.store.require('capability_grant', grant.id).calls, 0);
+  assert.equal(f.service.runtime.enqueueNext(collaboration.id), null);
+});
+
 test('the broker acknowledges a durable yield while rejecting subsequent work calls from that attempt', async t => {
   const f = fixture(t), proposal = f.prepare(), { collaboration } = f.service.decide(proposal.id, { choice: 'approve', version: proposal.version, clientId: 'approved-yield-transport' });
   const parent = f.begin(collaboration.id), child = f.call(parent, 'task_delegate', { contactId: 'agent_codex', task: 'Prepare input', writePaths: ['**'] });

@@ -7,6 +7,8 @@ import { projectTools } from './project-resources.mjs';
 
 const fail = (status, code, message) => { throw new APIError(status, code, message); };
 const matches = (paths, path) => path === undefined || paths.some(pattern => pattern === '**' || pattern === path || (pattern.endsWith('/**') && path.startsWith(`${pattern.slice(0, -3)}/`)));
+const sortedJSON = (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
 export function creationPaths(paths = ['**']) {
   if (!Array.isArray(paths) || !paths.length || paths.length > 32 || paths.some(path => typeof path !== 'string' || path.length > 240 || !path || path.includes('\\') || path.includes('\0') || path.startsWith('/') || path.includes(':') || path.split('/').some(part => ['.', '..', ''].includes(part)) || (path.includes('*') && path !== '**' && !/^[^*]+\/\*\*$/.test(path)))) fail(400, 'invalid_path', '请选择作品内的明确路径或目录/**');
   return [...new Set(paths.map(path => path.normalize('NFC')))];
@@ -175,7 +177,7 @@ export class CreationService {
       this.store.transaction(() => {
         const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: true, result: saved,
           ...(name === 'artifact_read' ? { artifactId: result.artifactId, revisionId: result.revisionId } : {}), finishedAt: now() }); this.receipt(operation);
-        this.runtime.recordToolOutcome(context, operation);
+        this.runtime.recordToolOutcome(context);
       });
       if (name === 'artifact_read' && result.contentOmitted) result = saved;
       this.notify({ threadId: context.threadId }); return result;
@@ -183,7 +185,7 @@ export class CreationService {
       const safe = { status: error.status || 500, code: error.code || 'tool_failed', message: error.status ? error.message : '工具未完成，请核对执行记录' };
       const stop = this.store.transaction(() => {
         const operation = this.store.put('artifact_tool_operation', { ...this.store.require('artifact_tool_operation', operationId), state: 'completed', ok: false, error: safe, finishedAt: now() }); this.receipt(operation);
-        return this.runtime.recordToolOutcome(context, operation, safe);
+        return this.runtime.recordToolOutcome(context, digest(JSON.stringify({ name, args }, sortedJSON)), safe);
       });
       if (stop) this.runtime.stopExecution(context.runId);
       this.notify({ threadId: context.threadId }); throw new APIError(safe.status, safe.code, safe.message);
@@ -381,7 +383,7 @@ export class CreationService {
     });
     if (['approved', 'rejected'].includes(result.state) && result.workId && !this.store.require('thread', result.threadId).taskTeam) {
       const work = this.store.require('collaboration', result.workId), step = work.steps.find(item => item.id === result.stepId);
-      if (step?.status === 'waiting_permission') { work.messages.push({ id: id('handoff'), fromContactId: 'self', toContactId: step.contactId, text: result.state === 'approved' ? '用户已批准这次额外范围，请读取当前授权后继续。' : '用户拒绝了这次额外范围；请在原授权范围内完成替代方案，不要重复申请相同范围。', createdAt: now() }); step.status = 'queued'; step.resumeStageId = step.stageId; work.status = 'queued'; this.store.put('collaboration', work); this.runtime.enqueueNext(work.id); }
+      if (step?.status === 'waiting_permission') { work.messages.push({ id: id('handoff'), fromContactId: 'self', toContactId: step.contactId, text: result.state === 'approved' ? '用户已批准这次额外范围，请读取当前授权后继续。' : '用户拒绝了这次额外范围；请在原授权范围内完成替代方案，不要重复申请相同范围。', createdAt: now() }); step.status = 'queued'; step.resumeStageId = step.stageId; if (!work.haltReason) work.status = 'queued'; this.store.put('collaboration', work); this.runtime.enqueueNext(work.id); }
     }
     this.notify({ threadId: result.threadId }); return result;
   }
