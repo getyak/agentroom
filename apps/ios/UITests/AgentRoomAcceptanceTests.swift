@@ -640,7 +640,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         try await signIn(fixture, at: endpoint, in: app)
         tap(tab("Chats", in: app))
-        tap(identified("room-chat-group/" + group.id, in: app))
+        tap(identified("room-chat-" + group.id, in: app))
         let messages = try group.messageIDs.map { id in
             let bubble = identified("room-message-" + id, in: app)
             wait(bubble)
