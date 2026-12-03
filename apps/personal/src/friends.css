@@ -152,20 +152,37 @@
   }
 }
 
-.friends-card.friends-sign-in { gap: 14px; padding: clamp(14px, 4vw, 22px); }
-.friends-sign-in-header { display: flex; align-items: center; gap: 13px; }
-.friends-sign-in-header > img { flex: none; border-radius: 10px; }
-.friends-panel .friends-sign-in-header h3 { font-size: 1.1rem; line-height: 1.35; }
-.friends-panel .friends-sign-in-header p { margin-top: 3px; font-size: .83rem; opacity: .78; }
-.friends-sign-in-methods { display: grid; gap: 8px; }
-.friends-provider-button { box-sizing: border-box; position: relative; overflow: hidden; width: 100%; min-height: 44px; border: 1px solid #747775; border-radius: 9px; color: #1f1f1f; background: #fff; padding: 6px 45px; font: 500 14px/1.4 system-ui, sans-serif; cursor: pointer; }
+.friends-card.friends-sign-in {
+  --sign-in-muted: var(--im-muted, #526358);
+  gap: 14px;
+  padding: clamp(18px, 4vw, 26px);
+  border-radius: 18px;
+  background: var(--im-paper, #fff);
+}
+.friends-sign-in-header { display: grid; justify-items: center; gap: 10px; text-align: center; min-width: 0; padding-block: 2px 5px; }
+.friends-sign-in-header > img { border-radius: 13px; }
+.friends-panel .friends-sign-in-header h3 { font-size: clamp(20px, 2.8vw, 24px); font-weight: 680; line-height: 1.25; }
+.friends-panel .friends-sign-in-header p { color: var(--sign-in-muted); margin-top: 5px; font-size: .875rem; overflow-wrap: anywhere; }
+.friends-sign-in-methods { display: grid; gap: 9px; }
+.friends-provider-button { box-sizing: border-box; position: relative; width: 100%; min-height: 46px; border: 1px solid #747775; border-radius: 10px; color: #1f1f1f; background: #fff; padding: 7px 44px; font: 500 14px/1.4 system-ui, sans-serif; cursor: pointer; }
 .friends-provider-button img { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; object-fit: contain; }
 .friends-provider-button.apple { font-size: 19px; border-color: #858585; }
 .friends-provider-button.apple img { width: 44px; height: 44px; inset-inline-start: 1px; }
 .friends-provider-button:hover:not(:disabled) { background: #f3f5f3; }
 .friends-sign-in :is(button, input):focus-visible { outline: 2px solid var(--friends-accent); outline-offset: 2px; }
-.friends-panel .friends-sign-in .friends-sign-in-email-option { display: flex; justify-self: center; gap: 7px; align-items: center; min-height: 32px; text-underline-offset: 3px; }
-.friends-panel .friends-sign-in .friends-sign-in-submit { justify-self: stretch; min-height: 40px; }
+.friends-panel .friends-sign-in .friends-field { gap: 5px; font-size: .85rem; }
+.friends-panel .friends-sign-in input { min-height: 44px; border-radius: 10px; font-size: 1rem; }
+.friends-panel .friends-sign-in .friends-sign-in-submit { justify-self: stretch; min-height: 44px; border-radius: 10px; font-weight: 620; }
+.friends-panel .friends-sign-in .friends-text { min-height: 44px; text-underline-offset: 3px; }
+.friends-panel .friends-sign-in .friends-sign-in-alternative,
+.friends-panel .friends-sign-in .friends-sign-in-back { display: inline-flex; gap: 7px; align-items: center; justify-content: center; text-decoration: none; }
+.friends-panel .friends-sign-in .friends-sign-in-alternative { border: 1px solid var(--friends-border); border-radius: 10px; }
+.friends-panel .friends-sign-in .friends-sign-in-alternative:hover:not(:disabled),
+.friends-panel .friends-sign-in .friends-sign-in-back:hover:not(:disabled) { background: var(--im-well, #f2f6f2); }
+.friends-panel .friends-sign-in-hint { color: var(--sign-in-muted); font-size: .8rem; text-align: center; }
+.friends-sign-in-actions { justify-content: space-between; }
+.friends-sign-in-wait { padding-inline: 8px; background: var(--im-well, #f2f6f2); border-radius: 10px; }
+.friends-sign-in-wait small { color: var(--sign-in-muted); opacity: 1; }
 .friends-panel [data-testid="friend-contact-preferences"] fieldset { display: grid; gap: 10px; min-width: 0; border: 0; margin: 0; padding: 0; }
 .friends-panel .friends-contact-toggle { display: flex; align-items: center; gap: 8px; min-height: 36px; }
 .friends-panel .friends-contact-note { white-space: pre-wrap; overflow-wrap: anywhere; }
