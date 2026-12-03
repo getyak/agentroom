@@ -167,14 +167,14 @@ struct RoomContactAgentsView: View {
                     }
                 }
                 .listRowBackground(RoomTheme.surface)
-                if store.contactPreferences != nil {
-                    privateDetails(preference)
-                }
                 let invitations = store.receivedAgentInvitations.filter { $0.owner.code == route.code }
                 if !invitations.isEmpty {
                     Section("Shared Agents") {
                         sharedAgentCards(invitations)
                     }
+                }
+                if store.contactPreferences != nil {
+                    privateDetails(preference)
                 }
             } else {
                 ContentUnavailableView("Contact unavailable", systemImage: "person.crop.circle")
