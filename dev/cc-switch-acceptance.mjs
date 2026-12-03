@@ -35,7 +35,7 @@ try {
   await expect(page.getByTestId('personal-local-runtime-heading')).toHaveText('本机助手');
   const platform = { darwin: 'macOS', linux: 'Linux', win32: 'Windows' }[process.platform];
   await expect(page.getByTestId('personal-local-runtime-platform')).toHaveText(platform);
-  await expect(page.getByTestId('personal-connect-runner')).toHaveAttribute('href', friends.origin + '/app?view=agents');
+  await expect(page.getByTestId('personal-connect-runner')).toHaveAttribute('href', friends.origin + '/app?view=agents&setup=runner');
   const panel = page.getByTestId('personal-cc-switch');
   await expect(panel).toBeVisible();
   assert.equal(await panel.getAttribute('open'), null);

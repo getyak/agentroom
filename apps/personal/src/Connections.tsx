@@ -306,7 +306,7 @@ export function Connections({ data, runs, onRefresh, onOpenAgentPicker }: {
       <p className="integration-note">检查运行此工作区的设备上的配置。运行结果可在聊天的执行记录里查看。</p>
       <CcSwitchInventory inventory={integrations?.ccSwitch} />
       {runnerSetupUrl && <a className="text-button integration-entry-link" href={runnerSetupUrl} target="_blank" rel="noreferrer"
-        data-testid="personal-connect-runner">在网页连接另一台运行设备 <ArrowUpRight size={14} aria-hidden="true" /></a>}
+        data-testid="personal-connect-runner">在网页接入主机 <ArrowUpRight size={14} aria-hidden="true" /></a>}
     </section>
 
     <section className="integration-section" aria-labelledby="connections-agents-title">
