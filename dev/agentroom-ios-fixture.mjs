@@ -11,6 +11,7 @@ import { digest } from '../apps/personal/server/store.mjs';
 
 const model = process.env.AGENTROOM_IOS_REAL_MODEL;
 const liveActivityEnabled = process.env.AGENTROOM_IOS_TEST_LIVE_ACTIVITY === '1';
+const groupTimelineEnabled = process.env.AGENTROOM_IOS_GROUP_TIMELINE === '1';
 if (model !== undefined && !model.trim()) throw new Error('Set a Codex model for real iOS inference');
 if (model && liveActivityEnabled) throw new Error('Use separate fixtures for Codex inference and held Live Activity runs');
 
@@ -321,6 +322,22 @@ async function receivedConversation(status = 'accepted') {
   const view = await friend({ action: 'card-view', token: receivedCards.accepted.token, conversationId: accepted.conversationId }, auth);
   return { ...view, revocableConversationId: invitations.find(item => item.id === receivedCards.revocable.id)?.conversationId };
 }
+async function createPhoneGroup(title) {
+  const phoneAuth = { bearer: phone.sessionToken };
+  for (const person of [peer, cardOwner]) {
+    const lookup = await friend({ action: 'lookup', code: person.profile.code }, phoneAuth);
+    if (lookup.relationship?.state !== 'accepted') {
+      const { relationship } = await friend({ action: 'request', code: person.profile.code, version: 0 }, phoneAuth);
+      await friend({ action: 'respond', code: phone.profile.code, version: relationship.version, decision: 'accept' },
+        { bearer: person.sessionToken });
+    }
+  }
+  const { room } = await friend({ action: 'group-create', title,
+    people: [peer.profile.code, cardOwner.profile.code], clientId: randomUUID() }, phoneAuth);
+  await friend({ action: 'group-answer', groupId: room.id, decision: 'join' }, peerAuth);
+  return room.id;
+}
+
 control = createServer(async (request, response) => {
   const url = new URL(request.url, 'http://127.0.0.1');
   if (request.method !== 'GET' || !url.pathname.startsWith('/' + pathSecret + '/')) return responseJSON(response, {}, 404);
@@ -333,6 +350,7 @@ control = createServer(async (request, response) => {
         agentName: workspace.store.get('contact', agentId)?.name?.slice(0, 64),
         ...(inference && { inference }),
         ...(liveActivity && { liveActivity }),
+        ...(groupTimelineEnabled && { groupTimeline: true }),
         ...(matrix && { matrix: matrix.contract }) });
     }
     if (command === 'code') {
@@ -483,22 +501,28 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { ok: scope && Boolean(trigger) && replies.length === 1 });
     }
     if (command === 'prepare-phone-group-sharing') {
-      const phoneAuth = { bearer: phone.sessionToken };
-      for (const person of [peer, cardOwner]) {
-        const lookup = await friend({ action: 'lookup', code: person.profile.code }, phoneAuth);
-        if (lookup.relationship?.state !== 'accepted') {
-          const { relationship } = await friend({ action: 'request', code: person.profile.code, version: 0 }, phoneAuth);
-          await friend({ action: 'respond', code: phone.profile.code, version: relationship.version, decision: 'accept' },
-            { bearer: person.sessionToken });
-        }
-      }
-      if (!phoneSharedGroupId) {
-        const { room } = await friend({ action: 'group-create', title: 'Group shared from iPhone',
-          people: [peer.profile.code, cardOwner.profile.code], clientId: randomUUID() }, phoneAuth);
-        phoneSharedGroupId = room.id;
-        await friend({ action: 'group-answer', groupId: room.id, decision: 'join' }, peerAuth);
-      }
+      if (!phoneSharedGroupId) phoneSharedGroupId = await createPhoneGroup('Group shared from iPhone');
       return responseJSON(response, { ok: true, id: phoneSharedGroupId });
+    }
+    if (command === 'send-group-timeline-messages' && groupTimelineEnabled) {
+      const groupId = await createPhoneGroup('Island weekend');
+      const outsider = { bearer: cardOwner.sessionToken };
+      const phoneAuth = { bearer: phone.sessionToken };
+      await friend({ action: 'group-answer', groupId, decision: 'join' }, outsider);
+      // Begin near the start of the next minute without moving the fixture clock backwards.
+      timeOffset += 65_000 - now() % 60_000;
+      await friend({ action: 'group-send', groupId, text: 'Bridge ready.', clientId: randomUUID() }, peerAuth);
+      await friend({ action: 'group-send', groupId, text: 'Crew is aboard.', clientId: randomUUID() }, peerAuth);
+      timeOffset += 60_000;
+      await friend({ action: 'group-send', groupId, text: 'Leaving the dock.', clientId: randomUUID() }, peerAuth);
+      await friend({ action: 'group-send', groupId, text: 'See you at the island.', clientId: randomUUID() }, outsider);
+      const { messages } = await friend({ action: 'group-view', groupId }, phoneAuth);
+      const [first, second, nextMinute, otherMember] = messages;
+      const minute = message => Math.floor(Date.parse(message.createdAt) / 60_000);
+      const ok = messages.length === 4 && first.from === peer.profile.code && second.from === first.from &&
+        nextMinute.from === first.from && minute(first) === minute(second) && minute(nextMinute) === minute(first) + 1 &&
+        minute(nextMinute) === minute(otherMember) && otherMember.from === cardOwner.profile.code;
+      return responseJSON(response, { ok, id: groupId, messageIDs: messages.map(message => message.id) });
     }
     if (command === 'call-phone-shared-group' && inference && phoneSharedGroupId) {
       const detail = await friend({ action: 'group-view', groupId: phoneSharedGroupId }, peerAuth);
