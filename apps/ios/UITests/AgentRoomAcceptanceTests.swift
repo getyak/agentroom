@@ -655,7 +655,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         capture("Own Agent conversation with message times", in: app)
 
         send("Write a brief Markdown status update. Begin with a heading combining Orbit and Relay using a space. Include a bullet list, a short shell code block, and a block quote. End with the words Evidence, ready, and today, joined by spaces.", in: app)
-        wait(message("Evidence ready today", in: app), timeout: 125)
+        let ending = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier BEGINSWITH %@ OR identifier BEGINSWITH %@) AND label CONTAINS %@",
+            "room-message-", "room-agent-markdown-", "Evidence ready today")).firstMatch
+        wait(ending, timeout: 125)
         capture("Markdown reply and surrounding conversation", in: app)
     }
 
