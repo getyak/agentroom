@@ -177,7 +177,7 @@ Mac 和独立好友页在打开好友面板时长轮询当前账号的修订号�
 | `stop` | 原 iPhone 会话提交 `registrationId` 即撤销注册，重复提交不会产生新投递。 |
 | `withdraw` | 原 Mac 会话提交 `sourceId, registrationId`。已登记令牌时用通用 `unknown` 结束活动；尚未登记令牌时移除注册。 |
 
-Friends 在 SQLite 仅保留最新待投递阶段。每次投递前再次核对手机会话、Mac 会话、来源和租约。服务最多保留活动 8 小时，待结束记录在一分钟内过期。注册终止后，服务仍按令牌首次登记时间保留摘要 8 小时，防止旧令牌绑定到新活动。会话撤销、来源移除或租约届满后，服务停止发起后续投递。已经交给 APNs 的请求仍可能送达，活动按设备上最后收到的过期时间显示等待更新。Apple 推送只含阶段和活动时序字段。运行、线程和配对标识由来源端保管，ActivityKit 令牌仅由 iPhone 和 Friends 持有。 [ActivityKit 活动有效期](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities#Plan-for-Live-Activity-duration-and-asset-constraints)
+Friends 在 SQLite 仅保留最新待投递阶段。每个服务进程最多并行投递三个独立活动，同一活动每次只有一个请求在途。每次投递前再次核对手机会话、Mac 会话、来源和租约。服务最多保留活动 8 小时，待结束记录在一分钟内过期。注册终止后，服务仍按令牌首次登记时间保留摘要 8 小时，防止旧令牌绑定到新活动。会话撤销、来源移除或租约届满后，服务停止发起后续投递。已经交给 APNs 的请求仍可能送达，活动按设备上最后收到的过期时间显示等待更新。Apple 推送只含阶段和活动时序字段。运行、线程和配对标识由来源端保管，ActivityKit 令牌仅由 iPhone 和 Friends 持有。 [ActivityKit 活动有效期](https://developer.apple.com/documentation/activitykit/displaying-live-data-with-live-activities#Plan-for-Live-Activity-duration-and-asset-constraints)
 
 在好友面板建立好友群并选择已互加的好友。受邀者确认后进入同一群聊，能看到自己加入后的消息。新群最多八人。要向一位好友共享，可创建只邀请这位好友的群。等好友加入后，在 Agent 的来源 Mac 打开群成员栏，从「共享我的 Agent」选择已添加且可聊天的联系人。确认时会列出所有当前成员的姓名和好友码。至少需要一位接收者，且发起人及群内所有当前成员都需使用验证账号。浏览器可以入群、收发文字和点名已授权的 Agent。
 

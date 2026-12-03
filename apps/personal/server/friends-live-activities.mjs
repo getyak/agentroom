@@ -9,6 +9,7 @@ const activityLifetime = 8 * 60 * 60 * 1000;
 const endLifetime = 60_000;
 const heartbeatInterval = 45_000;
 const retryDelays = [1000, 5000, 15_000];
+const maximumConcurrentDeliveries = 3;
 const tokenPattern = /^(?:[a-f0-9]{2}){16,128}$/;
 const secretPattern = /^[A-Za-z0-9_-]{43}$/;
 const sourcePattern = /^[A-Za-z0-9_-]{1,128}$/;
@@ -41,6 +42,7 @@ export class FriendsLiveActivities {
     this.clock = clock;
     this.push = push;
     this.closed = false;
+    this.inFlight = new Set();
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS friend_live_activities (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, source_id TEXT NOT NULL,
@@ -217,28 +219,39 @@ export class FriendsLiveActivities {
   }
 
   kick() {
-    if (!this.enabled || this.closed || this.draining) return;
+    if (!this.enabled || this.closed || this.scheduling) return;
     clearTimeout(this.timer);
-    this.draining = this.drain().catch(() => {}).finally(() => {
-      this.draining = null;
-      if (this.closed) return;
-      const next = this.db.prepare(`SELECT min(time) AS time FROM (
-        SELECT min(min(expires_at, coalesce(lease_until, bind_expires), coalesce(due_at, expires_at),
-          CASE WHEN token_version=0 THEN bind_expires+? ELSE expires_at END)) AS time
-          FROM friend_live_activities
-        UNION ALL SELECT min(expires_at) FROM friend_live_activity_token_receipts
-      )`).get(initialTokenGrace).time;
-      if (next === null) return;
-      this.timer = setTimeout(() => this.kick(), Math.max(10, Math.min(60_000, next - this.clock())));
-      this.timer.unref();
+    this.scheduling = true;
+    queueMicrotask(() => {
+      if (!this.closed) {
+        try { this.drain(); } catch { /* Retry on the next scheduled wake. */ }
+      }
+      this.scheduling = false;
+      if (!this.closed) this.scheduleNext();
     });
   }
 
-  async drain() {
+  scheduleNext() {
+    const next = this.db.prepare(`SELECT min(time) AS time FROM (
+      SELECT min(min(expires_at, coalesce(lease_until, bind_expires),
+        CASE WHEN token_version=0 THEN bind_expires+? ELSE expires_at END)) AS time
+        FROM friend_live_activities
+      UNION ALL SELECT min(expires_at) FROM friend_live_activity_token_receipts
+      UNION ALL SELECT min(due_at) FROM friend_live_activities
+        WHERE ? AND id NOT IN (SELECT value FROM json_each(?))
+    )`).get(initialTokenGrace, Number(this.inFlight.size < maximumConcurrentDeliveries), JSON.stringify([...this.inFlight])).time;
+    if (next === null) return;
+    this.timer = setTimeout(() => this.kick(), Math.max(10, Math.min(60_000, next - this.clock())));
+    this.timer.unref();
+  }
+
+  drain() {
     for (let count = 0; count < 20 && !this.closed; count++) {
       const now = this.clock();
       this.prune(now);
-      const row = this.db.prepare('SELECT * FROM friend_live_activities WHERE due_at<=? ORDER BY due_at LIMIT 1').get(now);
+      if (this.inFlight.size >= maximumConcurrentDeliveries) return;
+      const row = this.db.prepare(`SELECT * FROM friend_live_activities WHERE due_at<=?
+        AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY due_at LIMIT 1`).get(now, JSON.stringify([...this.inFlight]));
       if (!row) return;
       const timestamp = Math.floor(now / 1000);
       if (row.last_attempt !== null && Math.floor(row.last_attempt / 1000) >= timestamp) {
@@ -254,11 +267,19 @@ export class FriendsLiveActivities {
       this.db.prepare('UPDATE friend_live_activities SET last_attempt=? WHERE id=?').run(now, row.id);
       const payload = { token: row.token, phase: row.phase, event: ends ? 'end' : 'update', timestamp,
         ...(!ends && { staleDate }) };
-      let reply;
-      try { reply = await this.push.send(payload); } catch { /* A dropped write may be retried within its lease. */ }
-      if (this.closed) return;
-      this.finishDelivery(row, ends, typeof reply === 'number' ? reply : reply?.status, reply?.reason);
+      this.inFlight.add(row.id);
+      void this.deliver(row, ends, payload).catch(() => {}).finally(() => {
+        this.inFlight.delete(row.id);
+        this.kick();
+      });
     }
+  }
+
+  async deliver(row, ends, payload) {
+    let reply;
+    try { reply = await this.push.send(payload); } catch { /* A dropped write may be retried within its lease. */ }
+    if (this.closed) return;
+    this.finishDelivery(row, ends, typeof reply === 'number' ? reply : reply?.status, reply?.reason);
   }
 
   finishDelivery(row, ends, status, reason) {
@@ -285,5 +306,6 @@ export class FriendsLiveActivities {
   close() {
     this.closed = true;
     clearTimeout(this.timer);
+    this.inFlight.clear();
   }
 }
