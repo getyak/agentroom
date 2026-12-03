@@ -1,6 +1,7 @@
 import { humanAvatarUrl } from "./human-avatar";
 import { useState, type CSSProperties } from "react";
 import { robotAvatarUrl, defaultAgentAvatar, avatarPalettes, activityLabels, observeAvatar } from "./agent-avatar";
+import "./contact-avatar.css";
 import "./agent-avatar.css";
 import { Brain, Code2, Compass, FileText, PenLine, Search, Sparkles, SquareTerminal, UserRound } from "lucide-react";
 import codexIcon from "@agentstudio/brand/assets/chatgpt.png";
