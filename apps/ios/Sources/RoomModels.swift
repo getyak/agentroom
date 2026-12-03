@@ -969,6 +969,36 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     var canOpenChat: Bool { url != nil && conversationId != nil }
     var waitsForFirstApproval: Bool { requiresApproval == true && expiresAt == nil }
 
+    var shareTitle: String? {
+        audience.map { $0 == .friend ? String(localized: "Friend share") : String(localized: "Email share") }
+    }
+
+    var shareContext: String { shareContext(number: nil) }
+
+    func shareContext(number: Int?) -> String {
+        [agent.name, shareTitle, createdAt?.formatted(date: .abbreviated, time: .standard), Self.shareNumberLabel(number)]
+            .compactMap { $0 }
+            .joined(separator: ", ")
+    }
+
+    static func shareNumberLabel(_ number: Int?) -> String? {
+        number.map { String(localized: "Share \($0)") }
+    }
+
+    static func matchingLabelNumbers(in shares: [Self]) -> [String: Int] {
+        let matchingLabels = Dictionary(grouping: shares, by: \.shareContext)
+        var numbers: [String: Int] = [:]
+        for matching in matchingLabels.values where matching.count > 1 {
+            let ordered = matching.sorted {
+                ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id)
+            }
+            for (offset, share) in ordered.enumerated() {
+                numbers[share.id] = offset + 1
+            }
+        }
+        return numbers
+    }
+
     var guestChatDeadline: Date? {
         waitsForFirstApproval ? nil : [expiresAt, shareExpiresAt].compactMap { $0 }.min()
     }
