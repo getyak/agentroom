@@ -624,6 +624,8 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 `cardShareExpiration: true` 表示服务可在 `card-create` 接收可选的 `shareDuration`（`1d`、`7d`、`30d`）。到期时间从首次创建计算，同一个请求 ID 重试返回原期限。分享人列表显示 `expiresAt` 和 `expired`。到期后停止接受邀请、发消息、审批和接收新执行结果。已通过当前身份检查的原会话仍可读取，响应含 `access: "denied"` 和 `shareExpired: true`。立即撤销仍按原规则关闭原会话访问。没有设置期限的名片沿用原授权周期。
 
+`cardShareRenewal: true` 表示原来源可调用 `card-renew {cardId,localAgentId,expectedExpiresAt,shareDuration,clientId}`。管理列表用 `renewable: true` 标明仍有效且可续期的限时分享。续期从确认时的当前截止毫秒时间顺延 1、7 或 30 天，沿用原链接与受众。已有会话各自的授权和审批回执继续按原期限处理。并行修改后使用旧截止时间的请求返回 `409 card_share_changed`。相同请求 ID 可在网络中断后取回原续期回执 `{renewal:{cardId,previousExpiresAt,expiresAt}}`。已经到期的分享需要重新创建。
+
 `cardShareApproval: true` 表示创建好友或邮箱名片时可以传入 `requireApproval: true`。定向邀请可先接受，原会话等到用户发出首问后才生成审批请求，批准后才进入 Agent 执行队列。创建、预览和接收的邀请返回 `requiresApproval: true`。公开分享始终需要首问审批。未设置该选项的定向分享保留直接开始聊天的行为。审批时按最新账号、关系、来源和有效期检查权限。
 
 待批准的会话响应带有 `pendingRequestId`。当前获准访问该会话的收件人或原访客可调用 `card-withdraw`，传入 `token`、`conversationId` 和该请求 ID。撤回会清除待批请求、保留原会话及标记为 `withdrawn` 的本条消息，之后可再次申请。重放已撤回的请求返回当前会话且不影响后来发起的申请。主人先批准或请求已变更时返回 `409 card_request_changed`。过期、撤销和会话身份使用现有校验。撤回内容不进入 Agent 执行上下文。
@@ -744,7 +746,8 @@ Paths below are relative to `/api/mobile/v1`.
 | POST | `/threads/:id/messages` | `{text,clientId,attachments?}` appends to the existing conversation through its durable idempotent command |
 | POST | `/decisions/:id` | `{choice,version,clientId,consentDigest?,replacesLegacyClientId?,replacesLegacyChoice?}` resolves the exact local decision version via Decisions, or the original request for a shared Agent card |
 | POST | `/agents/:id/share` | `{clientId,audience?,recipient?,name?,description?,shareDuration?,requireApproval?}` returns `{url,cardId,expiresAt?,expired?,requiresApproval?}`. Explicit `friend` requires an accepted friend's code, `email` requires a valid recipient email, and `public` requires no recipient. Omitting `audience` uses the original friend-code or public-link behavior, supported by previous Mac versions. `shareDuration` requires both companion `shareExpiration` and Friends `cardShareExpiration`. Directed `requireApproval` requires companion `shareApproval` and Friends `cardShareApproval`. Replaying the exact request for a revoked link returns `409 card_share_revoked` |
-| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?,expiresAt?,expired?,requiresApproval?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
+| GET | `/agents/:id/shares` | Returns `{shares:[{id,url,audience?,recipient?,expiresAt?,expired?,requiresApproval?,renewable?}]}` for cards owned by the current Mac device. Only friend cards include a recipient code |
+| POST | `/agents/:id/shares/:cardId/renew` | `{clientId,expectedExpiresAt,shareDuration}` extends a live finite share on the paired source and returns the durable `renewal` receipt |
 | POST | `/agents/:id/shares/:cardId/revoke` | Revokes the source card for the specified Agent. Safe to repeat |
 | DELETE | `/device` | Revokes the current phone credential |
 

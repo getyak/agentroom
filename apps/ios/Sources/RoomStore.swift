@@ -123,11 +123,17 @@ final class RoomStore {
         let version: Int
     }
 
+    private struct ShareRenewalIntent: Codable {
+        let deadline: Int
+        let duration: RoomShareRenewalDuration
+    }
+
     private struct Receipt: Codable {
         let fingerprint: String
         let requestId: String
         var reaction: RoomFriendReactionIntent? = nil
         var sourceApproval: RoomSourceApprovalSubmission? = nil
+        var shareRenewal: ShareRenewalIntent? = nil
     }
 
     private struct CachedSharedCard {
@@ -205,6 +211,14 @@ final class RoomStore {
         let labelsSet: Bool?
     }
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
+    private struct AgentShareRenewalReply: Decodable, Sendable {
+        struct Receipt: Decodable, Sendable {
+            let cardId: String
+            let previousExpiresAt: Int
+            let expiresAt: Int
+        }
+        let renewal: Receipt
+    }
 
     private let http = RoomHTTP()
     private let agentRunActivities = RoomAgentRunActivities()
@@ -2180,7 +2194,7 @@ final class RoomStore {
             self.finishReceipt(key)
             return RoomShare(id: response.cardId, url: response.url, name: name, recipient: recipient, audience: audience.rawValue,
                              expiresAt: response.expiresAt, expired: response.expired, requiresApproval: response.requiresApproval,
-                             management: nil)
+                             management: nil, renewable: nil)
         }
     }
 
@@ -2200,6 +2214,58 @@ final class RoomStore {
             let (route, transport) = try self.sharingSource(agent)
             _ = try await transport.call(Success.self, "agents/\(route.value)/shares/\(share.id)/revoke", body: [:])
             return self.isCurrentSource(transport)
+        }
+    }
+
+    func hasPendingShareRenewal(_ share: RoomShare, agent: RoomAgent) -> Bool {
+        receipts[shareRenewalKey(share, agent: agent)]?.shareRenewal != nil
+    }
+
+    private func shareRenewalKey(_ share: RoomShare, agent: RoomAgent) -> String {
+        "share-renew/\(agent.id)/\(share.id)"
+    }
+
+    func renewShare(_ share: RoomShare, agent: RoomAgent, duration: RoomShareRenewalDuration?,
+                    reportError: @escaping (String) -> Void) async -> Bool {
+        let key = shareRenewalKey(share, agent: agent)
+        return await perform(default: false, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
+            let intent: ShareRenewalIntent
+            let clientId: String
+            if let previous = self.receipts[key], let pending = previous.shareRenewal {
+                intent = pending
+                clientId = previous.requestId
+            } else {
+                guard share.renewable == true, let previous = share.expiresAt, let duration else { return false }
+                let deadline = Int((previous.timeIntervalSince1970 * 1000).rounded())
+                intent = ShareRenewalIntent(deadline: deadline, duration: duration)
+                clientId = UUID().uuidString
+                var next = self.receipts
+                next[key] = Receipt(fingerprint: Self.fingerprint("\(deadline)/\(duration.rawValue)"),
+                                    requestId: clientId, shareRenewal: intent)
+                try RoomKeychain.save(next, key: "receipts")
+                self.receipts = next
+            }
+            let response: AgentShareRenewalReply
+            do {
+                response = try await transport.call(AgentShareRenewalReply.self,
+                    "agents/\(route.value)/shares/\(share.id)/renew",
+                    body: ["clientId": clientId, "shareDuration": intent.duration.rawValue],
+                    numbers: ["expectedExpiresAt": intent.deadline])
+            } catch let error as RoomServerError where
+                ["card_share_changed", "card_share_revoked", "card_share_not_renewable"].contains(error.code ?? "") {
+                guard self.isCurrentSource(transport) else { return false }
+                self.finishReceipt(key)
+                throw error
+            }
+            guard self.isCurrentSource(transport) else { return false }
+            let receipt = response.renewal
+            guard receipt.cardId == share.id, receipt.previousExpiresAt == intent.deadline,
+                  receipt.expiresAt == intent.deadline + intent.duration.days * 86_400_000 else {
+                throw RoomServerError(status: 0, message: String(localized: "Could not confirm the link extension. Retry the same request."))
+            }
+            self.finishReceipt(key)
+            return true
         }
     }
 

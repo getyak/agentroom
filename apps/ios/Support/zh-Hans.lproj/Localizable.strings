@@ -426,6 +426,11 @@
 "Sharing link revoked" = "分享链接已撤销";
 "Link ready to share" = "链接可分享";
 "Refresh shares" = "刷新分享";
+"Extend link" = "续期";
+"Extend this link?" = "续期这条链接？";
+"The extension starts at the current deadline. Conversation grants follow their own deadlines." = "从当前截止时间顺延。已有对话按各自的授权期限检查。";
+"Could not confirm the link extension. Retry the same request." = "暂时无法确认续期回执，请重试。";
+"Retry link extension" = "重试续期";
 "Friendship ended" = "好友关系已结束";
 "Recipient no longer has access" = "原收件账号已失去访问权限";
 "Claimed %@" = "领取于 %@";

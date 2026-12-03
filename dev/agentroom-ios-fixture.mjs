@@ -163,46 +163,52 @@ const heldRuns = new Map(liveActivity ? [liveActivity.blockerPrompt, liveActivit
 const runReads = new Map();
 let legacySource = false;
 let activityThreadId;
-const sourcePort = liveActivity ? 0 : await freePort();
-if (liveActivity) {
-  sourceGateway = createServer((request, response) => {
-    const upstreamPort = workspace?.mobileCompanion.address()?.port;
-    if (!upstreamPort || !activityThreadId) return responseJSON(response, {}, 503);
-    const threadPath = '/api/mobile/v1/threads/' + activityThreadId;
-    const get = request.method === 'GET';
-    const runPrefix = threadPath + '/runs/';
-    const runId = get && request.url.startsWith(runPrefix) ? request.url.slice(runPrefix.length) : null;
-    const legacyThread = get && legacySource && request.url === threadPath;
-    const legacyRun = legacySource && runId;
-    const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
-      method: request.method, headers: request.headers }, async reply => {
-      try {
-        if (reply.statusCode !== 200 || (!runId && !legacyThread)) {
-          response.writeHead(reply.statusCode, reply.headers);
-          reply.on('error', error => response.destroy(error));
-          reply.pipe(response);
-          return;
-        }
-        const result = JSON.parse(Buffer.concat(await Array.fromAsync(reply)));
-        if (legacyRun) return responseJSON(response, { error: { code: 'mobile_not_found', message: 'Unavailable' } }, 404);
-        if (legacyThread) delete result.thread.trackedRuns;
-        responseJSON(response, result);
-        if (result.runId === runId && ['queued', 'running'].includes(result.phase)) exactRead(runId, result.phase).resolve();
-      } catch (error) {
-        response.destroy(error);
+let loseNextRenewalReply = false;
+let renewalReplayStatus;
+sourceGateway = createServer((request, response) => {
+  const upstreamPort = workspace?.mobileCompanion.address()?.port;
+  if (!upstreamPort) return responseJSON(response, {}, 503);
+  const threadPath = '/api/mobile/v1/threads/' + activityThreadId;
+  const get = request.method === 'GET';
+  const runPrefix = threadPath + '/runs/';
+  const runId = liveActivity && activityThreadId && get && request.url.startsWith(runPrefix) ? request.url.slice(runPrefix.length) : null;
+  const legacyThread = activityThreadId && get && legacySource && request.url === threadPath;
+  const legacyRun = legacySource && runId;
+  const renew = request.method === 'POST' && /^\/api\/mobile\/v1\/agents\/[^/]+\/shares\/[^/]+\/renew$/.test(request.url);
+  const upstream = forwardHTTP({ hostname: '127.0.0.1', port: upstreamPort, path: request.url,
+    method: request.method, headers: request.headers }, async reply => {
+    try {
+      if (renew && loseNextRenewalReply && reply.statusCode === 200) {
+        loseNextRenewalReply = false;
+        await Array.fromAsync(reply);
+        return responseJSON(response, { error: { code: 'lost_reply', message: 'Link extension receipt unavailable' } }, 502);
       }
-    });
-    response.once('close', () => upstream.destroy());
-    upstream.on('error', error => response.destroy(error));
-    request.pipe(upstream);
+      if (renew) renewalReplayStatus = reply.statusCode;
+      if (reply.statusCode !== 200 || (!runId && !legacyThread)) {
+        response.writeHead(reply.statusCode, reply.headers);
+        reply.on('error', error => response.destroy(error));
+        reply.pipe(response);
+        return;
+      }
+      const result = JSON.parse(Buffer.concat(await Array.fromAsync(reply)));
+      if (legacyRun) return responseJSON(response, { error: { code: 'mobile_not_found', message: 'Unavailable' } }, 404);
+      if (legacyThread) delete result.thread.trackedRuns;
+      responseJSON(response, result);
+      if (result.runId === runId && ['queued', 'running'].includes(result.phase)) exactRead(runId, result.phase).resolve();
+    } catch (error) {
+      response.destroy(error);
+    }
   });
-  await new Promise((resolve, reject) => {
-    sourceGateway.once('error', reject);
-    sourceGateway.listen(0, '127.0.0.1', resolve);
-  });
-}
+  response.once('close', () => upstream.destroy());
+  upstream.on('error', error => response.destroy(error));
+  request.pipe(upstream);
+});
+await new Promise((resolve, reject) => {
+  sourceGateway.once('error', reject);
+  sourceGateway.listen(0, '127.0.0.1', resolve);
+});
 const pairingCode = token();
-const sourceOrigin = 'http://127.0.0.1:' + (sourceGateway?.address().port ?? sourcePort);
+const sourceOrigin = 'http://127.0.0.1:' + sourceGateway.address().port;
 const execute = async ({ signal } = {}) => {
   if (heldRuns.size && workspace?.worker.current) {
     const { threadId, runId } = workspace.worker.current;
@@ -270,7 +276,7 @@ async function signInWorkspace(server, email, account, name) {
 
 try {
   workspace = await openWorkspace('source', {
-    port: sourcePort, publicOrigin: sourceOrigin, ownerCode: phone.profile.code, pairingCodeHash: digest(pairingCode),
+    port: 0, publicOrigin: sourceOrigin, ownerCode: phone.profile.code, pairingCodeHash: digest(pairingCode),
     sourceName: 'Fixture Mac', agentIds: [agentId], allowApprovals: true, allowSharing: true,
   });
   await signInWorkspace(workspace, emails.phone, phone, 'Mac Codex');
@@ -571,6 +577,20 @@ control = createServer(async (request, response) => {
     if (command === 'check-directed-share') {
       const { cards } = await desktop('/friends', { action: 'card-list' });
       return responseJSON(response, { ok: cards.some(card => card.audience === 'email' && card.requiresApproval === true) });
+    }
+    if (command === 'directed-share-expiry') {
+      const { cards } = await desktop('/friends', { action: 'card-list' });
+      const share = cards.find(card => card.audience === 'email' && card.requiresApproval);
+      if (!share?.expiresAt) return responseJSON(response, {}, 404);
+      return responseJSON(response, { id: share.id, expiresAt: share.expiresAt });
+    }
+    if (command === 'lose-next-renewal-reply') {
+      loseNextRenewalReply = true;
+      renewalReplayStatus = undefined;
+      return responseJSON(response, { ok: true });
+    }
+    if (command === 'check-replayed-renewal') {
+      return responseJSON(response, { ok: renewalReplayStatus === 200 });
     }
     if (command === 'check-approval') {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });

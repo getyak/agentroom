@@ -6,12 +6,14 @@ import type { FriendsProvider } from "./friends-provider";
 import { FriendsSignIn } from "./FriendsSignIn";
 import { ShareField } from "./FriendShare";
 import { desktopBridge } from "./native";
-import { AgentShareStatusDetails, type AgentShareManagement } from "./AgentShareStatus";
+import { agentShareDate, AgentShareStatusDetails, type AgentShareManagement } from "./AgentShareStatus";
 import type { Contact } from "./types";
 
 type Audience = "friend" | "email" | "public";
-type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean; management?: AgentShareManagement };
-type Account = { enabled: boolean; origin?: string; profile?: { code: string } | null; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; cardOwnedShares?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+type Card = { id: string; localAgentId: string; name: string; audience: Audience; recipient?: string; url: string; expiresAt?: number; expired?: boolean; requiresApproval?: boolean; management?: AgentShareManagement; renewable?: true };
+type Account = { enabled: boolean; origin?: string; profile?: { code: string } | null; cardProfiles?: boolean; cardShareExpiration?: boolean; cardShareApproval?: boolean; cardOwnedShares?: boolean; cardShareRenewal?: boolean; auth?: { available: boolean; signedIn: boolean; providers?: FriendsProvider[] }; relationships: { person: { code: string; name: string }; state: string }[] };
+const renewalDays = { "1d": 1, "7d": 7, "30d": 30 } as const;
+type RenewalDraft = { cardId: string; expectedExpiresAt: number; shareDuration: keyof typeof renewalDays; clientId: string };
 export type VisitorRequest = { id: string; requestId: string; cardId: string; agentName: string; localAgentId: string; nickname: string; text: string; status: string; expiresAt?: number; requestedAt?: number; decision?: Decision | null };
 type Decision = "once" | "1d" | "7d" | "30d" | "deny";
 
@@ -50,6 +52,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
   const [notice, setNotice] = useState("");
   const [createdId, setCreatedId] = useState<string>();
   const [confirmation, setConfirmation] = useState<string>();
+  const [renewal, setRenewal] = useState<RenewalDraft>();
   const createdLink = useRef<HTMLDivElement>(null);
   const pending = useRef<{ fingerprint: string; clientId: string }>(null);
   const busyRef = useRef(false);
@@ -71,6 +74,7 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
     setError("");
     setNotice("");
     setConfirmation(undefined);
+    setRenewal(undefined);
     setCreatedId(undefined);
     setAccount(undefined);
     setCards([]);
@@ -146,6 +150,40 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
       }
     });
   };
+  const confirmRenewal = (draft: RenewalDraft) => {
+    const expectedProfileCode = account?.profile?.code;
+    if (!account || !expectedProfileCode) return;
+    void run(async live => {
+      let applied: { cardId: string; expiresAt: number; previousExpiresAt: number };
+      try {
+        ({ renewal: applied } = await action<{ renewal: typeof applied }>("card-renew", {
+          ...draft, localAgentId: contact.id, expectedProfileCode,
+        }));
+      } catch (error) {
+        if (!live()) return;
+        if (error instanceof RequestError && error.status === 409) {
+          const saved = await loadCards(account).catch(() => undefined);
+          if (live() && saved) {
+            setCards(saved);
+            setRenewal(undefined);
+          }
+        }
+        throw error;
+      }
+      if (!live()) return;
+      if (applied.cardId !== draft.cardId || applied.previousExpiresAt !== draft.expectedExpiresAt ||
+          applied.expiresAt !== draft.expectedExpiresAt + renewalDays[draft.shareDuration] * 86_400_000) {
+        throw new Error("暂时无法确认续期回执，请重试。");
+      }
+      const saved = await loadCards(account).catch(() => undefined);
+      if (!live()) return;
+      if (saved) setCards(saved);
+      else setCards(current => current.map(card => card.id === draft.cardId && card.expiresAt === draft.expectedExpiresAt
+        ? { ...card, expiresAt: applied.expiresAt, expired: applied.expiresAt <= Date.now() } : card));
+      setRenewal(undefined);
+      setNotice(`链接已延长至 ${agentShareDate(applied.expiresAt)}`);
+    });
+  };
   const ready = contact.availability === "ready" && contact.execution?.runtime?.protocol !== "acp";
   const friends = account?.relationships.filter(relationship => relationship.state === "accepted") || [];
   const connection = connectionError ? "failed" : !account ? "checking" : account.enabled ? "connected" : "unconfigured";
@@ -213,7 +251,8 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
             if (live()) setCards(saved);
           })}>刷新状态</button>}
       </div>
-      {cards.map(card => <div key={card.id} className="friends-card" ref={card.id === createdId ? createdLink : undefined} data-recent={card.id === createdId}>
+      {cards.map(card => <div key={card.id} className="friends-card" ref={card.id === createdId ? createdLink : undefined} data-recent={card.id === createdId}
+        data-testid="im-agent-share-card" data-share-id={card.id}>
         {card.expired ? <strong>{card.name} · {audiences[card.audience]}</strong>
           : <ShareField label={`${card.name} · ${audiences[card.audience]}`} value={card.url} testId={`im-agent-sharing-link-${card.id}`} onCopied={setNotice} />}
         {card.expiresAt && <p className="friends-muted" data-testid="im-agent-share-expiration">
@@ -234,7 +273,27 @@ export function AgentShareControls({ contact, openConfiguration }: { contact: Co
             setConfirmation(undefined);
           })} data-testid="im-agent-sharing-revoke-confirm">确认撤销</button>
           <button type="button" className="friends-text" onClick={() => setConfirmation(undefined)}>取消</button>
-        </div> : <button type="button" className="friends-text" onClick={() => setConfirmation(card.id)} data-testid="im-agent-sharing-revoke">撤销链接</button>}
+        </div> : renewal?.cardId === card.id ? <div className="friends-card">
+          <label className="friends-field">从当前截止时间顺延
+            <select value={renewal.shareDuration} disabled={busy} data-testid="im-agent-share-renew-duration"
+              onChange={event => setRenewal({ ...renewal, shareDuration: event.target.value as RenewalDraft["shareDuration"], clientId: key() })}>
+              <option value="1d">1 天</option><option value="7d">7 天</option><option value="30d">30 天</option>
+            </select>
+          </label>
+          <p className="friends-muted">续期至 {agentShareDate(renewal.expectedExpiresAt + renewalDays[renewal.shareDuration] * 86_400_000)}。已有对话按各自的授权期限检查。</p>
+          <div className="friends-actions">
+            <button type="button" className="friends-button" disabled={busy} onClick={() => confirmRenewal(renewal)}
+              data-testid="im-agent-share-renew-confirm">确认续期</button>
+            <button type="button" className="friends-text" disabled={busy} onClick={() => setRenewal(undefined)}>取消</button>
+          </div>
+        </div> : <div className="friends-actions">
+          {account?.cardShareRenewal && card.renewable && card.expiresAt !== undefined && <button type="button" className="friends-text" disabled={busy}
+            onClick={() => {
+              if (card.expiresAt !== undefined) setRenewal({ cardId: card.id, expectedExpiresAt: card.expiresAt, shareDuration: "7d", clientId: key() });
+            }} data-testid="im-agent-share-renew">续期</button>}
+          <button type="button" className="friends-text" disabled={busy} onClick={() => { setRenewal(undefined); setConfirmation(card.id); }}
+            data-testid="im-agent-sharing-revoke">撤销链接</button>
+        </div>}
       </div>)}
     </section>}
   </div>;
