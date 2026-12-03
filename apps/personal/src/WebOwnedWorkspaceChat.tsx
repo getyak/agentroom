@@ -1,8 +1,10 @@
 import { AccountDraftConflict, useAccountConversationDraft, type AccountDraftDelivery } from "./account-conversation-draft";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowUp, Bot, Forward } from "lucide-react";
+import { ArrowLeft, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
-import { submitComposerOnEnter } from "./ComposerEmojiButton";
+import { ChatComposer } from "./ChatComposer";
+import { ChatSendButton } from "./ChatMessage";
+import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, readOwnedWorkspaceSendReceipt, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 import { WebConversationOptions } from "./WebConversationOptions";
@@ -28,6 +30,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
+  const composerInput = useRef<HTMLTextAreaElement>(null);
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const organization = useConversationPreferences(actorCode);
   const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
@@ -271,15 +274,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId
           <button className="web-button" type="button" onClick={startNewDraft} data-testid="web-owned-chat-new-draft">开始新草稿</button>
         </div>)}
       <AccountDraftConflict draft={draftSync} />
-      <div className="web-composer-box">
-        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={pending && !sending ? "" : draft}
+      <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={Boolean(pending)} />}
+        send={<ChatSendButton testId="web-owned-chat-send" label="发送" sending={sending} disabled={sending || Boolean(pending) || !thread || !draft.trim()} />}>
+        <textarea ref={composerInput} aria-label="给工作区 Agent 发消息" rows={1} maxLength={10000} value={pending && !sending ? "" : draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
-          data-testid="web-owned-chat-input" placeholder="输入消息" />
-        <button type="submit" className="web-send" aria-label="发送"
-          disabled={sending || Boolean(pending) || !thread || !draft.trim()} data-testid="web-owned-chat-send">
-          <ArrowUp size={21} aria-hidden="true" />
-        </button>
-      </div>
+          data-testid="web-owned-chat-input" placeholder="发送消息…" />
+      </ChatComposer>
     </form>
     {excerptDialog && excerptTargets && <WebAgentExcerpt actorCode={actorCode} sourceId={sourceId} agentId={agentId}
       {...excerptDialog} conversations={excerptTargets.chats} hasMore={excerptTargets.hasMore} onMore={excerptTargets.loadMore}

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowDown, ArrowDownToLine, ArrowUpRight, ChevronRight, MessageCircle, ShieldCheck } from "lucide-react";
 import { ComposerEmojiButton, submitComposerOnEnter } from "./ComposerEmojiButton";
+import { ChatComposer } from "./ChatComposer";
 import { ChatSendButton } from "./ChatMessage";
 import { AgentShareMessages } from "./AgentShareMessages";
 import { Modal } from "./ConversationPanels";
@@ -364,12 +365,11 @@ export function AgentShareCard({ target }: { target: AgentCardShareTarget }) {
           disabled={busy} onClick={withdraw} data-testid="agent-share-withdraw-request">撤回申请</button>}
       </div>}
       {!locked && <form className="im-composer-area" onSubmit={send}>
-        <div className="im-composer">
-          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="输入消息" rows={1} maxLength={4000}
+        <ChatComposer tools={<ComposerEmojiButton input={composerInput} onChange={editDraft} disabled={view.busy} />}
+          send={<ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />}>
+          <textarea ref={composerInput} aria-label={`给 ${card.name} 的消息`} data-testid="agent-share-message-input" placeholder="发送消息…" rows={1} maxLength={4000}
             value={draft} onChange={event => editDraft(event.target.value)} onKeyDown={submitComposerOnEnter} />
-          <ComposerEmojiButton input={composerInput} onChange={editDraft} disabled={view.busy} />
-          <ChatSendButton testId="agent-share-send" disabled={busy || view.busy || !draft.trim()} sending={busy} />
-        </div>
+        </ChatComposer>
       </form>}
     </section>
     {profileOpen && <Modal title="Agent 名片" className="im-dialog agent-shared-profile-dialog" onClose={() => setProfileOpen(false)}>
