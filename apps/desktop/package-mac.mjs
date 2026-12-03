@@ -15,6 +15,7 @@ if (process.platform !== "darwin") throw new Error("Build this local macOS app o
 const directory = dirname(fileURLToPath(import.meta.url));
 const signing = await loadMacSigning();
 const notaryProfile = process.env.AGENTROOM_MAC_NOTARY_PROFILE;
+const releaseKeychain = process.env.AGENTROOM_MAC_RELEASE_KEYCHAIN;
 if (notaryProfile && signing.identity === "-") throw new Error("Distribution requires a pinned Developer ID Application certificate.");
 const require = createRequire(import.meta.url);
 const pkg = JSON.parse(await readFile(join(directory, "package.json"), "utf8"));
@@ -64,8 +65,10 @@ try {
     darwinDarkModeSupport: true,
     protocols: [{ name: "AgentRoom invitation", schemes: ["agentroom"] }],
     extendInfo: { AgentRoomUpdateArchitecture: process.arch, NSMicrophoneUsageDescription: "录制要发送到聊天会话的语音消息。" },
-    osxSign: macSigningOptions(signing, Boolean(notaryProfile)),
-    ...(notaryProfile ? { osxNotarize: { keychainProfile: notaryProfile } } : {}),
+    osxSign: { ...macSigningOptions(signing, Boolean(notaryProfile)), ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
+    ...(notaryProfile ? {
+      osxNotarize: { keychainProfile: notaryProfile, ...(releaseKeychain ? { keychain: releaseKeychain } : {}) },
+    } : {}),
   });
   if (paths.length !== 1) throw new Error("Expected exactly one local application bundle.");
   const bundle = join(paths[0], "AgentRoom.app");

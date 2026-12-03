@@ -13,6 +13,7 @@ import {
   type ContactMembership, type MatrixCryptoSession, type MatrixRuntimeCommand, type MatrixRuntimeResult, type MatrixSessionRecord, type MatrixShareDraft,
 } from "../../shared/federated-matrix";
 import { MatrixVerification, MatrixVerificationError } from "./verification";
+import { MatrixFriendPresence, matrixPresenceRequest } from "./friend-presence";
 import { acknowledgedMatrixText, matrixDisplayName, matrixOwnAgentReceipt, readEncryptedMatrixMessages, sendMatrixText, sendScopedMatrixText, setMatrixReaction, withScopedMatrixRecipients } from "./messages";
 import { readMatrixMedia } from "./media-crypto";
 import { downloadMatrixMedia, matrixMediaEvent, MatrixMediaError, sendMatrixMedia } from "./media";
@@ -75,6 +76,10 @@ const confirming = new Map<string, Promise<void>>();
 let acceptancePrefix: string | undefined;
 let pendingChanges = false;
 let liveSyncAt = 0;
+const presenceSyncLifetimeMs = 60_000;
+let lastPresenceSyncAt = 0;
+let friendPresence: MatrixFriendPresence | undefined;
+let presencePreferenceKey: string | undefined;
 let authorityEpoch = 0;
 let syncProofBroken = false;
 let agentInboxKey: string | undefined;
@@ -126,7 +131,7 @@ function changed() {
 
 const mediaSends = new Map<string, { roomId: string; signal: AbortSignal; assertAllowed(): void }>();
 
-function serverFetch(origin: string): typeof fetch {
+function serverFetch(origin: string, sharePresence?: () => boolean): typeof fetch {
   return (input, init) => {
     const url = new URL(input instanceof Request ? input.url : input);
     if (url.origin !== origin || !url.pathname.startsWith("/_matrix/")) throw new Error("Matrix 地址与当前账号不一致");
@@ -154,7 +159,9 @@ function serverFetch(origin: string): typeof fetch {
         signal = AbortSignal.any([signal, guard.signal]);
       }
     }
-    return fetch(input, { ...init, signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
+    const syncRequest = matrixPresenceRequest(url, sharePresence?.() === true);
+    const outbound = syncRequest === url ? input : input instanceof Request ? new Request(syncRequest, input) : syncRequest;
+    return fetch(outbound, { ...init, signal, redirect: "error", credentials: "omit", referrerPolicy: "no-referrer" });
   };
 }
 
@@ -181,13 +188,22 @@ async function recoverRoomKeys(next: MatrixClient, previous: MatrixCryptoSession
 async function restore(session: MatrixSessionRecord, signal: AbortSignal, previous?: MatrixCryptoSession) {
   const prefix = await cryptoDatabasePrefix(session);
   const store = new IndexedDBStore({ indexedDB, localStorage, dbName: `${prefix}-sync` });
+  const presenceKey = `${prefix}.share-presence`;
   const next = createClient({
     logger, store, timelineSupport: true, baseUrl: session.homeserver, userId: session.userId,
     deviceId: session.deviceId, accessToken: session.accessToken, verificationMethods: ["m.sas.v1"],
     // Bound a stalled request before the desktop IPC times out. Sync sets its own long-poll deadline.
     localTimeoutMs: shortRequestDeadlineMs,
-    fetchFn: serverFetch(session.homeserver),
+    fetchFn: serverFetch(session.homeserver, () => client === next && account?.sharePresence === true),
   });
+  const presence = new MatrixFriendPresence(mxid => next.getPresence(mxid), () => { if (client === next) changed(); });
+  let presenceExpiry: number | undefined;
+  let presenceBatchFailed = false;
+  function clearPresence() {
+    window.clearTimeout(presenceExpiry);
+    lastPresenceSyncAt = 0;
+    presence.clear();
+  }
   try {
     await store.startup();
     await next.initRustCrypto({ cryptoDatabasePrefix: prefix, storagePassword: session.storagePassword });
@@ -204,13 +220,27 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
       if (client !== next) return;
       syncProofBroken = true;
       liveSyncAt = 0;
+      presenceBatchFailed = true;
+      clearPresence();
+      changed();
       invalidateAuthority("rooms");
     });
     next.on(ClientEvent.Sync, (nextState, _previous, syncData) => {
       if (client !== next) return;
       const wasLive = liveSyncAt !== 0;
-      liveSyncAt = nextState === SyncState.Syncing && !syncData?.catchingUp && !syncProofBroken ? Date.now() : 0;
+      const caughtUp = nextState === SyncState.Syncing && !syncData?.catchingUp;
+      liveSyncAt = caughtUp && !syncProofBroken ? Date.now() : 0;
       if (wasLive && !liveSyncAt) invalidateAuthority("rooms");
+      window.clearTimeout(presenceExpiry);
+      if (caughtUp && !presenceBatchFailed) {
+        lastPresenceSyncAt = Date.now();
+        presenceExpiry = window.setTimeout(() => {
+          if (client !== next) return;
+          clearPresence();
+          changed();
+        }, presenceSyncLifetimeMs);
+      } else if (nextState !== SyncState.Prepared) clearPresence();
+      if (nextState === SyncState.Syncing) presenceBatchFailed = false;
       state = nextState === SyncState.Syncing || nextState === SyncState.Prepared ? "ready"
         : nextState === SyncState.Error || nextState === SyncState.Reconnecting ? "offline" : "connecting";
       if (state === "ready") {
@@ -227,6 +257,12 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
         resumeAcceptances(next);
       }
       changed();
+    });
+    next.on(ClientEvent.Event, event => {
+      const sender = event.getSender();
+      if (client === next && event.getType() === "m.presence" && !event.getRoomId() && sender && sender !== session.userId) {
+        presence.observe(sender, event.getContent());
+      }
     });
     next.on(RoomEvent.Timeline, changed);
     next.on(RoomEvent.LocalEchoUpdated, changed);
@@ -300,13 +336,17 @@ async function restore(session: MatrixSessionRecord, signal: AbortSignal, previo
     agentInboxKey = `${prefix}.agent-device-inbox`;
     syncProofBroken = false;
     acceptancePrefix = `${prefix}.accept.`;
-    account = { mxid: session.userId, homeserver: session.homeserver, deviceId: session.deviceId };
+    presencePreferenceKey = presenceKey;
+    friendPresence = presence;
+    account = { mxid: session.userId, homeserver: session.homeserver, deviceId: session.deviceId,
+      sharePresence: localStorage.getItem(presenceKey) === "1" };
     verification = nextVerification;
     state = "connecting";
     void next.startClient({ initialSyncLimit: 50, disablePresence: true, lazyLoadMembers: false }).catch(() => {
       if (client === next) { state = "offline"; changed(); }
     });
   } catch (error) {
+    if (client === next) clearPresence();
     next.stopClient();
     throw error;
   }
@@ -823,7 +863,10 @@ function snapshot(roomId?: string, messages = false): MatrixSnapshot {
     const view = roomSummary(room);
     return view ? [view] : [];
   }).sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id));
-  return { state, account, rooms: organizeMatrixContactRooms(rooms), ...(roomId ? { activeRoomId: roomId } : {}),
+  const organized = organizeMatrixContactRooms(rooms);
+  const presenceIsLive = lastPresenceSyncAt > 0 && Date.now() - lastPresenceSyncAt < presenceSyncLifetimeMs;
+  return { state, account, rooms: presenceIsLive && friendPresence ? friendPresence.project(organized) : organized,
+    ...(roomId ? { activeRoomId: roomId } : {}),
     ...(roomId && messages ? { messages: timeline(roomId) } : {}) };
 }
 
@@ -1155,6 +1198,10 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
     catch { notice = "已退出本机，服务器注销尚未确认"; }
     client?.stopClient();
     client = undefined; account = undefined; verification = undefined; state = "signed-out";
+    friendPresence?.clear();
+    friendPresence = undefined;
+    presencePreferenceKey = undefined;
+    lastPresenceSyncAt = 0;
     if (agentInboxKey) localStorage.removeItem(agentInboxKey);
     agentInboxKey = undefined;
     liveSyncAt = 0;
@@ -1170,6 +1217,14 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       await active.setDisplayName(command.name);
       if (client !== active || !account) throw new MatrixActionError("Matrix 账号已变化，请重试");
       account = { ...account, displayName: command.name };
+      changed();
+      return { snapshot: snapshot() };
+    }
+    case "presence-share-set": {
+      if (!presencePreferenceKey) throw new MatrixActionError("请先登录 Matrix");
+      if (command.enabled) localStorage.setItem(presencePreferenceKey, "1");
+      else localStorage.removeItem(presencePreferenceKey);
+      account = { ...account, sharePresence: command.enabled };
       changed();
       return { snapshot: snapshot() };
     }
@@ -1311,6 +1366,7 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
           if (client !== active || readContactRemoval(invited.initiator)?.generation !== generation ||
               contactParticipants(original)?.initiator !== invited.initiator) throw new MatrixActionError("好友邀请已变化");
           const draft: MatrixShareDraft = { roomId: command.roomId, peerMxid: invited.initiator, selections: command.agentSelections,
+            showAllFriendProfiles: true,
             ...(inviteEvent?.startsWith("$") ? { invitationId: inviteEvent } : {}) };
           localStorage.setItem(shareDraftKey(command.roomId), JSON.stringify(draft));
         }
@@ -1520,7 +1576,7 @@ port.listen((id, command) => {
   const controller = new AbortController();
   activeCommands.set(id, controller);
   if (command.action === "contact-preview-share" ||
-      (command.action === "agent-device-send" && ["directory", "profile-card"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
+      (command.action === "agent-device-send" && ["directory", "profile-card", "profile-roster"].includes(command.delivery.envelope.kind))) directoryCommands.add(controller);
   void execute(command, controller.signal).then(result => port.reply(id, result), error => {
     port.reply(id, { error: error instanceof MatrixActionError || error instanceof MatrixVerificationError || error instanceof MatrixMediaError ? error.message
       : command.action === "login" ? "无法登录 Matrix，请检查服务器与账号"

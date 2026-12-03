@@ -527,6 +527,7 @@
 .im-message.outgoing .table-scroll a { color: var(--im-blue); }
 .im-message.outgoing .code-block code { background: transparent; }
 .im-message-notice { margin-top: 7px !important; font-size: 11px; color: var(--im-muted); }
+.im-pending-chat-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .im-message.outgoing .im-message-notice, .im-message.outgoing .im-field-hint { color: #fff; }
 .im-message.outgoing .im-reply-quote { color: #fff; border-color: rgb(255 255 255 / 65%); background: rgb(0 0 0 / 8%); }
 .im-message.outgoing .im-reply-quote span, .im-message.outgoing .im-attachment { color: #fff; }

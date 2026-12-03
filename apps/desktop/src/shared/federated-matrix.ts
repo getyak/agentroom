@@ -64,7 +64,7 @@ export type MatrixRuntimeCommand =
   | { action: "agent-device-ack"; inboxIds: string[] }
   | { action: "agent-share-draft-ack"; roomId: string; receiptId: string; draftId?: string };
 
-export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; draftId?: string; preview?: true; selections: FederatedInvitationSelection[] };
+export type MatrixShareDraft = { roomId: string; peerMxid: string; invitationId?: string; receiptId?: string; draftId?: string; preview?: true; showAllFriendProfiles?: true; selections: FederatedInvitationSelection[] };
 
 export type MatrixRuntimeResult = { snapshot: MatrixSnapshot; session?: MatrixSessionRecord; mediaData?: MatrixMediaData; agentAuthority?: MatrixAgentAuthority; encryptedKeys?: string;
   ownAgentScope?: MatrixOwnAgentScope | null;
@@ -226,6 +226,10 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
     case "profile-name-set":
       checkKeys("name");
       return { action, name: matrixProfileName(raw.name) };
+    case "presence-share-set":
+      checkKeys("enabled");
+      if (typeof raw.enabled !== "boolean") throw new Error("无效的 Matrix 在线状态设置");
+      return { action, enabled: raw.enabled };
     case "contact-alias-set":
       checkKeys("roomId", "name");
       return { action, roomId: readRoomId(raw.roomId), name: raw.name === "" ? "" : matrixProfileName(raw.name) };
@@ -281,8 +285,13 @@ export function readMatrixCommand(value: unknown): MatrixCommand {
       checkKeys("roomId", "targetKey", "groupRoomId");
       return { action, ...readAgentConversation(raw), ...(raw.targetKey === undefined ? {} : { targetKey: readAgentTargetKey(raw.targetKey) }) };
     case "agent-share": {
-      checkKeys("roomId", "expectedVersion", "selections");
-      return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0), selections: readAgentSelections(raw.selections) };
+      checkKeys("roomId", "expectedVersion", "selections", "showAllFriendProfiles");
+      const { showAllFriendProfiles } = raw;
+      if ((showAllFriendProfiles !== undefined && typeof showAllFriendProfiles !== "boolean") ||
+          (showAllFriendProfiles === undefined && raw.selections === undefined)) throw new Error("请选择可见的 Agent 范围");
+      return { action, roomId: readRoomId(raw.roomId), expectedVersion: revision(raw.expectedVersion, 0),
+        ...(raw.selections !== undefined && { selections: readAgentSelections(raw.selections) }),
+        ...(showAllFriendProfiles !== undefined && { showAllFriendProfiles }) };
     }
     case "agent-template-import":
       checkKeys("roomId", "input");

@@ -87,7 +87,7 @@ pnpm start:personal
 
 ## 文档与检查
 
-- [macOS 自动更新设计（GET-495）](../superpowers/specs/2026-11-11-macos-auto-update-design.md)与[交互预览](macos-update-preview.html)：左下角提示、悬浮版本变化和点击重启；目前仅为设计，正式签名升级尚未实现。
+- [macOS 自动更新](../../apps/desktop/README.md#macos-updates)从 GitHub Releases 检查新版本。兼容版本会在左下角提示。首次手动安装经过公证的 Developer ID 版本后即可在应用内安装后续更新。
 - [设计裁决](design.md)
 - [Mac 决策记录](macos-decision.md)
 - [macOS 原生验收](macos-acceptance.md)

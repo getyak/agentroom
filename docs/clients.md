@@ -90,6 +90,8 @@ Existing unbound Roo and historical Roomie companions use the saved local defaul
 
 Personal device sharing lives under Settings → Connections. `device-sharing`, `device-sharing-form`, `device-sharing-name`, `device-sharing-address`, `device-sharing-recipient`, `device-share-{contactId}`, `device-sharing-save`, `device-sharing-disable`, `device-sharing-resume`, `device-sharing-state`, `device-sharing-edit-grant`, `device-sharing-reveal`, `device-sharing-hide-invite`, `device-sharing-revoke`, `device-sharing-url`, `device-sharing-token`, `device-sharing-copy`, `device-sharing-retire-legacy`, and `device-sharing-open-request` cover the host flow. The existing `personal-node-*` enrollment IDs remain compatible. `personal-node-paste` and `personal-node-invitation` accept an explicitly pasted invitation without clipboard-read permission. Avatar `im-presence-dot` retains `data-state=online|reconnecting|offline|attention|unknown` for the raw API projection. Its `data-status` describes the visible signal and can also be `working`, `waiting` or `configured`. Contact rows, `im-contact-presence` in contact details and settings, and `im-header-status` in direct chats expose the same readable status with source information. Contact details show the source device's last successful check when live presence is unavailable. Local-only people have no online badge. See the [device setup and readiness limits](personal/peer-devices.md).
 
+Mac Matrix friend rows and cards expose `matrix-contact-presence` with `data-state=online|unavailable|offline`. Friend chat headers use `im-header-status` and avatars use `im-presence-dot` for known online and offline states. `matrix-share-presence` is the account settings toggle for the current device.
+
 Personal automatic Bot avatars use `im-avatar` with `data-avatar-source="bot"`; the image uses `im-avatar-image`. An explicit persona icon takes precedence. Native service images arrive as bounded PNG data URLs, with the service brand as fallback.
 
 ## AgentRoom first-use and test mode
@@ -182,6 +184,7 @@ The existing native window and traffic lights remain. Closing hides it while wor
 | Original quoted message / unavailable | `im-reply-quote`, `im-reply-quote-unavailable` |
 | Avatar / group sender profile | `im-avatar` (`data-avatar-source`), `im-message-avatar` |
 | Composer / text / send / file / mentions | `im-composer`, `im-message-input`, `im-send`, `im-attach`, `im-mention-list`, `im-mention-<contactId>` |
+| Pending plain text in an existing local direct chat | `im-pending-chat-send` inside its outgoing `im-message`. The pending row disappears after a confirmed local write or a definitive rejection. An unconfirmed submission keeps its original request for retry. Drafts from before this feature continue to show `im-send-recovery`. |
 | Emoji insertion / individual choice | `im-composer-emoji`, `im-composer-emoji-<emoji>` |
 | Draft attachment list / item / preview / remove (zero-based index) | `im-draft-files`, `im-draft-file`, `im-draft-preview-<index>`, `im-draft-remove-<index>` |
 | Record voice / stop / cancel / attachment preview and download | `im-record`, `im-record-stop`, `im-record-cancel`, `im-attachment-image`, `im-attachment-audio`, `im-attachment-save`, `im-message-attachment` |
@@ -268,6 +271,7 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Link and requests | `friends-create-invite`, `friends-invite-url`, `friends-show-invite`, `friends-revoke-invite`, `friends-invite-preview`, `friends-request`, `friends-accept-<code>`, `friends-decline-<code>`, `friends-withdraw-<code>` |
 | Share landing | `friends-share-entry`, `friends-share-continue`, `friends-share-desktop`, `friends-share-download`, `friends-share-url`, `friends-share-invalid`, `friends-share-switch-account` |
 | Friend conversation | `friends-open-<code>`, `friends-chat`, `friends-message-input`, `friends-send`, `friends-message` |
+| Agent draft handoff | `im-draft-to-friend`, `friends-draft-preview`, `friends-draft-recipients`, `friends-draft-select-<code>` |
 | Replies in Friends direct messages and groups | `friends-reply-message`, `friends-reply-preview`, `friends-cancel-reply`, `friends-reply-quote` (message rows expose `data-friend-message-id`) |
 | Social profile and following | `friends-social-profile`, `friends-following-count`, `friends-follower-count`, `friends-follow`, `friends-social-<code>`, `friends-social-message`, `friends-social-chat-<code>` |
 | Profile editing and Agent showcase | `friends-profile-edit`, `friends-profile-editor`, `friends-profile-save`, `friends-featured-add`, `friends-profile-featured-agent`, `friends-profile-agent-link`, `friends-profile-presence` |
@@ -310,6 +314,8 @@ The personal Contacts screen opens Friends through `im-friends-open` or the add-
 | Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
 
 Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation.
+
+好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，`federated-agent-status` 的 `data-status` 是最近同步的状态。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
 
 加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
 

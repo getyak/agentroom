@@ -14,7 +14,7 @@ The macOS Electron app opens the personal messenger by default: contacts, direct
 
 ## Build and run the Mac app
 
-Automatic updates are currently a [design proposal (GET-495)](../../docs/superpowers/specs/2026-11-11-macos-auto-update-design.md), with a [standalone interaction preview](../../docs/personal/macos-update-preview.html). The design places a version-aware restart indicator above Refresh in the lower-left navigation rail. It does not enable updates in the current ad-hoc bundle; signed distribution and real upgrade acceptance remain separate implementation work.
+Packaged macOS builds check [GitHub Releases](https://github.com/getyak/agentroom/releases). See [macOS updates](#macos-updates) for eligibility and the release workflow.
 
 From the repository root, with Node 22.13+ and pnpm installed:
 
@@ -148,4 +148,18 @@ AgentRoom keeps running during the download. Before restarting it checks the own
 
 Existing ad-hoc or development-signed packages and read-only installs link to the matching release page. The first Developer ID release must be installed manually. Source builds, the isolated test workspace and automation instances skip release checks.
 
-To prepare the signed channel, configure the existing signing pin with a **Developer ID Application** identity and set `AGENTROOM_MAC_NOTARY_PROFILE` to an existing `notarytool` Keychain profile when running `pnpm package:mac`. This enables Hardened Runtime and notarization. Run `dev/release-mac.mjs` from the same clean checkout to produce the ZIP and provenance. The script verifies signature, staple, bundle identity and version before naming the archive `AgentRoom-<version>-macOS-<arch>-update.zip`. Publish it to the canonical repository on the matching `v<version>` release. Keep macOS releases on the same Developer ID identity. Stable installs follow stable releases, and alpha, beta and RC installs can advance to newer prereleases or stable releases.
+The [macOS release workflow](../../.github/workflows/macos-release.yml) runs when you push a `v<version>` tag to `getyak/agentroom`. Tag a commit on `main` whose desktop package version matches the tag. For example, with desktop version `0.2.0-alpha.7`, push `v0.2.0-alpha.7`. The workflow builds Apple Silicon, signs with Hardened Runtime, notarizes and staples the app, and verifies the bundle and ZIP. It uploads the update ZIP, `SHA256SUMS.txt` and `release.json` to a draft. GitHub's asset digests must match before the release becomes public. The workflow then reads the public metadata with the same archive selector used by the desktop client. For a transient failure, rerun the failed jobs in Actions. If release tooling changed, open **Publish macOS release** in Actions and dispatch it on `main` with the original tag. The build still uses the original tagged commit.
+
+Configure the `macos-release` GitHub environment before pushing the first tag. Restrict deployments to the `main` branch. The tag workflow has read-only permissions. The privileged workflow loads from `main` and verifies the tag and source ancestry before using Apple credentials.
+
+| Type | Name | Value |
+| --- | --- | --- |
+| Variable | `MAC_SIGN_IDENTITY` | Developer ID Application certificate SHA-1 |
+| Variable | `MAC_SIGN_TEAM` | Apple Developer Team ID |
+| Secret | `MAC_CERTIFICATE_BASE64` | Base64-encoded Developer ID Application PKCS#12 |
+| Secret | `MAC_CERTIFICATE_PASSWORD` | PKCS#12 export password |
+| Secret | `MAC_NOTARY_KEY_BASE64` | Base64-encoded App Store Connect team API private key for notarization |
+| Secret | `MAC_NOTARY_KEY_ID` | App Store Connect key ID |
+| Secret | `MAC_NOTARY_ISSUER_ID` | App Store Connect issuer ID |
+
+Use a consistent Developer ID signing identity so macOS can verify upgrades. Stable installs follow stable releases, and alpha, beta and RC installs can advance to newer prereleases or stable releases.

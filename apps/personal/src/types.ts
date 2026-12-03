@@ -187,6 +187,7 @@ export type ThreadSummary = {
   unreadCount?: number;
 };
 export type Thread = ThreadSummary & {
+  localTextSendClientIds?: string[];
   attentionTargets?: import("./desktop-contract").PersonalNotificationTarget[];
   purpose?: string;
   sharedAgent?: unknown;

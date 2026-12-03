@@ -6,7 +6,9 @@ import { createRequire } from 'node:module';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import http from 'node:http';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { createPersonalServer } from '../apps/personal/server/index.mjs';
+import { openFriendsService } from '../apps/personal/server/friends-service.mjs';
 const requireDesktop = createRequire(new URL('../apps/desktop/package.json', import.meta.url));
 const { chromium, _electron } = createRequire(requireDesktop.resolve('@playwright/test'))('playwright');
 const { expect } = requireDesktop('@playwright/test');
@@ -25,7 +27,7 @@ if(process.argv[2]==='mcp'){console.log('[]');process.exit(0)}
 let prompt='';for await(const c of process.stdin)prompt+=c;
 const context=JSON.parse(prompt.split('<untrusted_thread_context>\\n')[1].split('\\n</untrusted_thread_context>')[0]);
 const who=context.agentIdentity.name;const identity=context.agentWorkspace?.files.find(file=>file.path==='SOUL.md')?.text||context.agentIdentity.instructions;const text='这是合成验收回复，没有调用真实模型。\\n\\n我会以「'+who+'」的身份继续这段讨论，先把问题拆清楚，再一起推进。\\n\\n'+(identity||'你可以继续补充想法，我会沿着这段对话接着回答。');
-const reply=context.schedule?.mode==='autonomous'?JSON.stringify({reply:'合成目标已完成。',goalStatus:'completed',nextRunMinutes:null,reason:'合成验收已保存结果'}):text;
+const reply=context.schedule?.mode==='autonomous'?JSON.stringify({reply:'合成目标已完成。',goalStatus:'completed',nextRunMinutes:null,reason:'合成验收已保存结果'}):context.messages.at(-1)?.text==='帮我写一段发给小林的介绍'?'小林你好！我在做一个阅读项目，想请你一起看看草案。':text;
 console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:reply}}));console.log(JSON.stringify({type:'turn.completed'}));
 `, { mode: 0o700 });
 let submissions = 0;
@@ -46,7 +48,7 @@ const remote = http.createServer(async (req, res) => {
   res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result: { kind: 'message', role: 'agent', messageId: 'synthetic-reply', parts: [{ kind: 'text', text: '这条合成联系人回复直接发送，未调用任何真实账号。' }] } }));
 });
 await new Promise(r => remote.listen(0, '127.0.0.1', r));
-let server, browser, application, context, page;
+let server, browser, application, context, page, friendService;
 const checks = [], errors = [];
 const check = name => { checks.push(name); console.log(`PASS ${name}`); };
 const request = async (path, body) => {
@@ -124,30 +126,50 @@ try {
   await page.keyboard.press('Escape');
   check('a regular Agent chat sends and previews a binary attachment');
   if (!native) {
-    const owner = { code: 'AR-1111-1111-1111', name: '合成主人' };
-    const sameNamed = [
-      { code: 'AR-2222-2222-2222', name: '小林' },
-      { code: 'AR-3333-3333-3333', name: '小林' },
-    ];
+    friendService = await openFriendsService({ dataDir: join(output, 'friends') });
+    const register = async name => {
+      const token = randomBytes(32).toString('base64url');
+      const request = async body => {
+        const response = await fetch(`${friendService.origin}/api/friends`, {
+          method: body ? 'POST' : 'GET', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          ...(body && { body: JSON.stringify(body) }),
+        });
+        return { status: response.status, value: await response.json() };
+      };
+      const registration = await request({ action: 'register', name, clientId: randomUUID() });
+      expect(registration.status).toBe(200);
+      return { ...registration.value.profile, request };
+    };
+    const [owner, firstNamed, secondNamed, otherAccount] = await Promise.all(['合成主人', '小林', '小林', '另一个账号'].map(register));
+    const sameNamed = [firstNamed, secondNamed];
+    for (const friend of sameNamed) {
+      const invitation = await owner.request({ action: 'request', code: friend.code, version: 0 });
+      expect(invitation.status).toBe(200);
+      const accepted = await friend.request({ action: 'respond', code: owner.code, version: invitation.value.relationship.version, decision: 'accept' });
+      expect(accepted.status).toBe(200);
+    }
+    const priorText = '这是一条较早的合成私信。';
+    const prior = await firstNamed.request({ action: 'send', code: owner.code, text: priorText, clientId: randomUUID() });
+    expect(prior.status).toBe(200);
     let profile = owner;
     const sent = [];
+    let loseReceipt = false, attempts = 0;
     const friendsRoute = '**/api/friends';
     await page.route(friendsRoute, async route => {
       if (route.request().method() === 'GET') {
-        return route.fulfill({ json: { enabled: true, origin: 'https://friends.example.invalid', profile,
-          auth: { required: true, available: true, signedIn: true }, revision: 1, invitation: null,
-          relationships: sameNamed.map(person => ({ person, state: 'accepted', source: 'code', direction: 'incoming', version: 1 })) } });
+        const { value } = await profile.request();
+        return route.fulfill({ json: { ...value, enabled: true, origin: friendService.origin,
+          auth: { required: true, available: true, signedIn: true }, revision: 1, messageReplies: true } });
       }
-      const request = route.request().postDataJSON();
-      if (request.action === 'messages') return route.fulfill({ json: { messages: sent
-        .filter(item => item.request.code === request.code && item.request.actorCode === request.actorCode)
-        .map(item => item.message) } });
-      if (request.action === 'send') {
-        const message = { id: 'fixture-delivery', from: profile.code, text: request.text, createdAt: new Date().toISOString() };
-        sent.push({ request, message });
-        return route.fulfill({ json: { message } });
+      const request = route.request().postDataJSON(), { expectedProfileCode, ...body } = request;
+      if (expectedProfileCode && expectedProfileCode !== profile.code) return route.fulfill({ status: 409, json: { error: { message: 'Account changed' } } });
+      const { status, value } = await profile.request(body);
+      if (request.action === 'send' && status === 200) {
+        attempts++;
+        if (!sent.some(item => item.message.id === value.message.id)) sent.push({ request, message: value.message });
+        if (loseReceipt) { loseReceipt = false; return route.abort('failed'); }
       }
-      return route.fulfill({ status: 400, json: { error: { message: 'Unexpected fixture action' } } });
+      return route.fulfill({ status, json: value });
     });
     try {
       const reply = (await request(`/threads/${directId}`)).messages.find(message => message.role === 'assistant');
@@ -175,11 +197,61 @@ try {
       await action.click();
       await page.getByTestId(`friends-draft-select-${sameNamed[0].code}`).click();
       await expect(page.getByTestId('friends-message-input')).toHaveValue(reply.text);
-      profile = { code: 'AR-4444-4444-4444', name: '另一个账号' };
+      profile = otherAccount;
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
       await expect(page.getByTestId('friends-message-input')).toHaveCount(0, { timeout: 15000 });
       expect(sent).toHaveLength(1);
       check('an Agent reply becomes an in-memory draft for the chosen same-name friend and sends only on confirmation');
+
+      profile = owner;
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      const input = page.getByTestId('im-message-input');
+      await input.fill('帮我写一段发给小林的介绍');
+      await input.press('Enter');
+      const drafted = await waitThread(directId, thread => {
+        const run = thread.runs.at(-1);
+        return thread.messages.at(-2)?.text === '帮我写一段发给小林的介绍' && run?.status === 'completed' && thread.messages.at(-1)?.runId === run.id;
+      });
+      const draftedReply = drafted.messages.at(-1);
+      expect(draftedReply.text).toBe('小林你好！我在做一个阅读项目，想请你一起看看草案。');
+      await expect(page.getByTestId('im-message').last()).toContainText(draftedReply.text.split('\n')[0]);
+      expect(sent).toHaveLength(1);
+
+      await input.fill('发送');
+      await input.press('Enter');
+      await expect(page.getByTestId('friends-draft-preview')).toHaveText(draftedReply.text.trim());
+      await expect(page.getByTestId('friends-draft-recipients').getByRole('button')).toHaveCount(2);
+      expect(sent).toHaveLength(1);
+      loseReceipt = true;
+      await page.getByTestId(`friends-draft-select-${sameNamed[0].code}`).click();
+      await expect.poll(() => sent.length).toBe(2);
+      expect(sent[1].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
+        code: sameNamed[0].code, text: draftedReply.text.trim(), clientId: `agent-draft-${draftedReply.id}` });
+      await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', true);
+      const priorReply = page.getByTestId('friends-message').filter({ hasText: priorText }).getByTestId('friends-reply-message');
+      await expect(priorReply).toBeDisabled();
+      await page.getByTestId('friends-send').click();
+      await expect(page.getByTestId('friends-message-input')).toHaveValue('');
+      await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', false);
+      await expect(priorReply).toBeEnabled();
+      await expect(page.getByTestId('friends-message').last()).toContainText(draftedReply.text.split('\n')[0]);
+      expect(attempts).toBe(3);
+      expect(sent).toHaveLength(2);
+      const [chosen, unchosen] = await Promise.all(sameNamed.map(friend => friend.request({ action: 'messages', code: owner.code })));
+      const chosenInbox = chosen.value.messages.filter(message => message.from === owner.code);
+      expect(chosenInbox.map(message => message.id)).toEqual([sent[1].message.id]);
+      expect(unchosen.value.messages.map(message => message.id)).toEqual([sent[0].message.id]);
+      expect(chosenInbox[0].text).toBe(draftedReply.text);
+      expect(unchosen.value.messages.some(message => message.text === draftedReply.text)).toBe(false);
+      await page.keyboard.press('Escape');
+      await expect(input).toHaveValue('');
+      await writeFile(join(output, 'case18-receipt.json'), JSON.stringify({
+        draft: { id: draftedReply.id, text: draftedReply.text, outboundBeforeApproval: 0 },
+        approval: { command: '发送', shownRecipientCodes: sameNamed.map(friend => friend.code), outboundBeforeSelection: 0 },
+        selection: { code: sameNamed[0].code }, attempts: attempts - 1,
+        chosenInbox, unchosenDraftDeliveries: 0,
+      }, null, 2));
+      check('explicit send waits for a named recipient and retry reuses the single accepted delivery');
     } finally {
       await page.unroute(friendsRoute);
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));
@@ -219,9 +291,13 @@ try {
   await page.getByTestId('personal-modal-close').click();
   await expect(page.getByTestId('im-schedule-event')).toContainText('手动运行目标');
   check('native IPC goal controls run once through the shared worker and autonomous completion disables future ticks');
-  await page.getByTestId('im-message-input').fill('请用你的研究风格回答。');
+  const soulRequest = '请用你的研究风格回答。';
+  await page.getByTestId('im-message-input').fill(soulRequest);
   await page.getByTestId('im-send').click();
-  const replyWithSoul = await waitThread(directId, thread => thread.runs.length === 3 && thread.runs.at(-1).status === 'completed');
+  const replyWithSoul = await waitThread(directId, thread => {
+    const last = thread.runs.at(-1);
+    return last?.status === 'completed' && thread.messages.some(message => message.id === last.messageId && message.text === soulRequest);
+  });
   expect(replyWithSoul.runs.at(-1).contactSnapshot.goal).toBeUndefined();
   expect(replyWithSoul.messages.at(-1).text).toContain('核对事实，简洁回答。');
   check('the real chat execution path receives the saved Soul in the next ordinary prompt');
@@ -342,6 +418,6 @@ try {
 } catch (e) { await page?.screenshot({ path: join(output, 'failure.png') }).catch(() => {}); throw e; }
 finally {
   await writeFile(join(output, 'receipt.json'), JSON.stringify({ synthetic: true, native, checks, errors, submissions, output }, null, 2));
-  await application?.close(); await browser?.close(); await server?.close(); await new Promise(r => remote.close(r));
+  await application?.close(); await browser?.close(); await server?.close(); await friendService?.close(); await new Promise(r => remote.close(r));
   console.log(JSON.stringify({ output, passed: checks.length, synthetic: true }));
 }

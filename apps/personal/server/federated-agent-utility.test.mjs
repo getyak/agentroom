@@ -731,13 +731,15 @@ test('default directory keeps its publication across a temporary loss of proof',
   const [original] = (await defaults()).cards;
   f.changeProof(null);
   await refresh();
-  assert.deepEqual((await defaults()).cards, []);
+  const dormant = await defaults();
+  assert.deepEqual(dormant.cards, []);
+  await f.command({ action: 'save-directory', scope, input: { expectedVersion: dormant.revision, showAllFriendProfiles: false } });
   f.changeProof('synthetic-binding');
   await refresh();
   assert.equal((await defaults()).cards[0].publicationId, original.publicationId);
 });
 
-test('profile migration and explicit per-friend visibility survive a channel change', async t => {
+test('owners can widen a legacy restricted profile without restoring call access', async t => {
   const f = await fixture(t);
   const ownerMxid = owner.ownerMxid;
   f.application.store.put('matrix_agent_profile', { id: digest(ownerMxid), revision: 3, epoch: 'legacy-profile-epoch', cards: [] });
@@ -749,6 +751,7 @@ test('profile migration and explicit per-friend visibility survive a channel cha
   const names = () => f.command({ action: 'profile-shared', scope });
   const discoverable = await names();
   assert.deepEqual(discoverable.cards.map(card => card.name), ['Adopted role']);
+  assert.equal(discoverable.roster[0].status, 'available');
   const original = await f.publish();
   await visibility(false);
   assert.deepEqual((await f.command({ action: 'directory', scope, includeDefaults: true })).cards, []);
@@ -756,14 +759,69 @@ test('profile migration and explicit per-friend visibility survive a channel cha
   const restored = await f.command({ action: 'directory', scope, includeDefaults: true });
   assert.equal(restored.cards[0].agentId, original.agentId);
   assert.notEqual(restored.cards[0].publicationId, original.publicationId);
-  await f.command({ action: 'save-directory', scope, input: { expectedVersion: restored.revision, selections: [] } });
+  const restricted = await f.command({ action: 'save-directory', scope, input: { expectedVersion: restored.revision, selections: [] } });
   const hidden = await names();
   assert.deepEqual(hidden.cards, []);
+  assert.deepEqual(hidden.roster, []);
   assert.ok(hidden.revision > discoverable.revision);
+  await f.command({ action: 'save-directory', scope, input: { expectedVersion: restricted.revision, showAllFriendProfiles: true } });
+  assert.deepEqual((await names()).cards, discoverable.cards);
+  assert.deepEqual((await f.command({ action: 'directory', scope, includeDefaults: true })).cards, []);
   await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, channelGeneration: 'accepted-2' }]) });
   await f.command({ action: 'directory', scope });
   assert.deepEqual((await f.command({ action: 'directory', scope, includeDefaults: true })).cards, []);
-  assert.deepEqual((await names()).cards, []);
+  assert.deepEqual((await names()).cards, discoverable.cards);
+});
+
+test('the verified friend roster keeps passive Agents and ages their status without granting a call', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const view = () => f.command({ action: 'device-view', scope });
+  assert.equal((await view()).friendAgentProfiles, undefined);
+  const packet = { kind: 'profile-roster', profileEpoch: 'matrix-roster-epoch', profileRevision: 1,
+    agents: [{ id: digest('agent_remote').slice(0, 32), name: 'Available friend Agent', status: 'available', avatar: null },
+      { id: digest('agent_other').slice(0, 32), name: 'Service setup', status: 'setup', avatar: null }] };
+  await assert.rejects(f.packet(packet, { ...peerDevice, deviceId: 'unknown' }), { code: 'agent_call_access_changed' });
+  await assert.rejects(f.packet({ ...packet, agents: [{ ...packet.agents[0], instructions: 'private' }] }), { code: 'federated_authority_invalid' });
+  await f.packet(packet);
+  const initial = await view();
+  assert.deepEqual(initial.friendAgentProfiles.map(({ name, status, targetKey }) => ({ name, status, targetKey })), [
+    { name: 'Available friend Agent', status: 'available', targetKey: undefined },
+    { name: 'Service setup', status: 'setup', targetKey: undefined },
+  ]);
+  assert.deepEqual(initial.cards, []);
+  await f.packet({ kind: 'directory', directory: { version: 1, revision: 1, cards: [{
+    agentId: 'agent_remote', name: packet.agents[0].name, avatar: null, capability: 'conversation', availability: 'ready',
+    publicationId: 'remote-approved-publication', publicationVersion: 1, skills: [],
+  }] } });
+  const linked = await view();
+  assert.equal(linked.friendAgentProfiles[0].targetKey, linked.cards[0].targetKey);
+  assert.equal(linked.friendAgentProfiles[1].targetKey, undefined);
+  assert.equal(linked.outgoing.length, 0);
+  f.advance(11 * 60_000);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  assert.deepEqual((await view()).friendAgentProfiles.map(row => row.status), ['unknown', 'unknown']);
+  await f.packet({ ...packet, profileRevision: 2, agents: [] });
+  await f.packet(packet);
+  assert.deepEqual((await view()).friendAgentProfiles, []);
+  await f.packet({ ...packet, profileRevision: 3, agents: packet.agents });
+  await f.packet({ kind: 'profile-card', profileEpoch: packet.profileEpoch, profileRevision: 4, names: [] });
+  assert.equal((await view()).friendAgentProfiles, undefined);
+  assert.deepEqual((await view()).profileNames, []);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, channelGeneration: 'accepted-next' }]) });
+  assert.equal((await view()).friendAgentProfiles, undefined);
+});
+
+test('the owner roster normalizes stored multiline names and shows unavailable adopted Agents', async t => {
+  const f = await fixture(t);
+  f.application.store.put('contact', { id: 'passive-setup', kind: 'agent', name: 'Research\nCompanion', availability: 'not_installed',
+    binding: { type: 'local', localAgentId: 'claude' }, description: 'PRIVATE_DESCRIPTION' });
+  await f.command({ action: 'profile-list', ownerMxid: owner.ownerMxid });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const { roster } = await f.command({ action: 'profile-shared', scope });
+  assert.deepEqual(roster.map(row => row.name).sort(), ['Adopted role', 'Research Companion']);
+  assert.equal(roster.find(row => row.name === 'Research Companion').status, 'setup');
+  assert.doesNotMatch(JSON.stringify(roster), /PRIVATE_DESCRIPTION|passive-setup/);
 });
 
 test('upgrading a legacy name preference preserves individually approved conversations', async t => {

@@ -10,7 +10,7 @@ export function matrixReactionEmoji(value: unknown): MatrixReactionEmoji | undef
 
 export type MatrixAgentCommand =
   | { action: "agent-view"; roomId: string; targetKey?: string; groupRoomId?: string }
-  | { action: "agent-share"; roomId: string; expectedVersion: number; selections: FederatedAgentSelection[] }
+  | { action: "agent-share"; roomId: string; expectedVersion: number; selections?: FederatedAgentSelection[]; showAllFriendProfiles?: boolean }
   | { action: "agent-template-import"; roomId: string; input: AgentTemplateImport }
   | { action: "agent-call"; roomId: string; requestId: string; publicationId: string; targetKey: string; purpose: string; groupRoomId?: string }
   | { action: "agent-project-save"; roomId: string; requestId: string; targetKey: string }
@@ -60,6 +60,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "status" | "logout" }
   | { action: "profile-agent-set"; agentId: string; visible: boolean }
   | { action: "profile-name-set"; name: string }
+  | { action: "presence-share-set"; enabled: boolean }
   | { action: "contact-alias-set"; roomId: string; name: string }
   | { action: "contact-preview-view"; roomId: string }
   | { action: "contact-preview-share"; roomId: string; entries: { agentId: string; name: string; visibilityVersion: number }[] }
@@ -85,6 +86,7 @@ export type MatrixCommand = (MatrixAgentCommand
   | { action: "own-agent-ask"; roomId: string; agentId: string; text: string; transactionId: string; includeHistory?: boolean }) & { expectedAccount?: string; expectedDeviceId?: string };
 
 export type MatrixMembership = "invite" | "join" | "leave";
+export type MatrixPresence = "online" | "offline" | "unavailable";
 export type MatrixRoomKind = "contact" | "group" | "direct";
 export type MatrixVerificationView =
   | { phase: "verified" | "cancelled" }
@@ -107,6 +109,7 @@ export interface MatrixRoomSummary {
   contactHistoryAvailable?: boolean;
   peerMxid?: string;
   peerMembership?: MatrixMembership;
+  peerPresence?: MatrixPresence;
   inviterMxid?: string;
   invitationNote?: string;
   invitationAgentSelections?: FederatedAgentSelection[];
@@ -147,7 +150,7 @@ export interface MatrixMessage {
 
 export interface MatrixSnapshot {
   state: "signed-out" | "connecting" | "ready" | "offline";
-  account?: { mxid: string; homeserver: string; deviceId?: string; managed?: boolean; displayName?: string; identityReady?: boolean };
+  account?: { mxid: string; homeserver: string; deviceId?: string; managed?: boolean; displayName?: string; identityReady?: boolean; sharePresence?: boolean };
   profileAgents?: { id: string; name: string }[];
   rooms: MatrixRoomSummary[];
   activeRoomId?: string;

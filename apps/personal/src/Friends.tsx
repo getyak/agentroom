@@ -176,7 +176,7 @@ function registrationKey(browser: boolean) {
   return key();
 }
 
-type FriendChatDraft = { text: string; canSend: () => boolean };
+type FriendChatDraft = { text: string; canSend: () => boolean; clientId?: string; onDelivered?: () => void };
 type FriendChatMedia = {
   relationshipVersion: number; canWrite: boolean; isCurrent: () => boolean;
   verifyAccess: (signal: AbortSignal) => Promise<boolean>;
@@ -202,6 +202,11 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<{ clientId: string; text: string; replyTo?: string; image?: string } | null>(null);
+  const sending = useRef(false);
+  const handoffStarted = useRef(false);
+  const handoffDelivered = useRef(false);
+  const lockedDraft = Boolean(handoff?.clientId && !handoffDelivered.current);
+  const composerForm = useRef<HTMLFormElement>(null);
   const active = useRef(true);
   const upload = useRef<AbortController | null>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -276,17 +281,23 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
   const send = async (event: FormEvent) => {
     event.preventDefault();
     const text = draft.trim();
-    if ((!text && !image) || tooLong || busy || preparingImage || replyUnavailable || imageUnavailable) return;
+    if ((!text && !image) || tooLong || sending.current || preparingImage || replyUnavailable || imageUnavailable) return;
     if (handoff && !handoff.canSend()) {
       setError("好友关系或账号已变化，请重新选择。");
       return;
     }
     if (image && !media?.isCurrent()) return;
+    const handoffId = handoffDelivered.current ? undefined : handoff?.clientId;
+    if (handoffId && (text !== handoff?.text.trim() || replyTarget || image)) {
+      setError("请先核查这份草稿的发送回执。");
+      return;
+    }
     const replyTo = messageReplies ? replyTarget?.id : undefined;
     if (pending.current?.text !== text || pending.current.replyTo !== replyTo || pending.current.image !== image) {
-      pending.current = { text, clientId: key(), replyTo, image };
+      pending.current = { text, clientId: handoffId ?? key(), replyTo, image };
     }
     const clientId = pending.current.clientId;
+    sending.current = true;
     setBusy(true);
     setError("");
     setImageError("");
@@ -305,7 +316,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
           ...target, text, ...(actorCode && { actorCode }), ...(handoff && { expectedProfileCode: profile.code }),
         });
       }
-      if (!active.current) return;
+      if (!active.current || (handoff && !handoff.canSend())) return;
       const { message } = result;
       generation.current++;
       follow.current = true;
@@ -315,6 +326,10 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       setReplyTarget(current => current?.id === replyTo ? null : current);
       if (image) setImage(undefined);
       pending.current = null;
+      if (clientId === handoff?.clientId) {
+        handoffDelivered.current = true;
+        handoff.onDelivered?.();
+      }
       void refresh();
     } catch (error) {
       if (image) {
@@ -322,9 +337,15 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
       } else setError(errorText(error));
     } finally {
       upload.current = null;
+      sending.current = false;
       if (active.current) setBusy(false);
     }
   };
+  useEffect(() => {
+    if (!handoff?.clientId || handoffStarted.current) return;
+    handoffStarted.current = true;
+    composerForm.current?.requestSubmit();
+  }, [handoff?.clientId]);
 
   return <section className="friends-chat" data-testid="friends-chat" hidden={contact?.hidden}>
     <header className="friends-row"><button type="button" className="friends-button" onClick={onBack} disabled={busy} data-testid="friends-chat-back"><ArrowLeft size={16} />好友</button>
@@ -346,7 +367,7 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
           code={friend.code} isCurrent={media.isCurrent} verifyAccess={media.verifyAccess} />}
         <time dateTime={message.createdAt}>{timestamp(message.createdAt)}</time>
         <div className="friends-message-tools">
-          {messageReplies && <FriendReplyButton disabled={busy} onReply={() => {
+          {messageReplies && <FriendReplyButton disabled={busy || lockedDraft} onReply={() => {
             setReplyTarget(message);
             composerInput.current?.focus();
           }} />}
@@ -374,8 +395,8 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
     }} />}
     {preparingImage && <p role="status" className="friends-muted">正在准备图片…</p>}
     {imageUnavailable && media && <p role="status" className="friends-muted">当前服务暂停了图片发送。可保留图片，或移除图片后发送文字。</p>}
-    <form className="friends-row" onSubmit={send}>
-      <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} />
+    <form ref={composerForm} className="friends-row" onSubmit={send}>
+      <textarea ref={composerInput} aria-label="给好友的消息" onKeyDown={submitComposerOnEnter} data-testid="friends-message-input" placeholder="输入消息" rows={2} maxLength={4000} value={draft} onChange={event => setDraft(event.target.value)} readOnly={lockedDraft} />
       {canSendImage && <label className="friends-button friends-image-picker">
         <ImagePlus size={16} aria-hidden="true" /><span>选图</span>
         <input type="file" aria-label="选择好友图片" accept="image/jpeg,image/png" data-testid="friends-image-input" disabled={busy || preparingImage}
@@ -385,23 +406,26 @@ function FriendChat({ profile, friend, social, revision, refreshCount, accountRe
             if (file) void selectImage(file);
           }} />
       </label>}
-      <ComposerEmojiButton input={composerInput} onChange={setDraft} />
+      <ComposerEmojiButton input={composerInput} onChange={setDraft} disabled={lockedDraft} />
       <button type="submit" className="friends-button primary" disabled={busy || preparingImage || tooLong || replyUnavailable || imageUnavailable || (!image && !draft.trim())} data-testid="friends-send"><Send size={16} />发送</button>
     </form>
   </section>;
 }
 
-export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; text: string; onClose: () => void }) {
+export function FriendDraftHandoff({ scope, text, send, onClose, onDelivered }: {
+  scope: string; text: string; send?: { recipientName: string; clientId: string }; onClose: () => void;
+  onDelivered?: (name: string) => void;
+}) {
   const { state, error, getSnapshot } = useFriendsAccount();
   const [recipientCode, setRecipientCode] = useState<string>();
   const profile = state?.profile;
   const current = !error && friendDraftScope(state) === scope;
-  const recipients = current ? friendDraftRecipients(state) : [];
+  const recipients = current ? friendDraftRecipients(state, send?.recipientName) : [];
   const recipient = recipients.find(person => person.code === recipientCode);
   const canUseRecipient = (code: string) => {
     const snapshot = getSnapshot();
     return !snapshot.error && friendDraftScope(snapshot.state) === scope &&
-      friendDraftRecipients(snapshot.state).some(person => person.code === code);
+      friendDraftRecipients(snapshot.state, send?.recipientName).some(person => person.code === code);
   };
 
   const invalid = !current || Boolean(recipientCode && !recipient);
@@ -412,14 +436,17 @@ export function FriendDraftHandoff({ scope, text, onClose }: { scope: string; te
   if (invalid || !profile) return null;
   if (recipient) return <FriendChat key={JSON.stringify([accountKey(state), recipient.code])} profile={profile} friend={recipient} social={Boolean(state?.socialProfile)}
     revision={state?.revision} refreshCount={0} onBack={onClose} messageReplies={state?.messageReplies} readPositions={state?.readPositions}
-    handoff={{ text, canSend: () => canUseRecipient(recipient.code) }} />;
+    handoff={{ text, canSend: () => canUseRecipient(recipient.code), clientId: send?.clientId, onDelivered: () => onDelivered?.(recipient.name) }} />;
   return <section className="friends-list" aria-label="选择收件人" data-testid="friends-draft-recipients">
+    {send && <p className="friends-draft-preview" data-testid="friends-draft-preview">{text.trim()}</p>}
+    {send && text.trim().length > 4000 && <p className="friends-muted">草稿超过好友消息的 4000 字上限，请缩短后再发送。</p>}
     {recipients.length ? recipients.map(person => <div className="friends-row" key={person.code}>
       <button type="button" className="friends-person" data-testid={`friends-draft-select-${person.code}`}
+        disabled={Boolean(send && text.trim().length > 4000)} aria-label={send ? `发送给 ${person.name}，好友码 ${person.code}` : undefined}
         onClick={() => { if (canUseRecipient(person.code)) setRecipientCode(person.code); }}>
         <strong>{person.name}</strong><small>{person.code}</small>
       </button>
-    </div>) : <p className="friends-muted">当前没有可以发私信的好友。</p>}
+    </div>) : <p className="friends-muted">{send ? `没有找到可发私信的「${send.recipientName}」。` : "当前没有可以发私信的好友。"}</p>}
   </section>;
 }
 

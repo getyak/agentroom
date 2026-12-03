@@ -164,7 +164,7 @@ export async function createPersonalServer(options = {}) {
   for (const file of ['friends-client.mjs', 'friends-service.mjs', 'friends-live-activities.mjs', 'friends-managed-matrix.mjs', 'friends-groups.mjs', 'friends-dining.mjs', 'friends-agent-host.mjs', 'friends-account.mjs', 'friends-provider.mjs', 'agent-card-host.mjs', 'agent-card-sharing.mjs', 'paired-runner-service.mjs', 'mobile-companion.mjs', 'mobile-run-live-activity.mjs', 'workspace-agent-chats.mjs', 'friends-mobile-sources.mjs', 'owned-workspace-approval.mjs', 'owned-workspace-relay.mjs', 'owned-workspace-worker.mjs', 'friends-mobile-push.mjs']) {
     build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   }
-  for (const file of ['agent-call-permissions.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'caller-project-result.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
+  for (const file of ['agent-call-permissions.mjs', 'friend-agent-roster.mjs', 'federated-agent-directory.mjs', 'federated-agent-host.mjs', 'federated-agent-utility.mjs', 'caller-project-result.mjs', 'pi-isolation.mjs', 'federated-agent-artifacts.mjs', 'federated-workspace-edits.mjs', 'matrix-own-agent.mjs']) build.serverFiles[file] = digest(await readFile(new URL(file, import.meta.url), 'utf8'));
   const dataDir = resolve(options.dataDir || process.env.PERSONAL_DATA_DIR || join(repoDir, '.local/personal'));
   const host = options.host || '127.0.0.1';
   if (!['127.0.0.1', '::1', 'localhost'].includes(host)) throw new Error('Personal workspace must bind to a loopback address');
@@ -413,6 +413,27 @@ export async function createPersonalServer(options = {}) {
     }
     const result = messenger.appendMessage(thread, body, input => validateInput(store, input, threadId));
     if (binary) bindChatAttachments(store, threadId, result.messages.findLast(message => message.role === 'user'));
+    return result;
+  };
+  const localDirectPeer = thread => {
+    if (thread.kind !== 'direct' || thread.purpose || thread.sharedAgent || thread.federatedAgentScope || thread.memberIds?.length !== 2 ||
+        !thread.memberIds.includes('self')) return null;
+    const peerId = thread.memberIds.find(id => id !== 'self');
+    const peer = peerId && store.get('contact', peerId);
+    return peer && !peer.externalGuest && !peer.systemRole && peer.added !== false &&
+      (peer.kind === 'human' && !peer.binding || peer.kind === 'agent' && peer.binding?.type === 'local') ? peer : null;
+  };
+  const localTextSendReceipt = 'local_text_send_receipt';
+  const appendLocalChatMessage = (thread, body) => {
+    const originalLength = thread.messages.length;
+    const result = appendChatMessage(thread, body);
+    const message = result.messages[originalLength];
+    if (localDirectPeer(thread) && typeof body.text === 'string' && body.text.trim() && body.mode === undefined &&
+        body.replyTo == null && !body.attachments?.length && !body.workspaceFiles?.length &&
+        message?.role === 'user' && message.contactId === 'self') {
+      const links = store.get(localTextSendReceipt, thread.id)?.byMessage ?? {};
+      store.put(localTextSendReceipt, { id: thread.id, byMessage: { ...links, [message.id]: body.clientId } });
+    }
     return result;
   };
   const captureCompanionSession = () => {
@@ -996,8 +1017,11 @@ export async function createPersonalServer(options = {}) {
       if (method === 'GET' && (match = path.match(/^\/api\/threads\/([^/]+)$/))) {
         const thread = store.require('thread', match[1]);
         const { attention } = attentionFor(thread);
+        const links = localDirectPeer(thread) && store.get(localTextSendReceipt, thread.id)?.byMessage;
+        const localTextSendClientIds = links && thread.messages.flatMap(message => links[message.id] ? [links[message.id]] : []);
         return json(response, 200, { ...decisionThread(store, thread, decisions.clock), ...unread.state(thread),
-          attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]) });
+          attentionKind: attention[0]?.kind ?? null, attentionTargets: attention, creation: creation.forThread(match[1]),
+          ...(localTextSendClientIds?.length && { localTextSendClientIds }) });
       }
       if (method === 'POST' && (match = path.match(/^\/api\/threads\/([^/]+)\/read$/))) {
         const body = await readJSON(request);
@@ -1034,7 +1058,7 @@ export async function createPersonalServer(options = {}) {
         if (store.require('thread', threadId).kind) messenger.sync(detected);
         const result = store.idempotent(`threads:${threadId}:messages`, body.clientId, body, () => {
           const thread = store.require('thread', threadId);
-          if (thread.kind) return appendChatMessage(thread, body);
+          if (thread.kind) return appendLocalChatMessage(thread, body);
           const input = acceptedLocalInput(body, detected);
           store.appendRun(thread, input); return store.put('thread', thread);
         });
