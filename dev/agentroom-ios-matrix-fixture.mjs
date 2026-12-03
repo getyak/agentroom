@@ -579,15 +579,16 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         const file = await uploadEncryptedFixture(bytes);
         const content = { msgtype: MsgType.File, body: 'A separate caption', filename: name,
           info: { size: bytes.length, mimetype: 'text/markdown; charset=utf-8' }, file };
+        let clearAttachmentId, plaintextFileId;
         if (includeNegative) {
-          const { event_id: clearId } = await peer.sendMessage(roomId, { msgtype: MsgType.File, body: 'clear-file.md', url: file.url });
-          const plainId = await sendPlainFixture({ ...content, filename: 'plaintext-envelope.md' });
-          await assertOnBothHomeservers(clearId);
-          await assertOnBothHomeservers(plainId, EventType.RoomMessage);
+          ({ event_id: clearAttachmentId } = await peer.sendMessage(roomId, { msgtype: MsgType.File, body: 'clear-file.md', url: file.url }));
+          plaintextFileId = await sendPlainFixture({ ...content, filename: 'plaintext-envelope.md' });
+          await assertOnBothHomeservers(clearAttachmentId);
+          await assertOnBothHomeservers(plaintextFileId, EventType.RoomMessage);
         }
         const { event_id: eventId } = await peer.sendMessage(roomId, content);
         await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
-        return eventId;
+        return { eventId, clearAttachmentId, plaintextFileId };
       },
       async redactImage() {
         if (!imageId) return false;

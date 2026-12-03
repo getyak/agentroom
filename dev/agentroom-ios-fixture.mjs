@@ -145,6 +145,7 @@ const cardOwner = await enroll(emails.owner, 'Agent Owner');
 const peerAuth = { bearer: peer.sessionToken };
 let groupAgentId = randomUUID();
 let acceptedGroupId;
+let matrixTextFileEventId;
 let directReplyTarget;
 let receivedCards;
 let visitorAccess;
@@ -592,6 +593,14 @@ control = createServer(async (request, response) => {
     if (command === 'matrix-peer-send' && matrix) return responseJSON(response, { ok: await matrix.send() });
     if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
     if (command === 'matrix-peer-redact-image' && matrix) return responseJSON(response, { ok: await matrix.redactImage() });
+    if (command === 'matrix-peer-send-text-file' && matrix) {
+      const events = await matrix.sendTextFile('federated-notes.md', '# Encrypted notes\n<script>literalFixture()</script>\nEnd of notes', true);
+      matrixTextFileEventId = events.eventId;
+      return responseJSON(response, events);
+    }
+    if (command === 'matrix-peer-redact-text-file' && matrix) {
+      return responseJSON(response, { ok: Boolean(matrixTextFileEventId && await matrix.redactOriginal(matrixTextFileEventId)) });
+    }
     if (command === 'matrix-revoke-preview-device' && matrix) return responseJSON(response, { ok: await matrix.revokePreviewDevice() });
     if (command === 'matrix-peer-verify' && matrix) return responseJSON(response, { ok: await matrix.verify() });
     return responseJSON(response, {}, 404);
