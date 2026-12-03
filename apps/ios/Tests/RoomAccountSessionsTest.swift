@@ -43,7 +43,18 @@ struct RoomAccountSessionsTest {
         precondition(initial != route(origin: alternate))
         precondition(initial != route(actor: "other"))
         precondition(initial != route(token: "b"))
-        print("Account session rows enforce scope, exact current device, bounded unique results, and safe date metadata.")
+
+        precondition(RoomAccountSessionRevocation(route: initial, target: sessions[0]) == nil)
+        let removal = RoomAccountSessionRevocation(route: initial, target: sessions[2])!
+        precondition(removal.route == initial && removal.targetID == sessions[2].id)
+        precondition(!removal.confirmsRemoval(in: sessions, exactResponse: true))
+        precondition(!removal.confirmsRemoval(in: [], exactResponse: true))
+        let withoutTarget = try decode([current, app]).sessions
+        precondition(removal.confirmsRemoval(in: withoutTarget, exactResponse: false))
+        let fullWithoutTarget = try decode([current] + (10..<109).map { row($0, platform: "browser") }).sessions
+        precondition(!removal.confirmsRemoval(in: fullWithoutTarget, exactResponse: false))
+        precondition(removal.confirmsRemoval(in: fullWithoutTarget, exactResponse: true))
+        print("Account session rows enforce scope and exact target, including removal confirmation from bounded readback.")
     }
 
     private static func row(_ index: Int, platform: String, current: Bool = false) -> [String: Any] {

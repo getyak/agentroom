@@ -405,6 +405,9 @@ private struct RoomAccountSessionsView: View {
     @State private var visible = false
     @State private var revision = UUID()
     @State private var result: (id: UUID, state: State)?
+    @State private var confirmation: RoomAccountLoginSession?
+    @State private var removal: (id: UUID, attempt: RoomAccountSessionRevocation)?
+    @State private var changeStatus: LocalizedStringKey?
 
     private enum State {
         case loaded([RoomAccountLoginSession])
@@ -437,6 +440,10 @@ private struct RoomAccountSessionsView: View {
                 } else {
                     ProgressView("Loading sign-in devices")
                 }
+                if loadID != nil, let changeStatus {
+                    Text(changeStatus).foregroundStyle(.secondary)
+                        .accessibilityIdentifier("room-account-session-change-status")
+                }
             }
             .listRowBackground(RoomTheme.surface)
         }
@@ -447,7 +454,7 @@ private struct RoomAccountSessionsView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button("Refresh", systemImage: "arrow.clockwise") { invalidate() }
-                    .disabled(loadID == nil || result?.id != loadID)
+                    .disabled(loadID == nil || result?.id != loadID || removal != nil)
                     .accessibilityIdentifier("room-account-sessions-refresh")
             }
         }
@@ -460,33 +467,108 @@ private struct RoomAccountSessionsView: View {
             guard let id = loadID else { return }
             await read(id)
         }
+        .task(id: removal?.id) {
+            guard let removal else { return }
+            await revoke(removal.attempt, id: removal.id)
+        }
+        .alert("Sign out this device?", isPresented: Binding(
+            get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
+        ), presenting: confirmation) { target in
+            Button("Sign out device", role: .destructive) { startRevocation(target) }
+                .accessibilityIdentifier("room-account-session-revoke-confirm")
+            Button("Cancel", role: .cancel) { confirmation = nil }
+        } message: { target in
+            let name = sessionType(target.kind).name
+            if let created = target.createdAt {
+                Text("End the Friends sign-in for \(name) from \(created.formatted(date: .abbreviated, time: .shortened)). The device can sign in again.")
+            } else {
+                Text("End the Friends sign-in for \(name). The device can sign in again.")
+            }
+        }
     }
 
     private func sessionRow(_ row: RoomAccountLoginSession) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            switch row.kind {
-            case .currentPhone: Label("This iPhone", systemImage: "iphone")
-            case .app: Label("AgentRoom app", systemImage: "app")
-            case .browser: Label("Browser", systemImage: "globe")
-            case .other: Label("Other device", systemImage: "rectangle")
-            }
-            if let created = row.createdAt {
-                Text("Signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
+        let type = sessionType(row.kind)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                Label {
+                    type.name
+                } icon: {
+                    Image(systemName: type.symbol)
+                }
+                if let created = row.createdAt {
+                    Text("Signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Text("Expires on \(row.expiresAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
-            Text("Expires on \(row.expiresAt.formatted(date: .abbreviated, time: .shortened))")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(row.kind == .currentPhone ? "room-account-session-current" : "room-account-session-other")
+            if row.kind != .currentPhone {
+                Spacer(minLength: 4)
+                Button(role: .destructive) { confirmation = row } label: {
+                    Text("Sign out device").frame(minHeight: 44)
+                }
+                .buttonStyle(.borderless)
+                .disabled(removal != nil)
+                .accessibilityLabel(revokeLabel(for: row, deviceName: type.name))
+                .accessibilityIdentifier("room-account-session-revoke")
+            }
         }
         .padding(.vertical, 4)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier(row.kind == .currentPhone ? "room-account-session-current" : "room-account-session-other")
+    }
+
+    private func sessionType(_ kind: RoomAccountLoginSession.Kind) -> (name: Text, symbol: String) {
+        switch kind {
+        case .currentPhone: (Text("This iPhone"), "iphone")
+        case .app: (Text("AgentRoom app"), "app")
+        case .browser: (Text("Browser"), "globe")
+        case .other: (Text("Other device"), "rectangle")
+        }
+    }
+
+    private func revokeLabel(for row: RoomAccountLoginSession, deviceName: Text) -> Text {
+        if let created = row.createdAt {
+            return Text("Sign out \(deviceName) signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
+        }
+        return Text("Sign out \(deviceName)")
     }
 
     private func invalidate() {
         revision = UUID()
         result = nil
+        confirmation = nil
+        removal = nil
+        changeStatus = nil
+    }
+
+    private func startRevocation(_ target: RoomAccountLoginSession) {
+        confirmation = nil
+        guard removal == nil, let loadID, let result, result.id == loadID,
+              case .loaded(let rows) = result.state, let active = rows.first(where: { $0.id == target.id }),
+              let attempt = RoomAccountSessionRevocation(route: route, target: active) else { return }
+        changeStatus = "Signing out device…"
+        removal = (UUID(), attempt)
+    }
+
+    private func revoke(_ attempt: RoomAccountSessionRevocation, id: UUID) async {
+        func activeLoad() -> UUID? {
+            !Task.isCancelled && removal?.id == id ? loadID : nil
+        }
+        guard activeLoad() != nil else { return }
+        do {
+            let reply = try await store.revokeAccountSession(attempt)
+            guard let loadID = activeLoad() else { return }
+            result = (loadID, .loaded(reply.rows))
+            changeStatus = reply.confirmed ? "The device is signed out." : "Could not confirm the device signed out."
+        } catch {
+            guard activeLoad() != nil else { return }
+            changeStatus = "Could not confirm the device signed out."
+        }
+        removal = nil
     }
 
     private func read(_ id: UUID) async {

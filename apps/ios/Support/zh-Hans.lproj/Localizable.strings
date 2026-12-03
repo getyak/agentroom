@@ -225,6 +225,15 @@
 "Could not load sign-in devices." = "无法读取登录设备。";
 "This Friends service does not list sign-in devices." = "这个好友服务暂不支持查看登录设备。";
 "Your sign-in has changed." = "登录状态已变化。";
+"Sign out this device?" = "退出这台设备？";
+"Sign out device" = "退出该设备";
+"End the Friends sign-in for %@ from %@. The device can sign in again." = "结束 %@ 在 %@ 开始的 Friends 登录。此设备可以重新登录。";
+"End the Friends sign-in for %@. The device can sign in again." = "结束 %@ 的 Friends 登录。此设备可以重新登录。";
+"Sign out %@ signed in on %@" = "退出 %@（登录时间 %@）";
+"Sign out %@" = "退出 %@";
+"Signing out device…" = "正在退出该设备…";
+"The device is signed out." = "该设备已退出。";
+"Could not confirm the device signed out." = "暂时无法确认该设备已退出。";
 "Signed in on %@" = "登录于 %@";
 "Expires on %@" = "有效至 %@";
 "Friend code" = "好友码";

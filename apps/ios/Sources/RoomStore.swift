@@ -468,6 +468,24 @@ final class RoomStore {
         return rows
     }
 
+    func revokeAccountSession(_ attempt: RoomAccountSessionRevocation) async throws
+        -> (rows: [RoomAccountLoginSession], confirmed: Bool) {
+        guard !Task.isCancelled, accountSessionsRoute == attempt.route, let current = account else { throw CancellationError() }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        let rows: [RoomAccountLoginSession]
+        let exactResponse: Bool
+        do {
+            rows = try await service.revokeAccountSession(attempt, account: current)
+            exactResponse = true
+        } catch {
+            let exactAbsence = (error as? RoomServerError)?.code == "friend_session_unavailable"
+            rows = try await readAccountSessions(attempt.route)
+            exactResponse = exactAbsence
+        }
+        guard !Task.isCancelled, accountSessionsRoute == attempt.route else { throw CancellationError() }
+        return (rows, attempt.confirmsRemoval(in: rows, exactResponse: exactResponse))
+    }
+
     func refresh() async {
         guard let current = account else { return }
         await refreshFriends(current)

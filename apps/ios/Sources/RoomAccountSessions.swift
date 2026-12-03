@@ -63,6 +63,7 @@ struct RoomAccountLoginSession: Identifiable, Decodable, Sendable {
 
 struct RoomAccountSessionsReply: Decodable, Sendable {
     static let maximumResponseBytes = 32 * 1024
+    static let maximumSessions = 100
     let sessions: [RoomAccountLoginSession]
 
     private enum CodingKeys: String, CodingKey { case sessions }
@@ -71,9 +72,25 @@ struct RoomAccountSessionsReply: Decodable, Sendable {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         let rows = try container.decode([RoomAccountLoginSession].self, forKey: .sessions)
         let current = rows.filter { $0.kind == .currentPhone }
-        guard rows.count <= 100, Set(rows.map(\.id)).count == rows.count, rows.isEmpty || current.count == 1 else {
+        guard rows.count <= Self.maximumSessions, Set(rows.map(\.id)).count == rows.count, rows.isEmpty || current.count == 1 else {
             throw DecodingError.dataCorruptedError(forKey: .sessions, in: container, debugDescription: "Invalid login session list")
         }
         sessions = current + rows.filter { $0.kind != .currentPhone }
+    }
+}
+
+struct RoomAccountSessionRevocation: Sendable {
+    let route: RoomAccountSessionsRoute
+    let targetID: String
+
+    init?(route: RoomAccountSessionsRoute, target: RoomAccountLoginSession) {
+        guard target.kind != .currentPhone else { return nil }
+        self.route = route
+        targetID = target.id
+    }
+
+    func confirmsRemoval(in rows: [RoomAccountLoginSession], exactResponse: Bool) -> Bool {
+        rows.contains { $0.kind == .currentPhone } && !rows.contains { $0.id == targetID }
+            && (exactResponse || rows.count < RoomAccountSessionsReply.maximumSessions)
     }
 }
