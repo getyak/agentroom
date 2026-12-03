@@ -18,7 +18,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Owned Agent text files | `room-owned-text-attachment-picker`, `room-owned-text-attachment-draft`, `room-owned-text-attachment-remove-<index>`, `room-owned-text-attachment-status`, `room-owned-text-attachment-<messageId>-<index>` |
 | Owned Agent excerpt draft | `room-agent-excerpt-open-<messageId>`, `room-agent-excerpt-text`, `room-agent-excerpt-select-all`, `room-agent-excerpt-target-<cardId>`, `room-agent-excerpt-insert`, `room-agent-excerpt-cancel`, `room-agent-excerpt-draft`, `room-agent-excerpt-discard` |
 | iPhone Agent sharing | `room-agent-share-audience-<audience>`, `room-agent-share-choose-friend`, `room-agent-share-friend-<code>`, `room-agent-share-email`, `room-agent-share-receipt-<audience>`, `room-agent-share-link`, `room-agent-share-active-<audience>-<id>`, `room-revoke-share-<id>`, `room-confirm-share-revoke`. Audience identifiers use `friend`, `email`, `public`, or `unknown` for a legacy active share |
-| Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-start-scanner`, `room-pick-friend-code-photo` |
+| Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-friend-code-done`, `room-start-scanner`, `room-pick-friend-code-photo` |
 | Friends contact details | `room-agent-owner-<ownerCode>`, `room-agent-owner-detail`, `room-chat-contact`, `room-contact-identity`, `room-contact-friend-code`, `room-contact-service`, `room-contact-private-alias`, `room-contact-private-note`, `room-agent-owner-message` |
 | Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-approval-title`, `room-approval-duration`, `room-choice-<id>`, `room-confirm-choice`, `room-approval-resolved-state` |
 | Approval consent and source facts | `room-approval-changed`, `room-approval-response`, `room-approval-execution`, `room-approval-verification` |
@@ -315,13 +315,13 @@ Confirming a named recipient for an Agent draft saves their exact Friends code f
 | 好友 Agent 会话 | `matrix-agent-chat-row`, `matrix-agent-chat`, `matrix-agent-chat-back`, `matrix-agent-profile-open`, `matrix-agent-message-profile`, `matrix-agent-profile`, `matrix-agent-profile-owner`, `matrix-agent-profile-owner-id`, `matrix-agent-profile-back`, `matrix-agent-result-author` |
 | Agent 作品审核 | `matrix-agent-artifact-draft`, `matrix-agent-artifact-file`, `matrix-agent-artifact-save`, `matrix-agent-artifact-dismiss` |
 
-Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation.
+Matrix chat keeps unsent text and quote IDs in the desktop renderer's local storage, partitioned by Matrix account and room. On the original Matrix device, explicit retry reuses the original transaction, recipient and content after the screen reloads. A new device can recover the draft and cannot retry the old transaction. A newer draft is retained when the original send resolves. Discarding an uncertain transaction requires a second confirmation. A definite local Agent rejection before sending clears the attempt, keeps the editable draft, and explicitly reports that the message was unsent.
 
-好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，`federated-agent-status` 的 `data-status` 是最近同步的状态。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
+好友档案在聊天标题、消息头像和通讯录都默认展示已同步的 Agent，包括仅供查看或暂不可用的 Agent。`federated-agent-card` 对应一条 Agent 记录，仅展示的 Agent 显示名称，可申请对话的条目用 `federated-agent-status` 显示目录最近同步的可用性。`matrix-agents-waiting` 表示尚未收到完整列表。可以申请对话的 Agent 提供 `federated-agent-call-open`。首次请求进入所有者审批，已有授权按其有效期和范围使用。`matrix-agent-show-all-profiles` 可调整这位好友看到的范围。
 
 加密好友私聊和群聊可用回形针发送图片、音频和其他文件，也可用麦克风录制并试听语音。单份附件最多 20 MiB，单次录音最多 5 分钟。确认发送后才上传，失败可在当前会话重试同一附件。切换会话会保留当前账号和设备的附件草稿，退出或重启后清除。收到图片或语音后可在气泡中打开，也可用系统对话框保存附件。
 
-Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。好友申请通过后，名片同步 Agent 的名称、头像和最近状态，提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。好友 Agent 的首条消息进入主人审批，查看名片和申请普通对话均无需手动核验。群 Agent、身份文件和模板沿用加密身份核验。获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，点击输入栏的「请我的 Agent 回答」可选择已添加的本机 Agent。只有勾选近期私聊记录时，Agent 才会使用本条消息之前已解密且可见的近期消息。回答以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
+Matrix 私聊使用联系人昵称、人物头像和左右气泡。点击聊天标题或对方的消息头像时，名片在点击位置旁打开。联系人列表选中的好友在详情区显示同一张名片。从名片发送消息会回到已有的私聊，完整的 Matrix ID 可以在「Matrix 账号」中展开。好友申请通过后，名片同步可见的 Agent 名称。对话目录提供申请、查看待审申请和继续对话入口。「我 → 我的 Agent」可控制展示。好友 Agent 的首条消息进入主人审批，查看名片和申请普通对话均无需手动核验。群 Agent、身份文件和模板沿用加密身份核验。获准后的回复使用与本机 Agent 一样的气泡、Markdown、表格和代码块。在已接受的加密好友私聊中，点击输入栏的「请我的 Agent 回答」可选择已添加的本机 Agent。只有勾选近期私聊记录时，Agent 才会使用本条消息之前已解密且可见的近期消息。回答以标明归属的气泡回到原会话。执行失败时，仅发起者在对应消息下看到简短提示。
 
 
 ## Agent cards in encrypted friend chats
@@ -691,7 +691,7 @@ GET-572: `roomie-proactive` controls consented model observation separately from
 
 Mac 和 Web 的 Friends 私聊通过 `friends-chat-contact` 打开当前联系人的同一张名片。`friends-peer-identity` 显示好友码、已知的服务主机名和当前关系。通过 `friends-peer-profile-back` 返回原私聊时保留草稿及键盘焦点。名片打开期间，私聊正文不可见，收到的消息保留未读。
 
-已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。可见的 Agent 名称、头像和状态通过加密好友通道同步给已互加的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片独立于可调用 Agent 的目录，关闭展示会同步更新。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏。
+已登录 Matrix 的桌面工作区在「我」显示可复制的 Matrix ID（`im-me-matrix-id`），并沿用当前账号配置本机 Agent 名片。可见的 Agent 名称通过加密好友通道同步给已互加的好友。好友可从 Matrix 好友列表的 `matrix-friend-profile-open` 查看。名片独立于可调用 Agent 的目录，关闭展示会同步更新。来源设备停止同步后，好友端的名片最迟在 30 分钟后隐藏。
 
 ## 我与 Agent 管理
 

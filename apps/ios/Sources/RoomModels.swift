@@ -206,6 +206,20 @@ struct RoomMessage: Identifiable, Hashable, Sendable {
     var friendReactions: [RoomFriendReaction] = []
     var ownedAgentReplyID: String? = nil
     var sharedRequestWithdrawn = false
+
+    var formattedTimestamp: String? {
+        time?.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    func hasSameAuthor(as other: RoomMessage) -> Bool {
+        isMine == other.isMine && sender == other.sender && senderId == other.senderId && isAgent == other.isAgent
+    }
+
+    func sharesTimeGroup(with other: RoomMessage?, calendar: Calendar) -> Bool {
+        guard let other, hasSameAuthor(as: other) else { return false }
+        guard let time, let otherTime = other.time else { return time == nil && other.time == nil }
+        return calendar.isDate(time, equalTo: otherTime, toGranularity: .minute)
+    }
 }
 
 enum RoomFriendReactionEmoji: String, CaseIterable, Codable, Sendable {

@@ -433,6 +433,20 @@ it("does not dispatch the Agent on a failed Matrix send", async () => {
   expect(utility.mock.calls).toHaveLength(1);
 });
 
+it("reports a definite local Agent rejection before attempting any Matrix send", async () => {
+  const utility = vi.fn(async () => {
+    throw Object.assign(new Error("private configuration details"), { code: "matrix_dm_agent_unavailable" });
+  });
+  const { host, win } = await fixture(async () => {}, utility as unknown as ConstructorParameters<typeof MatrixHost>[5]);
+  const request = expect(host.request(ownAgentAsk)).resolves.toEqual({ ...signedIn, ownAgentSendRejection: "unavailable" });
+  await vi.advanceTimersByTimeAsync(0);
+  const context = win.commands.find(command => command.action === "own-agent-context")!;
+  win.result(context.id, { snapshot: signedIn, ownAgentScope: privateScope });
+  await request;
+  expect(utility).toHaveBeenCalledTimes(1);
+  expect(win.commands.some(command => command.action === "own-agent-message")).toBe(false);
+});
+
 it("retires a completed local Agent reply when the accepted private membership changes", async () => {
   const utility = vi.fn(async ({action}: {action: string}) => action === "matrix-dm-replies" ? {
     pending: true, replies: [{ scope: privateScope, requestId: ownAgentAsk.transactionId, name: "Codex", runtime: "codex", text: "Result" }],

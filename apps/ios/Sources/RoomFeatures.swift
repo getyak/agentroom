@@ -16,6 +16,7 @@ struct RoomChatView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.calendar) private var calendar
     @State private var sending = false
     @State private var nearBottom = true
     @State private var visibleTailID: String?
@@ -330,7 +331,9 @@ struct RoomChatView: View {
                 emptyChat
             }
             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                messageRow(message, previous: index > 0 ? messages[index - 1] : nil, scroll: scroll)
+                let previous = index > 0 ? messages[index - 1] : nil
+                let next = index + 1 < messages.count ? messages[index + 1] : nil
+                messageRow(message, previous: previous, next: next, scroll: scroll)
                     .id(message.id)
             }
             ForEach(pending, id: \.id) { approval in
@@ -427,11 +430,11 @@ struct RoomChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
-        let startsGroup = previous?.isMine != message.isMine || previous?.sender != message.sender ||
-            previous?.senderId != message.senderId || previous?.isAgent != message.isAgent
+    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, next: RoomMessage?, scroll: ScrollViewProxy) -> some View {
+        let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
+        let endsGroup = !message.sharesTimeGroup(with: next, calendar: calendar)
         if let time = message.time,
-           previous?.time.map({ !Calendar.current.isDate($0, inSameDayAs: time) }) ?? true {
+           previous?.time.map({ !calendar.isDate($0, inSameDayAs: time) }) ?? true {
             Text(time, style: .date)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -439,7 +442,7 @@ struct RoomChatView: View {
                 .padding(.vertical, 9)
         }
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
-        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, quote: quote,
+        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, showsTime: endsGroup, quote: quote,
             onJump: {
                 if let quote {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
@@ -1078,6 +1081,7 @@ private struct RoomReplyExcerpt: View {
 private struct RoomMessageBubble: View {
     let message: RoomMessage
     let showsSender: Bool
+    let showsTime: Bool
     let quote: RoomMessage?
     let onJump: () -> Void
     let onReply: (() -> Void)?
@@ -1085,7 +1089,13 @@ private struct RoomMessageBubble: View {
 
     @ScaledMetric(relativeTo: .body) private var oppositeInset = 39
 
+    private var timestampAccessibilityValue: String {
+        guard let timestamp = message.formattedTimestamp else { return "" }
+        return String(localized: "Message time \(timestamp)")
+    }
+
     var body: some View {
+        let combinesAccessibilityChildren = message.replyTo == nil && onOpenPhoto == nil
         HStack {
             if message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
             VStack(alignment: .leading, spacing: 4) {
@@ -1109,23 +1119,37 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(RoomTheme.accent)
                         .accessibilityLabel("Sent to \(target)")
                 }
-                bubbleContent
-                    .font(.body)
-                    .multilineTextAlignment(.leading)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
-                    .contextMenu {
-                        if let onReply {
-                            Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
-                                .accessibilityIdentifier("room-message-reply")
-                        }
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                        if let time = message.time {
-                            Text(time.formatted(date: .abbreviated, time: .shortened))
+                Grid(alignment: .leading, verticalSpacing: 3) {
+                    GridRow {
+                        bubbleContent
+                            .font(.body)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                    }
+                    if showsTime, let time = message.time {
+                        GridRow {
+                            Text(time, style: .time)
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                                .gridCellAnchor(.trailing)
                         }
                     }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
+                .contextMenu {
+                    if let onReply {
+                        Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
+                            .accessibilityIdentifier("room-message-reply")
+                    }
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                    if let timestamp = message.formattedTimestamp {
+                        Text(timestamp)
+                    }
+                }
                 if let job = message.agentJobState {
                     groupJobLabel(job)
                 }
@@ -1135,11 +1159,11 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            .accessibilityElement(children: message.replyTo == nil && onOpenPhoto == nil ? .combine : .contain)
+            .accessibilityElement(children: combinesAccessibilityChildren ? .combine : .contain)
+            .accessibilityValue(timestampAccessibilityValue, isEnabled: combinesAccessibilityChildren && message.time != nil)
             .accessibilityActions {
                 if let onReply { Button("Reply", action: onReply) }
             }
-            .accessibilityHint(message.time?.formatted(date: .omitted, time: .shortened) ?? "")
             if !message.isMine { Spacer(minLength: min(oppositeInset, 76)) }
         }
         .frame(maxWidth: .infinity)
@@ -1151,11 +1175,13 @@ private struct RoomMessageBubble: View {
                 Button(action: onJump) { RoomReplyExcerpt(text: quote.text) }
                     .buttonStyle(.plain)
                     .accessibilityHint("Go to the quoted message")
+                    .accessibilityValue(timestampAccessibilityValue, isEnabled: onOpenPhoto == nil && message.time != nil)
                     .accessibilityIdentifier("room-reply-quote")
             } else if message.replyTo != nil {
                 Text("Replied to an earlier message")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .accessibilityValue(timestampAccessibilityValue, isEnabled: onOpenPhoto == nil && message.time != nil)
                     .accessibilityIdentifier("room-reply-quote")
             }
             if let onOpenPhoto {
@@ -1164,6 +1190,7 @@ private struct RoomMessageBubble: View {
                         .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
+                .accessibilityValue(timestampAccessibilityValue, isEnabled: message.time != nil)
                 .accessibilityIdentifier("room-friend-photo-open-\(message.id)")
                 if message.text.hasPrefix("[图片]\n") {
                     rendered(String(message.text.dropFirst("[图片]\n".count)))

@@ -16,7 +16,7 @@ iPhone 的「账号 → Matrix」支持显式连接当前好友服务提供的�
 
 双方同时发起好友申请可能创建两个加密房间。客户端按好友账号合并联系人入口，并从已确认的房间中按房间 ID 选择统一入口。已经确认的其他房间可从「其他会话」打开，各自保留加密历史和 Agent 权限。移除好友会立即在本机停用这些通道，并请求退出所有联系人房间。尚未退出的房间可重试。新好友申请需要明确建立新关系。
 
-已接受的好友默认看到对方已添加且允许展示的 Agent 的名称、头像和最近状态。「我 → 我的 Agent」可以逐个关闭。升级保留曾手动限定的好友可见范围和已经批准的对话。新好友申请里选择可申请对话的 Agent，选择只对该好友生效，绑定确认的邀请回执。
+已接受的好友默认看到对方已添加且允许展示的 Agent 名称。可申请对话的 Agent 名片通过单独的目录同步，包含该目录的头像和可用性。「我 → 我的 Agent」可以逐个关闭。升级保留曾手动限定的好友可见范围和已经批准的对话。新好友申请里选择可申请对话的 Agent，选择只对该好友生效，绑定确认的邀请回执。
 
 Mac 接受新的好友邀请并验证原有加密确认事件后，会另外发布一条 Megolm 加密的 `m.room.message`，使用 `m.notice` 和通用正文。加密内容内的 `com.agentstudio.contact.compat.v1` 含 `{version:1, roomId, initiator, recipient, membership:{initiatorJoin, recipientJoin, invitation}, receiptId}`。事务 ID 绑定房间、原确认事件及成员代次。发布前后均核对同一账号、当前成员和原确认事件。只有验证持久化的加密通知后，接受方才为自己的账号写入房间数据 `com.agentstudio.contact.compat.receipt.v1`（`{eventId, receiptId}`）。该字段提供按 ID 检索的入口。现有确认事件仍是授权凭据，读方须检查当前成员和原事件是否已撤回。Mac 在当前接受流程中有限重试兼容发布，既有会话不补发，目前仅接受方账号获得检索指针。 [Matrix 通知](https://spec.matrix.org/latest/client-server-api/#mnotice) · [房间账号数据](https://spec.matrix.org/latest/client-server-api/#put_matrixclientv3useruseridroomsroomidaccount_datatype)
 
@@ -28,7 +28,7 @@ Mac 接受新的好友邀请并验证原有加密确认事件后，会另外发�
 
 Mac 好友列表、聊天顶部和名片显示双方已加入的加密好友会话中，对方由 Matrix 服务器提供的在线、暂离或离线状态。服务器未提供状态、当前同步中断或对方离开好友会话时，界面隐藏状态。「设置 → 账号 → 共享 Matrix 在线状态」默认关闭，按本机的 Matrix 账号和设备保存。开启后，本机在常规同步中发布在线状态，Matrix 服务器可向同房间的成员分发。关闭后，本机停止发布，服务器按自己的规则更新该账号的状态，其他设备仍可发布。 [Matrix Presence](https://spec.matrix.org/latest/client-server-api/#presence)
 
-旧版客户端的名称预览使用 `com.agentstudio.contact.agent-preview.v1`，关系指针引用当前好友确认事件。客户端校验发件人、房间成员和当前确认事件。空列表撤回预览。旧草稿在匹配接受回执时保留原来的可见和对话范围。
+旧版客户端的名称预览使用 `com.agentstudio.contact.agent-preview.v1`，关系指针引用当前好友确认事件。客户端校验发件人、房间成员和当前确认事件。来源同步 `profile-card` 名称后，以最新快照为准。空列表撤回预览。较早客户端的 `profile-roster` 只提取名称，同版本优先采用 `profile-card`。旧草稿在匹配接受回执时保留原来的可见和对话范围。
 
 点击好友名片上的「申请对话」，写下的首条问题进入来源所有者的审批中心。有有效授权时，后续消息在授权期限和用量内继续。请求和回复显示在独立会话里，使用与本机 Agent 相同的消息气泡和 Markdown 排版。发送过请求的会话出现在聊天列表的 Agent 筛选中，好友原会话出现在真人筛选中。会话按经过核验的好友渠道、来源设备和发布 ID 隔离。
 

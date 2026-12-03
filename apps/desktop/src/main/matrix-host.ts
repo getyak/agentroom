@@ -611,16 +611,11 @@ export class MatrixHost {
           if (!current()) return;
           if (profile?.epoch && profile.revision) {
             const interval = Math.floor(Date.now() / 300_000);
-            const payloads = [
-              ...(profile.roster ? [{ kind: "profile-roster" as const, agents: profile.roster }] : []),
-              { kind: "profile-card" as const, names: profile.cards.map(card => card.name) },
-            ];
-            for (const payload of payloads) {
-              if (!current()) return;
-              const key = `${payload.kind}:${edge.roomId}`;
-              const transactionId = createHash("sha256").update(JSON.stringify([this.sharePublisherId, key, owner, edge.peerMxid, edge.membershipGeneration,
-                edge.channelGeneration, edge.peerDeviceIds, interval, profile.epoch, profile.revision, payload])).digest("hex");
-              if (this.sharedTransactions.get(key) === transactionId) continue;
+            const payload = { kind: "profile-card" as const, names: profile.cards.map(card => card.name) };
+            const key = `${payload.kind}:${edge.roomId}`;
+            const transactionId = createHash("sha256").update(JSON.stringify([this.sharePublisherId, key, owner, edge.peerMxid, edge.membershipGeneration,
+              edge.channelGeneration, edge.peerDeviceIds, interval, profile.epoch, profile.revision, payload])).digest("hex");
+            if (this.sharedTransactions.get(key) !== transactionId) {
               const controller = new AbortController();
               this.directorySends.add(controller);
               try {
@@ -770,16 +765,18 @@ export class MatrixHost {
   private async askOwnAgent(command: Extract<MatrixCommand, { action: "own-agent-ask" }>): Promise<MatrixSnapshot> {
     const account = this.agentAccount, utility = this.agentAction;
     if (!account || !utility || this.signingOut) throw new Error("本机 Agent 尚未就绪");
-    const { ownAgentScope: scope } = await this.send({ action: "own-agent-context", roomId: command.roomId });
+    const { snapshot, ownAgentScope: scope } = await this.send({ action: "own-agent-context", roomId: command.roomId });
     if (!scope || scope.ownerMxid !== account.userId || scope.deviceId !== account.deviceId || this.agentAccount !== account) {
       throw new Error("等待好友私聊同步后再请 Agent 加入");
     }
     const request = { scope, requestId: command.transactionId };
-    const { humanText } = await utility({ action: "matrix-dm-prepare", ...request,
-      agentId: command.agentId, text: command.text, ...(command.includeHistory && { includeHistory: true }) }).catch(error => {
-      if ((error as { code?: string }).code === "matrix_dm_agent_unavailable") throw new Error("所选 Agent 当前不可用");
+    const prepared = await utility({ action: "matrix-dm-prepare", ...request,
+      agentId: command.agentId, text: command.text, ...(command.includeHistory && { includeHistory: true }) }).catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "matrix_dm_agent_unavailable") return null;
       throw error;
     });
+    if (!prepared) return { ...snapshot, ownAgentSendRejection: "unavailable" };
+    const { humanText } = prepared;
     try {
       if (this.agentAccount !== account || this.signingOut) throw new Error("Matrix 账号已切换");
       const sent = await this.send({ action: "own-agent-message", scope, text: humanText, transactionId: command.transactionId });

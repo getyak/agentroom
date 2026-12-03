@@ -56,6 +56,36 @@ test("retrying a card send after reload preserves a separate selection of the sa
   }
 });
 
+test("a definite Agent rejection clears the original attempt and keeps any newer draft", async () => {
+  const storage = new Map<string, string>();
+  vi.stubGlobal("localStorage", {
+    getItem: (key: string) => storage.get(key),
+    setItem: (key: string, value: string) => storage.set(key, value),
+    removeItem: (key: string) => storage.delete(key),
+  });
+  try {
+    const key = "rejected-agent-draft";
+    updateMatrixDraft(key, { text: "Original question", agentId: "agent_codex", includeHistory: true });
+    const first = beginMatrixSend(key, "DEVICE");
+    assert.ok(first);
+    updateMatrixDraft(key, { text: "Edited question", agentId: undefined });
+    vi.resetModules();
+    const reopened = await import("../../personal/src/matrix-draft");
+    assert.deepEqual(reopened.beginMatrixSend(key, "DEVICE"), first);
+    assert.equal(reopened.rejectMatrixSend(key, first), true);
+    const next = reopened.beginMatrixSend(key, "DEVICE");
+    assert.ok(next);
+    assert.notEqual(next.transactionId, first.transactionId);
+    assert.equal(next.text, "Edited question");
+    assert.equal(next.agentId, undefined);
+    assert.equal(next.includeHistory, false);
+    assert.equal(reopened.rejectMatrixSend(key, first), true);
+    assert.deepEqual(reopened.beginMatrixSend(key, "DEVICE"), next);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 test("simultaneous Matrix invitations converge on the same contact while both rooms remain available", () => {
   const base = { title: "Friend", kind: "contact", membership: "join", encrypted: true, accepted: true, peerMxid: bob } as const;
   const first: MatrixRoomSummary = { ...base, id: "!a:alpha", updatedAt: 2 };
