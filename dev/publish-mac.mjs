@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { releasesPage, selectUpdate } from '../apps/desktop/src/main/update-release.ts';
+import { releasesAPI, releasesPage, selectUpdate } from '../apps/desktop/src/main/update-release.ts';
 
 const repository = 'getyak/agentroom';
 const architecture = 'arm64';
@@ -102,12 +102,15 @@ async function verifyPublicRelease(target, files) {
   let lastError;
   for (let attempt = 0; attempt < 6; attempt++) {
     try {
-      const response = await fetch(`https://api.github.com/repos/${repository}/releases/tags/${target.tag}`, {
+      const response = await fetch(releasesAPI, {
         headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'AgentRoom-Desktop' },
         redirect: 'error', signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok) throw new Error(`Public GitHub Releases returned HTTP ${response.status}.`);
-      verifyGitHubAssets(await response.json(), target, files, false);
+      const listing = await response.json();
+      const release = Array.isArray(listing) && listing.find(item => item.tag_name === target.tag);
+      if (!release) throw new Error('The public update feed does not yet contain this tag.');
+      verifyGitHubAssets(release, target, files, false);
       return;
     } catch (error) {
       lastError = error;
@@ -155,10 +158,17 @@ async function publish(folder, target, revision) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [command, tag, revision, folder] = process.argv.slice(2);
   const { version } = JSON.parse(await readFile(new URL('../apps/desktop/package.json', import.meta.url), 'utf8'));
-  const target = macRelease(tag, version);
-  if (command === 'check-tag') console.log(version);
-  else if (command === 'check-preview') await verifyReleaseFiles(folder, target, revision, { forUpdate: false });
-  else if (command === 'check-update') await verifyReleaseFiles(folder, target, revision);
-  else if (command === 'publish') await publish(folder, target, revision);
-  else throw new Error('Expected check-tag, check-preview, check-update or publish.');
+  if (command === 'check-tag') {
+    if (revision === '--format-only') {
+      if (!versionTag.test(tag)) throw new Error('Expected a valid macOS version tag.');
+    } else {
+      console.log(macRelease(tag, revision ?? version).version);
+    }
+  } else {
+    const target = macRelease(tag, version);
+    if (command === 'check-preview') await verifyReleaseFiles(folder, target, revision, { forUpdate: false });
+    else if (command === 'check-update') await verifyReleaseFiles(folder, target, revision);
+    else if (command === 'publish') await publish(folder, target, revision);
+    else throw new Error('Expected check-tag, check-preview, check-update or publish.');
+  }
 }

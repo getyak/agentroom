@@ -1,0 +1,17 @@
+name: Prepare macOS release tag
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  record-tag:
+    if: github.repository == 'getyak/agentroom' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Accept a tag push for default-branch validation
+        run: test "$GITHUB_REF_TYPE" = tag

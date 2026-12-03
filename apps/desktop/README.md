@@ -150,7 +150,7 @@ Existing ad-hoc or development-signed packages and read-only installs link to th
 
 The [macOS release workflow](../../.github/workflows/macos-release.yml) runs when you push a `v<version>` tag to `getyak/agentroom`. Tag a commit on `main` whose desktop package version matches the tag. For example, with desktop version `0.2.0-alpha.7`, push `v0.2.0-alpha.7`. The workflow builds Apple Silicon, signs with Hardened Runtime, notarizes and staples the app, and verifies the bundle and ZIP. It uploads the update ZIP, `SHA256SUMS.txt` and `release.json` to a draft. GitHub's asset digests must match before the release becomes public. The workflow then reads the public metadata with the same archive selector used by the desktop client. A failed run can be rerun from Actions.
 
-Configure the `macos-release` GitHub environment before pushing the first tag. Restrict deployments to version tags.
+Configure the `macos-release` GitHub environment before pushing the first tag. Restrict deployments to the `main` branch. The tag workflow has read-only permissions. The privileged workflow loads from `main` and verifies the tag and source ancestry before using Apple credentials.
 
 | Type | Name | Value |
 | --- | --- | --- |

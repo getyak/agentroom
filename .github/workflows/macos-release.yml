@@ -1,11 +1,12 @@
 name: Publish macOS release
 
 on:
-  push:
-    tags: ['v*']
+  workflow_run:
+    workflows: [Prepare macOS release tag]
+    types: [completed]
   pull_request:
     paths:
-      - '.github/workflows/macos-release.yml'
+      - '.github/workflows/macos-release*.yml'
       - 'dev/publish-mac*.mjs'
       - 'dev/release-mac.mjs'
       - 'dev/sign-mac-release.sh'
@@ -17,7 +18,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-release-${{ github.ref }}
+  group: macos-release-${{ github.event.workflow_run.id || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -31,10 +32,10 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           persist-credentials: false
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: node --experimental-strip-types --test dev/publish-mac.test.mjs
       - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
       - run: pnpm --filter @agentstudio/core build
@@ -50,11 +51,16 @@ jobs:
           node --experimental-strip-types dev/publish-mac.mjs check-preview "$tag" "$(git rev-parse HEAD)" "$AGENTSTUDIO_MAC_OUTPUT/release"
 
   validate-tag:
-    if: github.repository == 'getyak/agentroom' && github.event_name == 'push' && !github.event.deleted
+    if: >-
+      github.repository == 'getyak/agentroom' && github.event_name == 'workflow_run' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.path == '.github/workflows/macos-release-tag.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       revision: ${{ steps.tag.outputs.revision }}
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
@@ -63,12 +69,19 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - name: Validate the tag, desktop version and main ancestry
+      - name: Verify the tag and tagged commit from the default branch
         id: tag
+        env:
+          TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN_SOURCE: ${{ github.event.workflow_run.head_sha }}
         run: |
-          node --experimental-strip-types dev/publish-mac.mjs check-tag "$GITHUB_REF_NAME"
-          git merge-base --is-ancestor HEAD refs/remotes/origin/main
-          echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          node --experimental-strip-types dev/publish-mac.mjs check-tag "$TAG" --format-only
+          revision=$(git rev-parse --verify "refs/tags/$TAG^{commit}")
+          test "$revision" = "$(git rev-parse --verify "$RUN_SOURCE^{commit}")"
+          git merge-base --is-ancestor "$revision" HEAD
+          version=$(git show "$revision:apps/desktop/package.json" | node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')
+          node --experimental-strip-types dev/publish-mac.mjs check-tag "$TAG" "$version"
+          printf 'tag=%s\nrevision=%s\n' "$TAG" "$revision" >> "$GITHUB_OUTPUT"
 
   signed-package:
     needs: validate-tag
@@ -77,23 +90,24 @@ jobs:
     environment: macos-release
     env:
       ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-      AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac
       RELEASE_REVISION: ${{ needs.validate-tag.outputs.revision }}
+      RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
         with:
           ref: ${{ needs.validate-tag.outputs.revision }}
           persist-credentials: false
-      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - uses: pnpm/action-setup@f40ffcd9367d9f12939873eb1018b921a783ffaa # v4
       - run: node --experimental-strip-types --test dev/publish-mac.test.mjs
       - run: pnpm install --frozen-lockfile --filter '@agentstudio/desktop...'
       - run: pnpm --filter @agentstudio/core build
       - run: pnpm --filter @agentstudio/desktop build
       - name: Sign and notarize AgentRoom
         env:
+          AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac
           AGENTSTUDIO_MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
           AGENTSTUDIO_MAC_SIGN_TEAM: ${{ vars.MAC_SIGN_TEAM }}
           MAC_CERTIFICATE_BASE64: ${{ secrets.MAC_CERTIFICATE_BASE64 }}
@@ -103,13 +117,15 @@ jobs:
           MAC_NOTARY_ISSUER_ID: ${{ secrets.MAC_NOTARY_ISSUER_ID }}
         run: bash dev/sign-mac-release.sh
       - name: Verify the update archive
+        env:
+          AGENTSTUDIO_MAC_OUTPUT: ${{ runner.temp }}/agentroom-mac
         run: |
           node dev/release-mac.mjs "$AGENTSTUDIO_MAC_OUTPUT"
-          node --experimental-strip-types dev/publish-mac.mjs check-update "$GITHUB_REF_NAME" "$RELEASE_REVISION" "$AGENTSTUDIO_MAC_OUTPUT/release"
+          node --experimental-strip-types dev/publish-mac.mjs check-update "$RELEASE_TAG" "$RELEASE_REVISION" "$AGENTSTUDIO_MAC_OUTPUT/release"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: agentroom-macos-release
-          path: ${{ env.AGENTSTUDIO_MAC_OUTPUT }}/release/
+          path: ${{ runner.temp }}/agentroom-mac/release/
           if-no-files-found: error
           compression-level: 0
           overwrite: true
@@ -118,6 +134,9 @@ jobs:
     needs: [validate-tag, signed-package]
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    concurrency:
+      group: publish-macos-${{ needs.validate-tag.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -136,4 +155,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_REVISION: ${{ needs.validate-tag.outputs.revision }}
-        run: node --experimental-strip-types dev/publish-mac.mjs publish "$GITHUB_REF_NAME" "$RELEASE_REVISION" "$RUNNER_TEMP/agentroom-mac-release"
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+        run: node --experimental-strip-types dev/publish-mac.mjs publish "$RELEASE_TAG" "$RELEASE_REVISION" "$RUNNER_TEMP/agentroom-mac-release"
