@@ -544,6 +544,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let chatTitle = identified("room-chat-contact", in: app)
         wait(chatTitle)
         XCTAssertEqual(chatTitle.label, "Avery Chen")
+        XCTAssertEqual(chatTitle.value as? String, "View contact details")
         capture("Direct chat title opens contact details", in: app)
         tap(chatTitle)
         wait(identified("room-contact-identity", in: app))

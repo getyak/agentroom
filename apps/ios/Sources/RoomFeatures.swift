@@ -244,12 +244,12 @@ struct RoomChatView: View {
         .toolbar {
             if let openContact {
                 ToolbarItem(placement: .principal) {
-                    titleDisclosure(hint: "View contact details", action: openContact)
+                    titleDisclosure(purpose: "View contact details", action: openContact)
                         .accessibilityIdentifier("room-chat-contact")
                 }
             } else if groupDetail != nil {
                 ToolbarItem(placement: .principal) {
-                    titleDisclosure(hint: "View group members") { showsGroupRoster = true }
+                    titleDisclosure(purpose: "View group members") { showsGroupRoster = true }
                         .accessibilityIdentifier("room-group-roster-button")
                 }
             }
@@ -355,7 +355,7 @@ struct RoomChatView: View {
         }
     }
 
-    private func titleDisclosure(hint: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+    private func titleDisclosure(purpose: LocalizedStringKey, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 5) {
                 Text(chat.title)
@@ -371,7 +371,7 @@ struct RoomChatView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityHint(Text(hint))
+        .accessibilityValue(Text(purpose))
     }
 
     private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool) -> some View {
