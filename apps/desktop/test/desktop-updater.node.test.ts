@@ -1,13 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { DesktopUpdate } from "@agentstudio/personal/desktop-contract";
 import { DesktopUpdater } from "../src/main/desktop-updater";
 import { saveMacUpdate } from "../src/main/macos-update";
-import { releasesPage, selectUpdate } from "../src/main/update-release";
+import { downloadUpdate, releasesPage, selectUpdate } from "../src/main/update-release";
 
 vi.mock("electron", () => ({ autoUpdater: {} }));
 
@@ -198,5 +198,60 @@ it.runIf(process.platform === "darwin")("publishes only verified ZIPs to Downloa
   } finally {
     vi.unstubAllGlobals();
     await rm(downloads, { recursive: true, force: true });
+  }
+});
+
+it("interrupts a download request that makes no progress", async () => {
+  vi.useFakeTimers();
+  const cancel = new AbortController();
+  let requestSignal: AbortSignal | undefined;
+  vi.stubGlobal("fetch", vi.fn((_url, options: { signal: AbortSignal }) => {
+    requestSignal = options.signal;
+    return new Promise((_resolve, reject) => {
+      options.signal.addEventListener("abort", () => reject(options.signal.reason), { once: true });
+    });
+  }));
+  const failed = downloadUpdate(candidate.archive, "/unused.zip", cancel.signal).catch(error => error);
+  try {
+    await vi.advanceTimersByTimeAsync(119_999);
+    expect(requestSignal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(requestSignal?.aborted).toBe(true);
+    expect(await failed).toMatchObject({ message: "Update download stalled" });
+  } finally {
+    cancel.abort();
+    await failed;
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
+it("keeps a slow download alive while bytes continue arriving", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "agentroom-slow-update-test-"));
+  const path = join(directory, "update.zip");
+  const content = Buffer.from([1, 2, 3]);
+  const archive = { ...candidate.archive, size: content.length, sha256: createHash("sha256").update(content).digest("hex") };
+  let stream!: ReadableStreamDefaultController<Uint8Array>;
+  const response = new Response(new ReadableStream<Uint8Array>({ start(controller) { stream = controller; } }));
+  const cancel = new AbortController();
+  vi.useFakeTimers();
+  vi.stubGlobal("fetch", vi.fn(async () => response));
+  const done = downloadUpdate(archive, path, cancel.signal);
+  void done.catch(() => {});
+  try {
+    for (const [index, byte] of content.entries()) {
+      await vi.advanceTimersByTimeAsync(90_000);
+      stream.enqueue(Uint8Array.of(byte));
+      await vi.waitFor(async () => expect((await stat(path)).size).toBe(index + 1));
+    }
+    stream.close();
+    await done;
+    expect(await readFile(path)).toEqual(content);
+  } finally {
+    cancel.abort();
+    await done.catch(() => {});
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+    await rm(directory, { recursive: true, force: true });
   }
 });

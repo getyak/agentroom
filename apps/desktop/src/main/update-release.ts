@@ -77,30 +77,43 @@ export async function findUpdate(current: string, arch: string, canInstall: bool
 }
 
 export async function downloadUpdate(archive: UpdateRelease["archive"], path: string, cancel: AbortSignal) {
-  const signal = AbortSignal.any([cancel, AbortSignal.timeout(20 * 60_000)]);
-  let url = new URL(archive.url);
-  let response = await fetch(url, { redirect: "manual", signal });
-  for (let hops = 0; response.status >= 300 && response.status < 400; hops++) {
-    await response.body?.cancel();
-    const location = response.headers.get("location");
-    if (!location || hops >= 2) throw new Error("Could not resolve update asset");
-    url = new URL(location, url);
-    if (url.protocol !== "https:" || url.host !== "release-assets.githubusercontent.com" || url.username || url.password) {
-      throw new Error("Unexpected update download origin");
+  const stalled = new AbortController();
+  const signal = AbortSignal.any([cancel, stalled.signal]);
+  const idle = setTimeout(() => stalled.abort(new Error("Update download stalled")), 2 * 60_000);
+  idle.unref();
+  try {
+    let url = new URL(archive.url);
+    let response = await fetch(url, { redirect: "manual", signal });
+    for (let hops = 0; response.status >= 300 && response.status < 400; hops++) {
+      await response.body?.cancel();
+      const location = response.headers.get("location");
+      if (!location || hops >= 2) throw new Error("Could not resolve update asset");
+      url = new URL(location, url);
+      if (url.protocol !== "https:" || url.host !== "release-assets.githubusercontent.com" || url.username || url.password) {
+        throw new Error("Unexpected update download origin");
+      }
+      idle.refresh();
+      response = await fetch(url, { redirect: "manual", signal });
     }
-    response = await fetch(url, { redirect: "manual", signal });
-  }
-  if (!response.ok || !response.body) throw new Error("Could not download update");
+    if (!response.ok || !response.body) {
+      await response.body?.cancel();
+      throw new Error("Could not download update");
+    }
+    idle.refresh();
 
-  const digest = createHash("sha256");
-  let bytes = 0;
-  await pipeline(Readable.fromWeb(response.body), new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      bytes += chunk.length;
-      if (bytes > archive.size) { callback(new Error("Update exceeds expected size")); return; }
-      digest.update(chunk);
-      callback(null, chunk);
-    },
-  }), createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal });
-  if (bytes !== archive.size || digest.digest("hex") !== archive.sha256) throw new Error("Update verification failed");
+    const digest = createHash("sha256");
+    let bytes = 0;
+    await pipeline(Readable.fromWeb(response.body), new Transform({
+      transform(chunk: Buffer, _encoding, callback) {
+        bytes += chunk.length;
+        if (bytes > archive.size) { callback(new Error("Update exceeds expected size")); return; }
+        if (chunk.length) idle.refresh();
+        digest.update(chunk);
+        callback(null, chunk);
+      },
+    }), createWriteStream(path, { flags: "wx", mode: 0o600 }), { signal });
+    if (bytes !== archive.size || digest.digest("hex") !== archive.sha256) throw new Error("Update verification failed");
+  } finally {
+    clearTimeout(idle);
+  }
 }
