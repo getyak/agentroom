@@ -280,12 +280,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertEqual(approvalSwitch.value as? String, "0")
         // SwiftUI exposes the whole row as a switch. Its trailing control changes the value.
         approvalSwitch.coordinate(withNormalizedOffset: CGVector(dx: 0.94, dy: 0.5)).tap()
-        let approvalEnabled = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "value == %@", "1"), object: approvalSwitch
-        )
-        let approvalResult = XCTWaiter.wait(for: [approvalEnabled], timeout: 5)
-        if approvalResult != .completed { capture("First-message approval switch did not turn on", in: app) }
-        XCTAssertEqual(approvalResult, .completed)
+        let approvalValue = approvalSwitch.value as? String
+        if approvalValue != "1" { capture("First-message approval switch did not turn on", in: app) }
+        XCTAssertEqual(approvalValue, "1")
         tap(identified("room-agent-share-duration", in: app))
         tap(app.buttons["1 day"].firstMatch)
         tap(createShare)
