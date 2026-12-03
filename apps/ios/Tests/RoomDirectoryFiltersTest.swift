@@ -9,8 +9,11 @@ struct RoomDirectoryFiltersTest {
         var contacts = RoomContactDirectoryFilter()
         precondition(contacts.includes(nil) && contacts.includesEncrypted && !contacts.includes(hidden))
         contacts.scope = .favorites
-        precondition(contacts.includes(favorite) && !contacts.includes(plain) && !contacts.includesEncrypted)
+        precondition(contacts.includes(favorite) && !contacts.includes(plain))
+        precondition(contacts.includesEncrypted(.init(pinned: true)) && !contacts.includesEncrypted(.init()))
+        precondition(!contacts.includesEncrypted(.init(pinned: true, visibility: .archived)))
         contacts.label = "research"
+        precondition(!contacts.includesEncrypted(.init(pinned: true)))
         precondition(contacts.includes(favorite) && !contacts.includes(hidden) && !contacts.includes(nil))
         contacts.showHidden = true
         precondition(contacts.includes(hidden) && !contacts.includes(plain))

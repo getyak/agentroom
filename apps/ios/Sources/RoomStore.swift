@@ -2547,12 +2547,8 @@ final class RoomStore {
         if !current.isShared {
             return RoomContactShareLink.make(code: account.profile.code, origin: account.origin)
         }
-        guard let card = sharedCards[current.id]?.card,
-              let invitationID = card.invitationID,
-              let invitation = receivedAgentInvitations.first(where: {
-                  $0.id == invitationID && $0.conversationId == card.conversationId
-              }) else { return nil }
-        return RoomContactShareLink.make(code: invitation.owner.code, origin: account.origin)
+        guard let code = sharedCards[current.id]?.card.ownerCode else { return nil }
+        return RoomContactShareLink.make(code: code, origin: account.origin)
     }
 
     func supportsEmailSharing(_ agent: RoomAgent) -> Bool {
@@ -3458,7 +3454,7 @@ final class RoomStore {
             fields: ["token": token, "conversationId": item.conversationId])
         guard accountSessionID == sessionID, !Task.isCancelled else { return nil }
         let card = RoomSharedCard(conversationId: item.conversationId, token: token, name: item.agentName,
-                                  description: "", ownerName: item.owner.name)
+                                  description: "", ownerName: item.owner.name, ownerCode: item.owner.code)
         return try await retainOpenedSharedCard(result, card: card, account: current,
                                                 previousVersion: previousVersion, revision: revision)
     }
@@ -3486,7 +3482,7 @@ final class RoomStore {
             guard result.conversation.id == conversationId else { throw Self.receivedAgentChanged() }
             let card = RoomSharedCard(conversationId: conversationId, token: token, name: invitation.agent.name,
                 description: invitation.agent.description, ownerName: contactProfile(for: route)?.person.name ?? invitation.owner.name,
-                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id)
+                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id, ownerCode: invitation.owner.code)
             return try await retainOpenedSharedCard(result, card: card, account: current,
                 previousVersion: previousVersion, revision: revision)
         } catch {
@@ -3885,11 +3881,14 @@ final class RoomStore {
                   let token = Self.serviceLink(url, origin: current.origin, field: "card") else { continue }
             let key = "shared/" + id
             if let existing = cards[key] {
-                guard existing.card.invitationID == nil || existing.card.avatarProfile == nil else { continue }
+                guard existing.card.token == token,
+                      existing.card.invitationID == nil || existing.card.avatarProfile == nil || existing.card.ownerCode == nil else { continue }
                 var card = existing.card
                 card.avatarProfile = invitation.agent.profile?.metadata ?? card.avatarProfile
                 card.invitationID = invitation.id
-                if card.avatarProfile != existing.card.avatarProfile || card.invitationID != existing.card.invitationID {
+                card.ownerCode = invitation.owner.code
+                if card.avatarProfile != existing.card.avatarProfile || card.invitationID != existing.card.invitationID
+                    || card.ownerCode != existing.card.ownerCode {
                     cards[key] = CachedSharedCard(card: card, verification: existing.verification)
                 }
                 continue
@@ -3899,7 +3898,7 @@ final class RoomStore {
             sharedCardDenials.removeValue(forKey: key)
             let card = RoomSharedCard(conversationId: id, token: token, name: invitation.agent.name,
                 description: invitation.agent.description, ownerName: invitation.owner.name, lastActivityAt: invitation.conversationUpdatedAt,
-                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id)
+                avatarProfile: invitation.agent.profile?.metadata, invitationID: invitation.id, ownerCode: invitation.owner.code)
             cards[key] = CachedSharedCard(card: card, verification: .verified)
         }
         if cards.count != sharedCards.count || cards.contains(where: { sharedCards[$0.key]?.version != $0.value.version }) {
@@ -3962,7 +3961,11 @@ final class RoomStore {
               latestRevision == sharedCardRevision, latestVersion == sharedCards[id]?.version,
               opened.conversation.id == card.conversationId else { return nil }
         var next = sharedCards
-        next[id] = CachedSharedCard(card: card, verification: .verified)
+        var retained = card
+        if retained.ownerCode == nil, let cached = next[id]?.card, cached.token == card.token {
+            retained.ownerCode = cached.ownerCode
+        }
+        next[id] = CachedSharedCard(card: retained, verification: .verified)
         try saveSharedCards(next, account: current)
         sharedCardDenials.removeValue(forKey: id)
         if sharedCards.isEmpty { sharedCardsFallbackCheckedAt = Date() }

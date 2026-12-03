@@ -1280,7 +1280,7 @@ private struct RoomFriendsList: View {
         let matrixAccount = matrix.owner == store.matrixOwner ? matrix.account : nil
         let encryptedContacts = (filter.includesEncrypted ? matrixContacts(matching: query) : []).filter {
             guard let matrixAccount, let peer = $0.peer else { return false }
-            return filter.showHidden || matrixOrganization(peer, account: matrixAccount).visibility == .active
+            return filter.includesEncrypted(matrixOrganization(peer, account: matrixAccount))
         }
         let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
             .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
@@ -1394,7 +1394,7 @@ private struct RoomFriendsList: View {
                 .listRowBackground(Color.clear)
                 .accessibilityIdentifier("room-contacts-archive")
             }
-            if filter.includesEncrypted, query.isEmpty, let owner = setupOwner {
+            if filter.includesEncrypted, filter.scope != .favorites, query.isEmpty, let owner = setupOwner {
                 Section {
                     NavigationLink {
                         RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)

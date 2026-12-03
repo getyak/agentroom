@@ -166,7 +166,12 @@ struct RoomContactDirectoryFilter: Equatable {
     var showHidden = false
 
     var includesEncrypted: Bool {
-        scope == .encrypted || (scope == .all && label == nil)
+        scope == .encrypted || label == nil
+    }
+
+    func includesEncrypted(_ preference: RoomDirectoryOrganization) -> Bool {
+        includesEncrypted && (showHidden || preference.visibility == .active)
+            && (scope != .favorites || preference.pinned)
     }
 
     func includes(_ preference: RoomContactPreference?) -> Bool {
@@ -1390,6 +1395,7 @@ struct RoomSharedCard: Codable, Sendable {
     var lastActivityAt: Date?
     var avatarProfile: RoomAgentCardProfile? = nil
     var invitationID: String? = nil
+    var ownerCode: String? = nil
 }
 
 struct RoomSharedConversation: Decodable, Sendable {
