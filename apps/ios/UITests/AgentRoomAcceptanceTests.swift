@@ -369,6 +369,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(app.buttons["Done"].firstMatch)
         if let matrix = fixture.matrix {
             tap(tab("Inbox", in: app))
+            back(in: app)
             try await runMatrixJourney(matrix, at: endpoint, in: app)
             back(in: app)
             back(in: app)
@@ -377,6 +378,23 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         }
         try await retireWorkspace(at: endpoint, in: app)
         try await verifyAccountSwitch(fixture.alternateEmail, received: received, previousChat: sharedConversationId, at: endpoint, in: app)
+    }
+
+    @MainActor
+    func testMatrixRecoveryAndMessages() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let matrix = try XCTUnwrap(fixture.matrix, "Run against the federated Matrix fixture")
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        try await runMatrixJourney(matrix, at: endpoint, in: app)
     }
 
     @MainActor
@@ -516,10 +534,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         ))
         wait(researchCards.firstMatch)
         XCTAssertEqual(researchCards.count, 1)
-        tapListItem(identified("room-received-agent-decline-" + received.repeated, in: app), in: app)
-        let repeatedStatus = identified("room-received-agent-status-" + received.repeated, in: app)
-        reveal(repeatedStatus, in: app)
-        XCTAssertTrue(repeatedStatus.wait(for: \.label, toEqual: "Declined", timeout: 25))
+        declineReceivedInvitation(received.repeated, in: app)
         reveal(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
         capture("Received Agents under their owner", in: app)
@@ -537,10 +552,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tapListItem(identified("room-edit-contact", in: app), in: app)
         XCTAssertEqual(identified("room-contact-alias", in: app).value as? String, "Source collaborator")
         tap(identified("room-contact-cancel", in: app))
-        tapListItem(identified("room-received-agent-decline-" + received.declined, in: app), in: app)
-        let declined = identified("room-received-agent-status-" + received.declined, in: app)
-        reveal(declined, in: app)
-        XCTAssertTrue(declined.wait(for: \.label, toEqual: "Declined", timeout: 25))
+        declineReceivedInvitation(received.declined, in: app)
         tapListItem(identified("room-received-agent-accept-" + received.accepted, in: app), in: app)
         let accessExpiry = identified("room-received-agent-expiry-" + received.accepted, in: app)
         let open = identified("room-received-agent-open-" + received.accepted, in: app)
@@ -726,13 +738,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    private func declineReceivedInvitation(_ id: String, in app: XCUIApplication) {
+        let button = app.buttons["room-received-agent-decline-" + id].firstMatch
+        let status = identified("room-received-agent-status-" + id, in: app)
+        tapListItem(button, in: app)
+        // A still-pending card can move as the lazy stack settles after closing a sheet.
+        if !button.waitForNonExistence(timeout: 5), button.isEnabled, status.label == "Pending" {
+            tapListItem(button, in: app)
+        }
+        reveal(status, in: app)
+        XCTAssertTrue(status.wait(for: \.label, toEqual: "Declined", timeout: 25))
+    }
+
+    @MainActor
     private func runMatrixJourney(_ matrix: MatrixContract, at endpoint: URL, in app: XCUIApplication) async throws {
         if let peer = matrix.federatedPeerUserId {
             let phoneAuthority = try XCTUnwrap(matrix.userId.split(separator: ":", maxSplits: 1).dropFirst().first)
             let peerAuthority = try XCTUnwrap(peer.split(separator: ":", maxSplits: 1).dropFirst().first)
             XCTAssertNotEqual(phoneAuthority, peerAuthority)
         }
-        back(in: app)
         tap(identified("room-account", in: app))
         tap(identified("room-matrix-account", in: app))
         let home = app.textFields["room-matrix-homeserver"]
