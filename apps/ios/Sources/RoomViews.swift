@@ -519,8 +519,9 @@ private struct RoomChatList: View {
 
     private func chatRow(_ chat: RoomChat) -> some View {
         let preference = store.organization(of: chat)
+        let row = RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
         return NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-            RoomChatRow(chat: chat, store: store, pinned: preference?.pinned == true, muted: preference?.muted == true)
+            row
         }
         .listRowBackground(Color.clear)
         .accessibilityIdentifier("room-chat-\(chat.id)")
@@ -548,8 +549,7 @@ private struct RoomChatList: View {
                 if store.canMute(chat) { muteChat(chat, preference: preference) }
             }
         } preview: {
-            RoomChatRow(store: store, chat: chat, pinned: preference?.pinned == true, muted: preference?.muted == true)
-                .roomContextPreview()
+            row.roomContextPreview()
         }
     }
 
