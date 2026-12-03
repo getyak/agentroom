@@ -228,9 +228,22 @@ test('conversation drafts sync privately across devices and reject stale writes 
   assert.equal((await write(mac, 0, first.text)).status, 409);
   assert.equal((await write(mac, 1, '')).status, 409);
 
+  const editId = randomUUID();
+  const delivered = { actorCode: mac.code, key, version: 5, editId };
+  await mac.act('conversation-draft-set', { ...delivered, text: 'An edit still in flight when sending' });
+  const clear = (device, fields) => device.call('conversation-draft-clear', { actorCode: device.code, key, ...fields });
+  assert.equal((await clear(mac, { version: 5, editId: randomUUID() })).status, 409);
+  assert.deepEqual((await clear(mac, delivered)).body.draft, { key, version: 7, text: '' });
+  assert.equal((await write(mac, 5, 'The older write cannot reappear')).status, 409);
+  assert.equal((await clear(peer, delivered)).status, 409);
+  const nextEdit = randomUUID();
+  assert.equal((await clear(web, { version: 7, editId: nextEdit })).body.draft.version, 8);
+  assert.equal((await mac.call('conversation-draft-set', { actorCode: mac.code, key, version: 7,
+    text: 'The write that was still in transit', editId: nextEdit })).status, 409);
+
   await phone.act('respond', { code: peer.code, version: relation.version, decision: 'remove' });
   assert.equal((await read(web)).status, 403);
-  assert.equal((await write(mac, 5, 'No access')).status, 403);
+  assert.equal((await write(mac, 8, 'No access')).status, 403);
 });
 
 test('conversation preferences disappear when group, received Agent or owned workspace access is removed', async t => {

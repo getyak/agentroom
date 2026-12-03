@@ -88,12 +88,19 @@ try {
   console.log('PASS a competing offline edit survives, the explicit choice syncs, and sending clears exactly one private draft');
 
   const lateText = 'A verified send can finish after leaving the composer';
-  await composer(a).fill(lateText);
-  await expect(composer(b)).toHaveValue(lateText);
   let accepted = false;
   const release = Promise.withResolvers();
+  const releaseDraftWrite = Promise.withResolvers();
   const routeSend = async route => {
-    if (route.request().method() !== 'POST' || route.request().postDataJSON()?.action !== 'send') return route.fallback();
+    if (route.request().method() !== 'POST') return route.fallback();
+    const data = route.request().postDataJSON();
+    if (data?.action === 'conversation-draft-set' && data.text === lateText) {
+      const response = await route.fetch();
+      await releaseDraftWrite.promise;
+      await route.fulfill({ response });
+      return;
+    }
+    if (data?.action !== 'send') return route.fallback();
     const response = await route.fetch();
     accepted = response.ok();
     await release.promise;
@@ -101,6 +108,9 @@ try {
   };
   await a.route(service.origin + '/api/friends', routeSend);
   try {
+    await composer(a).fill(lateText);
+    // The authoritative store and other device have the edit while the originating composer still awaits its write receipt.
+    await expect(composer(b)).toHaveValue(lateText);
     await a.getByTestId('friends-send').click();
     await expect.poll(() => accepted).toBe(true);
     await a.getByTestId('web-nav-contacts').click();
@@ -109,10 +119,11 @@ try {
     await expect(composer(b)).toHaveValue('');
     const result = await act(peer.context, 'messages', { code: first.code });
     assert.equal(result.messages.filter(item => item.text === lateText).length, 1);
-    console.log('PASS a positive receipt after composer navigation clears the original draft');
+    console.log('PASS a positive receipt after navigation clears the exact edit while its draft write response is still in flight');
   } finally {
     release.resolve();
-    await a.unroute(service.origin + '/api/friends', routeSend);
+    releaseDraftWrite.resolve();
+    await a.unrouteAll({ behavior: 'wait' });
   }
 
   const groupA = await open(first, 'group=' + room.id, 'friends-group-input');

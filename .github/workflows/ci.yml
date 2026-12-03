@@ -104,6 +104,7 @@ jobs:
           AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friends-replies" node dev/friends-reply-browser-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friends-direct-image" node dev/friends-direct-image-browser-acceptance.mjs
           AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/friends-read" node dev/friends-read-browser-acceptance.mjs
+          AGENTROOM_EVIDENCE_DIR="$RUNNER_TEMP/account-drafts" node dev/account-drafts-browser-acceptance.mjs
       - uses: actions/upload-artifact@v4
         if: always()
         with:

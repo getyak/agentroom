@@ -119,7 +119,7 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
         }
         const pending = pendingAccountDraft(model.current);
         if (!pending) return;
-        const { draft } = await friendAction<DraftReply>("conversation-draft-set", { actorCode, key, ...pending });
+        const { draft } = await friendAction<DraftReply>("conversation-draft-set", { actorCode, key, ...pending, editId: editId.current });
         if (!active() || draft.key !== key) return;
         apply(current => saveAccountDraft(current, { text: draft.text, version: draft.version }));
       } catch (error) {
@@ -189,9 +189,9 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
     const local = readLocalDraft(savedScope);
     if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
     if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
-    if (receipt.version !== undefined) {
-      void friendAction<DraftReply>("conversation-draft-set", {
-        actorCode: receipt.actorCode, key: receipt.key, version: receipt.version, text: "",
+    if (receipt.version !== undefined || receipt.editId) {
+      void friendAction<DraftReply>("conversation-draft-clear", {
+        actorCode: receipt.actorCode, key: receipt.key, version: receipt.version, editId: receipt.editId,
       }).then(() => {
         if (worker.current?.scope === savedScope) worker.current.schedule(true);
       }).catch(() => {});

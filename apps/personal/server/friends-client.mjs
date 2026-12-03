@@ -9,7 +9,7 @@ const signInStarts = new Set(['register', 'auth-start', 'auth-provider-start']);
 const verifiedActorActions = new Set([
   'card-received', 'card-received-answer', 'card-received-handoff', 'contact-preferences-set', 'read-position', 'message-history',
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
-  'conversation-preferences-set', 'conversation-draft', 'conversation-draft-set', 'group-share-excerpt',
+  'conversation-preferences-set', 'conversation-draft', 'conversation-draft-set', 'conversation-draft-clear', 'group-share-excerpt',
   'owned-workspace-authorize-answer',
 ]);
 
