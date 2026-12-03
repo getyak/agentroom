@@ -42,7 +42,7 @@ export class FriendsLiveActivities {
     this.clock = clock;
     this.push = push;
     this.closed = false;
-    this.inFlight = new Set();
+    this.inFlight = new Map();
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS friend_live_activities (
         id TEXT PRIMARY KEY, owner TEXT NOT NULL, source_id TEXT NOT NULL,
@@ -181,11 +181,13 @@ export class FriendsLiveActivities {
     const ending = terminal.has(input.phase);
     const queue = row.token && (ending || input.phase !== row.phase || row.last_attempt === null || now - row.last_attempt >= heartbeatInterval);
     const expires = ending ? Math.min(row.expires_at, now + endLifetime) : row.expires_at;
+    // A dispatched generation keeps its durable due time for crash recovery, but has used its turn.
+    const dueAt = this.inFlight.get(row.id) === row.generation ? now : Math.min(row.due_at ?? now, now);
     this.db.prepare(`UPDATE friend_live_activities SET phase=?, sample_version=?, state=?, expires_at=?, lease_until=?,
       due_at=CASE WHEN ? THEN ? ELSE due_at END,
       generation=generation+?, attempt=CASE WHEN ? THEN 0 ELSE attempt END WHERE id=?`)
       .run(input.phase, input.version, ending ? 'ending' : row.state, expires, Math.min(expires, now + leaseLifetime),
-        Number(Boolean(queue)), now, Number(Boolean(queue)), Number(Boolean(queue)), row.id);
+        Number(Boolean(queue)), dueAt, Number(Boolean(queue)), Number(Boolean(queue)), row.id);
     return { ok: true };
   }
 
@@ -239,7 +241,7 @@ export class FriendsLiveActivities {
       UNION ALL SELECT min(expires_at) FROM friend_live_activity_token_receipts
       UNION ALL SELECT min(due_at) FROM friend_live_activities
         WHERE ? AND id NOT IN (SELECT value FROM json_each(?))
-    )`).get(initialTokenGrace, Number(this.inFlight.size < maximumConcurrentDeliveries), JSON.stringify([...this.inFlight])).time;
+    )`).get(initialTokenGrace, Number(this.inFlight.size < maximumConcurrentDeliveries), JSON.stringify([...this.inFlight.keys()])).time;
     if (next === null) return;
     this.timer = setTimeout(() => this.kick(), Math.max(10, Math.min(60_000, next - this.clock())));
     this.timer.unref();
@@ -251,7 +253,7 @@ export class FriendsLiveActivities {
       this.prune(now);
       if (this.inFlight.size >= maximumConcurrentDeliveries) return;
       const row = this.db.prepare(`SELECT * FROM friend_live_activities WHERE due_at<=?
-        AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY due_at LIMIT 1`).get(now, JSON.stringify([...this.inFlight]));
+        AND id NOT IN (SELECT value FROM json_each(?)) ORDER BY due_at LIMIT 1`).get(now, JSON.stringify([...this.inFlight.keys()]));
       if (!row) return;
       const timestamp = Math.floor(now / 1000);
       if (row.last_attempt !== null && Math.floor(row.last_attempt / 1000) >= timestamp) {
@@ -267,7 +269,7 @@ export class FriendsLiveActivities {
       this.db.prepare('UPDATE friend_live_activities SET last_attempt=? WHERE id=?').run(now, row.id);
       const payload = { token: row.token, phase: row.phase, event: ends ? 'end' : 'update', timestamp,
         ...(!ends && { staleDate }) };
-      this.inFlight.add(row.id);
+      this.inFlight.set(row.id, row.generation);
       void this.deliver(row, ends, payload).catch(() => {}).finally(() => {
         this.inFlight.delete(row.id);
         this.kick();
