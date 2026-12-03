@@ -680,7 +680,9 @@ export function createMobileCompanion({
     if (request.method === 'GET') {
       await revalidate();
       requireAgent(id);
-      return groupSharing.listMobile(id);
+      const result = await groupSharing.listMobile(id);
+      authorize(current);
+      return result;
     }
     const input = await body(request, agentId ? ['groupId'] : ['groupId', 'audienceVersion', 'clientId']);
     if (typeof input.groupId !== 'string' || !friendGroupID.test(input.groupId)) throw invalid();

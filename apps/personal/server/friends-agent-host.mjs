@@ -24,6 +24,7 @@ export class FriendsAgentHost {
     this.deps = deps;
     this.stop = new AbortController();
     this.sourceJobs = new Map();
+    this.sourceShares = new Map();
     this.executor = createPlayExecutor(store, {
       deps, folder: 'friends-group-work', directoryPattern: friendGroupID,
       authorize: job => this.authorize(job.roomId, job.agentId),
@@ -50,6 +51,7 @@ export class FriendsAgentHost {
     this.legacyRun?.controller.abort();
     for (const job of this.sourceJobs.values()) job.controller.abort();
     this.migrateLegacyBindings();
+    void this.recoverMobileShares().catch(() => {});
     this.kick();
   }
 
@@ -205,7 +207,10 @@ export class FriendsAgentHost {
 
     if (typeof input.contactId !== 'string' || input.contactId.length > 160) throw invalid();
     const contact = this.store.get('contact', input.contactId);
-    if (input.recipients !== undefined) return this.shareSource(groupId, contact, input.recipients, sessionRef);
+    if (input.recipients !== undefined) {
+      return this.serializeShare(groupId, input.contactId, () => this.shareSource(groupId,
+        this.store.get('contact', input.contactId), input.recipients, sessionRef));
+    }
     if (!contact || contact.kind !== 'agent' || contact.binding?.type !== 'local' || contact.binding.localAgentId !== 'codex' ||
       contact.discovered && contact.added === false) throw invalid();
     const local = this.messenger.publicContact(contact);
@@ -229,7 +234,68 @@ export class FriendsAgentHost {
     return { agentId: binding.id };
   }
 
-  listMobile(contactId) {
+  serializeShare(groupId, contactId, run) {
+    const key = JSON.stringify([this.friends.origin, this.friends.session?.profileCode, groupId, contactId]);
+    const previous = this.sourceShares.get(key);
+    const task = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => {
+      if (this.stop.signal.aborted || this.suspended) throw revoked();
+      return run();
+    });
+    this.sourceShares.set(key, task);
+    return task.finally(() => { if (this.sourceShares.get(key) === task) this.sourceShares.delete(key); });
+  }
+
+  relatedShares(groupId, contactId) {
+    return this.rows(groupId).filter(binding => binding.contactId === contactId && binding.access === 'source' &&
+      !binding.pendingRemove && !binding.mobileRevoked);
+  }
+
+  activateShare(binding) {
+    const siblings = this.relatedShares(binding.groupId, binding.contactId).filter(item => item.id !== binding.id);
+    const order = binding.shareOrder ?? 0;
+    if (siblings.some(item => item.active && (item.shareOrder ?? 0) > order)) {
+      this.disable(binding);
+      this.kick();
+      throw new APIError(409, 'group_state_changed', '已有更新的群授权，请重新确认');
+    }
+    this.store.put(bindings, { ...binding, active: true });
+    for (const old of siblings) {
+      if ((old.shareOrder ?? 0) <= order) this.disable(old);
+    }
+    this.kick();
+  }
+
+  async recoverMobileShares(contactId) {
+    const session = this.friends.session;
+    if (!session || this.stop.signal.aborted) return;
+    const pending = this.rows().filter(binding => binding.audienceVersion && !binding.active &&
+      !binding.pendingRemove && !binding.mobileRevoked && (!contactId || binding.contactId === contactId));
+    const groups = new Map(pending.map(binding => [JSON.stringify([binding.groupId, binding.contactId]), binding]));
+    for (const { groupId, contactId: agent } of groups.values()) {
+      await this.serializeShare(groupId, agent, async () => {
+        if (this.friends.session?.credentialRef !== session.credentialRef || this.stop.signal.aborted) return;
+        const candidates = this.relatedShares(groupId, agent).sort((a, b) => (b.shareOrder ?? 0) - (a.shareOrder ?? 0));
+        if (!candidates.some(item => item.audienceVersion && !item.active)) return;
+        let detail;
+        try { detail = await this.friends.actForProfile({ action: 'group-view', groupId }, session.profileCode); }
+        catch (error) { if ([403, 404].includes(error.status)) return; throw error; }
+        if (this.friends.session?.credentialRef !== session.credentialRef || this.stop.signal.aborted) return;
+        for (const candidate of candidates) {
+          const current = this.store.get(bindings, candidate.id);
+          if (!current || current.pendingRemove || current.mobileRevoked || !this.owns(current)) continue;
+          if (current.active) break;
+          if (current.audienceVersion && detail.agents.some(row =>
+            row.id === current.id && row.owner === current.accountCode && row.access === 'source')) {
+            this.activateShare(current);
+            break;
+          }
+        }
+      });
+    }
+  }
+
+  async listMobile(contactId) {
+    await this.recoverMobileShares(contactId);
     return { shares: this.rows().filter(binding => binding.contactId === contactId && binding.access === 'source' &&
       (binding.active || binding.pendingRemove)).map(binding => ({
       groupId: binding.groupId, agentId: binding.id, pendingRemove: Boolean(binding.pendingRemove),
@@ -244,15 +310,17 @@ export class FriendsAgentHost {
   async shareMobile(groupId, contactId, { audienceVersion, clientId }, revalidate) {
     const session = this.friends.session;
     if (!session) throw revoked();
-    const detail = await this.friends.actForProfile({ action: 'group-view', groupId }, session.profileCode);
-    if (this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
-    if (detail.shareAudience !== audienceVersion || !Array.isArray(detail.shareRecipients)) {
-      throw new APIError(409, 'group_state_changed', '群成员已变化，请重新确认');
-    }
-    const mobileSource = await revalidate();
-    if (!mobileSource || this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
-    return this.shareSource(groupId, this.store.get('contact', contactId), detail.shareRecipients, session.credentialRef,
-      { audienceVersion, clientId, mobileSource });
+    return this.serializeShare(groupId, contactId, async () => {
+      if (this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
+      const detail = await this.friends.actForProfile({ action: 'group-view', groupId }, session.profileCode);
+      if (detail.shareAudience !== audienceVersion || !Array.isArray(detail.shareRecipients)) {
+        throw new APIError(409, 'group_state_changed', '群成员已变化，请重新确认');
+      }
+      const mobileSource = await revalidate();
+      if (!mobileSource || this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
+      return this.shareSource(groupId, this.store.get('contact', contactId), detail.shareRecipients, session.credentialRef,
+        { audienceVersion, clientId, mobileSource });
+    });
   }
 
   async revokeMobile(groupId, contactId, agentId, mobileSource) {
@@ -272,7 +340,7 @@ export class FriendsAgentHost {
 
   async shareSource(groupId, contact, recipients, sessionRef, mobile) {
     const accountCode = this.friends.session?.profileCode;
-    if (!sessionRef || !account.test(accountCode)) throw revoked();
+    if (!sessionRef || this.friends.session?.credentialRef !== sessionRef || !account.test(accountCode)) throw revoked();
     if (!Array.isArray(recipients) || !recipients.length || recipients.length > 7 || recipients.some(value => typeof value !== 'string' || !account.test(value) || value === accountCode) || new Set(recipients).size !== recipients.length) throw invalid();
     const local = this.shareableContact(contact), sourceBinding = this.sourceBinding(local);
     recipients = [...recipients].sort();
@@ -284,19 +352,21 @@ export class FriendsAgentHost {
         binding.audienceVersion !== mobile.audienceVersion)) {
       throw new APIError(409, 'group_state_changed', '群授权已变化，请重新确认');
     }
-    if (!binding) binding = this.store.put(bindings, { id: mobile?.clientId ?? randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64),
-      origin: this.friends.origin, accountCode, access: 'source', recipients, sourceBinding, active: false,
-      ...(mobile && { audienceVersion: mobile.audienceVersion }) });
+    if (!binding) {
+      const shareOrder = Math.max(0, ...this.rows(groupId).filter(item => item.contactId === contact.id).map(item => item.shareOrder ?? 0)) + 1;
+      binding = this.store.put(bindings, { id: mobile?.clientId ?? randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64),
+        origin: this.friends.origin, accountCode, access: 'source', recipients, sourceBinding, active: false, shareOrder,
+        ...(mobile && { audienceVersion: mobile.audienceVersion }) });
+    }
     const command = { action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients };
     const accepted = mobile ? await this.friends.actForProfile({
       ...command, audienceVersion: mobile.audienceVersion, mobileSource: mobile.mobileSource,
     }, accountCode) : await this.friends.act(command);
     const current = this.store.get(bindings, binding.id);
-    if (!current || current.pendingRemove || current.mobileRevoked || this.friends.session?.credentialRef !== sessionRef || !this.owns(current) ||
+    if (this.stop.signal.aborted || !current || current.pendingRemove || current.mobileRevoked ||
+        this.friends.session?.credentialRef !== sessionRef || !this.owns(current) ||
       accepted.agentId !== binding.id || accepted.access !== 'source' || !same(accepted.recipients, recipients)) throw revoked();
-    this.store.put(bindings, { ...binding, active: true });
-    for (const old of this.rows(groupId).filter(item => item.contactId === contact.id && item.id !== binding.id && item.active)) this.disable(old);
-    this.kick();
+    this.activateShare(current);
     return { agentId: binding.id, access: 'source' };
   }
 
@@ -319,11 +389,15 @@ export class FriendsAgentHost {
     const sessionRef = this.friends.session?.credentialRef;
     try { await this.friends.act({ action: 'group-agent-remove', groupId: binding.groupId, agentId: binding.id }, this.stop.signal); }
     catch (error) { if (!(error instanceof APIError) || error.status !== 403) throw error; }
-    if (this.friends.session?.credentialRef === sessionRef) this.store.delete(bindings, binding.id);
+    if (this.friends.session?.credentialRef === sessionRef) {
+      if (binding.audienceVersion) this.store.put(bindings, { ...binding, pendingRemove: false, mobileRevoked: true });
+      else this.store.delete(bindings, binding.id);
+    }
   }
 
   start() {
     this.migrateLegacyBindings();
+    void this.recoverMobileShares().catch(() => {});
     this.kick();
     this.timer = setInterval(() => this.kick(), 2500);
     this.timer.unref();
@@ -422,6 +496,7 @@ export class FriendsAgentHost {
     clearInterval(this.timer);
     this.stop.abort();
     await this.task;
+    await Promise.allSettled(this.sourceShares.values());
     await Promise.all([this.legacyRun?.task, ...[...this.sourceJobs.values()].map(job => job.task)]);
     await this.executor.close();
   }

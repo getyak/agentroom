@@ -38,6 +38,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   const sentPush = new EventEmitter(), workspaceEvents = new EventEmitter();
   const pushed = [];
   let delayedCardWrite;
+  let delayedGroupReply;
   let friends, app;
   t.after(async () => {
     try { await app?.close(); } finally {
@@ -71,13 +72,25 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   app = await createPersonalServer({
     dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
     async friendsFetch(url, options) {
-      const action = JSON.parse(options?.body ?? 'null')?.action;
+      const input = JSON.parse(options?.body ?? 'null');
+      const action = input?.action;
       if (delayedCardWrite?.actions.has(action)) {
         delayedCardWrite.arrived.add(action);
         workspaceEvents.emit('held-card-write');
         await delayedCardWrite.resume.promise;
       }
-      return fetch(url, options);
+      const upstream = await fetch(url, options);
+      const held = delayedGroupReply;
+      if (action === 'group-agent-add' && held?.groupId === input.groupId && upstream.ok) {
+        if (input.agentId === held.firstId) {
+          held.firstCommitted.resolve();
+          await held.release.promise;
+          if (held.loseReply) throw new Error('Lost committed group share reply');
+        } else {
+          held.secondCommitted.resolve();
+        }
+      }
+      return upstream;
     },
     discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true, auth: { status: 'configured' },
       execution: { supported: true } }] }),
@@ -162,6 +175,48 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal((await mobile(groupSharePath, groupCommand)).status, 409);
   const expanded = { groupId: group.id, audienceVersion: (await reviewGroup()).shareAudience, clientId: randomUUID() };
   const expandedGrant = await ok(mobile(groupSharePath, expanded));
+
+  const { room: orderedGroup } = await ok(friendsAction('group-create', { title: 'Ordered group sharing',
+    people: [groupPeer.profile.code, laterPeer.profile.code], clientId: randomUUID() }, phone.sessionToken));
+  await ok(friendsAction('group-answer', { groupId: orderedGroup.id, decision: 'join' }, groupPeer.sessionToken));
+  const reviewOrdered = () => ok(friendsAction('group-view', { groupId: orderedGroup.id }, phone.sessionToken));
+  const first = { groupId: orderedGroup.id, audienceVersion: (await reviewOrdered()).shareAudience, clientId: randomUUID() };
+  const replies = { groupId: orderedGroup.id, firstId: first.clientId, firstCommitted: Promise.withResolvers(),
+    secondCommitted: Promise.withResolvers(), release: Promise.withResolvers() };
+  delayedGroupReply = replies;
+  const firstWrite = mobile(groupSharePath, first);
+  let second;
+  let secondWrite;
+  try {
+    await Promise.race([replies.firstCommitted.promise, firstWrite.then(() => assert.fail('First grant did not reach the response barrier'))]);
+    await ok(friendsAction('group-answer', { groupId: orderedGroup.id, decision: 'join' }, laterPeer.sessionToken));
+    second = { groupId: orderedGroup.id, audienceVersion: (await reviewOrdered()).shareAudience, clientId: randomUUID() };
+    secondWrite = mobile(groupSharePath, second);
+    // Release the old response after a competing commit, or after the queued request has been fenced.
+    await Promise.race([replies.secondCommitted.promise, delay(1000)]);
+  } finally {
+    replies.release.resolve();
+    delayedGroupReply = undefined;
+  }
+  await ok(firstWrite);
+  await ok(secondWrite);
+  const authoritative = (await ok(mobile(groupSharePath))).shares.filter(item => item.groupId === orderedGroup.id && !item.pendingRemove);
+  assert.deepEqual(authoritative.map(item => item.agentId), [second.clientId]);
+  assert.equal((await reviewOrdered()).agents.find(item => item.id === second.clientId)?.canCall, true);
+
+  const { room: recoveryGroup } = await ok(friendsAction('group-create', { title: 'Unconfirmed group sharing',
+    people: [groupPeer.profile.code], clientId: randomUUID() }, phone.sessionToken));
+  await ok(friendsAction('group-answer', { groupId: recoveryGroup.id, decision: 'join' }, groupPeer.sessionToken));
+  const recoveredPreview = await ok(friendsAction('group-view', { groupId: recoveryGroup.id }, phone.sessionToken));
+  const unconfirmed = { groupId: recoveryGroup.id, audienceVersion: recoveredPreview.shareAudience, clientId: randomUUID() };
+  const lost = { groupId: recoveryGroup.id, firstId: unconfirmed.clientId, firstCommitted: Promise.withResolvers(),
+    secondCommitted: Promise.withResolvers(), release: Promise.withResolvers(), loseReply: true };
+  delayedGroupReply = lost;
+  const lostWrite = mobile(groupSharePath, unconfirmed);
+  try { await Promise.race([lost.firstCommitted.promise, lostWrite.then(() => assert.fail('Grant did not commit'))]); }
+  finally { lost.release.resolve(); delayedGroupReply = undefined; }
+  assert.equal((await lostWrite).status, 503);
+  assert.equal((await ok(mobile(groupSharePath))).shares.find(item => item.groupId === recoveryGroup.id)?.agentId, unconfirmed.clientId);
 
   const opened = await ok(mobile('/agents/agent_pi/open', { clientId: randomUUID() }));
   assert.equal(opened.thread.id, initial.id);
