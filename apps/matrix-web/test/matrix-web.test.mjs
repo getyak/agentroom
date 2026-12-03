@@ -23,6 +23,7 @@ test('the production build only permits distinct exact HTTPS origins', () => {
   assert.throws(() => matrixWebPolicy({ ...env, AGENTROOM_MATRIX_WEB_HOMESERVERS: 'https://a.example,https://b.example,https://c.example' }));
   assert.match(matrixWebCsp(policy), /connect-src 'self' https:\/\/friends\.example\.org https:\/\/matrix\.example\.org https:\/\/matrix\.example\.net;/);
   assert.match(matrixWebCsp(policy), /; img-src blob:;/);
+  assert.match(matrixWebCsp(policy), /; media-src blob:;/);
   assert.doesNotMatch(matrixWebCsp(policy), /'unsafe-eval'|connect-src[^;]*\*/);
 });
 

@@ -732,7 +732,9 @@ Agent 页的 `web-owned-agent-sources` 显示「我的工作区」。每个 `web
 
 独立入口的 `matrix-web-message` 使用 `data-message-id` 标识已加载的事件，仅在原始加密 JPEG 或 PNG 可查看时显示 `matrix-web-image-open`。用户点击后打开 `matrix-web-image-preview`，通过 `matrix-web-image-status` 查看核验进度，`matrix-web-image-content` 显示临时预览，`matrix-web-image-close` 关闭。切换会话、撤回消息或授权失效时预览自动关闭。
 
-标准加密会话中，已解密但无法打开的加密视频会显示「加密附件 · 无法预览」。Web 和 iPhone 的同一占位也用于加密音频和无法预览的加密文件。Web 标识是 `matrix-web-unsupported-attachment`。占位只保留发送者和消息位置。原消息撤回后，占位随之消失。
+原始加密 WAV 音频使用 `matrix-web-audio-open`。打开 `matrix-web-audio-preview` 后通过 `matrix-web-audio-status` 显示核验或播放失败，`matrix-web-audio-content` 提供浏览器播放器，由 `matrix-web-audio-close` 关闭。应用将音频来源保留在当前预览的内存中。撤回、切换会话或授权失效会暂停播放器并释放来源。
+
+标准加密会话中，已解密但无法打开的加密视频会显示「加密附件 · 无法预览」。Web 和 iPhone 的同一占位也用于各端无法播放的加密音频与无法预览的加密文件。Web 标识是 `matrix-web-unsupported-attachment`。占位只保留发送者和消息位置。原消息撤回后，占位随之消失。
 
 启用图片发送构建后，`matrix-web-pick-image` 打开 `matrix-web-image-file` 选图器。选图后由 `matrix-web-image-draft` 展示本地预览 `matrix-web-image-draft-content`，用户按 `matrix-web-send-image` 才开始传送密文。进度、失败或回执状态由 `matrix-web-image-send-status` 读出。使用 `matrix-web-image-cancel` 取消或移除预览。
 

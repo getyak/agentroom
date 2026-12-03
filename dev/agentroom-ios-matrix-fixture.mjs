@@ -597,6 +597,39 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         await assertOnBothHomeservers(eventId, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
         return { eventId, clearAttachmentId, plaintextFileId };
       },
+      async sendWaveAudio() {
+        const rate = 8000, seconds = 30, dataBytes = rate * seconds * 2;
+        const bytes = Buffer.alloc(44 + dataBytes);
+        bytes.write('RIFF', 0);
+        bytes.writeUInt32LE(bytes.length - 8, 4);
+        bytes.write('WAVEfmt ', 8);
+        bytes.writeUInt32LE(16, 16);
+        bytes.writeUInt16LE(1, 20);
+        bytes.writeUInt16LE(1, 22);
+        bytes.writeUInt32LE(rate, 24);
+        bytes.writeUInt32LE(rate * 2, 28);
+        bytes.writeUInt16LE(2, 32);
+        bytes.writeUInt16LE(16, 34);
+        bytes.write('data', 36);
+        bytes.writeUInt32LE(dataBytes, 40);
+        for (let sample = 0; sample < rate * seconds; sample++) {
+          bytes.writeInt16LE(Math.round(800 * Math.sin(sample * Math.PI * 880 / rate)), 44 + 2 * sample);
+        }
+        const toAudio = async (value, name) => ({ msgtype: MsgType.Audio, body: name,
+          info: { mimetype: 'audio/wav', size: value.length }, file: await uploadEncryptedFixture(value) });
+        const audio = await toAudio(bytes, 'Private sound file.wav');
+        const malformed = await toAudio(Buffer.from('<html>Something else presented as encrypted WAV audio.</html>'), 'Malformed WAV fixture');
+        const { event_id: validId } = await peer.sendMessage(roomId, audio);
+        const { event_id: malformedId } = await peer.sendMessage(roomId, malformed);
+        const { event_id: clearId } = await peer.sendMessage(roomId, { msgtype: MsgType.Audio, body: 'Clear WAV fixture',
+          url: audio.file.url, info: audio.info });
+        const plaintextId = await sendPlainFixture({ ...audio, body: 'Plaintext outer WAV fixture' });
+        for (const id of [validId, malformedId, clearId]) {
+          await assertOnBothHomeservers(id, EventType.RoomMessageEncrypted, content => typeof content?.ciphertext === 'string' && !content.file);
+        }
+        await assertOnBothHomeservers(plaintextId, EventType.RoomMessage);
+        return { validId, malformedId, clearId, plaintextId, seconds };
+      },
       async sendUnsupportedAttachments() {
         const bytes = Buffer.from('attachment placeholder fixture');
         const file = await uploadEncryptedFixture(bytes);

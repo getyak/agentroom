@@ -756,6 +756,57 @@ try {
   assert.equal(mediaRequests.length, beforeUnsupported);
   console.log('PASS unsupported federated attachments retain a redaction-aware row without names, controls or media requests');
 
+  const beforeAudio = mediaRequests.length;
+  const wave = await fixture.sendWaveAudio();
+  const openAudio = id => attachmentRow(id).getByTestId('matrix-web-audio-open').filter({ visible: true });
+  const audioOpen = openAudio(wave.validId);
+  await expect(audioOpen).toHaveAccessibleName('播放加密音频', { timeout: 18_000 });
+  assert.equal(mediaRequests.length, beforeAudio);
+  await expect(attachmentRow(wave.clearId)).toHaveCount(0);
+  await expect(attachmentRow(wave.plaintextId)).toHaveCount(0);
+  await expect(timeline).not.toContainText(/Private sound file|Malformed WAV fixture|Plaintext outer WAV fixture|Clear WAV fixture/);
+  const audioDialog = page.getByTestId('matrix-web-audio-preview');
+  const player = audioDialog.getByTestId('matrix-web-audio-content');
+  const audioClose = audioDialog.getByTestId('matrix-web-audio-close');
+  await openAudio(wave.malformedId).click();
+  await expect(audioDialog.getByTestId('matrix-web-audio-status')).toHaveText('暂时无法播放此加密音频。');
+  await expect(player).not.toHaveAttribute('src');
+  await audioClose.press('Escape');
+  await expect(audioDialog).not.toBeVisible();
+  await audioOpen.press('Enter');
+  await expect(player).toHaveAttribute('src', /^blob:/, { timeout: 18_000 });
+  await expect(player).toHaveAttribute('controlslist', 'nodownload noremoteplayback');
+  await expect(player).toHaveAttribute('disableremoteplayback', '');
+  await expect(audioClose).toBeFocused();
+  await expect.poll(() => player.evaluate(node => node.duration)).toBe(wave.seconds);
+  assert.equal(mediaRequests.length, beforeAudio + 2);
+  for (const request of mediaRequests.slice(beforeAudio)) {
+    assert.equal(new URL(request.url()).origin, homeserver);
+    const headers = await request.allHeaders();
+    assert.ok(headers.authorization?.startsWith('Bearer '));
+    assert.equal(headers.cookie, undefined);
+    assert.equal(headers.referer, undefined);
+  }
+  await page.screenshot({ path: join(directory, 'wav-audio-preview-430.png') });
+  await player.evaluate(node => node.play());
+  await expect.poll(() => player.evaluate(node => node.currentTime)).toBeGreaterThan(0);
+  assert.equal(await player.evaluate(node => node.paused), false);
+  await page.evaluate(() => { window.agentroomFixtureHoldSync = true; });
+  try {
+    await fixture.redactOriginal(wave.validId);
+    await expect(audioDialog).not.toBeVisible({ timeout: 18_000 });
+    await expect(player).not.toHaveAttribute('src');
+    assert.equal(await player.evaluate(node => node.paused), true);
+    await expect(audioOpen).toHaveCount(1);
+  } finally {
+    await page.evaluate(() => {
+      window.agentroomFixtureHoldSync = false;
+      dispatchEvent(new Event('agentroom-fixture-release-sync'));
+    });
+  }
+  await expect(audioOpen).toHaveCount(0);
+  console.log('PASS federated WAV decodes only after a click, rejects incompatible bytes, and disposes playback on original redaction before sync resumes');
+
   const literalText = '# 联邦文件\n<script>fixture()</script>\n换行保留';
   const { eventId: textFileId, clearAttachmentId: clearTextFileId, plaintextFileId } = await fixture.sendTextFile('联邦示例.md', literalText, true);
   const fileOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${textFileId}"]`))
