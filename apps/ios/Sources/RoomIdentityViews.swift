@@ -402,6 +402,7 @@ struct RoomAccountView: View {
     @State private var confirmSignOut = false
     @State private var sourceToDisconnect: RoomSource?
     @State private var sourceToRetire: RoomSource?
+    @State private var openedWorkspace: RoomSource?
     @State private var notificationStatus: UNAuthorizationStatus?
     @State private var requestingNotifications = false
 
@@ -441,19 +442,11 @@ struct RoomAccountView: View {
                 Section("Workspaces") {
                     ForEach(store.sources, id: \.id) { source in
                         Group {
-                            if source.paired {
-                                NavigationLink {
-                                    RoomPairedWorkspaceView(store: store, workspace: source, openChat: openChat)
-                                } label: {
+                            if source.paired || source.pairingOrigin != nil {
+                                Button { openedWorkspace = source } label: {
                                     workspaceLabel(source)
                                 }
-                            } else if let origin = source.pairingOrigin {
-                                NavigationLink {
-                                    RoomSourceView(store: store, openChat: openChat, embedded: true,
-                                                   pairingOrigin: origin, sourceId: source.id)
-                                } label: {
-                                    workspaceLabel(source)
-                                }
+                                .foregroundStyle(.primary)
                             } else {
                                 workspaceLabel(source)
                             }
@@ -533,6 +526,13 @@ struct RoomAccountView: View {
             .background(RoomTheme.page.ignoresSafeArea())
             .navigationTitle("Account")
             .navigationBarTitleDisplayMode(.inline)
+            .navigationDestination(item: $openedWorkspace) { source in
+                if source.paired {
+                    RoomPairedWorkspaceView(store: store, workspace: source, openChat: openChat)
+                } else if let origin = source.pairingOrigin {
+                    RoomSourceView(store: store, openChat: openChat, embedded: true, pairingOrigin: origin, sourceId: source.id)
+                }
+            }
             .task(id: scenePhase) {
                 guard scenePhase == .active else { return }
                 notificationStatus = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
@@ -992,6 +992,7 @@ private struct RoomPairedWorkspaceView: View {
     let store: RoomStore
     let workspace: RoomSource
     let openChat: (RoomChat) -> Void
+    @State private var openedApproval: RoomApproval?
 
     var body: some View {
         List {
@@ -1006,9 +1007,7 @@ private struct RoomPairedWorkspaceView: View {
                 }
                 Section("Approvals") {
                     ForEach(store.approvals.filter { $0.id.hasPrefix(workspace.id + "/") && $0.isRoomPending }) { approval in
-                        NavigationLink(approval.title) {
-                            RoomApprovalView(store: store, initialApproval: approval, openChat: openChat)
-                        }
+                        Button(approval.title) { openedApproval = approval }
                         .accessibilityIdentifier("room-workspace-approval-" + approval.id)
                     }
                 }
@@ -1027,6 +1026,9 @@ private struct RoomPairedWorkspaceView: View {
         .background(RoomTheme.page.ignoresSafeArea())
         .navigationTitle(workspace.name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $openedApproval) { approval in
+            RoomApprovalView(store: store, initialApproval: approval, openChat: openChat)
+        }
         .task(id: workspace.id) { await store.refreshWorkspace(workspace.id) }
         .refreshable { await store.refreshWorkspace(workspace.id) }
     }

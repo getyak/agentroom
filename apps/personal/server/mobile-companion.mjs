@@ -398,6 +398,9 @@ export function createMobileCompanion({
       pairingTimer = setTimeout(clearPairing, pairingLifetime);
       pairingTimer.unref();
       onPairingPrompt({ code, deviceName, expiresAt });
+    } else if (!current.receipt && !current.shownAgain && current.attempt !== attempt) {
+      current.shownAgain = true;
+      onPairingPrompt({ code: current.code, deviceName, expiresAt: current.expiresAt });
     }
     return { requestId: pendingPairing.id, expiresAt: new Date(pendingPairing.expiresAt).toISOString(), ...identity };
   }
