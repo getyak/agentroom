@@ -1,0 +1,16 @@
+.im-header > .im-icon.owner-activity-back:first-child { display: inline-flex; }
+.owner-activity-body { overflow: auto; min-height: 0; padding: 14px; }
+.owner-activity-controls, .owner-activity-tabs, .owner-activity-friend-heading {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.owner-activity-controls, .owner-activity-friend-heading { justify-content: space-between; }
+.owner-activity-controls { padding: 0 8px 10px; }
+.owner-activity-tabs [aria-pressed="true"] { color: var(--im-blue); background: var(--im-blue-soft); }
+.owner-activity-friend { border-bottom: 1px solid var(--im-line); padding: 10px 8px; }
+.owner-activity-friend-heading + .owner-activity-friend-heading { padding: 7px 0 0 12px; }
+.owner-activity-friend-heading small { display: block; color: var(--im-muted); }
+.owner-activity-message { padding: 0 14px; }
+.owner-activity-timeline .im-composer-hint { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.matrix-agent-consent { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 6px; padding: 5px; }
+.owner-activity-row-label { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.owner-activity-row-label small { color: var(--im-muted); }

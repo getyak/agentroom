@@ -1369,3 +1369,101 @@ test('a verified Agent result writes only to the caller-selected project and rep
   await assert.rejects(local(opts), { code: 'project_export_changed' });
   assert.deepEqual(await readdir(callerPath), []);
 });
+
+test('owner activity includes only confirmed direct chat turns and replies accepted for delivery', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const card = await f.publish();
+  const send = (kind, requestId, purpose) => f.packet({ kind, requestId, publicationId: card.publicationId, purpose });
+  const settle = async () => { await f.application.worker.promise; await f.application.federatedAgentHost.flush(); };
+  const legacy = await send('call', 'legacy-request-001', 'Legacy prompt');
+  const inbox = () => f.command({ action: 'approval-inbox' });
+  assert.equal((await inbox()).find(row => row.request.id === legacy.id).request.purpose, 'Legacy prompt');
+  assert.equal((await inbox()).find(row => row.request.id === legacy.id).request.activityConversationId, undefined);
+  const allow = row => f.command({ action: 'decide', requestKey: row.id,
+    decision: { action: 'allow', version: row.version, duration: 'week', maxUses: 5, maxConcurrent: 1, maxCostUnits: 5 } });
+  await allow(legacy);
+  await settle();
+  const list = () => f.command({ action: 'owner-activity' });
+  assert.deepEqual((await list()).conversations, []);
+  await assert.rejects(send('shared-call', 'legacy-request-001', 'Legacy prompt'), { code: 'idempotency_conflict' });
+  const shared = await send('shared-call', 'visible-request-001', 'Confirmed prompt');
+  assert.equal(shared.state, 'pending');
+  assert.equal(shared.grantId, null);
+  const pending = (await inbox()).find(row => row.request.id === shared.id);
+  assert.equal(pending.request.purpose, 'Confirmed prompt');
+  assert.ok(pending.request.activityConversationId);
+  await settle();
+  f.blockDelivery(true);
+  const consentGrant = await allow(shared);
+  await settle();
+  const summary = await list();
+  assert.equal(summary.conversations.length, 1);
+  const id = summary.conversations[0].id;
+  assert.equal(summary.friends[0].grants.find(grant => grant.id === consentGrant.grantId)?.status, 'active');
+  const history = () => f.command({ action: 'owner-activity-history', conversationId: id });
+  const before = await history();
+  assert.deepEqual(before.turns.map(turn => [turn.prompt, turn.reply]), [['Confirmed prompt', undefined]]);
+  assert.deepEqual(f.executed.find(context => context.task === 'Confirmed prompt').messages, []);
+  f.blockDelivery(false);
+  await settle();
+  assert.deepEqual((await history()).turns.map(turn => [turn.prompt, turn.reply]), [['Confirmed prompt', 'Synthetic source output']]);
+  const resolved = (await inbox()).find(row => row.request.id === shared.id);
+  assert.equal(resolved.decision.action, 'allow');
+  assert.equal(resolved.request.activityConversationId, id);
+  const grant = (await list()).friends[0].grants.find(row => row.id === consentGrant.grantId);
+  await f.command({ action: 'revoke', grantId: grant.id, version: grant.version });
+  assert.equal((await list()).friends[0].grants.find(row => row.id === grant.id).status, 'revoked');
+  assert.equal((await history()).turns[0].reply, 'Synthetic source output');
+  await assert.rejects(f.command({ action: 'owner-activity-history', conversationId: 'f'.repeat(64) }), { code: 'agent_call_access_changed' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, state: 'closed' }]) });
+  assert.deepEqual((await list()).conversations, []);
+  assert.equal((await inbox()).find(row => row.request.id === shared.id).request.activityConversationId, undefined);
+  await assert.rejects(history(), { code: 'agent_call_access_changed' });
+});
+
+test('shared call requires a publishing device advertising support and retries keep consent', async t => {
+  const f = await fixture(t);
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  const directory = { version: 1, revision: 1, cards: [{ agentId: 'agent_contact', publicationId: 'publication-one', publicationVersion: 1,
+    name: 'Peer role', avatar: null, capability: 'conversation', availability: 'ready', skills: [] }] };
+  await f.packet({ kind: 'directory', directory });
+  const input = { requestId, publicationId: 'publication-one', purpose: 'First shared message', ownerReadable: true };
+  const prepare = (changes = {}) => f.command({ action: 'prepare-device-call', scope, input: { ...input, ...changes } });
+  await assert.rejects(prepare(), { code: 'agent_call_access_changed' });
+  f.advance(1);
+  await f.packet({ kind: 'directory', directory, ownerReadable: true });
+  const result = await prepare();
+  assert.equal(result.envelope.kind, 'shared-call');
+  assert.deepEqual(await prepare(), result);
+  await assert.rejects(prepare({ ownerReadable: undefined }), { code: 'agent_call_access_changed' });
+  assert.equal((await f.command({ action: 'device-view', scope })).outgoing[0].ownerReadable, true);
+  f.advance(1);
+  await f.packet({ kind: 'directory', directory });
+  await assert.rejects(prepare({ requestId: 'another-request-id' }), { code: 'agent_call_access_changed' });
+  await f.packet({ kind: 'directory', directory, ownerReadable: true, createdAt: result.envelope.createdAt });
+  assert.equal((await f.command({ action: 'device-view', scope })).cards[0].ownerReadable, undefined);
+});
+
+test('a base-only friendship directory and its consent-capable variant coexist in either delivery order', async t => {
+  const f = await fixture(t);
+  const trusted = { ...channel, friendshipOnly: true };
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([trusted]) });
+  const directory = { version: 1, revision: 1, cards: [{ agentId: 'agent_contact', publicationId: 'publication-one', publicationVersion: 1,
+    name: 'Peer role', avatar: null, capability: 'conversation', availability: 'ready', skills: [] }] };
+  const view = () => f.command({ action: 'device-view', scope });
+  const base = { kind: 'friend-directory', directory };
+  const supporting = { kind: 'directory', directory, ownerReadable: true };
+  await f.packet(base);
+  await f.packet(supporting);
+  assert.equal((await view()).cards[0].ownerReadable, true);
+  f.advance(1);
+  await f.packet(supporting);
+  await f.packet(base);
+  assert.equal((await view()).cards[0].ownerReadable, true);
+  f.advance(1);
+  await f.packet(base);
+  assert.equal((await view()).cards[0].ownerReadable, undefined);
+  const unconfirmed = { scope, action: 'prepare-device-call', input: { requestId, publicationId: 'publication-one', purpose: 'Legacy message' } };
+  assert.equal((await f.command(unconfirmed)).envelope.kind, 'call');
+});

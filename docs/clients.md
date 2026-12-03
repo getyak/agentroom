@@ -211,6 +211,15 @@ The approval page combines Friends and Matrix relationship requests, verified Ag
 
 In History, resolved incoming Matrix Agent calls show the original request, the owner's decision and processing time, and the permission duration when available. The record remains visible after the original chat closes.
 
+The left rail opens Agent Activity for the current Matrix source account and device. The Chats icon returns to the regular conversation list and preserves its search and filter when returning from Agent Activity. Pending requests are counted on the Approvals icon. Incoming external conversations are absent from the normal chat list. Direct friend Agent callers using compatible devices see the owner disclosure before the first shared send and must acknowledge it. The owner can then open a read-only history of shared requests and delivery-confirmed replies, or filter sharing and grants by Agent. An approval for a shared direct Agent call links to that read-only conversation. Sharing with a verified friend preserves their other selected Agents and advanced sharing options. Grant rows show last use, expiry and remaining uses where available, and active grants can be revoked.
+
+| Agent activity surface | Test IDs |
+| --- | --- |
+| Rail navigation | `im-nav-chats`, `im-nav-agent-activity`, `im-nav-approvals` |
+| First direct message | `matrix-agent-owner-disclosure`, `matrix-agent-owner-consent`, `matrix-agent-call-submit` |
+| Read-only activity and history | `owner-agent-activity`, `owner-agent-activity-back`, `owner-agent-activity-conversations`, `owner-agent-activity-row`, `owner-agent-activity-history`, `owner-agent-activity-more` |
+| Share with friends and manage grants | `owner-agent-activity-sharing`, `owner-agent-activity-agent`, `owner-agent-activity-friend`, `owner-agent-activity-share`, `owner-agent-activity-grant`, `owner-agent-activity-revoke` |
+
 Local action rows and details identify the requesting Agent, original conversation, and bound request where available. Fallback names preserve an attributable service identity. Relationship details show the person, room or affected Agent and use the domain's existing actions. Matrix Agent calls preserve the explicit duration and selected file revisions. A changed workspace version keeps the conflict visible with the original review controls.
 
 Every personal conversation uses this Messenger shell, including old `?workspace=tasks&thread=…` links and scratch drafts (`?thread=new`). The old workspace parameter is removed without replacing the shell. Historical threads retain their IDs, mode/connection and draft recovery keys; no message is sent during migration. The conversation title opens its contact/group information; the single `im-results` information button opens result versions and execution records. `im-new-notes` continues the old unsent scratch draft or starts local organization. Native New Chat opens the conversation picker.

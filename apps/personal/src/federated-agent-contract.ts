@@ -29,7 +29,7 @@ export type FederatedAgentCard = FederatedAgentSummary & {
   identityFiles?: SharedAgentIdentityFile[];
   allowTemplateImport?: true;
 };
-export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string; templateKey?: string };
+export type FederatedRemoteAgentCard = FederatedAgentCard & { targetKey: string; templateKey?: string; ownerReadable?: true };
 
 export type FederatedAgentCandidate = FederatedAgentSummary & { visibilityVersion: number; skills: { id: string; name: string }[]; identityFiles?: SharedAgentIdentityVersion[] };
 export type FederatedAgentSelection = { agentId: string; skillIds: string[]; identityFiles?: SharedAgentIdentityVersion[]; allowTemplateImport?: boolean };
@@ -52,7 +52,7 @@ export type AgentCallDecision = { action: "allow" | "deny"; decidedAt: string; d
 export type FederatedOwnerRequest = {
   id: string; version: number; state: AgentCallState; reason?: AgentCallReason; requestId: string; requesterMxid: string;
   roomId: string; publicationId: string; agentId: string; purpose: string; grantId: string | null; receivedAt?: string; updatedAt: string; expiresAt: string;
-  workspaceChoices?: (WorkspaceReference & { size: number })[];
+  activityConversationId?: string; workspaceChoices?: (WorkspaceReference & { size: number })[];
 };
 export type FederatedOwnerGrant = {
   id: string; version: number; status: "active" | "expired" | "exhausted" | "revoked"; duration: AgentCallDuration;
@@ -62,9 +62,23 @@ export type FederatedOwnerGrant = {
 export type CallerProjectSave = {
   projectId: string; projectName: string; filename: string; sha256: string; savedAt: string;
 };
+export type OwnerAgentActivityGrant = FederatedOwnerGrant & { agentId: string; publicationId: string; conversationId: string; lastUsedAt: string | null };
+export type OwnerAgentActivityConversation = {
+  id: string; roomId: string; agentId: string; peerMxid: string; publicationId: string; updatedAt: string; lastUsedAt: string | null; turnCount: number;
+};
+export type OwnerAgentActivity = {
+  agents: { id: string; name: string; shareable: boolean }[];
+  friends: { roomId: string; peerMxid: string; directoryRevision: number; sharedAgentIds: string[]; availableAgentIds: string[]; grants: OwnerAgentActivityGrant[] }[];
+  conversations: OwnerAgentActivityConversation[];
+};
+export type OwnerAgentActivityHistory = {
+  conversationId: string; beforeId?: string;
+  turns: { id: string; prompt: string; reply?: string; createdAt: string; state: AgentCallState }[];
+};
+
 export type FederatedOutgoingCall = {
   id: string; publicationId: string; targetKey: string; agentName: string; purpose: string; createdAt: number;
-  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean; projectSave?: CallerProjectSave;
+  sentAt: number | null; state: AgentCallState | null; reason?: AgentCallReason; result?: string; groupRoomId?: string; canRetry?: boolean; ownerReadable?: true; projectSave?: CallerProjectSave;
 };
 export type FederatedArtifactDraft = {
   id: string; title: string; requestKey: string; state: "proposed" | "saved" | "dismissed"; version: number;

@@ -231,6 +231,34 @@ export class FederatedAgentDirectory {
     });
   }
 
+  setShared(scope, { expectedVersion, agentId, enabled }) {
+    if (!identifier(agentId) || typeof enabled !== 'boolean' || !Number.isSafeInteger(expectedVersion) || expectedVersion < 0) throw badDirectory();
+    return this.store.transaction(() => {
+      const friend = this.friend(scope);
+      if (!friend) throw friendUnverified();
+      const state = this.state(friend);
+      if ((state.previous?.revision ?? 0) !== expectedVersion) throw revisionConflict();
+      let publications = state.publications;
+      const existing = publications.find(item => item.agentId === agentId);
+      if (enabled && !existing) {
+        const agent = this.resolveAgent(agentId);
+        const visibility = this.profileVisibility(friend.ownerMxid, agentId);
+        if (!eligible(agent) || agent.id !== agentId || (visibility?.visible === false && !visibility.legacy)) throw agentUnavailable();
+        if (publications.length >= maxAgents) throw badDirectory();
+        publications = [...publications, { agentId, publicationId: id('pub'), publicationVersion: 1,
+          policy: { ...publicationBinding(agent, visibility?.version), approvedSkills: [] } }];
+      }
+      if (!enabled && existing) publications = publications.filter(item => item !== existing);
+      const showAllFriendProfiles = state.previous?.showAllFriendProfiles ?? !state.manual;
+      return this.publishProjection(state, publications, { selected: true, enforceSize: enabled && !existing, showAllFriendProfiles });
+    });
+  }
+
+  sharedAgentIds(scope) {
+    const friend = this.friend(scope);
+    return friend ? this.state(friend).publications.map(item => item.agentId) : [];
+  }
+
   applyInvitation(scope, selections, showAllFriendProfiles) {
     const friend = this.friend(scope);
     if (!friend) throw friendUnverified();
