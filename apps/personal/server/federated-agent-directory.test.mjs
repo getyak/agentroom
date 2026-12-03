@@ -162,6 +162,26 @@ test('a card projects safe appearance and only explicitly approved live skill na
   assert.doesNotMatch(JSON.stringify(f.directory.view(alice)), /Users\/owner|private\.png/);
 });
 
+test('an existing Matrix publication does not disclose new private owner card details', t => {
+  const f = fixture(t);
+  const source = f.agents.get('writer');
+  const before = f.directory.save(alice, { expectedVersion: 0, selections: [selection('writer')] });
+  f.restart();
+  source.cardDetails = { description: 'Private owner context', color: 'violet', icon: 'auto', harness: 'codex' };
+  assert.deepEqual(f.directory.view(alice), before);
+  assert.deepEqual(f.directory.view(cory).cards, []);
+
+  source.name = 'Weekend Planner';
+  const after = f.directory.view(alice);
+  assert.equal(after.revision, before.revision + 1);
+  assert.equal(after.cards[0].publicationId, before.cards[0].publicationId);
+  assert.equal(after.cards[0].publicationVersion, before.cards[0].publicationVersion);
+  assert.equal(after.cards[0].name, 'Weekend Planner');
+  assert.equal(after.cards[0].cardDetails, undefined);
+  const forged = { ...after.cards[0], cardDetails: source.cardDetails };
+  assert.throws(() => readFederatedAgentDirectory({ ...after, cards: [forged] }), { code: 'federated_agent_directory_invalid' });
+});
+
 test('an outward change gets a durable revision while identical views and saves keep the same one', t => {
   const f = fixture(t);
   const selections = [selection('writer', ['good'])];

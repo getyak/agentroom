@@ -466,6 +466,7 @@ try {
   await workspaceRequest('/workspace/onboarding', { action: 'complete', name: '分享验收', clientId: randomUUID() });
   await workspaceRequest('/contacts');
   const workspaceAgent = await workspaceRequest('/contacts', { clientId: randomUUID(), kind: 'agent', name: '旅行 Codex',
+    description: '在这里讨论你的周末路线。',
     handle: 'journey', binding: { type: 'local', localAgentId: 'codex' },
     ...(realModel && { configuration: { modelMode: 'fixed', provider: 'openai', model: realModel, thinking: 'low' } }) });
   assert.equal(workspaceAgent.availability, 'ready', workspaceAgent.configurationError);
@@ -476,6 +477,11 @@ try {
   await creator.getByTestId('im-nav-contacts').click();
   await creator.getByTestId(`im-contact-${workspaceAgent.id}`).click();
   await creator.getByTestId('im-agent-profile-open').click();
+  const ownerCard = creator.getByTestId('im-agent-profile');
+  await expect(ownerCard.getByTestId('agent-card-name')).toHaveText(workspaceAgent.name);
+  await expect(ownerCard.getByTestId('agent-share-description')).toHaveText(workspaceAgent.description);
+  const ownerPortrait = await ownerCard.getByTestId('im-avatar-image').getAttribute('src');
+  assert.ok(ownerPortrait, 'the owner card renders the Agent portrait');
   let connection = 'offline';
   await creator.route(workspaceOrigin + '/api/friends', async route => {
     if (route.request().method() !== 'GET' || connection === 'online') return route.continue();
@@ -499,7 +505,8 @@ try {
   await signIn(creator, 'workspace-owner@example.test');
   await creator.getByTestId('im-agent-sharing-public').check();
   await creator.getByTestId('im-agent-sharing-model').check();
-  await creator.getByTestId('im-agent-sharing-description').fill('在这里讨论你的周末路线。');
+  await expect(creator.getByTestId('im-agent-sharing').getByTestId('agent-card-name')).toHaveText(workspaceAgent.name);
+  await expect(creator.getByTestId('im-agent-sharing').getByTestId('agent-share-description')).toHaveText(workspaceAgent.description);
   await creator.getByTestId('im-agent-share-duration').selectOption('1d');
   if (evidence) await creator.getByTestId('personal-modal').screenshot({ path: join(evidence, 'owner-share-form.png') });
   await creator.setViewportSize({ width: 390, height: 700 });
@@ -528,6 +535,7 @@ try {
   if (realCodex) await expect(freshGuest.getByTestId('agent-shared-model')).toBeVisible();
   else await expect(freshGuest.getByTestId('agent-shared-model')).toContainText('synthetic-model');
   await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('agent-share-description')).toHaveText('在这里讨论你的周末路线。');
+  await expect(freshGuest.getByTestId('agent-shared-profile').getByTestId('im-avatar-image')).toHaveAttribute('src', ownerPortrait);
   if (evidence) await freshGuest.getByTestId('agent-shared-profile').screenshot({ path: join(evidence, 'visitor-agent-profile.png') });
   await freshGuest.getByTestId('personal-modal-close').click();
   await expect(freshGuest.getByTestId('agent-share-inbox')).toBeVisible();
@@ -546,7 +554,7 @@ try {
   await expect(freshGuest.getByTestId('agent-share-message-agent')).toContainText(
     realCodex ? approvalMarker : '已通过本机工作区回复。', { timeout: realCodex ? 120_000 : 15_000 });
   const gatedEmail = 'approval-recipient@example.test';
-  const gatedName = 'Agent invitation with first-message approval';
+  const gatedName = workspaceAgent.name;
   await creator.bringToFront();
   await creator.getByTestId('im-nav-contacts').click();
   await creator.getByTestId(`im-contact-${workspaceAgent.id}`).click();
@@ -554,13 +562,12 @@ try {
   await creator.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
   await creator.getByTestId('im-agent-sharing-email').check();
   await creator.getByTestId('im-agent-sharing-email-input').fill(gatedEmail);
-  await creator.getByTestId('im-agent-sharing-name').fill(gatedName);
   await creator.getByTestId('im-agent-share-require-approval').check();
   await creator.getByTestId('im-agent-share-duration').selectOption('1d');
   await creator.getByTestId('im-agent-sharing-create').click();
   await expect(creator.getByTestId('im-agent-share-approval-policy')).toBeVisible();
   const { cards } = await workspaceRequest('/friends', { action: 'card-list' });
-  const ownShare = cards.find(card => card.name === gatedName);
+  const ownShare = cards.find(card => card.name === gatedName && card.audience === 'email');
   assert.equal(ownShare?.requiresApproval, true);
   const sourceStatus = creator.getByTestId('im-agent-sharing-management').filter({ hasText: 'a•••@e•••.test' });
   await expect(sourceStatus.getByTestId('agent-share-management-status')).toHaveAttribute('data-status', 'awaiting_recipient');
@@ -591,7 +598,7 @@ try {
   const secondRow = verifiedRecipient.getByTestId('received-agent-row')
     .and(verifiedRecipient.locator(`[data-invitation-id="${secondShare.id}"]`));
   await expect(verifiedRecipient.getByTestId('received-agent-card')).toHaveCount(1);
-  await expect(row).toContainText(gatedName);
+  await expect(verifiedRecipient.getByTestId('received-agent-card')).toContainText(gatedName);
   await secondRow.getByTestId('received-agent-decline').click();
   await expect(secondRow).toHaveAttribute('data-status', 'declined');
   await expect(row.getByTestId('received-agent-approval-policy')).toBeVisible();

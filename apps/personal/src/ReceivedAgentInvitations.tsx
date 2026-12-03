@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Bot } from "lucide-react";
+import { Avatar } from "./ContactAvatar";
+import { sharedAgentPortrait } from "./SharedAgentProfile";
 import { api, RequestError } from "./api";
 import { friendError } from "./friend-api";
 import { readFriendShareUrl } from "./friend-share-links";
@@ -28,6 +30,11 @@ const statusLabel: Record<ReceivedAgentStatus, string> = {
 };
 const expiryFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "short" });
 const grantDateFormat = new Intl.DateTimeFormat("zh-CN", { dateStyle: "medium", timeStyle: "medium" });
+
+function ReceivedAgentPortrait({ agent }: { agent: ReceivedAgentInvitation["agent"] }) {
+  return agent.profile ? <Avatar contact={sharedAgentPortrait(agent)} size="small" />
+    : <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>;
+}
 
 function groupReceivedAgents(invitations: ReceivedAgentInvitation[]) {
   const agents = new Map<string, [ReceivedAgentInvitation, ...ReceivedAgentInvitation[]]>();
@@ -243,7 +250,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
     return <div className="friends-row received-agent-row" key={id}
       data-testid="received-agent-row" data-invitation-id={id} data-status={status}>
       <div className="received-agent-identity">
-        {!headingAgent && <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>}
+        {!headingAgent && <ReceivedAgentPortrait agent={agent} />}
         <span id={contextId}>
           {agent.name !== headingAgent?.name && <strong>{agent.name}</strong>}
           {agent.description && agent.description !== headingAgent?.description && <small>{agent.description}</small>}
@@ -316,7 +323,7 @@ function AccountInvitations({ actorCode, revision, owner, onOpen, scope, reloadV
           : cards.map(({ agent, id, heading, grants }) => <article className="received-agent-card" key={agent.id || id} aria-label={agent.name}
             data-testid="received-agent-card" data-agent-id={agent.id}>
             {heading && <div className="received-agent-identity">
-              <span className="received-agent-icon" aria-hidden="true"><Bot size={18} /></span>
+              <ReceivedAgentPortrait agent={agent} />
               <span><strong id={heading.id}>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span>
             </div>}
             {grants.map(render)}

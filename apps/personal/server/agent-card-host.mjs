@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { agentBindingIdentity } from './agent-binding-identity.mjs';
-import { avatarChoices, normalizeAgentAvatar } from './agent-avatar.mjs';
+import { agentCardAvatar, agentCardDetails } from './agent-card-profile.mjs';
 import { codexAuthSource } from './codex-isolation.mjs';
 import { executeLocalAgent } from './local-agents.mjs';
 import { piGuestBindings } from './pi-isolation.mjs';
@@ -109,7 +109,7 @@ export class AgentCardHost {
     if (previous && (previous.localAgentId !== input.localAgentId || previous.includeModel !== includeModel || !isDeepStrictEqual(binding, previous.binding))) throw unavailable();
     let pinned = previous;
     if (!pinned) {
-      const profile = includeModel === undefined ? undefined : this.shareProfile(input.localAgentId, input.clientId, binding, includeModel);
+      const profile = includeModel === undefined && !authorizeSource ? undefined : this.shareProfile(input.localAgentId, binding, includeModel);
       pinned = this.store.put(bindings, { id, owner, localAgentId: input.localAgentId, binding, includeModel, profile });
     }
     // The owner list can reconcile this pin if the service creates a card but the response is lost.
@@ -121,16 +121,11 @@ export class AgentCardHost {
     return result;
   }
 
-  shareProfile(localAgentId, clientId, binding, includeModel) {
+  shareProfile(localAgentId, binding, includeModel) {
     const contact = this.store.get('contact', localAgentId);
-    const color = avatarChoices.palette.includes(contact?.color) ? contact.color : 'teal';
-    const icon = ['spark', 'code', 'research', 'write', 'compass', 'brain', 'person'].includes(contact?.icon) ? contact.icon : 'auto';
-    const profile = { harness: binding.backend, color, icon };
-    if (icon === 'auto' && contact?.avatar) {
-      const avatar = normalizeAgentAvatar(contact.avatar);
-      const generated = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(avatar.seed);
-      profile.avatar = { ...avatar, seed: generated ? avatar.seed : digest(JSON.stringify([clientId, avatar.seed])) };
-    }
+    const { harness, color, icon } = agentCardDetails(contact, binding.backend);
+    const avatar = agentCardAvatar(contact);
+    const profile = { harness, color, icon, ...(avatar && { avatar }) };
     if (includeModel) {
       const { model, provider, thinking } = binding.execution;
       profile.model = { name: model, provider, ...(thinking && { thinking }) };

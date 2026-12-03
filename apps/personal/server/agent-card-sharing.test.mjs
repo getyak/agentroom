@@ -896,6 +896,31 @@ test('shared profile is scoped to the intended recipient and pinned at creation'
   assert.deepEqual((await f.ok('card-preview', { token }, app.auth)).card.profile, profile);
 });
 
+test('native Agent portraits use the same image for the link and its directed invitation', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('portrait-owner@example.test');
+  const recipient = await f.login('portrait-reader@example.test');
+  const outsider = await f.login('portrait-outsider@example.test');
+  const avatar = { version: 1, style: 'bottts', seed: 'portrait-seed', palette: 'violet',
+    eyes: 'happy', mouth: 'smile01', top: 'radar', motion: true };
+  const name = 'Agent '.repeat(12).trim();
+  const { card } = await f.create(owner.auth, { name, audience: 'email', recipient: 'portrait-reader@example.test',
+    profile: { harness: 'codex', color: 'violet', icon: 'auto', avatar } });
+  const preview = { token: card.token, nativePortrait: true };
+  const { card: visible } = await f.ok('card-preview', preview, recipient.auth);
+  assert.equal(visible.name, name);
+  const image = Buffer.from(visible.profile.portraitPng, 'base64');
+  assert.equal(image.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.equal(image.readUInt32BE(16), 128);
+  assert.equal(image.readUInt32BE(20), 128);
+  assert.equal((await f.ok('card-preview', preview, outsider.auth)).card.profile, undefined);
+  const fields = account => ({ actorCode: account.profile.code, cardId: card.id });
+  assert.deepEqual(await f.ok('card-received-portrait', fields(recipient), recipient.auth), { portraitPng: visible.profile.portraitPng });
+  assert.equal((await f.raw('card-received-portrait', fields(outsider), outsider.auth)).status, 404);
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.equal((await f.raw('card-received-portrait', fields(recipient), recipient.auth)).status, 404);
+});
+
 test('public visitor approval is scoped to conversation, survives restart, supports handoff and expires', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner@example.test');

@@ -962,11 +962,39 @@ struct AccountSourceDirectory: Decodable, Sendable {
     let retiredSourceIds: [String]?
 }
 
+struct RoomAgentShareDraft: Codable, Sendable {
+    let name: String
+    let description: String
+    let duration: String?
+    let requireApproval: Bool
+}
+
+struct RoomAgentCardProfile: Codable, Hashable, Sendable {
+    struct Avatar: Codable, Hashable, Sendable {
+        let style: String
+    }
+
+    struct Model: Codable, Hashable, Sendable {
+        let name: String
+        let provider: String
+        let thinking: String?
+    }
+
+    let harness: String?
+    let color: String?
+    let icon: String?
+    let model: Model?
+    let avatar: Avatar?
+    var portraitPng: String?
+    let portraitSvg: String?
+}
+
 struct RoomSharedPreview: Hashable, Sendable {
     let url: URL
     let name: String
     let description: String
     let ownerName: String?
+    let profile: RoomAgentCardProfile?
     let canOpenNatively: Bool
     let isPublic: Bool
     let declined: Bool
@@ -985,6 +1013,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     struct Agent: Decodable, Sendable {
         let id: String?
         let name: String
+        let profile: RoomAgentCardProfile?
         let description: String
     }
 
