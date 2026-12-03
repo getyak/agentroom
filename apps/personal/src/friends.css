@@ -167,7 +167,7 @@
 .friends-provider-button { box-sizing: border-box; position: relative; width: 100%; min-height: 46px; border: 1px solid #747775; border-radius: 10px; color: #1f1f1f; background: #fff; padding: 7px 44px; font: 500 14px/1.4 system-ui, sans-serif; cursor: pointer; }
 .friends-provider-button img { position: absolute; inset-inline-start: 13px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; object-fit: contain; }
 .friends-provider-button.apple { font-size: 19px; border-color: #858585; }
-.friends-provider-button.apple img { width: 44px; height: 44px; inset-inline-start: 1px; }
+.friends-provider-button.apple img { width: 44px; height: 44px; inset-inline-start: 1px; clip-path: inset(8px); }
 .friends-provider-button:hover:not(:disabled) { background: #f3f5f3; }
 .friends-sign-in :is(button, input):focus-visible { outline: 2px solid var(--friends-accent); outline-offset: 2px; }
 .friends-panel .friends-sign-in .friends-field { gap: 5px; font-size: .85rem; }
