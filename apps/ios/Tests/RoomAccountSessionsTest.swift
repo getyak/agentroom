@@ -1,0 +1,63 @@
+import Foundation
+
+@main
+struct RoomAccountSessionsTest {
+    static func main() throws {
+        let current = row(0, platform: "desktop", current: true)
+        let app = row(1, platform: "desktop")
+        let browser = row(2, platform: "browser")
+        let future = row(3, platform: "future-client")
+        let sessions = try decode([app, browser, current, future]).sessions
+        precondition(sessions.map(\.kind) == [.currentPhone, .app, .browser, .other])
+        precondition(sessions[0].createdAt == nil)
+        precondition(sessions[1].createdAt != nil)
+        precondition(sessions[0].expiresAt > sessions[1].createdAt!)
+        let empty = try decode([]).sessions
+        precondition(empty.isEmpty)
+        let atLimit = try decode([current] + (1..<100).map { row($0, platform: "desktop") })
+        precondition(atLimit.sessions.count == 100)
+
+        for rows in [
+            [app],
+            [current, row(1, platform: "desktop", current: true)],
+            [row(0, platform: "browser", current: true)],
+            [current, app, app],
+            [current, app.merging(["id": "invalid"], uniquingKeysWith: { _, last in last })],
+            [current, app.merging(["expiresAt": "not a date"], uniquingKeysWith: { _, last in last })],
+            [current, app.merging(["createdAt": "2027-02-01T12:00:00Z"], uniquingKeysWith: { _, last in last })],
+            [current] + (1...100).map { row($0, platform: "desktop") },
+        ] {
+            precondition((try? decode(rows)) == nil)
+        }
+
+        let epoch = UUID()
+        let origin = URL(string: "https://friends.example.test")!
+        let alternate = URL(string: "https://other.example.test")!
+        func route(sessionID: UUID = epoch, origin: URL = origin, actor: String = "owner", token: String = "a")
+            -> RoomAccountSessionsRoute {
+            .init(sessionID: sessionID, origin: origin, actorCode: actor, tokenFingerprint: token)
+        }
+        let initial = route()
+        precondition(initial == route())
+        precondition(initial != route(sessionID: UUID()))
+        precondition(initial != route(origin: alternate))
+        precondition(initial != route(actor: "other"))
+        precondition(initial != route(token: "b"))
+        print("Account session rows enforce scope, exact current device, bounded unique results, and safe date metadata.")
+    }
+
+    private static func row(_ index: Int, platform: String, current: Bool = false) -> [String: Any] {
+        var row: [String: Any] = [
+            "id": String(format: "%064x", index),
+            "platform": platform,
+            "current": current,
+            "expiresAt": "2027-01-01T12:00:00.000Z",
+        ]
+        if !current { row["createdAt"] = "2026-12-01T12:00:00Z" }
+        return row
+    }
+
+    private static func decode(_ rows: [[String: Any]]) throws -> RoomAccountSessionsReply {
+        try JSONDecoder().decode(RoomAccountSessionsReply.self, from: JSONSerialization.data(withJSONObject: ["sessions": rows]))
+    }
+}
