@@ -81,6 +81,8 @@ friends = await openFriendsService({
 });
 let sharedValidationGate;
 let accountStateGate;
+let nativeDraftWritesPaused = false;
+let rejectedNativeDraftWrites = 0;
 let advertiseSignInProviders = false;
 const activeFriendWatches = new Set();
 const watchWaiters = new Set();
@@ -133,6 +135,10 @@ const gateway = createServer(async (request, response) => {
     }
     if (request.method === 'POST' && request.url === '/api/friends') {
       const input = JSON.parse(body);
+      if (nativeDraftWritesPaused && request.headers.authorization && input.action === 'conversation-draft-set') {
+        rejectedNativeDraftWrites++;
+        return responseJSON(response, { error: { code: 'friends_unreachable', message: 'Acceptance connection interrupted' } }, 503);
+      }
       const gate = sharedValidationGate;
       if (input.action === 'watch') {
         activeFriendWatches.add(response);
@@ -662,7 +668,18 @@ control = createServer(async (request, response) => {
           messages[0].role === 'visitor' && messages[0].text === visitorPrompt });
       } finally { db.close(); }
     }
-    if (draftSyncEnabled && inference && ['seed-browser-draft', 'read-browser-draft', 'read-cleared-browser-draft'].includes(command)) {
+    if (draftSyncEnabled && ['pause-native-draft-writes', 'resume-native-draft-writes', 'wait-native-draft-write'].includes(command)) {
+      if (command === 'wait-native-draft-write') {
+        const deadline = Date.now() + 10_000;
+        while (!rejectedNativeDraftWrites && !response.destroyed && Date.now() < deadline) await delay(100);
+        if (!response.destroyed) return responseJSON(response, { ok: rejectedNativeDraftWrites > 0 });
+        return;
+      }
+      nativeDraftWritesPaused = command === 'pause-native-draft-writes';
+      if (nativeDraftWritesPaused) rejectedNativeDraftWrites = 0;
+      return responseJSON(response, { ok: true });
+    }
+    if (draftSyncEnabled && inference && ['seed-browser-draft', 'read-seeded-browser-draft', 'read-browser-draft', 'read-cleared-browser-draft'].includes(command)) {
       const sourceId = workspace.store.get('setting', 'mobile-companion-source')?.sourceId;
       if (!sourceId) return responseJSON(response, { ok: false }, 404);
       if (!draftBrowserAuth) {
@@ -684,6 +701,9 @@ control = createServer(async (request, response) => {
             return responseJSON(response, { ok: saved.draft.text === ownedPrompt.slice(0, -1) });
           }
           if (command === 'read-browser-draft' && draft.text === ownedPrompt) return responseJSON(response, { ok: true });
+          if (command === 'read-seeded-browser-draft' && draft.text === ownedPrompt.slice(0, -1)) {
+            return responseJSON(response, { ok: true });
+          }
           if (command === 'read-cleared-browser-draft' && draft.text === '' && draft.version >= 2) {
             return responseJSON(response, { ok: true });
           }

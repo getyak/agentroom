@@ -87,6 +87,34 @@ try {
   assert.equal(inbox.messages.filter(item => item.text === 'Offline edit from the first device').length, 1);
   console.log('PASS a competing offline edit survives, the explicit choice syncs, and sending clears exactly one private draft');
 
+  const lateText = 'A verified send can finish after leaving the composer';
+  await composer(a).fill(lateText);
+  await expect(composer(b)).toHaveValue(lateText);
+  let accepted = false;
+  const release = Promise.withResolvers();
+  const routeSend = async route => {
+    if (route.request().method() !== 'POST' || route.request().postDataJSON()?.action !== 'send') return route.fallback();
+    const response = await route.fetch();
+    accepted = response.ok();
+    await release.promise;
+    await route.fulfill({ response });
+  };
+  await a.route(service.origin + '/api/friends', routeSend);
+  try {
+    await a.getByTestId('friends-send').click();
+    await expect.poll(() => accepted).toBe(true);
+    await a.getByTestId('web-nav-contacts').click();
+    await expect(composer(a)).toHaveCount(0);
+    release.resolve();
+    await expect(composer(b)).toHaveValue('');
+    const result = await act(peer.context, 'messages', { code: first.code });
+    assert.equal(result.messages.filter(item => item.text === lateText).length, 1);
+    console.log('PASS a positive receipt after composer navigation clears the original draft');
+  } finally {
+    release.resolve();
+    await a.unroute(service.origin + '/api/friends', routeSend);
+  }
+
   const groupA = await open(first, 'group=' + room.id, 'friends-group-input');
   const groupB = await open(second, 'group=' + room.id, 'friends-group-input');
   await groupA.getByTestId('friends-group-input').fill('A private group draft');

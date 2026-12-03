@@ -5,6 +5,11 @@ struct RoomAccountDraftValue: Equatable, Sendable {
     let text: String
 }
 
+struct RoomLocalAccountDraft: Codable, Equatable {
+    let text: String
+    let version: Int?
+}
+
 struct RoomAccountDraft: Equatable, Sendable {
     private(set) var text = ""
     private(set) var version: Int?
@@ -15,6 +20,17 @@ struct RoomAccountDraft: Equatable, Sendable {
     var pending: RoomAccountDraftValue? {
         guard let version, isDirty, conflict == nil else { return nil }
         return .init(version: version, text: text)
+    }
+
+    var localDraft: RoomLocalAccountDraft? {
+        isDirty ? .init(text: text, version: version) : nil
+    }
+
+    mutating func restoreLocal(_ local: RoomLocalAccountDraft) {
+        guard !isDirty, version == nil else { return }
+        changeText(local.text)
+        version = local.version
+        isDirty = true
     }
 
     mutating func edit(_ value: String) {

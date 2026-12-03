@@ -264,7 +264,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         </div>)}
       <AccountDraftConflict draft={draftSync} />
       <div className="web-composer-box">
-        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={draft}
+        <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={pending && !sending ? "" : draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
           data-testid="web-owned-chat-input" placeholder="输入消息" />
         <button type="submit" className="web-send" aria-label="发送"

@@ -2671,9 +2671,10 @@ final class RoomStore {
     }
 
     func draftAccess(in chat: RoomChat) -> RoomDraftAccess? {
-        guard contactState?.conversationDrafts == true, account != nil, organization(of: chat) != nil,
+        guard contactState?.conversationDrafts == true, let account, organization(of: chat) != nil,
               chats.contains(where: { $0.id == chat.id }) else { return nil }
-        return .init(chatID: chat.id, key: chat.preferenceKey, sessionID: accountSessionID)
+        let localID = Self.fingerprint("\(account.origin.absoluteString)\n\(account.profile.code)\n\(chat.preferenceKey)")
+        return .init(chatID: chat.id, key: chat.preferenceKey, sessionID: accountSessionID, localID: localID)
     }
 
     func readDraft(_ access: RoomDraftAccess) async throws -> RoomAccountDraftValue {
