@@ -53,9 +53,11 @@ The macOS personal login appears in Me, Settings → Account, and Add Friend. It
 
 `kind:chat_action` reuses `personal-decision` and its approve/reject controls, with the actual requesting contact, readable operation, exact members/recipient and message preview. No group is created before owner approval. Successful cards show `personal-chat-action-result` and `personal-chat-action-open`, which opens the saved target conversation. The original chat also retains a result receipt; target messages identify the requesting Agent. Reload preserves the group, sender and first message. `dev/chat-tools-acceptance.mjs` verifies this journey and a 390px layout with isolated synthetic data.
 
-## A2A profiles and Tormie note statistics
+## A2A profiles and Tormie notes
 
 Add Agent uses the advertised name when the optional name is blank. Contact profiles show the service's description, skills and examples in `im-a2a-profile` / `im-a2a-skill`. A verified PNG from the authorized card appears in the existing contact avatar. Chat replies render Tormie note results in `im-note-statistics` with the snapshot time, scope and `im-note-statistics-source` link. A visible note credits the connected Agent and describes AgentRoom’s format and link checks. The reply uses ordinary Markdown when structured data is unavailable.
+
+In a private chat with an authorized Tormie contact, `im-draft-tormie-note` places the selected message in the composer as an editable create request. Send submits the draft for review. Use `im-tormie-note-review` to open the original Tormie review page, then reconcile the original task from its status row. Use `im-tormie-note-dismiss` to end the local wait and continue the conversation while leaving the original outcome unverified. A verified create or update shows `im-tormie-note-saved` with a versioned link in `im-tormie-note-open`.
 
 ## Nango and MCP access (GET-538)
 

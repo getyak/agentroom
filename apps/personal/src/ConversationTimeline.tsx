@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
-import { Clock3, FileText, Reply, Send } from "lucide-react";
+import { Clock3, FileText, NotebookPen, Reply, Send } from "lucide-react";
 import { ChatBubble, CopyMessageButton } from "./ChatMessage";
 import { MessageReactionChips, MessageReactionPicker } from "./MessageReactions";
 import { Avatar } from "./ContactAvatar";
@@ -16,6 +16,7 @@ const date = (value: string) => new Date(value).toLocaleDateString("zh-CN", { mo
 const runningStatuses = ["running", "verifying"];
 const pendingStatuses = ["queued", ...runningStatuses];
 const attentionStatuses = ["blocked", "failed", "unknown", "cancelled"];
+const tormieNoteDraftPrefix = "/tormie create\n";
 
 function queuedRunLabel(run: Run, runs: Run[]) {
   const waitingOn = (run.groupTask?.prerequisiteRunIds || []).map(id => runs.find(item => item.id === id)).filter(item => item?.status !== "completed");
@@ -49,7 +50,7 @@ function NoteStatisticsCard({ stats }: { stats: NoteStatistics }) {
   </section>;
 }
 
-export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend }: {
+export function ConversationTimeline({ thread, contacts, serviceAvatars, serviceImages = {}, limit, onMore, onReply, onContact, onSource, onRun, onReaction, onError, busy, onDecide, originalAction, onOpenChat, onEditTaskTeam, viewerId = "self", ownerControls = true, onOpenGroup, onDraftToFriend, onTormieDraft }: {
   viewerId?: string; ownerControls?: boolean; onOpenGroup?: (threadId: string) => void;
   thread: Thread; contacts: Contact[]; serviceAvatars: Record<string, PersonalServiceId>; serviceImages?: Record<string, string>; limit: number; onMore: (minimum?: number) => void; onReply: (message: Message) => void;
   onContact: (id: string) => void; onSource: (source: Attachment) => void;
@@ -58,6 +59,7 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
   onOpenChat?: (threadId: string) => void;
   onEditTaskTeam?: (decision: Decision) => void;
   onDraftToFriend?: (text: string) => void;
+  onTormieDraft?: (text: string) => void;
   originalAction?: (decision: Decision) => (() => void) | undefined;
 }) {
   const allRows = conversationRows(thread).filter(row => !(thread.kind === "group" && row.type === "reply" && !row.run.groupTask && !row.messages.length && !row.run.progress?.text && !row.run.remoteReconnecting && pendingStatuses.includes(row.run.status))), rows = allRows.slice(-limit * 2);
@@ -112,13 +114,21 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
     const active = pendingStatuses.includes(run.status) || run.status === "needs_input";
     const managedACP = thread.kind === "direct" && run.executionSnapshot?.runtime?.protocol === "acp" && Boolean(run.contextDispatch);
     const canStop = (run.groupTask || managedACP) && active && !run.cancelPending && !run.stopUnconfirmed;
+    const noteReview = ownerControls && viewerId === "self" && thread.kind === "direct" &&
+      run.status === "blocked" && run.remoteStatus === "input-required" && run.tormieNoteReview;
+    const canDismissNote = ownerControls && viewerId === "self" && thread.kind === "direct" &&
+      run.tormieNoteAction && run.externalTaskId && run.requiresReconciliation && !active;
     const action = !ownerControls ? null
       : canStop ? { action: "cancel", label: "停止" }
       : !active && (run.requiresReconciliation || (run.status !== "cancelled" && attentionStatuses.includes(run.status))) ? recovery(run) : null;
-    return <div className={`im-reply-state ${running && !activeStatus ? "in-progress" : ""} ${run.status === "queued" ? "queued" : ""} ${attentionStatuses.includes(run.status) ? "attention" : ""}`} data-testid="im-run-status" data-run-id={run.id}>
+    return <div className={`im-reply-state ${canDismissNote ? "im-note-action-state" : ""} ${running && !activeStatus ? "in-progress" : ""} ${run.status === "queued" ? "queued" : ""} ${attentionStatuses.includes(run.status) ? "attention" : ""}`} data-testid="im-run-status" data-run-id={run.id}>
       {thread.kind === "group" && !hasMessage && !run.progress?.text && <Avatar contact={contact ? { ...contact, avatar: contact.avatar ?? null, ...originalAvatar(run) } : undefined} size="small" />}
       <div role="status" aria-live="polite"><span className="im-reply-label">{running && <span className="im-typing-dots" aria-hidden="true"><i /><i /><i /></span>}{label}</span>{run.error && <p>{run.error}</p>}</div>
+      {noteReview && <a className="im-text-button im-note-action-link" href={noteReview.url} target="_blank"
+        rel="noopener noreferrer" data-testid="im-tormie-note-review">在 Tormie 审阅</a>}
       {action && <button className="im-text-button" disabled={busy === run.id} aria-label={action.action === "cancel" ? `停止${contact?.name || "助手"}的任务` : undefined} data-testid={run.groupTask ? `im-group-task-${action.action}` : managedACP && action.action === "cancel" ? "im-acp-stop" : "im-run-recovery"} onClick={() => onRun(run, action.action)}>{action.label}</button>}
+      {canDismissNote && <button type="button" className="im-text-button" disabled={busy === run.id} data-testid="im-tormie-note-dismiss"
+        title="结束本机等待，Tormie 原任务的结果仍待确认" onClick={() => onRun(run, "cancel")}>结束等待</button>}
     </div>;
   };
   const request = (decision: Decision) => {
@@ -151,6 +161,9 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
         {onDraftToFriend && ownerControls && viewerId === "self" && canDraftToFriend(thread, message, run) &&
           <button type="button" className="im-icon" aria-label="作为草稿发给好友" title="作为草稿发给好友"
             data-testid="im-draft-to-friend" onClick={() => onDraftToFriend(message.text)}><Send size={15} /></button>}
+        {onTormieDraft && message.text.trim() && message.text.length <= 30_000 - tormieNoteDraftPrefix.length && !/^\/tormie(?=\s|$)/.test(message.text) && !message.tormieNoteSaved &&
+          <button type="button" className="im-icon" aria-label="存到 Tormie" title="存到 Tormie"
+            data-testid="im-draft-tormie-note" onClick={() => onTormieDraft(tormieNoteDraftPrefix + message.text)}><NotebookPen size={15} /></button>}
         <MessageReactionPicker scope="im" messageId={message.id} disabled={busy === message.id}
           selected={selected} onSelect={emoji => chooseReaction(emoji, !selected(emoji))} />
       </div>}
@@ -167,6 +180,10 @@ export function ConversationTimeline({ thread, contacts, serviceAvatars, service
         {message.noteStatistics
           ? <NoteStatisticsCard stats={message.noteStatistics} />
           : <RichText text={message.text} onSource={sourceId => { const found = thread.messages.flatMap(item => item.attachments || []).find(source => source.id === sourceId); if (found) onSource(found); else onError("找不到这处引用的原始资料"); }} />}
+        {message.tormieNoteSaved && ownerControls && viewerId === "self" && thread.kind === "direct" &&
+          <div className="im-note-statistics-meta" data-testid="im-tormie-note-saved">
+            <a href={message.tormieNoteSaved.url} target="_blank" rel="noopener noreferrer" data-testid="im-tormie-note-open">在 Tormie 打开版本 {message.tormieNoteSaved.recordVersion}</a>
+          </div>}
         {message.roomieObservation && <details data-testid="roomie-advice-sources"><summary className="im-field-hint">主动建议 · 采样于 {new Date(message.roomieObservation.sampledAt).toLocaleString("zh-CN")}</summary>{message.roomieObservation.sources.map((source, index) => source.environment ? <p className="im-field-hint" key={index}>本机环境与配置 · {new Date(source.sampledAt).toLocaleString("zh-CN")}</p> : <button className="im-attachment" data-testid="roomie-advice-source" key={index} disabled={!onOpenChat} onClick={() => source.roomId && onOpenChat?.(source.roomId)}>{source.roomName || "来源群聊"} · {source.messageId?.slice(-8)}</button>)}</details>}
         {message.attachments?.map((source, i) => <button className="im-attachment" key={source.id || i} data-testid="im-message-attachment" onClick={() => onSource(source)}><FileText size={17} />{source.name}</button>)}
         {message.skippedContacts?.map(contact => <p className="im-field-hint" key={contact.id}>{contact.name} 未参与回复：{contact.reason}</p>)}

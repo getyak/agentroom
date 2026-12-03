@@ -1033,6 +1033,16 @@ function Messenger() {
   const canOpenRelationshipRoom = selectedRelationshipRoomId && (selectedRelationship?.state !== "history" ||
     matrix.snapshot?.rooms.some(room => room.id === selectedRelationshipRoomId && room.membership === "join"));
   const replyMessage = thread?.messages.find(m => m.id === draft.replyTo);
+  const canDraftTormieNote = thread?.kind === "direct" && !thread.purpose && !thread.sharedAgent && directContact?.a2aCard?.noteActions;
+  const draftTormieNote = (text: string) => {
+    if (composerText || draft.pending || draft.attachments.length || draft.replyTo || draft.workspaceFiles?.length) {
+      setError("请先处理当前草稿，再从这条消息起草笔记。");
+      return;
+    }
+    editDraft({ text });
+    setError("");
+    input.current?.focus();
+  };
   const mentionMatch = composerText.match(/(?:^|\s)@([a-z0-9_-]*)$/i);
   const mentionKey = `${selected}:${composerText}`;
   const mentionCandidates = thread?.kind === "group" && mentionMatch && mentionMatch.index !== undefined && mentionMatch.index + mentionMatch[0].length === composerText.length && mentionCaretAtEnd && dismissedMention !== mentionKey
@@ -1242,6 +1252,7 @@ function Messenger() {
         <div className="im-timeline" ref={timeline} data-testid="im-timeline" onScroll={e => { const node = e.currentTarget; nearBottom.current = node.scrollHeight - node.clientHeight - node.scrollTop < 100; if (nearBottom.current) setNewMessages(false); }}>
           {thread && thread.messages.length === 0 && thread.decisions.length === 0 && <div className="im-conversation-start"><Avatar contact={directContact} group={thread.kind === "group"} members={groupAvatarMembers(thread.memberIds, contacts)} size="large" /><h2>{thread.kind === "group" ? "伙伴到齐，开始聊吧。" : `和 ${directContact?.name || thread.title} 聊聊`}</h2><p>{thread.kind === "group" ? "成员会结合自己的角色选择回应；也可以 @ 指定一位伙伴。" : directContact?.instructions || directContact?.description || "发一条消息，开始这段对话。"}</p></div>}
           {thread && <ConversationTimeline onEditTaskTeam={proposal => setTaskTeamSource({ thread, proposal })} onOpenGroup={openThread} onOpenChat={openThread} thread={{ ...thread, decisions: thread.decisions.map(decision => ({ ...approvals.find(approval => approval.id === decision.id && approval.threadId === thread.id), ...decision })), runs: thread.runs.filter(run => !run.collaboration) }} contacts={contacts} serviceAvatars={serviceAvatars} serviceImages={serviceImages}
+            onTormieDraft={canDraftTormieNote ? draftTormieNote : undefined}
             onDraftToFriend={draftScope && directContact?.kind === "agent" ? text => {
               cancelNotificationRouting();
               setFriendDraft({ scope: draftScope, threadId: thread.id, text });
