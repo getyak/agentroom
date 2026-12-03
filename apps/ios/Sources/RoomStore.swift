@@ -44,6 +44,7 @@ final class RoomStore {
     private(set) var supportsPrivateReadPositions = false
     private(set) var supportsGroupReadPositions = false
     private(set) var sentAgentRequestsRevision: Int?
+    private(set) var ownedShareStatusesRevision: Int?
     private(set) var receivedAgentInvitations: [RoomReceivedAgentInvitation] = []
     private(set) var receivedAgentInvitationError: String?
     private(set) var receivedAgentInvitationLoad: UUID?
@@ -581,6 +582,7 @@ final class RoomStore {
             discardChangedFriendTimelines(from: contactState, to: state)
             contactState = state
             sentAgentRequestsRevision = state.cardSentRequests == true ? state.revision ?? 0 : nil
+            ownedShareStatusesRevision = state.cardOwnedShares == true ? state.revision ?? 0 : nil
             if state.liveActivityRegistration != true, agentRunActivities.route?.push != nil {
                 stopAgentRunActivity()
             }
@@ -2810,6 +2812,7 @@ final class RoomStore {
         sharedAccess = [:]
         pendingSharedRequests = [:]
         sentAgentRequestsRevision = nil
+        ownedShareStatusesRevision = nil
         receivedAgentInvitations = []
         receivedAgentInvitationCursor = nil
         receivedChatCursor = nil

@@ -412,6 +412,7 @@
 "Conversation access expired" = "对话授权已到期";
 "Sharing link revoked" = "分享链接已撤销";
 "Link ready to share" = "链接可分享";
+"Refresh shares" = "刷新分享";
 "Friendship ended" = "好友关系已结束";
 "Recipient no longer has access" = "原收件账号已失去访问权限";
 "Claimed %@" = "领取于 %@";

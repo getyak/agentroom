@@ -1949,9 +1949,27 @@ private struct RoomManageSharesView: View {
                     Button("Done", role: .cancel) { dismiss() }
                         .disabled(revoking)
                 }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await reload() }
+                    } label: {
+                        Label("Refresh shares", systemImage: "arrow.clockwise")
+                    }
+                    .disabled(loading || revoking)
+                    .accessibilityIdentifier("room-refresh-agent-shares")
+                }
             }
-            .task { await reload() }
+            .task {
+                await reload()
+                while store.ownedShareStatusesRevision != nil && !Task.isCancelled {
+                    do { try await Task.sleep(for: .seconds(30)) } catch { return }
+                    await reload()
+                }
+            }
             .refreshable { await reload() }
+            .onChange(of: store.ownedShareStatusesRevision) { _, _ in
+                Task { await reload() }
+            }
             .onChange(of: store.accountSessionID) { _, _ in
                 shares = nil
                 toRevoke = nil
@@ -1972,13 +1990,16 @@ private struct RoomManageSharesView: View {
     }
 
     private func reload() async {
-        guard !loading, !revoking else { return }
+        guard !loading, !revoking, !Task.isCancelled else { return }
+        let session = store.accountSessionID
         loading = true
+        defer { loading = false }
         problem = nil
-        if let current = await store.listShares(agent, reportError: { problem = $0 }) {
-            shares = current
-        }
-        loading = false
+        let current = await store.listShares(agent, reportError: { error in
+            if store.accountSessionID == session && !Task.isCancelled { problem = error }
+        })
+        guard store.accountSessionID == session, !Task.isCancelled, let current else { return }
+        shares = current
     }
 
     private func revoke(_ share: RoomShare) {

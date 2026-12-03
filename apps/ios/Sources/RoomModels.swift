@@ -655,6 +655,7 @@ struct FriendState: Decodable, Sendable {
     let cardShareExpiration: Bool?
     let cardShareApproval: Bool?
     let cardSentRequests: Bool?
+    let cardOwnedShares: Bool?
     let managedMatrix: Bool?
     let messageReplies: Bool?
     let messageReactions: Bool?
