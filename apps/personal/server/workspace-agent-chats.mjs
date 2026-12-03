@@ -47,10 +47,12 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     requireThread(threadId);
     const attached = Boolean(command.attachments?.length);
     const ownerMessageId = thread => thread.messages.findLast(message => message.role === 'user' && message.contactId === 'self')?.id;
+    // Previous relay releases serialized text-only sends with the client ID first.
+    const previousInput = attached ? undefined : { clientId: command.clientId, text: command.text };
     const receipt = store.idempotent('threads:' + threadId + ':messages', command.clientId, command, () => {
       const accepted = appendMessage(requireThread(threadId), command);
       return attached ? { ownedMessageId: ownerMessageId(accepted) } : accepted;
-    });
+    }, previousInput);
     onThreadChanged(threadId, true);
     const detail = threadDetail(requireThread(threadId));
     return attached ? { ...detail, ownedMessageId: receipt.ownedMessageId ?? ownerMessageId(receipt) } : detail;
@@ -61,7 +63,7 @@ export function createWorkspaceAgentChats({ store, messenger, selectedAgents, ap
     const thread = requireThread(request.threadId);
     if (threadAgent(thread) !== request.agentId) throw missing();
     if (request.operation === 'read') return threadDetail(thread);
-    if (request.operation === 'send') return send(thread.id, { clientId: request.clientId, text: request.text });
+    if (request.operation === 'send') return send(thread.id, { text: request.text, clientId: request.clientId });
     throw missing();
   }
 

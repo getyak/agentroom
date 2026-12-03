@@ -4,6 +4,7 @@ type ReceiptScope = { actorCode: string; sourceId: string; agentId: string; thre
 
 export type OwnedSendReceipt = ReceiptScope & { threadId: string; clientId: string; recordedAt: number; draft?: AccountDraftReceipt };
 type ReceiptHistory = Pick<History, "state" | "replaceState">;
+type ReceiptStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const receiptKey = "agentroomOwnedSendReceipt";
 const receiptLifetime = 120_000;
 const identifier = /^[A-Za-z0-9_-]{1,128}$/;
@@ -29,7 +30,11 @@ export function matchesOwnedSendScope(receipt: OwnedSendReceipt, scope: ReceiptS
 }
 
 export function readOwnedSendReceipt(state: unknown, scope: ReceiptScope): OwnedSendReceipt | undefined {
-  const saved = record(record(state)?.[receiptKey]);
+  return parseReceipt(record(state)?.[receiptKey], scope);
+}
+
+function parseReceipt(value: unknown, scope: ReceiptScope): OwnedSendReceipt | undefined {
+  const saved = record(value);
   if (!saved || typeof saved.actorCode !== "string" || typeof saved.sourceId !== "string" ||
       typeof saved.agentId !== "string" || typeof saved.threadId !== "string" || !identifier.test(saved.threadId) ||
       typeof saved.clientId !== "string" || !clientIdPattern.test(saved.clientId) ||
@@ -42,6 +47,10 @@ export function readOwnedSendReceipt(state: unknown, scope: ReceiptScope): Owned
   return matchesOwnedSendScope(receipt, scope) ? receipt : undefined;
 }
 
+function publicReceipt({ actorCode, sourceId, agentId, threadId, clientId, recordedAt, draft }: OwnedSendReceipt): OwnedSendReceipt {
+  return { actorCode, sourceId, agentId, threadId, clientId, recordedAt, ...(draft && { draft }) };
+}
+
 export function ownedSendReceiptExpired(receipt: OwnedSendReceipt, now = Date.now()) {
   const age = now - receipt.recordedAt;
   return age < 0 || age >= receiptLifetime;
@@ -50,10 +59,46 @@ export function ownedSendReceiptExpired(receipt: OwnedSendReceipt, now = Date.no
 export function storeOwnedSendReceipt(history: ReceiptHistory, receipt: OwnedSendReceipt) {
   const existing = record(history.state);
   if (history.state !== null && !existing) return;
-  const { actorCode, sourceId, agentId, threadId, clientId, recordedAt, draft } = receipt;
   try {
-    history.replaceState({ ...existing, [receiptKey]: { actorCode, sourceId, agentId, threadId, clientId, recordedAt, ...(draft && { draft }) } }, "");
+    history.replaceState({ ...existing, [receiptKey]: publicReceipt(receipt) }, "");
   } catch { /* The active tab can still check its in-memory receipt. */ }
+}
+
+function desktopStorageKey({ actorCode, sourceId, agentId }: ReceiptScope) {
+  return `agentroom.desktopOwnedSendReceipts.${JSON.stringify([actorCode, sourceId, agentId])}`;
+}
+
+function desktopReceipts(storage: ReceiptStorage, scope: ReceiptScope): OwnedSendReceipt[] {
+  const saved: unknown = JSON.parse(storage.getItem(desktopStorageKey(scope)) ?? "[]");
+  if (!Array.isArray(saved)) return [];
+  return saved.flatMap(item => {
+    const receipt = parseReceipt(item, { ...scope, threadId: undefined });
+    return receipt ? [receipt] : [];
+  });
+}
+
+export function readDesktopOwnedSendReceipt(scope: ReceiptScope, storage?: ReceiptStorage) {
+  try {
+    return desktopReceipts(storage ?? sessionStorage, scope).find(receipt => matchesOwnedSendScope(receipt, scope));
+  } catch { /* The receipt cannot be recovered when tab storage is unavailable. */ }
+}
+
+export function storeDesktopOwnedSendReceipt(receipt: OwnedSendReceipt, storage?: ReceiptStorage) {
+  try {
+    const tab = storage ?? sessionStorage;
+    const remaining = desktopReceipts(tab, receipt).filter(previous => previous.threadId !== receipt.threadId);
+    tab.setItem(desktopStorageKey(receipt), JSON.stringify([publicReceipt(receipt), ...remaining]));
+  } catch { /* The active chat can still check its in-memory receipt. */ }
+}
+
+export function clearDesktopOwnedSendReceipt(receipt: OwnedSendReceipt, storage?: ReceiptStorage) {
+  try {
+    const tab = storage ?? sessionStorage;
+    const key = desktopStorageKey(receipt);
+    const remaining = desktopReceipts(tab, receipt).filter(previous => previous.clientId !== receipt.clientId);
+    if (remaining.length) tab.setItem(key, JSON.stringify(remaining));
+    else tab.removeItem(key);
+  } catch { /* A stale receipt can only perform another read. */ }
 }
 
 export function clearOwnedSendReceipt(history: ReceiptHistory, clientId: string) {

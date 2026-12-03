@@ -70,7 +70,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     return { markdown: 'Isolated Agent reply' };
   };
   app = await createPersonalServer({
-    dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
+    dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin, workspaceDiscovery: true,
     async friendsFetch(url, options) {
       const input = JSON.parse(options?.body ?? 'null');
       const action = input?.action;
@@ -121,6 +121,9 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal((await desktop('/mobile/v1/state')).status, 404);
   const state = await ok(mobile('/state'));
   assert.equal(state.sourceId, sourceId);
+  const available = await eventually(() => friendsAction('mobile-source-list', { includeDiscovered: true }, phone.sessionToken),
+    reply => reply.body.sources?.some(source => source.id === sourceId && source.webChat?.online));
+  assert.equal(available.body.sources.find(source => source.id === sourceId).origin, sourceOrigin);
   assert.equal(state.explicitShareAudience, true);
   assert.equal(state.shareExpiration, true);
   assert.equal(state.shareApproval, true);
@@ -274,6 +277,30 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     createdAt: run.createdAt, startedAt: run.startedAt, finishedAt: run.finishedAt }]);
   assert.ok(detail.thread.messages.some(item => item.id === run.messageId && item.role === 'user'));
   assert.equal((await request(mobileBase + runPath, null, { token: wrongProof, headers: { 'X-AgentRoom-Device': deviceToken } })).status, 401);
+
+  const typed = { text: 'Retry the same text after reconnecting', clientId: randomUUID() };
+  const direct = await ok(mobile('/threads/' + initial.id + '/messages', typed));
+  const added = direct.thread.messages.find(item => item.role === 'user' && item.text === typed.text);
+  assert.ok(added);
+  const scope = { actorCode: phone.profile.code, sourceId };
+  const sendThroughAccount = { ...scope, agentId: 'agent_pi', threadId: initial.id, operation: 'send', ...typed };
+  const { requestId: replayId } = await ok(friendsAction('owned-workspace-submit', sendThroughAccount, phone.sessionToken));
+  const replayed = await eventually(() => friendsAction('owned-workspace-result', { ...scope, requestId: replayId }, phone.sessionToken),
+    reply => reply.body.state === 'complete');
+  assert.deepEqual(replayed.body.thread?.messages.filter(item => item.role === 'user' && item.text === typed.text).map(item => item.id), [added.id]);
+  const oldRelayFingerprint = digest(JSON.stringify({ clientId: typed.clientId, text: typed.text }));
+  app.store.db.prepare('UPDATE idempotency SET fingerprint=? WHERE route=? AND key=?')
+    .run(oldRelayFingerprint, 'threads:' + initial.id + ':messages', typed.clientId);
+  const migrated = await ok(mobile('/threads/' + initial.id + '/messages', typed));
+  assert.deepEqual(migrated.thread.messages.filter(item => item.role === 'user' && item.text === typed.text).map(item => item.id), [added.id]);
+  const changed = { ...sendThroughAccount, text: 'Different text on the same send' };
+  assert.equal((await friendsAction('owned-workspace-submit', changed, phone.sessionToken)).status, 409);
+  const { requestId: conflictingId } = await ok(desktop('/friends', { action: 'owned-workspace-submit', ...changed }));
+  const rejected = await eventually(() => desktop('/friends', { action: 'owned-workspace-result', ...scope, requestId: conflictingId }),
+    reply => reply.body.state === 'complete');
+  assert.equal(rejected.body.unavailable, true);
+  const persisted = await ok(desktop('/threads/' + initial.id));
+  assert.deepEqual(persisted.messages.filter(item => item.role === 'user').map(item => item.text), [message.text, typed.text]);
 
   const share = await ok(mobile('/agents/agent_pi/share', { clientId: randomUUID() }));
   assert.equal((await ok(mobile('/agents/agent_pi/shares'))).shares[0].id, share.cardId);
@@ -570,7 +597,7 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   for (const mismatch of [{ threadId: 'differentThread' }, { agentId: 'agent_codex' }, { sourceId: 'otherSource' }, { clientId: randomUUID() }]) {
     assert.equal((await action('owned-workspace-result', { ...receipt, ...mismatch }, settings)).status, 404);
   }
-  assert.equal((await action('owned-workspace-result', receipt, { token: source.sessionToken })).status, 401);
+  assert.equal((await action('owned-workspace-result', receipt, { token: source.sessionToken })).status, 404);
   assert.equal((await action('owned-workspace-result', { ...receipt, requestId: heldSendResult }, settings)).status, 400);
   assert.equal((await action('owned-workspace-result', { ...receipt, text: send.text }, settings)).status, 400);
   const nonSend = randomUUID();
@@ -671,6 +698,13 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const bounded = await execute({ operation: 'read', threadId: original.id, clientId: randomUUID() });
   assert.equal(bounded.thread.truncated, true);
   assert.equal(bounded.thread.messages.length, 100);
+  await app.close();
+  app = undefined;
+  const offline = await ok(action('mobile-source-list', { includeDiscovered: true }, { token: source.sessionToken }));
+  const configuredSource = offline.sources.find(source => source.id === sourceId);
+  assert.equal(configuredSource?.origin, options.mobileCompanion.publicOrigin);
+  assert.deepEqual(configuredSource.webChat, { online: false });
+  assert.equal((await action('owned-workspace-submit', { ...stopped, clientId: randomUUID() }, settings)).status, 503);
 });
 
 async function eventually(read, matches) {
@@ -764,4 +798,117 @@ test('a desktop without companion configuration publishes its own catalog after 
   assert.ok(catalog.agents.some(agent => agent.name === 'Codex'));
   assert.ok(!catalog.agents.some(agent => agent.name === 'Pi'));
   assert.equal(app.mobileCompanion, null);
+});
+
+test('signed-in iPhone and Web use an unconfigured Mac Agent on its original thread', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agentroom-account-workspace-'));
+  const codes = new Map();
+  let clock = Date.now();
+  let friends, mac;
+  t.after(async () => {
+    try { await mac?.close(); } finally {
+      await friends?.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  friends = await openFriendsService({ dataDir: join(directory, 'friends'), clock: () => clock,
+    sendCode: (email, code) => { codes.set(email, code); } });
+  const endpoint = friends.origin + '/api/friends';
+  const email = 'automatic-access-owner@example.test';
+  const action = (action, fields, { token, cookie } = {}) => request(endpoint, { action, ...fields }, {
+    token, headers: { Origin: friends.origin, ...(cookie && { Cookie: cookie }) },
+  });
+  async function login(address, browser = false) {
+    const credentials = browser ? {} : { token: token() };
+    const { challengeId } = await ok(action('auth-start', { email: address }, credentials));
+    const verified = await action('auth-verify', { challengeId, code: codes.get(address), name: 'Fixture Account' }, credentials);
+    assert.equal(verified.status, 200);
+    clock += 61_000;
+    const { profile, sessionToken } = verified.body;
+    return { actorCode: profile.code, ...(browser ? { cookie: verified.cookie.split(';')[0] } : { token: sessionToken }) };
+  }
+  const phone = await login(email);
+  const secondDevice = await login(email);
+  const web = await login(email, true);
+  const stranger = await login('automatic-access-outsider@example.test');
+  let invocations = 0;
+  mac = await createPersonalServer({
+    dataDir: join(directory, 'mac'), port: 0, friendsOrigin: friends.origin,
+    workspaceDiscovery: true, assistantManager: false,
+    discoverLocalAgents: async () => ({ agents: [{ id: 'pi', name: 'Pi', installed: true,
+      auth: { status: 'configured' }, execution: { supported: true } }] }),
+    executeLocalAgent: async () => { invocations++; return { markdown: 'Reply from the source Mac' }; },
+  });
+  const local = await mac.listen();
+  const desktop = (path, body) => request('http://127.0.0.1:' + local.port + '/api' + path, body);
+  const start = await ok(desktop('/friends', { action: 'auth-start', email }));
+  const owner = await ok(desktop('/friends', { action: 'auth-verify', challengeId: start.challengeId, code: codes.get(email) }));
+  const actorCode = owner.profile.code;
+  assert.equal(phone.actorCode, actorCode);
+  assert.equal(web.actorCode, actorCode);
+  assert.equal((await desktop('/mobile/v1/state')).status, 404);
+  await ok(desktop('/contacts/local', { agentIds: ['pi'], clientId: randomUUID() }));
+  const connector = mac.store.put('connection', { id: 'fixture-connector', name: 'Fixture connector', type: 'a2a', url: 'https://connector.example.test' });
+  const connectorId = 'connection_' + connector.id;
+  const imported = mac.store.put('connection', { id: 'fixture-imported', name: 'Imported Agent', type: 'a2a', url: 'https://peer.example.test/agent',
+    node: { id: 'peer-device', name: 'Peer Mac', agentId: 'shared-agent', origin: 'https://peer.example.test' } });
+  const importedId = 'connection_' + imported.id;
+  await ok(desktop('/contacts'));
+  await ok(desktop('/chats', { kind: 'direct', memberIds: [connectorId], clientId: randomUUID() }));
+  const importedChat = await ok(desktop('/chats', { kind: 'direct', memberIds: [importedId], clientId: randomUUID() }));
+  const agentId = 'agent_pi';
+  const original = await ok(desktop('/chats', { kind: 'direct', memberIds: [agentId], clientId: randomUUID() }));
+
+  const catalog = await eventually(() => action('mobile-source-list', { includeDiscovered: true }, phone), reply =>
+    !!reply.body.sources?.some(source => source.webChat?.online && source.agents.some(agent => agent.id === connectorId)));
+  const source = catalog.body.sources.find(source => source.webChat?.online && source.agents.some(agent => agent.id === connectorId));
+  assert.ok(source.agents.some(agent => agent.id === agentId));
+  assert.ok(source.agents.every(agent => agent.id !== importedId));
+  assert.equal(source.origin, undefined);
+  const scope = { actorCode, sourceId: source.id };
+  const indexed = await eventually(() => action('owned-agent-thread-index', { actorCode }, phone), reply =>
+    !!reply.body.threads?.some(thread => thread.sourceId === source.id && thread.id === original.id));
+  assert.ok(indexed.body.threads.every(thread => thread.id !== importedChat.id));
+  const webCatalog = await ok(action('owned-agent-sources', { actorCode }, web));
+  const webSource = webCatalog.sources.find(item => item.id === source.id);
+  assert.deepEqual(webSource?.webChat, { online: true });
+  assert.equal(webSource.webApprovalPreview, undefined);
+  assert.deepEqual((await ok(action('mobile-source-list', { includeDiscovered: true }, stranger))).sources, []);
+  const opening = { agentId, operation: 'open', clientId: randomUUID() };
+  assert.equal((await action('owned-workspace-submit', { ...scope, ...opening }, stranger)).status, 409);
+  assert.equal((await action('owned-workspace-submit', { ...scope, ...opening, actorCode: stranger.actorCode }, stranger)).status, 404);
+  assert.equal((await action('owned-workspace-claim', { ...scope, epoch: clock + 1, claim: token() }, phone)).status, 404);
+
+  async function run(command, device) {
+    const { requestId } = await ok(action('owned-workspace-submit', { ...scope, agentId, ...command }, device));
+    const result = await eventually(() => action('owned-workspace-result', { ...scope, requestId }, device),
+      reply => reply.body.state === 'complete');
+    assert.equal(result.body.thread.id, original.id);
+    return { requestId, thread: result.body.thread };
+  }
+  const opened = await run(opening, phone);
+  assert.equal((await action('owned-workspace-result', { ...scope, requestId: opened.requestId }, secondDevice)).status, 404);
+  assert.equal((await action('owned-workspace-result', { ...scope, requestId: opened.requestId }, web)).status, 404);
+  const send = { operation: 'send', threadId: original.id, clientId: randomUUID(), text: 'Continue from iPhone' };
+  await run(send, phone);
+  await run(send, phone);
+  const current = await eventually(() => desktop('/threads/' + original.id), reply =>
+    !!reply.body.messages?.some(message => message.role === 'assistant' && message.text === 'Reply from the source Mac'));
+  assert.equal(current.body.messages.filter(message => message.text === send.text).length, 1);
+  assert.equal(invocations, 1);
+  const webRead = await run({ operation: 'read', threadId: original.id, clientId: randomUUID() }, web);
+  assert.ok(webRead.thread.messages.some(message => message.text === 'Reply from the source Mac'));
+
+  const sessions = await ok(action('auth-sessions', { actorCode }, phone));
+  const phoneSession = sessions.sessions.find(session => session.current);
+  assert.ok(phoneSession);
+  await ok(action('auth-revoke-session', { actorCode, sessionId: phoneSession.id }, web));
+  assert.equal((await action('owned-workspace-result', { ...scope, requestId: opened.requestId }, phone)).status, 401);
+  assert.equal((await action('owned-workspace-submit', { ...scope, ...opening }, phone)).status, 401);
+  await run({ ...opening, clientId: randomUUID() }, secondDevice);
+
+  await ok(action('owned-agent-source-remove', scope, web));
+  assert.equal((await action('owned-workspace-submit', { ...scope, ...opening }, secondDevice)).status, 404);
+  assert.equal((await action('owned-workspace-submit', { ...scope, ...opening }, web)).status, 404);
+  assert.equal((await ok(desktop('/threads/' + original.id))).id, original.id);
 });

@@ -136,6 +136,16 @@ final class RoomStore {
         let value: String
     }
 
+    private struct AccountWorkspaceAgentRoute: Equatable {
+        let sourceID: String
+        let agentID: String
+        let version = UUID()
+
+        var id: String { sourceID + "/" + agentID }
+    }
+
+    private typealias AccountWorkspaceThread = RoomAccountWorkspaceThreadIndex.Entry
+
     private struct DecisionRoute {
         let source: SourceRoute
         let version: Int
@@ -278,6 +288,10 @@ final class RoomStore {
     private var sourceStates: [String: SourceState] = [:]
     @ObservationIgnored private var sourceStateReads = RoomApprovalNoticeSourceReads()
     @ObservationIgnored private var accountSources: [AccountSourceDirectory.Entry] = []
+    @ObservationIgnored private var accountWorkspaceRoutes: [String: AccountWorkspaceAgentRoute] = [:]
+    @ObservationIgnored private var accountWorkspaceIndex: [String: AccountWorkspaceThread] = [:]
+    @ObservationIgnored private var accountWorkspaceRecent: [String: AccountWorkspaceThread] = [:]
+    @ObservationIgnored private var accountWorkspaceLoads: [String: UUID] = [:]
     @ObservationIgnored private var retiredSourceIds = Set<String>()
     private var onlineSources: Set<String> = []
     @ObservationIgnored private var contactState: FriendState?
@@ -759,25 +773,37 @@ final class RoomStore {
 
     private func refreshSourceState(_ current: AccountCredentials) async {
         let service = FriendsTransport(http: http, origin: current.origin)
-        let lists: [String: [String]] = supportsSourceRetirement && !sourceCredentials.isEmpty
-            ? ["knownSourceIds": sourceCredentials.prefix(100).map(\.sourceId)] : [:]
+        let sessionID = accountSessionID
+        func isCurrent() -> Bool {
+            !Task.isCancelled && accountSessionID == sessionID && account?.token == current.token
+        }
+        let knownSources = Set(sourceCredentials.map(\.sourceId)).union(accountSources.map(\.id))
+        let lists: [String: [String]] = supportsSourceRetirement && !knownSources.isEmpty
+            ? ["knownSourceIds": Array(knownSources.sorted().prefix(100))] : [:]
         let flags = contactState?.mobileSourceDiscovery == true ? ["includeDiscovered": true] : [:]
         if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token,
                                                       flags: flags, lists: lists),
-           !Task.isCancelled, account?.token == current.token {
+           isCurrent() {
             _ = forgetRetiredSources(directory.retiredSourceIds ?? [])
             accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }
+            updateAccountWorkspaceRoutes()
             discoveredMatrixConnections = (directory.matrixConnections ?? []).filter { connection in
                 connection.origin.scheme == "https" && RoomHTTP.origin(connection.origin.absoluteString) == connection.origin
             }
             rebuild()
+            if !accountWorkspaceRoutes.isEmpty,
+               let index = try? await service.action(RoomAccountWorkspaceThreadIndex.self, "owned-agent-thread-index",
+                   token: current.token, fields: ["actorCode": current.profile.code]), isCurrent() {
+                accountWorkspaceIndex = Dictionary(index.threads.filter(accountWorkspaceAllows).map { ($0.chatID, $0) },
+                                                   uniquingKeysWith: { first, _ in first })
+                accountWorkspaceRecent = accountWorkspaceRecent.filter { accountWorkspaceIndex[$0.key] == nil }
+            }
         }
         for source in sourceCredentials {
-            if Task.isCancelled { break }
-            guard account?.token == current.token else { return }
+            guard isCurrent() else { return }
             _ = await refreshPairedSource(SourceTransport(http: http, account: current, source: source))
         }
-        if account?.token == current.token { rebuild() }
+        if isCurrent() { rebuild() }
     }
 
     private func refreshPairedSource(_ transport: SourceTransport, forNotice: Bool = false,
@@ -893,6 +919,7 @@ final class RoomStore {
         retiredSourceIds.formUnion(newlyRetired)
         sourceCredentials.removeAll { retiredSourceIds.contains($0.sourceId) }
         accountSources.removeAll { retiredSourceIds.contains($0.id) }
+        updateAccountWorkspaceRoutes()
         try? RoomKeychain.save(sourceCredentials, key: "sources")
         for id in newlyRetired { discardSourceState(id) }
         return true
@@ -903,15 +930,81 @@ final class RoomStore {
             guard let cached = sharedCards[agent.id], cached.canRead else { return nil }
             return sharedChat(cached.card)
         }
-        guard let route = agentRoutes[agent.id], let transport = source(route.sourceId) else {
-            errorMessage = "Pair this workspace from the Agent tab before starting a conversation."
+        let relay = accountWorkspaceRoutes[agent.id]
+        if let route = agentRoutes[agent.id], let transport = source(route.sourceId),
+           onlineSources.contains(route.sourceId) || relay == nil {
+            return await perform(default: nil) {
+                let result = try await transport.call(SourceThread.self, "agents/\(route.value)/open",
+                                                      body: ["clientId": UUID().uuidString])
+                guard self.isCurrentSource(transport), let thread = result.thread else { return nil }
+                return self.retain(thread, sourceId: route.sourceId)
+            }
+        }
+        guard let relay, let current = account else {
+            errorMessage = String(localized: "This workspace is unavailable. Refresh Agents to check its connection.")
             return nil
         }
         return await perform(default: nil) {
-            let result = try await transport.call(SourceThread.self, "agents/\(route.value)/open",
-                                                  body: ["clientId": UUID().uuidString])
-            guard self.isCurrentSource(transport), let thread = result.thread else { return nil }
-            return self.retain(thread, sourceId: route.sourceId)
+            let thread = try await self.accountWorkspaceThread(.open(clientID: UUID().uuidString), route: relay, account: current)
+            return self.retainAccountWorkspaceThread(thread, route: relay)
+        }
+    }
+
+    private func accountWorkspaceAllows(_ thread: AccountWorkspaceThread) -> Bool {
+        thread.id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil &&
+            accountWorkspaceRoutes[thread.sourceId + "/" + thread.agentId] != nil
+    }
+
+    private func updateAccountWorkspaceRoutes() {
+        var routes: [String: AccountWorkspaceAgentRoute] = [:]
+        for source in accountSources where source.webChat != nil {
+            for agent in source.agents {
+                let id = source.id + "/" + agent.id
+                routes[id] = accountWorkspaceRoutes[id] ?? .init(sourceID: source.id, agentID: agent.id)
+            }
+        }
+        accountWorkspaceRoutes = routes
+        let departed = accountWorkspaceIndex.values.filter { !accountWorkspaceAllows($0) } +
+            accountWorkspaceRecent.values.filter { !accountWorkspaceAllows($0) }
+        for thread in departed {
+            accountWorkspaceIndex.removeValue(forKey: thread.chatID)
+            accountWorkspaceRecent.removeValue(forKey: thread.chatID)
+            accountWorkspaceLoads.removeValue(forKey: thread.chatID)
+            messages.removeValue(forKey: thread.chatID)
+        }
+    }
+
+    private func accountWorkspaceThreadRoute(_ chatID: String) -> (agent: AccountWorkspaceAgentRoute, threadID: String)? {
+        if let thread = accountWorkspaceRecent[chatID] ?? accountWorkspaceIndex[chatID],
+           let route = accountWorkspaceRoutes[thread.sourceId + "/" + thread.agentId] {
+            return (route, thread.id)
+        }
+        guard let paired = threadRoutes[chatID],
+              let thread = sourceStates[paired.sourceId]?.threads.first(where: { $0.id == paired.value }),
+              let route = accountWorkspaceRoutes[paired.sourceId + "/" + thread.agentId] else { return nil }
+        return (route, thread.id)
+    }
+
+    private func accountWorkspaceThread(_ command: RoomAccountWorkspaceCommand, route: AccountWorkspaceAgentRoute,
+                                        account current: AccountCredentials) async throws -> SourceState.Thread {
+        let sessionID = accountSessionID
+        func isCurrent() -> Bool {
+            !Task.isCancelled && accountSessionID == sessionID && account?.token == current.token &&
+                accountWorkspaceRoutes[route.id] == route
+        }
+        do {
+            let thread = try await FriendsTransport(http: http, origin: current.origin).accountWorkspaceThread(
+                account: current, sourceID: route.sourceID, agentID: route.agentID, command: command, isCurrent: isCurrent
+            )
+            guard isCurrent() else { throw CancellationError() }
+            return thread
+        } catch {
+            guard isCurrent() else { throw CancellationError() }
+            if (error as? RoomServerError)?.code == "owned_workspace_offline" {
+                throw RoomServerError(status: 503, message: String(localized: "The Mac is offline. Try again when it reconnects."),
+                                      code: "owned_workspace_offline")
+            }
+            throw error
         }
     }
 
@@ -1308,7 +1401,14 @@ final class RoomStore {
             await loadFriendMessages(chat, account: current)
             return
         }
-        guard let route = threadRoutes[chat.id], let transport = source(route.sourceId) else { return }
+        let relay = accountWorkspaceThreadRoute(chat.id)
+        guard let route = threadRoutes[chat.id], let transport = source(route.sourceId),
+              onlineSources.contains(route.sourceId) || relay == nil else {
+            if let relay {
+                await loadAccountWorkspaceMessages(chat.id, threadID: relay.threadID, route: relay.agent, account: current)
+            }
+            return
+        }
         do {
             let result = try await transport.call(SourceThread.self, "threads/\(route.value)")
             guard !Task.isCancelled, isCurrentSource(transport), let thread = result.thread, thread.id == route.value else { return }
@@ -1319,6 +1419,26 @@ final class RoomStore {
             if status == 401 || status == 403 {
                 messages.removeValue(forKey: chat.id)
             }
+        }
+    }
+
+    private func loadAccountWorkspaceMessages(_ chatID: String, threadID: String, route: AccountWorkspaceAgentRoute,
+                                              account current: AccountCredentials) async {
+        guard accountWorkspaceLoads[chatID] == nil else { return }
+        let attempt = UUID()
+        accountWorkspaceLoads[chatID] = attempt
+        defer {
+            if accountWorkspaceLoads[chatID] == attempt { accountWorkspaceLoads.removeValue(forKey: chatID) }
+        }
+        do {
+            let thread = try await accountWorkspaceThread(.read(threadID: threadID, clientID: UUID().uuidString),
+                                                         route: route, account: current)
+            guard accountWorkspaceLoads[chatID] == attempt else { return }
+            _ = retainAccountWorkspaceThread(thread, route: route)
+        } catch {
+            guard !Task.isCancelled, accountWorkspaceLoads[chatID] == attempt,
+                  let status = (error as? RoomServerError)?.status, [401, 403, 404].contains(status) else { return }
+            messages.removeValue(forKey: chatID)
         }
     }
 
@@ -2044,13 +2164,21 @@ final class RoomStore {
                 }
                 self.rebuild()
             } else {
-                guard let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId) else {
+                let relay = self.accountWorkspaceThreadRoute(chat.id)
+                if let route = self.threadRoutes[chat.id], let transport = self.source(route.sourceId),
+                   self.onlineSources.contains(route.sourceId) || relay == nil {
+                    let result = try await transport.call(SourceThread.self, "threads/\(route.value)/messages",
+                        body: ["text": trimmed, "clientId": receipt])
+                    guard self.isCurrentSource(transport), let thread = result.thread else { return false }
+                    _ = self.retain(thread, sourceId: route.sourceId)
+                } else if let relay {
+                    let thread = try await self.accountWorkspaceThread(.send(threadID: relay.threadID, clientID: receipt, text: trimmed),
+                                                                       route: relay.agent, account: current)
+                    self.accountWorkspaceLoads.removeValue(forKey: chat.id)
+                    _ = self.retainAccountWorkspaceThread(thread, route: relay.agent)
+                } else {
                     throw RoomServerError(status: 0, message: "The workspace is unavailable. Your draft is still here.")
                 }
-                let result = try await transport.call(SourceThread.self, "threads/\(route.value)/messages",
-                    body: ["text": trimmed, "clientId": receipt])
-                guard self.isCurrentSource(transport), let thread = result.thread else { return false }
-                _ = self.retain(thread, sourceId: route.sourceId)
             }
             self.finishReceipt(key)
             return true
@@ -2705,8 +2833,8 @@ final class RoomStore {
     func organization(of chat: RoomChat) -> RoomConversationPreference? {
         guard let preferences = conversationPreferences else { return nil }
         let key = chat.preferenceKey
-        if chat.kind == .agent, let route = threadRoutes[chat.id] {
-            guard accountSources.contains(where: { $0.id == route.sourceId }) else { return nil }
+        if chat.kind == .agent, !chat.id.hasPrefix("shared/"), accountWorkspaceIndex[chat.id] == nil {
+            guard let route = threadRoutes[chat.id], accountSources.contains(where: { $0.id == route.sourceId }) else { return nil }
             if let saved = preferences[key] { return saved }
             guard sourceStates[route.sourceId]?.indexedThreadIds?.contains(route.value) == true else { return nil }
         }
@@ -3184,6 +3312,10 @@ final class RoomStore {
         noticeFocus = nil
         noticeApprovalAuthority = nil
         accountSources = []
+        accountWorkspaceRoutes = [:]
+        accountWorkspaceIndex = [:]
+        accountWorkspaceRecent = [:]
+        accountWorkspaceLoads = [:]
         discoveredMatrixConnections = []
         retiredSourceIds = []
         messages = [:]
@@ -3514,15 +3646,43 @@ final class RoomStore {
         rebuild()
     }
 
+    private func accountWorkspaceOnline(_ sourceID: String) -> Bool {
+        accountSources.first(where: { $0.id == sourceID })?.webChat?.online == true
+    }
+
     private func roomChat(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
-        RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title,
-                 summary: onlineSources.contains(sourceId) ? thread.summary ?? "" : "Workspace unavailable",
+        let relayAvailable = accountWorkspaceRoutes[sourceId + "/" + thread.agentId] != nil && accountWorkspaceOnline(sourceId)
+        let summary = onlineSources.contains(sourceId) || relayAvailable ? thread.summary ?? "" : "Workspace unavailable"
+        return RoomChat(id: "workspace/" + sourceId + "/" + thread.id, title: thread.title, summary: summary,
+                        kind: .agent, time: thread.updatedAt, unreadCount: 0)
+    }
+
+    private func relayChat(_ thread: AccountWorkspaceThread) -> RoomChat {
+        RoomChat(id: thread.chatID, title: thread.title,
+                 summary: accountWorkspaceOnline(thread.sourceId) ? "" : String(localized: "Workspace unavailable"),
                  kind: .agent, time: thread.updatedAt, unreadCount: 0)
+    }
+
+    private func retainAccountWorkspaceThread(_ thread: SourceState.Thread, route: AccountWorkspaceAgentRoute) -> RoomChat {
+        let chatID = "workspace/" + route.sourceID + "/" + thread.id
+        let activity = [thread.updatedAt, thread.messages?.last?.createdAt, accountWorkspaceIndex[chatID]?.updatedAt,
+                        accountWorkspaceRecent[chatID]?.updatedAt].compactMap { $0 }.max()
+        let record = AccountWorkspaceThread(sourceId: route.sourceID, id: thread.id, agentId: route.agentID,
+                                            title: thread.title, updatedAt: activity ?? Date())
+        accountWorkspaceRecent[chatID] = record
+        let chat = relayChat(record)
+        retainWorkspaceTimeline(thread, chat: chat)
+        return chat
     }
 
     private func retain(_ thread: SourceState.Thread, sourceId: String) -> RoomChat {
         let chat = roomChat(thread, sourceId: sourceId)
         threadRoutes[chat.id] = SourceRoute(sourceId: sourceId, value: thread.id)
+        retainWorkspaceTimeline(thread, chat: chat)
+        return chat
+    }
+
+    private func retainWorkspaceTimeline(_ thread: SourceState.Thread, chat: RoomChat) {
         if let details = thread.messages {
             var runsByMessage: [String: RoomAgentRunStatus] = [:]
             for run in thread.trackedRuns ?? [] {
@@ -3538,7 +3698,6 @@ final class RoomStore {
         }
         if let index = chats.firstIndex(where: { $0.id == chat.id }) { chats[index] = chat }
         else { chats.insert(chat, at: 0) }
-        return chat
     }
 
     private func rebuild() {
@@ -3644,19 +3803,37 @@ final class RoomStore {
                     }
                 }
             }
-            return RoomSource(id: source.sourceId, name: source.sourceName, status: online ? "online" : "offline")
+            let relayAvailable = accountWorkspaceOnline(source.sourceId)
+            return RoomSource(id: source.sourceId, name: source.sourceName, status: online || relayAvailable ? "online" : "offline",
+                              accountWorkspace: relayAvailable)
         }
         let paired = Set(sourceCredentials.map(\.sourceId))
-        for published in accountSources where !paired.contains(published.id) {
-            let pairingOrigin = published.origin.flatMap { RoomHTTP.origin($0.absoluteString) }
-            sources.append(.init(id: published.id, name: published.name, status: published.connectionStatus,
-                                 pairingOrigin: pairingOrigin, paired: false))
-            agents += published.agents.map {
-                .init(id: published.id + "/" + $0.id, name: $0.name, summary: $0.description,
-                      source: published.name, status: published.connectionStatus, workspaceToPair: pairingOrigin,
-                      discoveredWithoutConnection: pairingOrigin == nil)
+        var listedAgents = Set(agents.map(\.id))
+        for published in accountSources {
+            let relay = published.webChat
+            let pairingOrigin = relay == nil ? published.origin.flatMap { RoomHTTP.origin($0.absoluteString) } : nil
+            if !paired.contains(published.id) {
+                sources.append(.init(id: published.id, name: published.name, status: published.connectionStatus,
+                                     pairingOrigin: pairingOrigin, paired: false, accountWorkspace: relay != nil))
+            }
+            guard !paired.contains(published.id) || relay != nil else { continue }
+            for agent in published.agents {
+                let id = published.id + "/" + agent.id
+                let row = RoomAgent(id: id, name: agent.name, summary: agent.description, source: published.name,
+                                    status: published.connectionStatus, workspaceToPair: pairingOrigin,
+                                    discoveredWithoutConnection: relay == nil && pairingOrigin == nil,
+                                    accountWorkspaceOnline: relay?.online)
+                if listedAgents.insert(id).inserted {
+                    agents.append(row)
+                } else if relay?.online == true, !onlineSources.contains(published.id),
+                          let index = agents.firstIndex(where: { $0.id == id }) {
+                    agents[index] = row
+                }
             }
         }
+        var listedChats = Set(rows.map(\.id))
+        let accountThreads = accountWorkspaceIndex.merging(accountWorkspaceRecent) { _, recent in recent }
+        rows += accountThreads.values.filter { listedChats.insert($0.chatID).inserted }.map(relayChat)
         for (id, cached) in sharedCards where cached.canRead {
             let card = cached.card
             agents.append(.init(id: id, name: card.name, summary: card.description,

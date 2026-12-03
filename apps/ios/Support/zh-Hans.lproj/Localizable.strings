@@ -498,3 +498,13 @@
 "Loading encrypted history" = "正在读取加密历史";
 "Encrypted history is unavailable." = "暂时无法读取加密历史。";
 "Use Matrix settings to restore your encrypted history." = "可在 Matrix 设置中恢复加密历史。";
+
+"Available with your account" = "当前账号可直接使用";
+"Sign in to AgentRoom on your Mac with the same account to see your Agents here." = "在 Mac 上用同一账号登录 AgentRoom，即可在这里使用你的 Agent。";
+"The Mac is offline. Try again when it reconnects." = "Mac 已离线，重新连接后即可使用。";
+"This workspace conversation is unavailable." = "此工作区会话暂不可用。";
+"This workspace is unavailable. Refresh Agents to check its connection." = "此工作区暂不可用，请刷新 Agents 查看连接状态。";
+"The Mac has not confirmed the request. Try again." = "Mac 尚未确认此操作，请重试。";
+"Workspace unavailable" = "工作区暂不可用";
+"offline" = "离线";
+"online" = "在线";

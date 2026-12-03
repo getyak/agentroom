@@ -20,6 +20,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let matrix: MatrixContract?
         let groupTimeline: Bool?
         let draftSync: Bool?
+        let accountWorkspace: Bool?
     }
 
     private struct InferenceContract: Decodable {
@@ -630,6 +631,38 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         tap(latest)
         XCTAssertTrue(latest.waitForNonExistence(timeout: 10))
         capture("End of the Agent reply after jumping to latest", in: app)
+    }
+
+    @MainActor
+    func testAccountWorkspaceOpensWithoutPairing() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.accountWorkspace == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_ACCOUNT_WORKSPACE=1.")
+        }
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        app.launch()
+        defer { app.terminate() }
+        try await signIn(fixture, at: endpoint, in: app)
+
+        // The conversation already created on the Mac is visible before any pairing.
+        wait(prefix("room-chat-workspace/", ending: "/" + fixture.agentThreadID, in: app))
+        tap(tab("Agents", in: app))
+        tap(prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app))
+        XCTAssertFalse(identified("room-agent-pair-workspace", in: app).exists)
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+        let prompt = fixture.inference?.owned.prompt ?? "Continue the source conversation."
+        send(prompt, in: app)
+        wait(message(prompt, in: app))
+        wait(message(fixture.inference?.owned.reply ?? "Confirmed on the source Agent.", in: app),
+             timeout: fixture.inference == nil ? 25 : 125)
+        let receipt: Status = try await read("read-source", at: endpoint)
+        XCTAssertTrue(receipt.ok, "Expected the original Mac thread to record one send and have zero paired devices")
     }
 
     @MainActor

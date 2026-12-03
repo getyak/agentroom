@@ -52,6 +52,7 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var canShareToGroup = false
     var workspaceToPair: URL? = nil
     var discoveredWithoutConnection = false
+    var accountWorkspaceOnline: Bool? = nil
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -191,6 +192,7 @@ struct RoomSource: Identifiable, Hashable, Sendable {
     let status: String
     var pairingOrigin: URL? = nil
     var paired = true
+    var accountWorkspace = false
 }
 
 struct RoomMessage: Identifiable, Hashable, Sendable {
@@ -974,13 +976,19 @@ struct SourceState: Decodable, Sendable {
 
 struct AccountSourceDirectory: Decodable, Sendable {
     struct Entry: Decodable, Sendable {
+        struct AccountChat: Decodable, Sendable {
+            let online: Bool
+        }
+
         let id: String
         let name: String
         let origin: URL?
         let agents: [SourceState.Agent]
         let online: Bool?
+        let webChat: AccountChat?
 
         var connectionStatus: String {
+            if let webChat { return webChat.online ? "online" : "offline" }
             if origin != nil { return "pairing required" }
             return online == true ? "setup required on Mac" : "offline"
         }
@@ -994,6 +1002,64 @@ struct AccountSourceDirectory: Decodable, Sendable {
     let sources: [Entry]
     let retiredSourceIds: [String]?
     let matrixConnections: [MatrixConnection]?
+}
+
+enum RoomAccountWorkspaceCommand {
+    case open(clientID: String)
+    case read(threadID: String, clientID: String)
+    case send(threadID: String, clientID: String, text: String)
+
+    var isSend: Bool {
+        if case .send = self { return true }
+        return false
+    }
+
+    var threadID: String? {
+        switch self {
+        case .open: nil
+        case .read(let threadID, _), .send(let threadID, _, _): threadID
+        }
+    }
+
+    var fields: [String: String] {
+        switch self {
+        case .open(let clientID):
+            ["operation": "open", "clientId": clientID]
+        case .read(let threadID, let clientID):
+            ["operation": "read", "threadId": threadID, "clientId": clientID]
+        case .send(let threadID, let clientID, let text):
+            ["operation": "send", "threadId": threadID, "clientId": clientID, "text": text]
+        }
+    }
+}
+
+struct RoomAccountWorkspaceResult: Decodable, Sendable {
+    enum State: String, Decodable, Sendable { case waiting, complete }
+
+    let state: State
+    let thread: SourceState.Thread?
+    let unavailable: Bool?
+
+    func confirmedThread(command: RoomAccountWorkspaceCommand, agentID: String) -> SourceState.Thread? {
+        guard state == .complete, unavailable != true, let thread, thread.agentId == agentID,
+              thread.id.wholeMatch(of: /[A-Za-z0-9_-]{1,128}/) != nil,
+              command.threadID == nil || command.threadID == thread.id else { return nil }
+        return thread
+    }
+}
+
+struct RoomAccountWorkspaceThreadIndex: Decodable, Sendable {
+    struct Entry: Decodable, Sendable {
+        let sourceId: String
+        let id: String
+        let agentId: String
+        let title: String
+        let updatedAt: Date?
+
+        var chatID: String { "workspace/" + sourceId + "/" + id }
+    }
+
+    let threads: [Entry]
 }
 
 struct RoomAgentShareDraft: Codable, Sendable {

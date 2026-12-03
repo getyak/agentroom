@@ -7,8 +7,9 @@ import { RichText } from "./Markdown";
 import { openOwnedWorkspaceThread, readOwnedWorkspaceSendReceipt, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
-import { clearOwnedSendReceipt, ownedSendReceiptExpired, readOwnedSendReceipt, storeOwnedSendReceipt,
-  type OwnedSendReceipt } from "./owned-workspace-send-history";
+import { clearDesktopOwnedSendReceipt, clearOwnedSendReceipt, ownedSendReceiptExpired, readDesktopOwnedSendReceipt,
+  readOwnedSendReceipt, storeDesktopOwnedSendReceipt, storeOwnedSendReceipt, type OwnedSendReceipt } from "./owned-workspace-send-history";
+import { desktopBridge } from "./native";
 import type { useReceivedConversations } from "./use-received-conversations";
 import { WebAgentExcerpt, type WebExcerptSource } from "./WebAgentExcerpt";
 import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptReceipt,
@@ -16,9 +17,10 @@ import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptRec
 
 type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, sourceName, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
+  sourceName?: string;
   agentId: string;
   initialThreadId?: string;
   returnToInbox?: boolean;
@@ -30,9 +32,11 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   const organization = useConversationPreferences(actorCode);
   const draftSync = useAccountConversationDraft(actorCode, thread ? `workspace/${sourceId}/${thread.id}` : undefined);
   const { text: draft, edit: setDraft, clearSent } = draftSync;
+  const desktop = Boolean(desktopBridge());
   const submittedDraft = useRef<{ clientId: string; delivery: AccountDraftDelivery } | undefined>(undefined);
   const [pending, setPending] = useState<PendingSend | undefined>(() => {
-    const saved = readOwnedSendReceipt(history.state, { actorCode, sourceId, agentId, threadId: initialThreadId });
+    const scope = { actorCode, sourceId, agentId, threadId: initialThreadId };
+    const saved = desktop ? readDesktopOwnedSendReceipt(scope) : readOwnedSendReceipt(history.state, scope);
     return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
   });
   const [sending, setSending] = useState(false);
@@ -63,13 +67,16 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
 
   const clearPending = useCallback((confirmed = false) => {
     const previous = pendingRef.current;
-    if (previous) clearOwnedSendReceipt(history, previous.receipt.clientId);
+    if (previous) {
+      if (desktop) clearDesktopOwnedSendReceipt(previous.receipt);
+      else clearOwnedSendReceipt(history, previous.receipt.clientId);
+    }
     const submitted = submittedDraft.current;
     if (confirmed && previous) clearSent(submitted?.clientId === previous.receipt.clientId
       ? submitted.delivery : { receipt: previous.receipt.draft });
     submittedDraft.current = undefined;
     updatePending();
-  }, [clearSent, updatePending]);
+  }, [clearSent, desktop, updatePending]);
 
   const report = useCallback((error: unknown) => {
     if (webSessionChanged(error)) {
@@ -170,7 +177,8 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     mutation.current++;
     setSending(true);
     submittedDraft.current = { clientId: attempt.clientId, delivery };
-    storeOwnedSendReceipt(history, attempt);
+    if (desktop) storeDesktopOwnedSendReceipt(attempt);
+    else storeOwnedSendReceipt(history, attempt);
     updatePending({ receipt: attempt, state: "checking" });
     setError("");
     try {
@@ -222,7 +230,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         aria-label={initialThreadId === undefined ? "返回 Agent 列表" : returnToInbox ? "返回会话列表" : "返回请求"}
         data-testid="web-owned-chat-back" data-exact-thread={initialThreadId !== undefined || undefined}><ArrowLeft size={20} aria-hidden="true" /></button>
       <span className="web-identity"><Bot size={21} aria-hidden="true" /></span>
-      <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>Mac 工作区</span></div>
+      <div className="web-chat-heading"><h2>{thread?.title || "工作区 Agent"}</h2><span>{sourceName || "Mac 工作区"}</span></div>
       {thread && <WebConversationOptions organization={organization} title={thread.title} inHeader
         conversation={`workspace/${sourceId}/${thread.id}`} />}
     </header>
