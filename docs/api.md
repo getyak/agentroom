@@ -635,7 +635,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 | 动作 | 参数与结果 |
 | --- | --- |
 | `card-access-requests` | `{actorCode,status?,before?}`。默认 `pending`，也可传 `history`。返回最多 40 条 `requests` 和可选的 `nextCursor {createdAt,id}`。每项提供 `requestId`、`conversationId`、`agentName`、`audience`、`requester`、`summary`、`requestedAt`、`status` 和 `shareExpiresAt` |
-| `card-access-answer` | `{actorCode,conversationId,requestId,decision,expectedShareExpiresAt}`。不限期的链接使用 `null`。对同一申请重试同一决定，返回原 `{receipt:{requestId,decision,decidedAt,expiresAt?}}`。重新确认前的链接期限变化返回 `409 card_share_changed` |
+| `card-access-answer` | `{actorCode,conversationId,requestId,decision,expectedShareExpiresAt}`。不限期的链接使用 `null`。同一申请、决定和所审阅的链接期限可重放原 `{receipt:{requestId,decision,decidedAt,expiresAt?}}`。所审阅的期限与新申请或原回执不符时返回 `409 card_share_changed` |
 
 决定在同一事务核验当前登录、申请状态、分享期限和目标身份。授权最迟随链接到期。网页批准只向原发布设备的执行队列添加一个作业。历史的同一回执可重放，既有会话的授权变更仍由原来源处理。旧记录缺少的决定时间和具体选择保持为空。
 

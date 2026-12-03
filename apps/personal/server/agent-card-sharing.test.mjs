@@ -162,6 +162,61 @@ test('concurrent Web and native answers create one receipt, and withdrawn or exp
   assert.deepEqual((await f.ok('card-work', {}, source.auth)).jobs, []);
 });
 
+test('an identical decision can only replay the same reviewed sharing deadline', async t => {
+  const f = await fixture(t);
+  const source = await f.login('access-deadline-owner@example.test');
+  f.advance(60_001);
+  const browser = await f.login('access-deadline-owner@example.test', true);
+  const { card } = await f.create(source.auth, { shareDuration: '1d' });
+  const guest = await f.open(card, { nickname: 'Visitor' });
+  const fields = { token: card.token, conversationId: guest.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, clientId: randomUUID(), text: 'Please review' }, guest.auth);
+  const { renewal } = await f.ok('card-renew', {
+    cardId: card.id, localAgentId: card.localAgentId, expectedExpiresAt: card.expiresAt, shareDuration: '7d', clientId: randomUUID(),
+  }, source.auth);
+  const approval = { conversationId: guest.conversation.id, requestId: sent.pendingRequestId, decision: '7d' };
+  await f.ok('card-decide', { ...approval, expectedStatus: 'pending' }, source.auth);
+  const request = { ...approval, actorCode: browser.profile.code, expectedShareExpiresAt: card.expiresAt };
+  const staleDeadline = await f.raw('card-access-answer', request, browser.auth);
+  assert.equal(staleDeadline.status, 409);
+  assert.equal(staleDeadline.body.error.code, 'card_share_changed');
+  const { receipt } = await f.ok('card-access-answer', { ...request, expectedShareExpiresAt: renewal.expiresAt }, browser.auth);
+  assert.equal(receipt.requestId, sent.pendingRequestId);
+});
+
+test('owner history recovers prior requests from rollback records and excludes direct-share revocations', async t => {
+  const f = await fixture(t);
+  const source = await f.login('legacy-approval-owner@example.test');
+  const recipient = await f.login('legacy-direct-reader@example.test', true);
+  f.advance(60_001);
+  const browser = await f.login('legacy-approval-owner@example.test', true);
+  const { card: direct } = await f.create(source.auth, { audience: 'email', recipient: 'legacy-direct-reader@example.test' });
+  const directChat = await f.open(direct, {}, recipient.auth);
+  const directSent = await f.ok('card-send', { token: direct.token, conversationId: directChat.conversation.id,
+    text: 'Direct access never needed approval', clientId: randomUUID() }, directChat.auth);
+  const directMessage = directSent.messages[0].id;
+  await f.ok('card-decide', { conversationId: directChat.conversation.id, requestId: directMessage, decision: 'deny' }, source.auth);
+  const { card: shared } = await f.create(source.auth);
+  const guest = await f.open(shared, { nickname: 'Historical visitor' });
+  const fields = { token: shared.token, conversationId: guest.conversation.id };
+  const sent = await f.ok('card-send', { ...fields, text: 'The old request was approved', clientId: randomUUID() }, guest.auth);
+  await f.ok('card-decide', { conversationId: guest.conversation.id, requestId: sent.pendingRequestId,
+    decision: 'once', expectedStatus: 'pending' }, source.auth);
+  f.advance(3600_001);
+  const next = await f.ok('card-send', { ...fields, text: 'The old runtime did not persist a pending marker', clientId: randomUUID() }, guest.auth);
+  const db = new DatabaseSync(f.databasePath);
+  try {
+    db.prepare("UPDATE agent_card_messages SET approval_status='pending',approval_choice=NULL,approval_at=NULL WHERE id=?")
+      .run(sent.pendingRequestId);
+    db.prepare("UPDATE agent_card_messages SET approval_status=NULL WHERE id=?").run(next.pendingRequestId);
+  } finally { db.close(); }
+  f.advance(86_400_001);
+  await f.ok('card-view', fields, guest.auth);
+  await f.restart();
+  const { requests } = await f.ok('card-access-requests', { actorCode: browser.profile.code, status: 'history' }, browser.auth);
+  assert.deepEqual(requests.map(row => [row.requestId, row.status]), [[next.pendingRequestId, 'expired'], [sent.pendingRequestId, 'approved']]);
+});
+
 test('the publishing source can extend a live share once without changing its conversation grant', async t => {
   const f = await fixture(t);
   const owner = await f.login('renew-owner@example.test');

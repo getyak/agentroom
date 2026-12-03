@@ -171,7 +171,8 @@ export class AgentCardSharing {
       CREATE TABLE IF NOT EXISTS agent_card_messages (
         seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
         client_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created_at INTEGER NOT NULL,
-        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER, approval_choice TEXT, web_excerpt_hash TEXT,
+        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER,
+        approval_choice TEXT, approval_share_expires_at INTEGER, web_excerpt_hash TEXT,
         UNIQUE(conversation_id,client_id)
       );
       CREATE INDEX IF NOT EXISTS agent_card_message_conversation ON agent_card_messages(conversation_id,seq);
@@ -191,7 +192,7 @@ export class AgentCardSharing {
     }
     const messageColumns = new Set(this.db.prepare('PRAGMA table_info(agent_card_messages)').all().map(column => column.name));
     for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'],
-      ['approval_expires_at', 'INTEGER'], ['approval_choice', 'TEXT'], ['web_excerpt_hash', 'TEXT']]) {
+      ['approval_expires_at', 'INTEGER'], ['approval_choice', 'TEXT'], ['approval_share_expires_at', 'INTEGER'], ['web_excerpt_hash', 'TEXT']]) {
       if (!messageColumns.has(column)) this.db.exec(`ALTER TABLE agent_card_messages ADD COLUMN ${column} ${type}`);
     }
     // Old runtimes only retained the latest identifiable request on the conversation.
@@ -1114,14 +1115,18 @@ export class AgentCardSharing {
     }
     return this.directory.transaction(() => {
       const now = this.clock();
+      // Old sources may leave a job or a failed first turn without a durable approval marker.
+      // A direct-share job followed by revocation alone does not identify an approval request.
       const rows = this.db.prepare(`WITH requests AS (
         SELECT m.id AS requestId,c.id AS conversationId,a.name AS agentName,a.audience,c.nickname AS requester,
           substr(m.text,1,CASE WHEN :pending THEN 4000 ELSE 120 END) AS summary,
           m.created_at AS requestedAt,a.share_open_until AS shareExpiresAt,
-          m.approval_choice AS decision,m.approval_at AS decidedAt,m.approval_expires_at AS expiresAt,
+          m.approval_choice AS decision,COALESCE(m.approval_at,j.created_at) AS decidedAt,m.approval_expires_at AS expiresAt,
           CASE
             WHEN m.approval_status IN ('approved','denied','withdrawn') THEN m.approval_status
             WHEN m.status='withdrawn' THEN 'withdrawn'
+            WHEN j.id IS NOT NULL AND (m.approval_status='pending' OR m.id=c.request_id AND c.decision IS NOT NULL) THEN 'approved'
+            WHEN m.status='failed' AND j.id IS NULL THEN 'expired'
             WHEN m.id=c.request_id AND c.decision='deny' THEN 'denied'
             WHEN m.id=c.request_id AND c.decision IS NOT NULL THEN 'approved'
             WHEN a.revoked OR a.share_open_until<=:now OR m.created_at<=:pendingCutoff
@@ -1140,8 +1145,12 @@ export class AgentCardSharing {
         FROM agent_cards a
         JOIN agent_card_conversations c ON c.card_id=a.id
         JOIN agent_card_messages m ON m.conversation_id=c.id
+        LEFT JOIN agent_card_jobs j ON j.id=m.id
         WHERE a.owner=:owner AND m.role='visitor'
-          AND (m.approval_status IS NOT NULL OR m.id=c.request_id AND (c.access='pending' OR c.decision IS NOT NULL))
+          AND (m.approval_at IS NOT NULL OR m.approval_choice IS NOT NULL OR m.approval_status IN ('pending','withdrawn')
+            OR m.status='withdrawn' OR m.status='failed' AND j.id IS NULL
+            OR m.id=c.request_id AND (c.access='pending' OR c.decision<>'deny'
+              OR c.decision='deny' AND (a.audience='public' OR a.require_owner_approval OR j.id IS NULL AND m.status='denied')))
           AND (m.created_at,m.id)<(:beforeTime,:beforeId)
       ) SELECT * FROM requests WHERE (status='pending')=:pending
       ORDER BY requestedAt DESC,requestId DESC LIMIT :limit`).all({
@@ -1177,11 +1186,12 @@ export class AgentCardSharing {
       const card = this.db.prepare(`SELECT a.* FROM agent_cards a JOIN agent_card_conversations c ON c.card_id=a.id
         WHERE c.id=? AND a.owner=?`).get(id, session.code);
       if (!card) throw unavailable();
-      const submitted = this.db.prepare(`SELECT approval_status,approval_choice,approval_at,approval_expires_at
+      const submitted = this.db.prepare(`SELECT approval_status,approval_choice,approval_at,approval_expires_at,approval_share_expires_at
         FROM agent_card_messages WHERE id=? AND conversation_id=? AND role='visitor'`).get(requestId, id);
       if (!submitted) throw stale();
       if (submitted.approval_choice) {
         if (submitted.approval_choice !== decision) throw stale();
+        if (submitted.approval_share_expires_at !== expectedShareExpiresAt) throw shareChanged();
         return { receipt: { requestId, decision, decidedAt: submitted.approval_at,
           ...(submitted.approval_expires_at != null && { expiresAt: submitted.approval_expires_at }) } };
       }
@@ -1223,8 +1233,9 @@ export class AgentCardSharing {
     const allowed = decision !== 'deny';
     const expiresAt = allowed ? Math.min(now + scopes[decision], card.share_open_until ?? Infinity) : null;
     if (access === 'pending') {
-      this.db.prepare('UPDATE agent_card_messages SET approval_status=?,approval_at=?,approval_expires_at=?,approval_choice=? WHERE id=?')
-        .run(allowed ? 'approved' : 'denied', now, expiresAt, decision, requestId);
+      this.db.prepare(`UPDATE agent_card_messages SET approval_status=?,approval_at=?,approval_expires_at=?,
+        approval_choice=?,approval_share_expires_at=? WHERE id=?`)
+        .run(allowed ? 'approved' : 'denied', now, expiresAt, decision, card.share_open_until, requestId);
     }
     this.db.prepare('UPDATE agent_card_conversations SET access=?,decision=?,expires_at=?,updated_at=? WHERE id=?')
       .run(allowed ? 'allowed' : 'denied', decision, expiresAt, now, conversation.id);
