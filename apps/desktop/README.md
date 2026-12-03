@@ -37,6 +37,8 @@ The default personal mode needs no Go, Postgres, Synapse or Matrix bridge startu
 
 Electron is pinned to 45.2.1. Its postinstall download is allowed by the workspace configuration. If the binary is missing, run `node node_modules/electron/install.js` from this directory. A developer may use an existing proxy with `ELECTRON_GET_USE_PROXY=1` for that command; this does not change the binary version or checksum source.
 
+If your self-hosted Mac connects to Matrix on loopback, set `AGENTROOM_MATRIX_DISCOVERY_ORIGIN` when building or starting the desktop app. Use the HTTPS address of the same homeserver, with an authority that matches the Matrix account's server name. The Mac continues using its saved local session and advertises the HTTPS address and Matrix ID to the verified Friends account for [iPhone setup](../ios/README.md#signed-links-and-push).
+
 ## Runtime ownership and storage
 
 In a built app, `out/renderer/personal/index.html` is a trusted local file, loaded with the dedicated `out/preload/personal.js`. Its only native bridge is `window.agentStudioPersonal`. It exposes fixed JSON API routes, change notifications, menu commands, native artifact saving, explicit runtime restart and the fixed `nativeIntegration` actions. There is no renderer API for arbitrary network requests, headers, files or shell commands, and the personal renderer cannot use the legacy session/connector IPC.
