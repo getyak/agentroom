@@ -71,9 +71,7 @@ struct RoomPinnedStrip<Content: View>: View {
         }
         .scrollIndicators(.hidden)
         .accessibilityLabel("Pinned")
-        .listRowInsets(EdgeInsets())
-        .listRowBackground(Color.clear)
-        .listRowSeparator(.hidden)
+        .background(RoomTheme.page)
     }
 }
 

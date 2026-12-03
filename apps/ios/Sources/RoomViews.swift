@@ -482,22 +482,6 @@ private struct RoomChatList: View {
             : []
         let pinnedIDs = Set(pinned.map(\.id))
         List {
-            if !pinned.isEmpty {
-                RoomPinnedStrip {
-                    ForEach(pinned) { chat in
-                        NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
-                            RoomPinnedIdentity(name: chat.title, unread: chat.unreadCount > 0) {
-                                RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 55,
-                                           content: store.avatar(for: chat), store: store)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("room-chat-pinned-\(chat.id)")
-                        .roomRowMenu(chatActions(chat))
-                    }
-                }
-                .accessibilityIdentifier("room-chat-pinned")
-            }
             if chats.isEmpty {
                 empty
                     .listRowSeparator(.hidden)
@@ -520,6 +504,24 @@ private struct RoomChatList: View {
             }
         }
         .roomList()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !pinned.isEmpty {
+                RoomPinnedStrip {
+                    ForEach(pinned) { chat in
+                        NavigationLink(value: RoomWorkspaceDestination.chat(chat.id)) {
+                            RoomPinnedIdentity(name: chat.title, unread: chat.unreadCount > 0) {
+                                RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 55,
+                                           content: store.avatar(for: chat), store: store)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("room-chat-pinned-\(chat.id)")
+                        .roomRowMenu(chatActions(chat))
+                    }
+                }
+                .accessibilityIdentifier("room-chat-pinned")
+            }
+        }
         .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : ""))
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search chats")
@@ -741,23 +743,6 @@ private struct RoomAgentList: View {
         let mine = listed.filter { !$0.isShared }
         let shared = listed.filter(\.isShared)
         List {
-            if !pinned.isEmpty {
-                RoomPinnedStrip {
-                    ForEach(pinned) { agent in
-                        NavigationLink {
-                            RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
-                        } label: {
-                            RoomPinnedIdentity(name: agent.name) {
-                                avatar(agent, size: 55)
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("room-agent-pinned-\(agent.id)")
-                        .roomRowMenu(agentActions(agent))
-                    }
-                }
-                .accessibilityIdentifier("room-agent-pinned")
-            }
             if results.isEmpty {
                 if store.busy && store.agents.isEmpty {
                     RoomLoadingView(title: "Loading Agents")
@@ -793,6 +778,25 @@ private struct RoomAgentList: View {
             }
         }
         .roomList()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !pinned.isEmpty {
+                RoomPinnedStrip {
+                    ForEach(pinned) { agent in
+                        NavigationLink {
+                            RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
+                        } label: {
+                            RoomPinnedIdentity(name: agent.name) {
+                                avatar(agent, size: 55)
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("room-agent-pinned-\(agent.id)")
+                        .roomRowMenu(agentActions(agent))
+                    }
+                }
+                .accessibilityIdentifier("room-agent-pinned")
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search Agents")
         .searchToolbarBehavior(.minimize)
@@ -1305,35 +1309,6 @@ private struct RoomFriendsList: View {
             matrix.owner == owner && matrix.account == nil && !matrix.isBusy ? owner : nil
         }
         List {
-            if !pins.isEmpty || !encryptedPins.isEmpty {
-                RoomPinnedStrip {
-                    ForEach(pins) { contact in
-                        let route = route(for: contact)
-                        Button { open(contact, route: route) } label: {
-                            RoomPinnedIdentity(name: contact.displayName) {
-                                RoomAvatar(name: contact.displayName, kind: .person, size: 55,
-                                           content: .init(personID: contact.id))
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("room-contact-pinned-\(contact.id)")
-                        .roomRowMenu(contactActions(contact))
-                    }
-                    if let owner = store.matrixOwner, let matrixAccount {
-                        ForEach(encryptedPins) { contact in
-                            matrixContactLink(contact, owner: owner) {
-                                RoomPinnedIdentity(name: contact.title) {
-                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 55)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("room-contact-pinned-matrix-\(contact.id)")
-                            .roomRowMenu(matrixActions(contact, owner: owner, account: matrixAccount))
-                        }
-                    }
-                }
-                .accessibilityIdentifier("room-contact-pinned")
-            }
             if visible.isEmpty && encryptedContacts.isEmpty && !(filter.scope == .encrypted && setupOwner != nil) {
                 if allContacts.isEmpty && (store.busy || store.receivedAgentInvitationLoad != nil) && filter.scope != .encrypted {
                     RoomLoadingView(title: "Loading friends")
@@ -1409,6 +1384,37 @@ private struct RoomFriendsList: View {
             RoomReceivedAgentListControls(store: store)
         }
         .roomList()
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !pins.isEmpty || !encryptedPins.isEmpty {
+                RoomPinnedStrip {
+                    ForEach(pins) { contact in
+                        let route = route(for: contact)
+                        Button { open(contact, route: route) } label: {
+                            RoomPinnedIdentity(name: contact.displayName) {
+                                RoomAvatar(name: contact.displayName, kind: .person, size: 55,
+                                           content: .init(personID: contact.id))
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("room-contact-pinned-\(contact.id)")
+                        .roomRowMenu(contactActions(contact))
+                    }
+                    if let owner = store.matrixOwner, let matrixAccount {
+                        ForEach(encryptedPins) { contact in
+                            matrixContactLink(contact, owner: owner) {
+                                RoomPinnedIdentity(name: contact.title) {
+                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 55)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("room-contact-pinned-matrix-\(contact.id)")
+                            .roomRowMenu(matrixActions(contact, owner: owner, account: matrixAccount))
+                        }
+                    }
+                }
+                .accessibilityIdentifier("room-contact-pinned")
+            }
+        }
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search contacts or Agents")
         .searchToolbarBehavior(.minimize)

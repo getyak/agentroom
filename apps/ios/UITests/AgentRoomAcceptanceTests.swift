@@ -734,7 +734,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
     @MainActor
     func testMessengerDirectoryGestures() async throws {
-        struct DirectoryContacts: Decodable { let other: String }
+        struct DirectoryContacts: Decodable { let favorite: String; let other: String }
 
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
@@ -779,11 +779,14 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         friend.swipeRight(velocity: .slow)
         tap(identified("room-contact-pin-action", in: app))
         let pinnedFriend = identified("room-contact-pinned-" + contacts.other, in: app)
+        let firstPinnedFriend = identified("room-contact-pinned-" + contacts.favorite, in: app)
+        wait(firstPinnedFriend)
         wait(pinnedFriend)
         capture("Friends with pinned contacts", in: app)
         pinnedFriend.press(forDuration: 1)
         tap(identified("room-contact-pin-action", in: app))
         wait(friend)
+        XCTAssertTrue(firstPinnedFriend.exists)
         friend.swipeLeft(velocity: .slow)
         tap(identified("room-contact-archive-action", in: app))
         XCTAssertTrue(friend.waitForNonExistence(timeout: 15))
