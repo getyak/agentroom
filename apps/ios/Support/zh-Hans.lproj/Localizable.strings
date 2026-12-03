@@ -323,6 +323,9 @@
 "Resend code" = "重发验证码";
 "Already have an account? Choose its email when signing in with Apple." = "已有账号？通过 Apple 登录时，请选择原账号的邮箱。";
 "Use an email code" = "使用邮箱验证码";
+"Verify your email" = "验证邮箱";
+"Send the code to the email you just selected." = "将验证码发送到刚才选的邮箱。";
+"Enter email manually" = "手动填写邮箱";
 "Confirm the email used with your provider." = "请验证这次登录使用的邮箱。";
 "Continue with email only" = "继续用邮箱登录";
 "We couldn’t finish browser sign-in. Try again." = "登录验证未完成，请重试。";

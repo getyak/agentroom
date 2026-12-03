@@ -1,9 +1,26 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 
 const secretPattern = /^[A-Za-z0-9_-]{43}$/;
 const token = () => randomBytes(32).toString('base64url');
 const sha256 = value => createHash('sha256').update(value).digest('base64url');
+// The server only stores the receipt hash. The client must return the receipt to recover the address.
+const receiptEncryptionKey = receipt => createHash('sha256').update('agentroom-provider-email:').update(receipt).digest();
+
+function sealEmail(email, receipt) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', receiptEncryptionKey(receipt), iv);
+  const encrypted = Buffer.concat([cipher.update(email, 'utf8'), cipher.final()]);
+  return Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString('base64url');
+}
+
+function openEmail(value, receipt) {
+  const bytes = Buffer.from(value, 'base64url');
+  const decipher = createDecipheriv('aes-256-gcm', receiptEncryptionKey(receipt), bytes.subarray(0, 12));
+  decipher.setAuthTag(bytes.subarray(12, 28));
+  return Buffer.concat([decipher.update(bytes.subarray(28)), decipher.final()]).toString('utf8');
+}
+
 const appleMailDomains = new Set(['icloud.com', 'me.com', 'mac.com', 'privaterelay.appleid.com']);
 const lifetime = 10 * 60_000;
 const invalid = () => new APIError(400, 'friend_provider_invalid', '登录请求无效或已过期，请重新登录');
@@ -86,6 +103,11 @@ export class FriendsProviderLogin {
         subject_key TEXT NOT NULL, PRIMARY KEY(provider, email_key)
       );
     `);
+    accounts.directory.transaction(() => {
+      if (!this.db.prepare('PRAGMA table_info(friend_provider_challenges)').all().some(column => column.name === 'sealed_email')) {
+        this.db.exec('ALTER TABLE friend_provider_challenges ADD COLUMN sealed_email TEXT');
+      }
+    });
   }
 
   start({ provider, client, verifierHash }, identity, origin) {
@@ -100,7 +122,7 @@ export class FriendsProviderLogin {
       INSERT INTO friend_provider_challenges (state,provider,client,proof,verifier_hash,nonce,pkce,expires_at)
       VALUES (?,?,?,?,?,?,?,?)
     `).run(state, provider, client, this.accounts.proof(identity), verifierHash, token(), token(), now + lifetime);
-    return { state, url: origin + providerStartPath + state };
+    return { state, url: origin + providerStartPath + state, ...(this.accounts.sendCode && { providerEmailCode: true }) };
   }
 
   authorization(state, origin) {
@@ -166,9 +188,10 @@ export class FriendsProviderLogin {
       const receipt = token();
       const now = this.accounts.directory.clock();
       const update = this.db.prepare(`
-        UPDATE friend_provider_challenges SET receipt_hash=?,email_key=?,subject_key=?,requires_email=?,expires_at=?
+        UPDATE friend_provider_challenges SET receipt_hash=?,email_key=?,subject_key=?,requires_email=?,sealed_email=?,expires_at=?
         WHERE state=? AND expires_at>?
-      `).run(digest(receipt), emailKey, authoritative ? null : subjectKey, Number(needsEmail), now + lifetime, state, now);
+      `).run(digest(receipt), emailKey, authoritative ? null : subjectKey, Number(needsEmail),
+        needsEmail && this.accounts.sendCode ? sealEmail(email, receipt) : null, now + lifetime, state, now);
       if (!update.changes) throw invalid();
       return { ...handoff, receipt, ...(needsEmail && { status: 'email-required' }) };
     } catch {
@@ -185,9 +208,21 @@ export class FriendsProviderLogin {
     if (typeof receipt !== 'string' || !secretPattern.test(receipt) ||
         typeof verifier !== 'string' || !secretPattern.test(verifier)) return null;
     return this.db.prepare(`
-      SELECT provider, email_key, subject_key, requires_email, receipt_hash FROM friend_provider_challenges
+      SELECT provider, email_key, subject_key, requires_email, receipt_hash, sealed_email, expires_at FROM friend_provider_challenges
       WHERE receipt_hash=? AND verifier_hash=? AND proof=? AND expires_at>?
     `).get(digest(receipt), sha256(verifier), this.accounts.proof(identity), now);
+  }
+
+  async sendEmailCode(input, identity) {
+    const { providerReceipt, providerVerifier } = input;
+    const challenge = this.readReceipt(providerReceipt, providerVerifier, identity, this.accounts.directory.clock());
+    if (!challenge?.requires_email || !challenge.sealed_email) throw invalidReceipt();
+    let email;
+    try { email = openEmail(challenge.sealed_email, providerReceipt); }
+    catch { throw invalidReceipt(); }
+    if (this.accounts.emailKey(email) !== challenge.email_key) throw invalidReceipt();
+    const started = await this.accounts.start(email, identity);
+    return { ...started, email, expiresAt: new Date(Math.min(Date.parse(started.expiresAt), challenge.expires_at)).toISOString() };
   }
 
   finish(input, identity) {

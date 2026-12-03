@@ -79,6 +79,33 @@ async function fixture(t) {
   };
 }
 
+test('the Mac can send to the selected Google email without accepting a replacement address', async t => {
+  const f = await fixture(t);
+  const email = 'selected@example.test';
+  const verifier = token();
+  const started = await f.desktop.act({ action: 'auth-provider-start', provider: 'google', client: 'mac', verifierHash: hash(verifier) });
+  const { result } = await f.authorize(started, 'google', { email, email_verified: true });
+  assert.deepEqual(Object.keys(result).sort(), ['receipt', 'state', 'status']);
+  assert.equal(result.status, 'email-required');
+  assert.equal(f.outbox.size, 0, 'authorization alone does not send a code');
+  const binding = { providerReceipt: result.receipt, providerVerifier: verifier };
+  f.advance(9 * 60_000);
+  const challenge = await f.desktop.act({ action: 'auth-start', ...binding });
+  assert.equal(challenge.email, email);
+  assert.ok(Date.parse(challenge.expiresAt) <= Date.parse(challenge.retryAt));
+  assert.deepEqual([...f.outbox.keys()], [email]);
+  const verified = await f.desktop.act({ action: 'auth-verify', challengeId: challenge.challengeId, code: f.outbox.get(email), ...binding });
+  assert.equal(verified.auth.signedIn, true);
+  assert.equal((await f.desktop.state()).profile.code, verified.profile.code);
+
+  const device = { Authorization: 'Bearer ' + token() };
+  const expiry = await f.request('auth-provider-start', { provider: 'google', client: 'ios', verifierHash: hash(verifier) }, device);
+  const { result: pending } = await f.authorize(expiry.body, 'google', { email: 'expired@example.test', email_verified: true });
+  f.advance(10 * 60_000);
+  assert.equal((await f.request('auth-start', { ...binding, providerReceipt: pending.receipt }, device)).status, 422);
+  assert.equal(f.outbox.has('expired@example.test'), false);
+});
+
 test('email OTP on Mac and Apple or Google on iOS restore the same profile and friendships', async t => {
   const f = await fixture(t);
   const email = 'shared@gmail.com';
@@ -104,8 +131,16 @@ test('email OTP on Mac and Apple or Google on iOS restore the same profile and f
       assert.equal(result.status, 'email-required');
       assert.equal((await f.request('auth-provider-finish', finish, device)).status, 422);
       f.advance(61_000);
-      const { body: otp } = await f.request('auth-start', { email }, device);
-      const fields = { challengeId: otp.challengeId, code: f.outbox.get(email), providerReceipt: result.receipt, providerVerifier: verifier };
+      assert.equal(started.providerEmailCode, true);
+      const selectedEmail = { providerReceipt: result.receipt, providerVerifier: verifier };
+      assert.equal((await f.request('auth-start', { ...selectedEmail, providerVerifier: token() }, device)).status, 422);
+      assert.equal((await f.request('auth-start', selectedEmail, bobAuth)).status, 422);
+      assert.equal((await f.request('auth-start', { ...selectedEmail, email: 'bob@example.test' }, device)).status, 400);
+      const sent = await f.request('auth-start', selectedEmail, device);
+      assert.equal(sent.status, 200);
+      assert.equal(sent.body.email, email);
+      assert.equal((await f.request('auth-start', selectedEmail, device)).status, 429);
+      const fields = { challengeId: sent.body.challengeId, code: f.outbox.get(email), ...selectedEmail };
       mobile = await f.request('auth-verify', fields, device);
       assert.equal(mobile.status, 200);
       f.advance(61_000);

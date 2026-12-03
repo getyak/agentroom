@@ -83,7 +83,7 @@ const actionFields = {
   'profile-view': ['code', 'actorCode'],
   'profile-update': ['actorCode', 'name', 'bio', 'presence', 'agents'],
   'profile-agents': ['code'], 'profile-agent-visibility': ['agentId', 'name', 'visible'],
-  'auth-start': ['email'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting', 'providerReceipt', 'providerVerifier'], 'auth-logout': ['actorCode'],
+  'auth-start': ['email', 'providerReceipt', 'providerVerifier'], 'auth-verify': ['challengeId', 'code', 'name', 'useExisting', 'providerReceipt', 'providerVerifier'], 'auth-logout': ['actorCode'],
   'auth-provider-start': ['provider', 'client', 'verifierHash'], 'auth-provider-finish': ['receipt', 'verifier', 'name', 'useExisting'],
   'auth-sessions': ['actorCode', 'expectedCurrentSessionId'], 'auth-revoke-session': ['actorCode', 'sessionId', 'expectedCurrentSessionId'],
   'lookup-email': ['email', 'actorCode'], 'set-email-discovery': ['enabled', 'actorCode'],
@@ -1576,7 +1576,10 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       if (input.action === 'auth-start') {
         if (session) throw conflict();
         checkRate(buckets, `email-start:${ip}`, 12);
-        const started = await accounts.start(input.email, identity);
+        const usingProvider = 'providerReceipt' in input || 'providerVerifier' in input;
+        if (usingProvider && 'email' in input) throw failure(400, 'invalid_input', '请检查填写的内容');
+        if (usingProvider && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
+        const started = await (usingProvider ? providerLogin.sendEmailCode(input, identity) : accounts.start(input.email, identity));
         if (!response.destroyed) return json(response, 200, started);
         return;
       }

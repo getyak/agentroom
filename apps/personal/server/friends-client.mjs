@@ -162,9 +162,9 @@ export class FriendsClient {
     const verifiedActor = Boolean(fixedPath) || verifiedActorActions.has(input?.action);
     const sessionRef = verifiedActor ? this.requireSessionActor(input.actorCode) : this.session?.credentialRef;
     const usesProvider = ['auth-provider-start', 'auth-provider-finish'].includes(input?.action) ||
-      (input?.action === 'auth-verify' && ('providerReceipt' in input || 'providerVerifier' in input));
+      (['auth-start', 'auth-verify'].includes(input?.action) && ('providerReceipt' in input || 'providerVerifier' in input));
     if (sessionRef && usesProvider) throw loginChanged();
-    const checksSession = verifiedActor || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
+    const checksSession = verifiedActor || usesProvider || !input || ['lookup-email', 'set-email-discovery', 'auth-logout', 'card-handoff'].includes(input.action);
     const assertSameSession = () => {
       if (this.session?.credentialRef !== sessionRef) throw loginChanged();
     };

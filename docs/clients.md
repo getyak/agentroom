@@ -45,8 +45,8 @@ The macOS personal login appears in Me, Settings → Account, and Add Friend. It
 | Surface | `data-testid` / `testID` |
 | --- | --- |
 | Mac and Friends Web providers | `friends-account-login`, `friends-account-apple`, `friends-account-google`, `friends-account-email-option` |
-| Mac and Friends Web navigation | `friends-account-methods`, `friends-account-cancel`, `friends-account-change-email` |
-| Native iPhone account sign-in | `room-login`, `room-login-apple`, `room-login-google`, `room-login-email-option`, `room-login-methods`, `room-login-email`, `room-login-code`, `room-login-submit`, `room-login-resend`, `room-login-change-email` |
+| Mac and Friends Web navigation | `friends-account-methods`, `friends-account-cancel`, `friends-account-change-email`, `friends-account-enter-email` |
+| Native iPhone account sign-in | `room-login`, `room-login-apple`, `room-login-google`, `room-login-email-option`, `room-login-methods`, `room-login-email`, `room-login-code`, `room-login-submit`, `room-login-resend`, `room-login-change-email`, `room-login-enter-email` |
 | Expo iOS login and handoff | `friends-mobile-login`, `friends-mobile-apple`, `friends-mobile-google`, `friends-mobile-email-option`, `friends-mobile-email`, `friends-mobile-code`, `friends-mobile-send`, `friends-mobile-verify`, `friends-mobile-error`, `friends-mobile-retry` |
 | Expo iOS signed-in account and contacts | `friends-mobile-account`, `friends-mobile-contacts`, `friends-mobile-contact-<code>`, `friends-mobile-logout` |
 | Expo iOS workspace switch | `friends-mobile-matrix`, `signin-open-friends`, `settings-open-friends` |

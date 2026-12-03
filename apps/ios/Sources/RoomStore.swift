@@ -116,11 +116,13 @@ final class RoomStore {
         let proof: String
         let receipt: String
         let verifier: String
+        let providerEmailCode: Bool
     }
 
     private struct ProviderStart: Decodable {
         let state: String
         let url: URL
+        let providerEmailCode: Bool?
     }
 
     private struct PendingInvite {
@@ -180,12 +182,14 @@ final class RoomStore {
         let challengeId: String
         let retryAt: Date?
         let expiresAt: Date?
+        let email: String?
 
-        private enum CodingKeys: String, CodingKey { case challengeId, retryAt, expiresAt }
+        private enum CodingKeys: String, CodingKey { case challengeId, retryAt, expiresAt, email }
 
         init(from decoder: Decoder) throws {
             let values = try decoder.container(keyedBy: CodingKeys.self)
             challengeId = try values.decode(String.self, forKey: .challengeId)
+            email = try? values.decode(String.self, forKey: .email)
             let now = Date()
             retryAt = (try? values.decode(Date.self, forKey: .retryAt)).map { min(max($0, now), now.addingTimeInterval(60)) }
             if let expiry = try? values.decode(Date.self, forKey: .expiresAt),
@@ -377,11 +381,13 @@ final class RoomStore {
         }
     }
 
+    var canSendProviderEmailCode: Bool { providerLink?.providerEmailCode == true }
+
     func useEmailWithoutLinking() {
         providerLink = nil
     }
 
-    func startLogin(email: String) async -> ChallengeReply? {
+    func startLogin(email: String?) async -> ChallengeReply? {
         guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else {
             errorMessage = "Enter the AgentRoom service address to continue."
             return nil
@@ -389,7 +395,17 @@ final class RoomStore {
         return await perform(default: nil as ChallengeReply?) {
             let login = FriendsTransport(http: self.http, origin: origin)
             let proof = try self.providerLink?.proof ?? RoomHTTP.randomToken()
-            let result = try await login.action(ChallengeReply.self, "auth-start", token: proof, fields: ["email": email])
+            let fields: [String: String]
+            if let email {
+                fields = ["email": email]
+            } else {
+                guard let link = self.providerLink, link.origin == origin, link.providerEmailCode else {
+                    throw Self.invalidProviderResponse
+                }
+                fields = ["providerReceipt": link.receipt, "providerVerifier": link.verifier]
+            }
+            let result = try await login.action(ChallengeReply.self, "auth-start", token: proof, fields: fields)
+            if email == nil, result.email?.isEmpty != false { throw Self.invalidProviderResponse }
             self.challenge = Challenge(id: result.challengeId, proof: proof, origin: origin)
             return result
         }
@@ -452,7 +468,8 @@ final class RoomStore {
             if status == "email-required" {
                 if let receipt {
                     guard receipt.wholeMatch(of: Self.signInToken) != nil else { throw Self.invalidProviderResponse }
-                    self.providerLink = ProviderLink(origin: origin, proof: proof, receipt: receipt, verifier: verifier)
+                    self.providerLink = ProviderLink(origin: origin, proof: proof, receipt: receipt, verifier: verifier,
+                                                     providerEmailCode: started.providerEmailCode == true)
                 }
                 return .needsEmail
             }

@@ -18,6 +18,7 @@ struct RoomLoginView: View {
     @FocusState private var focusedField: Field?
     @State private var showEmail = false
     @State private var providerNeedsEmail = false
+    @State private var useProviderAddress = false
     @State private var submitting = false
     @State private var showServiceSettings = false
     @State private var signInRetry = 0
@@ -75,13 +76,15 @@ struct RoomLoginView: View {
             challenge = nil
             showEmail = false
             providerNeedsEmail = false
+            useProviderAddress = false
             focusedField = nil
         }
         .accessibilityIdentifier("room-login")
     }
 
     private var signInHeader: some View {
-        let title: LocalizedStringKey = challenge != nil ? "Enter your code" : showEmail ? "Sign in with email" : "Sign in to AgentRoom"
+        let title: LocalizedStringKey = challenge != nil ? "Enter your code"
+            : providerNeedsEmail ? "Verify your email" : showEmail ? "Sign in with email" : "Sign in to AgentRoom"
         return VStack(spacing: 10) {
             Image("Roomie")
                 .resizable()
@@ -101,7 +104,8 @@ struct RoomLoginView: View {
                     }
                 } else {
                     let hint: LocalizedStringKey = store.signInMethods.allowsEmail && (showEmail || providers.isEmpty)
-                        ? (providerNeedsEmail ? "Confirm the email used with your provider." : "We’ll send a one-time code to this address.")
+                        ? (useProviderAddress ? "Send the code to the email you just selected."
+                           : providerNeedsEmail ? "Confirm the email used with your provider." : "We’ll send a one-time code to this address.")
                         : "Use the same email to find your friends and profile on any device."
                     Text(hint)
                 }
@@ -175,35 +179,35 @@ struct RoomLoginView: View {
 
     private var emailFields: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Text("Email address").font(.subheadline)
-                TextField("Email address", text: $email)
-                    .textContentType(.emailAddress)
-                    .keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .submitLabel(.continue)
-                    .focused($focusedField, equals: .email)
-                    .onSubmit { sendCode() }
-                    .roomField()
-                    .disabled(submitting)
-                    .accessibilityIdentifier("room-login-email")
+            if !useProviderAddress {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("Email address").font(.subheadline)
+                    TextField("Email address", text: $email)
+                        .textContentType(.emailAddress)
+                        .keyboardType(.emailAddress)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.continue)
+                        .focused($focusedField, equals: .email)
+                        .onSubmit { sendCode() }
+                        .roomField()
+                        .disabled(submitting)
+                        .accessibilityIdentifier("room-login-email")
+                }
             }
-            signInButton("Send code", disabled: email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
+            signInButton("Send code", disabled: !useProviderAddress && email.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 sendCode()
             }
-            if !providers.isEmpty {
-                Button("Other sign-in options", systemImage: "arrow.left") {
-                    store.useEmailWithoutLinking()
-                    showEmail = false
-                    providerNeedsEmail = false
-                    focusedField = nil
+            if !providers.isEmpty { otherSignInOptions }
+            if useProviderAddress {
+                Button("Enter email manually") {
+                    useProviderAddress = false
+                    focusedField = .email
                 }
                 .frame(minHeight: 44)
                 .disabled(submitting)
-                .accessibilityIdentifier("room-login-methods")
-            }
-            if providerNeedsEmail {
+                .accessibilityIdentifier("room-login-enter-email")
+            } else if providerNeedsEmail {
                 Button("Continue with email only") {
                     store.useEmailWithoutLinking()
                     providerNeedsEmail = false
@@ -242,11 +246,33 @@ struct RoomLoginView: View {
                 }
             }
             .font(.subheadline)
+            if providerNeedsEmail && !providers.isEmpty { otherSignInOptions }
         }
+    }
+
+    private var otherSignInOptions: some View {
+        Button("Other sign-in options", systemImage: "arrow.left") {
+            store.useEmailWithoutLinking()
+            showEmail = false
+            providerNeedsEmail = false
+            useProviderAddress = false
+            challenge = nil
+            code = ""
+            focusedField = nil
+        }
+        .frame(minHeight: 44)
+        .disabled(submitting)
+        .accessibilityIdentifier("room-login-methods")
     }
 
     private var changeEmailButton: some View {
         Button("Use a different email") {
+            if providerNeedsEmail {
+                store.useEmailWithoutLinking()
+                providerNeedsEmail = false
+                useProviderAddress = false
+                email = ""
+            }
             challenge = nil
             code = ""
             showEmail = true
@@ -317,6 +343,7 @@ struct RoomLoginView: View {
         guard !submitting else { return }
         submitting = true
         providerNeedsEmail = false
+        useProviderAddress = false
         Task {
             defer { submitting = false }
             let result = await store.signIn(with: provider) { url in
@@ -329,22 +356,23 @@ struct RoomLoginView: View {
                 }
                 showEmail = true
                 providerNeedsEmail = true
+                useProviderAddress = store.canSendProviderEmailCode
                 challenge = nil
                 code = ""
-                focusedField = .email
+                focusedField = useProviderAddress ? nil : .email
             }
         }
     }
 
     private func sendCode() {
         let address = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !submitting, !address.isEmpty, store.signInMethods.allowsEmail,
+        guard !submitting, useProviderAddress || !address.isEmpty, store.signInMethods.allowsEmail,
               (challenge?.retryAt ?? .distantPast) <= Date() else { return }
         submitting = true
         Task {
             defer { submitting = false }
-            if let result = await store.startLogin(email: address) {
-                email = address
+            if let result = await store.startLogin(email: useProviderAddress ? nil : address) {
+                email = result.email ?? address
                 code = ""
                 challenge = result
                 focusedField = .code
