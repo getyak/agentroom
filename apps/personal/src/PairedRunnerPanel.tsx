@@ -1,11 +1,11 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Laptop, Terminal } from "lucide-react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { AppWindow, Laptop, Terminal } from "lucide-react";
 import { ShareField } from "./FriendShare";
 import { RichText } from "./Markdown";
 
 import { RequestError } from "./api";
 import { webSessionChanged } from "./web-agent-api";
-import { pairedRunnerAction, pairedRunnerPlatformName, pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
+import { pairedRunnerAction, pairedRunnerSummary, readPairedRunnerCatalog, type PairedRunner } from "./paired-runner-api";
 
 type Turn = {
   id: string;
@@ -26,6 +26,11 @@ const failureReason: Record<string, string> = {
 };
 const turnStatus = { queued: "正在等待本机领取。", running: "本机 Agent 正在回复。", cancelling: "正在等待本机确认停止。", cancelled: "已取消。" };
 const archivePath = "/downloads/agentroom-runner.tar.gz";
+const platforms = [
+  { id: "darwin", label: "macOS", detail: "", Icon: Laptop },
+  { id: "wsl2", label: "Windows", detail: "需要 WSL 2", Icon: AppWindow },
+  { id: "linux", label: "Linux", detail: "", Icon: Terminal },
+] as const;
 const message = (error: unknown) => error instanceof RequestError ? error.message : "暂时无法连接本机运行器。";
 const shellArgument = (value: string) => "'" + value.replace(/'/g, "'\\''") + "'";
 const readChat = (actorCode: string | undefined, runnerId: string, signal?: AbortSignal, before?: string) =>
@@ -53,6 +58,7 @@ function latestChat(previous: Chat | undefined, next: Chat | undefined) {
 
 type PairedRunnerPanelProps = {
   initiallyExpanded?: boolean;
+  initiallySetupOpen?: boolean;
   accountScope?: string;
   conversationId?: string;
   onOpenConversation?: (runnerId: string) => void;
@@ -63,13 +69,14 @@ export function PairedRunnerPanel(props: PairedRunnerPanelProps) {
   return <RunnerPanel key={JSON.stringify([props.accountScope, props.conversationId])} {...props} />;
 }
 
-function RunnerPanel({ initiallyExpanded = false, accountScope, conversationId, onOpenConversation, onSessionChanged }: PairedRunnerPanelProps) {
+function RunnerPanel({ initiallyExpanded = false, initiallySetupOpen = false, accountScope, conversationId, onOpenConversation, onSessionChanged }: PairedRunnerPanelProps) {
   const [expanded, setExpanded] = useState(initiallyExpanded);
   const unfolded = Boolean(conversationId) || expanded;
   const [runners, setRunners] = useState<PairedRunner[]>([]);
   const [selected, setSelected] = useState(conversationId || "");
   const [chat, setChat] = useState<Chat>();
-  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(initiallySetupOpen);
+  const setupId = useId();
   const [platform, setPlatform] = useState<PairedRunner["platform"] | "">("");
   const [pair, setPair] = useState<Pair>();
   const [harness, setHarness] = useState<PairedRunner["harness"]>("codex");
@@ -225,62 +232,80 @@ function RunnerPanel({ initiallyExpanded = false, accountScope, conversationId, 
   }
 
   const waiting = chat?.turns.some(turn => ["queued", "running", "cancelling"].includes(turn.status));
+  const downloads = <>
+    <a className="friends-text" href={archivePath} download data-testid="runner-download">下载运行器</a>
+    <a className="friends-text" href="/downloads/agentroom-runner.sha256" download>SHA-256</a>
+  </>;
   const management = !sessionInvalid && !conversationId && <>
-      <div className="friends-row friends-actions">
-        <a className="friends-button" href={archivePath} download data-testid="runner-download">下载运行器</a>
-        <a className="friends-text" href="/downloads/agentroom-runner.sha256" download>SHA-256</a>
-        <button className="friends-button" type="button" disabled={busy}
-          data-testid="runner-setup-open" aria-expanded={setupOpen} onClick={() => {
+      <div className="friends-actions">
+        <button className={`friends-button${setupOpen ? "" : " primary"}`} type="button" disabled={busy}
+          data-testid="runner-setup-open" aria-expanded={setupOpen} aria-controls={setupOpen ? setupId : undefined} onClick={() => {
             setSetupOpen(!setupOpen);
             setPair(undefined);
             setNotice("");
+            setError("");
           }}>
-          <Terminal size={15} aria-hidden="true" /> 连接运行设备
+          <Laptop size={15} aria-hidden="true" /> {setupOpen ? "收起接入步骤" : "接入主机"}
         </button>
+        {!setupOpen && downloads}
       </div>
-      {runners.length === 0 && !setupOpen && <p className="friends-muted">在 Linux、Windows（WSL 2）或 macOS 上运行已配置的 Codex 或 Pi。</p>}
-      {setupOpen && <div className="friends-card">
-        <label className="friends-field">运行设备的系统
-          <select value={platform} disabled={busy} data-testid="runner-platform" onChange={event => {
-            setPlatform(event.target.value as typeof platform);
-            setPair(undefined);
-            setNotice("");
-          }}>
-            <option value="">选择系统</option>
-            <option value="linux">{pairedRunnerPlatformName.linux}</option>
-            <option value="wsl2">{pairedRunnerPlatformName.wsl2}</option>
-            <option value="darwin">{pairedRunnerPlatformName.darwin}</option>
-          </select>
-        </label>
+      {setupOpen && <div className="runner-setup" id={setupId} data-testid="runner-setup">
+        <fieldset className="runner-platforms" disabled={busy} data-testid="runner-platform">
+          <legend>选择运行 Agent 的主机系统</legend>
+          <div className="runner-platform-options">
+            {platforms.map(({ id, label, detail, Icon }) => <label className="runner-platform-option" key={id}>
+              <Icon size={19} aria-hidden="true" />
+              <span><strong>{label}</strong>{detail && <small>{detail}</small>}</span>
+              <input type="radio" name={setupId} value={id} checked={platform === id} data-testid={`runner-platform-${id}`}
+                onChange={() => {
+                  setPlatform(id);
+                  setPair(undefined);
+                  setNotice("");
+                  setError("");
+                }} />
+            </label>)}
+          </div>
+        </fieldset>
         {platform && <>
-          {platform === "wsl2" && <p className="friends-muted" data-testid="runner-wsl-help">
-            在 PowerShell 运行 <code>wsl --list --verbose</code> 确认发行版为版本 2，再运行 <code>wsl --distribution &lt;发行版&gt;</code>。
-            把发行版替换为列表中的名称。进入后先运行 <code>cd ~</code>，后续命令、Node.js 和助手都使用该 Linux 环境。<a href="https://learn.microsoft.com/windows/wsl/install" target="_blank" rel="noreferrer">安装 WSL</a>
-          </p>}
-          <label className="friends-field">已在运行设备配置的助手
-            <select value={harness} disabled={busy} data-testid="runner-harness" onChange={event => {
-              setHarness(event.target.value as PairedRunner["harness"]);
-              setPair(undefined);
-              setNotice("");
-            }}>
-              <option value="codex">Codex</option>
-              <option value="pi">Pi</option>
-            </select>
-          </label>
-          <ShareField label="在运行设备的终端下载和解压" value={`curl -fSLo agentroom-runner.tar.gz ${shellArgument(location.origin + archivePath)} && tar -xzf agentroom-runner.tar.gz && cd agentroom-runner`}
-            testId="runner-install-command" onCopied={setNotice} />
-          <p className="friends-muted">需要 Node.js 22.13+。在解压目录运行 <code>node runner.mjs doctor --harness {harness}</code>，等配置检查通过。</p>
-          <button className="friends-button" type="button" disabled={busy} data-testid="runner-pair-start"
-            onClick={() => void apply(async () => setPair(await pairedRunnerAction<Pair>(accountScope, "start-pair", { platform, harness })))}>
-            {pair ? "重新生成配对码" : "生成配对码"}
-          </button>
-          {pair && <>
-            <ShareField label="在解压目录运行配对命令" value={`node runner.mjs pair --origin ${shellArgument(location.origin)} --harness ${harness}`}
-              testId="runner-pair-command" onCopied={setNotice} />
-            <ShareField label="一次性配对码" value={pair.code} testId="runner-pair-code" onCopied={setNotice} />
-            <p className="friends-muted">将配对码粘贴到终端提示中。配对后运行 <code>node runner.mjs run</code>，等网页显示就绪。</p>
-            <small>配对码有效至 <time dateTime={pair.expiresAt}>{new Date(pair.expiresAt).toLocaleTimeString()}</time>。</small>
-          </>}
+          <section className="runner-setup-step">
+            <h3>准备运行环境</h3>
+            {platform === "wsl2" && <div className="runner-wsl-help" data-testid="runner-wsl-help">
+              <p>在 PowerShell 运行 <code>wsl --list --verbose</code>，确认发行版为版本 2。用 <code>wsl --distribution &lt;发行版名称&gt;</code> 进入该发行版，再运行 <code>cd ~</code>。</p>
+              <p>请在同一个 WSL 2 发行版内安装 Node.js、配置助手并执行下面的命令。</p>
+              <a className="friends-text" href="https://learn.microsoft.com/windows/wsl/install" target="_blank" rel="noreferrer">安装 WSL 2</a>
+            </div>}
+            <label className="friends-field">主机上已配置的助手
+              <select value={harness} disabled={busy} data-testid="runner-harness" onChange={event => {
+                setHarness(event.target.value as PairedRunner["harness"]);
+                setPair(undefined);
+                setNotice("");
+                setError("");
+              }}>
+                <option value="codex">Codex</option>
+                <option value="pi">Pi</option>
+              </select>
+            </label>
+            <ShareField label={platform === "wsl2" ? "在 WSL 终端下载并解压" : "在主机终端下载并解压"}
+              value={`curl -fSLo agentroom-runner.tar.gz ${shellArgument(location.origin + archivePath)} && tar -xzf agentroom-runner.tar.gz && cd agentroom-runner`}
+              testId="runner-install-command" onCopied={setNotice} />
+            <div className="friends-actions">{downloads}</div>
+            <p className="friends-muted">需要 Node.js 22.13+。在解压目录运行 <code>node runner.mjs doctor --harness {harness}</code> 检查配置。</p>
+          </section>
+          <section className="runner-setup-step">
+            <h3>配对并启动</h3>
+            {!pair && <p className="friends-muted">配置检查通过后，生成五分钟内有效的配对码。</p>}
+            <button className={`friends-button${pair ? "" : " primary"}`} type="button" disabled={busy} data-testid="runner-pair-start"
+              onClick={() => void apply(async () => setPair(await pairedRunnerAction<Pair>(accountScope, "start-pair", { platform, harness })))}>
+              {pair ? "重新生成配对码" : "生成配对码"}
+            </button>
+            {pair && <>
+              <ShareField label="在解压目录运行配对命令" value={`node runner.mjs pair --origin ${shellArgument(location.origin)} --harness ${harness}`}
+                testId="runner-pair-command" onCopied={setNotice} />
+              <ShareField label="一次性配对码" value={pair.code} testId="runner-pair-code" onCopied={setNotice} />
+              <p className="friends-muted">将配对码粘贴到终端提示中。配对后运行 <code>node runner.mjs run</code>，等主机显示「在线 · 就绪」。</p>
+              <small>配对码有效至 <time dateTime={pair.expiresAt}>{new Date(pair.expiresAt).toLocaleTimeString()}</time>。</small>
+            </>}
+          </section>
           {notice && <small role="status">{notice}</small>}
         </>}
       </div>}

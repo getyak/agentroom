@@ -32,8 +32,9 @@ try {
   browser = await chromium.launch({ headless: true, ...(process.platform === 'darwin' ? { channel: 'chrome' } : {}) });
   const page = await browser.newPage({ viewport: { width: 820, height: 920 } });
   page.on('pageerror', error => errors.push(error.message));
-  await page.goto(service.origin + '/friends');
-  await expect(page.getByTestId('runner-panel')).toHaveCount(0);
+  const setupUrl = service.origin + '/app?view=agents&setup=runner';
+  await page.goto(setupUrl);
+  await expect(page.getByTestId('runner-setup')).toHaveCount(0);
   await page.getByTestId('friends-account-email').fill(email);
   await page.getByTestId('friends-account-start').click();
   await expect(page.getByTestId('friends-account-code')).toBeVisible();
@@ -41,18 +42,47 @@ try {
   await page.getByTestId('friends-account-verify').click();
 
   const panel = page.getByTestId('runner-panel');
+  await expect(page).toHaveURL(setupUrl);
+  await expect(panel.getByTestId('runner-setup')).toBeVisible();
+  await expect(panel.getByTestId('runner-platform')).toContainText('macOS');
+  await expect(panel.getByTestId('runner-platform')).toContainText('Windows');
+  await expect(panel.getByTestId('runner-platform')).toContainText('Linux');
+  await expect(panel.getByTestId('runner-install-command')).toHaveCount(0);
+  await page.screenshot({ path: join(evidence, 'runner-platforms.png') });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await panel.getByTestId('runner-platform-wsl2').check();
+  await expect(panel.getByTestId('runner-wsl-help')).toContainText('wsl --list --verbose');
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await panel.getByTestId('runner-setup').scrollIntoViewIfNeeded();
+  await page.screenshot({ path: join(evidence, 'runner-platform-windows-narrow.png') });
+  await panel.getByTestId('runner-harness').selectOption('pi');
+  await panel.getByTestId('runner-pair-start').click();
+  const pairCommand = panel.getByTestId('runner-pair-command');
+  await expect(pairCommand).toHaveValue(/--harness pi$/);
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: service.origin });
+  await panel.getByTestId('runner-pair-command-copy').click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), await pairCommand.inputValue());
+  await page.setViewportSize({ width: 820, height: 920 });
+
+  await page.goto(service.origin + '/friends');
   await expect(panel).toBeVisible();
   await panel.evaluate(details => { details.open = true; });
   await panel.getByTestId('runner-setup-open').click();
   await expect(panel.getByTestId('runner-pair-code')).toHaveCount(0);
-  await panel.getByTestId('runner-platform').selectOption('wsl2');
+  const mac = panel.getByTestId('runner-platform-darwin');
+  await mac.press('Space');
+  await expect(mac).toBeChecked();
+  await expect(panel.getByTestId('runner-wsl-help')).toHaveCount(0);
+  await mac.press('ArrowRight');
+  await expect(panel.getByTestId('runner-platform-wsl2')).toBeChecked();
   await expect(panel.getByTestId('runner-wsl-help')).toContainText('wsl --list --verbose');
   await panel.getByTestId('runner-pair-start').click();
   const windowsCode = await panel.getByTestId('runner-pair-code').inputValue();
   await assert.rejects(createPairedRunnerClient(service.origin).act('pair', {
     code: windowsCode, name: 'Wrong platform', harness: 'codex', platform: 'linux',
   }), { status: 409, code: 'runner_pair_target_mismatch' });
-  await panel.getByTestId('runner-platform').selectOption('linux');
+  await panel.getByTestId('runner-platform-linux').check();
   await expect(panel.getByTestId('runner-wsl-help')).toHaveCount(0);
   await expect(panel.getByTestId('runner-pair-code')).toHaveCount(0);
   await panel.getByTestId('runner-pair-start').click();

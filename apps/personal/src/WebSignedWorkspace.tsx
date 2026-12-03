@@ -35,14 +35,15 @@ const navigation = [
 type View = (typeof navigation)[number]["id"];
 const destinationKinds = ["agent", "runner", "group", "person", "workspace"] as const;
 type Destination = (typeof destinationKinds)[number];
-type Route = { view: View; thread?: string; fromInbox?: boolean } & Partial<Record<Destination, string>>;
+type Route = { view: View; thread?: string; fromInbox?: boolean; runnerSetup?: boolean } & Partial<Record<Destination, string>>;
 type Catalog = { agents: WebAgent[] };
 const newChats: Route = { view: "chats" };
 
 function readRoute(): Route {
   const params = new URLSearchParams(location.search);
   const view = params.get("view");
-  if (view === "requests" || view === "agents" || view === "contacts" || view === "settings") return { view };
+  if (view === "agents") return { view, runnerSetup: params.get("setup") === "runner" };
+  if (view === "requests" || view === "contacts" || view === "settings") return { view };
   for (const kind of destinationKinds) {
     const id = params.get(kind);
     if (id) return { view: "chats", [kind]: id,
@@ -53,8 +54,10 @@ function readRoute(): Route {
 
 function routeHref(route: Route) {
   const params = new URLSearchParams();
-  if (route.view !== "chats") params.set("view", route.view);
-  else {
+  if (route.view !== "chats") {
+    params.set("view", route.view);
+    if (route.view === "agents" && route.runnerSetup) params.set("setup", "runner");
+  } else {
     const kind = destinationKinds.find(kind => route[kind]);
     if (kind) params.set(kind, route[kind]!);
     if (kind === "workspace" && route.thread !== undefined) {
@@ -200,6 +203,9 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     {route.view === "agents" && <main className="web-page" data-testid="web-agents">
       <div className="web-page-inner">
         <header className="web-page-header"><h1>Agent</h1></header>
+        <section className="friends-panel web-runner-area" aria-label="本机 Agent"><PairedRunnerPanel key={String(Boolean(route.runnerSetup))} initiallyExpanded
+          initiallySetupOpen={route.runnerSetup} accountScope={code}
+          onOpenConversation={runner => go({ view: "chats", runner })} onSessionChanged={onSessionChanged} /></section>
         <WebOwnedAgentSources actorCode={code} onSessionChanged={onSessionChanged}
           onOpenChat={(sourceId, agentId) => go({ view: "chats", workspace: `${sourceId}.${agentId}` })} />
         {state.cardOwnedShares && <WebOwnedShares actorCode={code} revision={state.revision} onSessionChanged={onSessionChanged} />}
@@ -214,8 +220,6 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
             <span><strong>{agent.name}</strong>{agent.description && <small>{agent.description}</small>}</span><ArrowRight size={17} aria-hidden="true" />
           </a></li>)}</ul>}
         </section>
-        <section className="friends-panel web-runner-area" aria-label="本机 Agent"><PairedRunnerPanel initiallyExpanded accountScope={code}
-          onOpenConversation={runner => go({ view: "chats", runner })} onSessionChanged={onSessionChanged} /></section>
       </div>
     </main>}
     {route.view === "settings" && <main className="web-page" data-testid="web-settings">
