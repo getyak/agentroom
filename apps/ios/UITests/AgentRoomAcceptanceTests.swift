@@ -385,7 +385,9 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
         let fixture: Contract = try await read("contract", at: endpoint)
-        let matrix = try XCTUnwrap(fixture.matrix, "Run against the federated Matrix fixture")
+        guard let matrix = fixture.matrix else {
+            throw XCTSkip("Start the fixture with Matrix federation enabled.")
+        }
 
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
