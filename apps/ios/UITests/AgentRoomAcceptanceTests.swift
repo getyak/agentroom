@@ -108,6 +108,62 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testSignInStartsOnlyAfterAccountStateIsKnown() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
+        defer { app.terminate() }
+
+        let email = app.textFields["room-login-email"]
+        let apple = app.buttons["room-login-apple"]
+        let google = app.buttons["room-login-google"]
+        let chats = identified("room-chat-list", in: app)
+        let held: Status = try await read("hold-account-state", at: endpoint)
+        XCTAssertTrue(held.ok)
+        app.launch()
+        let discovery: Status = try await read("account-state-arrived", at: endpoint)
+        XCTAssertTrue(discovery.ok)
+        XCTAssertFalse(email.exists, "The email form should wait for sign-in methods.")
+        let discovered: Status = try await read("release-account-state", at: endpoint)
+        XCTAssertTrue(discovered.ok)
+        wait(apple)
+        wait(google)
+        XCTAssertFalse(email.exists)
+        tap(app.buttons["room-login-email-option"])
+        try await signIn(fixture, at: endpoint, in: app)
+        wait(chats)
+
+        app.terminate()
+        let restore: Status = try await read("hold-account-state", at: endpoint,
+                                             queryItems: [.init(name: "authenticated", value: "1")])
+        XCTAssertTrue(restore.ok)
+        app.launch()
+        let verification: Status = try await read("account-state-arrived", at: endpoint)
+        XCTAssertTrue(verification.ok)
+        XCTAssertFalse(app.buttons["room-login-settings"].exists, "Saved accounts should skip the sign-in screen.")
+        XCTAssertFalse(email.exists)
+        XCTAssertFalse(chats.exists, "The workspace should wait for account verification.")
+        let verified: Status = try await read("release-account-state", at: endpoint)
+        XCTAssertTrue(verified.ok)
+        wait(chats)
+
+        app.terminate()
+        let expired: Status = try await read("expire-account-sessions", at: endpoint)
+        XCTAssertTrue(expired.ok)
+        app.launch()
+        let notice = app.alerts.firstMatch
+        wait(notice)
+        tap(notice.buttons.firstMatch)
+        wait(apple)
+        wait(google)
+        XCTAssertFalse(email.exists)
+        XCTAssertFalse(chats.exists)
+    }
+
+    @MainActor
     func testFriendsAndSourceJourney() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
@@ -1166,8 +1222,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         return payload
     }
 
-    @MainActor private func read<Value: Decodable>(_ path: String, at endpoint: URL, timeout: TimeInterval = 25) async throws -> Value {
-        let request = URLRequest(url: endpoint.appending(path: path), timeoutInterval: timeout)
+    @MainActor private func read<Value: Decodable>(_ path: String, at endpoint: URL, timeout: TimeInterval = 25,
+                                                    queryItems: [URLQueryItem] = []) async throws -> Value {
+        let url = endpoint.appending(path: path).appending(queryItems: queryItems)
+        let request = URLRequest(url: url, timeoutInterval: timeout)
         let (data, response) = try await URLSession.shared.data(for: request)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200, "Fixture operation failed: " + path)
         return try JSONDecoder().decode(Value.self, from: data)
