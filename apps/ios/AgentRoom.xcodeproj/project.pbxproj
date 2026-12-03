@@ -42,6 +42,7 @@
 		E12500637D7FC17C8791FAB4 /* RoomSharedCardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 15A9AD9210DA0E1024296D4E /* RoomSharedCardView.swift */; };
 		E5F164BD14EADE591447AD93 /* RoomStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 04F3B5D9A1918CA072906CC5 /* RoomStore.swift */; };
 		E9628BA2BEEC8CD15ABCD792 /* AgentRunActivityAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0065950FAFEDCE81FAC7271 /* AgentRunActivityAttributes.swift */; };
+		F0E80F1A348B68D563A1A875 /* RoomAgentMarkdown.swift in Sources */ = {isa = PBXBuildFile; fileRef = 595B881007BE61F118961506 /* RoomAgentMarkdown.swift */; };
 		F32CFAB8E8123C31B15CFF6E /* MatrixRustSDK in Frameworks */ = {isa = PBXBuildFile; productRef = 7B30AD305FD0238399AF7497 /* MatrixRustSDK */; };
 /* End PBXBuildFile section */
 
@@ -90,6 +91,7 @@
 		52130ECE7EAE101005CEA7DB /* RoomOwnedTextAttachments.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomOwnedTextAttachments.swift; sourceTree = "<group>"; };
 		56FEB0324E9CE84EB3338638 /* RoomModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomModels.swift; sourceTree = "<group>"; };
 		570F87BA4EB1A43352899C19 /* RoomMatrixSendState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixSendState.swift; sourceTree = "<group>"; };
+		595B881007BE61F118961506 /* RoomAgentMarkdown.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomAgentMarkdown.swift; sourceTree = "<group>"; };
 		5BCB26F48885C412126B11F9 /* AgentRoom.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = AgentRoom.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		5D53F95116E31FF290EA0D65 /* RoomMatrixViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoomMatrixViews.swift; sourceTree = "<group>"; };
 		5F5D11984282816E66839397 /* AgentRoomLiveActivity.appex */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = "wrapper.app-extension"; path = AgentRoomLiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -169,6 +171,7 @@
 				F96E8F585588AF686B36AFFD /* RoomAccountSessions.swift */,
 				63E46942E4EAFB201FAEECEA /* RoomAgentExcerptDraft.swift */,
 				A85A3CD22ADD000B278859DB /* RoomAgentExcerptView.swift */,
+				595B881007BE61F118961506 /* RoomAgentMarkdown.swift */,
 				8EEA8BA745F55A5DD115DE2D /* RoomAgentRunActivities.swift */,
 				A957D0CD589D4DB9317909EF /* RoomApprovalConsent.swift */,
 				2CD3F518B67C05D80BCF6C71 /* RoomFeatures.swift */,
@@ -360,6 +363,7 @@
 				17BA0FCA517B6ECF1348878A /* RoomAccountSessions.swift in Sources */,
 				1F71C649D64A2E87735E9871 /* RoomAgentExcerptDraft.swift in Sources */,
 				5A4FEC7A0D7DD90245DEC042 /* RoomAgentExcerptView.swift in Sources */,
+				F0E80F1A348B68D563A1A875 /* RoomAgentMarkdown.swift in Sources */,
 				D1306FD7A132703AB0630F5C /* RoomAgentRunActivities.swift in Sources */,
 				DE62E6FEC70F172358A4F08D /* RoomApprovalConsent.swift in Sources */,
 				A4DC5E37075B798DEA46A356 /* RoomFeatures.swift in Sources */,
@@ -435,7 +439,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;
@@ -536,7 +540,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
