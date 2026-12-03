@@ -540,7 +540,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run + "-directories"
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
         app.launch()
         defer { app.terminate() }
 
@@ -602,6 +602,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(chatTitle)
         XCTAssertEqual(chatTitle.label, "Avery Chen")
         XCTAssertEqual(chatTitle.value as? String, "View contact details")
+        XCTAssertFalse(app.staticTexts["Send a message to get started."].exists)
         capture("Direct chat title opens contact details", in: app)
         tap(chatTitle)
         wait(identified("room-contact-identity", in: app))
@@ -991,7 +992,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         let app = XCUIApplication()
         app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
-        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run + "-group-timeline"
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = UUID().uuidString
         app.launch()
         defer { app.terminate() }
 

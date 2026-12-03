@@ -454,12 +454,10 @@ struct RoomChatView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyChat: some View {
-        VStack(spacing: 11) {
-            RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 64)
-            Text(chat.title)
-                .font(.title3.weight(.semibold))
-            if store.messages[chat.id] == nil {
+        if store.messages[chat.id] == nil {
+            Group {
                 if attemptedLoad {
                     Text("Messages unavailable. Pull down to try again.")
                         .font(.subheadline)
@@ -469,14 +467,10 @@ struct RoomChatView: View {
                     ProgressView()
                         .accessibilityLabel("Loading messages")
                 }
-            } else {
-                Text("Send a message to get started.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
     }
 
     @ViewBuilder
