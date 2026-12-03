@@ -176,7 +176,26 @@ final class RoomStore {
         let preference: RoomConversationPreference
         let revision: Int
     }
-    private struct ChallengeReply: Decodable { let challengeId: String }
+    struct ChallengeReply: Decodable {
+        let challengeId: String
+        let retryAt: Date?
+        let expiresAt: Date?
+
+        private enum CodingKeys: String, CodingKey { case challengeId, retryAt, expiresAt }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            challengeId = try values.decode(String.self, forKey: .challengeId)
+            let now = Date()
+            retryAt = (try? values.decode(Date.self, forKey: .retryAt)).map { min(max($0, now), now.addingTimeInterval(60)) }
+            if let expiry = try? values.decode(Date.self, forKey: .expiresAt),
+               abs(expiry.timeIntervalSince(now)) <= 3_600 {
+                expiresAt = expiry
+            } else {
+                expiresAt = nil
+            }
+        }
+    }
     private struct FriendMessages: Decodable {
         let messages: [FriendMessage]
         let directImageEligible: Bool?
@@ -362,17 +381,17 @@ final class RoomStore {
         providerLink = nil
     }
 
-    func startLogin(email: String) async -> Bool {
+    func startLogin(email: String) async -> ChallengeReply? {
         guard account == nil, let origin = RoomHTTP.origin(serviceAddress) else {
             errorMessage = "Enter the AgentRoom service address to continue."
-            return false
+            return nil
         }
-        return await perform(default: false) {
+        return await perform(default: nil as ChallengeReply?) {
             let login = FriendsTransport(http: self.http, origin: origin)
             let proof = try self.providerLink?.proof ?? RoomHTTP.randomToken()
             let result = try await login.action(ChallengeReply.self, "auth-start", token: proof, fields: ["email": email])
             self.challenge = Challenge(id: result.challengeId, proof: proof, origin: origin)
-            return true
+            return result
         }
     }
 

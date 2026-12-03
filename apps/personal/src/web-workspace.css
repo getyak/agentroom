@@ -66,11 +66,7 @@
 .web-entry-copy h1 { max-width: 12em; margin: 0 0 12px; font-size: clamp(27px, 4vw, 46px); line-height: 1.18; font-weight: 680; }
 .web-entry-copy p { max-width: 29em; margin: 0; color: var(--web-muted); }
 .web-entry-account { min-width: 0; align-content: center; padding: clamp(24px, 4.5vw, 42px); }
-.web-entry-account [data-testid="friends-account-login"] { border: 0; border-radius: 0; padding: 0; gap: 13px; }
-.web-entry-account [data-testid="friends-account-login"] h3 { font-size: 20px; }
-.web-entry-account .friends-field { gap: 5px; }
-.web-entry-account .friends-field input { min-height: 44px; background: #fff; }
-.web-entry-account .friends-button { min-height: 44px; }
+.web-entry-account .friends-card.friends-sign-in { border: 0; padding: 0; background: transparent; }
 
 .web-workspace { height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; }
 .web-view-loading { display: grid; place-items: center; padding: 12px; color: var(--web-muted); }
