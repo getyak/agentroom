@@ -65,7 +65,7 @@ struct RoomPinnedStrip<Content: View>: View {
 
     var body: some View {
         ScrollView(.horizontal) {
-            LazyHStack(alignment: .top, spacing: 12) { content }
+            HStack(alignment: .top, spacing: 12) { content }
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)
         }

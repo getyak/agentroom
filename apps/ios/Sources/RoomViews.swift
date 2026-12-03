@@ -481,30 +481,7 @@ private struct RoomChatList: View {
             }
             : []
         let pinnedIDs = Set(pinned.map(\.id))
-        List {
-            if chats.isEmpty {
-                empty
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-            } else {
-                ForEach(chats.filter { !pinnedIDs.contains($0.id) }) { chat in
-                    chatRow(chat)
-                }
-            }
-            if store.receivedChatCursor != nil {
-                Button {
-                    Task { await store.loadMoreReceivedChats() }
-                } label: {
-                    if store.loadingMoreReceivedChats { ProgressView() }
-                    else { Label("More shared chats", systemImage: "arrow.down") }
-                }
-                .disabled(store.loadingMoreReceivedChats)
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("room-shared-chats-more")
-            }
-        }
-        .roomList()
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if !pinned.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pinned) { chat in
@@ -521,6 +498,29 @@ private struct RoomChatList: View {
                 }
                 .accessibilityIdentifier("room-chat-pinned")
             }
+            List {
+                if chats.isEmpty {
+                    empty
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
+                } else {
+                    ForEach(chats.filter { !pinnedIDs.contains($0.id) }) { chat in
+                        chatRow(chat)
+                    }
+                }
+                if store.receivedChatCursor != nil {
+                    Button {
+                        Task { await store.loadMoreReceivedChats() }
+                    } label: {
+                        if store.loadingMoreReceivedChats { ProgressView() }
+                        else { Label("More shared chats", systemImage: "arrow.down") }
+                    }
+                    .disabled(store.loadingMoreReceivedChats)
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("room-shared-chats-more")
+                }
+            }
+            .roomList()
         }
         .navigationTitle(LocalizedStringKey(showsArchived ? "Archived chats" : ""))
         .navigationBarTitleDisplayMode(.inline)
@@ -742,43 +742,7 @@ private struct RoomAgentList: View {
         let listed = results.filter { !pinnedIDs.contains($0.id) }
         let mine = listed.filter { !$0.isShared }
         let shared = listed.filter(\.isShared)
-        List {
-            if results.isEmpty {
-                if store.busy && store.agents.isEmpty {
-                    RoomLoadingView(title: "Loading Agents")
-                        .listRowBackground(Color.clear)
-                } else if filter != RoomAgentDirectoryFilter() {
-                    RoomEmptyView(title: "No matching Agents", symbol: "sparkles",
-                                  detail: "Try a different search or filter.", actionTitle: "Clear filters") {
-                        filter = RoomAgentDirectoryFilter()
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .accessibilityIdentifier("room-agent-filter-empty")
-                } else if !query.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                        .listRowBackground(Color.clear)
-                } else {
-                    RoomEmptyView(
-                        title: "Your Agents",
-                        symbol: "sparkles",
-                        detail: store.sources.isEmpty ? "Sign in to AgentRoom on your Mac with the same account to see your Agents here." : "Agents available to this device will appear here.",
-                        actionTitle: store.sources.isEmpty ? "Pair a workspace" : nil,
-                        action: addSource
-                    )
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                }
-            } else {
-                if !mine.isEmpty {
-                    if shared.isEmpty { agentRows(mine, matching: query) }
-                    else { Section("My agents") { agentRows(mine, matching: query) } }
-                }
-                if !shared.isEmpty { Section("Shared with me") { agentRows(shared, matching: query) } }
-            }
-        }
-        .roomList()
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if !pinned.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pinned) { agent in
@@ -796,6 +760,42 @@ private struct RoomAgentList: View {
                 }
                 .accessibilityIdentifier("room-agent-pinned")
             }
+            List {
+                if results.isEmpty {
+                    if store.busy && store.agents.isEmpty {
+                        RoomLoadingView(title: "Loading Agents")
+                            .listRowBackground(Color.clear)
+                    } else if filter != RoomAgentDirectoryFilter() {
+                        RoomEmptyView(title: "No matching Agents", symbol: "sparkles",
+                                      detail: "Try a different search or filter.", actionTitle: "Clear filters") {
+                            filter = RoomAgentDirectoryFilter()
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("room-agent-filter-empty")
+                    } else if !query.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
+                    } else {
+                        RoomEmptyView(
+                            title: "Your Agents",
+                            symbol: "sparkles",
+                            detail: store.sources.isEmpty ? "Sign in to AgentRoom on your Mac with the same account to see your Agents here." : "Agents available to this device will appear here.",
+                            actionTitle: store.sources.isEmpty ? "Pair a workspace" : nil,
+                            action: addSource
+                        )
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                    }
+                } else {
+                    if !mine.isEmpty {
+                        if shared.isEmpty { agentRows(mine, matching: query) }
+                        else { Section("My agents") { agentRows(mine, matching: query) } }
+                    }
+                    if !shared.isEmpty { Section("Shared with me") { agentRows(shared, matching: query) } }
+                }
+            }
+            .roomList()
         }
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search Agents")
@@ -1308,83 +1308,7 @@ private struct RoomFriendsList: View {
         let setupOwner = store.matrixOwner.flatMap { owner in
             matrix.owner == owner && matrix.account == nil && !matrix.isBusy ? owner : nil
         }
-        List {
-            if visible.isEmpty && encryptedContacts.isEmpty && !(filter.scope == .encrypted && setupOwner != nil) {
-                if allContacts.isEmpty && (store.busy || store.receivedAgentInvitationLoad != nil) && filter.scope != .encrypted {
-                    RoomLoadingView(title: "Loading friends")
-                        .listRowBackground(Color.clear)
-                } else if filter != RoomContactDirectoryFilter() {
-                    RoomEmptyView(title: "No matching contacts", symbol: "person.crop.circle.badge.questionmark",
-                                  detail: "Try a different search or filter.", actionTitle: "Clear filters") {
-                        filter = RoomContactDirectoryFilter()
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .accessibilityIdentifier("room-contact-filter-empty")
-                } else if !query.isEmpty {
-                    ContentUnavailableView.search(text: query)
-                        .listRowBackground(Color.clear)
-                } else if !allContacts.isEmpty {
-                    RoomEmptyView(title: "No visible contacts", symbol: "person.2", detail: "Your contacts are hidden.",
-                                  actionTitle: "Show archived contacts") { filter.showHidden = true }
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                } else {
-                    RoomEmptyView(title: "Find your people", symbol: "person.2", detail: "Add friends with a code or invite link.")
-                        .listRowBackground(Color.clear)
-                        .listRowSeparator(.hidden)
-                }
-            } else {
-                ForEach(rows) { contact in
-                    contactRow(contact)
-                        .roomDirectoryListRow()
-                        .roomRowActions(contactActions(contact))
-                }
-                if !encryptedRows.isEmpty, let owner = store.matrixOwner, let matrixAccount {
-                    Section("Encrypted contacts") {
-                        ForEach(encryptedRows) { contact in
-                            let preference = contact.peer.map { matrixOrganization($0, account: matrixAccount) }
-                            matrixContactLink(contact, owner: owner) {
-                                RoomDirectoryRow(name: contact.title,
-                                                 detail: contact.title == contact.peer ? "" : contact.peer ?? "",
-                                                 status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
-                                                 pinned: preference?.pinned == true) {
-                                    RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 46)
-                                }
-                            }
-                            .roomDirectoryListRow()
-                            .accessibilityIdentifier("room-friend-matrix-\(contact.id)")
-                            .roomRowActions(matrixActions(contact, owner: owner, account: matrixAccount))
-                        }
-                    }
-                }
-            }
-            if filter.scope == .all && query.isEmpty && (hasArchived || filter.showHidden)
-                && (!visible.isEmpty || !encryptedContacts.isEmpty) {
-                Button {
-                    filter.showHidden.toggle()
-                } label: {
-                    Label(LocalizedStringKey(filter.showHidden ? "Hide archived contacts" : "Show archived contacts"),
-                          systemImage: "archivebox")
-                }
-                .listRowBackground(Color.clear)
-                .accessibilityIdentifier("room-contacts-archive")
-            }
-            if filter.includesEncrypted, filter.scope != .favorites, query.isEmpty, let owner = setupOwner {
-                Section {
-                    NavigationLink {
-                        RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
-                    } label: {
-                        Label("Connect encrypted contacts", systemImage: "lock")
-                    }
-                    .accessibilityIdentifier("room-friends-connect-matrix")
-                }
-                .listRowBackground(RoomTheme.surface)
-            }
-            RoomReceivedAgentListControls(store: store)
-        }
-        .roomList()
-        .safeAreaInset(edge: .top, spacing: 0) {
+        VStack(spacing: 0) {
             if !pins.isEmpty || !encryptedPins.isEmpty {
                 RoomPinnedStrip {
                     ForEach(pins) { contact in
@@ -1414,6 +1338,82 @@ private struct RoomFriendsList: View {
                 }
                 .accessibilityIdentifier("room-contact-pinned")
             }
+            List {
+                if visible.isEmpty && encryptedContacts.isEmpty && !(filter.scope == .encrypted && setupOwner != nil) {
+                    if allContacts.isEmpty && (store.busy || store.receivedAgentInvitationLoad != nil) && filter.scope != .encrypted {
+                        RoomLoadingView(title: "Loading friends")
+                            .listRowBackground(Color.clear)
+                    } else if filter != RoomContactDirectoryFilter() {
+                        RoomEmptyView(title: "No matching contacts", symbol: "person.crop.circle.badge.questionmark",
+                                      detail: "Try a different search or filter.", actionTitle: "Clear filters") {
+                            filter = RoomContactDirectoryFilter()
+                        }
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .accessibilityIdentifier("room-contact-filter-empty")
+                    } else if !query.isEmpty {
+                        ContentUnavailableView.search(text: query)
+                            .listRowBackground(Color.clear)
+                    } else if !allContacts.isEmpty {
+                        RoomEmptyView(title: "No visible contacts", symbol: "person.2", detail: "Your contacts are hidden.",
+                                      actionTitle: "Show archived contacts") { filter.showHidden = true }
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    } else {
+                        RoomEmptyView(title: "Find your people", symbol: "person.2", detail: "Add friends with a code or invite link.")
+                            .listRowBackground(Color.clear)
+                            .listRowSeparator(.hidden)
+                    }
+                } else {
+                    ForEach(rows) { contact in
+                        contactRow(contact)
+                            .roomDirectoryListRow()
+                            .roomRowActions(contactActions(contact))
+                    }
+                    if !encryptedRows.isEmpty, let owner = store.matrixOwner, let matrixAccount {
+                        Section("Encrypted contacts") {
+                            ForEach(encryptedRows) { contact in
+                                let preference = contact.peer.map { matrixOrganization($0, account: matrixAccount) }
+                                matrixContactLink(contact, owner: owner) {
+                                    RoomDirectoryRow(name: contact.title,
+                                                     detail: contact.title == contact.peer ? "" : contact.peer ?? "",
+                                                     status: preference?.visibility == .archived ? String(localized: "Archived contact") : "",
+                                                     pinned: preference?.pinned == true) {
+                                        RoomMatrixAvatarView(matrix: matrix, owner: owner, room: contact, size: 46)
+                                    }
+                                }
+                                .roomDirectoryListRow()
+                                .accessibilityIdentifier("room-friend-matrix-\(contact.id)")
+                                .roomRowActions(matrixActions(contact, owner: owner, account: matrixAccount))
+                            }
+                        }
+                    }
+                }
+                if filter.scope == .all && query.isEmpty && (hasArchived || filter.showHidden)
+                    && (!visible.isEmpty || !encryptedContacts.isEmpty) {
+                    Button {
+                        filter.showHidden.toggle()
+                    } label: {
+                        Label(LocalizedStringKey(filter.showHidden ? "Hide archived contacts" : "Show archived contacts"),
+                              systemImage: "archivebox")
+                    }
+                    .listRowBackground(Color.clear)
+                    .accessibilityIdentifier("room-contacts-archive")
+                }
+                if filter.includesEncrypted, filter.scope != .favorites, query.isEmpty, let owner = setupOwner {
+                    Section {
+                        NavigationLink {
+                            RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
+                        } label: {
+                            Label("Connect encrypted contacts", systemImage: "lock")
+                        }
+                        .accessibilityIdentifier("room-friends-connect-matrix")
+                    }
+                    .listRowBackground(RoomTheme.surface)
+                }
+                RoomReceivedAgentListControls(store: store)
+            }
+            .roomList()
         }
         .navigationBarTitleDisplayMode(.inline)
         .searchable(text: $search, placement: .toolbar, prompt: "Search contacts or Agents")
