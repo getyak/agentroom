@@ -318,8 +318,12 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   let missWithdrawal = false;
   let missApprovalAuthorization = false;
   const approvalAuthorizations = [];
+  const receiptEvents = new EventEmitter();
+  const releaseSendResult = Promise.withResolvers();
+  let heldSendResult, localInvocations = 0;
   let friends, app;
   t.after(async () => {
+    releaseSendResult.resolve();
     try { await app?.close(); } finally {
       await friends?.close();
       await rm(directory, { recursive: true, force: true });
@@ -342,6 +346,12 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
       if (missWithdrawal && command?.action === 'owned-workspace-withdraw') {
         throw new Error('The source stopped before acknowledging withdrawal');
       }
+      if (!heldSendResult && command?.action === 'owned-workspace-finish' &&
+          command.result?.thread?.messages.some(message => message.role === 'user' && message.text === 'Continue from Web')) {
+        heldSendResult = command.requestId;
+        receiptEvents.emit('send-finished');
+        await releaseSendResult.promise;
+      }
       const response = await fetch(url, options);
       if (command?.action === 'owned-workspace-authorize-answer') {
         approvalAuthorizations.push({ requestId: command.requestId, claim: command.claim, status: response.status });
@@ -355,7 +365,7 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
     },
     discoverLocalAgents: async () => ({ agents: ['pi', 'codex'].map(id => ({ id, name: id === 'pi' ? 'Pi' : 'Codex', installed: true,
       auth: { status: 'configured' }, execution: { supported: true } })) }),
-    executeLocalAgent: async () => ({ markdown: 'Reply in the original workspace' }),
+    executeLocalAgent: async () => { localInvocations++; return { markdown: 'Reply in the original workspace' }; },
     mobileCompanion: { port: 0, publicOrigin: 'https://web-workspace.example.test', ownerCode: source.profile.code,
       pairingCodeHash: digest(token()), sourceName: 'Mac workspace', agentIds: ['agent_pi', 'agent_codex'], allowApprovals: true,
       allowWebChats: true, allowWebApprovalPreview: true, allowWebApprovalDecisions: true },
@@ -376,6 +386,12 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   const cookie = browser.cookie.split(';')[0];
   const settings = { cookie };
   const actorCode = source.profile.code;
+  clock += 61_000;
+  const otherStart = await ok(action('auth-start', { email }));
+  const otherBrowser = await action('auth-verify', { challengeId: otherStart.challengeId, code: codes.get(email) });
+  assert.equal(otherBrowser.status, 200);
+  assert.equal(otherBrowser.body.profile.code, actorCode);
+  const otherSettings = { cookie: otherBrowser.cookie.split(';')[0] };
   const observed = await eventually(() => action('owned-agent-sources', { actorCode }, settings),
     reply => reply.body.sources?.[0]?.agents.some(agent => agent.id === 'agent_pi'));
   const sourceId = observed.body.sources[0].id;
@@ -393,12 +409,35 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   assert.equal(viewed.thread.id, original.id);
   assert.ok(viewed.thread.messages.some(message => message.text === 'Message from the Mac'));
   const send = { operation: 'send', threadId: original.id, clientId: randomUUID(), text: 'Continue from Web' };
-  const sent = await execute(send);
+  const receipt = { ...scope, agentId: 'agent_pi', threadId: original.id, clientId: send.clientId };
+  // The browser drops the submit body and reloads with only its original opaque identifiers.
+  const status = await eventually(() => action('owned-workspace-submit', { ...scope, agentId: receipt.agentId, ...send }, settings)
+    .then(reply => reply.status), status => status === 200);
+  assert.equal(status, 200);
+  await until(receiptEvents, 'send-finished', () => heldSendResult);
+  try {
+    assert.deepEqual(await ok(action('owned-workspace-result', receipt, settings)), { state: 'waiting' });
+  } finally { releaseSendResult.resolve(); }
+  const recovered = await eventually(() => action('owned-workspace-result', receipt, settings), reply => reply.body.state === 'complete');
+  assert.deepEqual(recovered.body, { state: 'complete' });
+  assert.deepEqual(await ok(action('owned-workspace-result', receipt, settings)), recovered.body);
+  assert.equal((await action('owned-workspace-result', receipt, otherSettings)).status, 404);
+  for (const mismatch of [{ threadId: 'differentThread' }, { agentId: 'agent_codex' }, { sourceId: 'otherSource' }, { clientId: randomUUID() }]) {
+    assert.equal((await action('owned-workspace-result', { ...receipt, ...mismatch }, settings)).status, 404);
+  }
+  assert.equal((await action('owned-workspace-result', receipt, { token: source.sessionToken })).status, 401);
+  assert.equal((await action('owned-workspace-result', { ...receipt, requestId: heldSendResult }, settings)).status, 400);
+  assert.equal((await action('owned-workspace-result', { ...receipt, text: send.text }, settings)).status, 400);
+  const nonSend = randomUUID();
+  await execute({ operation: 'read', threadId: original.id, clientId: nonSend });
+  assert.equal((await action('owned-workspace-result', { ...receipt, clientId: nonSend }, settings)).status, 404);
+  const sent = await ok(action('owned-workspace-result', { ...scope, requestId: heldSendResult }, settings));
   assert.equal(sent.thread.id, original.id);
   await execute(send);
   const current = await eventually(() => desktop('/threads/' + original.id), reply =>
     reply.body.messages?.filter(message => message.role === 'assistant' && message.text === 'Reply in the original workspace').length === 2);
   assert.equal(current.body.messages.filter(message => message.text === 'Continue from Web').length, 1);
+  assert.equal(localInvocations, 2, 'exactly one Mac invocation and one Web invocation');
   const stored = app.store.get('thread', original.id);
   const privateFields = { title: '/private/folder', preview: 'source credentials', choices: [{ key: 'yes', label: 'Private choice' }] };
   const originalOnly = { ...privateFields, id: 'dec_provider', kind: 'provider_approval', state: 'pending',
@@ -469,6 +508,8 @@ test('an opted-in Mac reopens its original thread through the Web relay', async 
   await app.listen();
   await eventually(() => action('owned-workspace-result', { ...scope, requestId: leftOver.body.requestId }, settings),
     reply => reply.status === 404);
+  assert.equal((await action('owned-workspace-result', receipt, settings)).status, 404);
+  assert.equal((await action('owned-workspace-result', { ...receipt, clientId: stopped.clientId }, settings)).status, 404);
   assert.equal((await action('owned-workspace-submit', stopped, settings)).status, 404);
   await app.close();
   app = undefined;

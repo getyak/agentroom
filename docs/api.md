@@ -680,6 +680,7 @@ Mac 在提交手机发起的消息、审批或分享前重新验证来源权限�
 | --- | --- |
 | `owned-workspace-submit` | Browser only. `{actorCode,sourceId,agentId,operation,clientId,threadId?,text?}` returns `{requestId}`. Operations are `open`, `read`, and `send`. Request retries use the same `clientId` and content. |
 | `owned-workspace-result` | Same browser login that submitted the command. `{actorCode,sourceId,requestId}` returns `{state,thread?}`. Results include a bounded window of recent text messages. |
+| `owned-workspace-result` send receipt | The original browser login can query `{actorCode,sourceId,agentId,threadId,clientId}` within the existing two-minute relay window. It returns only `{state:"waiting"}` or `{state:"complete"}` for an exact prior send and retains the existing publisher and source epoch checks. A `404` means the outcome cannot be recovered from this receipt. This selector performs a read and leaves the queue unchanged. |
 | `owned-workspace-claim` | Published native source only. `{actorCode,sourceId,epoch,claim}` returns `{request}` and refreshes the source heartbeat. |
 | `owned-workspace-finish` | Native source with the current claim. `{actorCode,sourceId,epoch,claim,requestId,result}` acknowledges the projected result. |
 | `owned-workspace-withdraw` | Native source only. `{actorCode,sourceId,epoch}` closes the current Web relay and drops that source's queued commands. A restarted source publishes a new relay epoch. |

@@ -350,7 +350,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
     </aside>
     <div className="web-conversation-detail">
       {agent ? <WebAgentChat key={agent.id} agent={agent} actorCode={profile.code} onClose={back} onRead={onRead} onSessionChanged={onSessionChanged} /> :
-        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([route.workspace, route.thread])} actorCode={profile.code}
+        workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([profile.code, route.workspace, route.thread])} actorCode={profile.code}
           sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.thread} returnToInbox={route.fromInbox}
           onClose={route.fromInbox ? back : () => go({ view: route.thread === undefined ? "agents" : "requests" })}
           onSessionChanged={onSessionChanged} /> :

@@ -1,4 +1,5 @@
 import { api, RequestError } from "./api";
+import type { OwnedSendReceipt } from "./owned-workspace-send-history";
 
 export type WebAgent = { id: string; name: string; description?: string; unreadCount?: number };
 export type OwnedAgentSource = {
@@ -83,6 +84,18 @@ export async function openOwnedWorkspaceThread(
   const result = await ownedWorkspaceRequest(actorCode, sourceId, { agentId, ...command }, signal);
   if (!result.thread) throw ownedWorkspaceRejected();
   return result.thread;
+}
+
+export async function readOwnedWorkspaceSendReceipt(
+  { actorCode, sourceId, agentId, threadId, clientId }: Pick<OwnedSendReceipt,
+    "actorCode" | "sourceId" | "agentId" | "threadId" | "clientId">,
+  signal: AbortSignal,
+) {
+  const result = await api<{ state?: string }>("/friends", {
+    action: "owned-workspace-result", actorCode, sourceId, agentId, threadId, clientId,
+  }, "POST", signal);
+  if (result.state !== "waiting" && result.state !== "complete") throw ownedWorkspaceRejected();
+  return result.state;
 }
 
 export async function readOwnedApprovalPreview(actorCode: string, sourceId: string, signal: AbortSignal) {

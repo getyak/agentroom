@@ -3,9 +3,13 @@ import { ArrowLeft, ArrowUp, Bot } from "lucide-react";
 import { RequestError } from "./api";
 import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
-import { openOwnedWorkspaceThread, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
+import { openOwnedWorkspaceThread, readOwnedWorkspaceSendReceipt, webSessionChanged, type OwnedWorkspaceThread } from "./web-agent-api";
 import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
+import { clearOwnedSendReceipt, ownedSendReceiptExpired, readOwnedSendReceipt, storeOwnedSendReceipt,
+  type OwnedSendReceipt } from "./owned-workspace-send-history";
+
+type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
 export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, onClose, onSessionChanged }: {
   actorCode: string;
@@ -19,12 +23,16 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   const [thread, setThread] = useState<OwnedWorkspaceThread>();
   const organization = useConversationPreferences(actorCode);
   const [draft, setDraft] = useState("");
-  const [pending, setPending] = useState<{ clientId: string; text: string; threadId: string }>();
+  const [pending, setPending] = useState<PendingSend | undefined>(() => {
+    const saved = readOwnedSendReceipt(history.state, { actorCode, sourceId, agentId, threadId: initialThreadId });
+    return saved ? { receipt: saved, state: ownedSendReceiptExpired(saved) ? "unknown" : "checking" } : undefined;
+  });
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
   const threadRef = useRef<OwnedWorkspaceThread | undefined>(undefined);
   const lifecycle = useRef<AbortController | undefined>(undefined);
+  const pendingRef = useRef(pending);
   const busy = useRef(false);
   const mutation = useRef(0);
   const timeline = useRef<HTMLDivElement>(null);
@@ -35,15 +43,28 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     setThread(next);
   }, []);
 
+  const updatePending = useCallback((next?: PendingSend) => {
+    pendingRef.current = next;
+    setPending(next);
+  }, []);
+
+  const clearPending = useCallback(() => {
+    const previous = pendingRef.current;
+    if (previous) clearOwnedSendReceipt(history, previous.receipt.clientId);
+    updatePending();
+    setDraft("");
+  }, [updatePending]);
+
   const report = useCallback((error: unknown) => {
     if (webSessionChanged(error)) {
+      clearPending();
       replace(undefined);
       onSessionChanged();
       return;
     }
     if (error instanceof RequestError && error.status === 404) replace(undefined);
     setError(error instanceof RequestError ? error.message : "工作区连接中断，请重试。");
-  }, [onSessionChanged, replace]);
+  }, [clearPending, onSessionChanged, replace]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,23 +72,56 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     let timer: number | undefined;
     let loading = false;
     const read = async (first = false) => {
-      if (controller.signal.aborted || loading || busy.current || (!first && document.hidden)) return;
+      if (controller.signal.aborted || loading || busy.current || pendingRef.current?.expiredDuringLookup ||
+          (!first && document.hidden)) return;
       window.clearTimeout(timer);
       loading = true;
       const version = mutation.current;
-      const threadId = threadRef.current?.id ?? initialThreadId;
+      const current = () => !controller.signal.aborted && version === mutation.current;
       try {
+        let confirmed: OwnedSendReceipt | undefined;
+        const previous = pendingRef.current;
+        if (previous?.state === "checking") {
+          const receipt = previous.receipt;
+          if (ownedSendReceiptExpired(receipt)) {
+            updatePending({ receipt, state: "unknown" });
+          } else {
+            try {
+              const state = await readOwnedWorkspaceSendReceipt(receipt, controller.signal);
+              if (!current()) return;
+              if (ownedSendReceiptExpired(receipt)) {
+                updatePending({ receipt, state: "unknown", expiredDuringLookup: true });
+                setError("");
+                return;
+              }
+              if (state === "waiting") { setError(""); return; }
+              confirmed = receipt;
+            } catch (failure) {
+              if (!current()) return;
+              if (!(failure instanceof RequestError) || ![400, 404].includes(failure.status)) throw failure;
+              updatePending({ receipt, state: "unknown" });
+              setError("");
+            }
+          }
+        }
+        const threadId = confirmed?.threadId ?? threadRef.current?.id ?? initialThreadId;
+        if (pendingRef.current?.state === "unknown" && threadId === undefined) return;
         const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, threadId !== undefined
           ? { operation: "read", threadId, clientId: crypto.randomUUID() }
           : { operation: "open", clientId: crypto.randomUUID() }, controller.signal);
-        if (controller.signal.aborted || version !== mutation.current) return;
+        if (!current()) return;
+        if (confirmed && next.id !== confirmed.threadId) throw new RequestError("来源 Mac 返回了另一条会话。", "owned_workspace_changed", 409);
         replace(next);
+        if (confirmed) clearPending();
         setError("");
       } catch (failure) {
-        if (!controller.signal.aborted && version === mutation.current) report(failure);
+        if (current()) report(failure);
       } finally {
         loading = false;
-        if (!controller.signal.aborted) timer = window.setTimeout(wake, 3500);
+        if (!controller.signal.aborted && !pendingRef.current?.expiredDuringLookup &&
+            (pendingRef.current?.state !== "unknown" || threadRef.current || initialThreadId !== undefined)) {
+          timer = window.setTimeout(wake, 3500);
+        }
       }
     };
     const wake = () => { void read(); };
@@ -80,7 +134,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       document.removeEventListener("visibilitychange", wake);
       window.removeEventListener("online", wake);
     };
-  }, [actorCode, sourceId, agentId, initialThreadId, retry, report, replace]);
+  }, [actorCode, sourceId, agentId, initialThreadId, retry, clearPending, report, replace, updatePending]);
 
   useLayoutEffect(() => {
     if (timeline.current && stickToBottom.current) timeline.current.scrollTop = timeline.current.scrollHeight;
@@ -89,26 +143,23 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   async function send(event: FormEvent) {
     event.preventDefault();
     const signal = lifecycle.current?.signal;
-    if (!thread || !signal || busy.current || (!pending && !draft.trim())) return;
-    const attempt = pending ?? { clientId: crypto.randomUUID(), text: draft.trim(), threadId: thread.id };
-    if (attempt.threadId !== thread.id) return;
+    const text = draft.trim();
+    if (!thread || !signal || busy.current || pendingRef.current || !text) return;
+    const attempt = { actorCode, sourceId, agentId, threadId: thread.id, clientId: crypto.randomUUID(), recordedAt: Date.now() };
     busy.current = true;
     mutation.current++;
     setSending(true);
-    setPending(attempt);
+    storeOwnedSendReceipt(history, attempt);
+    updatePending({ receipt: attempt, state: "checking" });
     setError("");
     try {
       const result = await openOwnedWorkspaceThread(actorCode, sourceId, agentId,
-        { operation: "send", ...attempt }, signal);
+        { operation: "send", threadId: attempt.threadId, clientId: attempt.clientId, text }, signal);
       if (signal.aborted) return;
       replace(result);
-      setDraft("");
-      setPending(undefined);
+      clearPending();
     } catch (failure) {
-      if (!signal.aborted) {
-        if (failure instanceof RequestError && failure.code === "owned_workspace_command_rejected") setPending(undefined);
-        report(failure);
-      }
+      if (!signal.aborted) report(failure);
     } finally {
       busy.current = false;
       if (!signal.aborted) {
@@ -116,6 +167,14 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         setRetry(value => value + 1);
       }
     }
+  }
+
+  function startNewDraft() {
+    if (pendingRef.current?.state !== "unknown" || busy.current) return;
+    mutation.current++;
+    clearPending();
+    setError("");
+    setRetry(value => value + 1);
   }
 
   return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
@@ -133,7 +192,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       stickToBottom.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 48;
     }}>
       <div className="web-chat-content web-owned-chat-timeline" role="log" aria-label="会话消息">
-        {!thread && !error && <p role="status">正在连接来源 Mac…</p>}
+        {!thread && !error && !pending && <p role="status">正在连接来源 Mac…</p>}
         {thread?.truncated && <p role="status">这里显示最近的部分消息。</p>}
         {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-author={message.role}
           className={`web-message ${message.role === "user" ? "web-user-message" : "web-agent-reply"}`}>
@@ -145,15 +204,19 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       {organization.error && <p role="alert">{organization.error}</p>}
       {error && <div className="web-inline-status" role="alert"><p>{error}</p>
         {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
-      {pending && !sending && <p role="status">{thread && pending.threadId !== thread.id
-        ? "原会话不可用，草稿已保留。" : "重试会在原会话继续发送同一条消息。"}</p>}
+      {pending && !sending && (pending.state === "checking"
+        ? <p role="status" data-testid="web-owned-chat-send-recovery">正在核对上一条消息的发送结果…</p>
+        : <div className="web-inline-status" role="status" data-testid="web-owned-chat-send-recovery">
+          <p>无法确认上一条消息是否已发送。可在原会话中核对。</p>
+          <button className="web-button" type="button" onClick={startNewDraft} data-testid="web-owned-chat-new-draft">开始新草稿</button>
+        </div>)}
       <div className="web-composer-box">
         <textarea aria-label="给工作区 Agent 发消息" rows={2} maxLength={10000} value={draft}
           onChange={event => setDraft(event.target.value)} onKeyDown={submitComposerOnEnter} readOnly={Boolean(pending)}
           data-testid="web-owned-chat-input" placeholder="输入消息" />
-        <button type="submit" className="web-send" aria-label={pending && !sending ? "重试发送" : "发送"}
-          disabled={sending || !thread || (pending ? pending.threadId !== thread.id : !draft.trim())} data-testid="web-owned-chat-send">
-          {pending && !sending ? "重试发送" : <ArrowUp size={21} aria-hidden="true" />}
+        <button type="submit" className="web-send" aria-label="发送"
+          disabled={sending || Boolean(pending) || !thread || !draft.trim()} data-testid="web-owned-chat-send">
+          <ArrowUp size={21} aria-hidden="true" />
         </button>
       </div>
     </form>
