@@ -11,6 +11,7 @@ const confirmedRemoteFailure = (run: Run) => run.mode === "connection" && run.st
 export function runLabel(run: Run) {
   if (run.cancelPending) return "正在确认停止";
   if (run.remoteReconnecting) return "正在重连，核查原任务";
+  if (run.status === "blocked" && run.remoteStatus === "input-required" && run.tormieNoteReview) return "等待 Tormie 审阅";
   if (run.requiresReconciliation || run.stopUnconfirmed) return "结果待核查";
   if (confirmedRemoteFailure(run)) return "远端执行失败";
   if (run.status === "failed" && run.deliveryState === "not_sent") return "未发送";

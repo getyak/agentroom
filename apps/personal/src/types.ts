@@ -65,9 +65,16 @@ export type NoteStatistics = {
   type: "tormie.note-count"; version: 1; count: number; asOf: string; scope: "active_notes";
   citation: { label: string; url: string };
 };
+export type TormieNoteReview = {
+  type: "tormie.note-review"; version: 1; action: "create" | "update"; requestId: string; url: string;
+};
+export type TormieNoteSaved = {
+  type: "tormie.note-saved"; version: 1; action: "create" | "update"; requestId: string; recordId: string; recordVersion: number; url: string;
+};
 export type Message = {
   taskTeamReceipt?: { threadId: string; title: string; messageId: string | null; artifactId?: string };
   noteStatistics?: NoteStatistics;
+  tormieNoteSaved?: TormieNoteSaved;
   roomieObservation?: { jobId: string; sampledAt: string; sources: { roomId?: string; roomName?: string; messageId?: string; environment?: boolean; sampledAt: string }[] };
   groupCard?: { threadId: string; title: string; state: string; originRunId: string };
   reactions?: Reaction[];
@@ -107,6 +114,8 @@ export type Run = {
   routingReason?: string;
   remoteReceipt?: unknown;
   remoteStatus?: string;
+  tormieNoteReview?: TormieNoteReview;
+  tormieNoteAction?: "create" | "update";
   remoteReconnecting?: boolean;
   externalVerification?: unknown;
   requiresReconciliation?: boolean;
@@ -238,7 +247,7 @@ export type AgentCardDetails = {
 export type Contact = {
   taskTeamIdentity?: string;
   agentInfo?: AgentInfo;
-  a2aCard?: { name: string; description: string; skills: { name: string; description: string; examples: string[] }[] };
+  a2aCard?: { name: string; description: string; noteActions?: true; skills: { name: string; description: string; examples: string[] }[] };
   agentOrigin?: AgentOrigin | null;
   localCodexAccount?: { plan: string | null; historyAvailable: boolean } | null;
   systemRole?: "guide";

@@ -104,11 +104,75 @@ function noteStatistics(value, endpoint, vault) {
     scope: value.scope, citation: { label: label.trim(), url: source.href } };
 }
 
-function partView(part, endpoint, vault) {
+const tormieApiOrigin = 'https://api.tormie.com';
+const tormieAppOrigin = 'https://app.tormie.com';
+const tormieNoteActionsSkill = 'tormie_note_actions';
+const uuidPattern = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const uuid = new RegExp('^' + uuidPattern + '$');
+const updateNoteCommand = new RegExp('^/tormie update (' + uuidPattern + ') ([1-9][0-9]*)$');
+
+function noteActionOrigins(endpoint) {
+  if (endpoint.origin === tormieApiOrigin) return { review: [tormieAppOrigin, tormieApiOrigin], saved: [tormieAppOrigin] };
+  if (['http:', 'https:'].includes(endpoint.protocol) && ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname)) {
+    return { review: [tormieAppOrigin, tormieApiOrigin, endpoint.origin], saved: [tormieAppOrigin, endpoint.origin] };
+  }
+  return null;
+}
+
+export function advertisesTormieNoteActions(endpoint, authenticatedCard) {
+  return Boolean(noteActionOrigins(endpoint) && Array.isArray(authenticatedCard?.skills) &&
+    authenticatedCard.skills.slice(0, 12).some(skill => skill?.id === tormieNoteActionsSkill));
+}
+
+export function hasTormieNoteActions(connection) {
+  return connection?.type === 'a2a' && !connection.node && Boolean(connection.credentialRef &&
+    connection.a2aCard?.noteActions && connection.a2aTransport?.protocolVersion === '1.0' &&
+    noteActionOrigins(new URL(connection.url)));
+}
+
+export function isTormieNoteCommand(text) {
+  return /^\/tormie(?=\s|$)/.test(text);
+}
+
+export function parseTormieNoteCommand(text) {
+  const newline = text.indexOf('\n');
+  if (newline < 0 || !text.slice(newline + 1).trim()) return null;
+  const header = text.slice(0, newline).replace(/\r$/, '');
+  if (header === '/tormie create') return { action: 'create' };
+  const match = updateNoteCommand.exec(header);
+  if (!match) return null;
+  const recordVersion = Number(match[2]);
+  if (!Number.isSafeInteger(recordVersion + 1)) return null;
+  return { action: 'update', recordId: match[1], recordVersion };
+}
+
+export function tormieOwnerChat(thread) {
+  return thread.kind === 'direct' && thread.memberIds?.length === 2 && thread.memberIds.includes('self') &&
+    !thread.purpose && !thread.federatedAgentScope && !thread.sharedAgent;
+}
+
+function noteActionPart(value, origins, vault) {
+  if (!origins || value?.version !== 1 || !['create', 'update'].includes(value.action)) return null;
+  const { type, action, url, requestId, recordId, recordVersion } = value;
+  if (typeof requestId !== 'string' || !uuid.test(requestId) || typeof url !== 'string' || url.length > 512 ||
+      vault.redactString(url) !== url) return null;
+  if (type === 'tormie.note-review' &&
+      origins.review.some(origin => url === origin + '/api/v1/note-action-requests/' + requestId + '/review')) {
+    return { type, version: 1, action, requestId, url };
+  }
+  if (type === 'tormie.note-saved' && typeof recordId === 'string' && uuid.test(recordId) &&
+      Number.isSafeInteger(recordVersion) && recordVersion > 0 &&
+      origins.saved.some(origin => url === origin + '/?record=' + recordId + '&version=' + recordVersion)) {
+    return { type, version: 1, action, requestId, recordId, recordVersion, url };
+  }
+  return null;
+}
+
+function partView(part, endpoint, vault, noteOrigins) {
   const kind = part?.content?.$case || 'unknown';
   if (kind === 'text') return { kind, text: part.content.value };
   if (kind === 'data' && part.mediaType === 'application/json') {
-    const data = noteStatistics(part.content.value, endpoint, vault);
+    const data = noteStatistics(part.content.value, endpoint, vault) || noteActionPart(part.content.value, noteOrigins, vault);
     if (data) return { kind, data };
   }
   return { kind };
@@ -148,7 +212,8 @@ export async function callStandardA2A(connection, method, params, signal, vault,
   const { protocolBinding, protocolVersion, tenant } = connection.a2aTransport;
   const endpoint = new URL(connection.url);
   const authorization = vault.authorization(connection);
-  const viewPart = part => partView(part, endpoint, vault);
+  const noteOrigins = hasTormieNoteActions(connection) ? noteActionOrigins(endpoint) : null;
+  const viewPart = part => partView(part, endpoint, vault, noteOrigins);
   const fetchImpl = async (input, init) => {
     const url = new URL(input);
     if (url.origin !== endpoint.origin || url.username || url.password) throw new APIError(400, 'cross_origin_agent_card', 'A2A 接口的来源与连接地址不一致');

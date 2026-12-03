@@ -11,6 +11,7 @@ import { discoveredContactName } from './contact-names.mjs';
 import { localAgentInfo, publicAgentInfo } from './agent-info.mjs';
 import { AgentWorkspaces } from './agent-workspaces.mjs';
 import { contactIcons, peerAvatarId } from './peer-avatars.mjs';
+import { hasTormieNoteActions, isTormieNoteCommand, parseTormieNoteCommand, tormieOwnerChat } from './a2a-transport.mjs';
 import { directGroupRecipient, explicitGroupPlan, followupGroupReply, mentionedHandles } from './group-routing.mjs';
 
 const SELF = 'self';
@@ -460,6 +461,20 @@ export class Messenger {
     if (!thread.memberIds.includes(actorId)) fail('你已不在这个群聊中', 403, 'membership_required');
     const publication = this.options.groupSharing?.prepareMessage(thread, body, actorId);
     const basic = validateInput({ ...body, mode: 'local', localAgentId: 'codex', action: undefined });
+    if (isTormieNoteCommand(basic.text)) {
+      const peerId = thread.memberIds.find(memberId => memberId !== SELF);
+      const contact = peerId && this.store.get('contact', peerId);
+      const connection = contact?.binding?.type === 'connection' && this.store.get('connection', contact.binding.connectionId);
+      if (actorId !== SELF || !tormieOwnerChat(thread) || !hasTormieNoteActions(connection)) {
+        fail('请在已授权笔记操作的 Tormie 私聊中提交这条请求', 409, 'tormie_note_action_scope');
+      }
+      if (!parseTormieNoteCommand(basic.text)) {
+        fail('请使用 /tormie create 或 /tormie update <笔记 ID> <版本>，下一行写入正文', 400, 'tormie_note_action_command');
+      }
+      if (basic.attachments.length || body.replyTo || body.workspaceFiles?.length) {
+        fail('笔记请求只接受正文，请移除附件或回复引用', 400, 'tormie_note_action_material');
+      }
+    }
     const explicitReply = body.replyTo ? thread.messages.find(m => m.id === body.replyTo) : null;
     if (body.replyTo && !explicitReply) fail('回复的消息已不存在');
     const mentions = mentionedHandles(basic.text);
