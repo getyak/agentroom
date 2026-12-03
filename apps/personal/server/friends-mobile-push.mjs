@@ -8,6 +8,7 @@ const tokenPattern = /^(?:[a-f0-9]{2}){16,128}$/;
 const idPattern = /^[A-Za-z0-9_/-]{1,150}$/;
 const pushVersion = '1';
 const retryDelays = [1000, 5000, 30_000, 120_000];
+const serverErrorRetryFloor = 15 * 60_000;
 const retryable = status => status == null || status === 429 || status >= 500;
 const invalid = () => new APIError(400, 'mobile_push_invalid', '通知参数无效');
 const retiredActivityTokenReasons = new Set(['BadDeviceToken', 'DeviceTokenNotForTopic', 'Unregistered', 'ExpiredToken']);
@@ -200,7 +201,8 @@ export class FriendsMobilePush {
       if (this.closed) return;
       const retry = retryable(status) && retryDelays[row.attempt];
       if (retry) {
-        retryDelivery[row.queue].run(this.clock() + retry, row.receipt, row.token);
+        const delay = status >= 500 && status < 600 ? Math.max(retry, serverErrorRetryFloor) : retry;
+        retryDelivery[row.queue].run(this.clock() + delay, row.receipt, row.token);
         continue;
       }
       if (status === 410) this.db.prepare('DELETE FROM mobile_push_devices WHERE token=? AND session_hash=?').run(row.token, row.session_hash);
