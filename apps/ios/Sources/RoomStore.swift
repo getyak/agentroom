@@ -180,6 +180,21 @@ final class RoomStore {
         let challengeId: String
         let retryAt: Date?
         let expiresAt: Date?
+
+        private enum CodingKeys: String, CodingKey { case challengeId, retryAt, expiresAt }
+
+        init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            challengeId = try values.decode(String.self, forKey: .challengeId)
+            let now = Date()
+            retryAt = (try? values.decode(Date.self, forKey: .retryAt)).map { min(max($0, now), now.addingTimeInterval(60)) }
+            if let expiry = try? values.decode(Date.self, forKey: .expiresAt),
+               abs(expiry.timeIntervalSince(now)) <= 3_600 {
+                expiresAt = expiry
+            } else {
+                expiresAt = nil
+            }
+        }
     }
     private struct FriendMessages: Decodable {
         let messages: [FriendMessage]
