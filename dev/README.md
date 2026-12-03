@@ -108,6 +108,24 @@ curl -s -H "Authorization: Bearer $DEMO_AS_TOKEN" $SYNAPSE_URL/_matrix/client/v3
 psql -h 127.0.0.1 -p 54329 -U agentstudio agentstudio
 ```
 
+## Encrypted Federation Recovery
+
+Run the headless two-homeserver acceptance with Node 22 or later, the desktop workspace Matrix JS SDK dependency, and the stock Synapse interpreter used by the development stack. Give the test an existing mode-`0700` directory owned by the current user and a temporary directory inside it.
+
+On the shared Mac mini, create the directory with `dev-storage-guard`. On another approved POSIX host, set `artifact` to an absolute private directory created with `mktemp -d` and use the same command.
+
+```sh
+artifact="$(dev-storage-guard new-artifact agentroom-federation-outage)"
+mkdir -p "$artifact/tmp"
+DEV_ARTIFACT_DIR="$artifact" TMPDIR="$artifact/tmp" PYTHONDONTWRITEBYTECODE=1 \
+  AGENTROOM_SYNAPSE_PYTHON=/absolute/path/to/synapse/bin/python \
+  node dev/federation-outage-acceptance.mjs
+```
+
+The fixture uses two isolated loopback Synapse processes with their own SQLite databases, identities and trusted federation certificates. After a successful Megolm baseline, it stops the receiver, checks that both of its listeners refuse connections, and sends one event while the sender stays live. The sender reads the ciphertext from its own API and finds the event in its SQLite ledger. Repeated PUTs use the original encrypted body, sender device and transaction ID. The sender must record destination backoff before the fixture reopens the receiver's original configuration and database.
+
+The existing receiving device waits up to 95 seconds for stock catch-up, then decrypts the exact event and checks that both servers contain only the two expected encrypted events. Only the test servers use a short destination backoff. The test observes background recovery without sending another event to start catch-up. Its private receipt contains synthetic room, event, transaction and homeserver identifiers. This provides a repeatable one-room headless check alongside the historical multi-host E10 acceptance. [Synapse federation retry configuration](https://element-hq.github.io/synapse/latest/usage/configuration/config_documentation.html#federation)
+
 ## Troubleshooting
 
 - **A service is `stopped` or `unhealthy`.** `dev:up` prints the last log lines; see
