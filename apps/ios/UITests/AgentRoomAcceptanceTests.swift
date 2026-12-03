@@ -128,8 +128,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         tap(tab("Friends", in: app))
         tap(identified("room-my-qr", in: app))
-        wait(identified("room-displayed-friend-code", in: app))
-        tap(app.buttons["Done"].firstMatch)
+        let displayedFriendCode = identified("room-displayed-friend-code", in: app)
+        wait(displayedFriendCode)
+        tap(identified("room-friend-code-done", in: app))
+        XCTAssertTrue(displayedFriendCode.waitForNonExistence(timeout: 8))
 
         tap(identified("room-add-friend", in: app))
         let query = app.textFields["room-friend-query"]
