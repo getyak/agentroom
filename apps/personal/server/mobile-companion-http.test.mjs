@@ -186,7 +186,8 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.equal(restricted.cardId, restrictedCard.id);
   assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares,
     [{ id: restricted.cardId, url: restricted.url, name: restrictedCard.name, audience: 'email', expiresAt: restricted.expiresAt,
-      expired: false, requiresApproval: true, management: { status: 'awaiting_recipient', recipientHint: 'm•••@e•••.test' } }]);
+      expired: false, requiresApproval: true, renewable: true,
+      management: { status: 'awaiting_recipient', recipientHint: 'm•••@e•••.test' } }]);
   assert.equal((await friendsAction('card-open', { token: restrictedCard.token }, phone.sessionToken)).status, 403);
   const recipientChat = await ok(friendsAction('card-open', { token: restrictedCard.token }, recipient.sessionToken));
   assert.equal(recipientChat.access, 'unrequested');
@@ -206,6 +207,17 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.deepEqual((await ok(mobile('/agents/agent_pi/shares'))).shares[0].management, {
     status: 'authorized', acceptedAt: clock, authorizedUntil: restricted.expiresAt, recipientHint: 'm•••@e•••.test',
   });
+  const renew = { clientId: randomUUID(), expectedExpiresAt: restricted.expiresAt, shareDuration: '1d' };
+  const renewPath = '/agents/agent_pi/shares/' + restricted.cardId + '/renew';
+  const extended = await ok(mobile(renewPath, renew));
+  assert.deepEqual(extended.renewal, {
+    cardId: restricted.cardId, previousExpiresAt: restricted.expiresAt, expiresAt: restricted.expiresAt + 86_400_000,
+  });
+  assert.deepEqual(await ok(mobile(renewPath, renew)), extended);
+  const currentShare = (await ok(mobile('/agents/agent_pi/shares'))).shares[0];
+  assert.equal(currentShare.url, restricted.url);
+  assert.equal(currentShare.expiresAt, extended.renewal.expiresAt);
+  assert.equal(currentShare.management.authorizedUntil, restricted.expiresAt);
 
   await ok(mobile('/agents/agent_pi/shares/' + restricted.cardId + '/revoke', {}));
   const replay = await mobile('/agents/agent_pi/share', input);

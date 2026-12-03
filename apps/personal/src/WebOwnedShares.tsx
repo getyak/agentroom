@@ -88,7 +88,8 @@ export function WebOwnedShares({ actorCode, revision, onSessionChanged }: {
             <> · <bdi>{share.recipientName || share.recipientHint}</bdi></>}</small>
           <AgentShareStatusDetails management={share} />
           <small>创建于 {agentShareDate(share.createdAt)}</small>
-          {share.expiresAt !== undefined && <small>分享截止 {agentShareDate(share.expiresAt)}</small>}
+          {share.expiresAt !== undefined && <small>分享截止 <time dateTime={new Date(share.expiresAt).toISOString()} data-testid="web-owned-share-expiry">
+            {agentShareDate(share.expiresAt)}</time></small>}
           {share.requiresApproval && <small>首问需要审批</small>}
         </span>
       </article>)}

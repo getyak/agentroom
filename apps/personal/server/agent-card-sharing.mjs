@@ -6,6 +6,7 @@ import { normalizeEmail } from './friends-account.mjs';
 export const agentCardActions = {
   'card-create': ['clientId', 'localAgentId', 'name', 'description', 'audience', 'recipient', 'shareDuration', 'requireApproval', 'profile', 'mobileSource'],
   'card-list': ['management'], 'card-inbox': [], 'card-revoke': ['cardId', 'localAgentId', 'mobileSource'],
+  'card-renew': ['cardId', 'localAgentId', 'expectedExpiresAt', 'shareDuration', 'clientId', 'mobileSource'],
   'card-owned-shares': ['actorCode', 'before'],
   'card-received': ['actorCode', 'before', 'verifyConversationIds', 'scope'],
   'card-sent-requests': ['actorCode', 'before', 'query', 'status'],
@@ -55,6 +56,8 @@ const shareEnded = () => error(403, 'card_share_expired', '这次分享已到期
 const mismatch = () => error(403, 'card_recipient_mismatch', '当前账号不是这张名片的受邀者');
 const stale = () => error(409, 'card_request_changed', '对话申请已变化，请刷新后重试');
 const revokedShare = () => error(409, 'card_share_revoked', '上次分享已撤销，请创建新链接');
+const shareChanged = () => error(409, 'card_share_changed', '这份分享已变化，请刷新后确认');
+const notRenewable = () => error(409, 'card_share_not_renewable', '这份分享无法续期，请检查状态或创建新链接');
 const invalidHandoff = () => error(409, 'card_handoff_invalid', '打开 App 的授权已失效，请从原网页重试');
 const limited = () => error(429, 'card_rate_limited', '这张名片的使用量已达上限，请稍后重试');
 
@@ -119,6 +122,11 @@ export class AgentCardSharing {
       );
       CREATE TABLE IF NOT EXISTS agent_card_profiles (
         card_id TEXT PRIMARY KEY REFERENCES agent_cards(id) ON DELETE CASCADE, snapshot TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS agent_card_renewals (
+        card_id TEXT NOT NULL REFERENCES agent_cards(id) ON DELETE CASCADE,
+        client_id TEXT NOT NULL, previous_expires_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
+        PRIMARY KEY(card_id,client_id)
       );
       CREATE INDEX IF NOT EXISTS agent_card_active_recipient
         ON agent_cards(audience,recipient,created_at DESC,id DESC) WHERE revoked=0;
@@ -277,6 +285,7 @@ export class AgentCardSharing {
         return { cards: this.cards(session, ctx.origin, input.management) };
       case 'card-inbox': return { requests: this.inbox(session) };
       case 'card-revoke': return this.revoke(input, session, ctx.authorizeSource);
+      case 'card-renew': return this.renew(input, session, ctx.authorizeSource);
       case 'card-decide': return this.decide(input, session, ctx.authorizeSource);
       case 'card-work': return this.work(session);
       case 'card-claim': return this.claim(input, session);
@@ -340,7 +349,9 @@ export class AgentCardSharing {
       return this.db.prepare(`SELECT * FROM agent_cards WHERE owner=? AND device=? AND revoked=0
         ORDER BY (share_open_until IS NULL OR share_open_until>?) DESC,created_at DESC,id DESC`)
         .all(session.code, session.device, now).map(card => ({
-          ...this.ownerCard(card, origin), ...(management && { management: this.ownerManagement(card, now) }),
+          ...this.ownerCard(card, origin), ...(management && {
+            management: this.ownerManagement(card, now), ...(this.canRenew(card, now) && { renewable: true }),
+          }),
         }));
     }, false);
   }
@@ -591,7 +602,7 @@ export class AgentCardSharing {
   bumpInvitation(card) {
     const recipient = card.audience === 'friend' ? card.recipient : card.audience === 'email'
       ? this.db.prepare('SELECT code FROM friend_accounts WHERE email_key=?').get(card.recipient)?.code : null;
-    if (recipient) this.directory.bump(card.owner, recipient);
+    this.directory.bump(card.owner, ...(recipient ? [recipient] : []));
   }
 
   verifiedFriend(owner, recipient) {
@@ -643,11 +654,13 @@ export class AgentCardSharing {
       const old = this.db.prepare('SELECT * FROM agent_cards WHERE owner=? AND device=? AND client_id=?')
         .get(session.code, session.device, clientId);
       if (old) {
+        const { first } = this.db.prepare('SELECT MIN(previous_expires_at) AS first FROM agent_card_renewals WHERE card_id=?').get(old.id);
+        const originalDeadline = first ?? old.share_open_until;
         if (old.local_agent_id !== localAgentId || old.name !== name || old.description !== description ||
             old.audience !== audience || old.recipient !== recipient || old.require_owner_approval !== requireApproval || this.profile(old.id) !== snapshot ||
-            (old.share_open_until == null ? null : old.share_open_until - old.created_at) !== duration) throw stale();
+            (originalDeadline == null ? null : originalDeadline - old.created_at) !== duration) throw stale();
         if (old.revoked) throw revokedShare();
-        return old;
+        return { ...old, share_open_until: originalDeadline };
       }
       const now = this.clock();
       const count = this.db.prepare(`SELECT count(*) AS n FROM agent_cards WHERE owner=? AND device=? AND revoked=0
@@ -665,6 +678,45 @@ export class AgentCardSharing {
     });
     const result = this.ownerCard(card, origin);
     return { card: result, url: result.url };
+  }
+
+  canRenew(card, now) {
+    if (card.revoked || card.share_open_until == null || this.shareExpired(card, now)) return false;
+    if (card.audience === 'friend' && !this.verifiedFriend(card.owner, card.recipient)) return false;
+    return !this.db.prepare('SELECT 1 FROM agent_card_declines WHERE card_id=?').get(card.id);
+  }
+
+  renew(input, session, authorizeSource) {
+    const cardId = validate(uuidPattern, input.cardId);
+    const agentId = validate(/^[A-Za-z0-9_-]{1,128}$/, input.localAgentId);
+    const clientId = validate(receiptPattern, input.clientId);
+    const { expectedExpiresAt, shareDuration } = input;
+    if (!Number.isSafeInteger(expectedExpiresAt) || expectedExpiresAt <= 0 ||
+        typeof shareDuration !== 'string' || !Object.hasOwn(shareDurations, shareDuration)) throw invalid();
+    const extension = shareDurations[shareDuration];
+    return this.directory.transaction(() => {
+      authorizeSource?.();
+      const card = this.db.prepare('SELECT * FROM agent_cards WHERE id=? AND owner=? AND device=? AND local_agent_id=?')
+        .get(cardId, session.code, session.device, agentId);
+      if (!card) throw unavailable();
+      if (card.revoked) throw revokedShare();
+      const prior = this.db.prepare(`SELECT previous_expires_at AS previousExpiresAt, expires_at AS expiresAt
+        FROM agent_card_renewals WHERE card_id=? AND client_id=?`).get(cardId, clientId);
+      if (prior) {
+        if (prior.previousExpiresAt !== expectedExpiresAt || prior.expiresAt - prior.previousExpiresAt !== extension) throw shareChanged();
+        return { renewal: { cardId, ...prior } };
+      }
+      const now = this.clock();
+      if (!this.canRenew(card, now)) throw notRenewable();
+      if (card.share_open_until !== expectedExpiresAt) throw shareChanged();
+      const expiresAt = expectedExpiresAt + extension;
+      if (expiresAt > 8_640_000_000_000_000) throw invalid();
+      this.db.prepare('UPDATE agent_cards SET share_open_until=? WHERE id=?').run(expiresAt, cardId);
+      this.db.prepare(`INSERT INTO agent_card_renewals(card_id,client_id,previous_expires_at,expires_at,created_at)
+        VALUES (?,?,?,?,?)`).run(cardId, clientId, expectedExpiresAt, expiresAt, now);
+      this.bumpInvitation(card);
+      return { renewal: { cardId, previousExpiresAt: expectedExpiresAt, expiresAt } };
+    });
   }
 
   revoke(input, session, authorizeSource) {

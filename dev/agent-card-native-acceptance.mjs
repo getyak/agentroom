@@ -254,12 +254,20 @@ try {
     await page.getByTestId('im-agent-profile-open').click();
     await page.getByTestId('im-agent-profile').getByTestId('im-agent-share').click();
     await page.getByTestId('im-agent-sharing-public').check();
+    await page.getByTestId('im-agent-share-duration').selectOption('1d');
     await page.getByTestId('im-agent-sharing-create').click();
     const status = page.getByTestId('agent-share-management-status');
     await expect(status).toHaveAttribute('data-status', 'public_link');
     const { body: { cards } } = await request({ path: '/api/friends', method: 'POST', body: { action: 'card-list' } });
     const share = cards.find(card => card.localAgentId === preparedAgent.body.id);
     assert.ok(share);
+    const renewalCard = page.getByTestId('im-agent-share-card').and(page.locator(`[data-share-id="${share.id}"]`));
+    await renewalCard.getByTestId('im-agent-share-renew').click();
+    await renewalCard.getByTestId('im-agent-share-renew-duration').selectOption('1d');
+    await renewalCard.getByTestId('im-agent-share-renew-confirm').click();
+    await expect.poll(async () => (await request({ path: '/api/friends', method: 'POST', body: { action: 'card-list' } })).body.cards
+      .find(card => card.id === share.id)).toMatchObject({ url: share.url, token: share.token, expiresAt: share.expiresAt + 86_400_000 });
+    await expect(renewalCard.getByTestId('im-agent-share-renew-confirm')).toHaveCount(0);
     const { conversation } = await action('card-open', { token: share.token, nickname: 'Share status visitor' }, true);
     await action('card-send', { token: share.token, conversationId: conversation.id, clientId: randomUUID(), text: 'Please review my access request.' }, true);
     await page.getByTestId('im-agent-sharing-refresh').click();
@@ -267,7 +275,7 @@ try {
     await page.getByTestId('im-agent-sharing-revoke').click();
     await page.getByTestId('im-agent-sharing-revoke-confirm').click();
     await expect(status).toHaveCount(0);
-    console.log('PASS Electron publisher sees the actual visitor request count and revokes the source share');
+    console.log('PASS Electron publisher extends the same link, sees the actual visitor request count and revokes the source share');
   }
 } finally {
   await application?.close();

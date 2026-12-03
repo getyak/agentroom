@@ -75,6 +75,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
     private struct Code: Decodable { let code: String? }
     private struct Status: Decodable { let ok: Bool }
+    private struct ShareExpiry: Decodable { let id: String; let expiresAt: Int64 }
     private struct SourceIdentity: Decodable { let sourceId: String }
     private struct Group: Decodable { let ok: Bool; let id: String; let agentId: String }
     private struct ReceivedAgents: Decodable {
@@ -246,6 +247,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertFalse(createShare.isEnabled)
         shareEmail.typeText("@example.test")
         tap(identified("room-agent-share-require-approval", in: app))
+        tap(identified("room-agent-share-duration", in: app))
+        tap(app.buttons["1 day"].firstMatch)
         tap(createShare)
         wait(identified("room-agent-share-link", in: app))
         let emailReceipt = identified("room-agent-share-receipt-email", in: app)
@@ -254,6 +257,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(emailReceipt.label.contains("First message requires owner approval"))
         let directedShare: Status = try await read("check-directed-share", at: endpoint)
         XCTAssertTrue(directedShare.ok)
+        let initialShare: ShareExpiry = try await read("directed-share-expiry", at: endpoint)
         tap(app.buttons["Done"].firstMatch)
 
         tap(app.buttons["room-share-agent"])
@@ -299,6 +303,17 @@ final class AgentRoomAcceptanceTests: XCTestCase {
                 XCTAssertTrue(share.label.contains("Invitation unclaimed"))
             }
         }
+        let shareIdentifier = "room-agent-share-active-email-" + initialShare.id
+        let renewedShareRow = identified(shareIdentifier, in: app)
+        let priorShareLabel = renewedShareRow.label
+        tap(app.buttons["room-renew-share-" + initialShare.id])
+        tap(app.sheets.buttons["room-confirm-share-renew-1d"].firstMatch)
+        wait(app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@ AND label != %@", shareIdentifier, priorShareLabel)).firstMatch)
+        let renewedShare: ShareExpiry = try await read("directed-share-expiry", at: endpoint)
+        XCTAssertEqual(renewedShare.id, initialShare.id)
+        XCTAssertEqual(renewedShare.expiresAt, initialShare.expiresAt + 86_400_000)
+        capture("Original Agent sharing link extended", in: app)
         let revoke = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "room-revoke-share-")).firstMatch
         wait(revoke)
         let revokedID = revoke.identifier

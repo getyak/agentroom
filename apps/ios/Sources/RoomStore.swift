@@ -205,6 +205,14 @@ final class RoomStore {
         let labelsSet: Bool?
     }
     private struct AgentSharesReply: Decodable { let shares: [RoomShare] }
+    private struct AgentShareRenewalReply: Decodable, Sendable {
+        struct Receipt: Decodable, Sendable {
+            let cardId: String
+            let previousExpiresAt: Int
+            let expiresAt: Int
+        }
+        let renewal: Receipt
+    }
 
     private let http = RoomHTTP()
     private let agentRunActivities = RoomAgentRunActivities()
@@ -2180,7 +2188,7 @@ final class RoomStore {
             self.finishReceipt(key)
             return RoomShare(id: response.cardId, url: response.url, name: name, recipient: recipient, audience: audience.rawValue,
                              expiresAt: response.expiresAt, expired: response.expired, requiresApproval: response.requiresApproval,
-                             management: nil)
+                             management: nil, renewable: nil)
         }
     }
 
@@ -2200,6 +2208,37 @@ final class RoomStore {
             let (route, transport) = try self.sharingSource(agent)
             _ = try await transport.call(Success.self, "agents/\(route.value)/shares/\(share.id)/revoke", body: [:])
             return self.isCurrentSource(transport)
+        }
+    }
+
+    func renewShare(_ share: RoomShare, agent: RoomAgent, duration: RoomShareRenewalDuration,
+                    reportError: @escaping (String) -> Void) async -> Bool {
+        guard share.renewable == true, let previous = share.expiresAt else { return false }
+        let deadline = Int((previous.timeIntervalSince1970 * 1000).rounded())
+        let key = "share-renew/\(agent.id)/\(share.id)/\(deadline)"
+        return await perform(default: false, receiptKey: key, reportError: reportError) {
+            let (route, transport) = try self.sharingSource(agent)
+            let clientId = try self.receipt(key, material: duration.rawValue)
+            let response: AgentShareRenewalReply
+            do {
+                response = try await transport.call(AgentShareRenewalReply.self,
+                    "agents/\(route.value)/shares/\(share.id)/renew",
+                    body: ["clientId": clientId, "shareDuration": duration.rawValue],
+                    numbers: ["expectedExpiresAt": deadline])
+            } catch let error as RoomServerError where
+                ["card_share_changed", "card_share_revoked", "card_share_not_renewable"].contains(error.code ?? "") {
+                guard self.isCurrentSource(transport) else { return false }
+                self.finishReceipt(key)
+                throw error
+            }
+            guard self.isCurrentSource(transport) else { return false }
+            let receipt = response.renewal
+            guard receipt.cardId == share.id, receipt.previousExpiresAt == deadline,
+                  receipt.expiresAt == deadline + duration.days * 86_400_000 else {
+                throw RoomServerError(status: 0, message: String(localized: "Could not confirm the link extension. Retry the same request."))
+            }
+            self.finishReceipt(key)
+            return true
         }
     }
 

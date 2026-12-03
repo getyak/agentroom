@@ -1897,10 +1897,22 @@ private struct RoomManageSharesView: View {
     let store: RoomStore
     let agent: RoomAgent
 
+    private enum Review {
+        case revoke(RoomShare)
+        case renew(RoomShare)
+
+        var title: LocalizedStringKey {
+            switch self {
+            case .revoke: "Revoke this share?"
+            case .renew: "Extend this link?"
+            }
+        }
+    }
+
     @Environment(\.dismiss) private var dismiss
     @State private var shares: [RoomShare]?
-    @State private var toRevoke: RoomShare?
-    @State private var revoking = false
+    @State private var review: Review?
+    @State private var changing = false
     @State private var loading = false
     @State private var problem: String?
 
@@ -1928,8 +1940,15 @@ private struct RoomManageSharesView: View {
                                 if share.resolvedAudience != nil && !share.isExpired {
                                     ShareLink(item: share.url) { Label("Share link", systemImage: "square.and.arrow.up") }
                                 }
-                                Button("Revoke", role: .destructive) { toRevoke = share }
-                                    .disabled(revoking || loading)
+                                if share.renewable == true, share.expiresAt != nil {
+                                    Button { review = .renew(share) } label: {
+                                        Label("Extend link", systemImage: "calendar.badge.plus").frame(minHeight: 44)
+                                    }
+                                    .disabled(changing || loading)
+                                    .accessibilityIdentifier("room-renew-share-\(share.id)")
+                                }
+                                Button("Revoke", role: .destructive) { review = .revoke(share) }
+                                    .disabled(changing || loading)
                                     .accessibilityIdentifier("room-revoke-share-\(share.id)")
                             }
                             .buttonStyle(.borderless)
@@ -1947,7 +1966,7 @@ private struct RoomManageSharesView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done", role: .cancel) { dismiss() }
-                        .disabled(revoking)
+                        .disabled(changing)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -1955,7 +1974,7 @@ private struct RoomManageSharesView: View {
                     } label: {
                         Label("Refresh shares", systemImage: "arrow.clockwise")
                     }
-                    .disabled(loading || revoking)
+                    .disabled(loading || changing)
                     .accessibilityIdentifier("room-refresh-agent-shares")
                 }
             }
@@ -1972,25 +1991,42 @@ private struct RoomManageSharesView: View {
             }
             .onChange(of: store.accountSessionID) { _, _ in
                 shares = nil
-                toRevoke = nil
+                review = nil
                 dismiss()
             }
-            .confirmationDialog("Revoke this share?", isPresented: Binding(
-                get: { toRevoke != nil },
-                set: { if !$0 { toRevoke = nil } }
-            ), titleVisibility: .visible, presenting: toRevoke) { share in
-                Button("Revoke", role: .destructive) { revoke(share) }
-                    .accessibilityIdentifier("room-confirm-share-revoke")
+            .confirmationDialog(review?.title ?? "Sharing", isPresented: Binding(
+                get: { review != nil },
+                set: { if !$0 { review = nil } }
+            ), titleVisibility: .visible, presenting: review) { selection in
+                switch selection {
+                case .revoke(let share):
+                    Button("Revoke", role: .destructive) { revoke(share) }
+                        .accessibilityIdentifier("room-confirm-share-revoke")
+                case .renew(let share):
+                    if let expiresAt = share.expiresAt {
+                        ForEach(RoomShareRenewalDuration.allCases, id: \.rawValue) { duration in
+                            let end = expiresAt.addingTimeInterval(Double(duration.days) * 86_400)
+                            let date = end.formatted(date: .abbreviated, time: .shortened)
+                            Button("\(duration.title) · \(date)") { renew(share, duration: duration) }
+                                .accessibilityIdentifier("room-confirm-share-renew-\(duration.rawValue)")
+                        }
+                    }
+                }
                 Button("Cancel", role: .cancel) {}
-            } message: { _ in
-                Text("The link stops granting access to this Agent.")
+            } message: { selection in
+                switch selection {
+                case .revoke:
+                    Text("The link stops granting access to this Agent.")
+                case .renew:
+                    Text("The extension starts at the current deadline. Conversation grants follow their own deadlines.")
+                }
             }
         }
-        .interactiveDismissDisabled(revoking)
+        .interactiveDismissDisabled(changing)
     }
 
     private func reload() async {
-        guard !loading, !revoking, !Task.isCancelled else { return }
+        guard !loading, !changing, !Task.isCancelled else { return }
         let session = store.accountSessionID
         loading = true
         defer { loading = false }
@@ -2003,14 +2039,31 @@ private struct RoomManageSharesView: View {
     }
 
     private func revoke(_ share: RoomShare) {
-        guard !loading, !revoking else { return }
-        revoking = true
+        guard !loading, !changing else { return }
+        changing = true
         problem = nil
         Task {
             if await store.revokeShare(share, agent: agent, reportError: { problem = $0 }) {
                 shares?.removeAll { $0.id == share.id }
             }
-            revoking = false
+            changing = false
+        }
+    }
+
+    private func renew(_ share: RoomShare, duration: RoomShareRenewalDuration) {
+        guard !loading, !changing else { return }
+        let session = store.accountSessionID
+        changing = true
+        problem = nil
+        Task {
+            let updated = await store.renewShare(share, agent: agent, duration: duration, reportError: { error in
+                if store.accountSessionID == session { problem = error }
+            })
+            changing = false
+            guard store.accountSessionID == session else { return }
+            let renewalFailure = updated ? nil : problem
+            await reload()
+            if problem == nil { problem = renewalFailure }
         }
     }
 }

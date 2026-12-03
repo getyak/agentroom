@@ -61,6 +61,60 @@ async function fixture(t) {
   } };
 }
 
+test('the publishing source can extend a live share once without changing its conversation grant', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('renew-owner@example.test');
+  const recipient = await f.login('renew-recipient@example.test', true);
+  f.advance(60_001);
+  const otherDevice = await f.login('renew-owner@example.test');
+  const creation = { clientId: randomUUID(), audience: 'email', recipient: 'renew-recipient@example.test', shareDuration: '1d' };
+  const { card } = await f.create(owner.auth, creation);
+  const original = await f.open(card, {}, recipient.auth);
+  const renew = { cardId: card.id, localAgentId: card.localAgentId, expectedExpiresAt: card.expiresAt,
+    shareDuration: '7d', clientId: randomUUID() };
+  assert.equal((await f.raw('card-renew', renew, otherDevice.auth)).status, 404);
+  assert.equal((await f.raw('card-renew', { ...renew, localAgentId: 'another_agent' }, owner.auth)).status, 404);
+  assert.equal((await f.raw('card-renew', renew, recipient.auth)).status, 403);
+  const { renewal } = await f.ok('card-renew', renew, owner.auth);
+  assert.deepEqual(renewal, { cardId: card.id, previousExpiresAt: card.expiresAt, expiresAt: card.expiresAt + 7 * 86_400_000 });
+  assert.equal((await f.raw('card-renew', { ...renew, clientId: randomUUID() }, owner.auth)).body.error.code, 'card_share_changed');
+  assert.equal((await f.raw('card-renew', { ...renew, shareDuration: '30d' }, owner.auth)).body.error.code, 'card_share_changed');
+  await f.restart();
+  assert.deepEqual((await f.ok('card-renew', renew, owner.auth)).renewal, renewal);
+  assert.deepEqual((await f.create(owner.auth, creation)).card, card, 'the original creation receipt keeps its first deadline');
+  const { cards } = await f.ok('card-list', { management: true }, owner.auth);
+  const renewed = cards.find(item => item.id === card.id);
+  assert.equal(renewed.url, card.url);
+  assert.equal(renewed.renewable, true);
+  assert.equal(renewed.expiresAt, renewal.expiresAt);
+  const view = await f.ok('card-view', { token: card.token, conversationId: original.conversation.id }, recipient.auth);
+  assert.equal(view.conversation.id, original.conversation.id);
+  assert.equal(view.expiresAt, original.expiresAt);
+  f.advance(86_400_001);
+  const pastOriginal = await f.ok('card-view', { token: card.token, conversationId: original.conversation.id }, recipient.auth);
+  assert.equal(pastOriginal.access, 'unrequested');
+  assert.equal(pastOriginal.shareExpired, undefined);
+  f.advance(7 * 86_400_000);
+  const expired = await f.raw('card-renew', { ...renew, expectedExpiresAt: renewal.expiresAt, clientId: randomUUID() }, owner.auth);
+  assert.equal(expired.body.error.code, 'card_share_not_renewable');
+  await f.ok('card-revoke', { cardId: card.id }, owner.auth);
+  assert.equal((await f.raw('card-renew', renew, owner.auth)).body.error.code, 'card_share_revoked');
+});
+
+test('two simultaneous renewals of a reviewed deadline commit just one extension', async t => {
+  const f = await fixture(t);
+  const owner = await f.login('renew-concurrency@example.test');
+  const { card } = await f.create(owner.auth, { shareDuration: '1d' });
+  const input = { cardId: card.id, localAgentId: card.localAgentId, expectedExpiresAt: card.expiresAt, shareDuration: '1d' };
+  const attempts = [randomUUID(), randomUUID()];
+  const results = await Promise.all(attempts.map(clientId => f.raw('card-renew', { ...input, clientId }, owner.auth)));
+  assert.deepEqual(results.map(result => result.status).sort(), [200, 409]);
+  const winner = results.findIndex(result => result.status === 200);
+  assert.deepEqual((await f.ok('card-renew', { ...input, clientId: attempts[winner] }, owner.auth)).renewal, results[winner].body.renewal);
+  const { shares } = await f.ok('card-owned-shares', { actorCode: owner.profile.code }, owner.auth);
+  assert.equal(shares[0].expiresAt, card.expiresAt + 86_400_000);
+});
+
 test('an owner can read the same share history across signed-in devices without gaining link or decision credentials', async t => {
   const f = await fixture(t);
   const owner = await f.login('owner-history@example.test');

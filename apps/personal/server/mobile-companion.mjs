@@ -662,6 +662,15 @@ export function createMobileCompanion({
     return { ok: true };
   }
 
+  async function renewShare(request, id, cardId, { current, revalidate }) {
+    const input = await body(request, ['expectedExpiresAt', 'shareDuration', 'clientId']);
+    const cardScope = await revalidate();
+    requireSharing(id);
+    const result = await sharing.renew({ ...input, cardId, localAgentId: id }, cardScope);
+    requireWriteReceipt(current);
+    return result;
+  }
+
   async function dispatch(request, path, token, deviceId, access) {
     const method = request.method;
     if (path === '/pair' && method === 'POST') return pair(request, token);
@@ -695,11 +704,14 @@ export function createMobileCompanion({
     if (type === 'agents' && suffix === 'share' && method === 'POST') return createShare(request, id, access);
     if (type === 'agents' && suffix === 'shares' && method === 'GET') {
       const cards = await listShares(id, access);
-      return { shares: cards.map(({ id, url, name, audience, recipient, expiresAt, expired, requiresApproval, management }) => ({
+      return { shares: cards.map(({ id, url, name, audience, recipient, expiresAt, expired, requiresApproval, management, renewable }) => ({
         id, url, ...(audience && { audience }), ...(recipient && { recipient }), ...(expiresAt != null && { expiresAt, expired }),
         ...(name && { name }), ...(requiresApproval && { requiresApproval: true }), ...(management && { management }),
+        ...(renewable === true && { renewable: true }),
       })) };
     }
+    const renew = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/renew$/);
+    if (renew && method === 'POST') return renewShare(request, id, renew[1], access);
     const revoke = type === 'agents' && suffix?.match(/^shares\/([a-f0-9-]{36})\/revoke$/);
     if (revoke && method === 'POST') return revokeShare(request, id, revoke[1], access);
     throw missing();

@@ -462,6 +462,7 @@ struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
     let expired: Bool?
     let requiresApproval: Bool?
     let management: RoomShareManagement?
+    let renewable: Bool?
 
     var isExpired: Bool { expired == true }
 
@@ -469,6 +470,28 @@ struct RoomShare: Decodable, Identifiable, Hashable, Sendable {
         if let audience { return RoomShareAudience(rawValue: audience) }
         // Older Macs return friend codes but omit the scope of public and email cards.
         return recipient == nil ? nil : .friend
+    }
+}
+
+enum RoomShareRenewalDuration: String, CaseIterable {
+    case day = "1d"
+    case week = "7d"
+    case month = "30d"
+
+    var days: Int {
+        switch self {
+        case .day: 1
+        case .week: 7
+        case .month: 30
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .day: String(localized: "1 day")
+        case .week: String(localized: "7 days")
+        case .month: String(localized: "30 days")
+        }
     }
 }
 

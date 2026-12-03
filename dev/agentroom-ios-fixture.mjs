@@ -572,6 +572,12 @@ control = createServer(async (request, response) => {
       const { cards } = await desktop('/friends', { action: 'card-list' });
       return responseJSON(response, { ok: cards.some(card => card.audience === 'email' && card.requiresApproval === true) });
     }
+    if (command === 'directed-share-expiry') {
+      const { cards } = await desktop('/friends', { action: 'card-list' });
+      const share = cards.find(card => card.audience === 'email' && card.requiresApproval);
+      if (!share?.expiresAt) return responseJSON(response, {}, 404);
+      return responseJSON(response, { id: share.id, expiresAt: share.expiresAt });
+    }
     if (command === 'check-approval') {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });
       return responseJSON(response, { ok: requests.some(request => request.status === 'allowed' && request.text === visitorPrompt) });
