@@ -47,7 +47,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let plaintextImageId: String
     }
 
-    private struct MatrixTextFileEvent: Decodable { let eventId: String }
+    private struct MatrixTextFileEvent: Decodable {
+        let eventId: String
+        let clearAttachmentId: String
+        let plaintextFileId: String
+    }
 
     private struct LiveActivityContract: Decodable {
         let blockerPrompt: String
@@ -674,6 +678,10 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let file: MatrixTextFileEvent = try await read("matrix-peer-send-text-file", at: endpoint)
         let fileButton = app.buttons["room-matrix-text-file-" + file.eventId]
         wait(fileButton)
+        for eventID in [file.clearAttachmentId, file.plaintextFileId] {
+            XCTAssertFalse(identified("room-matrix-message-" + eventID, in: app).exists)
+            XCTAssertFalse(app.buttons["room-matrix-text-file-" + eventID].exists)
+        }
         XCTAssertFalse(app.staticTexts["plaintext-envelope.md"].exists)
         XCTAssertFalse(app.staticTexts["clear-file.md"].exists)
         let textPreview = identified("room-matrix-text-file-preview", in: app)

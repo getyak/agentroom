@@ -741,7 +741,7 @@ try {
   console.log('PASS encrypted federated image requires a click, downloads from the selected homeserver, and clears on redaction while SDK sync is held');
 
   const literalText = '# 联邦文件\n<script>fixture()</script>\n换行保留';
-  const textFileId = await fixture.sendTextFile('联邦示例.md', literalText, true);
+  const { eventId: textFileId, clearAttachmentId: clearTextFileId, plaintextFileId } = await fixture.sendTextFile('联邦示例.md', literalText, true);
   const fileOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${textFileId}"]`))
     .getByTestId('matrix-web-file-open');
   const beforeFile = mediaRequests.length;
@@ -751,6 +751,8 @@ try {
   await expect(timeline).not.toContainText('A separate caption');
   await expect(timeline).not.toContainText('plaintext-envelope.md');
   await expect(timeline).not.toContainText('clear-file.md');
+  await expect(timeline.locator(`[data-message-id="${plaintextFileId}"]`)).toHaveCount(0);
+  await expect(timeline.locator(`[data-message-id="${clearTextFileId}"]`)).toHaveCount(0);
 
   const filePreview = page.getByTestId('matrix-web-file-preview');
   const renderedText = filePreview.getByTestId('matrix-web-file-content');
@@ -787,7 +789,7 @@ try {
 
   async function rejectAttachmentDuringAdmission(waitingName, changeAuthority) {
     const waitingText = 'Synthetic plaintext must never reach the pending viewer.';
-    const waitingFileId = await fixture.sendTextFile(waitingName, waitingText);
+    const { eventId: waitingFileId } = await fixture.sendTextFile(waitingName, waitingText);
     const waitingOpen = timeline.getByTestId('matrix-web-message').and(timeline.locator(`[data-message-id="${waitingFileId}"]`))
       .getByTestId('matrix-web-file-open');
     await expect(waitingOpen).toHaveAccessibleName(`查看加密文本文件 ${waitingName}`, { timeout: 18_000 });

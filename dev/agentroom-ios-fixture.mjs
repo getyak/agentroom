@@ -594,8 +594,9 @@ control = createServer(async (request, response) => {
     if (command === 'matrix-peer-send-images' && matrix) return responseJSON(response, await matrix.sendImages());
     if (command === 'matrix-peer-redact-image' && matrix) return responseJSON(response, { ok: await matrix.redactImage() });
     if (command === 'matrix-peer-send-text-file' && matrix) {
-      matrixTextFileEventId = await matrix.sendTextFile('federated-notes.md', '# Encrypted notes\n<script>literalFixture()</script>\nEnd of notes', true);
-      return responseJSON(response, { eventId: matrixTextFileEventId });
+      const events = await matrix.sendTextFile('federated-notes.md', '# Encrypted notes\n<script>literalFixture()</script>\nEnd of notes', true);
+      matrixTextFileEventId = events.eventId;
+      return responseJSON(response, events);
     }
     if (command === 'matrix-peer-redact-text-file' && matrix) {
       return responseJSON(response, { ok: Boolean(matrixTextFileEventId && await matrix.redactOriginal(matrixTextFileEventId)) });
