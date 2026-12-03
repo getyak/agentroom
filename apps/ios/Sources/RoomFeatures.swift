@@ -8,6 +8,7 @@ struct RoomChatView: View {
     let chat: RoomChat
     let isActiveChat: Bool
     let allowReadObservation: Bool
+    let openContact: (() -> Void)?
     let excerpt: RoomAgentExcerptRoute?
     let stageExcerpt: (RoomAgentExcerptRoute, String) -> Bool
     let isExcerptActive: (RoomAgentExcerptRoute) -> Bool
@@ -241,9 +242,14 @@ struct RoomChatView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar {
-            if groupDetail != nil {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Group members", systemImage: "person.2") { showsGroupRoster = true }
+            if let openContact {
+                ToolbarItem(placement: .principal) {
+                    titleDisclosure(purpose: "View contact details", action: openContact)
+                        .accessibilityIdentifier("room-chat-contact")
+                }
+            } else if groupDetail != nil {
+                ToolbarItem(placement: .principal) {
+                    titleDisclosure(purpose: "View group members") { showsGroupRoster = true }
                         .accessibilityIdentifier("room-group-roster-button")
                 }
             }
@@ -349,6 +355,25 @@ struct RoomChatView: View {
         }
     }
 
+    private func titleDisclosure(purpose: LocalizedStringKey, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Text(chat.title)
+                    .font(.headline)
+                    .lineLimit(1)
+                Image(systemName: "chevron.down")
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(.primary)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(Text(purpose))
+    }
+
     private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool) -> some View {
         LazyVStack(spacing: 10) {
             if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
@@ -429,12 +454,10 @@ struct RoomChatView: View {
         }
     }
 
+    @ViewBuilder
     private var emptyChat: some View {
-        VStack(spacing: 11) {
-            RoomAvatar(name: chat.title, kind: chat.avatarKind, size: 64)
-            Text(chat.title)
-                .font(.title3.weight(.semibold))
-            if store.messages[chat.id] == nil {
+        if store.messages[chat.id] == nil {
+            Group {
                 if attemptedLoad {
                     Text("Messages unavailable. Pull down to try again.")
                         .font(.subheadline)
@@ -444,14 +467,10 @@ struct RoomChatView: View {
                     ProgressView()
                         .accessibilityLabel("Loading messages")
                 }
-            } else {
-                Text("Send a message to get started.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
             }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 36)
     }
 
     @ViewBuilder

@@ -3793,7 +3793,7 @@ final class RoomStore {
             } else {
                 unread = false
             }
-            let summary = latestPreview?.text ?? last?.text ?? "Open conversation"
+            let summary = latestPreview?.text ?? last?.text ?? ""
             let previewTime = latestPreview == nil ? last?.time ?? times[friend.id] : latestPreview?.createdAt
             let time = [previewTime, directInbox?[friend.id]?.lastMessageAt].compactMap { $0 }.max()
             return RoomChat(id: friend.id, title: friend.name, summary: summary, kind: .friend,
@@ -3804,7 +3804,7 @@ final class RoomStore {
             switch group.membership {
             case "joined":
                 let last = messages[group.id]?.last
-                rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? String(localized: "Friends group"),
+                rows.append(RoomChat(id: group.id, title: group.title, summary: last?.text ?? "",
                                      kind: .group, time: last?.time, unreadCount: unreadGroups.contains(group.id) ? 1 : 0))
             case "invited":
                 let inviter = contactState?.relationships?.first { $0.person.code == group.owner }?.person.name ?? group.owner
