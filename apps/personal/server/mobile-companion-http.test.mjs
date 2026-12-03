@@ -721,3 +721,47 @@ test('an occupied companion port leaves the desktop workspace available', async 
   assert.equal(workspace.mobileCompanion, 'listener_unavailable');
   assert.equal(workspace.blockingRuns, 0);
 });
+
+test('a desktop without companion configuration publishes its own catalog after Friends sign-in', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'agentroom-mobile-discovery-'));
+  const codes = new Map();
+  const changes = new EventEmitter();
+  let published;
+  let app;
+  const friends = await openFriendsService({ dataDir: join(directory, 'friends'),
+    sendCode: (email, code) => { codes.set(email, code); } });
+  t.after(async () => {
+    try { await app?.close(); } finally {
+      await friends.close();
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+  app = await createPersonalServer({ dataDir: join(directory, 'desktop'), port: 0, friendsOrigin: friends.origin,
+    workspaceDiscovery: true, assistantManager: false,
+    discoverLocalAgents: async () => ({ agents: [
+      { id: 'codex', name: 'Codex', installed: true, auth: { status: 'configured' }, execution: { supported: true } },
+      { id: 'pi', name: 'Pi', installed: false, auth: { status: 'unknown' }, execution: { supported: true } },
+    ] }),
+    async friendsFetch(url, options) {
+      const response = await fetch(url, options);
+      const input = JSON.parse(options?.body ?? 'null');
+      if (input?.action === 'mobile-source-discover' && response.ok) {
+        published = input;
+        changes.emit('published');
+      }
+      return response;
+    },
+  });
+  const address = await app.listen();
+  const desktop = body => request('http://127.0.0.1:' + address.port + '/api/friends', body);
+  const email = 'auto-owner@example.test';
+  const start = await ok(desktop({ action: 'auth-start', email }));
+  const owner = await ok(desktop({ action: 'auth-verify', challengeId: start.challengeId, code: codes.get(email), name: 'Owner' }));
+  const catalog = await until(changes, 'published', () => published);
+  assert.equal(catalog.actorCode, owner.profile.code);
+  assert.ok(catalog.sourceId.startsWith('mac-'));
+  assert.equal(catalog.sourceOrigin, undefined);
+  assert.ok(catalog.agents.some(agent => agent.name === 'Codex'));
+  assert.ok(!catalog.agents.some(agent => agent.name === 'Pi'));
+  assert.equal(app.mobileCompanion, null);
+});

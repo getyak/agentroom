@@ -147,7 +147,7 @@ struct RoomRootView: View {
             .badge(store.approvals.filter(\.isRoomPending).count + store.pendingReceivedAgentCount(at: now))
             Tab("Friends", systemImage: "person.2", value: RoomTab.friends) {
                 NavigationStack(path: $friendPath) {
-                    RoomFriendsList(store: store, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
+                    RoomFriendsList(store: store, matrix: matrix, openChat: showChat, addFriend: { sheet = .addFriend }, showQR: { sheet = .friendCode })
                         .toolbar {
                             RoomHeaderActions(scan: { sheet = .scan }, account: { sheet = .account })
                         }
@@ -918,6 +918,7 @@ private struct RoomSentAgentRequestsView: View {
 
 private struct RoomFriendsList: View {
     let store: RoomStore
+    let matrix: RoomMatrixTransport
     let openChat: (RoomChat) -> Void
     let addFriend: () -> Void
     let showQR: () -> Void
@@ -956,8 +957,19 @@ private struct RoomFriendsList: View {
         }
     }
 
+    private var matrixContacts: [RoomMatrixRoom] {
+        guard let owner = store.matrixOwner, matrix.owner == owner else { return [] }
+        var shown = Set<String>()
+        return matrix.rooms.filter { room in
+            guard room.kind == .contact, let peer = room.peer,
+                  search.isEmpty || room.title.localizedStandardContains(search) || peer.localizedStandardContains(search) else { return false }
+            return shown.insert(peer).inserted
+        }
+    }
+
     var body: some View {
         let allContacts = contacts
+        let encryptedContacts = matrixContacts
         let labels = Dictionary(allContacts.flatMap { $0.preference?.labels ?? [] }
             .map { (RoomContactPreference.labelKey($0), $0) }, uniquingKeysWith: { first, _ in first })
         let label = selectedLabel.flatMap { labels[$0] == nil ? nil : $0 }
@@ -999,7 +1011,7 @@ private struct RoomFriendsList: View {
                 }
                 .listRowBackground(RoomTheme.surface)
             }
-            if visible.isEmpty {
+            if visible.isEmpty && (label != nil || encryptedContacts.isEmpty) {
                 if !allContacts.isEmpty {
                     RoomEmptyView(title: "No matching contacts", symbol: "person.crop.circle.badge.questionmark",
                                   detail: "Change the tag or show hidden contacts.")
@@ -1021,7 +1033,29 @@ private struct RoomFriendsList: View {
                         contactRow(contact)
                             .listRowBackground(Color.clear)
                     }
+                    if label == nil, let owner = store.matrixOwner, matrix.owner == owner {
+                        ForEach(encryptedContacts) { contact in
+                            NavigationLink {
+                                RoomMatrixContactView(matrix: matrix, owner: owner, room: contact)
+                            } label: {
+                                RoomIdentityRow(name: contact.title, detail: contact.peer ?? "", kind: .person)
+                            }
+                            .listRowBackground(Color.clear)
+                            .accessibilityIdentifier("room-friend-matrix-\(contact.id)")
+                        }
+                    }
                 }
+            }
+            if let owner = store.matrixOwner, owner == matrix.owner, matrix.account == nil, !matrix.isBusy {
+                Section {
+                    NavigationLink {
+                        RoomMatrixAccountView(store: store, matrix: matrix, owner: owner)
+                    } label: {
+                        Label("Connect encrypted contacts", systemImage: "lock")
+                    }
+                    .accessibilityIdentifier("room-friends-connect-matrix")
+                }
+                .listRowBackground(RoomTheme.surface)
             }
             RoomReceivedAgentListControls(store: store)
         }
@@ -1133,15 +1167,24 @@ struct RoomNewChatView: View {
                 if !agents.isEmpty {
                     Section("Agents") {
                         ForEach(agents, id: \.id) { agent in
-                            Button {
-                                Task {
-                                    if let chat = await store.openAgent(agent) { openChat(chat) }
+                            if agent.workspaceToPair != nil || agent.discoveredWithoutConnection {
+                                NavigationLink {
+                                    RoomAgentDetailView(store: store, agent: agent, openChat: openChat)
+                                } label: {
+                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent, status: agent.status)
                                 }
-                            } label: {
-                                RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent)
+                                .listRowBackground(Color.clear)
+                            } else {
+                                Button {
+                                    Task {
+                                        if let chat = await store.openAgent(agent) { openChat(chat) }
+                                    }
+                                } label: {
+                                    RoomIdentityRow(name: agent.name, detail: agent.summary, kind: .agent)
+                                }
+                                .buttonStyle(.plain)
+                                .listRowBackground(Color.clear)
                             }
-                            .buttonStyle(.plain)
-                            .listRowBackground(Color.clear)
                         }
                     }
                 }

@@ -297,6 +297,17 @@ export class MatrixHost {
     return result;
   }
 
+  workspaceMatrixConnection() {
+    try {
+      const session = this.savedSession();
+      if (!session || session.managedAccountKey || this.agentAccount?.userId !== session.userId ||
+          this.agentAccount?.deviceId !== session.deviceId || this.activeOrigin !== session.homeserver) return undefined;
+      const url = new URL(session.homeserver);
+      if (url.protocol !== "https:" || url.origin !== session.homeserver) return undefined;
+      return { origin: url.origin, userId: session.userId };
+    } catch { return undefined; }
+  }
+
   private savedSession() {
     if (!existsSync(this.sessionPath)) this.persistedSession = undefined;
     else this.persistedSession ??= readSession(this.storage.loadSession());

@@ -930,6 +930,7 @@ if (!gotLock) {
           });
       }
       matrixHost = new MatrixHost(dir, devServerUrl, () => {
+        personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection());
         if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(MATRIX_IPC.changed);
       }, snapshot => {
         if (!personalHost || switchingWorkspace) return Promise.reject(new Error("本机 Agent 来源不可用"));
@@ -1034,13 +1035,16 @@ if (!gotLock) {
       try { restored = await personalServices!.restore(); }
       catch { personalStartupFailed = true; return; }
       await personalHost?.start();
+      personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection());
       if (restored) for (const instance of await personalServices!.registrations()) await registerNativeInstance(instance);
       if (restored) await personalHost!.syncNativeServices(await personalServices!.snapshot());
     })().catch(() => { /* request() exposes runtime errors without exposing provider diagnostics */ });
     else void connectors.start().catch(() => console.error("[agentstudio] connectors failed to start"));
     createWindow();
     if (waitingAgentCard) { openAgentCardWindow(waitingAgentCard); waitingAgentCard = null; }
-    void matrixHost?.startSaved().catch(() => { /* The Matrix view exposes restoration errors. */ });
+    void matrixHost?.startSaved()
+      .then(() => personalHost?.updateWorkspaceMatrixConnection(matrixHost?.workspaceMatrixConnection()))
+      .catch(() => { /* The Matrix view exposes restoration errors. */ });
     app.on("activate", () => {
       if (!automation.visible) return;
       // Connector windows are hidden but count as windows; check ours. It may

@@ -104,8 +104,13 @@ enum RoomMatrixRoomKind: Equatable, Sendable {
 enum RoomMatrixContactEvidence {
     static let roomType = "com.agentstudio.contact.v1"
     static let compatibilityKey = "com.agentstudio.contact.compat.v1"
+    static let legacyReceiptPointer = "com.agentstudio.contact.receipt.v1"
     static let receiptPointer = "com.agentstudio.contact.compat.receipt.v1"
     static let megolm = "m.megolm.v1.aes-sha2"
+
+    struct LegacyPointer: Decodable, Equatable, Sendable {
+        let eventId: String
+    }
 
     struct Pointer: Decodable, Equatable, Sendable {
         let eventId: String
@@ -138,6 +143,12 @@ enum RoomMatrixContactEvidence {
         let initiatorState: RoomMatrixContactEvent
         let recipientState: RoomMatrixContactEvent
         let policyEventIds: [String]
+
+        func peer(for owner: String) -> String? {
+            if owner == initiator { return recipient }
+            if owner == recipient { return initiator }
+            return nil
+        }
 
         func sameGeneration(as other: State) -> Bool {
             roomId == other.roomId && initiator == other.initiator && recipient == other.recipient &&
@@ -198,15 +209,23 @@ enum RoomMatrixContactEvidence {
         return Membership(initiatorJoin: initiator.id, recipientJoin: recipient.id, invitation: inviteId)
     }
 
+    // A private pointer written by an earlier device lets the same Matrix account find its
+    // legacy encrypted receipt for read-only history. It does not prove the decrypted receipt type.
+    static func matchesLegacyHistoryPointer(_ pointer: LegacyPointer, wire: RoomMatrixContactEvent, scope: State) -> Bool {
+        isEncryptedReceipt(wire, id: pointer.eventId, scope: scope)
+    }
+
+    private static func isEncryptedReceipt(_ wire: RoomMatrixContactEvent, id: String, scope: State) -> Bool {
+        authentic(wire, roomId: scope.roomId) && wire.roomId == scope.roomId && wire.id == id &&
+            wire.stateKey == nil && wire.type == "m.room.encrypted" && wire.sender == scope.recipient &&
+            wire.content.algorithm == megolm && wire.content.ciphertext?.isEmpty == false &&
+            wire.content.sessionID?.isEmpty == false
+    }
+
     static func accepts(pointer: Pointer, notice: RoomMatrixContactEvent, legacy: RoomMatrixContactEvent,
                         decrypted: RoomMatrixContactEvent, scope: State, membership: Membership) -> Bool {
-        func isEncrypted(_ wire: RoomMatrixContactEvent, id: String) -> Bool {
-            authentic(wire, roomId: scope.roomId) && wire.roomId == scope.roomId && wire.id == id &&
-                wire.stateKey == nil && wire.type == "m.room.encrypted" && wire.sender == scope.recipient &&
-                wire.content.algorithm == megolm && wire.content.ciphertext?.isEmpty == false &&
-                wire.content.sessionID?.isEmpty == false
-        }
-        guard pointer.isValid, isEncrypted(notice, id: pointer.eventId), isEncrypted(legacy, id: pointer.receiptId),
+        guard pointer.isValid, isEncryptedReceipt(notice, id: pointer.eventId, scope: scope),
+              isEncryptedReceipt(legacy, id: pointer.receiptId, scope: scope),
               !notice.content.hasRelation,
               authentic(decrypted, roomId: scope.roomId), decrypted.stateKey == nil, decrypted.id == notice.id,
               decrypted.type == "m.room.message", decrypted.sender == scope.recipient,
