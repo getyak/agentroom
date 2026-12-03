@@ -1412,7 +1412,8 @@ struct RoomAgentDetailView: View {
                             .multilineTextAlignment(.center)
                     } else if let origin = agent.workspaceToPair {
                         NavigationLink {
-                            RoomSourceView(store: store, embedded: true, pairingOrigin: origin)
+                            RoomSourceView(store: store, openChat: openChat, embedded: true, pairingOrigin: origin,
+                                           sourceId: agent.id.split(separator: "/", maxSplits: 1).first.map(String.init))
                         } label: {
                             Label("Pair workspace", systemImage: "laptopcomputer.and.iphone")
                         }

@@ -39,7 +39,7 @@ import { PersonalNotifications } from "./personal-notifications";
 import { DesktopStorage } from "./storage";
 import { ConnectorManager, connectorsEnvFromProcess } from "./connectors/manager";
 import { buildDiagnostics, writeDiagnostics } from "./diagnostics";
-import { FederatedAgentBridgeError, PersonalHost } from "./personal-host";
+import { FederatedAgentBridgeError, PersonalHost, type MobilePairingPrompt } from "./personal-host";
 import { PersonalServices } from "./personal-services";
 import { LocalLoginHost, localExecutionEnv } from "./local-login";
 import { resolveWorkspaceProfile, testWorkspaceArgs, type TestWorkspaceAction } from "./workspace-profile";
@@ -97,6 +97,7 @@ let storage: DesktopStorage;
 let connectors: ConnectorManager;
 let notifier: DesktopNotifier;
 let personalNotifications: PersonalNotifications | undefined;
+let mobilePairingDialog: AbortController | undefined;
 let mainWindow: BrowserWindow | null = null;
 let agentCardWindow: BrowserWindow | null = null;
 let receivedAgentCardWindow: BrowserWindow | null = null;
@@ -342,6 +343,22 @@ function handleFriendsSignInLink(value: string) {
   else return true;
   focusWindow();
   return true;
+}
+
+function showMobilePairingPrompt(prompt: MobilePairingPrompt | null) {
+  mobilePairingDialog?.abort();
+  if (!prompt || !mainWindow || mainWindow.isDestroyed() || quitting || switchingWorkspace) return;
+  if (!automation.enabled) focusWindow();
+  const dialogRequest = new AbortController();
+  mobilePairingDialog = dialogRequest;
+  const device = prompt.deviceName.replace(/\s+/g, " ").trim();
+  void dialog.showMessageBox(mainWindow, {
+    title: "AgentRoom", type: "info", message: `${device} 请求连接此工作区`,
+    detail: `在 iPhone 上输入配对码 ${prompt.code}。此码仅用于这次请求，两分钟内有效。`,
+    buttons: ["关闭"], signal: dialogRequest.signal,
+  }).catch(() => {}).finally(() => {
+    if (mobilePairingDialog === dialogRequest) mobilePairingDialog = undefined;
+  });
 }
 
 function focusWindow() {
@@ -747,6 +764,7 @@ async function switchTestWorkspace(action: unknown) {
   if (action === "enter" ? workspaceProfile.testMode : !workspaceProfile.testMode) throw new Error("当前工作区不支持这项操作");
   // Reserve before showing a dialog, so repeated requests cannot schedule two relaunches.
   switchingWorkspace = true;
+  showMobilePairingPrompt(null);
   try {
     await personalStartup;
     if (personalStartupFailed) throw new Error("个人服务尚未恢复，请先重新启动后台核查");
@@ -980,6 +998,7 @@ if (!gotLock) {
           closeReceivedAgentCardWindow();
           matrixHost?.pauseManagedSession();
         },
+        onMobilePairingPrompt: showMobilePairingPrompt,
         publishFederatedAgentReceipt: (receipt, signal) => {
           if (!matrixHost || switchingWorkspace) throw new Error("Matrix Agent 回执来源不可用");
           return matrixHost.publishAgentReceipt(receipt, signal);
@@ -1066,6 +1085,7 @@ if (!gotLock) {
     if (updatePreparing) { quitRequestedDuringUpdate = true; return; }
     if (quitting) return;
     quitting = true;
+    showMobilePairingPrompt(null);
     updater?.close();
     void closeOwnedResources().catch(() => {}).finally(() => { shutdownComplete = true; app.quit(); });
   });

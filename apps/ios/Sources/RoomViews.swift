@@ -164,7 +164,7 @@ struct RoomRootView: View {
             case .createGroup:
                 RoomCreateGroupView(store: store, openChat: showChat)
             case .account:
-                RoomAccountView(store: store, matrix: matrix)
+                RoomAccountView(store: store, matrix: matrix, openChat: showChat)
             case .addFriend:
                 RoomAddFriendView(store: store)
             case .scan:
@@ -174,7 +174,7 @@ struct RoomRootView: View {
             case .incomingInvite(let invite):
                 RoomIncomingInviteView(store: store, invite: invite)
             case .source:
-                RoomSourceView(store: store)
+                RoomSourceView(store: store, openChat: showChat)
             case .sharedCard(let preview):
                 RoomSharedCardView(store: store, initialPreview: preview, openChat: showChat)
             }

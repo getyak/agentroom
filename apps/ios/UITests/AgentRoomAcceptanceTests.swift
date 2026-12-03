@@ -174,6 +174,63 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testRequestedWorkspacePairingAgentAndApproval() async throws {
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.accountWorkspace == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_ACCOUNT_WORKSPACE=1.")
+        }
+        let identity: SourceIdentity = try await read("source-identity", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        wait(prefix("room-chat-workspace/", ending: "/" + fixture.agentThreadID, in: app))
+        tap(tab("Agents", in: app))
+        tap(identified("room-account", in: app))
+        let sourceRow = identified("room-source-workspace-" + identity.sourceId, in: app)
+        tapListItem(sourceRow, in: app)
+        tap(app.buttons["room-source-request"])
+        let input = identified("room-source-code", in: app)
+        wait(input)
+        let prompt: Code = try await read("pairing-prompt", at: endpoint)
+        let code = try XCTUnwrap(prompt.code)
+        XCTAssertEqual(code.count, 6)
+        enterFixtureText(code, into: input)
+        wait(identified("room-paired-workspace", in: app))
+        let agentID = fixture.inference?.agentId ?? "agent_pi"
+        tap(identified("room-workspace-agent-" + identity.sourceId + "/" + agentID, in: app))
+        tap(app.buttons["room-open-agent-chat"])
+        wait(identified("room-chat-detail", in: app))
+        send(fixture.inference?.owned.prompt ?? "Continue the source conversation.", in: app)
+        wait(message(fixture.inference?.owned.reply ?? "Confirmed on the source Agent.", in: app),
+             timeout: fixture.inference == nil ? 25 : 125)
+        let original: Status = try await read("read-paired-source", at: endpoint)
+        XCTAssertTrue(original.ok)
+
+        let visitor: Status = try await read("pairing-visitor-request", at: endpoint)
+        XCTAssertTrue(visitor.ok)
+        back(in: app)
+        tap(tab("Agents", in: app))
+        tap(identified("room-account", in: app))
+        tapListItem(sourceRow, in: app)
+        let approval = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "room-workspace-approval-" + identity.sourceId + "/card_"
+        )).firstMatch
+        tapListItem(approval, in: app)
+        wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
+        tap(app.buttons["room-choice-once"])
+        tap(app.sheets.buttons["room-confirm-choice"].firstMatch)
+        wait(identified("room-approval-resolved-state", in: app))
+        let decided: Status = try await read("check-approval", at: endpoint)
+        XCTAssertTrue(decided.ok)
+    }
+
+    @MainActor
     func testFriendsAndSourceJourney() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()

@@ -106,6 +106,7 @@ type OwnedChild = Pick<UtilityProcess, "on" | "once" | "removeListener" | "postM
 type Fork = (path: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv; stdio: "ignore"; serviceName: string }) => OwnedChild;
 type RuntimeInfo = { electron?: string; node: string; sqlite: string };
 type UtilityIdentity = { pid: number; creationTime: number; type: string; name: string };
+export type MobilePairingPrompt = { code: string; deviceName: string; expiresAt: number };
 type HostOptions = {
   dataDir: string;
   workerPath: string;
@@ -113,6 +114,7 @@ type HostOptions = {
   fork: Fork;
   chooseSavePath(defaultName: string): Promise<string | null>;
   onChanged(event: PersonalChange): void;
+  onMobilePairingPrompt?(prompt: MobilePairingPrompt | null): void;
   publishFederatedAgentReceipt?(receipt: FederatedReceipt, signal: AbortSignal): Promise<FederatedReceiptAck>;
   env?: NodeJS.ProcessEnv;
   buildRef?: string;
@@ -214,6 +216,15 @@ export class PersonalHost {
           const preview = event.previewCheck;
           const valid = preview && [preview.workId, preview.artifactId, preview.revisionId].every(value => typeof value === "string" && /^[A-Za-z0-9_-]{1,160}$/.test(value));
           this.options.onChanged({ ...(typeof event.threadId === "string" ? { threadId: event.threadId } : {}), ...(valid ? { previewCheck: preview } : {}), ...(event.progressOnly === true ? { progressOnly: true } : {}), ...(event.agentCardInbox === true ? { agentCardInbox: true } : {}), ...(event.friendsAccountChanged === true ? { friendsAccountChanged: true } : {}), ...(event.agentCardPending === true ? { agentCardPending: true } : {}) });
+        } else if (data.type === "mobile-pairing-prompt" && this.state === "ready") {
+          if (data.prompt === null) this.options.onMobilePairingPrompt?.(null);
+          else if (data.prompt && typeof data.prompt === "object") {
+            const { code, deviceName, expiresAt } = data.prompt as Record<string, unknown>;
+            if (typeof code === "string" && /^\d{6}$/.test(code) && typeof deviceName === "string" && deviceName.length <= 80 &&
+                typeof expiresAt === "number" && Number.isFinite(expiresAt) && expiresAt > Date.now()) {
+              this.options.onMobilePairingPrompt?.({ code, deviceName, expiresAt });
+            }
+          }
         } else if (data.type === "federated-agent-receipt" && this.state === "ready") {
           void this.publishFederatedReceipt(child, ownerId, data);
         } else if (data.type === "federated-agent-receipt-cancel" && typeof data.requestId === "string") {
@@ -224,6 +235,7 @@ export class PersonalHost {
         if (!settled) { settled = true; clearTimeout(timer); reject(new Error("本机后台在启动时退出")); }
         if (this.child !== child) return;
         this.abortFederatedPublishes();
+        this.options.onMobilePairingPrompt?.(null);
         this.child = null; this.origin = null;
         if (this.expected.has(child) || this.state === "stopping" || this.shutdownRequested) return;
         this.error = "本机后台已停止，任务与决定已保留；可重新启动后台核查";

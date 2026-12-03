@@ -762,13 +762,16 @@ The Mac workspace can serve the iPhone through a separate loopback listener. Put
 
 Route the private HTTPS origin to this dedicated listener. Share only the raw pairing code with the intended owner for use in the iPhone app. The file holds its digest. A fresh code hash allows another enrollment after the Mac app restarts. The same authenticated pairing request with the same `clientId` returns its original device credential while it remains active. The phone can revoke its own credential through `DELETE /device`. An independent epoch change lets the owner revoke lost devices.
 
+On a supporting Mac and Friends service, the iPhone requests a six-digit code from the chosen source over private HTTPS. The Mac presents the code in its native window. A request is bound to the verified iPhone sign-in session and this source, expires after two minutes, and allows up to five incorrect attempts. The short code is transient. The source issues a random device credential only after verifying it. A retry of the same successful request with the same `clientId` can retrieve that credential until the request expires. Friends verifies the account and supplies an opaque, source-scoped pairing session identifier without receiving the code.
+
 The Mac publishes a private Agent catalog to the configured Friends service under the same logged-in owner. The catalog contains basic Agent labels and source connection details. This private HTTPS route uses separate iPhone enrollment. The default account relay supports opening, reading, and sending text in an Agent conversation without enrolling the phone. Use Friends action `mobile-proof` with `{sourceOrigin}` to get a short-lived source-bound proof. Send `Authorization: Bearer <proof>` to the Mac listener and `X-AgentRoom-Device: <deviceToken>` after pairing. The Mac checks both the mobile proof and its current source account with Friends. When Friends advertises `mobileSourceRetirement`, the Mac also supplies its `sourceId` with `mobile-proof-check`. Legacy checks at a retired address are denied because they cannot distinguish a new source from a retired one. Upgrade the Mac before re-enrolling at the same address. Source requests use native clients. Browser-origin requests are rejected.
 
 Paths below are relative to `/api/mobile/v1`.
 
 | Method | Path | Contract |
 | --- | --- | --- |
-| POST | `/pair` | `{pairingCode,deviceName,clientId?}` returns `{deviceToken,sourceId,sourceName}` |
+| POST | `/pair/request` | `{deviceName,clientId,sourceId?}` returns `{requestId,expiresAt,sourceId,sourceName}` and opens the source dialog |
+| POST | `/pair` | `{pairingCode,deviceName,clientId?,requestId?}` returns `{deviceToken,sourceId,sourceName}`. For short codes, `clientId` and `requestId` are required |
 | GET | `/state` | Returns `{sourceId,sourceName,explicitShareAudience?,liveActivityBinding?,textAttachments?,approvalConsentDigests?,agents,threads,approvals}` scoped to this source. The optional capability flags advertise email sharing, exact run binding, bounded text attachments and exact approval consent |
 | GET | `/threads/:id` | Returns the original allowed conversation with up to 100 recent text messages and optional `thread.trackedRuns` |
 | GET | `/threads/:id/runs/:runId` | Returns the current phase of one eligible run from the source's stored run record |

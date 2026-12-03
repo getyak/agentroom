@@ -97,20 +97,21 @@ export class FriendsMobileSources {
     if (sourceId !== undefined && (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId))) throw invalid();
     if (!proof) throw absentProof();
     const now = this.clock();
-    const profile = this.db.prepare(`
-      SELECT people.code, people.name FROM mobile_source_proofs proof
+    const phone = this.db.prepare(`
+      SELECT people.code, people.name, session.token_hash AS session_hash FROM mobile_source_proofs proof
       JOIN friend_login_sessions session ON session.token_hash=proof.session_hash
       JOIN people ON people.code=session.code
       WHERE proof.proof_hash=? AND proof.source_origin=? AND proof.expires_at>? AND session.expires_at>? AND session.browser=0
     `).get(digest(proof), sourceOrigin, now, now);
-    if (!profile) throw absentProof();
+    if (!phone) throw absentProof();
+    const profile = { code: phone.code, name: phone.name };
     if (sourceId && this.retired(profile.code, sourceId)) throw retiredSource();
     const active = sourceId && this.db.prepare('SELECT source_origin FROM mobile_sources WHERE owner=? AND source_id=?')
       .get(profile.code, sourceId);
     if (active && active.source_origin !== sourceOrigin) throw absentProof();
     if (!active && this.db.prepare('SELECT 1 FROM mobile_source_retirements WHERE owner=? AND origin_hash=?')
       .get(profile.code, digest(sourceOrigin))) throw retiredSource();
-    return { profile };
+    return { profile, pairingSession: digest(JSON.stringify(['mobile-pairing-v1', sourceOrigin, sourceId ?? null, phone.session_hash])) };
   }
 
   retired(owner, sourceId) {
