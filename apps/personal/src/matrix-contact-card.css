@@ -18,6 +18,7 @@
 }
 .matrix-directory-row > svg { flex: none; }
 .im-contact-list .matrix-directory-row.selected { background: var(--im-blue-soft); box-shadow: none; }
+.matrix-contact-presence { color: var(--im-muted); font-size: 12px; }
 
 .im-app .im-dialog.modal[data-anchored] {
   position: fixed;

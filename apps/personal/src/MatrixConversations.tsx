@@ -72,7 +72,8 @@ export function useMatrix(bridge?: PersonalDesktopBridge) {
       catch {
         if (!disposed && epoch === identityEpoch.current) {
           if (latest.current?.account?.managed) forgetManaged();
-          else publish({ ...latest.current, ...reconnecting, rooms: latest.current?.rooms ?? [] });
+          else publish({ ...latest.current, ...reconnecting,
+            rooms: latest.current?.rooms.map(({ peerPresence: _stale, ...room }) => room) ?? [] });
         }
       } finally {
         inFlight = false;
@@ -140,8 +141,17 @@ export function isEstablishedMatrixContact(room: MatrixRoomSummary): room is Mat
     room.accepted && !room.primaryContactRoomId && room.peerMembership !== "leave");
 }
 
+const matrixPresenceLabels = { online: "在线", offline: "离线", unavailable: "暂离" };
+
 export function matrixPeer(room: MatrixRoomSummary) {
-  return { id: room.peerMxid ?? room.id, name: matrixRoomName(room), kind: "human" as const, color: "teal" };
+  const state = room.peerPresence;
+  const presence = state === "online" || state === "offline" ? { state, deviceName: "" } : undefined;
+  return { id: room.peerMxid ?? room.id, name: matrixRoomName(room), kind: "human" as const, color: "teal", presence };
+}
+
+function MatrixPresenceText({ room }: { room: MatrixRoomSummary }) {
+  return room.peerPresence && <small className="matrix-contact-presence" data-testid="matrix-contact-presence"
+    data-state={room.peerPresence}>{matrixPresenceLabels[room.peerPresence]}</small>;
 }
 
 export function MatrixRoomRow({ room, selected, onOpen, contactRow = false }: {
@@ -158,6 +168,7 @@ export function MatrixRoomRow({ room, selected, onOpen, contactRow = false }: {
       <strong dir="auto">{name}</strong>
       {isGroup ? <small>Matrix 群聊</small> : displayName && displayName !== name ? <small dir="auto">{displayName}</small>
         : !contactRow && room.lastMessage && <small>{room.lastMessage}</small>}
+      {contactRow && <MatrixPresenceText room={room} />}
     </span>
     {isGroup && <LockKeyhole size={14} className="im-muted" aria-label="端到端加密" />}
     {(isGroup || contactRow) && <ChevronRight size={15} className="im-muted" aria-hidden="true" />}
@@ -231,6 +242,7 @@ export function MatrixContactCard({ room, account, act, bridge, onChat, onAgents
     <header className="matrix-profile-hero profile-card-header">
       <ContactSummary contact={contact}>
         {displayName && displayName !== contact.name && <p dir="auto">原名 {displayName}</p>}
+        <MatrixPresenceText room={room} />
         {server && <p className="matrix-contact-server">
           <Server size={13} aria-hidden="true" /><span>服务器</span><bdi dir="ltr" data-testid="matrix-contact-server">{server}</bdi>
         </p>}
@@ -375,8 +387,18 @@ export function MatrixConnectionSettings({ snapshot, act, managedAvailable, conn
     finally { setPending(false); }
   }
 
+  const account = snapshot?.account;
   return <div className="friends-panel matrix-connection-settings">
-    {snapshot?.account && <MatrixKeyFiles key={snapshot.account.mxid} act={act} disabled={pending} />}
+    {account && <MatrixKeyFiles key={account.mxid} act={act} disabled={pending} />}
+    {account?.deviceId && <div className="friends-options">
+      <label><input type="checkbox" data-testid="matrix-share-presence" checked={account.sharePresence === true}
+        disabled={pending} aria-describedby="matrix-share-presence-hint" onChange={event => {
+          const enabled = event.currentTarget.checked;
+          void run(() => act({ action: "presence-share-set", enabled, expectedAccount: account.mxid, expectedDeviceId: account.deviceId }));
+        }} /> 共享 Matrix 在线状态</label>
+      <small id="matrix-share-presence-hint">仅控制此设备。Matrix 服务器可能向同房间的成员公开你的在线状态。</small>
+    </div>}
+    {error && <p className="friends-error" role="alert">{error}</p>}
     <details className="friends-card">
       <summary data-testid="matrix-advanced">高级 · Matrix 服务器</summary>
       {snapshot?.account ? <div className="friends-field" data-testid="matrix-connection">
@@ -404,7 +426,6 @@ export function MatrixConnectionSettings({ snapshot, act, managedAvailable, conn
             onClick={() => void run(() => act({ action: "logout" }))}>退出本机账号</button>}
         </div>
       </form>}
-      {error && <p className="friends-error" role="alert">{error}</p>}
       {snapshot?.notice && <p className="friends-notice" role="status">{snapshot.notice}</p>}
     </details>
   </div>;
@@ -782,7 +803,9 @@ export function MatrixChat({ roomId, room, mxid, deviceId, ownName, ownAgents, s
     <header className="im-header im-conversation-header">
       <button className="im-icon" type="button" aria-label="返回聊天列表" data-testid="matrix-chat-back" onClick={onBack}><ArrowLeft size={20} /></button>
       {room && !isGroup && peer && contactMxids.has(peer) && onOpenContact ?
-        <ConversationIdentity name={name} portrait={<Avatar contact={matrixPeer(room)} size="small" />} testId="matrix-chat-contact" className="matrix-contact-trigger" onOpen={trigger => onOpenContact(peer, trigger)} /> :
+        <ConversationIdentity name={name} portrait={<Avatar contact={matrixPeer(room)} size="small" />}
+          status={room.peerPresence && matrixPresenceLabels[room.peerPresence]} testId="matrix-chat-contact"
+          className="matrix-contact-trigger" onOpen={trigger => onOpenContact(peer, trigger)} /> :
         <>
           {room && !isGroup && <Avatar contact={matrixPeer(room)} size="small" />}
           <span className="im-header-copy"><strong>{name}</strong>{isGroup && <small>{room.encrypted ? "端到端加密" : "Matrix"}</small>}</span>
