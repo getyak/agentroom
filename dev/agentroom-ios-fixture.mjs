@@ -657,7 +657,7 @@ control = createServer(async (request, response) => {
       const { cookie, ...view } = visitorAccess;
       const { access, expiresAt } = await friend({ action: 'card-view', ...view }, { cookie, originHeader: true });
       const oneDay = 24 * 60 * 60 * 1000;
-      const elapsed = Date.now() - (expiresAt - oneDay);
+      const elapsed = now() - (expiresAt - oneDay);
       return responseJSON(response, { ok: access === 'allowed' && elapsed >= 0 && elapsed < 120_000 });
     }
     if (command === 'check-visitor-reply' && inference && visitorAccess) {
