@@ -82,6 +82,7 @@ friends = await openFriendsService({
 });
 let sharedValidationGate;
 let accountStateGate;
+const imGates = new Map();
 let nativeDraftWritesPaused = false;
 let rejectedNativeDraftWrites = 0;
 let advertiseSignInProviders = false;
@@ -122,10 +123,19 @@ function releaseAccountState() {
   gate.release.resolve();
 }
 
+function releaseIM(action) {
+  const gate = imGates.get(action);
+  if (!gate) return;
+  imGates.delete(action);
+  clearTimeout(gate.timer);
+  gate.release.resolve();
+}
+
 const gateway = createServer(async (request, response) => {
   try {
     const body = Buffer.concat(await Array.fromAsync(request));
     let tracksGroupPortrait = false;
+    let imGate;
     if (request.method === 'GET' && request.url === '/api/friends') {
       const gate = accountStateGate;
       if (gate && Boolean(request.headers.authorization) === gate.authenticated) {
@@ -146,6 +156,11 @@ const gateway = createServer(async (request, response) => {
         rejectedNativeDraftWrites++;
         return responseJSON(response, { error: { code: 'friends_unreachable', message: 'Acceptance connection interrupted' } }, 503);
       }
+      imGate = imGates.get(input.action);
+      if (imGate && !imGate.afterCommit) {
+        imGate.arrived = true;
+        await imGate.release.promise;
+      }
       const gate = sharedValidationGate;
       if (input.action === 'watch') {
         activeFriendWatches.add(response);
@@ -159,9 +174,14 @@ const gateway = createServer(async (request, response) => {
     }
     if (response.destroyed) return;
     const upstream = forwardHTTP({ hostname: '127.0.0.1', port: friends.port, path: request.url,
-      method: request.method, headers: request.headers }, reply => {
-      response.writeHead(reply.statusCode, reply.headers);
+      method: request.method, headers: request.headers }, async reply => {
       reply.on('error', error => response.destroy(error));
+      if (imGate?.afterCommit) {
+        imGate.arrived = true;
+        await imGate.release.promise;
+      }
+      if (response.destroyed) { reply.resume(); return; }
+      response.writeHead(reply.statusCode, reply.headers);
       if (tracksGroupPortrait && reply.statusCode === 200) {
         const chunks = [];
         reply.on('data', chunk => chunks.push(chunk));
@@ -534,6 +554,35 @@ control = createServer(async (request, response) => {
         return responseJSON(response, { ok: count === 3 });
       } finally { db.close(); }
     }
+    if (command === 'prepare-im') {
+      timeOffset += 60_001; // Each isolated app signs in with the same test email.
+      const phoneAuth = { bearer: phone.sessionToken };
+      const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
+      if (lookup.relationship?.state !== 'accepted') {
+        const { relationship } = await friend({ action: 'request', code: phone.profile.code, version: 0 }, peerAuth);
+        await friend({ action: 'respond', code: peer.profile.code, version: relationship.version, decision: 'accept' },
+          phoneAuth);
+      }
+      const scope = { key: 'direct/' + peer.profile.code, actorCode: phone.profile.code };
+      const { draft } = await friend({ action: 'conversation-draft', ...scope }, phoneAuth);
+      if (draft.text) {
+        await friend({ action: 'conversation-draft-set', ...scope, version: draft.version, text: '' }, phoneAuth);
+      }
+      return responseJSON(response, { ok: true });
+    }
+    if (['hold-im', 'release-im'].includes(command)) {
+      const action = url.searchParams.get('action');
+      if (!['send', 'mobile-inbox'].includes(action)) return responseJSON(response, {}, 400);
+      if (command === 'hold-im' && !imGates.has(action)) {
+        imGates.set(action, { arrived: false, afterCommit: url.searchParams.get('phase') === 'response',
+          release: Promise.withResolvers(), timer: setTimeout(() => releaseIM(action), 30_000) });
+      } else if (command === 'release-im') {
+        const arrived = imGates.get(action)?.arrived === true;
+        releaseIM(action);
+        return responseJSON(response, { ok: arrived });
+      }
+      return responseJSON(response, { ok: true });
+    }
     if (command === 'accept-friend') {
       const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
       if (lookup.relationship?.state === 'pending') {
@@ -546,6 +595,11 @@ control = createServer(async (request, response) => {
     if (command === 'read-friend') {
       const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
       return responseJSON(response, { ok: messages.some(message => message.text === 'Hello from the iPhone account.') });
+    }
+    if (command === 'count-im') {
+      const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
+      return responseJSON(response, { ok: messages.filter(message => message.from === phone.profile.code &&
+        message.text === url.searchParams.get('text')).length === 1 });
     }
     if (command === 'read-friend-reply') {
       const { messages } = await friend({ action: 'messages', code: phone.profile.code }, peerAuth);
@@ -910,6 +964,7 @@ async function close() {
   closing = true;
   releaseSharedValidation();
   releaseAccountState();
+  for (const action of imGates.keys()) releaseIM(action);
   for (const hold of heldRuns.values()) hold.resolve();
   try {
     await new Promise(resolve => control.close(resolve));

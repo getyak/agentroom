@@ -958,7 +958,7 @@ export class MatrixHost {
       input = command;
     }
     const command = readMatrixCommand(input);
-    if (command.action === "send" && command.agentCard && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 会话");
+    if (command.action === "send" && (command.agentCard || command.contactCard) && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 会话");
     if ((command.action === "owner-agent-activity" || command.action === "agent-share-one") &&
         (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Agent 活动");
     if (command.action === "presence-share-set" && (!expectedAccount || !expectedDeviceId)) throw new Error("请重新打开 Matrix 账号设置");

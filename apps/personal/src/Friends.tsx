@@ -511,13 +511,14 @@ export function FriendDraftHandoff({ scope, threadId, text, send, onClose, onDel
   </section>;
 }
 
-export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, webWorkspace }: {
+export function Friends({ browser = false, accountOnly = false, shareProfile = false, ownerName = "", sourceAgents = [], shareTarget, shareAgentId, renderAgentList, matrix, initialChat, initialProfile, profileHome, focusAddFriend, initialLookupCode, webWorkspace }: {
   browser?: boolean; accountOnly?: boolean; shareProfile?: boolean; ownerName?: string; sourceAgents?: SourceAgent[];
   shareTarget?: FriendShareTarget; shareAgentId?: string;
   initialChat?: { actorCode: string; person: Person };
   initialProfile?: { actorCode: string; person: Person };
   profileHome?: { owner: Contact; startSignIn?: boolean; hasMatrix?: boolean; onAddFriend: () => void };
   focusAddFriend?: boolean;
+  initialLookupCode?: string;
   webWorkspace?: { groupId?: string; onOpenChat?: (person: Person) => void; onOpenGroup?: (groupId: string) => void; onCloseChat?: () => void };
   renderAgentList?: (value: { publishedAgents?: ProfileAgent[]; otherAgents?: ProfileAgent[]; busy: boolean;
     onToggle: (contactId: string, visible: boolean) => void; onHide: (agentId: string) => void }) => ReactNode;
@@ -537,7 +538,7 @@ export function Friends({ browser = false, accountOnly = false, shareProfile = f
   const [localRefreshCount, setRefreshCount] = useState(0);
   const refreshCount = watchInWorkspace ? accountRefreshCount : localRefreshCount;
   const [name, setName] = useState(ownerName);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialLookupCode ?? "");
   const [candidate, setCandidate] = useState<Candidate | null>(null);
   const [emailUnavailable, setEmailUnavailable] = useState(false);
   const [showCopyFallback, setShowCopyFallback] = useState(false);

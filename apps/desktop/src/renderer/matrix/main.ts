@@ -1508,8 +1508,12 @@ async function execute(command: MatrixRuntimeCommand, signal: AbortSignal): Prom
       const summary = roomSummary(room);
       if (!summary || !canSendMatrixText(summary)) throw new MatrixActionError("等待加入加密会话并确认好友关系");
       const active = client;
-      const send = () => sendMatrixText(active, room, command.text, command.transactionId, undefined, command.replyTo, command.agentCard);
-      if (command.agentCard) {
+      const send = () => sendMatrixText(active, room, command.text, command.transactionId, undefined, command.replyTo, command.agentCard, command.contactCard);
+      if ((command.agentCard || command.contactCard) && summary.kind === "group") {
+        if (command.agentCard?.publicationId) throw new MatrixActionError("群聊名片不能携带私聊共享标识");
+        // Profile-only cards use the same encrypted recipient and history rules as group text.
+        await send();
+      } else if (command.agentCard || command.contactCard) {
         const peer = verifiedContactPeer(active, room.roomId);
         if (!peer || summary.peerMembership !== KnownMembership.Join) throw new MatrixActionError("请在已加入的好友私聊中分享名片");
         const owner = account.mxid;

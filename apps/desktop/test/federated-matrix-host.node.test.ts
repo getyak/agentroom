@@ -119,6 +119,17 @@ it("rejects a retry from a different Matrix device before sending to the runtime
   expect(win.commands.some(command => command.action === "send")).toBe(false);
 });
 
+it("requires the original Matrix account and device for a contact card send", async () => {
+  const { host } = await managedFixture();
+  await host.request({ action: "connect-managed" });
+  const win = electron.windows.at(-1)!;
+  const card = { action: "send", roomId: "!room:fixture.test", transactionId: "contact-transaction",
+    text: "", contactCard: { name: "Carol", mxid: "@carol:fixture.test" } };
+  expect(() => host.request(card)).toThrow("请重新打开 Matrix 会话");
+  expect(() => host.request({ ...card, expectedAccount: win.account?.mxid })).toThrow("请重新打开 Matrix 会话");
+  expect(win.commands.some(command => command.action === "send")).toBe(false);
+});
+
 it("preserves a custom Matrix session when a managed connection is requested", async () => {
   const { host, account, open } = await managedFixture();
   await host.request({ action: "register", homeserver: "https://fixture.test", username: "owner", password: "synthetic" });

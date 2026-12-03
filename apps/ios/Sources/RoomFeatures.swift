@@ -20,6 +20,7 @@ struct RoomChatView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.calendar) private var calendar
     @State private var sending = false
+    @State private var uncertainTextRemoval: String?
     @State private var nearBottom = true
     @State private var visibleTailID: String?
     @State private var topVisibleMessageID: String?
@@ -148,13 +149,14 @@ struct RoomChatView: View {
 
     var body: some View {
         let tailID = messages.last?.id
+        let pendingText = store.pendingFriendsText(in: chat)
         let read = visibleRead
         let olderRequest = activeHistoryRequest
         let pickerID = textFilePickerID
         let reaction = reactionAttempt?.context == reactionAccess ? reactionAttempt : nil
         ScrollViewReader { scroll in
             ScrollView {
-                timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil)
+                timeline(scroll: scroll, tailID: tailID, loadingOlder: olderRequest != nil, pendingText: pendingText)
                     .padding(.horizontal, 17)
                     .padding(.vertical, 16)
             }
@@ -165,6 +167,22 @@ struct RoomChatView: View {
                 if nearBottom || (chat.kind == .agent && messages.last?.isMine == true) {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
                 }
+            }
+            .onChange(of: pendingText.last?.id) { _, id in
+                if id != nil {
+                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
+                }
+            }
+            .confirmationDialog("Remove this pending message?", isPresented: Binding(
+                get: { uncertainTextRemoval != nil },
+                set: { if !$0 { uncertainTextRemoval = nil } }
+            ), titleVisibility: .visible) {
+                Button("Remove from queue", role: .destructive) {
+                    if let id = uncertainTextRemoval { store.removePendingFriendsText(in: chat, id: id) }
+                    uncertainTextRemoval = nil
+                }
+            } message: {
+                Text("The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy.")
             }
             .accessibilityIdentifier("room-chat-detail")
             .overlay(alignment: .bottomTrailing) {
@@ -348,6 +366,7 @@ struct RoomChatView: View {
                                friendsGeneration: chat.kind == .agent ? nil : store.friendsTimelineGeneration)) {
             guard scenePhase == .active else { return }
             await store.loadMessages(chat: chat)
+            if !Task.isCancelled { store.startFriendsText(in: chat) }
             attemptedLoad = true
             while !Task.isCancelled {
                 do {
@@ -382,10 +401,11 @@ struct RoomChatView: View {
         .accessibilityValue(Text(purpose))
     }
 
-    private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool) -> some View {
+    private func timeline(scroll: ScrollViewProxy, tailID: String?, loadingOlder: Bool,
+                          pendingText: [RoomStore.PendingFriendsText]) -> some View {
         LazyVStack(spacing: 10) {
             if let context = historyContext { olderHistoryControl(context, loading: loadingOlder) }
-            if messages.isEmpty && pending.isEmpty {
+            if messages.isEmpty && pending.isEmpty && pendingText.isEmpty {
                 emptyChat
             }
             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
@@ -405,19 +425,72 @@ struct RoomChatView: View {
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("room-chat-approval-\(approval.id)")
             }
-            ZStack {
-                Color.clear.frame(height: 1)
-                    .onScrollVisibilityChange(threshold: 0.5) { visible in
-                        guard messages.last?.id == tailID else { return }
-                        nearBottom = visible
-                        visibleTailID = visible ? tailID : nil
-                    }
-                    .id(tailID)
+            Color.clear.frame(height: 1)
+                .onScrollVisibilityChange(threshold: 0.5) { visible in
+                    guard messages.last?.id == tailID else { return }
+                    visibleTailID = visible ? tailID : nil
+                }
+                .id(tailID)
+                .accessibilityHidden(true)
+            ForEach(pendingText) { item in
+                pendingTextBubble(item, isFirst: item.id == pendingText.first?.id, scroll: scroll)
             }
-            .id("timeline-bottom")
-            .accessibilityHidden(true)
+            Color.clear.frame(height: 1)
+                .onScrollVisibilityChange(threshold: 0.5) { nearBottom = $0 }
+                .id("timeline-bottom")
+                .accessibilityHidden(true)
         }
         .scrollTargetLayout(isEnabled: chat.kind != .agent)
+    }
+
+    private func pendingTextBubble(_ pending: RoomStore.PendingFriendsText, isFirst: Bool, scroll: ScrollViewProxy) -> some View {
+        let item = pending.submission
+        let quote = item.replyTo.flatMap { id in messages.first { $0.id == id } }
+        let target = item.targetAgentID.map { id in
+            groupDetail?.agents.first { $0.id == id }?.name ?? String(localized: "Group Agent")
+        }
+        let row = RoomMessage(id: pending.id, text: item.text, sender: store.session?.name ?? "",
+                              isMine: true, time: item.createdAt, targetAgentName: target, replyTo: item.replyTo)
+        return VStack(alignment: .trailing, spacing: 4) {
+            RoomMessageBubble(message: row, showsSender: false, showsTime: false, quote: quote,
+                              avatar: store.avatar(for: row, in: chat), senderKind: .person, store: store,
+                              usesMarkdownBlocks: false, onJump: {
+                                  if let quote { scroll.scrollTo(quote.id, anchor: .center) }
+                              }, onReply: nil, onOpenPhoto: nil)
+            if pending.isSending {
+                Text("Sending…")
+                    .accessibilityIdentifier("room-friends-text-sending")
+            } else if let rejection = item.rejection {
+                Text(rejection)
+                Button("Restore to draft") {
+                    guard draft.isEmpty, let item = store.removePendingFriendsText(in: chat, id: pending.id) else { return }
+                    draft = item.text
+                    groupTarget = item.targetAgentID
+                    replyTarget = item.replyTo.flatMap { id in messages.first { $0.id == id } }
+                    composerFocused = true
+                }
+                .disabled(!draft.isEmpty)
+                Button("Remove from queue", role: .destructive) {
+                    store.removePendingFriendsText(in: chat, id: pending.id)
+                }
+            } else if pending.requiresReview || item.attempted {
+                Text(pending.requiresReview ? "Review before sending" : "Delivery unconfirmed")
+                if isFirst {
+                    Button(item.attempted ? "Retry sending" : "Send now") {
+                        store.startFriendsText(in: chat, retryID: pending.id)
+                    }
+                    .accessibilityIdentifier("room-friends-text-retry")
+                    Button("Remove from queue", role: .destructive) {
+                        if item.attempted { uncertainTextRemoval = pending.id }
+                        else { store.removePendingFriendsText(in: chat, id: pending.id) }
+                    }
+                }
+            } else {
+                Text("Queued to send").accessibilityIdentifier("room-friends-text-queued")
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(.secondary)
     }
 
     private func olderHistoryControl(_ context: RoomFriendsHistoryContext, loading: Bool) -> some View {
@@ -743,7 +816,7 @@ struct RoomChatView: View {
                 .frame(minHeight: 46)
                 .accessibilityIdentifier("room-message-composer")
             Button {
-                send(scroll: scroll)
+                send()
             } label: {
                 Group {
                     if sending {
@@ -800,15 +873,16 @@ struct RoomChatView: View {
         return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    private func send(scroll: ScrollViewProxy) {
+    private func send() {
         guard canSend else { return }
-        sending = true
         if let excerpt {
+            sending = true
             let submission = excerptSubmission ?? RoomAgentExcerptSubmission(route: excerpt, text: draft)
             excerptAttempt = ExcerptAttempt(submission: submission)
             return
         }
         if let photoDraft {
+            sending = true
             photoError = nil
             if photoSend.request == nil {
                 photoSend.request = RoomFriendImageSend(photo: photoDraft,
@@ -818,25 +892,26 @@ struct RoomChatView: View {
             return
         }
         if !textAttachmentDraft.files.isEmpty {
-            guard textAttachmentDraft.request(text: draft) != nil else { sending = false; return }
+            guard textAttachmentDraft.request(text: draft) != nil else { return }
+            sending = true
             textAttachmentError = nil
             textAttachmentSendAttempt = UUID()
             return
         }
         let outgoing = draft
-        let outgoingRevision = draftActions.editNumber()
-        let target = groupTarget
-        let quote = replyTarget?.id
-        Task {
-            let sent = await store.sendMessage(chat: chat, text: outgoing, targetGroupAgentId: target, replyTo: quote)
-            if sent {
-                if draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
-                if groupTarget == target { groupTarget = nil }
-                if replyTarget?.id == quote { replyTarget = nil }
-                if chat.kind != .agent, !Task.isCancelled {
-                    withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo("timeline-bottom", anchor: .bottom) }
-                }
+        if chat.kind != .agent {
+            if store.queueFriendsText(outgoing, in: chat, targetAgentID: groupTarget, replyTo: replyTarget?.id) {
+                draft = ""
+                groupTarget = nil
+                replyTarget = nil
             }
+            return
+        }
+        sending = true
+        let outgoingRevision = draftActions.editNumber()
+        Task {
+            let sent = await store.sendAgentMessage(chat: chat, text: outgoing)
+            if sent, draft == outgoing, draftActions.editNumber() == outgoingRevision { draft = "" }
             sending = false
         }
     }
