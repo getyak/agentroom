@@ -207,11 +207,12 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
       apply(current => editAccountDraft(current, ""));
     } else {
       const local = readLocalDraft(savedScope);
-      if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
-      if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
       const remembered = recentDrafts.current.values.get(savedScope);
+      if ((local && (!receipt.editId || local.editId !== receipt.editId)) ||
+          (remembered?.draft.dirty && (!receipt.editId || remembered.editId !== receipt.editId))) return;
+      if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
       if (remembered && (receipt.editId && receipt.editId === remembered.editId ||
-          receipt.version !== undefined && receipt.version === remembered.draft.version)) {
+          !remembered.draft.dirty && receipt.version !== undefined && receipt.version === remembered.draft.version)) {
         recentDrafts.current.values.delete(savedScope);
       }
     }

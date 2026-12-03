@@ -17,6 +17,7 @@ const codes = new Map();
 let clock = Date.now(), service, app, browser, page, originalChat;
 const email = 'native-drafts@example.test';
 const name = 'Native Drafts';
+const model = process.env.AGENTROOM_OWNED_WORKSPACE_REAL_MODEL || 'gpt-6.1-sol';
 
 async function companionPort() {
   const reservation = createServer();
@@ -66,6 +67,9 @@ try {
   const mac = await desktop('/friends', { action: 'auth-verify', challengeId: macStart.challengeId, code: codes.get(email) });
   assert.equal(mac.profile.code, account.code);
   const { contacts: [agent] } = await desktop('/contacts/local', { agentIds: ['codex'], clientId: randomUUID() });
+  const configured = await desktop('/contacts/' + agent.id, { version: agent.version, clientId: randomUUID(),
+    configuration: { modelMode: 'fixed', provider: 'openai', model, thinking: 'low' } });
+  assert.equal(configured.execution?.model, model);
   const second = await desktop('/contacts', { kind: 'agent', name: 'Second workspace Agent', handle: 'second_draft',
     binding: { type: 'local', localAgentId: 'codex' }, clientId: randomUUID() });
   const createChat = contact => desktop('/chats', { kind: 'direct', memberIds: [contact.id], clientId: randomUUID() });
@@ -114,12 +118,13 @@ try {
   await select(secondChat);
   await expect.poll(async () => (await readDraft(firstKey)).text, { timeout: 30_000 }).toBe('');
   await expect(composer).toHaveValue('A different unsent workspace draft');
-  await expect.poll(async () => {
-    const thread = await desktop('/threads/' + firstChat.id);
-    return thread.messages.some(message => message.role === 'assistant' && /NativeDraft-7342/.test(message.text));
-  }, { timeout: 150_000 }).toBe(true);
+  await expect.poll(async () => (await desktop('/threads/' + firstChat.id)).status, { timeout: 150_000 })
+    .toMatch(/^(completed|blocked|failed|unknown)$/);
   const delivered = await desktop('/threads/' + firstChat.id);
+  assert.equal(delivered.status, 'completed');
   assert.equal(delivered.messages.filter(message => message.role === 'user' && message.text === seed + '.').length, 1);
+  assert.ok(delivered.messages.some(message => message.role === 'assistant' && /NativeDraft-7342/.test(message.text)));
+  assert.ok(delivered.runs.some(run => run.status === 'completed' && run.localAgentId === 'codex' && run.executionSnapshot?.model === model));
   console.log('PASS a real Codex send clears only the original draft and preserves the other composer');
 } catch (error) {
   if (originalChat && page) {
