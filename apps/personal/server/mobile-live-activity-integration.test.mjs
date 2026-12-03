@@ -77,6 +77,8 @@ test('the paired workspace relays an exact private run through Friends to Activi
   }
   assert.ok(published, 'source catalog was published by the original device');
 
+  // This fixture drives both saved run phases itself.
+  await workspace.worker.close();
   const thread = await desktop('chats', { kind: 'direct', memberIds: ['agent_fixture'], clientId: randomUUID() });
   const stored = workspace.store.get('thread', thread.id);
   const run = workspace.store.appendRun(stored, { contactId: 'agent_fixture', mode: 'codex', text: 'synthetic owner prompt' });

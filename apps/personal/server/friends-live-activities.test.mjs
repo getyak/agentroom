@@ -207,6 +207,60 @@ test('the latest phase and token converge, with no private identifiers in delive
   assert.equal(f.deliveries.length, 3);
 });
 
+test('a held Live Activity lets a newly due registration deliver while its own next phase waits', async t => {
+  const first = Promise.withResolvers();
+  t.after(() => first.resolve(429));
+  const f = await fixture(t, { push: (_payload, index) => index === 1 ? first.promise : 200 });
+  const mac = await f.login(), phone = await f.login(), otherPhone = await f.login();
+  await registerSource(mac);
+  const id = await bind(phone, mac), otherId = await bind(otherPhone, mac);
+  await ok(phone.live('token', tokenRequest(id)));
+  await ok(otherPhone.live('token', tokenRequest(otherId, tokens[1])));
+  await ok(mac.live('sample', sampleRequest(id, 1, 'running')));
+  const held = await f.pushed(1);
+  assert.equal(held.token, tokens[0]);
+
+  f.advance(1000);
+  await ok(mac.live('sample', sampleRequest(id, 2, 'waiting_for_input')));
+  await ok(mac.live('sample', sampleRequest(otherId, 1, 'verifying')));
+  assert.deepEqual(await f.pushed(2), { token: tokens[1], phase: 'verifying', event: 'update',
+    timestamp: f.now() / 1000, staleDate: f.now() / 1000 + 75 });
+  assert.equal(f.deliveries.length, 2);
+  assert.equal(f.row(id).last_attempt, held.timestamp * 1000);
+
+  first.resolve(429);
+  assert.deepEqual(await f.pushed(3), { token: tokens[0], phase: 'waiting_for_input', event: 'update',
+    timestamp: f.now() / 1000, staleDate: f.now() / 1000 + 75 });
+  await ok(mac.live('sample', sampleRequest(id, 2, 'waiting_for_input')));
+  assert.equal(f.row(id).attempt, 0, 'the old response must not schedule a retry of the newer generation');
+  assert.equal(f.deliveries.length, 3);
+});
+
+test('Live Activity delivery admits at most three independent in-flight registrations', async t => {
+  const deliveryTokens = [...tokens, 'd4'.repeat(32)];
+  const held = deliveryTokens.map(() => Promise.withResolvers());
+  t.after(() => held.forEach(item => item.resolve(200)));
+  const f = await fixture(t, { push: (_payload, index) => held[index - 1].promise });
+  const mac = await f.login();
+  const phones = [];
+  for (let index = 0; index < deliveryTokens.length; index++) phones.push(await f.login());
+  await registerSource(mac);
+  const ids = [];
+  for (const [index, phone] of phones.entries()) {
+    const id = await bind(phone, mac);
+    ids.push(id);
+    await ok(phone.live('token', tokenRequest(id, deliveryTokens[index])));
+  }
+
+  for (const id of ids) await ok(mac.live('sample', sampleRequest(id, 1, 'running')));
+  assert.equal((await f.pushed(3)).token, deliveryTokens[2]);
+  assert.equal(f.deliveries.length, 3);
+  assert.equal(f.row(ids[3]).last_attempt, null);
+  held[1].resolve(200);
+  assert.equal((await f.pushed(4)).token, deliveryTokens[3]);
+  assert.deepEqual(f.deliveries.map(({ token }) => token), deliveryTokens);
+});
+
 test('failed delivery resumes after SQLite restart and withdrawal wins over pending running updates', async t => {
   const f = await fixture(t, { push: (_payload, count) => count === 1 ? 429 : 200 });
   const mac = await f.login(), phone = await f.login();
@@ -227,6 +281,29 @@ test('failed delivery resumes after SQLite restart and withdrawal wins over pend
   assert.deepEqual(await f.pushed(3), { token: tokens[2], phase: 'unknown', event: 'end', timestamp: f.now() / 1000 });
   assert.equal((await mac.live('sample', sampleRequest(id, 2, 'running'))).status, 409);
   assert.equal(f.row(id).token, null);
+});
+
+test('a response from a closed registry cannot change the registration recovered on restart', async t => {
+  const first = Promise.withResolvers();
+  t.after(() => first.resolve(410));
+  const f = await fixture(t, { push: (_payload, index) => index === 1 ? first.promise : 200 });
+  const mac = await f.login(), phone = await f.login();
+  await registerSource(mac);
+  const id = await bind(phone, mac);
+  await ok(phone.live('token', tokenRequest(id)));
+  await ok(mac.live('sample', sampleRequest(id, 1, 'running')));
+  const held = await f.pushed(1);
+  f.advance(1000);
+  await ok(mac.live('sample', sampleRequest(id, 2, 'verifying')));
+  await f.restart();
+  assert.deepEqual(await f.pushed(2), { token: held.token, phase: 'verifying', event: 'update',
+    timestamp: held.timestamp + 1, staleDate: f.now() / 1000 + 75 });
+
+  first.resolve(410);
+  await ok(mac.live('sample', sampleRequest(id, 2, 'verifying')));
+  assert.equal(f.row(id).token, held.token);
+  assert.equal(f.row(id).due_at, null);
+  assert.equal(f.deliveries.length, 2);
 });
 
 test('a crashed client without an ActivityKit token is released despite source heartbeats', async t => {
