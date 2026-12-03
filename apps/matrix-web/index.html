@@ -82,6 +82,15 @@
         <p id="text-file-status" role="status" data-testid="matrix-web-file-status"></p>
         <pre id="text-file-content" tabindex="0" data-testid="matrix-web-file-content" hidden></pre>
       </dialog>
+      <dialog id="audio-preview" aria-labelledby="audio-title" data-testid="matrix-web-audio-preview">
+        <header>
+          <h2 id="audio-title">加密音频</h2>
+          <button type="button" id="audio-close" data-testid="matrix-web-audio-close" autofocus>关闭</button>
+        </header>
+        <p id="audio-status" role="status" data-testid="matrix-web-audio-status"></p>
+        <audio id="audio-content" aria-label="加密音频播放器" controls controlslist="nodownload noremoteplayback"
+          disableremoteplayback preload="metadata" data-testid="matrix-web-audio-content" hidden></audio>
+      </dialog>
       <dialog id="send-image-preview" class="send-attachment-preview" aria-labelledby="send-image-title" data-testid="matrix-web-image-draft">
         <header>
           <h2 id="send-image-title">发送加密图片</h2>

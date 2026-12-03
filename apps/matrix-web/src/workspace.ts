@@ -3,7 +3,7 @@ import { ClientEvent, createClient, EventStatus, EventType, HttpApiEvent, Matrix
 import type { Logger } from 'matrix-js-sdk/lib/logger.js';
 import { CryptoEvent, VerificationPhase, VerificationRequestEvent, VerifierEvent,
   type ShowSasCallbacks, type VerificationRequest, type Verifier } from 'matrix-js-sdk/lib/crypto-api/index.js';
-import { eligibleRoom, joinedStandardRoom, messageRow, roomRow, selectedImage, selectedReply, selectedTextFile, timelineLimit,
+import { eligibleRoom, joinedStandardRoom, messageRow, roomRow, selectedAudio, selectedImage, selectedReply, selectedTextFile, timelineLimit,
   type MessageRow, type RoomRow } from './rooms.ts';
 import { AuthorityFailure, loginMatrix, logoutMatrix, matchesBinding, matrixFetch, parseSavedSession,
   sessionKey, storageNamespace, verifyMatrixIdentity, type FriendsBinding, type Policy, type Session } from './transport.ts';
@@ -12,11 +12,12 @@ import { isCurrentCryptoScope, rememberCryptoScope, retireCryptoScope } from './
 import { decryptMatrixImage, downloadMatrixImage, imageThumbnail, matrixEncryptedEventProof, matrixImageProof, matrixRoomProof,
   type EncryptedEventAnchor, type RoomGeneration } from './encrypted-image.ts';
 import { readMatrixTextFile, type TextFileContent } from './encrypted-text-file.ts';
+import { readMatrixAudio } from './encrypted-audio.ts';
 import { bufferHistoryResponse, historyPageSize, MatrixHistoryWindow, type HistoryView, type RecentFrontier } from './history.ts';
 import { matrixReplyContent, withReplyQuotes } from './replies.ts';
 import { confirmedRoomSend, matchesSendDraft, matrixEncryptedSendPath, protectMatrixRoomMessages, rejectedRoomSend, RoomSendUnconfirmed,
   scopedRoomSendKey, withinSendScope, type OutboundPermit, type UnconfirmedRoomSend } from './outbound.ts';
-import { ImagePreview, ScopedPreview, type ImagePreviewView, type PreviewView } from './image-preview.ts';
+import { BlobPreview, ScopedPreview, type BlobPreviewView, type PreviewView } from './image-preview.ts';
 import type { MatrixImageContent } from './image-send.ts';
 import type { MatrixMediaUpload } from './media-send.ts';
 import type { MatrixTextFileContent } from './text-file-send.ts';
@@ -28,7 +29,7 @@ type VerificationView = { device?: string; phase: 'incoming' | 'waiting' | 'read
 export type WorkspaceView = {
   state: ViewState; note?: string; rooms?: RoomRow[]; messages?: MessageRow[]; roomId?: string;
   device?: { mxid: string; id: string; home: string; trust: DeviceTrust }; verification?: VerificationView;
-  image?: ImagePreviewView; textFile?: PreviewView<TextFileContent>; history?: HistoryView;
+  image?: BlobPreviewView; textFile?: PreviewView<TextFileContent>; audio?: BlobPreviewView; history?: HistoryView;
 };
 
 const quiet = () => {};
@@ -86,8 +87,9 @@ export class MatrixWorkspace {
   private discard = false;
   private revoke = false;
   private explicitDisconnect = false;
-  private readonly imagePreview = new ImagePreview(() => this.publish());
+  private readonly imagePreview = new BlobPreview(() => this.publish());
   private readonly textFilePreview = new ScopedPreview<TextFileContent, TextFileContent>(() => this.publish(), file => file);
+  private readonly audioPreview = new BlobPreview(() => this.publish());
   private request?: VerificationRequest;
   private verifier?: Verifier;
   private sas?: ShowSasCallbacks;
@@ -262,8 +264,7 @@ export class MatrixWorkspace {
       this.clearOutbound();
       this.clearMediaUpload();
       this.clearHistory();
-      this.imagePreview.close();
-      this.textFilePreview.close();
+      this.closeAttachments();
     }
     this.roomId = id;
     this.publish();
@@ -343,13 +344,15 @@ export class MatrixWorkspace {
 
   openTextFile(roomId: string, eventId: string) { return this.openAttachment(roomId, eventId, 'text'); }
 
-  private async openAttachment(roomId: string, eventId: string, kind: 'image' | 'text') {
+  openAudio(roomId: string, eventId: string) { return this.openAttachment(roomId, eventId, 'audio'); }
+
+  private async openAttachment(roomId: string, eventId: string, kind: 'image' | 'text' | 'audio') {
     const client = this.client, session = this.session, wave = this.foreground.signal;
     const room = client?.getRoom(roomId);
     if (!client || !session || !room || this.roomId !== roomId || this.current !== 'live' || !this.hasAuthority()) return;
     const visible = this.historyFor(room, session);
     if (!visible) return;
-    const selectAttachment = kind === 'image' ? selectedImage : selectedTextFile;
+    const selectAttachment = { image: selectedImage, text: selectedTextFile, audio: selectedAudio }[kind];
     const anchor = selectAttachment(room, session.mxid, eventId, visible.visible());
     if (!anchor) return;
     const current = () => {
@@ -393,11 +396,12 @@ export class MatrixWorkspace {
       return remaining;
     };
     const attachment = anchor.attachment;
-    if ('name' in attachment) {
-      this.imagePreview.close();
+    this.closeAttachments();
+    if ('audio' in attachment) {
+      await this.audioPreview.open(current, async signal => readMatrixAudio(session, attachment, await prepare(signal), guard), authorizeView);
+    } else if ('name' in attachment) {
       await this.textFilePreview.open(current, async signal => readMatrixTextFile(session, attachment, await prepare(signal), guard), authorizeView);
     } else {
-      this.textFilePreview.close();
       await this.imagePreview.open(current, async previewSignal => {
         const signal = await prepare(previewSignal);
         const ciphertext = await downloadMatrixImage(session, attachment, signal, guard);
@@ -410,6 +414,20 @@ export class MatrixWorkspace {
 
   closeImage() { this.imagePreview.close(); }
   closeTextFile() { this.textFilePreview.close(); }
+  closeAudio() { this.audioPreview.close(); }
+  audioPlaybackFailed(url: string) { this.audioPreview.fail(url); }
+
+  private closeAttachments() {
+    this.imagePreview.close();
+    this.textFilePreview.close();
+    this.audioPreview.close();
+  }
+
+  private revalidateAttachments() {
+    this.imagePreview.revalidate();
+    this.textFilePreview.revalidate();
+    this.audioPreview.revalidate();
+  }
 
   private roomWriteScope(roomId: string) {
     const client = this.client, session = this.session, wave = this.foreground.signal;
@@ -732,8 +750,7 @@ export class MatrixWorkspace {
       client.on(ClientEvent.Sync, phase => {
         if (this.client !== client || sync.signal.aborted) return;
         this.synchronized = phase === 'PREPARED' || phase === 'SYNCING';
-        this.imagePreview.revalidate();
-        this.textFilePreview.revalidate();
+        this.revalidateAttachments();
         if (phase === 'ERROR') this.authorizationError(new AuthorityFailure('Matrix 同步连接中断。', false));
         else if (this.hasAuthority()) this.schedulePublish();
       });
@@ -830,8 +847,7 @@ export class MatrixWorkspace {
     this.clearMediaUpload();
     this.clearHistory();
     this.visibleAuthority = false;
-    this.imagePreview.close();
-    this.textFilePreview.close();
+    this.closeAttachments();
     this.synchronized = false;
     this.trust = 'unknown';
     this.foreground.abort();
@@ -887,14 +903,12 @@ export class MatrixWorkspace {
   };
 
   private timelineChanged = () => {
-    this.imagePreview.revalidate();
-    this.textFilePreview.revalidate();
+    this.revalidateAttachments();
     this.schedulePublish();
   };
 
   private publish(note?: string) {
-    this.imagePreview.revalidate();
-    this.textFilePreview.revalidate();
+    this.revalidateAttachments();
     if (!this.hasAuthority() || !this.client || !this.session) return;
     if (!this.synchronized) { this.show('connecting', note); return; }
     const rooms = this.client.getRooms().filter(eligibleRoom);
@@ -916,6 +930,7 @@ export class MatrixWorkspace {
     this.current = 'live';
     this.render({ state: 'live', note, rooms: rooms.map(roomRow), roomId: room?.roomId, messages,
       device: { mxid: this.session.mxid, home: this.session.home, id: this.session.device, trust: this.trust }, verification,
-      image: this.imagePreview.view, textFile: this.textFilePreview.view, history: this.history?.allowOlder ? history?.view() : undefined });
+      image: this.imagePreview.view, textFile: this.textFilePreview.view, audio: this.audioPreview.view,
+      history: this.history?.allowOlder ? history?.view() : undefined });
   }
 }

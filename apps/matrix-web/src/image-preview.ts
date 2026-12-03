@@ -1,5 +1,5 @@
 export type PreviewView<Display extends object> = { state: 'loading' | 'unavailable' } | ({ state: 'ready' } & Display);
-export type ImagePreviewView = PreviewView<{ url: string }>;
+export type BlobPreviewView = PreviewView<{ url: string }>;
 type PreviewProof = (signal: AbortSignal) => Promise<() => number>;
 type PreviewRequest<Display extends object> = { current: () => boolean; controller: AbortController; view: PreviewView<Display>;
   remaining?: () => number; refresh?: ReturnType<typeof setTimeout>; expiry?: ReturnType<typeof setTimeout> };
@@ -33,6 +33,19 @@ export class ScopedPreview<Loaded, Display extends object> {
     if (this.request) this.stillCurrent(this.request);
   }
 
+  protected failMatching(matches: (display: Display) => boolean) {
+    const request = this.request;
+    if (!request || request.view.state !== 'ready' || !matches(request.view) || !this.stillCurrent(request)) return;
+    const content = request.view;
+    request.view = { state: 'unavailable' };
+    request.remaining = undefined;
+    clearTimeout(request.refresh);
+    clearTimeout(request.expiry);
+    request.controller.abort();
+    this.dispose(content);
+    this.changed();
+  }
+
   private stillCurrent(request: PreviewRequest<Display>) {
     if (this.request !== request) return false;
     if (request.current() && (request.remaining?.() ?? 1) > 0) return true;
@@ -42,7 +55,7 @@ export class ScopedPreview<Loaded, Display extends object> {
 
   private async authorize(request: PreviewRequest<Display>, proof: PreviewProof) {
     const remaining = await proof(request.controller.signal);
-    if (!this.stillCurrent(request)) return false;
+    if (request.controller.signal.aborted || !this.stillCurrent(request)) return false;
     const delay = remaining();
     if (delay <= 0) { this.close(); return false; }
     request.remaining = remaining;
@@ -51,7 +64,7 @@ export class ScopedPreview<Loaded, Display extends object> {
     request.expiry = setTimeout(() => { if (this.request === request) this.close(); }, delay);
     request.refresh = setTimeout(() => {
       if (this.stillCurrent(request)) void this.authorize(request, proof).catch(() => {
-        if (this.request === request) this.close();
+        if (this.request === request && !request.controller.signal.aborted) this.close();
       });
     }, Math.max(1, Math.min(10_000, delay / 2)));
     return true;
@@ -80,8 +93,10 @@ export class ScopedPreview<Loaded, Display extends object> {
   }
 }
 
-export class ImagePreview extends ScopedPreview<Blob, { url: string }> {
+export class BlobPreview extends ScopedPreview<Blob, { url: string }> {
   constructor(changed: () => void, makeURL = (blob: Blob) => URL.createObjectURL(blob), revokeURL = (url: string) => URL.revokeObjectURL(url)) {
     super(changed, blob => ({ url: makeURL(blob) }), ({ url }) => revokeURL(url));
   }
+
+  fail(url: string) { this.failMatching(current => current.url === url); }
 }

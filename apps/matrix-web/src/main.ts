@@ -32,9 +32,12 @@ const imageContent = element<HTMLImageElement>('image-content'), imageClose = el
 const textFileDialog = element<HTMLDialogElement>('text-file-preview'), textFileStatus = element('text-file-status');
 const textFileTitle = element('text-file-title'), textFileContent = element('text-file-content');
 const textFileClose = element<HTMLButtonElement>('text-file-close');
+const audioDialog = element<HTMLDialogElement>('audio-preview'), audioStatus = element('audio-status');
+const audioContent = element<HTMLAudioElement>('audio-content'), audioClose = element<HTMLButtonElement>('audio-close');
+const supportsWaveAudio = Boolean(audioContent.canPlayType('audio/wav'));
 const roomItems = new Map<string, { node: HTMLLIElement; button: HTMLButtonElement }>();
 const messageItems = new Map<string, { node: HTMLElement; author: HTMLElement; body: HTMLElement; time: HTMLTimeElement;
-  image: HTMLButtonElement; file: HTMLButtonElement;
+  image: HTMLButtonElement; file: HTMLButtonElement; audio: HTMLButtonElement;
   quote: HTMLElement; quoteJump: HTMLButtonElement; quoteMissing: HTMLElement; reply: HTMLButtonElement; replyText?: string; target?: string }>();
 const timeFormat = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'short', timeStyle: 'short' });
 const accessText: Record<WorkspaceView['state'], string> = {
@@ -54,6 +57,7 @@ let verificationSignature = '';
 let hadPrivateView = false;
 let imageOpener: HTMLButtonElement | undefined;
 let fileOpener: HTMLButtonElement | undefined;
+let audioOpener: HTMLButtonElement | undefined;
 
 function attachmentTarget(kind: AttachmentKind) {
   const client = controller, room = activeRoom;
@@ -142,7 +146,7 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     if (!item) {
       const node = document.createElement('article'), author = document.createElement('strong'),
         body = document.createElement('p'), time = document.createElement('time'), image = document.createElement('button'),
-        file = document.createElement('button');
+        file = document.createElement('button'), audio = document.createElement('button');
       const meta = document.createElement('div');
       const quote = document.createElement('aside'), quoteJump = document.createElement('button'), quoteMissing = document.createElement('small');
       quote.className = 'reply-quote';
@@ -181,6 +185,14 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         fileOpener = file;
         void controller.openTextFile(activeRoom, row.id);
       });
+      audio.type = 'button';
+      audio.dataset.testid = 'matrix-web-audio-open';
+      audio.textContent = '播放加密音频';
+      audio.addEventListener('click', () => {
+        if (!activeRoom || !controller || !supportsWaveAudio) return;
+        audioOpener = audio;
+        void controller.openAudio(activeRoom, row.id);
+      });
       const reply = document.createElement('button');
       reply.type = 'button';
       reply.className = 'message-reply';
@@ -193,8 +205,8 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
         refreshComposer();
         message.focus();
       });
-      node.append(meta, quote, body, image, file, reply);
-      item = { node, author, body, time, image, file, quote, quoteJump, quoteMissing, reply };
+      node.append(meta, quote, body, image, file, audio, reply);
+      item = { node, author, body, time, image, file, audio, quote, quoteJump, quoteMissing, reply };
       messageItems.set(row.id, item);
     }
     item.node.className = `message${row.from === owner ? ' mine' : ''}`;
@@ -209,14 +221,17 @@ function showMessages(rows: MessageRow[], owner: string, changedRoom: boolean, p
     const label = row.quote?.text ?? '';
     setText(item.quoteJump, label);
     item.quoteJump.setAttribute('aria-label', label ? '定位原消息 ' + label : '定位原消息');
-    item.body.hidden = row.image === true || row.fileName !== undefined;
+    const audioPlayable = row.audio === true && supportsWaveAudio;
+    const unsupported = row.unsupportedAttachment || row.audio === true && !audioPlayable;
+    item.body.hidden = row.image === true || row.fileName !== undefined || audioPlayable;
     item.image.hidden = row.image !== true;
     item.file.hidden = row.fileName === undefined;
+    item.audio.hidden = !audioPlayable;
     setText(item.file, row.fileName ?? '');
     if (row.fileName) item.file.setAttribute('aria-label', '查看加密文本文件 ' + row.fileName);
     else item.file.removeAttribute('aria-label');
-    setText(item.body, item.body.hidden ? '' : row.unsupportedAttachment ? '加密附件 · 无法预览' : row.text ?? '等待解密');
-    item.body.dataset.testid = row.unsupportedAttachment ? 'matrix-web-unsupported-attachment' : 'matrix-web-message-body';
+    setText(item.body, item.body.hidden ? '' : unsupported ? '加密附件 · 无法预览' : row.text ?? '等待解密');
+    item.body.dataset.testid = unsupported ? 'matrix-web-unsupported-attachment' : 'matrix-web-message-body';
     item.body.classList.toggle('muted', row.text === undefined);
     item.time.hidden = row.time === undefined;
     if (row.time !== undefined) {
@@ -285,6 +300,31 @@ function showTextFile(file: WorkspaceView['textFile'], allowFocus: boolean) {
   }
 }
 
+function showAudio(audio: WorkspaceView['audio'], allowFocus: boolean) {
+  const url = audio?.state === 'ready' ? audio.url : undefined;
+  const source = audioContent.getAttribute('src');
+  if (url && source !== url) {
+    audioContent.src = url;
+  } else if (!url && source !== null) {
+    audioContent.pause();
+    audioContent.removeAttribute('src');
+    audioContent.load();
+  }
+  audioContent.hidden = !url;
+  setText(audioStatus, audio?.state === 'loading' ? '正在核验并解密音频…' :
+    audio?.state === 'unavailable' ? '暂时无法播放此加密音频。' : '');
+  audioStatus.hidden = !audioStatus.textContent;
+  if (audio && !audioDialog.open) {
+    audioDialog.showModal();
+    audioClose.focus();
+  } else if (!audio && audioDialog.open) {
+    audioDialog.close();
+    const opener = audioOpener;
+    audioOpener = undefined;
+    if (allowFocus && opener?.isConnected && !opener.hidden) opener.focus();
+  }
+}
+
 function showVerification(view: WorkspaceView) {
   const request = view.verification;
   const signature = JSON.stringify(request ?? view.device?.trust ?? '');
@@ -333,6 +373,7 @@ function render(view: WorkspaceView) {
     showHistory(undefined);
     showImage(undefined, false);
     showTextFile(undefined, false);
+    showAudio(undefined, false);
   }
   login.hidden = view.state !== 'login';
   retry.hidden = !(['paused', 'ended', 'locked'] as const).some(state => state === view.state);
@@ -372,6 +413,7 @@ function render(view: WorkspaceView) {
   showHistory(view.history);
   showImage(view.image, !changedRoom);
   showTextFile(view.textFile, !changedRoom);
+  showAudio(view.audio, !changedRoom);
   composer.hidden = !activeRoom;
   for (const attachment of attachmentComposers) if (attachment) attachment.sync();
   refreshComposer();
@@ -419,6 +461,12 @@ imageClose.addEventListener('click', () => controller?.closeImage());
 imageDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeImage(); });
 textFileClose.addEventListener('click', () => controller?.closeTextFile());
 textFileDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeTextFile(); });
+audioClose.addEventListener('click', () => controller?.closeAudio());
+audioDialog.addEventListener('cancel', event => { event.preventDefault(); controller?.closeAudio(); });
+audioContent.addEventListener('error', () => {
+  const url = audioContent.getAttribute('src');
+  if (url && audioContent.error && audioContent.currentSrc === url) controller?.audioPlaybackFailed(url);
+});
 element('back').addEventListener('click', () => {
   const opener = activeRoom && roomItems.get(activeRoom)?.button;
   controller?.select(undefined);

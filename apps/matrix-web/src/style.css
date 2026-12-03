@@ -53,11 +53,13 @@ input, select, textarea { width: 100%; color: inherit; background: var(--surface
 .message-reply { min-height: 44px; border: 0; background: transparent; color: var(--muted); font-size: .83rem; }
 .message p { white-space: pre-wrap; }
 .message button { margin-top: 4px; }
-#image-preview, #text-file-preview, .send-attachment-preview { width: fit-content; min-width: min(300px, 92vw); max-width: min(92vw, 980px); max-height: 92dvh; color: inherit;
+#image-preview, #text-file-preview, #audio-preview, .send-attachment-preview { width: fit-content; min-width: min(300px, 92vw); max-width: min(92vw, 980px); max-height: 92dvh; color: inherit;
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
-#image-preview::backdrop, #text-file-preview::backdrop, .send-attachment-preview::backdrop { background: rgb(12 28 22 / 68%); }
-#image-preview header, #text-file-preview header, .send-attachment-preview header { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
-#image-preview h2, #text-file-preview h2, .send-attachment-preview h2 { font-size: 1rem; overflow-wrap: anywhere; }
+#image-preview::backdrop, #text-file-preview::backdrop, #audio-preview::backdrop, .send-attachment-preview::backdrop { background: rgb(12 28 22 / 68%); }
+#image-preview header, #text-file-preview header, #audio-preview header, .send-attachment-preview header { display: flex; justify-content: space-between; align-items: center; gap: 14px; }
+#image-preview h2, #text-file-preview h2, #audio-preview h2, .send-attachment-preview h2 { font-size: 1rem; overflow-wrap: anywhere; }
+#audio-preview { width: min(390px, 92vw); }
+#audio-preview audio { width: 100%; margin-block-start: 10px; }
 #text-file-preview, #send-text-file-preview { width: min(740px, 92vw); }
 #text-file-content, #send-text-file-content { max-height: 54dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 #text-file-content { max-height: 62dvh; }

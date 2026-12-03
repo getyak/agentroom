@@ -1,14 +1,16 @@
 import type { MatrixEvent, Room } from 'matrix-js-sdk';
 import { parseEncryptedImage, parseEncryptedMedia, type EncryptedEventAnchor, type ImageAnchor, type RoomGeneration } from './encrypted-image.ts';
 import { parseEncryptedTextFile, type EncryptedTextFile } from './encrypted-text-file.ts';
+import { parseEncryptedAudio, type EncryptedAudio } from './encrypted-audio.ts';
 import { matrixReply, replyExcerpt, type ReplyQuote } from './replies.ts';
 import { isMXID } from './transport.ts';
 
 const megolm = 'm.megolm.v1.aes-sha2';
 export type RoomRow = { id: string; name: string };
-export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string; unsupportedAttachment?: true;
+export type MessageRow = { id: string; from: string; time?: number; text?: string; image?: true; fileName?: string; audio?: true; unsupportedAttachment?: true;
   original?: boolean; replyTo?: string; quote?: ReplyQuote };
 type TextFileAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedTextFile };
+type AudioAnchor = EncryptedEventAnchor & { generation: RoomGeneration; attachment: EncryptedAudio };
 export const timelineLimit = 150;
 
 export function eligibleRoom(room: Room) {
@@ -48,6 +50,7 @@ export function messageRow(event: MatrixEvent): MessageRow | null {
       return { id, from, time, fileName: file.attachment.name, original: true, ...(replyTo && { replyTo }) };
     }
   }
+  if (content.msgtype === 'm.audio' && audioEvent(event)) return { id, from, time, audio: true };
   if (content.msgtype === 'm.video' || content.msgtype === 'm.audio' || content.msgtype === 'm.file') {
     const media = originalEncryptedAttachment(event);
     if (!media || Object.hasOwn(media.original, 'url') || !parseEncryptedMedia({ file: media.original.file }, 0)) return null;
@@ -87,6 +90,14 @@ function textFileEvent(event: MatrixEvent) {
   return attachment && { ...scope, attachment };
 }
 
+function audioEvent(event: MatrixEvent) {
+  const media = originalEncryptedAttachment(event);
+  if (!media) return undefined;
+  const { original, ...scope } = media;
+  const attachment = parseEncryptedAudio(original);
+  return attachment && { ...scope, attachment };
+}
+
 export function joinedStandardRoom(room: Room, mxid: string): RoomGeneration | undefined {
   if (!eligibleRoom(room)) return undefined;
   const own = room.currentState.getStateEvents('m.room.member', mxid);
@@ -113,6 +124,15 @@ export function selectedTextFile(room: Room, mxid: string, eventId: string, even
   if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
   const file = textFileEvent(event);
   return file && { ...file, roomId: room.roomId, generation };
+}
+
+export function selectedAudio(room: Room, mxid: string, eventId: string, events: readonly MatrixEvent[]): AudioAnchor | undefined {
+  const generation = joinedStandardRoom(room, mxid);
+  const matches = events.filter(candidate => candidate.getId() === eventId);
+  const event = matches.length === 1 ? matches[0] : undefined;
+  if (!generation || !event || event.getRoomId() !== room.roomId) return undefined;
+  const audio = audioEvent(event);
+  return audio && { ...audio, roomId: room.roomId, generation };
 }
 
 export function selectedReply(room: Room, eventId: string, events: readonly MatrixEvent[]): EncryptedEventAnchor | undefined {

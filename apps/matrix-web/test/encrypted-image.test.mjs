@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseEncryptedImage, inspectImage, decryptMatrixImage, downloadMatrixImage, matrixImageProof, matrixRoomProof } from '../src/encrypted-image.ts';
 import { imageEvent, messageRow, selectedImage } from '../src/rooms.ts';
-import { ImagePreview } from '../src/image-preview.ts';
+import { BlobPreview } from '../src/image-preview.ts';
 
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aO9sAAAAASUVORK5CYII=', 'base64'));
 const key = new Uint8Array(32).fill(12), iv = new Uint8Array(16);
@@ -163,7 +163,7 @@ test('outgoing image proof requires the exact power-level event when one was cap
 test('revocation closes the current preview, prevents late URL creation and revokes displayed URLs', async () => {
   const changes = [], revoked = [];
   let made = 0, current = true, loadingSignal;
-  const preview = new ImagePreview(() => changes.push(preview.view?.state), () => 'blob:fixture-' + ++made, url => revoked.push(url));
+  const preview = new BlobPreview(() => changes.push(preview.view?.state), () => 'blob:fixture-' + ++made, url => revoked.push(url));
   const delayed = Promise.withResolvers();
   const stale = preview.open(() => current, signal => { loadingSignal = signal; return delayed.promise; });
   assert.equal(preview.view.state, 'loading');
@@ -186,7 +186,7 @@ test('revocation closes the current preview, prevents late URL creation and revo
 test('an open image cannot survive an expired exact proof or be reopened by a late proof', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
   const revoked = [];
-  const preview = new ImagePreview(() => {}, () => 'blob:fixture', url => revoked.push(url));
+  const preview = new BlobPreview(() => {}, () => 'blob:fixture', url => revoked.push(url));
   const delayed = Promise.withResolvers();
   let proofCalls = 0, proofSignal;
   await preview.open(() => true, async () => new Blob([png]), async signal => {
@@ -205,4 +205,33 @@ test('an open image cannot survive an expired exact proof or be reopened by a la
   await delayed.promise;
   assert.deepEqual(revoked, ['blob:fixture']);
   assert.equal(preview.view, undefined);
+});
+
+test('a matching playback error disposes only its blob and stops proof renewal before displaying failure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 0 });
+  const revoked = [], renewal = Promise.withResolvers();
+  let created = 0, calls = 0, renewing;
+  const preview = new BlobPreview(() => {}, () => `blob:fixture-${++created}`, url => revoked.push(url));
+  await preview.open(() => true, async () => new Blob([png]), async signal => {
+    if (++calls === 1) return () => 20_000 - Date.now();
+    renewing = signal;
+    return renewal.promise;
+  });
+  t.mock.timers.tick(10_000);
+  preview.fail('blob:old');
+  assert.equal(preview.view.state, 'ready');
+  preview.fail('blob:fixture-1');
+  assert.deepEqual(preview.view, { state: 'unavailable' });
+  assert.equal(renewing.aborted, true);
+  assert.deepEqual(revoked, ['blob:fixture-1']);
+  renewal.resolve(() => 20_000);
+  await renewal.promise;
+  t.mock.timers.tick(80_000);
+  assert.equal(calls, 2);
+  assert.deepEqual(preview.view, { state: 'unavailable' });
+  await preview.open(() => true, async () => new Blob([png]));
+  preview.fail('blob:fixture-1');
+  assert.equal(preview.view.url, 'blob:fixture-2');
+  preview.close();
+  assert.deepEqual(revoked, ['blob:fixture-1', 'blob:fixture-2']);
 });

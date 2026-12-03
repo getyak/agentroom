@@ -19,6 +19,6 @@ export function matrixWebPolicy(env, testOnly = false) {
 
 export function matrixWebCsp({ friendsOrigin, homes }) {
   return [`default-src 'none'`, `script-src 'self' 'wasm-unsafe-eval'`, `style-src 'self'`,
-    `connect-src 'self' ${[friendsOrigin, ...homes].join(' ')}`, `img-src blob:`, `worker-src 'none'`, `form-action 'none'`,
+    `connect-src 'self' ${[friendsOrigin, ...homes].join(' ')}`, `img-src blob:`, `media-src blob:`, `worker-src 'none'`, `form-action 'none'`,
     `object-src 'none'`, `base-uri 'none'`].join('; ');
 }
