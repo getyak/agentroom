@@ -832,7 +832,11 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertFalse(identified("room-matrix-message-" + images.clearAttachmentId, in: app).exists)
         XCTAssertFalse(identified("room-matrix-message-" + images.plaintextImageId, in: app).exists)
         XCTAssertFalse(app.staticTexts["plaintext-outer.png"].exists)
-        let preview = identified("room-matrix-preview-image", in: app)
+        // SwiftUI versions may apply the sheet identifier to the rendered image.
+        let preview = app.images.matching(NSPredicate(
+            format: "identifier IN %@ AND label == %@",
+            argumentArray: [["room-matrix-preview-image", "room-matrix-image-preview"], "Encrypted image"]
+        )).firstMatch
         XCTAssertFalse(preview.exists)
         tap(app.buttons["room-matrix-preview-" + images.encryptedImageId])
         wait(preview)
