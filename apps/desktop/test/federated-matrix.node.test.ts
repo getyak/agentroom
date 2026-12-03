@@ -150,6 +150,14 @@ test("a friend card accepts an optional caption and cannot carry invocation sett
   assert.throws(() => readMatrixCommand({ ...command, text: "字".repeat(10922) }));
 });
 
+test("contact cards accept an exact Matrix account and reject extra identity metadata", () => {
+  const send = { action: "send", roomId, text: "", transactionId: "send-contact",
+    contactCard: { name: "Carol", mxid: carol } };
+  assert.deepEqual(readMatrixCommand(send), send);
+  assert.throws(() => readMatrixCommand({ ...send, contactCard: { ...send.contactCard, email: "hidden@example.org" } }), /联系人名片/);
+  assert.throws(() => readMatrixCommand({ ...send, agentCard: { name: "Agent" } }), /Agent 名片/);
+});
+
 test("pre-verification Agent sharing can advertise selected names without granting files or tools", () => {
   const entry = { agentId: "agent_codex", name: "谜题馆长", visibilityVersion: 2 };
   const command = { action: "contact-preview-share", roomId, entries: [entry] };

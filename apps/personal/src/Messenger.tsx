@@ -58,7 +58,7 @@ import { approvalInboxItems, approvalOperationKey, filterApprovalInbox, isWorksp
 import { relationshipApprovals, RelationshipApprovalDetail, type CollaborationApprovals } from "./RelationshipApprovals";
 import { VoiceRecording } from "./VoiceRecording";
 import { attachmentData, attachmentPath, ChatAttachmentContent } from "./ChatAttachmentContent";
-import { matrixMediaLimit } from "./matrix-contract";
+import { matrixMediaLimit, readMatrixContactCard } from "./matrix-contract";
 import { DraftAttachments } from "./DraftAttachments";
 import { WorkspaceFilePicker } from "./WorkspaceFilePicker";
 import { ConversationList, ListToolbar, NavigationRail, type ConversationEntry } from "./MessengerNavigation";
@@ -68,6 +68,7 @@ import { RichText } from "./Markdown";
 import { Avatar, availabilityText, ContactEditor, GroupEditor } from "./MessengerDialogs";
 import type { Approval, Artifact, Attachment, Bootstrap, Contact, Message, Run, Thread, ThreadSummary, WorkspaceArtifact } from "./types";
 import type { PersonalNotificationCommand, PersonalNotificationPreferences, PersonalNotificationTarget, PersonalServiceId } from "./desktop-contract";
+import { matrixCardText } from "./matrix-card-profile";
 import { isMatrixInvitation, type MatrixRoomSummary } from "./matrix-contract";
 import type { FriendShareTarget } from "./friend-share-links";
 import "./messenger.css";
@@ -917,6 +918,10 @@ function Messenger() {
     if (friendDraft && !showFriendDraft) closeFriendDraft();
   }, [closeFriendDraft, friendDraft, showFriendDraft]);
   const matrixContacts = allMatrixRooms.filter(isEstablishedMatrixContact);
+  const matrixCardContacts = matrixContacts.flatMap(room => {
+    const card = readMatrixContactCard({ name: matrixCardText(matrixRoomName(room, false), 80), mxid: room.peerMxid });
+    return card ? [{ ...card, alias: room.alias }] : [];
+  });
   const officialFriends = new Map<string, { code: string; name: string }>();
   for (const item of friendsState?.relationships || []) {
     if (item.state === "accepted") officialFriends.set(item.person.code, item.person);
@@ -1323,7 +1328,7 @@ function Messenger() {
       : screen === "chats" && matrixRoomId ? <MatrixChat key={JSON.stringify([matrix.snapshot?.account?.mxid, matrixRoomId])} roomId={matrixRoomId}
         room={activeMatrixRoom} mxid={matrix.snapshot?.account?.mxid} deviceId={matrix.snapshot?.account?.deviceId} identityReady={matrix.snapshot?.account?.identityReady}
         contactDetailsOpen={matrixContactDetails} setContactDetailsOpen={setMatrixContactDetails} composerRef={matrixComposer} mediaDrafts={matrixMediaDrafts}
-        ownName={ownerContact?.name} ownAgents={ownMatrixAgents} shareAgents={matrixCardAgents}
+        ownName={ownerContact?.name} ownAgents={ownMatrixAgents} shareAgents={matrixCardAgents} shareContacts={matrixCardContacts} contactRooms={allMatrixRooms}
         act={matrix.act} bridge={desktop} onBack={() => { setMatrixRoomId(null); setMobileDetail(false); }}
         onOpenAgent={openMatrixAgent} onOpenRoom={openMatrixRoom} onImported={openImportedAgent}
         contactMxids={matrixContactIds} onOpenContact={(peer, anchor) => setMatrixProfileTrigger({ peer, roomId: matrixRoomId, anchor })} />
