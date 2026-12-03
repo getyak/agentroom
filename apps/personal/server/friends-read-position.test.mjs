@@ -57,6 +57,35 @@ async function befriend(first, second) {
   return (await second.act('respond', { code: first.code, version: relationship.version, decision: 'accept' })).relationship;
 }
 
+test('foreground outgoing receipts are opt-in and appear only to the authenticated sender', async t => {
+  const login = await fixture(t);
+  const sender = await login('sender');
+  const peer = await login('peer');
+  const browser = await login('sender', true);
+  await befriend(sender, peer);
+
+  const directId = randomUUID();
+  const direct = await sender.act('send', { code: peer.code, text: 'Direct', clientId: directId });
+  const ownDirect = await sender.act('messages', { code: peer.code, includeOutgoingReceipts: true });
+  assert.equal(ownDirect.messages[0].id, direct.message.id);
+  assert.equal(ownDirect.messages[0].outgoingClientId, directId);
+  assert.equal((await sender.act('messages', { code: peer.code })).messages[0].outgoingClientId, undefined);
+  assert.equal((await peer.act('messages', { code: sender.code, includeOutgoingReceipts: true })).messages[0].outgoingClientId, undefined);
+  assert.equal((await browser.act('messages', { code: peer.code, includeOutgoingReceipts: true })).messages[0].outgoingClientId, undefined);
+
+  const { room } = await sender.act('group-create', { title: 'Receipts', people: [peer.code], clientId: randomUUID() });
+  await peer.act('group-answer', { groupId: room.id, decision: 'join' });
+  const groupId = randomUUID();
+  const fields = { groupId: room.id, text: 'Group', clientId: groupId };
+  const sent = await sender.act('group-send', fields);
+  assert.equal((await sender.act('group-send', fields)).message.id, sent.message.id);
+  const group = { groupId: room.id, includeOutgoingReceipts: true };
+  const ownGroup = await sender.act('group-view', group);
+  assert.equal(ownGroup.messages[0].id, sent.message.id);
+  assert.equal(ownGroup.messages[0].outgoingClientId, groupId);
+  assert.equal((await peer.act('group-view', group)).messages[0].outgoingClientId, undefined);
+});
+
 test('DM read positions are private to one account and older retries leave its shared revision alone', async t => {
   const login = await fixture(t);
   const phone = await login('reader'), web = await login('reader', true), secondPhone = await login('reader'), peer = await login('peer');
