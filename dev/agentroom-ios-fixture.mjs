@@ -541,6 +541,7 @@ control = createServer(async (request, response) => {
       } finally { db.close(); }
     }
     if (command === 'prepare-im') {
+      timeOffset += 60_001; // Each isolated app signs in with the same test email.
       const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
       if (lookup.relationship?.state !== 'accepted') {
         const { relationship } = await friend({ action: 'request', code: phone.profile.code, version: 0 }, peerAuth);
