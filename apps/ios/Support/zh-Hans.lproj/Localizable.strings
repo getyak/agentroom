@@ -563,6 +563,30 @@
 "Workspace unavailable" = "工作区暂不可用";
 "offline" = "离线";
 "online" = "在线";
+"Mark as read" = "标记为已读";
+"Edit tags" = "编辑标签";
+"Pin contact" = "置顶联系人";
+"Unpin contact" = "取消置顶";
+"Archive contact" = "归档联系人";
+"Restore contact" = "恢复联系人";
+"Remove friend" = "移除好友";
+"Remove friend?" = "移除这位好友？";
+"This ends the friendship and its Agent access. You can send a new friend request later." = "好友关系及随好友关系授予的 Agent 访问将结束，之后可以重新发送好友申请。";
+"This contact changed on another device. Review it and try again." = "这位联系人已在其他设备上更新，请检查后重试。";
+"Share contact" = "分享联系人";
+"People with the link can look up this contact and send their own friend request." = "收到链接的人可以查找这位联系人，再自行发送好友申请。";
+"This link opens the Matrix profile. Your encrypted chats stay private." = "链接会打开对方的 Matrix 名片，加密聊天仍保持私密。";
+"Open in browser" = "在浏览器中打开";
+"Copy link" = "复制链接";
+"Link copied" = "链接已复制";
+"Show QR code" = "显示二维码";
+"QR code" = "二维码";
+"Share link QR code" = "分享链接的二维码";
+"Share QR image" = "分享二维码图片";
+"Couldn’t create a QR code. Share the link instead." = "二维码生成失败，可以直接分享链接。";
+"Following" = "已关注";
+"Follows you" = "关注了你";
+"Couldn’t mark this chat as read. Try again." = "无法将这段聊天标记为已读，请重试。";
 
 "Sending…" = "正在发送…";
 "Delivery unconfirmed" = "发送结果待确认";
@@ -574,3 +598,5 @@
 "Remove from queue" = "从队列移除";
 "Remove this pending message?" = "移除这条待确认的消息？";
 "The message may already have reached the conversation. Removing it only clears this iPhone’s pending copy." = "这条消息可能已送达会话。移除只会清除这台 iPhone 上的待确认副本。";
+"Show archived contacts" = "显示归档联系人";
+"Hide archived contacts" = "隐藏归档联系人";

@@ -12,11 +12,12 @@ const agent = {
   agentId: 'bcaac4ea-2f2d-4018-a17d-f7a1c828aa83',
 };
 const card = { kind: 'card', token: 'b'.repeat(43) };
+const contact = { kind: 'contact', code: 'AR-12AB-34CD-56EF' };
 const handoff = 'c'.repeat(43);
 
 test('browser, desktop and pasted links preserve the same recipient target', () => {
   assert.equal(friendShareUrl(origin, friend), `${origin}/friends#invite=${friend.token}`);
-  for (const target of [friend, agent, card, { ...card, handoff }]) {
+  for (const target of [friend, agent, card, { ...card, handoff }, contact]) {
     const web = friendShareUrl(origin, target);
     const desktop = desktopFriendShareUrl(origin, target);
     assert.deepEqual(readFriendShareHash(new URL(web).hash), target);
@@ -43,6 +44,8 @@ test('malformed, mixed or cross-origin shares cannot select a desktop recipient 
   assert.equal(readFriendShareHash(new URL(web).hash + '&invite=' + friend.token), null);
   assert.equal(readFriendShareHash(new URL(web).hash + '&agent=' + agent.agentId), null);
   assert.equal(readFriendShareHash('#invite=short'), null);
+  assert.equal(readFriendShareHash('#contact=AR-1234'), null);
+  assert.equal(readFriendShareHash('#contact=' + contact.code + '&invite=' + friend.token), null);
   assert.equal(readFriendShareHash('#group=other&agent=' + agent.agentId), null);
   assert.equal(readFriendShareHash(`#card=${card.token}&invite=${friend.token}`), null);
   assert.equal(readFriendShareHash(`#card=${card.token}&card=${card.token}`), null);

@@ -468,6 +468,12 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { ok: true });
     }
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'follow-directory-contact') {
+      const contact = await enroll('directory-following@example.test', 'Casey Brooks');
+      await friend({ action: 'follow', actorCode: phone.profile.code, code: contact.profile.code, following: true },
+        { bearer: phone.sessionToken });
+      return responseJSON(response, { code: contact.profile.code });
+    }
     if (command === 'prepare-directories') {
       const auth = { bearer: phone.sessionToken };
       const names = ['Avery Chen', 'Jordan Lee', 'Morgan Park', 'Remy Kim', 'Sam Rivera', 'Taylor Zhao'];

@@ -116,6 +116,10 @@ Synapse 使用 `jwt_config.enabled: true`、`algorithm: HS256`、`issuer: agentr
 
 新好友关系的 `version` 为 0，已有关系的版本来自 GET 或查找结果。每次读写私信时重新核对好友或互关权限。`actorCode` 与当前会话账号一致。登录后的 GET 和登录响应附带本人的 `socialProfile` 与 `socialContacts`，并用 `profileNameEditing` 告知客户端是否支持编辑昵称。桌面代理确认本机旧会话已失效后，会用 `sessionExpired` 提供重新登录状态。好友模块使用独立 SQLite 数据库，不将正文送入本机 Agent 上下文。
 
+iPhone 的 Friends 名单包含同一账号的已接受好友、互关、单向关注、关注者和已收到的 Agent 邀请来源。私信按好友或互关关系开放。加密联系人在同一页独立显示，通过「连接加密联系人」设置这台 iPhone 的 Matrix 设备。打开该页后下拉，可以刷新 Friends 名单并重新核对已连接的加密联系人。
+
+长按联系人可管理标签、置顶、归档和分享。有未读私信时可标记已读，已接受的好友可在确认后移除。置顶和归档分别使用现有的账号收藏和隐藏设置。联系人列表和筛选菜单都可以重新显示归档联系人。「分享联系人」生成同一 Friends 服务的 `/friends#contact=AR-…` 名片链接，供接收方登录后查看并自行发送申请。加密联系人分享标准 Matrix 用户链接。使用 iPhone 的系统分享面板发送链接或二维码图片。
+
 已验证账号还会收到自己的 `contactPreferences`。每条设置以对方的好友码为标识，新记录的版本从 0 开始。已互加好友、有关注关系的联系人和指定邮箱的 Agent 分享者可以添加分类。备注最多 500 字符，每位联系人最多 12 个标签。保存分类只更新当前账号的修订号。隐藏用于整理列表，已有好友与 Agent 调用权限继续按各自授权判断。
 
 当账号快照声明 `contactLabelOverrides:true` 时，可用 `labelsSet:true` 替换或清空账号标签，用 `labelsSet:false` 保留已保存的标签。账号快照的 `contactLabelsSet` 和保存响应的顶层 `labelsSet` 表明哪些联系人使用账号标签。单独保存备注时，本机标签仍留在本机。旧客户端继续使用原有联系人记录和字段。

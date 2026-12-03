@@ -1317,7 +1317,11 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
       }
       if (request.headers['sec-fetch-site'] === 'cross-site' && request.method !== 'GET') throw forbidden();
       if (request.method === 'GET' && iosAppId && url.pathname === '/.well-known/apple-app-site-association' && !url.search) {
-        return json(response, 200, { applinks: { details: [{ appIDs: [iosAppId], components: [{ '/': '/friends', '#': 'invite=*' }, { '/': '/friends', '#': 'card=*' }] }] } });
+        return json(response, 200, { applinks: { details: [{ appIDs: [iosAppId], components: [
+          { '/': '/friends', '#': 'invite=*' },
+          { '/': '/friends', '#': 'card=*' },
+          { '/': '/friends', '#': 'contact=*' },
+        ] }] } });
       }
       if (request.method === 'GET' && staticDir && staticFile(response, staticDir, url.pathname)) return;
       if ([runnerDownload, runnerChecksum].includes(url.pathname) && !url.search && ['GET', 'HEAD'].includes(request.method)) {

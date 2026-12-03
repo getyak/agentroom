@@ -6,6 +6,12 @@ Open `AgentRoom.xcodeproj` and choose the AgentRoom scheme. After adding or remo
 
 GitHub Actions compiles the unsigned Simulator target when a pull request changes the native project. The signed Simulator UI tests and a configured iPhone verify system notification delivery separately.
 
+## Contact and Agent actions
+
+Long-press a Friends or Chats row to preview it and open its available actions. Friends supports contact tags, pinning, archiving, sharing, marking a direct chat read, and confirmed removal of accepted friends. Show archived contacts from the list or its filter. One-way follows appear in Friends; messaging follows the existing relationship rules.
+
+Use **Connect encrypted contacts** in Friends to add the iPhone to the same Matrix account. Pull to refresh the directory. Share a Friends contact as an AgentRoom web card or a verified encrypted contact as a Matrix profile link. In Agents, long-press an eligible owned Agent to share it using the existing audience controls. Share links and QR images use the system share sheet. Copy, QR, and browser actions all use the same URL.
+
 ## Release versioning
 
 For each iPhone update published to testers or the App Store, increment the third component of `MARKETING_VERSION` (for example, `0.1.0` becomes `0.1.1`). Increase `CURRENT_PROJECT_VERSION` for each new upload independently. Keep `project.yml` and the checked-in Xcode project in sync. The app and Live Activity share both version values.

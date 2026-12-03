@@ -83,6 +83,28 @@ struct RoomFriend: Identifiable, Hashable, Sendable {
     let summary: String
 }
 
+enum RoomContactShareLink {
+    static func make(code: String, origin: URL) -> URL? {
+        guard isCode(code), var parts = URLComponents(url: origin, resolvingAgainstBaseURL: false) else { return nil }
+        parts.path = "/friends"
+        parts.fragment = "contact=" + code
+        return parts.url
+    }
+
+    static func code(in url: URL, origin: URL) -> String? {
+        guard let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              parts.path == "/friends", let fragment = parts.fragment, fragment.hasPrefix("contact=") else { return nil }
+        let code = String(fragment.dropFirst("contact=".count))
+        guard let expected = make(code: code, origin: origin),
+              parts == URLComponents(url: expected, resolvingAgainstBaseURL: false) else { return nil }
+        return code
+    }
+
+    private static func isCode(_ code: String) -> Bool {
+        code.wholeMatch(of: /AR(?:-[0-9A-F]{4}){3}/) != nil
+    }
+}
+
 struct RoomContactRoute: Hashable {
     let code: String
     let sessionID: UUID
@@ -90,19 +112,23 @@ struct RoomContactRoute: Hashable {
 
 struct RoomContactProfile {
     enum Relationship: Equatable {
-        case acceptedFriend, mutualContact, shareOnly
+        case acceptedFriend, mutualContact, following, follower, shareOnly
 
-        var canMessage: Bool { self != .shareOnly }
+        var canMessage: Bool { self == .acceptedFriend || self == .mutualContact }
     }
 
     let person: RoomAccount
     let relationship: Relationship
     let serviceHostname: String?
 
-    init?(code: String, connected: RoomFriend?, accepted: Bool, invitationOwner: RoomAccount?, origin: URL) {
+    init?(code: String, connected: RoomFriend?, accepted: Bool, social: FriendState.SocialContact? = nil,
+          invitationOwner: RoomAccount?, origin: URL) {
         if let connected, connected.id == code {
             person = RoomAccount(name: connected.name, code: connected.id)
             relationship = accepted ? .acceptedFriend : .mutualContact
+        } else if let social, social.person.code == code {
+            person = social.person
+            relationship = if social.canMessage { .mutualContact } else if social.following == true { .following } else { .follower }
         } else if let invitationOwner, invitationOwner.code == code {
             person = invitationOwner
             relationship = .shareOnly
@@ -740,6 +766,7 @@ struct FriendState: Decodable, Sendable {
 
     struct SocialContact: Decodable, Sendable {
         let person: RoomAccount
+        let following: Bool?
         let canMessage: Bool
         let lastMessageAt: Date?
     }

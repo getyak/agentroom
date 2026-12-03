@@ -19,7 +19,7 @@ async function fixture(t, push = null) {
   const notices = [];
   let clock = Date.now();
   const start = () => openFriendsService({
-    dataDir, clock: () => clock, sendCode: (email, code) => { codes.set(email, code); },
+    dataDir, iosAppId: 'TESTTEAM12.com.getyak.agentroom.ios', clock: () => clock, sendCode: (email, code) => { codes.set(email, code); },
     sendPush: async (token, payload, collapseId) => {
       notices.push({ token, payload, collapseId });
       return push ? push(notices.length, payload) : 200;
@@ -67,6 +67,16 @@ async function joinedGroup(call, sender, recipient) {
   assert.equal((await call('group-answer', recipient.token, { groupId: room.id, decision: 'join' })).status, 200);
   return room.id;
 }
+
+test('associated domains open contact cards alongside invitations and Agent cards', async t => {
+  const { origin } = await fixture(t);
+  const response = await fetch(origin() + '/.well-known/apple-app-site-association');
+  assert.equal(response.status, 200);
+  const { applinks } = await response.json();
+  assert.deepEqual(applinks.details[0].components, ['invite', 'card', 'contact'].map(field => ({
+    '/': '/friends', '#': field + '=*',
+  })));
+});
 
 test('mobile proof is usable only to verify the named source and ends at logout or expiry', async t => {
   const { call, login, addTime } = await fixture(t);

@@ -42,18 +42,19 @@ export function ProfileStats({ counts }: { counts: SocialProfile["counts"] }) {
   </dl>;
 }
 
-export function ProfileActions({ profile, busy, onFollow, onMessage }: {
-  profile: SocialContact; busy?: boolean; onFollow: (following: boolean) => void; onMessage: () => void;
+export function ProfileActions({ profile, busy, showFollow = true, onFollow, onMessage }: {
+  profile: SocialContact; busy?: boolean; showFollow?: boolean; onFollow: (following: boolean) => void; onMessage: () => void;
 }) {
+  if (!showFollow && !profile.canMessage) return null;
   return <div className="friends-actions">
     {profile.canMessage && <button type="button" className="friends-button primary" data-testid="friends-social-message" onClick={onMessage}>
       <MessageCircle size={15} aria-hidden="true" />发消息
     </button>}
-    <button type="button" className={`friends-button${profile.following || profile.canMessage ? "" : " primary"}`}
+    {showFollow && <button type="button" className={`friends-button${profile.following || profile.canMessage ? "" : " primary"}`}
       data-testid="friends-follow" disabled={busy} onClick={() => onFollow(!profile.following)}>
       {!profile.following && <UserPlus size={15} aria-hidden="true" />}
       {profile.following ? "取消关注" : profile.followsYou ? "回关" : "关注"}
-    </button>
+    </button>}
   </div>;
 }
 

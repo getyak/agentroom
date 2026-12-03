@@ -42,12 +42,16 @@ final class RoomStore {
     private(set) var contactPreferences: [String: RoomContactPreference]?
     private(set) var acceptedFriends: [RoomFriend] = []
     var groupInvitees: [RoomFriend] { acceptedFriends }
+    var socialDirectoryContacts: [RoomFriend] {
+        (contactState?.socialContacts ?? []).map { RoomFriend(id: $0.person.code, name: $0.person.name, summary: $0.person.code) }
+    }
     private(set) var groupDetails: [String: FriendGroupDetail] = [:]
     private(set) var approvals: [RoomApproval] = []
     private(set) var sources: [RoomSource] = []
     private(set) var discoveredMatrixConnections: [AccountSourceDirectory.MatrixConnection] = []
     private(set) var messages: [String: [RoomMessage]] = [:]
     private(set) var incomingInvite: RoomInvitePreview?
+    private(set) var incomingContact: RoomContactRoute?
     private(set) var incomingSharedCard: RoomSharedPreview?
     private(set) var noticeFocus: RoomPushNotice?
     private(set) var friendsTimelineGeneration = 0
@@ -1436,6 +1440,7 @@ final class RoomStore {
         let accepted = acceptedFriends.first { $0.id == route.code }
         return RoomContactProfile(code: route.code, connected: accepted ?? friends.first { $0.id == route.code },
                                   accepted: accepted != nil,
+                                  social: contactState?.socialContacts?.first { $0.person.code == route.code },
                                   invitationOwner: receivedAgentInvitations.first { $0.owner.code == route.code }?.owner,
                                   origin: current.origin)
     }
@@ -1444,6 +1449,59 @@ final class RoomStore {
         guard contactProfile(for: route)?.relationship.canMessage == true,
               let friend = friends.first(where: { $0.id == route.code }) else { return nil }
         return await openFriend(friend)
+    }
+
+    func contactShareURL(_ route: RoomContactRoute) -> URL? {
+        guard contactProfile(for: route) != nil, let current = account else { return nil }
+        return RoomContactShareLink.make(code: route.code, origin: current.origin)
+    }
+
+    func removableFriendVersion(_ route: RoomContactRoute) -> Int? {
+        guard accountSessionID == route.sessionID else { return nil }
+        return contactState?.relationships?.first { $0.person.code == route.code && $0.state == "accepted" }?.version
+    }
+
+    func removeFriend(_ route: RoomContactRoute, version: Int) async {
+        guard accountSessionID == route.sessionID, let current = account else { return }
+        guard removableFriendVersion(route) == version else {
+            errorMessage = String(localized: "This contact changed on another device. Review it and try again.")
+            return
+        }
+        let service = FriendsTransport(http: http, origin: current.origin)
+        do {
+            _ = try await service.action(Success.self, "respond", token: current.token,
+                fields: ["code": route.code, "actorCode": current.profile.code, "decision": "remove"],
+                numbers: ["version": version])
+            _ = await refreshFriendsState(current)
+        } catch {
+            guard accountSessionID == route.sessionID, !Task.isCancelled else { return }
+            _ = await refreshFriendsState(current)
+            if accountSessionID == route.sessionID, removableFriendVersion(route) != nil { errorMessage = error.localizedDescription }
+        }
+    }
+
+    func canMarkRead(_ chat: RoomChat) -> Bool {
+        switch chat.kind {
+        case .friend: canObserveFriendsRead(chat)
+        case .group: supportsGroupReadPositions && groupAccess.scope(for: chat.id) != nil
+        case .agent: false
+        }
+    }
+
+    func markRead(_ chat: RoomChat, sessionID: UUID) async {
+        guard accountSessionID == sessionID, let current = account, canMarkRead(chat) else { return }
+        let loaded: Bool
+        if chat.kind == .friend {
+            loaded = await loadFriendMessages(chat, account: current)
+        } else {
+            loaded = await loadGroupMessages(chat.id, account: current)
+        }
+        guard accountSessionID == sessionID, !Task.isCancelled else { return }
+        guard loaded, let tail = friendsReadTailID(in: chat) else {
+            errorMessage = String(localized: "Couldn’t mark this chat as read. Try again.")
+            return
+        }
+        await observeFriendsRead(chat, messageId: tail, sessionID: sessionID, reportFailure: true)
     }
 
     func refreshContact(_ route: RoomContactRoute) async {
@@ -1673,7 +1731,7 @@ final class RoomStore {
         }
     }
 
-    func observeFriendsRead(_ chat: RoomChat, messageId: String, sessionID: UUID) async {
+    func observeFriendsRead(_ chat: RoomChat, messageId: String, sessionID: UUID, reportFailure: Bool = false) async {
         guard !Task.isCancelled, sessionID == accountSessionID, let current = account,
               session?.code == current.profile.code, canObserveFriendsRead(chat),
               friendsReadTailID(in: chat) == messageId else { return }
@@ -1705,6 +1763,9 @@ final class RoomStore {
                 invalidateGroup(chat.id)
                 rebuild()
                 _ = await refreshFriendsState(current)
+            }
+            if reportFailure, !Task.isCancelled, accountSessionID == sessionID {
+                errorMessage = error.localizedDescription
             }
             return
         }
@@ -2415,6 +2476,8 @@ final class RoomStore {
                                                        fields: ["token": inviteToken])
                 result = try await service.action(FriendPreview.self, "lookup", token: current.token,
                                                   fields: ["code": preview.person.code])
+            } else if let url = URL(string: value), let code = RoomContactShareLink.code(in: url, origin: current.origin) {
+                result = try await service.action(FriendPreview.self, "lookup", token: current.token, fields: ["code": code])
             } else if value.range(of: #"^AR(?:-?[0-9A-F]{4}){3}$"#, options: [.regularExpression, .caseInsensitive]) != nil {
                 result = try await service.action(FriendPreview.self, "lookup", token: current.token, fields: ["code": value])
             } else {
@@ -3008,15 +3071,30 @@ final class RoomStore {
     func handleIncomingURL(_ url: URL) async {
         guard let origin = RoomHTTP.origin(serviceAddress) else { return }
         let invite = Self.serviceLink(url, origin: origin, field: "invite") != nil
+        let contact = RoomContactShareLink.code(in: url, origin: origin)
         let shared = Self.serviceLink(url, origin: origin, field: "card") != nil
-        guard invite || shared else { return }
+        guard invite || contact != nil || shared else { return }
         guard session != nil else { deferredInviteURL = url; return }
         deferredInviteURL = nil
-        if invite { incomingInvite = await previewInvite(url.absoluteString) }
-        else { incomingSharedCard = await previewSharedCard(url.absoluteString) }
+        let sessionID = accountSessionID
+        if let contact {
+            let route = RoomContactRoute(code: contact, sessionID: sessionID)
+            if contactProfile(for: route) != nil {
+                incomingContact = route
+                return
+            }
+        }
+        if invite || contact != nil {
+            let preview = await previewInvite(url.absoluteString)
+            if accountSessionID == sessionID { incomingInvite = preview }
+        } else {
+            let preview = await previewSharedCard(url.absoluteString)
+            if accountSessionID == sessionID { incomingSharedCard = preview }
+        }
     }
 
     func clearIncomingInvite() { incomingInvite = nil }
+    func clearIncomingContact() { incomingContact = nil }
     func clearIncomingSharedCard() { incomingSharedCard = nil }
 
     func previewSharedCard(_ address: String) async -> RoomSharedPreview? {
@@ -3565,6 +3643,7 @@ final class RoomStore {
         providerLink = nil
         pendingInvite = nil
         incomingInvite = nil
+        incomingContact = nil
         incomingSharedCard = nil
         sharedCards = [:]
         sharedCardRevision = nil
