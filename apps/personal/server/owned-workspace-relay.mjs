@@ -7,6 +7,8 @@ const receipt = /^[A-Za-z0-9_-]{22,80}$/;
 const claimToken = /^[A-Za-z0-9_-]{43}$/;
 const heartbeatLifetime = 30_000;
 const requestLifetime = 120_000;
+const excerptReadLifetime = 25_000;
+const maximumExcerptLength = 2_000;
 const claimLifetime = 20_000;
 const authorizationLifetime = 4_000;
 const approvalAnswerWindow = 15_000;
@@ -326,8 +328,40 @@ export class OwnedWorkspaceRelay {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .run(id, source.owner, source.source_id, presence.epoch, browserSession, operation.clientId, queued.agentId ?? previewAgent,
         queued.threadId ?? null, fingerprint, queuedCommand, now + requestLifetime,
-        approval || operation.operation === 'send' ? operation.operation : null, approvalScope);
+        approval || operation.operation === 'send' || operation.operation === 'read' ? operation.operation : null, approvalScope);
     return { requestId: id };
+  }
+
+  readExcerpt(input, actor, browserSession, now) {
+    const [sourceId, agentId, threadId, messageId, reviewedReadId, freshReadId] =
+      [input.sourceId, input.agentId, input.threadId, input.messageId, input.reviewedReadId, input.freshReadId]
+        .map(value => validate(value, identifier));
+    const { start, end } = input;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end <= start ||
+        end - start > maximumExcerptLength) throw invalid();
+    const source = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? AND source_id=?').get(actor.code, sourceId);
+    if (!source || !JSON.parse(source.agents).some(agent => agent.id === agentId)) throw unavailable();
+    const presence = this.presence(source, now);
+    if (!presence?.enabled || !presence.signed_in || now - presence.seen_at >= heartbeatLifetime) throw unavailable();
+    const reads = this.db.prepare(`SELECT rowid AS ordinal,id,result,expires_at FROM owned_workspace_requests
+      WHERE owner=? AND source_id=? AND browser_session=? AND epoch=? AND agent_id=? AND thread_id=? AND operation='read'
+        AND result IS NOT NULL AND expires_at>? AND id IN (?,?) ORDER BY ordinal`)
+      .all(actor.code, sourceId, browserSession, presence.epoch, agentId, threadId, now, reviewedReadId, freshReadId);
+    const [reviewed, fresh] = reads;
+    if (!fresh || reviewed.id !== reviewedReadId || fresh.id !== freshReadId ||
+        now - (fresh.expires_at - requestLifetime) > excerptReadLifetime || fresh.expires_at - requestLifetime > now) throw unavailable();
+    const originalText = read => {
+      const { thread } = JSON.parse(read.result);
+      if (thread?.id !== threadId || thread.agentId !== agentId || thread.truncated) throw unavailable();
+      const messages = thread.messages.filter(message => message.id === messageId);
+      if (messages.length !== 1 || messages[0].role !== 'assistant') throw unavailable();
+      return messages[0].text;
+    };
+    const text = originalText(fresh);
+    if (text !== originalText(reviewed)) throw unavailable();
+    const selected = text.slice(start, end);
+    if (end > text.length || !selected.trim() || !selected.isWellFormed()) throw invalid();
+    return selected;
   }
 
   result(source, agents, input, browserSession, now) {

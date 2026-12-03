@@ -26,3 +26,20 @@ export function receivedAgents(actorCode: string, before?: ReceivedAgentCursor, 
 export function answerReceivedAgent(actorCode: string, cardId: string, decision: "accept" | "decline") {
   return api<{ invitation: ReceivedAgentInvitation }>("/friends", { action: "card-received-answer", actorCode, cardId, decision });
 }
+
+type ExcerptTarget = { actorCode: string; conversationId: string };
+type ExcerptSubmission = ExcerptTarget & { sourceId: string; agentId: string; threadId: string; messageId: string;
+  reviewedReadId: string; freshReadId: string; start: number; end: number; targetBinding: string; clientId: string };
+
+export function receivedAgentExcerptTarget(target: ExcerptTarget, signal: AbortSignal) {
+  return api<{ cardId: string; ownerCode: string; targetBinding: string }>("/friends",
+    { action: "card-received-excerpt-target", ...target }, "POST", signal);
+}
+
+export function sendReceivedAgentExcerpt(submission: ExcerptSubmission, signal: AbortSignal) {
+  return api<{ accepted: true }>("/friends", { action: "card-received-send-excerpt", ...submission }, "POST", signal);
+}
+
+export function receivedAgentExcerptReceipt(target: ExcerptTarget, clientId: string, signal: AbortSignal) {
+  return api<{ accepted: boolean }>("/friends", { action: "card-received-excerpt-receipt", ...target, clientId }, "POST", signal);
+}

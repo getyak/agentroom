@@ -20,6 +20,7 @@ type WorkspaceCommand =
 export type OwnedWorkspaceThread = {
   id: string;
   title: string;
+  readRequestId?: string;
   truncated?: boolean;
   messages: { id: string; role: "user" | "assistant"; text: string; createdAt: string }[];
 };
@@ -83,7 +84,7 @@ export async function openOwnedWorkspaceThread(
 ) {
   const result = await ownedWorkspaceRequest(actorCode, sourceId, { agentId, ...command }, signal);
   if (!result.thread) throw ownedWorkspaceRejected();
-  return result.thread;
+  return command.operation === "read" ? { ...result.thread, readRequestId: result.requestId } : result.thread;
 }
 
 export async function readOwnedWorkspaceSendReceipt(

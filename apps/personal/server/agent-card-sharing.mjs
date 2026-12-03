@@ -15,6 +15,10 @@ export const agentCardActions = {
   'card-received-answer': ['actorCode', 'cardId', 'decision'],
   'card-received-handoff': ['actorCode', 'token', 'conversationId'],
   'card-received-resume': ['actorCode', 'conversationId', 'sessionBinding'],
+  'card-received-excerpt-target': ['actorCode', 'conversationId'],
+  'card-received-send-excerpt': ['actorCode', 'conversationId', 'targetBinding', 'sourceId', 'agentId', 'threadId', 'messageId',
+    'reviewedReadId', 'freshReadId', 'start', 'end', 'clientId'],
+  'card-received-excerpt-receipt': ['actorCode', 'conversationId', 'clientId'],
   'card-preview': ['token'], 'card-open': ['token', 'nickname', 'handoff'],
   'card-view': ['token', 'conversationId'], 'card-send': ['token', 'conversationId', 'clientId', 'text', 'excerptScope'],
   'card-withdraw': ['token', 'conversationId', 'requestId'],
@@ -26,8 +30,11 @@ export const agentCardActions = {
 export const publicAgentCardActions = new Set(['card-preview', 'card-open', 'card-view', 'card-send', 'card-withdraw', 'card-handoff']);
 export const agentCardShareExpirationVersion = 1;
 export const agentCardShareApprovalVersion = 1;
+export const browserBoundAgentCardActions = new Set([
+  'card-received-resume', 'card-received-excerpt-target', 'card-received-send-excerpt', 'card-received-excerpt-receipt',
+]);
 const accountAgentCardActions = new Set([
-  'card-received', 'card-received-answer', 'card-received-handoff', 'card-received-resume',
+  'card-received', 'card-received-answer', 'card-received-handoff', ...browserBoundAgentCardActions,
   'card-sent-requests', 'card-sent-request-open', 'card-sent-request-withdraw', 'card-owned-shares',
 ]);
 const sentRequestStatuses = new Set(['pending', 'approved', 'denied', 'withdrawn', 'expired']);
@@ -107,9 +114,10 @@ function sessionToken(request, name) {
 }
 
 export class AgentCardSharing {
-  constructor(directory, accounts) {
+  constructor(directory, accounts, ownedWorkspaceRelay) {
     this.directory = directory;
     this.accounts = accounts;
+    this.ownedWorkspaceRelay = ownedWorkspaceRelay;
     this.db = directory.db;
     this.clock = directory.clock;
     this.db.exec(`
@@ -160,7 +168,7 @@ export class AgentCardSharing {
       CREATE TABLE IF NOT EXISTS agent_card_messages (
         seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, conversation_id TEXT NOT NULL REFERENCES agent_card_conversations(id),
         client_id TEXT, role TEXT NOT NULL, text TEXT NOT NULL, status TEXT, created_at INTEGER NOT NULL,
-        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER,
+        approval_status TEXT, approval_at INTEGER, approval_expires_at INTEGER, web_excerpt_hash TEXT,
         UNIQUE(conversation_id,client_id)
       );
       CREATE INDEX IF NOT EXISTS agent_card_message_conversation ON agent_card_messages(conversation_id,seq);
@@ -179,7 +187,7 @@ export class AgentCardSharing {
       this.db.exec('ALTER TABLE agent_cards ADD COLUMN require_owner_approval INTEGER NOT NULL DEFAULT 0 CHECK(require_owner_approval IN (0,1))');
     }
     const messageColumns = new Set(this.db.prepare('PRAGMA table_info(agent_card_messages)').all().map(column => column.name));
-    for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'], ['approval_expires_at', 'INTEGER']]) {
+    for (const [column, type] of [['approval_status', 'TEXT'], ['approval_at', 'INTEGER'], ['approval_expires_at', 'INTEGER'], ['web_excerpt_hash', 'TEXT']]) {
       if (!messageColumns.has(column)) this.db.exec(`ALTER TABLE agent_card_messages ADD COLUMN ${column} ${type}`);
     }
     // Old runtimes only retained the latest identifiable request on the conversation.
@@ -237,13 +245,16 @@ export class AgentCardSharing {
       if (action === 'card-withdraw') return this.withdraw(conversation, input, ctx.session, credential);
       if (action === 'card-send') {
         const scope = input.excerptScope;
-        if (scope === undefined) return this.send(card, conversation, input);
+        if (scope === undefined) return this.send(input, () => ({ card, conversation }));
         if (!scope || typeof scope !== 'object' || Array.isArray(scope) ||
             Object.keys(scope).length !== 3 || !Number.isSafeInteger(scope.relationshipVersion) || scope.relationshipVersion < 1 ||
             !Number.isSafeInteger(scope.expiresAt) || scope.expiresAt < 1 ||
             input.conversationId !== conversation.id) throw invalid();
         if (ctx.browser || !ctx.session || !ctx.accountSessionHash || scope.actorCode !== ctx.session.code) throw denied();
-        return this.send(card, conversation, input, { actor: ctx.session, sessionHash: ctx.accountSessionHash, scope });
+        return this.send(input, now => {
+          this.requireExcerptScope(conversation, input, ctx.session, ctx.accountSessionHash, scope, now);
+          return { card, conversation, requireAllowed: true };
+        });
       }
       const accountSessionHash = conversation.account_session_hash ?? (card.audience === 'public' ? null : ctx.accountSessionHash);
       return this.handoff(conversation, accountSessionHash);
@@ -255,6 +266,12 @@ export class AgentCardSharing {
       if (action === 'card-owned-shares') return this.ownedShares(input, ctx.session);
       if (action === 'card-received-answer') return this.answerReceived(input, ctx.session, ctx.origin);
       if (action === 'card-received-resume') return this.resumeReceived(input, ctx);
+      if (action === 'card-received-excerpt-target') return this.directory.transaction(() => {
+        const { card, targetBinding } = this.receivedExcerptScope(input, ctx, this.clock());
+        return { cardId: card.id, ownerCode: card.owner, targetBinding };
+      }, false);
+      if (action === 'card-received-send-excerpt') return this.sendWebExcerpt(input, ctx);
+      if (action === 'card-received-excerpt-receipt') return this.readWebExcerptReceipt(input, ctx);
       if (action === 'card-sent-requests') return this.sentRequests(input, ctx.session);
       if (action === 'card-sent-request-open' || action === 'card-sent-request-withdraw') {
         const requestId = validate(uuidPattern, input.requestId);
@@ -576,6 +593,53 @@ export class AgentCardSharing {
       const view = this.projectView(card, conversation);
       return { cardId: card.id, ownerCode: card.owner, card: this.publicCard(card, true), view, sessionBinding,
         ...(view.access === 'pending' && { pendingManageUrl: `${ctx.origin}/friends#card=${this.token(card)}` }) };
+    }, false);
+  }
+
+  receivedExcerptScope(input, ctx, now) {
+    if (!ctx.browserSessionHash) throw denied();
+    const actor = ctx.session;
+    const signedIn = this.db.prepare(`SELECT 1 FROM friend_login_sessions
+      WHERE token_hash=? AND code=? AND device_key=? AND browser=1 AND expires_at>?`)
+      .get(ctx.browserSessionHash, actor.code, actor.device, now);
+    if (!signedIn) throw denied();
+    const conversation = this.conversation(validate(uuidPattern, input.conversationId));
+    if (conversation?.account !== actor.code) throw unavailable();
+    const card = this.db.prepare("SELECT * FROM agent_cards WHERE id=? AND revoked=0 AND audience='friend' AND owner<>?")
+      .get(conversation.card_id, actor.code);
+    if (!card) throw unavailable();
+    const relationship = this.directory.row(actor.code, card.owner);
+    if (relationship?.state !== 'accepted' || !this.validIdentity(card, conversation, actor) || this.shareExpired(card, now) ||
+        !Number.isSafeInteger(conversation.expires_at) || this.access(conversation, now) !== 'allowed') throw denied();
+    const targetBinding = this.accounts.mac('web-agent-excerpt-target-v1', ctx.browserSessionHash, actor.code, card.owner,
+      card.id, conversation.id, relationship.version, card.share_open_until, conversation.expires_at);
+    return { card, conversation, targetBinding };
+  }
+
+  webExcerptClientId(ctx, card, conversation, clientId) {
+    return this.accounts.mac('web-agent-excerpt-client-v1', ctx.browserSessionHash, card.id, conversation.id, clientId);
+  }
+
+  sendWebExcerpt(input, ctx) {
+    return this.send(input, (now, clientId) => {
+      const target = this.receivedExcerptScope(input, ctx, now);
+      if (validate(/^[a-f0-9]{64}$/, input.targetBinding) !== target.targetBinding) throw stale();
+      const text = this.ownedWorkspaceRelay.readExcerpt(input, ctx.session, ctx.browserSessionHash, now);
+      const excerptHash = this.accounts.mac('web-agent-excerpt-proof-v1', target.targetBinding,
+        input.sourceId, input.agentId, input.threadId, input.messageId, input.reviewedReadId, input.freshReadId, input.start, input.end);
+      return { ...target, text, excerptHash, requireAllowed: true,
+        receiptKey: this.webExcerptClientId(ctx, target.card, target.conversation, clientId) };
+    }, { receiptOnly: true });
+  }
+
+  readWebExcerptReceipt(input, ctx) {
+    const clientId = validate(receiptPattern, input.clientId);
+    return this.directory.transaction(() => {
+      const { card, conversation } = this.receivedExcerptScope(input, ctx, this.clock());
+      const receiptKey = this.webExcerptClientId(ctx, card, conversation, clientId);
+      const row = this.db.prepare(`SELECT 1 FROM agent_card_messages
+        WHERE conversation_id=? AND client_id=? AND role='visitor' AND web_excerpt_hash IS NOT NULL`).get(conversation.id, receiptKey);
+      return { accepted: Boolean(row) };
     }, false);
   }
 
@@ -933,36 +997,38 @@ export class AgentCardSharing {
     this.setMessage(messageId, 'queued');
   }
 
-  send(card, conversation, input, excerpt) {
+  requireExcerptScope(conversation, input, actor, sessionHash, scope, now) {
+    const signedIn = this.db.prepare(`SELECT 1 FROM friend_login_sessions
+      WHERE token_hash=? AND code=? AND device_key=? AND browser=0 AND expires_at>?`)
+      .get(sessionHash, actor.code, actor.device, now);
+    const liveCard = this.card(input.token);
+    const live = this.conversation(conversation.id);
+    if (!signedIn || this.shareExpired(liveCard, now) || liveCard.audience === 'public' || liveCard.owner === actor.code ||
+        live?.account !== actor.code || live.card_id !== liveCard.id || !this.eligible(liveCard, actor) ||
+        live.expires_at !== scope.expiresAt || this.access(live, now) !== 'allowed') throw denied();
+    const relationship = this.directory.row(actor.code, liveCard.owner);
+    if (relationship?.state !== 'accepted' || relationship.version !== scope.relationshipVersion) throw denied();
+  }
+
+  send(input, authorize, { receiptOnly = false } = {}) {
     const clientId = validate(receiptPattern, input.clientId);
-    const message = field(input.text, 4000);
-    this.directory.transaction(() => {
+    const plainText = receiptOnly ? null : field(input.text, 4000);
+    const target = this.directory.transaction(() => {
       const now = this.clock();
-      if (excerpt) {
-        const { actor, sessionHash, scope } = excerpt;
-        const signedIn = this.db.prepare(`SELECT 1 FROM friend_login_sessions
-          WHERE token_hash=? AND code=? AND device_key=? AND browser=0 AND expires_at>?`)
-          .get(sessionHash, actor.code, actor.device, now);
-        const liveCard = this.card(input.token);
-        const live = this.conversation(conversation.id);
-        if (!signedIn || this.shareExpired(liveCard, now) || liveCard.audience === 'public' || liveCard.owner === actor.code ||
-            live?.account !== actor.code || live.card_id !== liveCard.id || !this.eligible(liveCard, actor) ||
-            live.expires_at !== scope.expiresAt || this.access(live, now) !== 'allowed') throw denied();
-        const relationship = this.directory.row(actor.code, liveCard.owner);
-        if (relationship?.state !== 'accepted' || relationship.version !== scope.relationshipVersion) throw denied();
-      }
-      const old = this.db.prepare('SELECT text FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
-        .get(conversation.id, clientId);
+      const { card, conversation, requireAllowed, receiptKey = clientId, text, excerptHash = null } = authorize(now, clientId);
+      const message = plainText ?? text;
+      const old = this.db.prepare('SELECT text,web_excerpt_hash FROM agent_card_messages WHERE conversation_id=? AND client_id=?')
+        .get(conversation.id, receiptKey);
       if (old) {
-        if (old.text !== message) throw stale();
-        return;
+        if (old.text !== message || old.web_excerpt_hash !== excerptHash) throw stale();
+        return { card, conversation };
       }
       if (this.shareExpired(card, now)) throw shareEnded();
       this.expirePending(card.id);
       this.expireJobs(conversation.id);
       const current = this.conversation(conversation.id);
       const access = this.access(current, now);
-      if (access === 'denied' || excerpt && access !== 'allowed') throw denied();
+      if (access === 'denied' || requireAllowed && access !== 'allowed') throw denied();
       if (access === 'pending' || this.busy(conversation.id)) throw error(409, 'card_busy', '请等上一条消息处理完再发送');
       const conversationUsage = this.db.prepare("SELECT count(*) AS n FROM agent_card_messages WHERE conversation_id=? AND role='visitor'")
         .get(conversation.id);
@@ -974,9 +1040,9 @@ export class AgentCardSharing {
         if (pending.n >= pendingPerCard) throw limited();
       }
       const id = randomUUID();
-      this.db.prepare(`INSERT INTO agent_card_messages(id,conversation_id,client_id,role,text,status,created_at,approval_status)
-        VALUES (?,?,?,'visitor',?,'pending',?,?)`)
-        .run(id, conversation.id, clientId, message, now, access === 'unrequested' && current.account ? 'pending' : null);
+      this.db.prepare(`INSERT INTO agent_card_messages(id,conversation_id,client_id,role,text,status,created_at,approval_status,web_excerpt_hash)
+        VALUES (?,?,?,'visitor',?,'pending',?,?,?)`)
+        .run(id, conversation.id, receiptKey, message, now, access === 'unrequested' && current.account ? 'pending' : null, excerptHash);
       if (access === 'allowed') {
         this.queue(current, id, now);
         this.db.prepare('UPDATE agent_card_conversations SET request_id=COALESCE(request_id,?),updated_at=? WHERE id=?')
@@ -986,8 +1052,9 @@ export class AgentCardSharing {
           .run(id, now, conversation.id);
       }
       this.directory.bump(card.owner, ...(current.account ? [current.account] : []));
+      return { card, conversation };
     });
-    return this.view(card, this.conversation(conversation.id));
+    return receiptOnly ? { accepted: true } : this.view(target.card, this.conversation(target.conversation.id));
   }
 
   withdraw(conversation, input, session, credential) {

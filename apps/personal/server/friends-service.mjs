@@ -18,7 +18,7 @@ import { configureFriendsProviders, FriendsProviderLogin, friendsProvidersFromEn
   providerCallbackParams, writeProviderReturn } from './friends-provider.mjs';
 import { FriendsManagedMatrix, isManagedDeviceId, managedMatrixFromEnv, managedMatrixPath, readManagedMatrixConfig, revokeManagedMatrixDevice } from './friends-managed-matrix.mjs';
 import { FriendsManagedWebReservations } from './friends-managed-web-reservations.mjs';
-import { AgentCardSharing, agentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
+import { AgentCardSharing, agentCardActions, browserBoundAgentCardActions, publicAgentCardActions } from './agent-card-sharing.mjs';
 
 import { PairedRunnerService } from './paired-runner-service.mjs';
 
@@ -1082,7 +1082,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
     directory.db.close();
     throw error;
   }
-  const agentCards = new AgentCardSharing(directory, accounts);
+  const agentCards = new AgentCardSharing(directory, accounts, ownedWorkspaceRelay);
   directory.agentCards = agentCards;
   const buckets = new Map();
   const shutdown = new AbortController();
@@ -1459,7 +1459,7 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
           friendInbox: directory.friendInbox(person.code),
           conversationPreferences: directory.conversationPreferences(person.code), conversationMute: true,
           conversationPreferenceSources: directory.conversationPreferenceSources(person.code),
-          ...(accountIdentity.browser && { receivedAgentResume: true, ownedAgentThreads: mobileSources.readThreadIndex(person.code,
+          ...(accountIdentity.browser && { receivedAgentResume: true, receivedAgentExcerpt: true, ownedAgentThreads: mobileSources.readThreadIndex(person.code,
             ownedWorkspaceRelay.browserSources(person.code, mobileSources.list(person.code).sources)) }),
           receivedConversations: agentCards.received({ scope: 'conversations' }, person, origin),
           mobileInboxReadPositions: true,
@@ -1541,9 +1541,9 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         return json(response, 200, { person: directory.person(invitation.owner), socialProfile: directory.socialProfile(invitation.owner) });
       }
       if (Object.hasOwn(agentCardActions, input.action)) {
-        const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-handoff': 12,
+        const limit = { 'card-view': 120, 'card-open': 24, 'card-send': 36, 'card-received-send-excerpt': 36, 'card-handoff': 12,
           'card-received-handoff': 12, 'card-work': 40 }[input.action] ?? 60;
-        const browserSessionHash = session && accountIdentity.browser && input.action === 'card-received-resume'
+        const browserSessionHash = session && accountIdentity.browser && browserBoundAgentCardActions.has(input.action)
           ? digest(accountIdentity.token) : null;
         const actor = browserSessionHash ?? (!accountIdentity.browser && session ? session.device : ip);
         if (!publicAgentCardActions.has(input.action)) checkRate(buckets, `${input.action}:${actor}`, limit);

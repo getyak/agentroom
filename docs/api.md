@@ -618,6 +618,14 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 
 摘录的好友关系版本检查发生在入队时。任务领取继续使用原名片规则。移除好友关系会取消该好友定向名片的未完成任务。邮箱定向名片仍按其邮箱资格和已有会话授权处理。
 
+同源已登录的浏览器可收到 `receivedAgentExcerpt: true`。以下动作限当前 HttpOnly Cookie 和已获准的好友定向原会话。三者都要求 `actorCode` 与 `conversationId`。
+
+| 动作 | 附加字段 | 返回 |
+| --- | --- | --- |
+| `card-received-excerpt-target` | 无 | `{cardId, ownerCode, targetBinding}`。绑定当前登录、好友关系版本和两个授权期限 |
+| `card-received-send-excerpt` | `targetBinding, sourceId, agentId, threadId, messageId, reviewedReadId, freshReadId, start, end, clientId` | `{accepted:true}`。两枚读取凭据来自同一来源的 `owned-workspace-submit` 精确 `read` 操作。`start` 与 `end` 为 UTF-16 下标，区间包括起点。服务复核两份完整回复、较新的读取须在最近 25 秒内发起、当前来源和目的地权限，以及最多 2000 个 UTF-16 单元 |
+| `card-received-excerpt-receipt` | `clientId` | `{accepted:boolean}`。只读查询当前登录的同一原会话，无正文或任务结果。结果缺失时客户端仍将提交状态视为未知 |
+
 `cardOwnedShares: true` 表示当前账号可调用 `card-owned-shares {actorCode,before?}` 查看自己在各来源设备发出的分享。每页最多 40 条，使用返回的 `nextCursor {createdAt,id}` 续页。条目含名称、受众、创建时间、状态，以及适用的领取时间、授权期限、公开待审数量、好友名或邮箱掩码。新邮箱邀请仅补存掩码，既有邀请仍可查状态。账号列表不返回链接、设备凭据、收件地址摘要、会话标识或消息。来源设备的 `card-list {management:true}` 为原列表加上 `management` 状态，并将其投影到已配对 iPhone 的 `/agents/:id/shares`。没有传入参数时沿用原列表。审批和撤销通过原来源规则处理。
 
 来源桌面通过固定的好友 IPC 创建和查看名片（`card-create`、`card-list`、`card-revoke`），通过 `card-inbox` 获取会话申请。审批 `card-decide` 需要 `conversationId`、`requestId` 和 `decision`（`once`、`1d`、`7d`、`30d`、`deny`）。来源执行器独占任务领取与结果提交（`card-work`、`card-claim`、`card-finish`）。

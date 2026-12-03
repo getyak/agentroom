@@ -886,7 +886,7 @@ test('an Agent excerpt is sent only to the exact active Friend grant and cannot 
   const text = 'Synthetic excerpt';
   const clientId = randomUUID();
   const scope = { actorCode: guest.profile.code, relationshipVersion: accepted.version, expiresAt: f.now + 3_600_000 };
-  const send = changes => f.raw('card-send', { ...chat, text, clientId, excerptScope: { ...scope, ...changes } }, guest.auth);
+  const send = changes => f.raw('card-send', { ...chat, text: `  ${text}\n`, clientId, excerptScope: { ...scope, ...changes } }, guest.auth);
   const read = () => f.ok('card-view', chat, guest.auth);
   assert.equal((await f.ok(null, {}, guest.auth)).agentExcerptDrafts, true);
   assert.equal((await f.ok(null, {}, browser.auth)).agentExcerptDrafts, undefined);
@@ -894,7 +894,8 @@ test('an Agent excerpt is sent only to the exact active Friend grant and cannot 
   assert.equal((await read()).access, 'unrequested');
   assert.deepEqual((await read()).messages, []);
   assert.deepEqual((await f.ok('card-inbox', {}, owner.auth)).requests, []);
-  await f.ok('card-send', { ...chat, clientId: randomUUID(), text: 'Ordinary access request' }, guest.auth);
+  await f.ok('card-send', { ...chat, clientId: randomUUID(), text: '  Ordinary access request\n' }, guest.auth);
+  assert.equal((await read()).messages[0].text, 'Ordinary access request');
   const [request] = (await f.ok('card-inbox', {}, owner.auth)).requests;
   await f.ok('card-decide', { conversationId: request.id, requestId: request.requestId, decision: 'once' }, owner.auth);
   const [job] = (await f.ok('card-work', {}, owner.auth)).jobs;
@@ -932,6 +933,151 @@ test('an Agent excerpt is sent only to the exact active Friend grant and cannot 
   assert.equal(expired.access, 'unrequested');
   assert.equal(expired.messages.some(row => row.text === 'Expired excerpt'), false);
   assert.equal((await f.ok('card-inbox', {}, owner.auth)).requests.some(row => row.status === 'pending'), false);
+});
+
+async function webExcerptFixture(t) {
+  const f = await fixture(t);
+  const owner = await f.login('web-excerpt-owner@example.test');
+  const mac = await f.login('web-excerpt-guest@example.test');
+  f.advance(60_001);
+  const web = await f.login('web-excerpt-guest@example.test', true);
+  f.advance(60_001);
+  const otherCookie = await f.login('web-excerpt-guest@example.test', true);
+  const outsider = await f.login('web-excerpt-other@example.test', true);
+  const actorCode = web.profile.code;
+  const ownerCode = owner.profile.code;
+  const requested = (await f.ok('request', { code: actorCode, version: 0 }, owner.auth)).relationship;
+  const accepted = (await f.ok('respond', { code: ownerCode, version: requested.version, decision: 'accept' }, web.auth)).relationship;
+  const { card } = await f.create(owner.auth, { audience: 'friend', recipient: actorCode, shareDuration: '1d' });
+  const view = await f.open(card, {}, web.auth);
+  const target = { actorCode, conversationId: view.conversation.id };
+  const sourceId = 'excerpt-fixture-source';
+  const agentId = 'fixture-agent';
+  const threadId = 'fixture-thread';
+  const messageId = 'fixture-reply';
+  const source = { actorCode, sourceId };
+  const selected = '  📝  share this\n';
+  const original = `Private start\n${selected}Private end`;
+  const start = original.indexOf(selected);
+  const end = start + selected.length;
+
+  await f.ok('mobile-source-publish', { sourceId, sourceOrigin: 'https://excerpt-mac.example.test', sourceName: 'Excerpt Mac',
+    agents: [{ id: agentId, name: 'Fixture Agent', description: '', status: 'ready' }] }, mac.auth);
+  const worker = { ...source, epoch: 1, claim: randomBytes(32).toString('base64url') };
+  await f.ok('owned-workspace-claim', worker, mac.auth);
+  async function read({ auth = web.auth, text = original, truncated = false, role = 'assistant', duplicate = false, operation = 'read' } = {}) {
+    const { requestId } = await f.ok('owned-workspace-submit', { ...source, agentId, threadId, operation, clientId: randomUUID(),
+      ...(operation === 'send' && { text: 'A separate owned send' }) }, auth);
+    assert.equal((await f.ok('owned-workspace-claim', worker, mac.auth)).request.id, requestId);
+    const reply = { id: messageId, role, text, createdAt: new Date(f.now).toISOString() };
+    await f.ok('owned-workspace-finish', { ...worker, requestId, result: { thread: { id: threadId, agentId, title: 'Fixture',
+      messages: duplicate ? [reply, reply] : [reply], ...(truncated && { truncated }) } } }, mac.auth);
+    return requestId;
+  }
+  const targetInfo = (auth = web.auth, fields = target) => f.raw('card-received-excerpt-target', fields, auth);
+  const send = (fields, auth = web.auth) => f.raw('card-received-send-excerpt', { ...target, sourceId, agentId, threadId, messageId,
+    start, end, ...fields }, auth);
+  const receipt = (clientId, auth = web.auth) => f.raw('card-received-excerpt-receipt', { ...target, clientId }, auth);
+  return { f, owner, mac, web, otherCookie, outsider, accepted, card, target, source, worker, targetInfo, read, send, receipt,
+    view, selected, start, end };
+}
+
+test('Web Agent excerpt guards a browser cookie, exact source reads, literal selection and one queued receipt', async t => {
+  const h = await webExcerptFixture(t);
+  const { f, owner, mac, web, otherCookie, outsider, card, target, targetInfo, read, send, receipt, selected, start } = h;
+  const targetResult = await targetInfo();
+  assert.equal(targetResult.status, 200);
+  const { targetBinding } = targetResult.body;
+  assert.match(targetBinding, /^[a-f0-9]{64}$/);
+  assert.deepEqual(targetResult.body, { cardId: card.id, ownerCode: owner.profile.code, targetBinding });
+  assert.notEqual((await targetInfo(otherCookie.auth)).body.targetBinding, targetBinding);
+  assert.equal((await targetInfo(mac.auth)).status, 403);
+  assert.equal((await targetInfo(outsider.auth, { ...target, actorCode: outsider.profile.code })).status, 404);
+  assert.equal((await targetInfo({ ...web.auth, Origin: 'https://other-origin.example.test' })).status, 403);
+  assert.equal((await f.ok(null, {}, web.auth)).receivedAgentExcerpt, true);
+  assert.equal((await f.ok(null, {}, mac.auth)).receivedAgentExcerpt, undefined);
+
+  const reviewedReadId = await read();
+  const freshReadId = await read();
+  const sendFields = { targetBinding, reviewedReadId, freshReadId, clientId: randomUUID() };
+  const otherBinding = (await targetInfo(otherCookie.auth)).body.targetBinding;
+  for (const changes of [
+    { freshReadId: reviewedReadId }, { reviewedReadId: freshReadId, freshReadId: reviewedReadId },
+    { freshReadId: await read({ text: 'Changed source reply' }) }, { freshReadId: await read({ truncated: true }) },
+    { freshReadId: await read({ duplicate: true }) }, { freshReadId: await read({ role: 'user' }) },
+    { freshReadId: await read({ operation: 'send' }) }, { freshReadId: await read({ auth: otherCookie.auth }) },
+    { sourceId: 'other-source' }, { agentId: 'other-agent' }, { threadId: 'other-thread' }, { messageId: 'other-reply' },
+  ]) assert.equal((await send({ ...sendFields, ...changes })).status, 404);
+  assert.equal((await send({ ...sendFields, start: start + selected.indexOf('📝') + 1 })).status, 400);
+  assert.equal((await send({ ...sendFields, end: start + 2001 })).status, 400);
+  assert.equal((await send({ ...sendFields, text: 'Injected text' })).status, 400);
+  assert.equal((await send(sendFields, otherCookie.auth)).status, 409);
+  assert.equal((await send({ ...sendFields, targetBinding: otherBinding }, otherCookie.auth)).status, 404);
+  assert.deepEqual((await receipt(sendFields.clientId)).body, { accepted: false });
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs, []);
+
+  const results = await Promise.all([send(sendFields), send(sendFields)]);
+  assert.deepEqual(results.map(result => result.status), [200, 200]);
+  assert.deepEqual(results.map(result => result.body), [{ accepted: true }, { accepted: true }]);
+  assert.equal((await send({ ...sendFields, freshReadId: await read() })).status, 409);
+  assert.deepEqual((await receipt(sendFields.clientId)).body, { accepted: true });
+  assert.deepEqual((await receipt(sendFields.clientId, otherCookie.auth)).body, { accepted: false });
+  assert.equal((await receipt(sendFields.clientId, mac.auth)).status, 403);
+  const conversation = await f.ok('card-view', { token: card.token, conversationId: target.conversationId }, h.view.auth);
+  assert.deepEqual(conversation.messages.map(message => message.text), [selected]);
+  const { jobs } = await f.ok('card-work', {}, owner.auth);
+  assert.equal(jobs.length, 1);
+  const { context } = await f.ok('card-claim', { jobId: jobs[0].id, claim: randomBytes(32).toString('base64url') }, owner.auth);
+  assert.equal(context.request, selected);
+  await f.ok('auth-logout', {}, web.auth);
+  assert.equal((await send(sendFields)).status, 401);
+  assert.equal((await receipt(sendFields.clientId)).status, 401);
+});
+
+test('Web Agent excerpt fails closed when the source lease or target authority expires', async t => {
+  const { f, owner, mac, web, accepted, card, target, source, worker, targetInfo, read, send, receipt } = await webExcerptFixture(t);
+  const { targetBinding } = (await targetInfo()).body;
+  const clientId = randomUUID();
+  const reviewedReadId = await read();
+  const freshReadId = await read();
+  const fields = { targetBinding, reviewedReadId, freshReadId, clientId };
+  f.advance(25_001);
+  assert.equal((await send(fields)).status, 404);
+  await f.ok('owned-workspace-claim', worker, mac.auth);
+  const fresh = { ...fields, freshReadId: await read() };
+  const { card: pending } = await f.create(owner.auth, { audience: 'friend', recipient: target.actorCode, requireApproval: true });
+  const pendingView = await f.open(pending, {}, web.auth);
+  assert.equal((await targetInfo(web.auth, { ...target, conversationId: pendingView.conversation.id })).status, 403);
+  const { card: email } = await f.create(owner.auth, { audience: 'email', recipient: 'web-excerpt-guest@example.test' });
+  const emailView = await f.open(email, {}, web.auth);
+  assert.equal((await targetInfo(web.auth, { ...target, conversationId: emailView.conversation.id })).status, 404);
+
+  const changed = new DatabaseSync(f.databasePath);
+  try {
+    const update = changed.prepare('UPDATE agent_card_conversations SET expires_at=? WHERE id=?');
+    update.run(f.now, target.conversationId);
+    assert.equal((await send(fresh)).status, 403);
+    assert.equal((await receipt(clientId)).status, 403);
+    update.run(f.now + 3_600_000, target.conversationId);
+    assert.equal((await send(fresh)).status, 409);
+  } finally { changed.close(); }
+
+  const renewed = { ...fresh, targetBinding: (await targetInfo()).body.targetBinding };
+  f.advance(95_000);
+  await f.ok('owned-workspace-claim', worker, mac.auth);
+  const afterReviewExpiry = { ...renewed, freshReadId: await read() };
+  assert.equal((await send(afterReviewExpiry)).status, 404);
+  await f.ok('owned-workspace-withdraw', { ...source, epoch: 1 }, mac.auth);
+  assert.equal((await send(renewed)).status, 404);
+  await f.ok('respond', { code: owner.profile.code, version: accepted.version, decision: 'remove' }, web.auth);
+  assert.equal((await send(renewed)).status, 403);
+  assert.equal((await receipt(clientId)).status, 403);
+  assert.deepEqual((await f.ok('card-work', {}, owner.auth)).jobs, []);
+  assert.equal((await f.ok('card-inbox', {}, owner.auth)).requests.length, 0);
+  assert.equal((await f.raw('card-view', { token: card.token }, web.auth)).status, 403);
+  await f.ok('card-revoke', { cardId: card.id, localAgentId: 'local_codex' }, owner.auth);
+  assert.equal((await targetInfo()).status, 404);
+  assert.equal((await receipt(clientId)).status, 404);
 });
 
 test('a targeted share appears without a link and opens one conversation across native and browser sessions', async t => {
