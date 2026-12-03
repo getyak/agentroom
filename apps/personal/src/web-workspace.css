@@ -254,6 +254,40 @@
 .web-owned-chat-timeline { display: flex; flex-direction: column; gap: 9px; }
 .web-owned-chat-timeline .web-message { min-width: 0; overflow-wrap: anywhere; }
 .web-owned-chat-timeline .web-agent-reply { align-self: flex-start; padding: 8px 12px; border: 1px solid var(--web-line); border-radius: 13px 13px 13px 3px; }
+.web-excerpt-trigger { margin-block-start: 6px; }
+.web-excerpt-trigger[hidden] { display: none; }
+.web-excerpt-dialog {
+  width: min(520px, calc(100vw - 28px)); max-height: calc(100dvh - 40px); padding: 0; overflow: hidden;
+  color: var(--web-ink); background: var(--web-panel); border: 1px solid var(--web-line); border-radius: 16px;
+  box-shadow: 0 18px 58px #18241e38;
+}
+.web-excerpt-dialog::backdrop { background: #18241e55; }
+.web-excerpt-dialog .modal-inner { display: flex; flex-direction: column; max-height: calc(100dvh - 42px); overflow: hidden; }
+.web-excerpt-dialog .modal-header {
+  display: flex; justify-content: space-between; align-items: center; flex: none; gap: 12px; padding: 9px clamp(14px, 5vw, 26px);
+}
+.web-excerpt-dialog .modal-header h2 { margin: 0; font-size: 17px; }
+.web-excerpt-dialog .modal-header .icon-button {
+  display: grid; place-items: center; flex: none; width: 44px; height: 44px; padding: 0; color: var(--web-muted);
+  background: transparent; border: 1px solid transparent; border-radius: 8px;
+}
+.web-excerpt-dialog .modal-header .icon-button:hover { background: var(--web-bg); border-color: var(--web-line); }
+.web-excerpt { display: grid; gap: 12px; }
+.web-excerpt-dialog .modal-inner > .web-excerpt { min-height: 0; overflow: auto; padding: 4px clamp(14px, 5vw, 26px) 22px; }
+.web-excerpt p, .web-excerpt blockquote { margin: 0; overflow-wrap: anywhere; }
+.web-excerpt-destination small { display: block; margin-block-start: 3px; color: var(--web-muted); }
+.web-excerpt label { display: grid; min-width: 0; gap: 6px; }
+.web-excerpt :is(textarea, select) {
+  width: 100%; min-width: 0; padding: 9px; color: inherit; font: inherit;
+  background: var(--web-bg); border: 1px solid var(--web-line); border-radius: 8px;
+}
+.web-excerpt textarea { resize: vertical; }
+.web-excerpt blockquote {
+  padding: 12px; border: 1px solid var(--web-line); border-radius: 8px;
+  background: var(--web-tint); white-space: pre-wrap;
+}
+.web-excerpt-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.web-excerpt-actions .web-button { min-height: 44px; }
 .web-agent-reply { align-self: flex-start; max-width: 100%; }
 .web-reply-meta { display: flex; align-items: center; gap: 5px; margin-bottom: 5px; }
 .web-reply-meta .web-icon-button { width: 29px; height: 29px; }

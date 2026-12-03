@@ -73,6 +73,7 @@ export type FriendsState = {
   conversationPreferenceSources?: string[];
   receivedConversations?: ReceivedAgentPage;
   receivedAgentResume?: true;
+  receivedAgentExcerpt?: true;
   ownedAgentThreads?: OwnedThreadPage;
   requestActors?: boolean;
   socialProfile?: SocialProfile;

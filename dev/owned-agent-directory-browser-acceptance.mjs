@@ -272,6 +272,194 @@ try {
   await page.reload();
   await expect(chat).toHaveAttribute('data-thread-id', original.id, { timeout: 25_000 });
   await expect(replies).toHaveCount(2);
+
+  if (!model) {
+    const peerEmail = 'owned-directory-excerpt-peer@example.test';
+    const identity = token();
+    const { challengeId } = await friendAction('auth-start', { email: peerEmail }, identity);
+    const peer = await friendAction('auth-verify', { challengeId, code: codes.get(peerEmail), name: '摘录接收人' }, identity);
+    const peerAction = (action, data) => friendAction(action, data, peer.sessionToken);
+    const viewerAction = async (action, data) => {
+      const response = await context.request.post(endpoint, { headers: { Origin: friends.origin },
+        data: { action, actorCode: owner.profile.code, ...data } });
+      assert.equal(response.status(), 200, action);
+      return response.json();
+    };
+    const { relationship } = await peerAction('request', { code: owner.profile.code, version: 0 });
+    await viewerAction('respond', { code: peer.profile.code, version: relationship.version, decision: 'accept' });
+    const shared = await peerAction('card-create', { clientId: randomUUID(), localAgentId: 'agent_codex', name: '接收摘录的 Agent',
+      description: '隔离测试专用', audience: 'friend', recipient: owner.profile.code });
+    const invitations = await viewerAction('card-received', {});
+    const invitation = invitations.invitations.find(row => row.id === shared.card.id);
+    assert.ok(invitation);
+    const { invitation: accepted } = await viewerAction('card-received-answer', { cardId: invitation.id, decision: 'accept' });
+    assert.ok(accepted.conversationId);
+    assert.equal(accepted.url, shared.url);
+
+    const sourceMessage = workspace.store.get('thread', original.id).messages.find(message => message.role === 'assistant');
+    assert.ok(sourceMessage);
+    const excerpt = '只把这句发给好友 Agent。';
+    const fullSource = `来源保留的第一行。\r\n${excerpt}\r\n不能传给好友的最后一行。`;
+    const writeSource = text => workspace.store.updateThread(original.id, thread => {
+      thread.messages.find(message => message.id === sourceMessage.id).text = text;
+    });
+    writeSource(fullSource);
+    await page.reload();
+    const selectExcerpt = async (selection = excerpt, completeSource = fullSource) => {
+      const reply = replies.filter({ hasText: selection });
+      await expect(reply.getByTestId('web-owned-excerpt-open')).toBeVisible({ timeout: 25_000 });
+      await reply.getByTestId('web-owned-excerpt-open').press('Enter');
+      const pane = page.getByTestId('web-owned-excerpt');
+      const selector = pane.getByTestId('web-owned-excerpt-target');
+      const input = pane.getByTestId('web-owned-excerpt-source');
+      await expect(input).toHaveValue(completeSource.replaceAll('\r\n', '\n'));
+      await input.evaluate((node, selectedText) => {
+        const start = node.value.indexOf(selectedText);
+        node.focus();
+        node.setSelectionRange(start, start + selectedText.length);
+      }, selection);
+      await input.press('Shift');
+      await selector.selectOption(accepted.conversationId);
+      await expect(selector).toHaveValue(accepted.conversationId);
+      await pane.getByTestId('web-owned-excerpt-review').click();
+      await expect(pane.getByTestId('web-owned-excerpt-preview')).toHaveText(selection);
+      await expect(pane).toContainText('摘录接收人');
+      return pane;
+    };
+    const quoteSends = [];
+    const quoteChecks = [];
+    const reopenedSourceCommands = [];
+    let reopening = false;
+    let heldAcceptedReceipt = false;
+    let secondReceiptAccepted = false;
+    const releaseSecondReceipt = Promise.withResolvers();
+    const loseExcerptReceipt = async route => {
+      const input = route.request().method() === 'POST' && route.request().postDataJSON();
+      if (reopening && input?.action === 'owned-workspace-submit') reopenedSourceCommands.push(input);
+      if (input?.action === 'card-received-excerpt-receipt') quoteChecks.push(input);
+      if (input?.action !== 'card-received-send-excerpt') return route.fallback();
+      quoteSends.push(input);
+      const response = await route.fetch();
+      const receipt = await response.json();
+      assert.equal(response.status(), 200, JSON.stringify(receipt));
+      assert.deepEqual(receipt, { accepted: true });
+      if (quoteSends.length === 2) {
+        secondReceiptAccepted = true;
+        await releaseSecondReceipt.promise;
+        return route.fulfill({ response }).catch(() => {});
+      }
+      heldAcceptedReceipt = true;
+      await route.abort('failed');
+    };
+    await page.route(endpoint, loseExcerptReceipt);
+    try {
+      const longSelection = Array.from({ length: 48 }, (_, index) => `第 ${index + 1} 行文字应当可以完整滚动。`).join('\n');
+      const longSource = `开头保留。\n${longSelection}\n结尾保留。`;
+      await page.setViewportSize({ width: 390, height: 516 });
+      writeSource(longSource);
+      await page.reload();
+      const narrow = await selectExcerpt(longSelection, longSource);
+      const narrowSend = narrow.getByTestId('web-owned-excerpt-send');
+      await narrowSend.scrollIntoViewIfNeeded();
+      await expect(narrowSend).toBeInViewport({ ratio: 0.9 });
+      await narrow.press('Escape');
+      await page.setViewportSize({ width: 390, height: 844 });
+      writeSource(fullSource);
+
+      const cancelled = await selectExcerpt();
+      await cancelled.press('Escape');
+      await expect(cancelled).toHaveCount(0);
+      assert.deepEqual(quoteSends, []);
+      assert.equal((await peerAction('card-work', {})).jobs.length, 0);
+
+      const changed = await selectExcerpt();
+      writeSource(fullSource.replace(excerpt, '来源回复在确认之前已经改变。'));
+      await changed.getByTestId('web-owned-excerpt-send').click();
+      await expect(changed).toContainText('来源回复已改变');
+      assert.deepEqual(quoteSends, []);
+      await changed.press('Escape');
+      writeSource(fullSource);
+
+      const pane = await selectExcerpt();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.getByTestId('personal-modal').screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-agent-excerpt-review-390.png') });
+      assert.equal((await peerAction('card-work', {})).jobs.length, 0);
+      await pane.getByTestId('web-owned-excerpt-send').press('Enter');
+      const result = pane.getByTestId('web-owned-excerpt-result');
+      await expect(result).toContainText('暂时无法确认');
+      assert.equal(heldAcceptedReceipt, true);
+      assert.equal(quoteSends.length, 1);
+      assert.equal(quoteSends[0].conversationId, accepted.conversationId);
+      assert.equal(quoteSends[0].threadId, original.id);
+      assert.equal(quoteSends[0].messageId, sourceMessage.id);
+      assert.equal(quoteSends[0].start, fullSource.indexOf(excerpt));
+      assert.equal(quoteSends[0].end, fullSource.indexOf(excerpt) + excerpt.length);
+      assert.ok(!JSON.stringify(quoteSends).includes(excerpt));
+      assert.notEqual(quoteSends[0].reviewedReadId, quoteSends[0].freshReadId);
+      assert.equal(await page.evaluate(value => [location.href, JSON.stringify(history.state),
+        JSON.stringify(sessionStorage), JSON.stringify(localStorage)].some(entry => entry?.includes(value)), excerpt), false);
+      await pane.getByTestId('web-owned-excerpt-receipt').click();
+      await expect(result).toHaveText('摘录已加入原会话。');
+      assert.equal(quoteSends.length, 1);
+      assert.deepEqual(quoteChecks, [{ action: 'card-received-excerpt-receipt', actorCode: owner.profile.code,
+        conversationId: accepted.conversationId, clientId: quoteSends[0].clientId }]);
+
+      const { jobs } = await peerAction('card-work', {});
+      assert.equal(jobs.length, 1);
+      const claim = { jobId: jobs[0].id, claim: token() };
+      const { context: work } = await peerAction('card-claim', claim);
+      assert.equal(work.request, excerpt);
+      await peerAction('card-finish', { ...claim, text: '好友 Agent 已收到选段。' });
+      const received = await context.newPage();
+      try {
+        await received.goto(new URL(await pane.getByTestId('web-owned-excerpt-open-target').getAttribute('href'), friends.origin).href);
+        await expect(received.getByTestId('agent-share-message-visitor')).toHaveText(excerpt, { useInnerText: true });
+        await expect(received.getByTestId('agent-share-message-agent')).toContainText('好友 Agent 已收到选段。');
+      } finally { await received.close(); }
+      await pane.press('Escape');
+
+      const closing = await selectExcerpt();
+      await closing.getByTestId('web-owned-excerpt-send').click();
+      await expect.poll(() => secondReceiptAccepted).toBe(true);
+      await closing.press('Escape');
+      await expect(closing).toHaveCount(0);
+      releaseSecondReceipt.resolve();
+      const pending = chat.getByTestId('web-owned-excerpt-pending');
+      await expect(pending).toBeVisible();
+      await expect(pending).toBeFocused();
+      await page.getByTestId('web-nav-agents').click();
+      await expect(page).toHaveURL(/view=agents/);
+      reopening = true;
+      await sourceRow.getByTestId('web-owned-agent-open').click();
+      await expect(pending).toBeVisible();
+      await page.reload();
+      await expect(pending).toBeVisible();
+      await expect(replies.first().getByTestId('web-owned-excerpt-open')).toBeHidden();
+      await expect.poll(() => reopenedSourceCommands.length).toBeGreaterThan(0);
+      assert.ok(reopenedSourceCommands.every(input => input.operation === 'read' && input.threadId === original.id));
+      assert.equal(await page.evaluate(value => [JSON.stringify(history.state), JSON.stringify(sessionStorage),
+        JSON.stringify(localStorage)].some(entry => entry?.includes(value)), excerpt), false);
+      await pending.click();
+      await expect(closing.getByTestId('web-owned-excerpt-source')).toHaveCount(0);
+      await closing.getByTestId('web-owned-excerpt-receipt').click();
+      await expect(closing.getByTestId('web-owned-excerpt-result')).toHaveText('摘录已加入原会话。');
+      assert.equal(quoteSends.length, 2);
+      assert.equal(quoteChecks.at(-1).clientId, quoteSends[1].clientId);
+      assert.notEqual(quoteSends[0].clientId, quoteSends[1].clientId);
+      const queued = (await peerAction('card-work', {})).jobs;
+      assert.equal(queued.length, 1);
+      const claimAfterClosing = { jobId: queued[0].id, claim: token() };
+      const { context: confirmedWork } = await peerAction('card-claim', claimAfterClosing);
+      assert.equal(confirmedWork.request, excerpt);
+      await peerAction('card-finish', { ...claimAfterClosing, text: '收到第二次明确提交的选段。' });
+      await closing.press('Escape');
+    } finally {
+      releaseSecondReceipt.resolve();
+      writeSource(sourceMessage.text);
+      await page.unroute(endpoint, loseExcerptReceipt);
+    }
+    console.log('PASS owned Agent excerpt confirms only the selected range and recovers accepted receipts after transport loss, dismissal, navigation and reload');
+  }
   await page.screenshot({ path: join(AGENTROOM_EVIDENCE_DIR, 'owned-workspace-chat-390.png') });
   await expect.poll(async () => (await (await mobile('/state', phone.deviceToken)).json()).indexedThreadIds)
     .toContain(original.id);

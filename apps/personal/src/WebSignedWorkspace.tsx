@@ -186,6 +186,7 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
     <Suspense fallback={<p className="web-view-loading" role="status">正在打开页面…</p>}>{inboxOpen && <ConversationWorkspace route={route} profile={profile}
       agents={agents} people={people} rooms={state.rooms ?? []} friendInbox={state.friendInbox} receivedConversations={state.receivedConversations}
       receivedAgentResume={receivedAgentResume}
+      receivedAgentExcerpt={state.receivedAgentExcerpt}
       ownedAgentThreads={state.ownedAgentThreads}
       runners={runners ?? []} loadingAgents={!catalog && !error} loadingRunners={!runners && !runnerError}
       error={error} runnerError={runnerError} go={go} onReload={reload} onRead={onRead} onSessionChanged={onSessionChanged} />}
@@ -233,11 +234,12 @@ export function WebSignedWorkspace({ state, profile, onSessionChanged }: {
 type InboxRow = { id: string; name: string; description?: string; status?: string; unreadCount?: number; unread?: boolean; symbol: ReactNode; preferenceKey?: string; href?: string; route?: Route };
 type InboxKind = Destination | "shared";
 
-function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, receivedAgentResume, ownedAgentThreads, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
+function ConversationWorkspace({ route, profile, agents, people, rooms, friendInbox, receivedConversations, receivedAgentResume, receivedAgentExcerpt, ownedAgentThreads, runners, loadingAgents, loadingRunners, error, runnerError, go, onReload, onRead, onSessionChanged }: {
   route: Route; profile: Person; agents: WebAgent[]; people: Person[]; rooms: FriendRoomSummary[]; runners: PairedRunner[];
   friendInbox?: FriendsState["friendInbox"];
   receivedConversations?: FriendsState["receivedConversations"];
   receivedAgentResume?: true;
+  receivedAgentExcerpt?: true;
   ownedAgentThreads?: FriendsState["ownedAgentThreads"];
   loadingAgents: boolean; loadingRunners: boolean; error: string; runnerError: string; go: (route: Route) => void;
   onReload: () => void; onRead: () => void; onSessionChanged: () => void;
@@ -353,6 +355,7 @@ function ConversationWorkspace({ route, profile, agents, people, rooms, friendIn
         workspaceSource && workspaceAgent ? <WebOwnedWorkspaceChat key={JSON.stringify([profile.code, route.workspace, route.thread])} actorCode={profile.code}
           sourceId={workspaceSource} agentId={workspaceAgent} initialThreadId={route.thread} returnToInbox={route.fromInbox}
           onClose={route.fromInbox ? back : () => go({ view: route.thread === undefined ? "agents" : "requests" })}
+          excerptTargets={receivedAgentExcerpt ? shared : undefined}
           onSessionChanged={onSessionChanged} /> :
         person ? <div className="web-conversation-pane web-friend-chat"><Friends key={person.code} browser initialChat={{ actorCode: profile.code, person }} webWorkspace={{ onCloseChat: back }} /></div> :
         route.group ? <section className="web-conversation-pane web-group-chat" aria-label="好友群会话" data-testid="web-group-chat"><Friends key={route.group} browser

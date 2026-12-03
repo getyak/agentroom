@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ArrowUp, Bot } from "lucide-react";
+import { ArrowLeft, ArrowUp, Bot, Forward } from "lucide-react";
 import { RequestError } from "./api";
 import { submitComposerOnEnter } from "./ComposerEmojiButton";
 import { RichText } from "./Markdown";
@@ -8,15 +8,20 @@ import { WebConversationOptions } from "./WebConversationOptions";
 import { useConversationPreferences } from "./conversation-preferences";
 import { clearOwnedSendReceipt, ownedSendReceiptExpired, readOwnedSendReceipt, storeOwnedSendReceipt,
   type OwnedSendReceipt } from "./owned-workspace-send-history";
+import type { useReceivedConversations } from "./use-received-conversations";
+import { WebAgentExcerpt, type WebExcerptSource } from "./WebAgentExcerpt";
+import { clearOwnedExcerptReceipt, readOwnedExcerptReceipt, writeOwnedExcerptReceipt,
+  type OwnedExcerptReceipt } from "./owned-workspace-excerpt-receipts";
 
 type PendingSend = { receipt: OwnedSendReceipt; state: "checking" | "unknown"; expiredDuringLookup?: true };
 
-export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, onClose, onSessionChanged }: {
+export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThreadId, returnToInbox, excerptTargets, onClose, onSessionChanged }: {
   actorCode: string;
   sourceId: string;
   agentId: string;
   initialThreadId?: string;
   returnToInbox?: boolean;
+  excerptTargets?: ReturnType<typeof useReceivedConversations>;
   onClose: () => void;
   onSessionChanged: () => void;
 }) {
@@ -30,6 +35,11 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
+  const [excerptDialog, setExcerptDialog] = useState<{ source: WebExcerptSource } | { recovery: OwnedExcerptReceipt }>();
+  const [excerptAttempt, setExcerptAttempt] = useState(() => readOwnedExcerptReceipt(
+    { actorCode, sourceId, agentId, threadId: initialThreadId }));
+  const excerptAttemptRef = useRef(excerptAttempt);
+  const pendingExcerptButton = useRef<HTMLButtonElement>(null);
   const threadRef = useRef<OwnedWorkspaceThread | undefined>(undefined);
   const lifecycle = useRef<AbortController | undefined>(undefined);
   const pendingRef = useRef(pending);
@@ -62,7 +72,10 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
       onSessionChanged();
       return;
     }
-    if (error instanceof RequestError && error.status === 404) replace(undefined);
+    if (error instanceof RequestError && error.status === 404) {
+      setExcerptDialog(current => current && "recovery" in current ? current : undefined);
+      replace(undefined);
+    }
     setError(error instanceof RequestError ? error.message : "工作区连接中断，请重试。");
   }, [clearPending, onSessionChanged, replace]);
 
@@ -104,7 +117,7 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
             }
           }
         }
-        const threadId = confirmed?.threadId ?? threadRef.current?.id ?? initialThreadId;
+        const threadId = confirmed?.threadId ?? threadRef.current?.id ?? initialThreadId ?? excerptAttemptRef.current?.threadId;
         if (pendingRef.current?.state === "unknown" && threadId === undefined) return;
         const next = await openOwnedWorkspaceThread(actorCode, sourceId, agentId, threadId !== undefined
           ? { operation: "read", threadId, clientId: crypto.randomUUID() }
@@ -177,6 +190,23 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
     setRetry(value => value + 1);
   }
 
+  function beginExcerpt(threadId: string, conversationId: string, clientId: string) {
+    if (excerptAttemptRef.current || threadRef.current?.id !== threadId) return false;
+    const attempt = { actorCode, sourceId, agentId, threadId, conversationId, clientId };
+    if (!writeOwnedExcerptReceipt(attempt)) return false;
+    excerptAttemptRef.current = attempt;
+    setExcerptAttempt(attempt);
+    return true;
+  }
+
+  function finishExcerpt(clientId: string) {
+    const attempt = excerptAttemptRef.current;
+    if (attempt?.clientId !== clientId) return;
+    clearOwnedExcerptReceipt(attempt);
+    excerptAttemptRef.current = undefined;
+    setExcerptAttempt(undefined);
+  }
+
   return <section className="web-chat" aria-label="Mac 工作区会话" data-testid="web-owned-workspace-chat" data-thread-id={thread?.id}>
     <header className="web-chat-header">
       <button className="web-icon-button web-chat-back" type="button" onClick={onClose}
@@ -197,10 +227,23 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         {thread?.messages.map(message => <div key={message.id} data-testid="web-owned-chat-message" data-author={message.role}
           className={`web-message ${message.role === "user" ? "web-user-message" : "web-agent-reply"}`}>
           <RichText text={message.text} />
+          {excerptTargets && message.role === "assistant" && !thread.truncated && thread.readRequestId && message.text.trim() &&
+            <button type="button" className="web-button web-excerpt-trigger" data-testid="web-owned-excerpt-open"
+              hidden={Boolean(excerptAttempt)}
+              onClick={() => {
+                const reviewedReadId = thread.readRequestId;
+                if (reviewedReadId) setExcerptDialog({ source: { threadId: thread.id, messageId: message.id, reviewedReadId, text: message.text } });
+              }}>
+              <Forward size={15} aria-hidden="true" />发送摘录
+            </button>}
         </div>)}
       </div>
     </div>
     <form className="web-composer" onSubmit={send}>
+      {excerptTargets && excerptAttempt && <div className="web-inline-status">
+        <button ref={pendingExcerptButton} type="button" className="web-button" data-testid="web-owned-excerpt-pending"
+          onClick={() => setExcerptDialog({ recovery: excerptAttempt })}>核对上次摘录的发送结果</button>
+      </div>}
       {organization.error && <p role="alert">{organization.error}</p>}
       {error && <div className="web-inline-status" role="alert"><p>{error}</p>
         {!pending && <button className="web-button" type="button" disabled={sending} onClick={() => setRetry(value => value + 1)}>重试</button>}</div>}
@@ -220,5 +263,12 @@ export function WebOwnedWorkspaceChat({ actorCode, sourceId, agentId, initialThr
         </button>
       </div>
     </form>
+    {excerptDialog && excerptTargets && <WebAgentExcerpt actorCode={actorCode} sourceId={sourceId} agentId={agentId}
+      {...excerptDialog} conversations={excerptTargets.chats} hasMore={excerptTargets.hasMore} onMore={excerptTargets.loadMore}
+      onBegin={beginExcerpt} onFinished={finishExcerpt}
+      onClose={() => {
+        setExcerptDialog(undefined);
+        if (excerptAttemptRef.current) window.requestAnimationFrame(() => pendingExcerptButton.current?.focus());
+      }} onSessionChanged={onSessionChanged} />}
   </section>;
 }
