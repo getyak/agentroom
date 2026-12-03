@@ -253,6 +253,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(message("Hello from the iPhone account.", in: app), timeout: 8)
         wait(message("Queued follow-up", in: app), timeout: 8)
         XCTAssertEqual(composer.value as? String, "Next draft")
+        composer.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "Next draft".count))
+        XCTAssertNotEqual(composer.value as? String, "Next draft")
         let received: Status = try await read("read-friend", at: endpoint)
         XCTAssertTrue(received.ok)
     }

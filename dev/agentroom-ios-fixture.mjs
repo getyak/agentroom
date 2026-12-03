@@ -542,11 +542,17 @@ control = createServer(async (request, response) => {
     }
     if (command === 'prepare-im') {
       timeOffset += 60_001; // Each isolated app signs in with the same test email.
+      const phoneAuth = { bearer: phone.sessionToken };
       const lookup = await friend({ action: 'lookup', code: phone.profile.code }, peerAuth);
       if (lookup.relationship?.state !== 'accepted') {
         const { relationship } = await friend({ action: 'request', code: phone.profile.code, version: 0 }, peerAuth);
         await friend({ action: 'respond', code: peer.profile.code, version: relationship.version, decision: 'accept' },
-          { bearer: phone.sessionToken });
+          phoneAuth);
+      }
+      const scope = { key: 'direct/' + peer.profile.code, actorCode: phone.profile.code };
+      const { draft } = await friend({ action: 'conversation-draft', ...scope }, phoneAuth);
+      if (draft.text) {
+        await friend({ action: 'conversation-draft-set', ...scope, version: draft.version, text: '' }, phoneAuth);
       }
       return responseJSON(response, { ok: true });
     }
