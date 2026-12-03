@@ -78,10 +78,19 @@ function verifyTagSource(target, revision) {
 }
 
 function existingRelease(target) {
-  const pages = JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repository}/releases?per_page=100`]));
+  const pages = JSON.parse(gh(['api', '--paginate', '--slurp', '--header', 'Cache-Control: no-cache',
+    `repos/${repository}/releases?per_page=100`]));
   const matches = pages.flat().filter(item => item.tag_name === target.tag);
   if (matches.length > 1) throw new Error('Multiple GitHub releases exist for this tag.');
   return matches[0];
+}
+
+export async function waitForCreatedRelease(find, pause = delay) {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    if (attempt > 0) await pause(2000);
+    const release = find();
+    if (release) return release;
+  }
 }
 
 async function verifyExistingRelease(release, target, revision) {
@@ -141,9 +150,19 @@ async function publish(folder, target, revision) {
       if (error.code === 'ENOENT') return null;
       throw error;
     });
-    gh(['release', 'create', target.tag, '--repo', repository, '--verify-tag', '--draft',
-      '--title', `AgentRoom ${target.version} for macOS`, ...(notes ? ['--notes', notes] : ['--generate-notes']), ...channel]);
-    release = existingRelease(target);
+    let createError;
+    try {
+      gh(['release', 'create', target.tag, '--repo', repository, '--verify-tag', '--draft',
+        '--title', `AgentRoom ${target.version} for macOS`, ...(notes ? ['--notes', notes] : ['--generate-notes']), ...channel]);
+    } catch (error) {
+      createError = error;
+    }
+    // The authenticated listing can lag creation, including after a timed-out create.
+    release = await waitForCreatedRelease(() => existingRelease(target));
+    if (!release) {
+      if (createError) throw createError;
+      throw new Error('GitHub did not expose the newly created release draft.');
+    }
   }
   if (!release?.draft || release.prerelease !== target.prerelease ||
       release.assets.some(asset => !files.some(file => file.name === asset.name))) {
