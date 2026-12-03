@@ -197,32 +197,50 @@ export function useAccountConversationDraft(actorCode: string | undefined, key: 
       if (!requestedScope.current && delivery.generation === edits.current) edit("");
       return;
     }
-    const account = getSnapshot().state;
+    const snapshot = getSnapshot();
+    const account = snapshot.state;
     if (ownDraftScope(account) !== receipt.identity || account?.profile?.code !== receipt.actorCode) return;
     const savedScope = receiptScope(receipt);
-    if (worker.current?.scope === savedScope && requestedScope.current === savedScope && delivery.generation !== undefined) {
-      if (delivery.generation === edits.current) edit("");
-      return;
+    const applyingHere = worker.current?.scope === savedScope && requestedScope.current === savedScope && delivery.generation !== undefined;
+    if (applyingHere) {
+      if (delivery.generation !== edits.current) return;
+      apply(current => editAccountDraft(current, ""));
+    } else {
+      const local = readLocalDraft(savedScope);
+      if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
+      if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
+      const remembered = recentDrafts.current.values.get(savedScope);
+      if (remembered && (receipt.editId && receipt.editId === remembered.editId ||
+          receipt.version !== undefined && receipt.version === remembered.draft.version)) {
+        recentDrafts.current.values.delete(savedScope);
+      }
     }
+    const clearedGeneration = edits.current;
+    const workerInScope = () => requestedScope.current === savedScope && worker.current?.scope === savedScope &&
+      getSnapshot().browserAuthEpoch === snapshot.browserAuthEpoch ? worker.current : undefined;
 
-    // A receipt can arrive after leaving the composer, or can be recovered after a relaunch.
-    // Use the original draft version so a newer edit from any device survives the clear.
-    const local = readLocalDraft(savedScope);
-    if (local && (!receipt.editId || local.editId !== receipt.editId)) return;
-    if (local) storeLocalDraft(savedScope, { text: "", dirty: false });
-    const remembered = recentDrafts.current.values.get(savedScope);
-    if (remembered && (receipt.editId && receipt.editId === remembered.editId ||
-        receipt.version !== undefined && receipt.version === remembered.draft.version)) {
-      recentDrafts.current.values.delete(savedScope);
-    }
+    // Send this receipt separately from the editor's debounce so it can complete after navigation.
     if (receipt.version !== undefined || receipt.editId) {
       void friendAction<DraftReply>("conversation-draft-clear", {
         actorCode: receipt.actorCode, key: receipt.key, version: receipt.version, editId: receipt.editId,
-      }).then(() => {
-        if (worker.current?.scope === savedScope) worker.current.schedule(true);
-      }).catch(() => {});
+      }).then(({ draft }) => {
+        const currentWorker = workerInScope();
+        if (!currentWorker || draft.key !== receipt.key) return;
+        if (applyingHere) apply(current => saveAccountDraft(current, draft));
+        currentWorker.schedule(!applyingHere);
+      }).catch(error => {
+        const currentWorker = workerInScope();
+        if (!currentWorker) return;
+        if (applyingHere && clearedGeneration === edits.current && error instanceof RequestError &&
+            error.code === "friend_state_changed") {
+          apply(current => ({ ...current, dirty: false, conflict: undefined }));
+        }
+        currentWorker.schedule(true);
+      });
+    } else if (applyingHere) {
+      workerInScope()?.schedule(true);
     }
-  }, [edit, getSnapshot]);
+  }, [apply, edit, getSnapshot]);
   const useRemote = () => apply(useOtherAccountDraft, true);
   const keepLocal = () => { apply(keepLocalAccountDraft, true); worker.current?.schedule(); };
 

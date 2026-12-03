@@ -14,7 +14,7 @@ const { expect, _electron, request } = loadDesktop('@playwright/test');
 process.umask(0o077);
 const profile = await mkdtemp(join(AGENTROOM_EVIDENCE_DIR, 'draft-desktop-'));
 const codes = new Map();
-let clock = Date.now(), service, app, browser, page;
+let clock = Date.now(), service, app, browser, page, originalChat;
 const email = 'native-drafts@example.test';
 const name = 'Native Drafts';
 
@@ -70,6 +70,7 @@ try {
     binding: { type: 'local', localAgentId: 'codex' }, clientId: randomUUID() });
   const createChat = contact => desktop('/chats', { kind: 'direct', memberIds: [contact.id], clientId: randomUUID() });
   const [firstChat, secondChat] = [await createChat(agent), await createChat(second)];
+  originalChat = firstChat.id;
   await app.close();
   app = undefined;
 
@@ -120,6 +121,13 @@ try {
   const delivered = await desktop('/threads/' + firstChat.id);
   assert.equal(delivered.messages.filter(message => message.role === 'user' && message.text === seed + '.').length, 1);
   console.log('PASS a real Codex send clears only the original draft and preserves the other composer');
+} catch (error) {
+  if (originalChat && page) {
+    const thread = await desktop('/threads/' + originalChat).catch(() => undefined);
+    console.error('Original workspace after failure', JSON.stringify({ status: thread?.status,
+      userMessages: thread?.messages?.filter(message => message.role === 'user').length }));
+  }
+  throw error;
 } finally {
   await app?.close();
   await browser?.dispose();
