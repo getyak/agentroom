@@ -21,7 +21,8 @@ struct RoomAgentMarkdownBlock {
 
     static func parse(_ source: String) -> [Self]? {
         let mayContainBlocks = source.contains(where: { $0.isNewline || "#>-+*`~".contains($0) })
-            || source.first?.isNumber == true || source.hasPrefix("    ") || source.hasPrefix("\t")
+            || source.drop(while: { $0 == " " }).first?.isNumber == true
+            || source.hasPrefix("    ") || source.hasPrefix("\t")
         guard mayContainBlocks,
               let document = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .full)) else {
             return nil
@@ -65,6 +66,8 @@ struct RoomAgentMarkdownBlock {
                                 isQuote: ancestorKinds.contains(.blockQuote), listItem: item))
         }
 
+        // Preserve readable text when the reply contains only decorative separators.
+        guard blocks.contains(where: { $0.style != .divider }) else { return nil }
         return blocks.contains { $0.style != .paragraph || $0.isQuote || $0.listItem != nil } ? blocks : nil
     }
 }

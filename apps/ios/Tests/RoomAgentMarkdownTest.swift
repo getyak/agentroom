@@ -41,6 +41,8 @@ struct RoomAgentMarkdownTest {
         precondition(blocks[9].style == .divider)
         precondition(RoomAgentMarkdownBlock.parse("Hello **world**.\nStill inline.") == nil)
         precondition(RoomAgentMarkdownBlock.parse("Use a - separator.") == nil)
+        precondition(RoomAgentMarkdownBlock.parse("---") == nil)
+        precondition(RoomAgentMarkdownBlock.parse("  1. First")?.first?.listItem?.marker == "1.")
         precondition(RoomAgentMarkdownBlock.parse("| A | B |\n|---|---|\n| c | d |") == nil)
         print("Agent Markdown blocks, preserved inline formatting, and original-text fallback passed.")
     }
