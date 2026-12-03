@@ -610,7 +610,7 @@ Explicit role planning now accepts 0–3 model-authored roles; a proposed group 
 | `card-received-handoff` | `actorCode, token, conversationId` | `{handoff}`，仅原生账号可打开已经有权访问的接收会话。窗口会话绑定到签发本次交接的账号登录 |
 | `card-received-resume` | `actorCode, conversationId, sessionBinding?` | 仅当前已验证的浏览器会话。先按账号与确切原对话返回 `{cardId, ownerCode, card, view, sessionBinding}`，待批准时另含 `pendingManageUrl`。再带会话绑定核对原对话并返回 `{confirmed:true}`。两步都核对受众与会话，均不创建对话、工作任务或 Cookie |
 
-邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
+邀请含 `id`、`owner {code,name}`、`agent {id,name,description,profile?}`、`audience`、`status` 和毫秒时间戳 `createdAt`。状态为 `pending`、`accepted`、`declined`、`awaiting_approval`、`denied` 或 `expired`。 联系人界面按分享人和 `agent.id` 归组。该标识按所有者、创建分享的设备和本机 Agent 确定。每份邀请以自身的 `id`、渠道、期限和会话处理。已有对话时返回 `conversationId`、`expiresAt` 和签名名片 URL。接受与原链接共用同一收到的会话，重复接受不会延长授权。拒绝后同一邀请的预览返回 `declined: true`，重新邀请需要主人创建一张新名片。名片撤销、好友关系移除后当前收件列表会更新。公开访客名片仍按链接访问。
 
 桌面从收件列表打开对话时，主进程负责申请和交接，渲染进程无法取得交接凭据。退出登录、远程撤销该登录会话或登录到期后，未兑换的交接和已兑换的窗口权限均失效。其他仍有效的设备会话可以继续访问原对话。
 

@@ -99,7 +99,7 @@ try {
   const revokedCard = await shareWith(recipient, 'Revoked Agent');
   const otherCard = await shareWith(outsider, 'Other account Agent');
   const invitations = page.getByTestId('received-agent-invitations');
-  const row = card => invitations.getByTestId('received-agent-row').filter({ hasText: card.name });
+  const row = card => invitations.getByTestId('received-agent-row').and(page.locator(`[data-invitation-id="${card.id}"]`));
   async function signIntoFriends(email, name) {
     await page.getByTestId('im-nav-contacts').click();
     await page.getByTestId('im-friends-open').click();
@@ -115,6 +115,9 @@ try {
   await signIntoFriends(recipient, 'Native card recipient');
   const ownerGroup = invitations.getByTestId('received-agent-owner');
   await expect(ownerGroup).toHaveAttribute('data-owner-code', owner.profile.code);
+  await expect(ownerGroup.getByTestId('received-agent-card')).toHaveCount(1);
+  await expect(ownerGroup.getByTestId('received-agent-row')).toHaveCount(3);
+  await expect(row(acceptedCard)).toContainText(acceptedCard.name);
   const localAccount = (await request({ path: '/api/friends', method: 'GET' })).body;
   const legacyLabel = await request({ path: '/api/contact-labels', method: 'POST', body: {
     action: 'assign', target: JSON.stringify(['friends', localAccount.origin, localAccount.profile.code, owner.profile.code]), name: 'Legacy',

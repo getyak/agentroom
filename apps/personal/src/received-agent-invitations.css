@@ -2,8 +2,12 @@
 .received-agent-invitations h4 { margin: 10px 0 3px; font-size: 13px; font-weight: 620; }
 .received-agent-invitations .received-agent-owner-code { margin: 0 0 4px; color: var(--friends-muted, #52625a); font-size: .79rem; overflow-wrap: anywhere; }
 .received-agent-owner-code bdi { font-variant-numeric: tabular-nums; }
+.received-agent-card { display: grid; gap: 6px; padding-block: 8px; min-width: 0; }
+.received-agent-card + .received-agent-card,
+.received-agent-card > .received-agent-row + .received-agent-row { border-top: 1px solid var(--friends-border, #dbe4dd); }
+.received-agent-card > .received-agent-row + .received-agent-row { padding-top: 6px; }
 .received-agent-row { flex-wrap: wrap; }
-.received-agent-row > .friends-button { box-sizing: border-box; min-height: 44px; }
+.received-agent-row > .friends-button, .received-agent-row .friends-actions > button { box-sizing: border-box; min-width: 44px; min-height: 44px; }
 .received-agent-identity { display: flex; min-width: 0; align-items: center; gap: 9px; }
 .received-agent-identity > span:last-child { min-width: 0; overflow-wrap: anywhere; }
 .received-agent-state { font-weight: 620; }

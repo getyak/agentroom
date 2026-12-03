@@ -66,6 +66,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     private struct ReceivedAgents: Decodable {
         let ownerCode: String
         let accepted: String
+        let repeated: String
         let declined: String
         let revocable: String
         let alternate: String
@@ -405,6 +406,15 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let ownerCode = identified("room-contact-friend-code", in: app)
         wait(ownerCode)
         XCTAssertTrue(ownerCode.label.contains(received.ownerCode))
+        wait(identified("room-received-agent-accept-" + received.accepted, in: app))
+        let researchCards = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND label CONTAINS %@", "room-received-agent-card-", "Research Agent"
+        ))
+        wait(researchCards.firstMatch)
+        XCTAssertEqual(researchCards.count, 1)
+        tap(identified("room-received-agent-decline-" + received.repeated, in: app))
+        let repeatedStatus = identified("room-received-agent-status-" + received.repeated, in: app)
+        XCTAssertTrue(repeatedStatus.wait(for: \.label, toEqual: "Declined", timeout: 25))
         wait(identified("room-received-agent-accept-" + received.accepted, in: app))
         if inference != nil { wait(identified("room-received-agent-approval-policy", in: app)) }
         capture("Received Agents under their owner", in: app)

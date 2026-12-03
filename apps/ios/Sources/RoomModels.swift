@@ -880,8 +880,10 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     }
 
     enum Decision: String, Sendable { case accept, decline }
+    enum Audience: String, Decodable, Sendable { case friend, email }
 
     struct Agent: Decodable, Sendable {
+        let id: String?
         let name: String
         let description: String
     }
@@ -889,6 +891,8 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let id: String
     let owner: RoomAccount
     let agent: Agent
+    let audience: Audience?
+    let createdAt: Date?
     let status: Status
     let conversationId: String?
     let conversationUpdatedAt: Date?
@@ -898,6 +902,7 @@ struct RoomReceivedAgentInvitation: Decodable, Identifiable, Sendable {
     let requiresApproval: Bool?
     let url: URL?
 
+    var sharedAgentKey: String { agent.id.flatMap { $0.isEmpty ? nil : $0 } ?? id }
     var canOpenChat: Bool { url != nil && conversationId != nil }
     var waitsForFirstApproval: Bool { requiresApproval == true && expiresAt == nil }
 
