@@ -23,6 +23,9 @@ struct RoomMatrixContactEvidenceTest {
         guard let state = Evidence.currentState(events, roomId: room, own: initiator) else {
             preconditionFailure("Expected an encrypted two-person contact room")
         }
+        precondition(state.peer(for: initiator) == recipient)
+        precondition(state.peer(for: recipient) == initiator)
+        precondition(state.peer(for: "@other:example.test") == nil)
         precondition(Evidence.currentState(events, roomId: room, own: "@other:example.test") == nil)
         precondition(Evidence.currentState(events + [invited], roomId: room, own: initiator) == nil)
         precondition(Evidence.currentState(events.dropLast() + [event("$left", "m.room.member", initiator, key: initiator,
@@ -57,6 +60,11 @@ struct RoomMatrixContactEvidenceTest {
         let clear = event("$notice", "m.room.message", recipient, body: body)
         let wire = encrypted("$notice")
         let legacy = encrypted("$legacy")
+        let legacyPointer = Evidence.LegacyPointer(eventId: "$legacy")
+        precondition(Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: legacy, scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$legacy", sender: initiator), scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$other"), scope: state))
+        precondition(!Evidence.matchesLegacyHistoryPointer(legacyPointer, wire: encrypted("$legacy", redacted: true), scope: state))
         func accepts(_ n: RoomMatrixContactEvent = wire, _ l: RoomMatrixContactEvent = legacy,
                      _ c: RoomMatrixContactEvent = clear, _ p: Evidence.Pointer = pointer) -> Bool {
             Evidence.accepts(pointer: p, notice: n, legacy: l, decrypted: c, scope: state, membership: memberIds)

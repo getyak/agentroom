@@ -238,6 +238,12 @@ export class PersonalHost {
     return tracked;
   }
 
+  updateWorkspaceMatrixConnection(connection: { origin: string; userId: string } | undefined) {
+    if (this.state === "ready" && this.child) this.child.postMessage({
+      type: "workspace-matrix-connection", ownerId: this.ownerId, connection,
+    });
+  }
+
   reportArtifactPreview(workId: string, revisionId: string, checks: unknown) {
     if (this.state === "ready" && this.child) this.child.postMessage({ type: "artifact-preview-result", workId, revisionId, checks });
   }

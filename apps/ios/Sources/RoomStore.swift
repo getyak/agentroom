@@ -45,6 +45,7 @@ final class RoomStore {
     private(set) var groupDetails: [String: FriendGroupDetail] = [:]
     private(set) var approvals: [RoomApproval] = []
     private(set) var sources: [RoomSource] = []
+    private(set) var discoveredMatrixConnections: [AccountSourceDirectory.MatrixConnection] = []
     private(set) var messages: [String: [RoomMessage]] = [:]
     private(set) var incomingInvite: RoomInvitePreview?
     private(set) var incomingSharedCard: RoomSharedPreview?
@@ -77,12 +78,13 @@ final class RoomStore {
     }
 
     var matrixOwner: RoomMatrixOwner? {
-        guard let account, session?.code == account.profile.code else { return nil }
+        guard let account, session?.code == account.profile.code,
+              contactState?.auth?.signedIn == true, contactState?.profile?.code == account.profile.code else { return nil }
         return RoomMatrixOwner(origin: account.origin, code: account.profile.code)
     }
 
     var canConnectManagedMatrix: Bool {
-        matrixOwner != nil && contactState?.auth?.signedIn == true && contactState?.managedMatrix == true
+        matrixOwner != nil && contactState?.managedMatrix == true
     }
 
     func connectManagedMatrix(_ matrix: RoomMatrixTransport, owner: RoomMatrixOwner) async {
@@ -723,11 +725,16 @@ final class RoomStore {
         let service = FriendsTransport(http: http, origin: current.origin)
         let lists: [String: [String]] = supportsSourceRetirement && !sourceCredentials.isEmpty
             ? ["knownSourceIds": sourceCredentials.prefix(100).map(\.sourceId)] : [:]
-        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token, lists: lists),
-           account?.token == current.token {
-            let removed = forgetRetiredSources(directory.retiredSourceIds ?? [])
+        let flags = contactState?.mobileSourceDiscovery == true ? ["includeDiscovered": true] : [:]
+        if let directory = try? await service.action(AccountSourceDirectory.self, "mobile-source-list", token: current.token,
+                                                      flags: flags, lists: lists),
+           !Task.isCancelled, account?.token == current.token {
+            _ = forgetRetiredSources(directory.retiredSourceIds ?? [])
             accountSources = directory.sources.filter { !retiredSourceIds.contains($0.id) }
-            if removed { rebuild() }
+            discoveredMatrixConnections = (directory.matrixConnections ?? []).filter { connection in
+                connection.origin.scheme == "https" && RoomHTTP.origin(connection.origin.absoluteString) == connection.origin
+            }
+            rebuild()
         }
         for source in sourceCredentials {
             if Task.isCancelled { break }
@@ -3102,6 +3109,7 @@ final class RoomStore {
         noticeFocus = nil
         noticeApprovalAuthority = nil
         accountSources = []
+        discoveredMatrixConnections = []
         retiredSourceIds = []
         messages = [:]
         receipts = [:]
@@ -3565,10 +3573,13 @@ final class RoomStore {
         }
         let paired = Set(sourceCredentials.map(\.sourceId))
         for published in accountSources where !paired.contains(published.id) {
-            sources.append(.init(id: published.id, name: published.name, status: "pairing required"))
+            let pairingOrigin = published.origin.flatMap { RoomHTTP.origin($0.absoluteString) }
+            sources.append(.init(id: published.id, name: published.name, status: published.connectionStatus,
+                                 pairingOrigin: pairingOrigin, paired: false))
             agents += published.agents.map {
                 .init(id: published.id + "/" + $0.id, name: $0.name, summary: $0.description,
-                      source: published.name, status: "pairing required")
+                      source: published.name, status: published.connectionStatus, workspaceToPair: pairingOrigin,
+                      discoveredWithoutConnection: pairingOrigin == nil)
             }
         }
         for (id, cached) in sharedCards where cached.canRead {

@@ -739,6 +739,8 @@ Friends 快照的 `receivedConversations` 带当前账号仍可查看的已接�
 
 ## iPhone companion
 
+The native Mac workspace publishes a private discovery record to its verified Friends account at launch and refreshes it while signed in. The record contains the Mac name, Agent names and availability, and the HTTPS homeserver and Matrix ID of a connected self-managed account when available. Source IDs stay stable across launches. Another verified native device on the same Friends account can read the record using `mobile-source-list {includeDiscovered:true}`. Discovery records persist while offline and can be removed using `mobile-source-remove`. Discovery gives no access to conversations, device credentials, or execution.
+
 The Mac workspace can serve the iPhone through a separate loopback listener. Put a regular file named `mobile-companion.json` in the selected personal workspace directory with mode `0600` and the same OS owner as AgentRoom. AgentRoom loads the file when the workspace starts. The settings are:
 
 | Field | Meaning |

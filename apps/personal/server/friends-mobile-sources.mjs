@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { APIError, digest } from './store.mjs';
 
 const proofLifetime = 60_000;
+const discoveryOnlineWindow = 100_000;
 const sourceIdPattern = /^[A-Za-z0-9_-]{1,128}$/;
 export const mobileThreadIndexBatchSize = 50;
 const invalid = () => new APIError(400, 'mobile_invalid_source', '工作区信息无效');
@@ -10,6 +11,31 @@ const retiredSource = () => new APIError(403, 'mobile_source_retired', '此工�
 const missingSource = () => new APIError(404, 'mobile_source_unavailable', '此工作区当前不可用');
 const changedIndex = () => new APIError(409, 'mobile_thread_index_changed', '工作区会话目录已变化，请重新同步');
 const indexedId = value => typeof value === 'string' && sourceIdPattern.test(value);
+
+function matrixConnection(value) {
+  if (value === undefined) return null;
+  if (!value || typeof value !== 'object' || Object.keys(value).length !== 2 ||
+      typeof value.origin !== 'string' || value.origin.length > 300 ||
+      typeof value.userId !== 'string' || !/^@[^:\s]+:[^\s]+$/.test(value.userId) || value.userId.length > 300) throw invalid();
+  let url;
+  try { url = new URL(value.origin); } catch { throw invalid(); }
+  if (url.protocol !== 'https:' || value.origin !== url.origin) throw invalid();
+  return JSON.stringify({ origin: url.origin, userId: value.userId });
+}
+
+function agentCatalog(agents) {
+  if (!Array.isArray(agents) || agents.length > 100) throw invalid();
+  const ids = new Set();
+  return agents.map(agent => {
+    if (!agent || typeof agent !== 'object' || Object.keys(agent).some(key => !['id', 'name', 'description', 'status'].includes(key)) ||
+        !indexedId(agent.id) || ids.has(agent.id) ||
+        typeof agent.name !== 'string' || !agent.name.trim() || agent.name.length > 80 ||
+        typeof agent.description !== 'string' || agent.description.length > 400 ||
+        typeof agent.status !== 'string' || agent.status.length > 40) throw invalid();
+    ids.add(agent.id);
+    return { id: agent.id, name: agent.name.trim(), description: agent.description, status: agent.status };
+  });
+}
 
 export class FriendsMobileSources {
   constructor(db, clock, onChange) {
@@ -27,6 +53,14 @@ export class FriendsMobileSources {
         source_name TEXT NOT NULL, agents TEXT NOT NULL, updated_at INTEGER NOT NULL,
         publisher_device TEXT,
         PRIMARY KEY(owner, source_id)
+      );
+      CREATE TABLE IF NOT EXISTS mobile_discovered_sources (
+        owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL,
+        source_name TEXT NOT NULL, agents TEXT NOT NULL, updated_at INTEGER NOT NULL,
+        publisher_device TEXT NOT NULL, matrix_connection TEXT, PRIMARY KEY(owner, source_id)
+      );
+      CREATE TABLE IF NOT EXISTS mobile_discovery_publisher_retirements (
+        owner TEXT NOT NULL REFERENCES people(code), publisher_device TEXT NOT NULL, PRIMARY KEY(owner,publisher_device)
       );
       CREATE TABLE IF NOT EXISTS mobile_source_retirements (
         owner TEXT NOT NULL REFERENCES people(code), source_id TEXT NOT NULL, origin_hash TEXT NOT NULL,
@@ -93,20 +127,12 @@ export class FriendsMobileSources {
   }
 
   publish(owner, sourceOrigin, { sourceId, sourceName, agents }, publisherDevice) {
-    if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId) ||
-        typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 80 ||
-        !Array.isArray(agents) || agents.length > 100) throw invalid();
-    if (this.retired(owner, sourceId)) throw retiredSource();
-    const identifiers = new Set();
-    const projection = agents.map(agent => {
-      if (!agent || typeof agent !== 'object' || Object.keys(agent).some(key => !['id', 'name', 'description', 'status'].includes(key)) ||
-          typeof agent.id !== 'string' || !sourceIdPattern.test(agent.id) || identifiers.has(agent.id) ||
-          typeof agent.name !== 'string' || !agent.name.trim() || agent.name.length > 80 ||
-          typeof agent.description !== 'string' || agent.description.length > 400 ||
-          typeof agent.status !== 'string' || agent.status.length > 40) throw invalid();
-      identifiers.add(agent.id);
-      return { id: agent.id, name: agent.name.trim(), description: agent.description, status: agent.status };
-    });
+    this.checkCatalogSource(owner, sourceId, sourceName);
+    const projection = agentCatalog(agents);
+    const identifiers = new Set(projection.map(agent => agent.id));
+    if (this.db.prepare('SELECT 1 FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(owner, sourceId)) {
+      throw new APIError(409, 'mobile_source_changed', '请使用配对工作区的标识');
+    }
     const present = this.db.prepare('SELECT agents FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
     if (!present && this.db.prepare('SELECT count(*) AS count FROM mobile_sources WHERE owner=?').get(owner).count >= 20) throw invalid();
     const result = this.db.prepare(`
@@ -133,6 +159,33 @@ export class FriendsMobileSources {
     if (!present || agentsChanged || removed.changes) this.onChange?.(owner);
     const entry = this.db.prepare('SELECT active FROM mobile_source_thread_indexes WHERE owner=? AND source_id=?').get(owner, sourceId);
     return { ok: true, threadIndexGeneration: entry?.active ?? null };
+  }
+
+  checkCatalogSource(owner, sourceId, sourceName) {
+    if (!indexedId(sourceId) || typeof sourceName !== 'string' || !sourceName.trim() || sourceName.length > 80) throw invalid();
+    if (this.retired(owner, sourceId)) throw retiredSource();
+  }
+
+  publishDiscovery(session, { sourceId, sourceName, agents, matrix }) {
+    const { code, device } = session;
+    this.checkCatalogSource(code, sourceId, sourceName);
+    if (this.db.prepare('SELECT 1 FROM mobile_discovery_publisher_retirements WHERE owner=? AND publisher_device=?').get(code, device)) {
+      throw retiredSource();
+    }
+    const projection = agentCatalog(agents);
+    if (this.db.prepare('SELECT 1 FROM mobile_sources WHERE owner=? AND source_id=?').get(code, sourceId)) {
+      throw new APIError(409, 'mobile_source_changed', '此工作区已配置配对');
+    }
+    const prior = this.db.prepare('SELECT publisher_device FROM mobile_discovered_sources WHERE owner=? AND source_id=?').get(code, sourceId);
+    if (!prior && this.db.prepare('SELECT count(*) AS count FROM mobile_discovered_sources WHERE owner=?').get(code).count >= 20) throw invalid();
+    const changed = this.db.prepare(`
+      INSERT INTO mobile_discovered_sources VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(owner,source_id) DO UPDATE SET source_name=excluded.source_name,
+        agents=excluded.agents, updated_at=excluded.updated_at, matrix_connection=excluded.matrix_connection
+      WHERE mobile_discovered_sources.publisher_device=excluded.publisher_device
+    `).run(code, sourceId, sourceName.trim(), JSON.stringify(projection), this.clock(), device, matrixConnection(matrix));
+    if (!changed.changes) throw new APIError(409, 'mobile_source_changed', '只能从原 Mac 更新这个工作区');
+    return { ok: true };
   }
 
   publishThreads(session, { sourceId, generation, previous, batch, threads, complete }) {
@@ -215,24 +268,43 @@ export class FriendsMobileSources {
     return { threads, snapshot, ...(rows.length > threads.length && { nextCursor: { updatedAt: last.updatedAt, sourceId: last.sourceId, threadId: last.id } }) };
   }
 
-  list(owner, { includeOrigin = false, knownSourceIds } = {}) {
+  list(owner, { includeOrigin = false, includeDiscovered = false, knownSourceIds } = {}) {
+    if (typeof includeDiscovered !== 'boolean') throw invalid();
     if (knownSourceIds !== undefined && (!Array.isArray(knownSourceIds) || knownSourceIds.length > 100 ||
         knownSourceIds.some(id => typeof id !== 'string' || !sourceIdPattern.test(id)))) throw invalid();
     const rows = this.db.prepare('SELECT * FROM mobile_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
     const sources = rows.map(row => ({ id: row.source_id, name: row.source_name,
       ...(includeOrigin && { origin: row.source_origin }),
       agents: JSON.parse(row.agents), updatedAt: new Date(row.updated_at).toISOString() }));
-    if (!knownSourceIds) return { sources };
-    const retiredSourceIds = [...new Set(knownSourceIds)].filter(id => this.retired(owner, id));
-    return { sources, retiredSourceIds };
+    const result = { sources };
+    if (includeDiscovered) {
+      const pairedDevices = new Set(rows.map(row => row.publisher_device));
+      const discovered = this.db.prepare('SELECT * FROM mobile_discovered_sources WHERE owner=? ORDER BY source_name,source_id').all(owner);
+      result.matrixConnections = [...new Set(discovered.map(row => row.matrix_connection).filter(Boolean))]
+        .map(connection => JSON.parse(connection));
+      for (const row of discovered) {
+        if (pairedDevices.has(row.publisher_device)) continue;
+        sources.push({ id: row.source_id, name: row.source_name, agents: JSON.parse(row.agents),
+          online: this.clock() - row.updated_at < discoveryOnlineWindow, updatedAt: new Date(row.updated_at).toISOString() });
+      }
+    }
+    if (knownSourceIds) result.retiredSourceIds = [...new Set(knownSourceIds)].filter(id => this.retired(owner, id));
+    return result;
   }
 
   remove(owner, sourceId) {
     if (typeof sourceId !== 'string' || !sourceIdPattern.test(sourceId)) throw invalid();
-    const source = this.db.prepare('SELECT source_origin FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
-    if (source) {
+    const source = this.db.prepare('SELECT source_origin,publisher_device FROM mobile_sources WHERE owner=? AND source_id=?').get(owner, sourceId);
+    if (source?.publisher_device) {
+      this.db.prepare('INSERT OR IGNORE INTO mobile_discovery_publisher_retirements VALUES (?,?)')
+        .run(owner, source.publisher_device);
+      this.db.prepare('DELETE FROM mobile_discovered_sources WHERE owner=? AND publisher_device=?')
+        .run(owner, source.publisher_device);
+    }
+    const discovery = this.db.prepare('DELETE FROM mobile_discovered_sources WHERE owner=? AND source_id=?').run(owner, sourceId);
+    if (source || discovery.changes) {
       this.db.prepare('INSERT OR IGNORE INTO mobile_source_retirements(owner,source_id,origin_hash) VALUES (?,?,?)')
-        .run(owner, sourceId, digest(source.source_origin));
+        .run(owner, sourceId, digest(source?.source_origin ?? ''));
       this.onChange?.(owner);
     }
     this.db.prepare('DELETE FROM mobile_sources WHERE owner=? AND source_id=?').run(owner, sourceId);

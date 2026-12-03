@@ -250,7 +250,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
     await until(() => peer.getRoom(roomId)?.getMember(phone.userId)?.membership === 'join',
       'Isolated peer did not see the joined phone account.');
 
-    let recoveryKey;
+    let recoveryKey, legacyContactRoomId;
     if (prepareBackup || prepareVerification || federationOutage) await start(phone.client);
     if (prepareBackup || prepareVerification) {
       await phone.client.getCrypto().bootstrapCrossSigning({ authUploadDeviceSigningKeys: publish => publish(null) });
@@ -269,13 +269,33 @@ export async function openMatrixFixture(directory, python, allocatePort, {
       const key = await crypto.createRecoveryKeyFromPassphrase();
       await crypto.bootstrapSecretStorage({ createSecretStorageKey: async () => key, setupNewKeyBackup: true });
       const version = await until(() => crypto.getActiveSessionBackupVersion(), 'Isolated backup did not activate.');
-      const sent = await peer.sendTextMessage(roomId, 'Encrypted message from before iPhone login.');
-      await until(async () => {
-        const received = phone.client.getRoom(roomId)?.findEventById(sent.event_id);
-        if (!received) return false;
-        await phone.client.decryptEventIfNeeded(received);
-        return received.getContent().body === 'Encrypted message from before iPhone login.';
-      }, 'The older device did not decrypt the backup fixture.');
+      const { room_id: contactRoom } = await peer.createRoom({
+        name: 'Existing encrypted contact', room_version: '11', preset: 'private_chat',
+        creation_content: { type: 'com.agentstudio.contact.v1', 'com.agentstudio.contact.recipient': phone.userId },
+        invite: [phone.userId], initial_state: [
+          { type: EventType.RoomEncryption, state_key: '', content: { algorithm: 'm.megolm.v1.aes-sha2' } },
+          { type: EventType.RoomHistoryVisibility, state_key: '', content: { history_visibility: 'joined' } },
+        ],
+      });
+      legacyContactRoomId = contactRoom;
+      await phone.client.joinRoom(contactRoom, { viaServers: [peerHome.serverName] });
+      await until(() => peer.getRoom(contactRoom)?.getMember(phone.userId)?.membership === 'join' &&
+        phone.client.getRoom(contactRoom)?.getMember(phone.userId)?.membership === 'join',
+        'The existing contact did not sync on the original Matrix device.');
+      const acceptance = await phone.client.sendEvent(contactRoom, 'com.agentstudio.contact.accept.v1', { roomId: contactRoom });
+      await phone.client.setRoomAccountData(contactRoom, 'com.agentstudio.contact.receipt.v1', { eventId: acceptance.event_id });
+      for (const [room, text] of [
+        [roomId, 'Encrypted message from before iPhone login.'],
+        [contactRoom, 'Recovered text from the existing encrypted contact.'],
+      ]) {
+        const sent = await peer.sendTextMessage(room, text);
+        await until(async () => {
+          const received = phone.client.getRoom(room)?.findEventById(sent.event_id);
+          if (!received) return false;
+          await phone.client.decryptEventIfNeeded(received);
+          return received.getContent().body === text;
+        }, 'The older device did not decrypt the backup fixture.');
+      }
       await until(async () => {
         const endpoint = homeserver + '/_matrix/client/v3/room_keys/keys?version=' + encodeURIComponent(version);
         const response = await fetch(endpoint, {
@@ -283,8 +303,8 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         });
         if (!response.ok) return false;
         const data = await response.json();
-        return Object.keys(data.rooms?.[roomId]?.sessions || {}).length > 0;
-      }, 'The historical room key did not reach the isolated backup.', 45_000);
+        return [roomId, contactRoom].every(room => Object.keys(data.rooms?.[room]?.sessions || {}).length > 0);
+      }, 'The historical room keys did not reach the isolated backup.', 45_000);
       recoveryKey = key.encodedPrivateKey;
       if (!recoveryKey) throw new Error('The isolated backup did not generate a recovery key.');
     }
@@ -460,7 +480,7 @@ export async function openMatrixFixture(directory, python, allocatePort, {
 
     let imageId, unsupportedVideoId;
     return {
-      contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey,
+      contract: { homeserver, userId: phone.userId, password: phone.password, roomId, recoveryKey, legacyContactRoomId,
         ...(federated && { federatedPeerUserId: desktop.userId }) },
       existingDeviceReceipt() {
         return { device: phone.client.getDeviceId(), token: phone.client.getAccessToken() };

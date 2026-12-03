@@ -50,6 +50,8 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var shareApproval = false
     var groupSharing = false
     var canShareToGroup = false
+    var workspaceToPair: URL? = nil
+    var discoveredWithoutConnection = false
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -187,6 +189,8 @@ struct RoomSource: Identifiable, Hashable, Sendable {
     let id: String
     let name: String
     let status: String
+    var pairingOrigin: URL? = nil
+    var paired = true
 }
 
 struct RoomMessage: Identifiable, Hashable, Sendable {
@@ -703,6 +707,7 @@ struct FriendState: Decodable, Sendable {
     let agentExcerptDrafts: Bool?
     let directImageWrites: Bool?
     let mobileSourceRetirement: Bool?
+    let mobileSourceDiscovery: Bool?
     let liveActivityRegistration: Bool?
     private let mobileInboxReadPositions: Bool?
     let friendInbox: FriendUnreadInbox?
@@ -970,12 +975,24 @@ struct AccountSourceDirectory: Decodable, Sendable {
     struct Entry: Decodable, Sendable {
         let id: String
         let name: String
-        let origin: URL
+        let origin: URL?
         let agents: [SourceState.Agent]
+        let online: Bool?
+
+        var connectionStatus: String {
+            if origin != nil { return "pairing required" }
+            return online == true ? "setup required on Mac" : "offline"
+        }
+    }
+
+    struct MatrixConnection: Decodable, Hashable, Sendable {
+        let origin: URL
+        let userId: String
     }
 
     let sources: [Entry]
     let retiredSourceIds: [String]?
+    let matrixConnections: [MatrixConnection]?
 }
 
 struct RoomAgentShareDraft: Codable, Sendable {
