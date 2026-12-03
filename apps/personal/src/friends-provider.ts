@@ -27,7 +27,7 @@ function browserReturn(state: string, popup: Window, url: string, signal: AbortS
   });
 }
 
-export async function authenticateFriends(provider: FriendsProvider, signal: AbortSignal): Promise<(ProviderProof & { needsEmail: boolean }) | "email-required" | null> {
+export async function authenticateFriends(provider: FriendsProvider, signal: AbortSignal): Promise<(ProviderProof & { needsEmail: boolean; providerEmailCode: boolean }) | "email-required" | null> {
   const desktop = desktopBridge();
   const popup = desktop ? null : window.open("about:blank", "_blank", "popup,width=520,height=690");
   if (!desktop && !popup) throw new Error("请允许打开登录窗口后重试。");
@@ -35,7 +35,7 @@ export async function authenticateFriends(provider: FriendsProvider, signal: Abo
   try {
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
     const verifierHash = base64url(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier))));
-    const { state, url } = await api<{ state: string; url: string }>("/friends", {
+    const { state, url, providerEmailCode } = await api<{ state: string; url: string; providerEmailCode?: boolean }>("/friends", {
       action: "auth-provider-start", client: desktop ? "mac" : "web", provider, verifierHash,
     }, "POST", signal);
     if (signal.aborted) return null;
@@ -51,7 +51,9 @@ export async function authenticateFriends(provider: FriendsProvider, signal: Abo
       signal.removeEventListener("abort", cancel);
     }
     if (signal.aborted || !result || result.state !== state) return null;
-    if ("receipt" in result && tokenPattern.test(result.receipt)) return { receipt: result.receipt, verifier, needsEmail: result.status === "email-required" };
+    if ("receipt" in result && tokenPattern.test(result.receipt)) return {
+      receipt: result.receipt, verifier, needsEmail: result.status === "email-required", providerEmailCode: providerEmailCode === true,
+    };
     if ("status" in result && result.status === "email-required") return "email-required";
     if ("status" in result && result.status === "cancelled") return null;
     throw new Error("登录验证未完成，请重试。");

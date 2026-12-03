@@ -8,7 +8,7 @@ import { desktopBridge } from "./native";
 import { RequestError } from "./api";
 import { friendAction, friendError } from "./friend-api";
 
-type Challenge = { challengeId: string; retryAt?: string; expiresAt?: string };
+type Challenge = { challengeId: string; retryAt?: string; expiresAt?: string; email?: string };
 const expiryLabel = new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
 export function focusFriendsInput(input: HTMLInputElement | null) {
@@ -32,6 +32,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   const [showEmail, setShowEmail] = useState(false);
   const [waiting, setWaiting] = useState<FriendsProvider>();
   const [linkProof, setLinkProof] = useState<ProviderProof>();
+  const [providerAddress, setProviderAddress] = useState(false);
   const [proof, setProof] = useState<ProviderProof>();
   const flow = useRef<AbortController>(null);
   useEffect(() => () => flow.current?.abort(), []);
@@ -74,7 +75,8 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   };
   const send = () => run(async () => {
     setProof(undefined);
-    const response = await friendAction<Challenge>("auth-start", { email: email.trim() });
+    const response = await friendAction<Challenge>("auth-start", providerAddress && linkProof
+      ? { providerReceipt: linkProof.receipt, providerVerifier: linkProof.verifier } : { email: email.trim() });
     const current = Date.now();
     const retryTime = Date.parse(response.retryAt ?? "");
     setNow(current);
@@ -96,6 +98,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
     flow.current = controller;
     setProof(undefined);
     setLinkProof(undefined);
+    setProviderAddress(false);
     setEmailNotice("");
     setWaiting(provider);
     let cancelled = false;
@@ -103,7 +106,10 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
       const result = await authenticateFriends(provider, controller.signal);
       setWaiting(undefined);
       if (result === "email-required" || result?.needsEmail) {
-        if (typeof result === "object") setLinkProof({ receipt: result.receipt, verifier: result.verifier });
+        if (typeof result === "object") {
+          setLinkProof({ receipt: result.receipt, verifier: result.verifier });
+          setProviderAddress(result.providerEmailCode);
+        }
         setShowEmail(true);
         if (!available) setError("此地址需要邮箱验证。当前服务暂未开启验证码登录。");
         else setEmailNotice(typeof result === "object" ? "请验证这次登录使用的邮箱。" : "请使用邮箱验证码登录。");
@@ -125,15 +131,26 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
   });
 
   const emailVisible = Boolean(challenge) || available && (showEmail || !methods.length);
+  const clearProvider = () => {
+    setLinkProof(undefined);
+    setProviderAddress(false);
+    setEmailNotice("");
+  };
   const chooseMethod = () => {
     setShowEmail(false);
-    setLinkProof(undefined);
-    setEmailNotice("");
+    clearProvider();
+    setChallenge(undefined);
+    setCode("");
+    setRetryAt(0);
     setError("");
     setLinkConflict(false);
     window.requestAnimationFrame(() => methods[0] && methodButtons.current[methods[0]]?.focus());
   };
   const changeEmail = () => {
+    if (linkProof) {
+      clearProvider();
+      setEmail("");
+    }
     setChallenge(undefined);
     setRetryAt(0);
     setCode("");
@@ -141,7 +158,7 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
     setLinkConflict(false);
     setShowEmail(true);
   };
-  const title = challenge ? "输入验证码" : emailVisible && showEmail ? "邮箱登录" : "登录 AgentRoom";
+  const title = challenge ? "输入验证码" : emailVisible && linkProof ? "验证邮箱" : emailVisible && showEmail ? "邮箱登录" : "登录 AgentRoom";
   return <form className="friends-card friends-sign-in" data-testid="friends-account-login" onSubmit={event => {
     event.preventDefault();
     if (emailVisible && !linkConflict) void (challenge ? verify() : send());
@@ -151,9 +168,9 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
       <div>
         <h3>{title}</h3>
         {challenge ?
-          <p role="status">验证码已发送至 <strong>{email}</strong>，{Number.isFinite(expiresAt)
+          <p role="status">验证码已发送至 <strong>{challenge.email ?? email}</strong>，{Number.isFinite(expiresAt)
             ? <>有效至 <time dateTime={challenge.expiresAt}>{expiryLabel.format(expiresAt)}</time></> : "10 分钟内有效"}。</p> :
-          <p>{emailVisible ? emailNotice || "我们会向这个地址发送一次性验证码。" : "使用同一邮箱，在各设备上找回好友和名片。"}</p>}
+          <p>{emailVisible ? providerAddress ? "将验证码发送到刚才选的邮箱。" : emailNotice || "我们会向这个地址发送一次性验证码。" : "使用同一邮箱，在各设备上找回好友和名片。"}</p>}
       </div>
     </header>
     {error && <p className="friends-error" role="alert" data-testid="friends-account-error">{error}</p>}
@@ -197,19 +214,24 @@ export function FriendsSignIn<T>({ available, providers, origin, ownerName, focu
           {retrySeconds > 0 ? `${retrySeconds} 秒后可重发` : "重发验证码"}
         </button>
         <button type="button" className="friends-text" disabled={busy} onClick={changeEmail} data-testid="friends-account-change-email">更换邮箱</button>
+        {linkProof && methods.length > 0 && <button type="button" className="friends-text" disabled={busy}
+          onClick={chooseMethod} data-testid="friends-account-methods">其他登录方式</button>}
       </div>
     </> : emailVisible && <>
-      <label className="friends-field">邮箱<input key="email" ref={focusOnMount || showEmail ? focusFriendsInput : undefined} type="email" required maxLength={254}
-        autoComplete="email" value={email} readOnly={busy} onChange={event => setEmail(event.target.value)} data-testid="friends-account-email" /></label>
-      <button type="submit" className="friends-button primary friends-sign-in-submit" disabled={busy || !email.trim()} data-testid="friends-account-start">
+      {!providerAddress && <label className="friends-field">邮箱<input key="email" ref={focusOnMount || showEmail ? focusFriendsInput : undefined} type="email" required maxLength={254}
+        autoComplete="email" value={email} readOnly={busy} onChange={event => setEmail(event.target.value)} data-testid="friends-account-email" /></label>}
+      <button type="submit" className="friends-button primary friends-sign-in-submit" disabled={busy || !providerAddress && !email.trim()} data-testid="friends-account-start">
         {busy ? "正在发送…" : "发送验证码"}
       </button>
       {(methods.length > 0 || linkProof) && <div className="friends-actions friends-sign-in-actions">
         {methods.length > 0 && <button type="button" className="friends-text friends-sign-in-back" disabled={busy}
           onClick={chooseMethod} data-testid="friends-account-methods"><ArrowLeft size={16} />其他登录方式</button>}
-        {linkProof && <button type="button" className="friends-text" disabled={busy} onClick={() => {
-          setLinkProof(undefined);
-          setEmailNotice("");
+        {providerAddress && <button type="button" className="friends-text" disabled={busy} onClick={() => {
+          setProviderAddress(false);
+          setError("");
+        }} data-testid="friends-account-enter-email">手动填写邮箱</button>}
+        {!providerAddress && linkProof && <button type="button" className="friends-text" disabled={busy} onClick={() => {
+          clearProvider();
           setError("");
         }}>继续用邮箱登录</button>}
       </div>}
