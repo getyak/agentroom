@@ -152,9 +152,24 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     { headers: { ...sourceHeaders, Origin: friends.origin } }));
   app.store.put('friend_group_binding', { id: oldGroupAgentId, groupId: group.id, contactId: 'agent_pi',
     name: 'Legacy isolated grant', origin: friends.origin, accountCode: phone.profile.code, active: true });
+  const withdrawingLegacyId = randomUUID();
+  await ok(request(endpoint, { action: 'group-agent-add', groupId: group.id, agentId: withdrawingLegacyId, name: 'Withdrawing legacy grant' },
+    { headers: { ...sourceHeaders, Origin: friends.origin } }));
+  app.store.put('friend_group_binding', { id: withdrawingLegacyId, groupId: group.id, contactId: 'agent_pi',
+    name: 'Withdrawing legacy grant', origin: friends.origin, accountCode: phone.profile.code, active: false, pendingRemove: true });
+  const withdrawingLegacy = { actions: new Set(['group-agent-remove']), arrived: new Set(), resume: Promise.withResolvers() };
+  delayedCardWrite = withdrawingLegacy;
   assert.deepEqual(await ok(mobile(groupSharePath)), { shares: [] });
   assert.equal((await mobile('/agents/other/group-shares', groupCommand)).status, 404);
-  const groupGrant = await ok(mobile(groupSharePath, groupCommand));
+  let groupGrant;
+  try {
+    groupGrant = await ok(mobile(groupSharePath, groupCommand));
+    const live = await reviewGroup();
+    assert.deepEqual(live.agents.map(agent => agent.id), [groupGrant.agentId]);
+  } finally {
+    withdrawingLegacy.resume.resolve();
+    delayedCardWrite = undefined;
+  }
   assert.deepEqual(await ok(mobile(groupSharePath, groupCommand)), groupGrant);
   const assertVisible = () => ok(friendsAction('group-view', { groupId: group.id }, groupPeer.sessionToken));
   assert.deepEqual((await assertVisible()).agents.map(({ id, canCall }) => [id, canCall]), [[groupGrant.agentId, true]]);

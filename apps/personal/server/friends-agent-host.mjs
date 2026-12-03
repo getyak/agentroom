@@ -251,7 +251,8 @@ export class FriendsAgentHost {
   }
 
   legacyShares(groupId, contactId) {
-    return this.rows(groupId).filter(binding => binding.contactId === contactId && binding.active && !binding.access);
+    return this.rows(groupId).filter(binding => binding.contactId === contactId && !binding.access &&
+      (binding.active || binding.pendingRemove));
   }
 
   activateShare(binding) {
@@ -264,7 +265,7 @@ export class FriendsAgentHost {
     }
     const superseded = [
       ...siblings.filter(item => (item.shareOrder ?? 0) <= order),
-      ...this.legacyShares(binding.groupId, binding.contactId),
+      ...this.legacyShares(binding.groupId, binding.contactId).filter(item => item.active),
     ];
     this.store.transaction(() => {
       this.store.put(bindings, { ...binding, active: true });
@@ -368,7 +369,7 @@ export class FriendsAgentHost {
         ...(mobile && { audienceVersion: mobile.audienceVersion }) });
     }
     const command = { action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients };
-    const legacy = mobile && this.legacyShares(groupId, contact.id).map(item => item.id);
+    const legacy = mobile ? this.legacyShares(groupId, contact.id).map(item => item.id) : [];
     const accepted = mobile ? await this.friends.actForProfile({
       ...command, audienceVersion: mobile.audienceVersion, mobileSource: mobile.mobileSource,
       ...(legacy.length && { supersededLegacy: legacy }),
