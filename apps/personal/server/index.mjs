@@ -287,8 +287,9 @@ export async function createPersonalServer(options = {}) {
   function publishWorkspaceDiscovery() {
     const session = friends.session;
     if (!options.workspaceDiscovery || !session?.profileCode || discoveryStop.signal.aborted) return;
-    if (discoveryTask) { discoveryQueued = true; return; }
     const actorCode = session.profileCode;
+    if (mobileConfig && actorCode !== mobileConfig.ownerCode) return;
+    if (discoveryTask) { discoveryQueued = true; return; }
     const key = 'account-workspace-discovery';
     const previous = store.get('setting', key);
     if (previous && previous.owner !== actorCode) return;
