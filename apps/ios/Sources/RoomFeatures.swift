@@ -16,6 +16,7 @@ struct RoomChatView: View {
 
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.calendar) private var calendar
     @State private var sending = false
     @State private var nearBottom = true
     @State private var visibleTailID: String?
@@ -330,7 +331,9 @@ struct RoomChatView: View {
                 emptyChat
             }
             ForEach(Array(messages.enumerated()), id: \.element.id) { index, message in
-                messageRow(message, previous: index > 0 ? messages[index - 1] : nil, scroll: scroll)
+                let previous = index > 0 ? messages[index - 1] : nil
+                let next = index + 1 < messages.count ? messages[index + 1] : nil
+                messageRow(message, previous: previous, next: next, scroll: scroll)
                     .id(message.id)
             }
             ForEach(pending, id: \.id) { approval in
@@ -427,11 +430,11 @@ struct RoomChatView: View {
     }
 
     @ViewBuilder
-    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, scroll: ScrollViewProxy) -> some View {
-        let startsGroup = previous?.isMine != message.isMine || previous?.sender != message.sender ||
-            previous?.senderId != message.senderId || previous?.isAgent != message.isAgent
+    private func messageRow(_ message: RoomMessage, previous: RoomMessage?, next: RoomMessage?, scroll: ScrollViewProxy) -> some View {
+        let startsGroup = previous.map { !message.hasSameAuthor(as: $0) } ?? true
+        let endsGroup = !message.sharesTimeGroup(with: next, calendar: calendar)
         if let time = message.time,
-           previous?.time.map({ !Calendar.current.isDate($0, inSameDayAs: time) }) ?? true {
+           previous?.time.map({ !calendar.isDate($0, inSameDayAs: time) }) ?? true {
             Text(time, style: .date)
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -439,7 +442,7 @@ struct RoomChatView: View {
                 .padding(.vertical, 9)
         }
         let quote = message.replyTo.flatMap { target in messages.first { $0.id == target } }
-        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, quote: quote,
+        RoomMessageBubble(message: message, showsSender: startsGroup && !message.isMine, showsTime: endsGroup, quote: quote,
             onJump: {
                 if let quote {
                     withAnimation(reduceMotion ? nil : .snappy) { scroll.scrollTo(quote.id, anchor: .center) }
@@ -1078,6 +1081,7 @@ private struct RoomReplyExcerpt: View {
 private struct RoomMessageBubble: View {
     let message: RoomMessage
     let showsSender: Bool
+    let showsTime: Bool
     let quote: RoomMessage?
     let onJump: () -> Void
     let onReply: (() -> Void)?
@@ -1109,23 +1113,37 @@ private struct RoomMessageBubble: View {
                         .foregroundStyle(RoomTheme.accent)
                         .accessibilityLabel("Sent to \(target)")
                 }
-                bubbleContent
-                    .font(.body)
-                    .multilineTextAlignment(.leading)
-                    .textSelection(.enabled)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
-                    .contextMenu {
-                        if let onReply {
-                            Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
-                                .accessibilityIdentifier("room-message-reply")
-                        }
-                        Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
-                        if let time = message.time {
-                            Text(time.formatted(date: .abbreviated, time: .shortened))
+                Grid(alignment: .leading, verticalSpacing: 3) {
+                    GridRow {
+                        bubbleContent
+                            .font(.body)
+                            .multilineTextAlignment(.leading)
+                            .textSelection(.enabled)
+                    }
+                    if showsTime, let time = message.time {
+                        GridRow {
+                            Text(time, style: .time)
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
+                                .accessibilityHidden(true)
+                                .gridCellAnchor(.trailing)
                         }
                     }
+                }
+                .padding(.horizontal, 13)
+                .padding(.vertical, 9)
+                .background(message.isMine ? RoomTheme.outgoing : RoomTheme.surface, in: .rect(cornerRadius: 17))
+                .contextMenu {
+                    if let onReply {
+                        Button("Reply", systemImage: "arrowshape.turn.up.left", action: onReply)
+                            .accessibilityIdentifier("room-message-reply")
+                    }
+                    Button("Copy", systemImage: "doc.on.doc") { UIPasteboard.general.string = message.text }
+                    if let time = message.time {
+                        Text(time.formatted(date: .abbreviated, time: .shortened))
+                    }
+                }
                 if let job = message.agentJobState {
                     groupJobLabel(job)
                 }
