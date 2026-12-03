@@ -20,11 +20,13 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Friends message replies | `room-message-reply`, `room-reply-preview`, `room-cancel-reply`, `room-reply-quote` |
 | Friends message reactions | `room-friend-reactions-<messageId>`, `room-friend-reaction-choice-<emoji>`, `room-friend-reaction-remove`, `room-friend-reaction-retry` |
 | Workspace and Agent | `room-source-address`, `room-source-code`, `room-source-submit`, `room-agent-list`, `room-agent-<id>`, `room-open-agent-chat` |
+| Agent list filters | `room-agent-filter`, `room-agent-scope-<all\|mine\|shared>`, `room-agent-status-<status>`, `room-agent-filter-reset`, `room-agent-filter-empty` |
 | Owned Agent text files | `room-owned-text-attachment-picker`, `room-owned-text-attachment-draft`, `room-owned-text-attachment-remove-<index>`, `room-owned-text-attachment-status`, `room-owned-text-attachment-<messageId>-<index>` |
 | Owned Agent excerpt draft | `room-agent-excerpt-open-<messageId>`, `room-agent-excerpt-text`, `room-agent-excerpt-select-all`, `room-agent-excerpt-target-<cardId>`, `room-agent-excerpt-insert`, `room-agent-excerpt-cancel`, `room-agent-excerpt-draft`, `room-agent-excerpt-discard` |
 | Account draft conflict | `room-account-draft-conflict`, `room-account-draft-keep-local`, `room-account-draft-use-remote` on iPhone. Web and Mac use `account-draft-conflict`, `account-draft-keep-local`, `account-draft-use-remote`. |
 | iPhone Agent sharing | `room-agent-share-audience-<audience>`, `room-agent-share-choose-friend`, `room-agent-share-friend-<code>`, `room-agent-share-email`, `room-agent-share-receipt-<audience>`, `room-agent-share-link`, `room-agent-share-active-<audience>-<id>`, `room-revoke-share-<id>`, `room-confirm-share-revoke`. Audience identifiers use `friend`, `email`, `public`, or `unknown` for a legacy active share |
 | Friends and QR | `room-friend-list`, `room-friend-query`, `room-friend-lookup`, `room-send-friend-request`, `room-my-qr`, `room-friend-code-done`, `room-start-scanner`, `room-pick-friend-code-photo` |
+| Friends list filters | `room-contact-filter`, `room-contact-scope-<all\|favorites\|encrypted>`, `room-contact-tag-filter`, `room-contact-tag-<key>`, `room-show-hidden-contacts`, `room-contact-filter-reset`, `room-contact-filter-empty` |
 | Friends contact details | `room-agent-owner-<ownerCode>`, `room-agent-owner-detail`, `room-chat-contact`, `room-contact-identity`, `room-contact-friend-code`, `room-contact-service`, `room-contact-private-alias`, `room-contact-private-note`, `room-agent-owner-message` |
 | Sharing and approvals | `room-share-agent`, `room-create-agent-share`, `room-manage-shares`, `room-approval-list`, `room-approval-detail`, `room-approval-title`, `room-approval-duration`, `room-choice-<id>`, `room-confirm-choice`, `room-approval-resolved-state` |
 | Approval consent and source facts | `room-approval-changed`, `room-approval-response`, `room-approval-execution`, `room-approval-verification` |
@@ -37,6 +39,8 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Unsupported encrypted Matrix attachment | `room-matrix-unsupported-attachment-<messageId>` |
 | Matrix encrypted text file preview | `room-matrix-text-file-<messageId>`, `room-matrix-text-file-preview`, `room-matrix-text-file-content` |
 | Matrix acceptance notice | `room-matrix-contact-<roomId>`, `room-matrix-contact-checking`, `room-matrix-contact-unavailable`, `room-matrix-contact-retry`, `room-matrix-contact-checked` |
+
+Friends and Agents use compact rows and a filter menu in the navigation bar. Friends can show favorites or encrypted contacts, narrow Friends records by private tag, and include hidden contacts on demand. Encrypted contacts have their own section and use the encrypted scope independently of Friends preferences. Agent ownership and status filters combine with search by name, workspace or owner, and description. Clearing filters keeps the current search. Switching accounts clears the search and filters.
 
 New chat can create a Friends group and invite accepted friends. The invite appears in Inbox. Joining opens the existing server conversation and shows messages within its membership history. The group roster identifies the owner and available Agents. The composer starts with Everyone selected. A user can select an authorized Agent for one send, and a confirmed send returns the composer to Everyone.
 

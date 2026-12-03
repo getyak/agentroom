@@ -415,6 +415,27 @@ control = createServer(async (request, response) => {
       return responseJSON(response, { ok: true });
     }
     if (command === 'alternate-code') return responseJSON(response, { code: codes.get(emails.alternate) ?? null });
+    if (command === 'prepare-directories') {
+      const auth = { bearer: phone.sessionToken };
+      const names = ['Avery Chen', 'Jordan Lee', 'Morgan Park', 'Remy Kim', 'Sam Rivera', 'Taylor Zhao'];
+      const contacts = [];
+      for (const [index, name] of names.entries()) {
+        const contact = await enroll(`directory-${index}@example.test`, name);
+        const code = contact.profile.code;
+        const { relationship } = await friend({ action: 'request', code, version: 0 }, auth);
+        const result = await friend({ action: 'respond', code: phone.profile.code, version: relationship.version,
+          decision: 'accept' }, { bearer: contact.sessionToken });
+        if (result.relationship?.state !== 'accepted') throw new Error('Could not seed directory contact');
+        const favorite = index === 0 || index === 1;
+        const hidden = index === 1;
+        if (favorite) {
+          await friend({ action: 'contact-preferences-set', actorCode: phone.profile.code, code, version: 0, labels: ['Design team'],
+            labelsSet: true, favorite, hidden, alias: '', note: '' }, auth);
+        }
+        contacts.push(code);
+      }
+      return responseJSON(response, { favorite: contacts[0], hidden: contacts[1], other: contacts[2] });
+    }
     if (command === 'publish-received') {
       if (!receivedCards) {
         const share = async (name, recipient, localAgentId = randomUUID(), requireApproval = false) => {

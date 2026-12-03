@@ -474,6 +474,74 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testCompactDirectoryFilters() async throws {
+        struct DirectoryContacts: Decodable { let favorite: String; let hidden: String; let other: String }
+
+        continueAfterFailure = false
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        let contacts: DirectoryContacts = try await read("prepare-directories", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run + "-directories"
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        tap(tab("Friends", in: app))
+        let favorite = identified("room-friend-" + contacts.favorite, in: app)
+        let hidden = identified("room-friend-" + contacts.hidden, in: app)
+        let other = identified("room-friend-" + contacts.other, in: app)
+        wait(favorite)
+        wait(other)
+        XCTAssertFalse(hidden.exists)
+        XCTAssertGreaterThanOrEqual(favorite.frame.height, 44)
+        XCTAssertLessThan(favorite.frame.height, 56)
+        let add = identified("room-add-friend", in: app)
+        let code = identified("room-my-qr", in: app)
+        let detail = identified("room-agent-owner-" + contacts.favorite, in: app)
+        XCTAssertGreaterThan(add.frame.width, 80)
+        XCTAssertGreaterThan(code.frame.width, 80)
+        XCTAssertLessThan(favorite.frame.minY - add.frame.maxY, 90)
+        XCTAssertGreaterThan(detail.frame.maxX, app.frame.maxX - 30)
+        capture("Compact Friends list", in: app)
+        tap(detail)
+        wait(identified("room-contact-identity", in: app))
+        back(in: app)
+        wait(favorite)
+
+        let contactFilter = identified("room-contact-filter", in: app)
+        tap(contactFilter)
+        tap(identified("room-contact-scope-favorites", in: app))
+        XCTAssertTrue(other.waitForNonExistence(timeout: 5))
+        wait(favorite)
+        tap(contactFilter)
+        tap(identified("room-show-hidden-contacts", in: app))
+        wait(hidden)
+        XCTAssertFalse(other.exists)
+        capture("Favorite and hidden contacts", in: app)
+        tap(contactFilter)
+        tap(identified("room-contact-filter-reset", in: app))
+        wait(other)
+        XCTAssertTrue(hidden.waitForNonExistence(timeout: 5))
+
+        pairWorkspace(fixture, in: app)
+        let agent = prefix("room-agent-", ending: "/" + (fixture.inference?.agentId ?? "agent_pi"), in: app)
+        wait(agent)
+        capture("Compact Agent list", in: app)
+        let agentFilter = identified("room-agent-filter", in: app)
+        tap(agentFilter)
+        tap(identified("room-agent-scope-shared", in: app))
+        wait(identified("room-agent-filter-empty", in: app))
+        XCTAssertFalse(agent.exists)
+        tap(agentFilter)
+        tap(identified("room-agent-filter-reset", in: app))
+        wait(agent)
+        tap(agent)
+        wait(identified("room-open-agent-chat", in: app))
+    }
+
+    @MainActor
     func testFriendCodeSheetDismisses() async throws {
         continueAfterFailure = false
         let endpoint = try fixtureEndpoint()
