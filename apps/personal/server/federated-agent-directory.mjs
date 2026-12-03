@@ -177,7 +177,8 @@ export class FederatedAgentDirectory {
       canonical(previous.publications) === canonical(publications) && canonical(previous.cards) === canonical(cards)) {
       return { version: 1, revision: previous.revision, cards };
     }
-    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch, manual: manual || selected });
+    this.store.put(kind, { id: directoryId, epochId, revision, publications, cards, selectionEpoch, manual: manual || selected,
+      ...(previous?.showAllFriendProfiles === false && { showAllFriendProfiles: false }) });
     return { version: 1, revision, cards };
   }
 
@@ -284,9 +285,12 @@ export class FederatedAgentDirectory {
     });
   }
 
-  hasManualSelection(scope) {
+  hasRestrictedNameProfile(scope) {
     const friend = this.friend(scope);
-    return friend ? this.state(friend).manual : true;
+    if (!friend) return true;
+    const { manual, previous } = this.state(friend);
+    // An earlier client could limit name visibility independently of the call directory.
+    return manual || previous?.showAllFriendProfiles === false;
   }
 
   view(scope, { includeDefaults = false } = {}) {

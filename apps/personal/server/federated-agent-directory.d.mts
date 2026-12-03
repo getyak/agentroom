@@ -55,6 +55,7 @@ export class FederatedAgentDirectory {
   candidates(ownerMxid?: string, options?: { automatic?: boolean }): FederatedAgentCandidate[];
   save(scope: FederatedFriendScope, input: { expectedVersion: number; selections: FederatedAgentSelection[] }): FederatedAgentDirectorySnapshot;
   view(scope: FederatedFriendScope, options?: { includeDefaults?: boolean }): FederatedAgentDirectorySnapshot | null;
+  hasRestrictedNameProfile(scope: FederatedFriendScope): boolean;
   selections(scope: FederatedFriendScope): FederatedAgentSelection[];
   access(scope: FederatedFriendScope, input: { publicationId: string; identityKey: string }): FederatedDirectoryGrantScope | null;
   identityAccess(scope: FederatedFriendScope, input: { publicationId: string; path: AgentIdentityPath; identityKey: string }): { agentId: string; file: SharedAgentIdentityFile } | null;

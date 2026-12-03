@@ -878,7 +878,7 @@ export class FederatedAgentUtility {
       const profile = this.store.get(ownProfiles, digest(ownerMxid));
       if (!profile) return { revision: 0, cards: [] };
       const directory = this.directory.view(command.scope);
-      const cards = this.directory.hasManualSelection(command.scope) ? [] : profile.cards;
+      const cards = this.directory.hasRestrictedNameProfile(command.scope) ? [] : profile.cards;
       return { epoch: profile.epoch, revision: profile.revision + (directory?.revision ?? 0), cards };
     }
     if (action === 'approval-inbox') return this.#approvalInbox(owner);

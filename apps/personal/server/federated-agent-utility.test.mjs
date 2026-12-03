@@ -786,6 +786,32 @@ test('legacy Matrix name visibility keeps the exact profile payload without live
 
 });
 
+test('upgrading preserves an explicit per-friend name restriction across automatic directory writes', async t => {
+  const f = await fixture(t);
+  const store = f.application.store;
+  store.put('contact', { id: 'passive-agent', kind: 'agent', name: 'Names-only role', availability: 'not_installed' });
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot() });
+  await f.command({ action: 'profile-list', ownerMxid: owner.ownerMxid });
+  const profile = () => f.command({ action: 'profile-shared', scope });
+  assert.ok((await profile()).cards.some(card => card.id === 'passive-agent'));
+
+  const defaults = () => f.command({ action: 'directory', scope, includeDefaults: true });
+  const initial = await defaults();
+  assert.deepEqual(initial.cards.map(card => card.agentId), ['agent_codex']);
+  const [legacy] = store.list('federated_agent_directory');
+  assert.equal(legacy.manual, false);
+  store.put('federated_agent_directory', { ...legacy, showAllFriendProfiles: false });
+  assert.deepEqual((await profile()).cards, []);
+  assert.deepEqual(await defaults(), initial);
+
+  await f.utility.command({ action: 'replace-authority', snapshot: f.snapshot([{ ...channel, channelGeneration: 'accepted-2' }]) });
+  const refreshed = await defaults();
+  assert.ok(refreshed.revision > initial.revision);
+  assert.deepEqual(refreshed.cards.map(card => card.agentId), ['agent_codex']);
+  assert.equal(store.get('federated_agent_directory', legacy.id).showAllFriendProfiles, false);
+  assert.deepEqual((await profile()).cards, []);
+});
+
 test('upgrading a legacy name preference preserves individually approved conversations', async t => {
   const f = await fixture(t);
   const ownerMxid = owner.ownerMxid;
