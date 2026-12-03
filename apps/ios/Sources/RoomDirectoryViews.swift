@@ -11,11 +11,12 @@ struct RoomRowAction: Identifiable {
     var role: ButtonRole? = nil
     let perform: () -> Void
 
-    var button: some View {
-        Button(role: role, action: perform) {
+    func button(inSwipe: Bool = false) -> some View {
+        // A swipe can open a confirmation, so only the menu advertises a destructive role.
+        Button(role: inSwipe ? nil : role, action: perform) {
             Label(title, systemImage: symbol)
         }
-        .tint(tint)
+        .tint(role == .destructive ? .red : tint)
         .accessibilityIdentifier(id)
     }
 
@@ -33,7 +34,7 @@ struct RoomRowAction: Identifiable {
 extension View {
     func roomRowMenu(_ actions: [RoomRowAction]) -> some View {
         contextMenu {
-            ForEach(actions) { $0.button }
+            ForEach(actions) { $0.button() }
         }
         .accessibilityActions {
             ForEach(actions) { action in
@@ -45,10 +46,10 @@ extension View {
     func roomRowActions(_ actions: [RoomRowAction]) -> some View {
         roomRowMenu(actions)
             .swipeActions(edge: .leading, allowsFullSwipe: false) {
-                ForEach(actions.filter { $0.position == .leading }) { $0.button }
+                ForEach(actions.filter { $0.position == .leading }) { $0.button(inSwipe: true) }
             }
             .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                ForEach(actions.filter { $0.position == .trailing }) { $0.button }
+                ForEach(actions.filter { $0.position == .trailing }) { $0.button(inSwipe: true) }
             }
     }
 

@@ -812,6 +812,7 @@ private struct RoomAgentList: View {
                 .accessibilityIdentifier("room-agent-confirm-remove")
             }
             Button("Cancel", role: .cancel) {}
+                .accessibilityIdentifier("room-agent-cancel-remove")
         } message: {
             Text("The Agent will move to Removed Agents on this iPhone. You can restore it from the filter.")
         }

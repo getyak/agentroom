@@ -16,7 +16,7 @@ Native acceptance uses SwiftUI accessibility identifiers and the actual target s
 | Chats | `room-chat-list`, `room-chat-<id>`, `room-chat-detail`, `room-chat-latest`, `room-message-composer`, `room-message-send` |
 | iPhone tab actions and chat filters | `room-tab-more`, `room-compose`, `room-add-friend`, `room-account`, `room-scan`, `room-chat-filter`, `room-chat-scope-<all\|agents\|people>`, `room-chat-archive` |
 | Chat row actions | `room-chat-pinned-<id>`, `room-chat-pin`, `room-chat-archive-action`, `room-chat-mute`, `room-chat-mark-read`, `room-chat-share` |
-| Agent directory actions | `room-agent-pinned-<id>`, `room-agent-row-pin`, `room-agent-row-archive`, `room-agent-row-remove`, `room-agent-confirm-remove`, `room-agent-row-share`, `room-agent-view-<active\|archived\|removed>`, `room-agent-share-identity`, `room-agent-share-done` |
+| Agent directory actions | `room-agent-pinned-<id>`, `room-agent-row-pin`, `room-agent-row-archive`, `room-agent-row-remove`, `room-agent-confirm-remove`, `room-agent-cancel-remove`, `room-agent-row-share`, `room-agent-view-<active\|archived\|removed>`, `room-agent-share-identity`, `room-agent-share-done` |
 | Contact directory actions | `room-contact-pinned-<id>`, `room-contact-pin-action`, `room-contact-archive-action`, `room-contact-share-action`, `room-contact-details-action`, `room-contact-remove-action`, `room-contact-pinned-matrix-<roomId>`, `room-matrix-contact-pin-action`, `room-matrix-contact-archive-action`, `room-matrix-contact-share-action` |
 | Agent Markdown blocks | `room-agent-markdown-heading`, `room-agent-markdown-list-item`, `room-agent-markdown-quote`, `room-agent-markdown-code` |
 | Friends message history | `room-chat-load-older`, `room-chat-load-older-error` |
