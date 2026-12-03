@@ -10,6 +10,7 @@ import { readContactLabelName } from './contact-label-name.mjs';
 import { FriendGroups, friendGroupActions } from './friends-groups.mjs';
 import { diningActions, loadDiningCatalog } from './friends-dining.mjs';
 import { FriendsAccounts, friendsMailFromEnv, sessionSeconds } from './friends-account.mjs';
+import { readFriendsLoginDevice } from './friends-login-device.mjs';
 import { FriendsMobileSources } from './friends-mobile-sources.mjs';
 import { OwnedWorkspaceRelay, ownedWorkspaceRelayActions } from './owned-workspace-relay.mjs';
 import { FriendsMobilePush, liveActivityPushFromEnv, mobilePushFromEnv } from './friends-mobile-push.mjs';
@@ -1556,7 +1557,11 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         ...(person && { socialProfile: directory.socialProfile(person.code, person.code), socialContacts: directory.socialContacts(person.code) }),
       });
       if (!input) {
-        if (session) directory.touchProfile(session.code);
+        if (session) {
+          directory.touchProfile(session.code);
+          const device = readFriendsLoginDevice(request.headers, accountIdentity.browser);
+          if (device) accounts.updateLoginDevice(session.code, accountIdentity, device);
+        }
         return json(response, 200, { ...state(profile, session), ...(download && { macDownloadUrl: download.href }) });
       }
       const emailDiscoveryAction = input.action === 'lookup-email' || input.action === 'set-email-discovery';
@@ -1588,7 +1593,8 @@ export async function openFriendsService({ dataDir, port = 0, origin: publicOrig
         checkRate(buckets, `${isProvider ? 'provider' : 'email'}-verify:${ip}`, 40);
         const linking = !isProvider && ('providerReceipt' in input || 'providerVerifier' in input);
         if (linking && !providerLogin) throw failure(503, 'friend_provider_unavailable', '此登录方式暂时不可用');
-        const verified = isProvider ? providerLogin.finish(input, identity) : accounts.verify(input, identity,
+        const loginIdentity = { ...identity, deviceInfo: readFriendsLoginDevice(request.headers, identity.browser) };
+        const verified = isProvider ? providerLogin.finish(input, loginIdentity) : accounts.verify(input, loginIdentity,
           linking ? (emailKey, now) => providerLogin.confirmEmail(input, identity, emailKey, now) : undefined);
         return json(response, 200, {
           ...state(verified.profile, true),

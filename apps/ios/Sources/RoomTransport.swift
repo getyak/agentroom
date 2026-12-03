@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import UIKit
 
 struct RoomServerError: LocalizedError, Sendable {
     let status: Int
@@ -73,7 +74,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         objectListFields: [String: [[String: String]]] = [:],
         nullFields: [String] = [],
         includeOrigin: Bool = false, method: String? = nil, maximumResponseBytes: Int? = nil,
-        pathComponents: [String] = [], queryItems: [URLQueryItem] = []
+        pathComponents: [String] = [], queryItems: [URLQueryItem] = [], loginDevice: String? = nil
     ) async throws -> Value {
         let endpoint = pathComponents.reduce(origin.appending(path: path)) { $0.appending(component: $1) }
         let url = queryItems.isEmpty ? endpoint : endpoint.appending(queryItems: queryItems)
@@ -82,6 +83,7 @@ final class RoomHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
         if let deviceToken { request.setValue(deviceToken, forHTTPHeaderField: "X-AgentRoom-Device") }
+        if let loginDevice { request.setValue(loginDevice, forHTTPHeaderField: "X-AgentRoom-Client-Device") }
         if let body {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             if includeOrigin { request.setValue(origin.absoluteString, forHTTPHeaderField: "Origin") }
@@ -207,8 +209,22 @@ struct FriendsTransport: Sendable {
     let http: RoomHTTP
     let origin: URL
 
+    @MainActor private static var loginDevice: String {
+        let device = UIDevice.current
+        let kind = device.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let name = device.name
+        // UIKit returns the generic device name when the assigned name is unavailable.
+        if name.caseInsensitiveCompare(kind) != .orderedSame, name != device.model, name != device.localizedModel,
+           name.utf8.count <= 96,
+           let encoded = name.addingPercentEncoding(withAllowedCharacters: .alphanumerics) {
+            return kind + ":" + encoded
+        }
+        return kind
+    }
+
     func state(_ token: String? = nil) async throws -> FriendState {
-        try await http.call(FriendState.self, origin: origin, path: "api/friends", token: token)
+        let device = token == nil ? nil : await Self.loginDevice
+        return try await http.call(FriendState.self, origin: origin, path: "api/friends", token: token, loginDevice: device)
     }
 
     func action<Response: Decodable & Sendable>(
@@ -218,8 +234,10 @@ struct FriendsTransport: Sendable {
     ) async throws -> Response {
         var body = fields
         body["action"] = action
+        let device = ["auth-verify", "auth-provider-finish"].contains(action) ? await Self.loginDevice : nil
         return try await http.call(type, origin: origin, path: "api/friends", token: token, body: body,
-                                   numberFields: numbers, flagFields: flags, listFields: lists, objectFields: objects, includeOrigin: true)
+                                   numberFields: numbers, flagFields: flags, listFields: lists, objectFields: objects,
+                                   includeOrigin: true, loginDevice: device)
     }
 
     func directImage<Response: Decodable & Sendable>(

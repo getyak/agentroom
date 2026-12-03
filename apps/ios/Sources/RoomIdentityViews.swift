@@ -518,23 +518,33 @@ private struct RoomAccountSessionsView: View {
                 .accessibilityIdentifier("room-account-session-revoke-confirm")
             Button("Cancel", role: .cancel) { confirmation = nil }
         } message: { target in
-            let name = sessionType(target.kind).name
+            let name = sessionName(target)
+            let reference = target.reference
             if let created = target.createdAt {
-                Text("End the Friends sign-in for \(name) from \(created.formatted(date: .abbreviated, time: .shortened)). The device can sign in again.")
+                Text("End the Friends sign-in for \(name) (session \(reference)) from \(created.formatted(date: .abbreviated, time: .shortened)). The device can sign in again.")
             } else {
-                Text("End the Friends sign-in for \(name). The device can sign in again.")
+                Text("End the Friends sign-in for \(name) (session \(reference)). The device can sign in again.")
             }
         }
     }
 
     private func sessionRow(_ row: RoomAccountLoginSession) -> some View {
-        let type = sessionType(row.kind)
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                Label {
-                    type.name
-                } icon: {
-                    Image(systemName: type.symbol)
+        let type = sessionType(row)
+        let name = sessionName(row)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: type.symbol)
+                .font(.body)
+                .foregroundStyle(.secondary)
+                .frame(width: 24)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                name.font(.body.weight(.medium))
+                if row.deviceName != nil {
+                    type.name.font(.caption).foregroundStyle(.secondary)
+                }
+                if row.current {
+                    Text("Current device").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 }
                 if let created = row.createdAt {
                     Text("Signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
@@ -544,27 +554,39 @@ private struct RoomAccountSessionsView: View {
                 Text("Expires on \(row.expiresAt.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text("Session \(row.reference)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityIdentifier(row.kind == .currentPhone ? "room-account-session-current" : "room-account-session-other")
-            if row.kind != .currentPhone {
+            .accessibilityIdentifier(row.current ? "room-account-session-current" : "room-account-session-other")
+            if !row.current {
                 Spacer(minLength: 4)
                 Button(role: .destructive) { confirmation = row } label: {
                     Text("Sign out device").frame(minHeight: 44)
                 }
                 .buttonStyle(.borderless)
                 .disabled(removal != nil)
-                .accessibilityLabel(revokeLabel(for: row, deviceName: type.name))
+                .accessibilityLabel(revokeLabel(for: row, deviceName: name))
                 .accessibilityIdentifier("room-account-session-revoke")
             }
         }
         .padding(.vertical, 4)
     }
 
-    private func sessionType(_ kind: RoomAccountLoginSession.Kind) -> (name: Text, symbol: String) {
-        switch kind {
-        case .currentPhone: (Text("This iPhone"), "iphone")
-        case .app: (Text("AgentRoom app"), "app")
+    private func sessionName(_ row: RoomAccountLoginSession) -> Text {
+        if let name = row.deviceName { return Text(verbatim: name) }
+        return sessionType(row).name
+    }
+
+    private func sessionType(_ row: RoomAccountLoginSession) -> (name: Text, symbol: String) {
+        switch row.kind {
+        case .mac: (Text("Mac"), "laptopcomputer")
+        case .iphone: (Text("iPhone"), "iphone")
+        case .ipad: (Text("iPad"), "ipad")
+        case .app where row.current && UIDevice.current.userInterfaceIdiom == .pad: (Text("iPad"), "ipad")
+        case .app where row.current: (Text("iPhone"), "iphone")
+        case .app: (Text("Unknown AgentRoom device"), "questionmark.square")
         case .browser: (Text("Browser"), "globe")
         case .other: (Text("Other device"), "rectangle")
         }
@@ -572,9 +594,9 @@ private struct RoomAccountSessionsView: View {
 
     private func revokeLabel(for row: RoomAccountLoginSession, deviceName: Text) -> Text {
         if let created = row.createdAt {
-            return Text("Sign out \(deviceName) signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
+            return Text("Sign out \(deviceName), session \(row.reference), signed in on \(created.formatted(date: .abbreviated, time: .shortened))")
         }
-        return Text("Sign out \(deviceName)")
+        return Text("Sign out \(deviceName), session \(row.reference)")
     }
 
     private func invalidate() {

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { openFriendsService } from './friends-service.mjs';
-import { confirmsSessionRevocation, readAccountSessions, selectSessionRevocation } from '../src/web-account-sessions.ts';
+import { accountSessionDevice, confirmsSessionRevocation, readAccountSessions, selectSessionRevocation } from '../src/web-account-sessions.ts';
 
 test('Web device receipt only confirms a complete bound readback for the exact selected session', () => {
   const row = (number, current = false, platform = 'browser') => ({
@@ -14,6 +14,10 @@ test('Web device receipt only confirms a complete bound readback for the exact s
   const current = row(1, true);
   const target = row(2, false, 'desktop');
   const replacement = row(3, true);
+  assert.equal(accountSessionDevice(target).name, '未知的 AgentRoom 设备');
+  assert.equal(accountSessionDevice({ ...target, device: { kind: 'mac', name: '工作室 Mac mini' } }).name, '工作室 Mac mini');
+  assert.equal(accountSessionDevice({ ...target, device: { kind: 'iphone' } }).name, 'iPhone');
+  assert.equal(accountSessionDevice({ ...target, device: { kind: 'browser', name: 'invalid' } }).name, '未知的 AgentRoom 设备');
   const sessions = readAccountSessions({ sessions: [current, target] });
   const attempt = selectSessionRevocation(sessions, target.id, true);
   assert.ok(attempt);
@@ -34,7 +38,7 @@ test('Web device receipt only confirms a complete bound readback for the exact s
   assert.equal(confirmsSessionRevocation([current], legacy, true), true);
 });
 
-test('bound Web sign-out checks the exact active Cookie on read and write', async t => {
+test('sign-in device details and remote sign-out stay bound to the exact account and session', async t => {
   const dataDir = await mkdtemp(join(tmpdir(), 'web-device-revocation-'));
   let now = Date.now();
   let pin;
@@ -47,20 +51,24 @@ test('bound Web sign-out checks the exact active Cookie on read and write', asyn
     });
     return { status: response.status, body: await response.json(), cookie: response.headers.get('set-cookie') };
   }
-  async function login(email, web = true) {
+  async function login(email, web = true, deviceHeaders = {}) {
     now += 60_001;
     const proof = web ? {} : { Authorization: `Bearer ${randomBytes(32).toString('base64url')}` };
     const start = await request(proof, 'auth-start', { email });
     assert.equal(start.status, 200);
-    const result = await request(proof, 'auth-verify', { challengeId: start.body.challengeId, code: pin });
+    const result = await request({ ...proof, ...deviceHeaders }, 'auth-verify', { challengeId: start.body.challengeId, code: pin });
     assert.equal(result.status, 200);
     return { actorCode: result.body.profile.code, auth: web ? { Cookie: result.cookie.split(';')[0] }
       : { Authorization: `Bearer ${result.body.sessionToken}` } };
   }
-  const first = await login('sessions-owner@example.test');
+  const browserHeaders = { 'User-Agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0 Safari/537.36' };
+  const first = await login('sessions-owner@example.test', true, browserHeaders);
   const replacement = await login('sessions-owner@example.test');
   const native = await login('sessions-owner@example.test', false);
-  const outsider = await login('sessions-outsider@example.test');
+  const phone = await login('sessions-owner@example.test', false, { 'X-AgentRoom-Client-Device': 'iphone' });
+  const outsider = await login('sessions-outsider@example.test', true, {
+    ...browserHeaders, 'X-AgentRoom-Client-Device': 'mac:Fake',
+  });
   assert.equal(replacement.actorCode, first.actorCode);
   assert.equal((await request(first.auth)).body.boundSessionRevocation, true);
   assert.equal((await request(native.auth)).body.boundSessionRevocation, undefined);
@@ -76,6 +84,21 @@ test('bound Web sign-out checks the exact active Cookie on read and write', asyn
   const firstId = await current(first);
   const replacementId = await current(replacement);
   const nativeId = await current(native);
+  const phoneId = await current(phone);
+  let rows = (await list(first)).body.sessions;
+  const byId = id => rows.find(row => row.id === id);
+  assert.deepEqual(byId(firstId).device, { kind: 'browser', name: 'Chrome · macOS' });
+  assert.equal(byId(nativeId).device, undefined);
+  assert.deepEqual(byId(phoneId).device, { kind: 'iphone' });
+  const desktop = { 'X-AgentRoom-Client-Device': 'mac:' + encodeURIComponent('工作室 Mac mini') };
+  assert.equal((await request({ ...native.auth, ...desktop })).status, 200);
+  // An anonymous request cannot register; an invalid update leaves the existing label intact.
+  await request(desktop);
+  await request({ ...native.auth, 'X-AgentRoom-Client-Device': 'mac:bad%0Aname' });
+  rows = (await list(first)).body.sessions;
+  assert.deepEqual(byId(nativeId).device, { kind: 'mac', name: '工作室 Mac mini' });
+  assert.deepEqual(byId(phoneId).device, { kind: 'iphone' });
+  assert.deepEqual((await list(outsider)).body.sessions.map(row => row.device), [{ kind: 'browser', name: 'Chrome · macOS' }]);
   const outsiderId = await current(outsider);
   const expected = { expectedCurrentSessionId: firstId };
   assert.notEqual(firstId, replacementId);
@@ -90,18 +113,23 @@ test('bound Web sign-out checks the exact active Cookie on read and write', asyn
   }
   assert.equal((await revoke(outsider, nativeId, { expectedCurrentSessionId: outsiderId })).status, 404);
   assert.equal((await revoke(first, firstId, expected)).status, 404);
-  assert.equal((await list(first, expected)).body.sessions.length, 3);
+  assert.equal((await list(first, expected)).body.sessions.length, 4);
 
+  const remaining = [firstId, phoneId, nativeId];
   const revoked = await revoke(first, replacementId, expected);
   assert.equal(revoked.status, 200);
-  assert.deepEqual(revoked.body.sessions.map(row => row.id), [firstId, nativeId]);
+  assert.deepEqual(revoked.body.sessions.map(row => row.id), remaining);
   assert.equal((await list(replacement)).status, 401);
   const missing = await revoke(first, replacementId, expected);
   assert.equal(missing.status, 404);
   assert.equal(missing.body.error.code, 'friend_session_unavailable');
-  assert.deepEqual((await list(first, expected)).body.sessions.map(row => row.id), [firstId, nativeId]);
+  assert.deepEqual((await list(first, expected)).body.sessions.map(row => row.id), remaining);
 
   assert.equal((await revoke(native, firstId)).status, 200);
   assert.equal((await list(first, expected)).status, 401);
   assert.equal(await current(native), nativeId);
+  assert.equal((await revoke(native, phoneId)).status, 200);
+  await request({ ...phone.auth, 'X-AgentRoom-Client-Device': 'iphone' });
+  assert.equal((await list(phone)).status, 401);
+  assert.equal((await list(native)).body.sessions.length, 1);
 });

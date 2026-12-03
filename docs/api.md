@@ -678,7 +678,7 @@ Friends 域名上的 `/` 和 `/app` 服务独立 Web 工作区。`POST /api/web-
 | `export` | `agentId, before?` | 同一分页结果，包含用户附件正文 |
 | `clear-history` | `agentId` | `{epoch}`，清除服务中的会话正文和附件，保留重试回执 |
 
-好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。
+好友账号动作 `auth-sessions` 和 `auth-revoke-session` 均要求当前 `actorCode`。撤销动作另带由列表返回的 `sessionId`。当前登录使用 `auth-logout`。列表行可带 `device: {kind, name?}`。设备类型为 `mac`、`iphone`、`ipad` 或 `browser`。原生客户端在验证登录和恢复会话时发送 `X-AgentRoom-Client-Device`，值为设备类型，可加冒号和百分号编码的名称。Web 从浏览器请求提取浏览器和系统类别。资料只更新当前有效会话并仅在本账号设备列表返回。旧会话在重新连接后补齐资料。
 
 `POST /api/friends` 的 `owned-agent-sources` 动作要求已验证的原生 Bearer 会话或同源浏览器会话。请求中的 `actorCode` 必须与当前账号完全一致。返回 `{sources:[{id,name,agents:[{id,name,description,status}],updatedAt,webChat?,webApprovalPreview?}]}`，内容来自当前账号显式发布的 Mac 伴侣目录。`updatedAt` 为 Friends 收到目录的时间，Agent 状态为该次发布时的记录。工作区 ID 在账号内唯一，Agent ID 在工作区内唯一。目录省略私有地址和凭据。iPhone 仍通过原生 `mobile-source-list` 和独立配对访问来源。
 
