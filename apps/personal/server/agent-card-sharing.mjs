@@ -1123,9 +1123,10 @@ export class AgentCardSharing {
           m.created_at AS requestedAt,a.share_open_until AS shareExpiresAt,
           m.approval_choice AS decision,COALESCE(m.approval_at,j.created_at) AS decidedAt,m.approval_expires_at AS expiresAt,
           CASE
-            WHEN m.approval_status IN ('approved','denied','withdrawn') THEN m.approval_status
-            WHEN m.status='withdrawn' THEN 'withdrawn'
+            WHEN m.approval_status IN ('approved','denied') AND (m.approval_at IS NOT NULL OR m.approval_choice IS NOT NULL) THEN m.approval_status
+            WHEN m.approval_status='withdrawn' OR m.status='withdrawn' THEN 'withdrawn'
             WHEN j.id IS NOT NULL AND (m.approval_status='pending' OR m.id=c.request_id AND c.decision IS NOT NULL) THEN 'approved'
+            WHEN m.approval_status IN ('approved','denied') THEN m.approval_status
             WHEN m.status='failed' AND j.id IS NULL THEN 'expired'
             WHEN m.id=c.request_id AND c.decision='deny' THEN 'denied'
             WHEN m.id=c.request_id AND c.decision IS NOT NULL THEN 'approved'

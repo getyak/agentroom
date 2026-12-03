@@ -196,6 +196,15 @@ test('owner history recovers prior requests from rollback records and excludes d
     text: 'Direct access never needed approval', clientId: randomUUID() }, directChat.auth);
   const directMessage = directSent.messages[0].id;
   await f.ok('card-decide', { conversationId: directChat.conversation.id, requestId: directMessage, decision: 'deny' }, source.auth);
+  const { card: gated } = await f.create(source.auth, {
+    audience: 'email', recipient: 'legacy-direct-reader@example.test', requireApproval: true,
+  });
+  const gatedChat = await f.open(gated, {}, recipient.auth);
+  const gatedSent = await f.ok('card-send', { token: gated.token, conversationId: gatedChat.conversation.id,
+    text: 'A prior gated request', clientId: randomUUID() }, gatedChat.auth);
+  const gatedRequest = { conversationId: gatedChat.conversation.id, requestId: gatedSent.pendingRequestId };
+  await f.ok('card-decide', { ...gatedRequest, decision: '1d', expectedStatus: 'pending' }, source.auth);
+  await f.ok('card-decide', { ...gatedRequest, decision: 'deny' }, source.auth);
   const { card: shared } = await f.create(source.auth);
   const guest = await f.open(shared, { nickname: 'Historical visitor' });
   const fields = { token: shared.token, conversationId: guest.conversation.id };
@@ -208,13 +217,17 @@ test('owner history recovers prior requests from rollback records and excludes d
   try {
     db.prepare("UPDATE agent_card_messages SET approval_status='pending',approval_choice=NULL,approval_at=NULL WHERE id=?")
       .run(sent.pendingRequestId);
+    db.prepare("UPDATE agent_card_messages SET approval_status='denied',approval_choice=NULL,approval_at=NULL WHERE id=?")
+      .run(gatedRequest.requestId);
     db.prepare("UPDATE agent_card_messages SET approval_status=NULL WHERE id=?").run(next.pendingRequestId);
   } finally { db.close(); }
   f.advance(86_400_001);
   await f.ok('card-view', fields, guest.auth);
   await f.restart();
   const { requests } = await f.ok('card-access-requests', { actorCode: browser.profile.code, status: 'history' }, browser.auth);
-  assert.deepEqual(requests.map(row => [row.requestId, row.status]), [[next.pendingRequestId, 'expired'], [sent.pendingRequestId, 'approved']]);
+  assert.deepEqual(new Map(requests.map(row => [row.requestId, row.status])), new Map([
+    [next.pendingRequestId, 'expired'], [sent.pendingRequestId, 'approved'], [gatedRequest.requestId, 'approved'],
+  ]));
 });
 
 test('the publishing source can extend a live share once without changing its conversation grant', async t => {
