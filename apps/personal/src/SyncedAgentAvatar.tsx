@@ -30,12 +30,27 @@ export function SyncedAgentAvatar({ name, appearance, actorCode, agentId, source
   const identity = revision && JSON.stringify([actorCode, sourceId, groupId, agentId, revision]);
   const [loaded, setLoaded] = useState<{ identity: string; url: string }>();
   useEffect(() => {
-    if (!identity || (!sourceId && !groupId)) return;
+    const requestIdentity = identity;
+    if (!requestIdentity || (!sourceId && !groupId)) return;
     let current = true;
-    void readPhoto(identity, actorCode, agentId, sourceId, groupId).then(url => {
-      if (current && url) setLoaded({ identity, url });
-    });
-    return () => { current = false; };
+    let delay = 3_000;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    function load(requestIdentity: string) {
+      void readPhoto(requestIdentity, actorCode, agentId, sourceId, groupId).then(url => {
+        if (!current) return;
+        if (url) {
+          setLoaded({ identity: requestIdentity, url });
+          return;
+        }
+        retry = setTimeout(() => load(requestIdentity), delay);
+        delay = Math.min(delay * 2, 60_000);
+      });
+    }
+    load(requestIdentity);
+    return () => {
+      current = false;
+      clearTimeout(retry);
+    };
   }, [actorCode, agentId, groupId, identity, sourceId]);
 
   const contact = syncedAgentPortrait(name, appearance);
