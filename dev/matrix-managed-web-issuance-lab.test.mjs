@@ -91,6 +91,27 @@ test('receipt lease is short, and a retained old key can replay only until expir
   assert.equal(restarted.replay(short.id, authorized(1010)), undefined);
 });
 
+test('an expired receipt observation cannot retire a dispatch already acknowledged on another handle', t => {
+  const lab = fixture(t), staleReader = lab.open(), consumer = lab.open();
+  const row = reservation();
+  assert.equal(consumer.accept(row), true);
+  const dispatch = consumer.claim(row.id, authorized());
+  assert.equal(consumer.seal(row.id, dispatch, tokenFor(row), authorized()), true);
+
+  const lookup = staleReader.lookup.bind(staleReader);
+  t.mock.method(staleReader, 'lookup', id => {
+    const observed = lookup(id);
+    assert.equal(observed.phase, 'resumable');
+    assert.equal(consumer.ack(id, authorized(60_999)), true);
+    return observed;
+  }, { times: 1 });
+
+  assert.equal(staleReader.replay(row.id, authorized(61_000)), undefined);
+  assert.equal(consumer.lookup(row.id).phase, 'delivered');
+  assert.equal(consumer.lookup(row.id).receipt, null);
+  assert.equal(consumer.ack(row.id, authorized(61_000)), true);
+});
+
 test('unknown dispatched work can close only after the exact admin target is fenced', t => {
   const lab = fixture(t), worker = lab.open();
   const row = reservation(), sibling = { ...row, device: 'fixture-native' };
@@ -300,7 +321,8 @@ class Ledger {
       const root = this.keys.entries.get(receipt.kid);
       if (root && current(row, claim) && claim.now < receipt.until) return unsealToken(root, row, receipt);
     } catch { /* Treat failed authentication as unusable receipt. */ }
-    this.requestRetirement(id);
+    this.db.prepare(`UPDATE issuance SET phase='retiring', receipt=NULL
+      WHERE id=? AND phase='resumable' AND dispatch=?`).run(row.id, row.dispatch);
   }
 
   ack(id, claim) {
