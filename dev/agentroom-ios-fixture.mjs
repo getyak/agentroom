@@ -32,7 +32,7 @@ const agentId = 'agent_' + engine;
 function inferenceTurn(label) {
   const prefix = 'AgentRoom' + label + '-';
   const suffix = randomBytes(5).toString('hex');
-  return { prompt: `Join ${prefix} and ${suffix} without spaces. Reply only with the joined text.`, reply: prefix + suffix };
+  return { prompt: `Return one plain-text identifier. Write the prefix ${prefix} immediately followed by the suffix ${suffix}, with no spaces or other text.`, reply: prefix + suffix };
 }
 const inference = model ? { agentId, owned: inferenceTurn('Owned'), shared: inferenceTurn('Shared'),
   group: inferenceTurn('Group'), visitor: inferenceTurn('Visitor') } : undefined;
