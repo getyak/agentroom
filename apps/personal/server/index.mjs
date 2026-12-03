@@ -455,6 +455,7 @@ export async function createPersonalServer(options = {}) {
         if (friends.session?.profileCode !== ownerCode) throw new APIError(409, 'friend_login_changed', '好友账号已变化，请刷新后重试');
         return friends.act({ action: 'mobile-push-event', ...notice });
       },
+      groupSharing: friendsAgentHost,
       sharing: {
         create: (input, authorizeSource) => agentCardHost.create(input, authorizeSource),
         async list() {

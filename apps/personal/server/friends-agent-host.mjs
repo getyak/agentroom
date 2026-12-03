@@ -229,19 +229,70 @@ export class FriendsAgentHost {
     return { agentId: binding.id };
   }
 
-  async shareSource(groupId, contact, recipients, sessionRef) {
+  listMobile(contactId) {
+    return { shares: this.rows().filter(binding => binding.contactId === contactId && binding.access === 'source' &&
+      (binding.active || binding.pendingRemove)).map(binding => ({
+      groupId: binding.groupId, agentId: binding.id, pendingRemove: Boolean(binding.pendingRemove),
+    })) };
+  }
+
+  canShareMobile(contact) {
+    try { return Boolean(this.shareableContact(contact)); }
+    catch { return false; }
+  }
+
+  async shareMobile(groupId, contactId, { audienceVersion, clientId }, revalidate) {
+    const session = this.friends.session;
+    if (!session) throw revoked();
+    const detail = await this.friends.actForProfile({ action: 'group-view', groupId }, session.profileCode);
+    if (this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
+    if (detail.shareAudience !== audienceVersion || !Array.isArray(detail.shareRecipients)) {
+      throw new APIError(409, 'group_state_changed', '群成员已变化，请重新确认');
+    }
+    const mobileSource = await revalidate();
+    if (!mobileSource || this.friends.session?.credentialRef !== session.credentialRef) throw revoked();
+    return this.shareSource(groupId, this.store.get('contact', contactId), detail.shareRecipients, session.credentialRef,
+      { audienceVersion, clientId, mobileSource });
+  }
+
+  async revokeMobile(groupId, contactId, agentId, mobileSource) {
+    const binding = this.store.get(bindings, agentId);
+    const sessionRef = this.friends.session?.credentialRef;
+    if (!binding || !this.owns(binding) || binding.groupId !== groupId ||
+        binding.contactId !== contactId || binding.access !== 'source') throw revoked();
+    const accepted = await this.friends.actForProfile({ action: 'group-agent-remove', groupId, agentId, mobileSource }, binding.accountCode);
+    const current = this.store.get(bindings, agentId);
+    if (this.friends.session?.credentialRef !== sessionRef || current && !this.owns(current) || accepted.agentId !== agentId) throw revoked();
+    if (current && !current.mobileRevoked) {
+      this.disable(current);
+      this.store.put(bindings, { ...current, active: false, pendingRemove: false, mobileRevoked: true });
+    }
+    return { agentId };
+  }
+
+  async shareSource(groupId, contact, recipients, sessionRef, mobile) {
     const accountCode = this.friends.session?.profileCode;
     if (!sessionRef || !account.test(accountCode)) throw revoked();
     if (!Array.isArray(recipients) || !recipients.length || recipients.length > 7 || recipients.some(value => typeof value !== 'string' || !account.test(value) || value === accountCode) || new Set(recipients).size !== recipients.length) throw invalid();
     const local = this.shareableContact(contact), sourceBinding = this.sourceBinding(local);
     recipients = [...recipients].sort();
-    let binding = this.rows(groupId).find(item => item.contactId === contact.id && item.access === 'source' && !item.pendingRemove &&
-      same(item.recipients, recipients) && same(item.sourceBinding, sourceBinding));
-    if (!binding) binding = this.store.put(bindings, { id: randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64),
-      origin: this.friends.origin, accountCode, access: 'source', recipients, sourceBinding, active: false });
-    const accepted = await this.friends.act({ action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients });
+    const matches = item => this.owns(item) && item.groupId === groupId && item.contactId === contact.id &&
+      item.access === 'source' && same(item.recipients, recipients) && same(item.sourceBinding, sourceBinding);
+    let binding = mobile ? this.store.get(bindings, mobile.clientId)
+      : this.rows(groupId).find(item => !item.pendingRemove && !item.mobileRevoked && matches(item));
+    if (mobile && binding && (!matches(binding) || binding.mobileRevoked || binding.pendingRemove ||
+        binding.audienceVersion !== mobile.audienceVersion)) {
+      throw new APIError(409, 'group_state_changed', '群授权已变化，请重新确认');
+    }
+    if (!binding) binding = this.store.put(bindings, { id: mobile?.clientId ?? randomUUID(), groupId, contactId: contact.id, name: local.name.slice(0, 64),
+      origin: this.friends.origin, accountCode, access: 'source', recipients, sourceBinding, active: false,
+      ...(mobile && { audienceVersion: mobile.audienceVersion }) });
+    const command = { action: 'group-agent-add', groupId, agentId: binding.id, name: binding.name, access: 'source', recipients };
+    const accepted = mobile ? await this.friends.actForProfile({
+      ...command, audienceVersion: mobile.audienceVersion, mobileSource: mobile.mobileSource,
+    }, accountCode) : await this.friends.act(command);
     const current = this.store.get(bindings, binding.id);
-    if (!current || current.pendingRemove || this.friends.session?.credentialRef !== sessionRef || !this.owns(current) ||
+    if (!current || current.pendingRemove || current.mobileRevoked || this.friends.session?.credentialRef !== sessionRef || !this.owns(current) ||
       accepted.agentId !== binding.id || accepted.access !== 'source' || !same(accepted.recipients, recipients)) throw revoked();
     this.store.put(bindings, { ...binding, active: true });
     for (const old of this.rows(groupId).filter(item => item.contactId === contact.id && item.id !== binding.id && item.active)) this.disable(old);

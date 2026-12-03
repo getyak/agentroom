@@ -137,6 +137,7 @@ struct RoomGroupAgentPicker: View {
 
 struct RoomGroupRoster: View {
     let detail: FriendGroupDetail
+    let store: RoomStore
 
     @Environment(\.dismiss) private var dismiss
 
@@ -159,6 +160,21 @@ struct RoomGroupRoster: View {
                         }
                     }
                 }
+                let available = store.agents.filter(store.canManageGroupShares)
+                if !available.isEmpty {
+                    Section("Share my Agent") {
+                        ForEach(available) { agent in
+                            NavigationLink {
+                                RoomGroupSharingView(store: store, agent: agent, initialGroupId: detail.room.id)
+                            } label: {
+                                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent)
+                                    .frame(minHeight: 44)
+                            }
+                            .accessibilityIdentifier("room-roster-share-agent-\(agent.id)")
+                            .listRowBackground(RoomTheme.surface)
+                        }
+                    }
+                }
             }
             .roomList()
             .navigationTitle("Group members")
@@ -172,5 +188,217 @@ struct RoomGroupRoster: View {
 
     private func ownerName(_ code: String) -> String {
         detail.people.first { $0.code == code }?.name ?? code
+    }
+}
+
+struct RoomGroupSharingView: View {
+    let store: RoomStore
+    let agent: RoomAgent
+    let showsDone: Bool
+    private let fixedGroupId: String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var selectedGroupId: String?
+    @State private var detail: FriendGroupDetail?
+    @State private var shares: [RoomGroupAgentShare] = []
+    @State private var revokeReview: RoomGroupAgentShare?
+    @State private var error: String?
+    @State private var loading = false
+    @State private var saving = false
+
+    init(store: RoomStore, agent: RoomAgent, initialGroupId: String? = nil, showsDone: Bool = false) {
+        self.store = store
+        self.agent = agent
+        self.showsDone = showsDone
+        fixedGroupId = initialGroupId
+        _selectedGroupId = State(initialValue: initialGroupId)
+    }
+
+    var body: some View {
+        List {
+            Section {
+                RoomIdentityRow(name: agent.name, detail: agent.source, kind: .agent)
+                    .listRowBackground(RoomTheme.surface)
+            }
+            if let selectedGroupId {
+                Section {
+                    LabeledContent("Group", value: detail?.room.title ?? store.groupShareOptions.first { $0.id == selectedGroupId }?.title ?? "")
+                        .listRowBackground(RoomTheme.surface)
+                    if fixedGroupId == nil {
+                        Button("Choose another group") { self.selectedGroupId = nil }
+                            .disabled(loading || saving)
+                            .frame(minHeight: 44)
+                            .listRowBackground(RoomTheme.surface)
+                    }
+                }
+                if let detail {
+                    members(detail)
+                    grants(detail)
+                }
+                if loading {
+                    ProgressView("Reading group sharing")
+                        .listRowBackground(Color.clear)
+                }
+                if let error {
+                    Section {
+                        Text(error).foregroundStyle(.red)
+                            .accessibilityIdentifier("room-group-sharing-error")
+                        Button("Refresh", systemImage: "arrow.clockwise") { Task { await reload() } }
+                            .disabled(loading || saving)
+                            .frame(minHeight: 44)
+                    }
+                    .listRowBackground(RoomTheme.surface)
+                }
+            } else if store.groupShareOptions.isEmpty {
+                RoomEmptyView(title: "No joined groups", symbol: "person.3", detail: "Join a group to share this Agent with its members.")
+                    .listRowBackground(Color.clear)
+            } else {
+                Section("Choose a group") {
+                    ForEach(store.groupShareOptions, id: \.id) { group in
+                        Button {
+                            selectedGroupId = group.id
+                        } label: {
+                            Label(group.title, systemImage: "person.3")
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityIdentifier("room-group-sharing-select-\(group.id)")
+                        .listRowBackground(RoomTheme.surface)
+                    }
+                }
+            }
+        }
+        .roomList()
+        .navigationTitle("Group sharing")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done", role: .cancel) { dismiss() }.disabled(saving)
+                }
+            }
+        }
+        .task(id: selectedGroupId) { await reload() }
+        .refreshable { await reload() }
+        .onChange(of: store.accountSessionID) { _, _ in
+            detail = nil
+            shares = []
+            revokeReview = nil
+            dismiss()
+        }
+        .confirmationDialog("Stop sharing this Agent?", isPresented: Binding(
+            get: { revokeReview != nil }, set: { if !$0 { revokeReview = nil } }
+        ), titleVisibility: .visible, presenting: revokeReview) { item in
+            Button("Stop sharing", role: .destructive) { revoke(item) }
+                .accessibilityIdentifier("room-group-sharing-confirm-revoke")
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("This group loses access, including any results still waiting to be delivered.")
+        }
+        .interactiveDismissDisabled(saving)
+        .accessibilityIdentifier("room-group-sharing")
+    }
+
+    private func members(_ detail: FriendGroupDetail) -> some View {
+        Section {
+            let recipients = Set(detail.shareRecipients ?? [])
+            let people = detail.people.filter { recipients.contains($0.code) }
+            ForEach(people, id: \.code) { person in
+                RoomIdentityRow(name: person.name, detail: person.code, kind: .person)
+                    .listRowBackground(RoomTheme.surface)
+            }
+            if people.isEmpty {
+                Text("Sharing requires another verified group member.")
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(RoomTheme.surface)
+            }
+        } header: {
+            Text("Members who can use this Agent")
+        } footer: {
+            Text("Calls and replies appear in this group. New members need a new confirmation.")
+        }
+    }
+
+    private func grants(_ detail: FriendGroupDetail) -> some View {
+        Section {
+            ForEach(shares) { item in
+                let active = detail.agents.first { $0.id == item.agentId }?.canCall
+                let label: LocalizedStringKey = item.pendingRemove ? "Stopping sharing" : active == true ? "Shared with this group" : "Sharing paused"
+                HStack {
+                    Label(label, systemImage: active == true ? "checkmark.circle" : "pause.circle")
+                    Spacer()
+                    Button("Stop sharing", role: .destructive) { revokeReview = item }
+                        .buttonStyle(.borderless)
+                        .frame(minHeight: 44)
+                        .disabled(saving || loading)
+                        .accessibilityIdentifier("room-group-sharing-revoke-\(item.agentId)")
+                }
+                .listRowBackground(RoomTheme.surface)
+            }
+            if store.canShareToGroup(agent), let audience = detail.shareAudience, detail.shareRecipients?.isEmpty == false,
+               shares.allSatisfy({ item in !item.pendingRemove && detail.agents.first { $0.id == item.agentId }?.canCall == false }) {
+                let label: LocalizedStringKey = shares.isEmpty ? "Allow group access" : "Approve updated members"
+                Button {
+                    share(detail.room.id, audience: audience)
+                } label: {
+                    Label(label, systemImage: "person.3")
+                        .frame(minHeight: 44)
+                }
+                .disabled(loading || saving)
+                .accessibilityIdentifier("room-group-sharing-confirm")
+                .listRowBackground(RoomTheme.surface)
+            }
+            if !store.canShareToGroup(agent), detail.shareRecipients?.isEmpty == false {
+                Text("This Agent is not ready for group sharing on its source.")
+                    .foregroundStyle(.secondary)
+                    .listRowBackground(RoomTheme.surface)
+            }
+        }
+    }
+
+    private func reload(keepingError: Bool = false) async {
+        guard !loading, !saving else { return }
+        detail = nil
+        shares = []
+        let prior = keepingError ? error : nil
+        error = prior
+        guard let groupId = selectedGroupId else { return }
+        let session = store.accountSessionID
+        loading = true
+        defer { loading = false }
+        let result = await store.readGroupShareReview(groupId, for: agent) { message in
+            if store.accountSessionID == session && !Task.isCancelled { error = message }
+        }
+        guard store.accountSessionID == session, !Task.isCancelled, selectedGroupId == groupId else { return }
+        if let result { (detail, shares) = result }
+    }
+
+    private func share(_ groupId: String, audience: String) {
+        guard selectedGroupId == groupId, !loading, !saving else { return }
+        let session = store.accountSessionID
+        saving = true
+        error = nil
+        Task {
+            let ok = await store.shareAgentInGroup(agent, groupId: groupId, audience: audience) { message in
+                if store.accountSessionID == session { error = message }
+            }
+            saving = false
+            guard store.accountSessionID == session else { return }
+            await reload(keepingError: !ok)
+        }
+    }
+
+    private func revoke(_ item: RoomGroupAgentShare) {
+        guard selectedGroupId == item.groupId, !loading, !saving else { return }
+        let session = store.accountSessionID
+        saving = true
+        error = nil
+        Task {
+            let ok = await store.revokeGroupAgentShare(item, for: agent) { message in
+                if store.accountSessionID == session { error = message }
+            }
+            saving = false
+            guard store.accountSessionID == session else { return }
+            await reload(keepingError: !ok)
+        }
     }
 }

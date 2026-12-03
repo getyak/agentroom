@@ -48,6 +48,8 @@ struct RoomAgent: Identifiable, Hashable, Sendable {
     var explicitShareAudience = false
     var shareExpiration = false
     var shareApproval = false
+    var groupSharing = false
+    var canShareToGroup = false
 }
 
 struct RoomFriend: Identifiable, Hashable, Sendable {
@@ -677,6 +679,7 @@ struct FriendState: Decodable, Sendable {
     let invitation: Invitation?
     let cardShareExpiration: Bool?
     let cardShareApproval: Bool?
+    let mobileGroupAgentSharing: Bool?
     let cardSentRequests: Bool?
     let cardOwnedShares: Bool?
     let managedMatrix: Bool?
@@ -755,6 +758,15 @@ struct FriendGroupDetail: Decodable, Sendable {
     let agents: [Agent]
     let messages: [FriendGroupMessage]
     let historyCursor: String?
+    let shareAudience: String?
+    let shareRecipients: [String]?
+}
+
+struct RoomGroupAgentShare: Decodable, Identifiable, Sendable {
+    let groupId: String
+    let agentId: String
+    let pendingRemove: Bool
+    var id: String { agentId }
 }
 
 struct FriendMessageHistoryPage<Message: Decodable & Sendable>: Decodable, Sendable {
@@ -845,6 +857,7 @@ struct SourceState: Decodable, Sendable {
         let description: String
         let status: String
         let canShare: Bool?
+        let canShareToGroup: Bool?
     }
 
     struct Thread: Decodable, Sendable {
@@ -926,6 +939,7 @@ struct SourceState: Decodable, Sendable {
     let explicitShareAudience: Bool?
     let shareExpiration: Bool?
     let shareApproval: Bool?
+    let groupAgentSharing: Bool?
     let liveActivityBinding: Bool?
     let indexedThreadIds: [String]?
     let textAttachments: Bool?

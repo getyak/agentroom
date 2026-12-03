@@ -115,6 +115,54 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
   assert.deepEqual(state.agents.map(agent => agent.id), ['agent_pi']);
   assert.deepEqual(state.threads.map(thread => thread.id), [initial.id]);
 
+  const groupPeer = await login('mobile-group-peer@example.test', 'Group Peer');
+  const laterPeer = await login('mobile-group-later@example.test', 'Later Peer');
+  for (const peer of [groupPeer, laterPeer]) {
+    const requested = await ok(friendsAction('request', { code: peer.profile.code, version: 0 }, phone.sessionToken));
+    await ok(friendsAction('respond', {
+      code: phone.profile.code, version: requested.relationship.version, decision: 'accept',
+    }, peer.sessionToken));
+  }
+  const { room: group } = await ok(friendsAction('group-create', {
+    title: 'Paired group sharing', people: [groupPeer.profile.code, laterPeer.profile.code], clientId: randomUUID(),
+  }, phone.sessionToken));
+  await ok(friendsAction('group-answer', { groupId: group.id, decision: 'join' }, groupPeer.sessionToken));
+  const reviewGroup = () => ok(friendsAction('group-view', { groupId: group.id }, phone.sessionToken));
+  const groupSharePath = '/agents/agent_pi/group-shares';
+  assert.equal(state.groupAgentSharing, true);
+  const preview = await reviewGroup();
+  const groupCommand = { groupId: group.id, audienceVersion: preview.shareAudience, clientId: randomUUID() };
+  assert.deepEqual(await ok(mobile(groupSharePath)), { shares: [] });
+  assert.equal((await mobile('/agents/other/group-shares', groupCommand)).status, 404);
+  const groupGrant = await ok(mobile(groupSharePath, groupCommand));
+  assert.deepEqual(await ok(mobile(groupSharePath, groupCommand)), groupGrant);
+  const assertVisible = () => ok(friendsAction('group-view', { groupId: group.id }, groupPeer.sessionToken));
+  assert.deepEqual((await assertVisible()).agents.map(({ id, canCall }) => [id, canCall]), [[groupGrant.agentId, true]]);
+  const { bindings: desktopGroupBindings } = await ok(desktop('/friends/group-codex', { action: 'list', groupId: group.id }));
+  assert.deepEqual(desktopGroupBindings.map(binding => binding.agentId), [groupGrant.agentId]);
+  const audienceRace = { actions: new Set(['group-agent-add']), arrived: new Set(), resume: Promise.withResolvers() };
+  delayedCardWrite = audienceRace;
+  const attemptAfterPreview = mobile(groupSharePath, { ...groupCommand, clientId: randomUUID() });
+  try {
+    await until(workspaceEvents, 'held-card-write', () => audienceRace.arrived.size === 1);
+    await ok(friendsAction('group-answer', { groupId: group.id, decision: 'join' }, laterPeer.sessionToken));
+  } finally {
+    audienceRace.resume.resolve();
+    delayedCardWrite = undefined;
+  }
+  assert.equal((await attemptAfterPreview).body.error.code, 'group_state_changed');
+  assert.equal((await mobile(groupSharePath, { ...groupCommand, clientId: randomUUID() })).status, 409);
+  assert.equal((await assertVisible()).agents[0].canCall, false);
+  assert.deepEqual((await ok(friendsAction('group-view', { groupId: group.id }, laterPeer.sessionToken))).agents, []);
+  const groupRevokePath = groupSharePath + '/' + groupGrant.agentId + '/revoke';
+  assert.deepEqual(await ok(mobile(groupRevokePath, { groupId: group.id })), { agentId: groupGrant.agentId });
+  assert.deepEqual(await ok(mobile(groupRevokePath, { groupId: group.id })), { agentId: groupGrant.agentId });
+  assert.deepEqual((await assertVisible()).agents, []);
+  assert.deepEqual((await ok(mobile(groupSharePath))).shares, []);
+  assert.equal((await mobile(groupSharePath, groupCommand)).status, 409);
+  const expanded = { groupId: group.id, audienceVersion: (await reviewGroup()).shareAudience, clientId: randomUUID() };
+  const expandedGrant = await ok(mobile(groupSharePath, expanded));
+
   const opened = await ok(mobile('/agents/agent_pi/open', { clientId: randomUUID() }));
   assert.equal(opened.thread.id, initial.id);
   const file = { name: 'partner-notes.md', text: 'A synthetic note for the selected Agent.\n' };
@@ -239,12 +287,15 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     clientId: randomUUID(), text: 'Approval caught at the network boundary' }, { headers: pendingGuest }));
   const { requests: [pendingApproval] } = await ok(desktop('/friends', { action: 'card-inbox' }));
   assert.equal(pendingApproval.id, pendingConversation.id);
-  const held = { actions: new Set(['card-create', 'card-decide', 'card-revoke']), arrived: new Set(), resume: Promise.withResolvers() };
+  const held = { actions: new Set(['card-create', 'card-decide', 'card-revoke', 'group-agent-add', 'group-agent-remove']),
+    arrived: new Set(), resume: Promise.withResolvers() };
   delayedCardWrite = held;
   const inFlightWrites = Promise.all([
     mobile('/agents/agent_pi/share', { clientId: randomUUID(), name: 'Delayed share' }),
     mobile('/decisions/card_' + pendingApproval.requestId, { choice: 'once', version: 1, clientId: randomUUID() }),
     mobile('/agents/agent_pi/shares/' + replacement.cardId + '/revoke', {}),
+    mobile(groupSharePath, { ...expanded, clientId: randomUUID() }),
+    mobile(groupSharePath + '/' + expandedGrant.agentId + '/revoke', { groupId: group.id }),
   ]);
   try {
     await until(workspaceEvents, 'held-card-write', () => held.arrived.size === held.actions.size);
@@ -257,6 +308,7 @@ test('iPhone and desktop share a work thread through the opt-in Mac listener wit
     assert.equal(rejected.status, 403);
     assert.equal(rejected.body.error.code, 'mobile_source_retired');
   }
+  assert.deepEqual((await assertVisible()).agents.map(({ id }) => id), [expandedGrant.agentId]);
   const afterRetirement = await ok(desktop('/friends', { action: 'card-list' }));
   assert.deepEqual(new Set(afterRetirement.cards.map(item => item.id)), new Set([replacement.cardId, pendingCard.id]));
   assert.equal((await ok(request(endpoint, { action: 'card-view', token: pendingCard.token },
