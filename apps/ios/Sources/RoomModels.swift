@@ -129,6 +129,7 @@ struct RoomApproval: Identifiable, Hashable, Sendable {
     var executionState: String? = nil
     var verificationState: String? = nil
     var sourceConsent: RoomSourceApprovalConsentEvidence? = nil
+    var cardAgentName: String? = nil
 }
 
 struct RoomApprovalNoticeTarget: Equatable, Sendable {
@@ -932,6 +933,7 @@ struct SourceState: Decodable, Sendable {
         let originalAppOnly: Bool?
         let facts: Facts?
         let consentDigest: ConsentDigest?
+        let cardAgentName: String?
     }
 
     let sourceId: String

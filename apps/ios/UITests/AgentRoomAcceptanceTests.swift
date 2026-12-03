@@ -374,6 +374,77 @@ final class AgentRoomAcceptanceTests: XCTestCase {
     }
 
     @MainActor
+    func testGuestApprovalPresentation() async throws {
+        continueAfterFailure = false
+        let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)
+        let endpoint = try XCTUnwrap(URL(string: raw))
+        XCTAssertEqual(endpoint.host, "127.0.0.1")
+        let fixture: Contract = try await read("contract", at: endpoint)
+
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer {
+            UIPasteboard.general.items = []
+            app.terminate()
+        }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        let agentID = fixture.inference?.agentId ?? "agent_pi"
+        tap(prefix("room-agent-", ending: "/" + agentID, in: app))
+        tap(app.buttons["room-share-agent"])
+        tap(app.buttons["room-agent-share-audience-public"])
+        tap(app.buttons["room-create-agent-share"])
+        wait(identified("room-agent-share-receipt-public", in: app))
+        let visitor: Status = try await read("visitor-request", at: endpoint)
+        XCTAssertTrue(visitor.ok)
+        tap(app.buttons["Done"].firstMatch)
+
+        tap(tab("Inbox", in: app))
+        let approval = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@", "room-approval-", "/card_"))
+            .firstMatch
+        tap(approval)
+        let title = app.staticTexts["room-approval-title"]
+        wait(title)
+        XCTAssertTrue(title.label.hasPrefix("Request to chat with "))
+        wait(app.staticTexts[fixture.inference?.visitor.prompt ?? "May I talk with this Agent?"])
+        let allow = app.buttons["room-choice-once"]
+        let decline = app.buttons["room-choice-deny"]
+        wait(allow)
+        wait(decline)
+        XCTAssertEqual(allow.label, "Allow this conversation")
+        XCTAssertEqual(decline.label, "Decline")
+        XCTAssertTrue(allow.isHittable)
+        XCTAssertTrue(decline.isHittable)
+        capture("Guest request with localized approval and decline", in: app)
+
+        let confirmation = app.sheets.buttons["room-confirm-choice"].firstMatch
+        tap(decline)
+        wait(confirmation)
+        XCTAssertEqual(confirmation.label, "Decline")
+        tap(app.sheets.buttons["Cancel"].firstMatch)
+
+        tap(app.buttons["room-approval-duration"])
+        let day = app.buttons["room-choice-1d"]
+        wait(day)
+        XCTAssertEqual(day.label, "Allow for 1 day")
+        tap(day)
+        wait(confirmation)
+        XCTAssertEqual(confirmation.label, "Allow for 1 day")
+        tap(confirmation)
+        wait(identified("room-approval-resolved-state", in: app))
+        let decided: Status = try await read("check-visitor-one-day-approval", at: endpoint)
+        XCTAssertTrue(decided.ok)
+        if fixture.inference != nil {
+            let receipt: Status = try await read("check-visitor-reply", at: endpoint, timeout: 125)
+            XCTAssertTrue(receipt.ok)
+        }
+    }
+
+    @MainActor
     func testExactRunLiveActivity() async throws {
         continueAfterFailure = false
         let raw = try XCTUnwrap(Bundle(for: Self.self).object(forInfoDictionaryKey: "AgentRoomFixtureURL") as? String)

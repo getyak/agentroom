@@ -654,6 +654,7 @@ test('card creation and its approval run with the Mac owner and access remains A
   assert.equal((await f.api('/agents/agent_a/shares/' + f.cardId + '/revoke', {})).status, 200);
   const trial = (await f.api('/state')).value.approvals.find(item => item.id === 'card_' + f.requestId);
   assert.equal(trial.state, 'pending');
+  assert.equal(trial.cardAgentName, 'agent_a');
   assert.equal(trial.consentDigest, undefined);
   const unsupported = await f.api('/decisions/' + trial.id, { choice: 'once', version: trial.version, clientId: randomUUID(),
     consentDigest: '0'.repeat(64) });

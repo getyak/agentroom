@@ -653,6 +653,13 @@ control = createServer(async (request, response) => {
       const { requests } = await desktop('/friends', { action: 'card-inbox' });
       return responseJSON(response, { ok: requests.some(request => request.status === 'allowed' && request.text === visitorPrompt) });
     }
+    if (command === 'check-visitor-one-day-approval' && visitorAccess) {
+      const { cookie, ...view } = visitorAccess;
+      const { access, expiresAt } = await friend({ action: 'card-view', ...view }, { cookie, originHeader: true });
+      const oneDay = 24 * 60 * 60 * 1000;
+      const elapsed = Date.now() - (expiresAt - oneDay);
+      return responseJSON(response, { ok: access === 'allowed' && elapsed >= 0 && elapsed < 120_000 });
+    }
     if (command === 'check-visitor-reply' && inference && visitorAccess) {
       const { cookie, ...view } = visitorAccess;
       const deadline = Date.now() + 120_000;

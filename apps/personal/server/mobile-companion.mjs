@@ -230,7 +230,7 @@ function projectDecision(decision, thread) {
 
 function projectCardRequest(request) {
   return { id: 'card_' + request.requestId, threadId: '', title: '访客请求与 ' + request.agentName + ' 对话',
-    summary: request.nickname, preview: request.text, version: 1, state: request.status,
+    cardAgentName: request.agentName, summary: request.nickname, preview: request.text, version: 1, state: request.status,
     originalAppOnly: false, choices: request.status === 'pending' ? defaultChoices : [] };
 }
 
