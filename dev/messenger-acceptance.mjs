@@ -228,6 +228,18 @@ try {
       expect(sent[1].request).toMatchObject({ actorCode: owner.code, expectedProfileCode: owner.code,
         code: sameNamed[0].code, text: draftedReply.text.trim(), clientId: `agent-draft-${draftedReply.id}` });
       await expect(page.getByTestId('friends-message-input')).toHaveJSProperty('readOnly', true);
+
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('friends-message-input')).toHaveCount(0);
+      await page.reload();
+      await expect(action).toHaveCount(2, { timeout: 15000 });
+      await expect(input).toHaveValue('发送');
+      await input.press('Enter');
+      await expect(page.getByTestId('friends-draft-recipients').or(page.getByTestId('friends-chat'))).toBeVisible();
+      await expect(page.getByTestId(`friends-draft-select-${sameNamed[1].code}`)).toHaveCount(0);
+      await expect(page.getByTestId('friends-draft-confirmed-recipient')).toContainText(sameNamed[0].code);
+      await expect(page.getByTestId('friends-message-input')).toHaveValue(draftedReply.text.trim());
+      expect(attempts).toBe(2);
       const priorReply = page.getByTestId('friends-message').filter({ hasText: priorText }).getByTestId('friends-reply-message');
       await expect(priorReply).toBeDisabled();
       await page.getByTestId('friends-send').click();
@@ -251,7 +263,7 @@ try {
         selection: { code: sameNamed[0].code }, attempts: attempts - 1,
         chosenInbox, unchosenDraftDeliveries: 0,
       }, null, 2));
-      check('explicit send waits for a named recipient and retry reuses the single accepted delivery');
+      check('an unresolved Agent draft restores the original same-name recipient after close and reload');
     } finally {
       await page.unroute(friendsRoute);
       await page.evaluate(() => window.dispatchEvent(new Event('focus')));

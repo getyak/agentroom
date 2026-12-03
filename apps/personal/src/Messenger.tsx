@@ -1279,7 +1279,8 @@ function Messenger() {
       />
     </Modal>}
     {friendDraft && showFriendDraft && <Modal title={friendDraft.send ? "确认收件人并发送" : "作为草稿发给好友"} className="im-dialog im-friends-dialog im-friends-center" onClose={closeFriendDraft}>
-      <FriendDraftHandoff scope={friendDraft.scope} text={friendDraft.text} onClose={closeFriendDraft} send={friendDraft.send}
+      <FriendDraftHandoff key={JSON.stringify([friendDraft.scope, friendDraft.threadId, friendDraft.send?.clientId])}
+        scope={friendDraft.scope} threadId={friendDraft.threadId} text={friendDraft.text} onClose={closeFriendDraft} send={friendDraft.send}
         onDelivered={name => {
           if (!friendDraft.send || currentId.current !== friendDraft.threadId) return;
           if (draftRef.current.revision === friendDraft.send.revision) editDraft({ text: "", replyTo: undefined });

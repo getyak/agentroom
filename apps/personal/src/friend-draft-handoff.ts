@@ -8,6 +8,27 @@ export function friendDraftScope(state: FriendsState | null | undefined) {
 }
 
 const nameKey = (name: string) => name.normalize("NFKC").trim().toLowerCase();
+const friendCode = /^AR-(?:[0-9A-F]{4}-){2}[0-9A-F]{4}$/;
+
+export function friendDraftTargetKey(scope: string, threadId: string, clientId: string) {
+  return `agentstudio.messenger.friend-draft-target.${JSON.stringify([scope, threadId, clientId])}`;
+}
+
+export function readFriendDraftTarget(storage: Pick<Storage, "getItem">, key: string) {
+  const code = storage.getItem(key);
+  if (code === null) return undefined;
+  if (!friendCode.test(code)) throw new Error("无法核查原收件人。");
+  return code;
+}
+
+// The scope key contains the immutable source reply. Store only its approved recipient.
+export function confirmFriendDraftTarget(storage: Pick<Storage, "getItem" | "setItem">, key: string, code: string) {
+  const original = readFriendDraftTarget(storage, key);
+  if (original) return original;
+  if (!friendCode.test(code)) throw new Error("好友码无效。");
+  storage.setItem(key, code);
+  return code;
+}
 
 export function friendDraftRecipients(state: FriendsState | null | undefined, recipientName?: string) {
   if (!state || !friendDraftScope(state)) return [];
