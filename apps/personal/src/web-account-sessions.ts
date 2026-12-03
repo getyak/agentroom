@@ -30,7 +30,7 @@ export function selectSessionRevocation(rows: AccountSession[] | undefined, targ
   if (currentId && target) return { target, currentId, bound };
 }
 
-export function confirmsSessionRevocation(rows: AccountSession[], attempt: SessionRevocation, directResponse: boolean): boolean {
+export function confirmsSessionRevocation(rows: AccountSession[], attempt: SessionRevocation, writeConfirmed: boolean): boolean {
   return rows.some(row => row.current && row.id === attempt.currentId) && !rows.some(row => row.id === attempt.target.id) &&
-    (directResponse || attempt.bound && rows.length < maximumSessions);
+    (writeConfirmed || attempt.bound && rows.length < maximumSessions);
 }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api, RequestError } from "./api";
 import { useFriendsAccount } from "./FriendsAccount";
 import { confirmsSessionRevocation, readAccountSessions, selectSessionRevocation, type AccountSession,
@@ -23,6 +23,9 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
   const mutation = useRef<AbortController>(null);
   const currentId = useRef<string>(undefined);
   const selection = useRef<SessionRevocation>(undefined);
+  const cancelButton = useRef<HTMLButtonElement>(null);
+  const resultStatus = useRef<HTMLParagraphElement>(null);
+  const restoreFocusId = useRef<string>(undefined);
 
   const scopeIsCurrent = useCallback(() => {
     const snapshot = getSnapshot();
@@ -33,6 +36,7 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
   const clearChangedSession = useCallback(() => {
     currentId.current = undefined;
     selection.current = undefined;
+    restoreFocusId.current = undefined;
     setSessions(undefined);
     setConfirm(undefined);
     setNotice(undefined);
@@ -41,6 +45,8 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
   }, [onSessionChanged]);
 
   useEffect(() => () => mutation.current?.abort(), [actorCode, browserAuthEpoch]);
+  useLayoutEffect(() => { if (confirm) cancelButton.current?.focus(); }, [confirm]);
+  useLayoutEffect(() => { if (notice) resultStatus.current?.focus(); }, [notice]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -70,6 +76,7 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
   function refresh() {
     if (mutation.current) return;
     currentRead.current?.abort();
+    restoreFocusId.current = undefined;
     choose(undefined);
     setSessions(undefined);
     setError("");
@@ -95,6 +102,7 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
       return true;
     };
     const expectedCurrentSessionId = attempt.bound ? attempt.currentId : undefined;
+    let writeConfirmed = false;
     try {
       try {
         const result = await api<unknown>("/friends", { action: "auth-revoke-session", actorCode, sessionId: attempt.target.id,
@@ -102,9 +110,12 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
         if (!active()) return;
         const rows = readAccountSessions(result, attempt.currentId);
         if (rows && confirmsSessionRevocation(rows, attempt, true)) {
-          setSessions(rows);
-          setNotice("removed");
-          return;
+          if (!attempt.bound) {
+            setSessions(rows);
+            setNotice("removed");
+            return;
+          }
+          writeConfirmed = true;
         }
       } catch (failure) {
         if (!active() || changed(failure)) return;
@@ -121,7 +132,7 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
           const rows = readAccountSessions(result, attempt.currentId);
           if (rows) {
             setSessions(rows);
-            setNotice(confirmsSessionRevocation(rows, attempt, false) ? "removed" : "unknown");
+            setNotice(confirmsSessionRevocation(rows, attempt, writeConfirmed) ? "removed" : "unknown");
             return;
           }
         } catch (failure) {
@@ -136,9 +147,9 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
   }
 
   return <section className="web-session-list" aria-label="登录设备" data-testid="web-sessions">
-    <header><h2>登录设备</h2><button type="button" className="web-button" disabled={busy} onClick={refresh}>刷新</button></header>
+    <header><h2>登录设备</h2><button type="button" className="web-button" data-testid="web-sessions-refresh" disabled={busy} onClick={refresh}>刷新</button></header>
     {error && <p className="web-action-error" role="alert">{error}</p>}
-    {notice && <p role="status" data-testid="web-session-revoke-status">
+    {notice && <p ref={resultStatus} tabIndex={-1} role="status" data-testid="web-session-revoke-status">
       {notice === "removed" ? "所选设备已退出 Friends。" : "无法确认所选设备是否已退出。请刷新登录设备列表。"}</p>}
     {!error && !sessions && <p role="status">正在读取登录设备…</p>}
     {sessions && !sessions.length && <p>当前没有登录记录。</p>}
@@ -151,10 +162,17 @@ export function WebAccountSessions({ actorCode, boundSessionRevocation, onSessio
           <small>有效至 <time dateTime={session.expiresAt}>{formatDate(session.expiresAt)}</time></small>
         </div>
         {!session.current && (confirm?.target.id === session.id ? <div className="web-session-actions">
-          <button type="button" className="web-button" onClick={() => choose(undefined)}>取消</button>
+          <button ref={cancelButton} type="button" className="web-button" data-testid="web-session-revoke-cancel"
+            onClick={() => { restoreFocusId.current = session.id; choose(undefined); }}>取消</button>
           <button type="button" className="web-button web-session-revoke" data-testid="web-session-revoke-confirm"
             aria-label={`确认退出 ${description}`} onClick={() => void revoke(confirm)}>确认退出</button>
         </div> : <button type="button" className="web-button" disabled={busy || notice === "unknown"} data-testid="web-session-revoke"
+          ref={button => {
+            if (button && restoreFocusId.current === session.id) {
+              restoreFocusId.current = undefined;
+              button.focus();
+            }
+          }}
           aria-label={`退出 ${description}`} onClick={() => choose(selectSessionRevocation(sessions, session.id, Boolean(boundSessionRevocation)))}>
           退出该设备</button>)}
       </li>;

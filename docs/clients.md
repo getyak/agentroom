@@ -775,7 +775,9 @@ Mac 和 Web 的好友私信和群聊在还有更早消息时显示 `friends-olde
 
 `web-agent-unread` 统计远程 Agent 的未读终态结果。浏览器获得焦点并在会话时间线中实际显示对应回复或终态提示后，才会提交逐条已读回执。查看搜索结果保留原来的未读状态。
 
-`web-account-profile-link` 显示当前账号并打开设置。设置页使用 `friends-account-logout` 退出当前浏览器。一个标签页发起登录或退出时，同一源站的工作区 `/app` 页和已打开的收到的 Agent 原对话会收起原账号内容。工作区前台标签页在完成后从 Friends 重新核对当前账号，再恢复会话、联系人与审批。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。支持 `boundSessionRevocation` 的 Friends 服务会用确认时的浏览器会话核对写入及丢失回执后的读回。`web-session-revoke-status` 显示已退出或结果未确认，未确认时可刷新设备列表。
+`web-account-profile-link` 显示当前账号并打开设置。设置页使用 `friends-account-logout` 退出当前浏览器。一个标签页发起登录或退出时，同一源站的工作区 `/app` 页和已打开的收到的 Agent 原对话会收起原账号内容。工作区前台标签页在完成后从 Friends 重新核对当前账号，再恢复会话、联系人与审批。`web-sessions` 列出登录设备，`web-session` 的 `data-current="true"` 标识当前浏览器。退出其他设备时依次使用 `web-session-revoke` 和 `web-session-revoke-confirm`。选中后焦点先落在 `web-session-revoke-cancel`，取消时回到同行。支持 `boundSessionRevocation` 的 Friends 服务会用确认时的浏览器会话核对写入和读回。`web-session-revoke-status` 显示已退出或结果未确认，未确认时可刷新设备列表。
+
+设备退出的独立 Chromium 回归使用 `AGENTROOM_FRIENDS_STATIC_DIR` 指向已构建的 Web 目录，用 `AGENTROOM_EVIDENCE_DIR` 保存证据。它覆盖同账号切换、丢失回执、原设备再次授权和 390px 宽度的键盘操作。 [设备退出回归](../dev/web-device-revocation-acceptance.mjs)
 
 远程会话的文本附件使用 `web-agent-attach` 和 `web-agent-file-input`。记录导出使用 `web-agent-export`，单条完成的回复用 `web-agent-download-reply` 下载 Markdown。清空和确认使用 `web-agent-clear`、`web-agent-clear-confirm`。
 
