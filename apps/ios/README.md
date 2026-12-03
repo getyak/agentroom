@@ -51,9 +51,9 @@ Tap **Open photo** to fetch a historical photo. Before presenting it, the app ch
 
 ## Review and confirm requests
 
-Open a request in Inbox or from its notification. Review the source and request details before choosing a response. If the signed-in session, paired source, available choice or details change, the confirmation closes and asks you to review the current request. Before sending a paired-source decision, iPhone re-reads the request from that Mac and checks the original reviewed details and version.
+Inbox shows pending friend requests, group invitations, Agent invitations and approvals you can handle on iPhone. Its badge counts pending requests and Agent invitations. Open a request in Inbox or from its notification. Review the source and request details before choosing a response. If the signed-in session, paired source, available choice or details change, the confirmation closes and asks you to review the current request. Before sending a paired-source decision, iPhone re-reads the request from that Mac and checks the original reviewed details and version.
 
-History shows the recorded decision alongside the delivery, execution and verification facts the source provides. Requests marked **Continue in the original app** still need to be handled there.
+**Request history** shows the recorded decision alongside the delivery, execution and verification facts the source provides. **Sent Agent requests** tracks requests you made. Provider approval cards such as Grok Bot’s internal requests stay with the original workflow, including when an older Mac still sends those cards to the phone.
 
 ## Send text files to your Agent
 

@@ -1708,10 +1708,7 @@ struct RoomApprovalView: View {
                 .padding(16)
                 .background(RoomTheme.surface, in: .rect(cornerRadius: 17))
             }
-            if approval.originalAppOnly {
-                Label("Continue in the original app", systemImage: "arrow.up.right.square")
-                    .font(.subheadline)
-            } else if approval.sourceConsent == .unavailable {
+            if approval.sourceConsent == .unavailable {
                 Label("Request unavailable", systemImage: "tray")
                     .font(.subheadline)
             } else if approval.isRoomPending && !approval.choices.isEmpty {

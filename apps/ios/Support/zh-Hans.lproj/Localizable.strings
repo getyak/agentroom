@@ -1,6 +1,12 @@
 "Chats" = "聊天";
 "Agents" = "Agent";
 "Inbox" = "待办";
+"Needs your attention" = "待处理";
+"You're all caught up" = "没有待处理的请求";
+"New requests and invitations will appear here." = "新请求和邀请会显示在这里。";
+"Loading requests" = "正在加载请求";
+"Request history" = "请求历史";
+"No request history available" = "暂无请求历史";
 "Friends" = "好友";
 "Contacts" = "联系人";
 "Contact" = "联系人";
@@ -129,6 +135,7 @@
 "This Agent is not ready for group sharing on its source." = "来源上的这个 Agent 暂时无法分享到群。";
 "Group sharing is temporarily unavailable." = "暂时无法读取群分享。";
 "Group owner" = "群主";
+"Friend request" = "好友请求";
 "Group invitation" = "群聊邀请";
 "%@ invited you to a group" = "%@ 邀请你加入群聊";
 "Join" = "加入";

@@ -21,6 +21,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let groupTimeline: Bool?
         let draftSync: Bool?
         let accountWorkspace: Bool?
+        let legacyInbox: Bool?
     }
 
     private struct InferenceContract: Decodable {
@@ -228,6 +229,54 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         wait(identified("room-approval-resolved-state", in: app))
         let decided: Status = try await read("check-approval", at: endpoint)
         XCTAssertTrue(decided.ok)
+    }
+
+    @MainActor
+    func testInboxSkipsLegacyInternalApprovals() async throws {
+        let endpoint = try fixtureEndpoint()
+        let fixture: Contract = try await read("contract", at: endpoint)
+        guard fixture.legacyInbox == true else {
+            throw XCTSkip("Start the fixture with AGENTROOM_IOS_TEST_LEGACY_INBOX=1.")
+        }
+        let identity: SourceIdentity = try await read("source-identity", at: endpoint)
+        let app = XCUIApplication()
+        app.launchArguments = ["-friends-origin", fixture.friendsOrigin, "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launchEnvironment["AGENTROOM_UI_TEST_SCOPE"] = fixture.run
+        app.launch()
+        defer { app.terminate() }
+
+        try await signIn(fixture, at: endpoint, in: app)
+        pairWorkspace(fixture, in: app)
+        let inbox = tab("Inbox", in: app)
+        tap(inbox)
+        wait(identified("room-inbox-empty", in: app))
+        capture("Inbox with legacy cards filtered", in: app)
+        XCTAssertFalse(identified("room-inbox-history", in: app).exists)
+
+        let visitor: Status = try await read("pairing-visitor-request", at: endpoint)
+        XCTAssertTrue(visitor.ok)
+        let request = app.descendants(matching: .any).matching(NSPredicate(
+            format: "identifier BEGINSWITH %@", "room-approval-" + identity.sourceId + "/card_"
+        )).firstMatch
+        wait(request)
+        capture("Inbox with one guest access request", in: app)
+        XCTAssertTrue(inbox.isSelected)
+        XCTAssertFalse(identified("room-inbox-empty", in: app).exists)
+        tap(request)
+        wait(app.staticTexts["May I talk with this Agent?"])
+        tap(app.buttons["room-choice-once"])
+        tap(app.sheets.buttons["room-confirm-choice"].firstMatch)
+        wait(identified("room-approval-resolved-state", in: app))
+        let decided: Status = try await read("check-approval", at: endpoint)
+        XCTAssertTrue(decided.ok)
+
+        back(in: app)
+        wait(identified("room-inbox-empty", in: app))
+        tap(identified("room-inbox-history", in: app))
+        wait(request)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", "Legacy internal card")).firstMatch.exists)
+        tap(request)
+        wait(identified("room-approval-resolved-state", in: app))
     }
 
     @MainActor
