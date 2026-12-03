@@ -19,8 +19,8 @@ async function fixture(t, push = null) {
   let clock = Date.now();
   const start = () => openFriendsService({
     dataDir, clock: () => clock, sendCode: (email, code) => { codes.set(email, code); },
-    sendPush: async (token, payload) => {
-      notices.push({ token, payload });
+    sendPush: async (token, payload, collapseId) => {
+      notices.push({ token, payload, collapseId });
       return push ? push(notices.length, payload) : 200;
     },
   });
@@ -686,6 +686,8 @@ test('a new Friends group message notifies each joined recipient device once wit
   assert.equal((await call('group-view', recipient.token, { groupId })).messages[0].text, message.text);
   assert.equal((await call('group-view', invited.token, { groupId })).status, 403);
   assert.deepEqual(notices.map(notice => notice.token).sort(), [phones[1], phones[2]]);
+  assert.ok(notices.every(({ collapseId }) => /^[a-f0-9]{64}$/.test(collapseId)));
+  assert.notEqual(notices[0].collapseId, notices[1].collapseId);
   for (const { payload } of notices) {
     assert.deepEqual(payload, {
       aps: { alert: { title: 'AgentRoom', body: '收到一条好友群消息' }, sound: 'default', 'thread-id': `group-${groupId}` },
@@ -874,6 +876,7 @@ test('a same-account read cancels exact DM and group alert retries after service
   assert.equal((await send('send', { code: recipient.code })).status, 200);
   assert.equal((await send('group-send', { groupId })).status, 200);
   assert.deepEqual(notices.map(({ payload }) => payload.kind), ['friend', 'group', 'friend', 'group']);
+  assert.equal(new Set(notices.map(({ collapseId }) => collapseId)).size, 4);
 });
 
 test('queued legacy DM and group alerts keep retrying when their exact message identity is unknown', { timeout: 5000 }, async t => {
@@ -947,6 +950,7 @@ test('a transient group push stays queued across a Friends service restart', { t
   assert.equal((await call('group-send', sender.token, input)).status, 200);
   assert.equal(notices.length, 2);
   assert.deepEqual(notices[0], notices[1]);
+  assert.match(notices[0].collapseId, /^[a-f0-9]{64}$/);
 });
 
 test('transient APNs errors retry an existing delivery without duplicating a successful event', async t => {

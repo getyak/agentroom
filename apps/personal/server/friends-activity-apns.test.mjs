@@ -49,7 +49,9 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.throws(() => relay.send({ ...update, event: 'start' }), { status: 400 });
   assert.throws(() => relay.send({ ...update, staleDate: seconds }), { status: 400 });
   assert.throws(() => relay.send({ ...update, phase: 'Private command' }), { status: 400 });
-  assert.equal(await mobilePushFromEnv(env, options)(token, { aps: { alert: 'Generic notification' } }), 200);
+  const alertBody = { aps: { alert: 'Generic notification' } };
+  const collapseId = '12'.repeat(32);
+  assert.equal(await mobilePushFromEnv(env, options)(token, alertBody, collapseId), 200);
 
   for (const sample of captures) {
     assert.equal(sample.endpoint, 'https://api.sandbox.push.apple.com');
@@ -58,6 +60,7 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   const [updating, ending, alert] = captures;
   assert.equal(updating.headers['apns-topic'], 'com.example.AgentRoom.push-type.liveactivity');
   assert.equal(updating.headers['apns-push-type'], 'liveactivity');
+  assert.equal(updating.headers['apns-collapse-id'], undefined);
   assert.equal(updating.headers['apns-priority'], '5');
   assert.equal(updating.headers['apns-expiration'], '0');
   assert.deepEqual(updating.body, { aps: { timestamp: seconds, event: 'update',
@@ -68,6 +71,8 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.equal(alert.headers['apns-topic'], 'com.example.AgentRoom');
   assert.equal(alert.headers['apns-push-type'], 'alert');
   assert.equal(alert.headers['apns-expiration'], String(seconds + 3600));
+  assert.equal(alert.headers['apns-collapse-id'], collapseId);
+  assert.deepEqual(alert.body, alertBody);
 
   answer = { status: 400, chunks: ['{"reason":"BadDevice', 'Token","extra":"private"}'] };
   assert.deepEqual(await relay.send(update), { status: 400, reason: 'BadDeviceToken' });
@@ -79,5 +84,6 @@ test('ActivityKit writes use their own APNs topic and expose only the current ph
   assert.deepEqual(await relay.send(update), { status: 400 });
   answer = { status: 400, chunks: ['not JSON'] };
   assert.deepEqual(await relay.send(update), { status: 400 });
-  assert.equal(await mobilePushFromEnv(env, options)(token, { aps: { alert: 'Generic notification' } }), 400);
+  assert.equal(await mobilePushFromEnv(env, options)(token, alertBody), 400);
+  assert.equal(captures.at(-1).headers['apns-collapse-id'], undefined);
 });

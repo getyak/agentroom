@@ -195,7 +195,8 @@ export class FriendsMobilePush {
         seal[row.queue].run(JSON.stringify(payload), row.receipt, row.token);
       }
       let status;
-      try { status = await this.send(row.token, payload); } catch { /* Keep the durable job for retry. */ }
+      const collapseId = digest(JSON.stringify([row.receipt, row.token]));
+      try { status = await this.send(row.token, payload, collapseId); } catch { /* Keep the durable job for retry. */ }
       if (this.closed) return;
       const retry = retryable(status) && retryDelays[row.attempt];
       if (retry) {
@@ -297,8 +298,9 @@ export function mobilePushFromEnv(env, options) {
   const transport = applePushTransport(env, options);
   if (!transport) return;
   const clock = options?.clock ?? Date.now;
-  return (token, payload) => transport.send(token, payload, {
+  return (token, payload, collapseId) => transport.send(token, payload, {
     'apns-topic': transport.topic, 'apns-push-type': 'alert', 'apns-expiration': String(Math.floor(clock() / 1000) + 3600),
+    ...(typeof collapseId === 'string' && /^[a-f0-9]{64}$/.test(collapseId) && { 'apns-collapse-id': collapseId }),
   });
 }
 
