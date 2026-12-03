@@ -60,7 +60,7 @@ keyUsage = critical,digitalSignature,keyEncipherment,keyCertSign
   return { root, clientPort, federationPort, serverName, homeserver, cert, key };
 }
 
-async function startHomeserver(plan, peer, python, processes, ipBlocklist, historyBurst, federationOutage) {
+async function startHomeserver(plan, peer, python, processes, ipBlocklist, { historyBurst, federationOutage, existingDeviceLogin = false }) {
   const { root, clientPort, federationPort, serverName, homeserver, cert, key } = plan;
   const config = join(root, 'homeserver.yaml');
   const listeners = [{ type: 'http', port: clientPort, bind_addresses: ['127.0.0.1'], tls: false,
@@ -74,6 +74,9 @@ async function startHomeserver(plan, peer, python, processes, ipBlocklist, histo
     pid_file: join(root, 'synapse.pid'), signing_key_path: join(root, 'signing.key'),
     media_store_path: join(root, 'media'), suppress_key_server_warning: true, trusted_key_servers: [],
     enable_registration: true, enable_registration_without_verification: true,
+    ...(existingDeviceLogin && { login_via_existing_session: {
+      enabled: true, require_ui_auth: true, token_timeout: '30s',
+    } }),
     ...(historyBurst && {
       rc_message: { per_second: 100, burst_count: 100 },
       caches: { sync_response_cache_duration: '0s' },
@@ -140,7 +143,8 @@ function listenerRefuses(port) {
 }
 
 export async function openMatrixFixture(directory, python, allocatePort, {
-  prepareBackup = false, prepareVerification = false, federated = false, historyBurst = false, federationOutage = false,
+  prepareBackup = false, prepareVerification = false, federated = false, historyBurst = false,
+  federationOutage = false, existingDeviceLogin = false,
 } = {}) {
   if (federationOutage && !federated) throw new Error('The outage fixture requires two independent homeservers.');
   const { ClientEvent, EventType, MsgType, createClient } = await import(pathToFileURL(desktopRequire.resolve('matrix-js-sdk')));
@@ -178,8 +182,8 @@ export async function openMatrixFixture(directory, python, allocatePort, {
     ].join('\n')], { encoding: 'utf8' })) : ['0.0.0.0/0'];
     const ipBlocklist = [...blockedIPv4, '::/0'];
     const initialPhoneProcess = await startHomeserver(phoneHome, federated ? peerHome : null, python, processes,
-      ipBlocklist, historyBurst, federationOutage);
-    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, historyBurst, federationOutage);
+      ipBlocklist, { historyBurst, federationOutage, existingDeviceLogin });
+    if (federated) await startHomeserver(peerHome, phoneHome, python, processes, ipBlocklist, { historyBurst, federationOutage });
     const { homeserver } = phoneHome;
     async function register(baseUrl, username, cryptoCallbacks, verificationMethods, fetchFn) {
       const auth = createClient({ baseUrl, logger });
@@ -462,6 +466,9 @@ export async function openMatrixFixture(directory, python, allocatePort, {
         return { device: phone.client.getDeviceId(), token: phone.client.getAccessToken() };
       },
       ...(federationOutage && { verifyFederationOutage }),
+      ...(existingDeviceLogin && { existingPeerIdentity: () => ({
+        mxid: desktop.userId, device: peer.getDeviceId(), token: peer.getAccessToken(),
+      }) }),
       async acceptBrowserVerification(deviceId) {
         const crypto = requireBrowserVerification(deviceId);
         const request = await until(() => crypto.getVerificationRequestsToDeviceInProgress(phone.userId).find(item =>

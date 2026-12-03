@@ -36,3 +36,22 @@
 开放签发前要验证浏览器关闭和服务重启后的退役。把 Friends 会话撤销和退出作为退役触发点，覆盖浏览器已经关闭的情况。对于拿不到令牌的预留，Synapse 管理面提供按 MXID 和设备 ID 精确删除的操作。部署需先证明独立管理面只接收预留的精确设备，或者有可验证的短期设备凭据自动过期机制。短期 JWT 的过期时间只适用于断言。 [Friends 撤销和退出](../../apps/personal/server/friends-account.mjs) · [Matrix 设备注销](https://spec.matrix.org/v1.19/client-server-api/#post_matrixclientv3logout) · [Synapse 精确删除设备](https://element-hq.github.io/synapse/latest/admin_api/user_admin_api.html#delete-a-device) · [Synapse 令牌有效期](https://element-hq.github.io/synapse/v1.164/usage/configuration/user_authentication/refresh_tokens.html)
 
 签发验收应组合真实同站 HTTPS Cookie、两台隔离 Synapse、受管 JWT 与浏览器 SAS，覆盖首次连接、授权丢失、错设备响应、两种回执丢失、服务重启及仅退役浏览器设备。
+
+## 从已登录的 Matrix 设备批准连接
+
+下一条可独立验证的路线由用户的 Mac 或 iPhone 批准当前浏览器。已登录的 Matrix 设备用本人的会话请求一个短期登录令牌。Synapse 通过 `m.get_login_token` 宣告能力，默认关闭，启用后保留用户交互式认证。此前的 Friends 登录只确认 AgentRoom 账号。Matrix 账号仍由各自 homeserver 验证。曾通过托管 JWT 登录但没有可用交互认证方式的账号继续使用已有的 Matrix 登录入口。 [Matrix 能力](https://spec.matrix.org/v1.19/client-server-api/#mget_login_token-capability) · [Synapse 配置](https://element-hq.github.io/synapse/v1.164/usage/configuration/config_documentation.html#login_via_existing_session)
+
+这条路线的签发权限来自批准设备的 Matrix 账号。Friends 持有连接请求、绑定和加密回执。浏览器持有独立设备凭据和本地加密密钥。初版沿用受管账号预留。适配自建 homeserver 时单独核对允许源站、账号绑定和交互认证支持。当前版本只预留设备，以下兑换交互进入隔离验收后再实现。
+
+1. 浏览器在当前 Friends Cookie 下预留新设备。本标签页生成一次性回执密钥，提交公钥和尝试 ID。用户通过已登录的 Mac 或 iPhone 扫描浏览器显示的一次性连接码，核对浏览器源站、Matrix 账号、homeserver 和两端短码。连接码直接绑定浏览器公钥和预留标识。双方使用经审查的认证密钥交换，先对各自临时公钥作承诺，核对后才使用包含双方公钥、随机挑战、源站、新设备和预留 ID 的交换记录。Friends 作为消息转发方，持有公钥和记录，私钥保存在终端。上线验收覆盖中间人替换公钥和重放短码。当前 Friends 账号与已登录 Matrix 账号须同时匹配预留记录。
+2. 用户确认来源与短码，并完成 homeserver 要求的交互认证。批准端先向自己的 homeserver 核对当前 MXID 和设备，再请求一次性令牌。保留令牌直到在批准端兑换或过期。批准端用持久操作 ID 和预留的精确设备 ID 进行一次兑换。原生登录令牌及用户认证内容只留在批准端这一跳。 [短期登录令牌](https://spec.matrix.org/v1.19/client-server-api/#post_matrixclientv1loginget_token) · [固定版本签发](https://github.com/element-hq/synapse/blob/v1.164.1/synapse/rest/client/login_token_request.py#L90-L124) · [固定版本兑换](https://github.com/element-hq/synapse/blob/v1.164.1/synapse/rest/client/login.py#L512-L540)
+3. 批准端核对新凭据的 `/account/whoami`，然后再次核对批准设备的 Matrix 会话与当前 Friends 绑定。任一核验失败都停止交付，按预留范围退役新设备。只向同一预留提交有短期时限的加密回执，绑定协议版本、精确浏览器源站、新设备、预留 ID、当前 Friends 会话及原公钥。浏览器用本标签页私钥核验并解封，再用现有 `/account/whoami`、Friends 重新准入和设备确认流程激活。两套权威之间存在短暂的独立核验窗口。过期和撤销仍由原设备台账收敛。恢复 Matrix 历史沿用账号的交叉签名和密钥恢复。 [自我身份核验](https://spec.matrix.org/v1.19/client-server-api/#get_matrixclientv3accountwhoami)
+
+| 失效场景 | 保留或结束操作 |
+| --- | --- |
+| 浏览器换账号、关闭原标签页或替换公钥 | 原 Cookie 和公钥绑定失效，未下发的凭据交给退役流程。用户在新的标签页重新确认。 |
+| 批准前撤销原生 Matrix 会话或 Friends 关系 | 原生端重新核对两个来源。当前会话、预留和批准端在兑换前均须可用。 |
+| 兑换成功后浏览器响应丢失 | 同一标签页与原 Cookie 可以恢复同一份加密回执。回执过期、原会话撤销或客户端失去私钥时，转入原设备退役。 |
+| homeserver 已写入设备，批准端未收到 HTTP 成功回执 | 保留原设备和发送记录，禁止重发。用已取得的对应设备令牌可精确登出。结果未知时，已登录设备的删除动作仍受 homeserver 交互认证，自动退役须另有经过验收的权威。 |
+
+首轮用固定版本 Synapse 和两台合成设备验证账号能力、交互认证挑战、一次性令牌兑换与精确设备 `whoami`。`node dev/matrix-existing-device-acceptance.mjs` 需要受管的 `DEV_ARTIFACT_DIR`、固定版本 Synapse 的 `AGENTROOM_SYNAPSE_PYTHON` 以及桌面工作区依赖，使用新建的隔离工作目录和合成账号。它检查重复兑换、另一账号读取和当前账号的精确删除。产品工作还需验证未确认的请求过期、另一标签页不能领取、撤销覆盖兑换后回执以及管理面只影响预留设备。批准端在网络断开时仍须保留待退役范围。源站未提供自动精确退役时，继续保持公开签发关闭。 [Matrix 设备删除](https://spec.matrix.org/v1.19/client-server-api/#delete_matrixclientv3devicesdeviceid)
