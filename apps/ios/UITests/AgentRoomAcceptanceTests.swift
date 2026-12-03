@@ -47,6 +47,8 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         let plaintextImageId: String
     }
 
+    private struct MatrixTextFileEvent: Decodable { let eventId: String }
+
     private struct LiveActivityContract: Decodable {
         let blockerPrompt: String
         let targetPrompt: String
@@ -668,6 +670,25 @@ final class AgentRoomAcceptanceTests: XCTestCase {
         XCTAssertTrue(redaction.ok)
         XCTAssertTrue(preview.waitForNonExistence(timeout: 25))
         XCTAssertTrue(receivedImage.waitForNonExistence(timeout: 25))
+
+        let file: MatrixTextFileEvent = try await read("matrix-peer-send-text-file", at: endpoint)
+        let fileButton = app.buttons["room-matrix-text-file-" + file.eventId]
+        wait(fileButton)
+        XCTAssertFalse(app.staticTexts["plaintext-envelope.md"].exists)
+        XCTAssertFalse(app.staticTexts["clear-file.md"].exists)
+        let textPreview = identified("room-matrix-text-file-preview", in: app)
+        let textContent = identified("room-matrix-text-file-content", in: app)
+        XCTAssertFalse(textContent.exists)
+        tap(fileButton)
+        wait(textContent)
+        XCTAssertTrue(textContent.label.contains("# Encrypted notes"))
+        XCTAssertTrue(textContent.label.contains("<script>literalFixture()</script>"))
+        XCTAssertTrue(textContent.label.contains("End of notes"))
+        let redactedFile: Status = try await read("matrix-peer-redact-text-file", at: endpoint)
+        XCTAssertTrue(redactedFile.ok)
+        XCTAssertTrue(textContent.waitForNonExistence(timeout: 25))
+        XCTAssertTrue(textPreview.waitForNonExistence(timeout: 25))
+        XCTAssertTrue(fileButton.waitForNonExistence(timeout: 25))
 
         let composer = app.textFields["room-matrix-message-composer"]
         tap(composer)
