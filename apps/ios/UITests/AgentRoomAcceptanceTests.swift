@@ -214,6 +214,7 @@ final class AgentRoomAcceptanceTests: XCTestCase {
 
         let visitor: Status = try await read("pairing-visitor-request", at: endpoint)
         XCTAssertTrue(visitor.ok)
+        back(in: app)
         tap(tab("Agents", in: app))
         tap(identified("room-account", in: app))
         tapListItem(sourceRow, in: app)
